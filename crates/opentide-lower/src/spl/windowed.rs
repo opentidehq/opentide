@@ -43,7 +43,9 @@ verus! {
 /// Whether a plan is a source with its name alone: the events, read by their time, over the run's
 /// window.
 pub(in crate::spl) open spec fn plain_source(j: formal::Json) -> bool {
-    exists|name: formal::Json| is_node(j, "source"@, seq![("name"@, name)])
+    exists|name: formal::Json|
+        #![trigger seq![("name"@, name)]]
+        is_node(j, "source"@, seq![("name"@, name)])
 }
 
 /// Whether two plans are sources of the same events, read by an event's time.
@@ -540,13 +542,13 @@ pub(in crate::spl) proof fn lemma_condition_tells(
             0 <= k < indexed.len() ==> tested_by(me, table, #[trigger] kept[k], *indexed[k]),
         taken_from(of.times@, indexed),
     ensures
-        forall|on: On, w: World, at: Scope|
+        forall|on: On, w: World, at: Scope| #[trigger]
             me.fits(table, on, w, at) && window_asked(me, on, w, of) && index_bounds(on, of)
                 ==> crate::told::tells(w, cond, at, terms::indexed_within(on, of.times@)),
 {
     if let means::Predicate::All(ps) = cond {
         assert(crate::made::each_says(kept, ps));
-        assert forall|on: On, w: World, at: Scope|
+        assert forall|on: On, w: World, at: Scope| #[trigger]
             me.fits(table, on, w, at) && window_asked(me, on, w, of) && index_bounds(
                 on,
                 of,

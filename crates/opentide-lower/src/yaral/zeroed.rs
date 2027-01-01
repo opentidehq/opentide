@@ -852,9 +852,7 @@ pub(super) proof fn lemma_zeros_right(
         keys_said(l, ctx.query),
         l.placeholders == m.mid.placeholders,
         l.profile == m.l.profile,
-        match_by(ctx.query).len() > 0 ==> !l.search && zeros_plain(
-            ctx,
-        ) && zeros_typed(ctx),
+        match_by(ctx.query).len() > 0 ==> !l.search && zeros_plain(ctx) && zeros_typed(ctx),
     ensures
         zeros_right(m, ctx, chain, vars, feds, zeros),
 {

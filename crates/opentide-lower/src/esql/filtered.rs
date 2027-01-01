@@ -128,7 +128,7 @@ impl Lower<'_> {
             if proved(*cond) || tests_casing(*cond) {
                 assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                     before.aggs is None && h.t.text == before.text@
-                        && gives(input, h, cols_of(before.env), series, may)
+                        && #[trigger] gives(input, h, cols_of(before.env), series, may)
                         && covers(input, h, cols_of(before.env), *cond)
                     implies gives(
                         made.formal(),

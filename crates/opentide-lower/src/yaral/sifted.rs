@@ -733,9 +733,8 @@ pub(super) proof fn lemma_turned_rows(
                     assert(turned_told(w, columns, s, base, values(base)));
                     let more = super::beside::set_in(w, s, set, row);
                     assert(more =~= all.skip(b)) by {
-                        assert forall|k: int| 0 <= k < more.len() implies more[k] == all.skip(
-                            b,
-                        )[k] by {
+                        assert forall|k: int| 0 <= k < more.len() implies #[trigger] more[k]
+                            == all.skip(b)[k] by {
                             let there = Scope { row, ..s };
                             assert(columns[b + k] == set[k]);
                             assert(worth(w, columns[b + k].1, there, values(base)[b + k]));

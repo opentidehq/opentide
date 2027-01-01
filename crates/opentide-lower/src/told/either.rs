@@ -10,12 +10,6 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::made::{each as each_term, terms_say};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// `coalesce` without an option is read as itself.
@@ -25,7 +19,7 @@ pub proof fn lemma_is_coalesce(args: formal::Json, f: means::Function)
     ensures
         f == (means::Function::Coalesce { empty: means::Choice::Set(false) }),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "args" "empty"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "args" "empty"];
     reveal(says_function);
     reveal(form::function_form);
     reveal(form::coalesce_form);

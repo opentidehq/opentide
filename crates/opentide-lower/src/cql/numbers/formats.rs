@@ -93,12 +93,6 @@ use super::format_numbers::{
     lemma_one_written, missing_reading, number_unsaid, number_value, shapes,
 };
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// What a call of `format()` gives under the other reading of `parameter_default`,
 /// which says `*` for a parameter that has a default.
 #[verus_verify]

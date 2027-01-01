@@ -52,7 +52,7 @@ verus! {
 
 /// The column that the lowering sets the one list in.
 spec fn hidden_of(x: Expand) -> Text {
-    as_list(list_of(x.lists@[0].0)->0)
+    as_list(name_of(x.lists@[0].0))
 }
 
 /// A column set beside one that the row has not goes with the drop of that one alone.
@@ -163,7 +163,7 @@ proof fn lemma_row_dropped(
         expands(q, t, s, row, super::hidden::dropped_all(all_hidden(x), o)),
 {
     let u = listed_table(q, t, x);
-    let name = list_of(x.lists@[0].0)->0;
+    let name = name_of(x.lists@[0].0);
     let h = hidden_of(x);
     let gone = all_hidden(x);
     let urow = with(row, h, v);
@@ -308,7 +308,7 @@ proof fn lemma_applied_rows(
     let u = listed_table(q, t, x);
     let gone = all_hidden(x);
     let out = super::hidden::dropped_all(gone, f);
-    let name = list_of(x.lists@[0].0)->0;
+    let name = name_of(x.lists@[0].0);
     let hid = hidden_of(x);
     assert(name_of(x.lists@[0].0) == name);
     let g = choose|g: Fate<Seq<Record>>| #[trigger]
@@ -426,12 +426,12 @@ proof fn lemma_applied_is(q: Asked, t: Tabled, x: Expand, s: Stage)
     ensures
         well_listed(t, x),
         expanded(q, t, s).may == then(t.may, expand_rows(q, t, s)),
-        expanded(q, t, s).columns == set_column(t.columns, list_of(x.lists@[0].0)->0, Type::Dyn),
+        expanded(q, t, s).columns == set_column(t.columns, name_of(x.lists@[0].0), Type::Dyn),
         expanded(q, t, s).open == t.open,
         expanded(q, t, s).stored == t.stored,
         expanded(q, t, s).given == t.given,
 {
-    let name = list_of(x.lists@[0].0)->0;
+    let name = name_of(x.lists@[0].0);
     assert(list_name(t, x.lists@[0].0) == Some(name));
     assert(well_listed(t, x));
     reveal_with_fuel(listed_columns, 2);
@@ -467,7 +467,7 @@ pub(in crate::kql) proof fn lemma_applied_last(
     let u = listed_table(q, t, x);
     let v = held_table(q, u, y);
     let made = expanded(q, t, s);
-    let name = list_of(x.lists@[0].0)->0;
+    let name = name_of(x.lists@[0].0);
     let h = hidden_of(x);
     let cols = all_hidden(x);
     lemma_applied_is(q, t, x, s);
@@ -609,7 +609,6 @@ pub(in crate::kql) proof fn lemma_applied_column_walk(
         assert(y.lists@.len() == 1);
         assert(y.index is None);
         assert(name_of(y.lists@[0].0) == name_of(x.lists@[0].0));
-        assert(name_of(x.lists@[0].0) == name);
         reveal_with_fuel(super::spread::spread_columns, 2);
         assert(known(to.columns@) == u.columns);
         assert(at_work(k, to, q, u));

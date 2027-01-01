@@ -71,12 +71,6 @@ const MOST_WRITTEN_AGAIN: usize = 500;
 /// The large arguments of a call, each with the name of the element that holds it.
 pub(super) type Held = Vec<(String, Term)>;
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The name of the element that holds the argument at a place.

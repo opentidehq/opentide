@@ -44,11 +44,6 @@ use crate::told::groups::{
 use crate::told::windowed::ones;
 use crate::told::{alike as same_scope, gives};
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- what is written, and how it is read ----

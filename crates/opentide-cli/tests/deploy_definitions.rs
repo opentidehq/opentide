@@ -18,6 +18,7 @@ mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
 use cli::Cli;
+use isolate::git;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -3692,4 +3693,73 @@ fn drift_reports_an_entry_two_tenants_share_once() {
         .map(|row| text(row, "tenant"))
         .collect();
     assert_eq!(tenants, ["eu3"], "{out}\n{err}");
+}
+
+/// Both workspaces' state files name a list and an append: a full run of the
+/// one whose file dropped them neither retires nor deletes them from the
+/// backend the other has them on (#6106).
+#[test]
+fn an_entry_another_workspaces_state_names_is_neither_retired_nor_deleted() {
+    let held = [
+        json!({"append": false, "id": "13", "kind": "list", "name": "gone_list", "version": 1}),
+        json!({"append": true, "id": "14", "kind": "list", "name": "gone_list", "version": 1}),
+    ];
+    for (theirs, shared) in [(true, true), (false, false)] {
+        let tenant = Tenant::new();
+        tenant.hold("list", 13, "gone_list", false, json!({"items": ["x"]}));
+        tenant.hold("list", 14, "gone_list", true, json!({"items": ["z"]}));
+        let (rt, server) = serve(&tenant);
+        let top = tempfile::tempdir().unwrap();
+        let (a, b) = (top.path().join("a"), top.path().join("b"));
+        for dir in [&a, &b] {
+            let made = workspace(&server.uri(), CI_RUNNERS, &[]);
+            std::fs::rename(made.path(), dir).unwrap();
+        }
+        record(&a, &held);
+        if theirs {
+            record(&b, &held);
+        }
+        git(top.path(), &["init", "-q", "-b", "main"]);
+        git(top.path(), &["add", "-A"]);
+        git(top.path(), &["commit", "-q", "-m", "two workspaces"]);
+        snapshot_of_gone_list(&a);
+        let (code, document, err) = json_run(&a, &["--retire-definitions"]);
+        assert_eq!(code, 0, "{document:?}\n{err}");
+        let deletes: Vec<String> = sent(&rt, &server)
+            .into_iter()
+            .filter(|request| request.starts_with("DELETE "))
+            .collect();
+        assert_eq!(deletes.is_empty(), shared, "{deletes:?}");
+        assert_eq!(tenant.ids("list").contains(&13), shared);
+        assert_eq!(tenant.ids("list").contains(&14), shared);
+        assert_eq!(
+            document
+                .to_compact()
+                .contains("the deployment state of the workspace b/ of the repository names it"),
+            shared,
+            "{}",
+            document.to_compact()
+        );
+    }
+}
+
+/// The committed snapshot that names `gone_list` nowhere but in itself.
+fn snapshot_of_gone_list(ws: &Path) {
+    let folder = ws.join(".opentide/catalogs/sysdig/eu3");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file, body) in [
+        (
+            "meta.json",
+            r#"{"taken":"2026-12-11T00:00:00Z","tenant":"eu3","url":"https://sysdig.invalid"}"#,
+        ),
+        ("policies.json", "[]"),
+        ("rules.json", "[]"),
+        ("macros.json", "[]"),
+        (
+            "lists.json",
+            r#"[{"appends":[14],"ids":[13,14],"items":["x","z"],"managed":[],"name":"gone_list"}]"#,
+        ),
+    ] {
+        std::fs::write(folder.join(file), body).unwrap();
+    }
 }

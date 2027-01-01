@@ -41,12 +41,6 @@ use crate::made::{Reads as _, each, plainly, put_in, says_term, terms_say};
 use crate::told::worth;
 use crate::words::{Fraction, Kind};
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// `cast` to a type, with the length that a number is counted in.

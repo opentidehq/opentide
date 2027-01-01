@@ -53,12 +53,6 @@ use opentide_semantics::text::read_number;
 use opentide_semantics::value::{Text, Value, key, keys, listed, one, texts, two_to};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The calls of `in` that are proved: with a value and another at least.

@@ -44,10 +44,6 @@ use crate::made::nodes::{each_row, is_node, lemma_values_says};
 use crate::made::{dressed, each, each_pair, lemma_dressed_plan, says_plan};
 use crate::told::plans::lemma_node;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What a FROM is told -----------------------------------------------------------------

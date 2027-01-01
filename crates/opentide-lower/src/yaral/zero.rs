@@ -60,11 +60,6 @@ use crate::tested::lemma_yes;
 use crate::told::{alike, gives, lemma_each, tells, true_when, worth};
 use crate::words::{Case, Elements, Quantor, Truth};
 
-/// The names of a test's options, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a value is one that the schema's type says, or none: that an event has it so is of the

@@ -38,10 +38,6 @@ use crate::told::rows::{directions, is_sorted, lemma_filter_on, lemma_map_on, se
 use crate::told::windows::{lemma_numbered_on, numbered};
 use crate::told::{gives, kept, tells, true_when, worth};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- How they are read

@@ -1402,10 +1402,10 @@ impl Pattern {
             }
             proof! {
                 assert(step_syms(out@) =~= step_syms(was) + part_syms(self.0@[n as int])) by {
-                    assert forall|i: int| 0 <= i < was.len() implies out@[i] == was[i] by {
+                    assert forall|i: int| 0 <= i < was.len() implies out@[i] == #[trigger] was[i] by {
                         assert(out@.take(was.len() as int)[i] == was[i]);
                     }
-                    assert forall|i: int| was.len() <= i < out@.len() implies step_sym(out@[i]) == part_syms(self.0@[n as int])[i - was.len()] by {
+                    assert forall|i: int| was.len() <= i < out@.len() implies step_sym(#[trigger] out@[i]) == part_syms(self.0@[n as int])[i - was.len()] by {
                         let j = i - was.len();
                         assert(out@[was.len() + j] == out@[i]);
                     }

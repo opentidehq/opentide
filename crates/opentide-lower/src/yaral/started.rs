@@ -1396,7 +1396,7 @@ proof fn lemma_all_once(at: Seq<int>)
     let all = vstd::set_lib::set_int_range(0, n);
     vstd::set_lib::lemma_int_range(0, n);
     assert(all.subset_of(at.to_set())) by {
-        assert forall|k: int| all.contains(k) implies at.to_set().contains(k) by {
+        assert forall|k: int| #[trigger] all.contains(k) implies at.to_set().contains(k) by {
             assert(at.contains(k));
         }
     }

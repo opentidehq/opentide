@@ -21,10 +21,6 @@ use opentide_semantics::value::{Record, Value};
 use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The way each part of the order of a `keep` goes: the earliest first and what has no value
