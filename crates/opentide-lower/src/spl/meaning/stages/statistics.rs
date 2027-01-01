@@ -559,7 +559,7 @@ pub open spec fn first_of(t: Text, of: spec_fn(char) -> bool) -> nat
 pub open spec fn decimals(t: Text) -> nat {
     let point = first_of(t, |c: char| c == '.');
     if point < t.len() {
-        leading(t.skip(point + 1))
+        leading(t.skip(point as int + 1))
     } else {
         0
     }
@@ -571,7 +571,7 @@ pub open spec fn power_read(t: Text) -> int {
     if from >= t.len() || t[from as int] == '+' {
         0
     } else if t[from as int] == '-' {
-        -(digits_value(t.skip(from + 1)) as int)
+        -(digits_value(t.skip(from as int + 1)) as int)
     } else {
         digits_value(t.skip(from as int)) as int
     }

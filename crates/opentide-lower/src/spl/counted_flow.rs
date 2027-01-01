@@ -1293,6 +1293,39 @@ proof fn lemma_shares_add(a: Seq<Value>, before: Seq<Value>, b: Seq<Value>, mine
     }
 }
 
+/// Of no row nothing is read.
+#[verifier::spinoff_prover]
+proof fn lemma_no_shares(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    table: Tuples,
+    members: Seq<int>,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        members.len() == 0,
+    ensures
+        shares_as(
+            opentide_semantics::function::present(read_by(table, members, each, value)),
+            held_in(s, cols, rows_at(table, members), ask.of),
+        ),
+{
+    hide(numbers_in);
+    hide(unblanked);
+    assert(read_by(table, members, each, value) =~= Seq::empty()) by {
+        reveal(read_by);
+    }
+    reveal(Seq::filter);
+    assert(rows_at(table, members) =~= Seq::empty());
+    let held = held_in(s, cols, rows_at(table, members), ask.of);
+    assert(held =~= Seq::empty());
+    assert(held.filter(unblanked()) =~= Seq::empty());
+    assert(opentide_semantics::function::present(read_by(table, members, each, value))
+        =~= Seq::empty());
+}
+
 /// The numbers of the rows of a percentile, one row after another.
 #[verifier::spinoff_prover]
 proof fn lemma_read_shares(
@@ -1325,20 +1358,11 @@ proof fn lemma_read_shares(
     hide(numbers_in);
     hide(unblanked);
     hide(small_numbers);
+    hide(are_bare);
+    hide(are_unclocked);
     if members.len() == 0 {
-        assert(read_by(table, members, each, value) =~= Seq::empty()) by {
-            reveal(read_by);
-        }
-        reveal(Seq::filter);
-        assert(rows_at(table, members) =~= Seq::empty());
-        let held = held_in(s, cols, rows_at(table, members), ask.of);
-        assert(held =~= Seq::empty());
-        assert(held.filter(unblanked()) =~= Seq::empty());
-        assert(opentide_semantics::function::present(read_by(table, members, each, value))
-            =~= Seq::empty());
+        lemma_no_shares(s, cols, ask, each, table, members, value);
     } else {
-        hide(are_bare);
-        hide(are_unclocked);
         let front = members.drop_last();
         assert(all_in(table, front, good)) by {
             assert forall|k: int| 0 <= k < front.len() implies 0 <= #[trigger] front[k]
