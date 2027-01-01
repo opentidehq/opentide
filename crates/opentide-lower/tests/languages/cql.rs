@@ -2318,6 +2318,18 @@ fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
 }
 
 #[test]
+fn a_parsed_time_with_a_zone_takes_a_year_as_a_number_is_held() {
+    // Only a number at the year's place can be a year past what a time holds.
+    for format in ["yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy", "HH:mm:ss dd.MM.yyyy"] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{format}\", field=t, timezone=\"Europe/Paris\")"
+        ));
+        assert!(lowered.contains("\"type_of\""), "{format}: {lowered}");
+        assert!(!lowered.contains("^-?[0-9]+$"), "{format}: {lowered}");
+    }
+}
+
+#[test]
 fn the_letters_of_a_java_pattern_of_digits_are_read_as_java_has_them() {
     for (pattern, format) in [
         ("yyyy-MM-dd HH:mm:ss.SSS", "%Y-%m-%d %H:%M:%S.%3f"),

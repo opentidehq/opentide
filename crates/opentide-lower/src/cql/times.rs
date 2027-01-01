@@ -54,10 +54,12 @@ mod dates;
 mod epochs;
 mod made;
 pub(super) mod pattern;
+mod places;
 pub(super) mod shown;
 mod stamps;
 mod weeks;
 pub(super) mod written;
+mod zoned;
 #[cfg(verus_keep_ghost)]
 use made::{
     lemma_edge_worth, lemma_nanos, lemma_now_worth, lemma_part_worth, lemma_window, reads_as,
