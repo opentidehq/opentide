@@ -448,7 +448,7 @@ proof fn lemma_side_word(side: TextSide)
 }
 
 /// Two sets of the same characters trim the same.
-proof fn lemma_start_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
+pub(super) proof fn lemma_start_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
     requires
         forall|c: char| #[trigger] a(c) == b(c),
     ensures
@@ -462,7 +462,7 @@ proof fn lemma_start_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -
 }
 
 /// The same at the end.
-proof fn lemma_end_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
+pub(super) proof fn lemma_end_alike(s: Text, a: spec_fn(char) -> bool, b: spec_fn(char) -> bool)
     requires
         forall|c: char| #[trigger] a(c) == b(c),
     ensures

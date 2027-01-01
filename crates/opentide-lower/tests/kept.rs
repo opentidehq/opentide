@@ -1568,12 +1568,31 @@ fn spl_cuts_calls_within_calls() {
         ("split(", ",\"a\")"),
         ("if(in(", ",\"a\",b),1,2)"),
         ("replace(lower(", "),\"^a*\",\"b\")"),
+        ("tonumber(", ")"),
+        ("round(", ",2)"),
+        ("abs(", ")"),
+        ("max(", ",1)"),
+        ("bit_or(", ",1)"),
+        ("if(isint(", "),u,\"x\")"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));
             let query = format!("index=main | eval x={call} | where y=\"1\"");
             assert!(lower("spl", &query).as_drafted, "{many} of {open}");
         }
+    }
+    // As deep as people write them, they are translated.
+    for value in [
+        "bit_or(bit_or(bit_or(a,b),c),d)",
+        "bit_and(bit_or(a,4),255)",
+        "max(max(a,b),c)",
+        "max(a,b,c,d,e,f)",
+        "round(round(a/b,4)*100,2)",
+        "round(max(a,b)/1024,2)",
+        "tonumber(tonumber(tonumber(a)))",
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(lowered.as_drafted && lowered.large.is_empty(), "{value}");
     }
     // Both sides of the comparison are written twice.
     for many in [1, 2, 5, 12, 20, 40, 100] {
@@ -1594,6 +1613,7 @@ fn spl_keeps_a_long_choice() {
         format!("validate({})", join(&|i| format!("u!=\"a{i}\",\"b{i}\""))),
         format!("coalesce({})", join(&|i| format!("f{i}"))),
         format!("if(in(u,{}),1,2)", join(&|i| format!("\"a{i}\""))),
+        format!("max({})", join(&|i| format!("f{i}"))),
     ] {
         let lowered = lower("spl", &format!("index=main | eval x={value}"));
         assert!(

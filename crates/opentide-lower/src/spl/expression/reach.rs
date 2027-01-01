@@ -6,6 +6,8 @@
 #[cfg(verus_keep_ghost)]
 use super::addresses::writes_plainly;
 #[cfg(verus_keep_ghost)]
+use super::numbers_said::numbers_reached;
+#[cfg(verus_keep_ghost)]
 use super::{Meant, told_made};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::On;
@@ -153,16 +155,21 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
             0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
         Says::Any(parts) => forall|i: int|
             0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
-        Says::Call(name, parts) => forall|i: int|
-            0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]) && in_64(
-                told_made(on, parts@[i]),
-            ) && (parts@.len() > 1 ==> case_held(told_made(on, parts@[0]), parts@[1])) && (name@
-                == "cidrmatch"@ && parts@.len() == 2 ==> writes_plainly(told_made(on, parts@[1])))
-                && (name@ == "in"@ || name@ == "replace"@ ==> reads_back(told_made(on, parts@[i])))
-                && (name@ == "in"@ && i > 0 ==> are_as_many(
-                told_made(on, parts@[0]),
-                told_made(on, parts@[i]),
-            )),
+        Says::Call(name, parts) => {
+            &&& forall|i: int|
+                0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]) && in_64(
+                    told_made(on, parts@[i]),
+                ) && (parts@.len() > 1 ==> case_held(told_made(on, parts@[0]), parts@[1])) && (name@
+                    == "cidrmatch"@ && parts@.len() == 2 ==> writes_plainly(
+                    told_made(on, parts@[1]),
+                )) && (name@ == "in"@ || name@ == "replace"@ ==> reads_back(
+                    told_made(on, parts@[i]),
+                )) && (name@ == "in"@ && i > 0 ==> are_as_many(
+                    told_made(on, parts@[0]),
+                    told_made(on, parts@[i]),
+                ))
+            &&& numbers_reached(name@, parts@.map_values(|e: Expr| told_made(on, e)), parts@)
+        },
         Says::Not(a) => in_reach(on, *a),
         Says::Plus(a) => in_reach(on, *a),
         Says::Minus(a) => in_reach(on, *a) && negates(told_made(on, *a)),
@@ -269,6 +276,22 @@ pub(in crate::spl) proof fn lemma_reach_many(on: On, of: Expr, i: int)
             assert(in_reach(on, args@[i]));
         }
     }
+}
+
+/// And what a function of numbers computes is held.
+pub(in crate::spl) proof fn lemma_reach_numbers(on: On, of: Expr)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> numbers_reached(
+            name@,
+            args@.map_values(|e: Expr| told_made(on, e)),
+            args@,
+        ),
+{
+    hide(numbers_reached);
+    reveal(told_reach);
+    assert(in_reach(on, of));
 }
 
 /// The same of the operands of `AND`, `OR`, `IN` and a chain, and of the arguments of a call.

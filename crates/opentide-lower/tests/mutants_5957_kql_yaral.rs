@@ -1,0 +1,43 @@
+//! Kusto's `parse` and the names of YARA-L's nested elements (#5957).
+
+use opentide_kql::Dialect;
+use opentide_lower::{kql, yaral};
+
+/// The test that `parse` works out once, without where its parts are.
+fn fits(query: &str) -> String {
+    let written = kql::lower(query, Dialect::Sentinel)
+        .unwrap_or_else(|e| panic!("{query}: {e}"))
+        .module
+        .write();
+    let after = written
+        .split_once(r#"["parse::fits","#)
+        .map_or("", |(_, after)| after);
+    after
+        .split_once(r#""set":[["n","#)
+        .map_or("", |(before, _)| before)
+        .to_owned()
+}
+
+/// A value that is not of its type empties every column, unless `parse` is relaxed.
+#[test]
+fn a_typed_column_is_part_of_the_match_unless_parse_is_relaxed() {
+    let strict = fits(r#"T | parse x with "n=" n:long"#);
+    assert!(strict.starts_with(r#"{"bool":{"all":["#), "{strict}");
+    assert!(strict.contains(r#"{"present":"#), "{strict}");
+    for query in [
+        r#"T | parse x with "n=" n:string"#,
+        r#"T | parse kind=relaxed x with "n=" n:long"#,
+    ] {
+        let of = fits(query);
+        assert!(of.starts_with(r#"{"bool":{"test":"#), "{of}");
+        assert!(!of.contains(r#"{"present":"#), "{of}");
+    }
+}
+
+/// A list in a list: each level has a name of its own.
+#[test]
+fn the_elements_of_a_list_in_a_list_have_names_of_their_own() {
+    let lowered = yaral::lower(r#"ip = "1""#).unwrap_or_else(|e| panic!("{e:?}"));
+    let written = lowered.module.write();
+    assert!(written.contains(r#""as":"$m2""#), "{written}");
+}
