@@ -466,10 +466,13 @@ pub(super) fn groups(pattern: &str) -> usize {
     while i < all.len() {
         match all[i] {
             '\\' => {
+                proof! {
+                    if i + 1 >= all@.len() {
+                        assert(groups_from(all@, i + 2, class) == 0);
+                    }
+                }
                 if i + 1 < all.len() {
                     i += 1;
-                } else {
-                    proof! { assert(groups_from(all@, i + 2, class) == 0); }
                 }
             }
             '[' => class = true,

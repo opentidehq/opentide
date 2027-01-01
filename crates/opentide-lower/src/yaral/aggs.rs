@@ -381,16 +381,15 @@ impl Lowering<'_, '_> {
                 lemma_each_shared(*self, name@, sharing@, inputs@, each@);
             }
         }
-        let Some(there) = self.all_there(&each, place) else {
-            proof! {
-                if shared_have_ids(*self, name@) {
-                    assert forall|row: Record| #[trigger] shared_there(*self, row, name@) by {
-                        assert(all_have(*self, row, each@));
-                    }
+        let there = self.all_there(&each, place);
+        proof! {
+            if there is None && shared_have_ids(*self, name@) {
+                assert forall|row: Record| #[trigger] shared_there(*self, row, name@) by {
+                    assert(all_have(*self, row, each@));
                 }
             }
-            return None;
-        };
+        }
+        let there = there?;
         proof! {
             if shared_have_ids(*self, name@) {
                 assert forall|w: World, s: Scope| #[trigger]
@@ -852,16 +851,15 @@ impl Lowering<'_, '_> {
                 lemma_one_set(*self, sets@);
             }
         }
-        let Some(there) = self.all_there(&sets, place) else {
-            proof! {
-                if kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
-                    assert forall|row: Record| #[trigger] has_one_of(*self, row, read_by(needs@)) by {
-                        assert(all_have(*self, row, sets@));
-                    }
+        let there = self.all_there(&sets, place);
+        proof! {
+            if there is None && kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
+                assert forall|row: Record| #[trigger] has_one_of(*self, row, read_by(needs@)) by {
+                    assert(all_have(*self, row, sets@));
                 }
             }
-            return None;
-        };
+        }
+        let there = there?;
         proof! {
             if kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
                 assert forall|w: World, s: Scope| #[trigger]

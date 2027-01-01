@@ -472,10 +472,9 @@ impl Lowering<'_, '_> {
         ))]
         while n < parts.outcome.len() {
             proof! { assert(parts.outcome@[n as int] == parts.outcome[n as int]); }
-            if let Says::Part(e) = &parts.outcome[n].says {
-                if Self::aggregates_in(e) {
-                    return true;
-                }
+            match &parts.outcome[n].says {
+                Says::Part(e) if Self::aggregates_in(e) => return true,
+                _ => {}
             }
             n += 1;
         }

@@ -460,6 +460,10 @@ pub(super) open spec fn only_setup(was: Lowering<'_, '_>, is: Lowering<'_, '_>) 
         r is Some <==> excluded_on(*join) is Some,
         r matches Some(on) ==> (on.0@, pairs_of(on.1@)) == excluded_on(*join)->0,
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "one walk, with its proof")
+)]
 fn exclusion(join: &Part) -> Option<(String, Vec<(String, String)>)> {
     let mut keys: Vec<(String, String)> = Vec::new();
     let mut tables: Vec<String> = Vec::new();
@@ -669,6 +673,10 @@ impl Lowering<'_, '_> {
                     written_in(*self),
                 ),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     pub(super) fn graph(&self, input: usize, mut columns: Vec<String>, at: ByteSpan) -> Plan {
         proof_decl! {
             let ghost asked = views(columns@);
@@ -712,7 +720,13 @@ impl Lowering<'_, '_> {
                 assert(all.take(n + 1).last() == *mine@[n as int]);
             }
             proof_decl! { let ghost before = views(columns@); }
-            if let Some((_, keys)) = excluded(mine[n]) {
+            let out = excluded(mine[n]);
+            proof! {
+                if out is None {
+                    assert(field_names(*mine@[n as int]) =~= Seq::<Text>::empty());
+                }
+            }
+            if let Some((_, keys)) = out {
                 let mut k = 0;
                 proof_decl! { let ghost fields = field_names(*mine@[n as int]); }
                 proof! {
@@ -736,10 +750,6 @@ impl Lowering<'_, '_> {
                     k += 1;
                 }
                 proof! { assert(fields.take(k as int) =~= fields); }
-            } else {
-                proof! {
-                    assert(field_names(*mine@[n as int]) =~= Seq::<Text>::empty());
-                }
             }
             n += 1;
         }
@@ -838,7 +848,7 @@ fn excluded(operation: &Change) -> Option<(String, Vec<(String, String)>)> {
     ensures
         views(final(names)@) == with_one(views(old(names)@), one@),
 )]
-fn add_once(names: &mut Vec<String>, one: &String) {
+fn add_once(names: &mut Vec<String>, one: &str) {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -848,7 +858,7 @@ fn add_once(names: &mut Vec<String>, one: &String) {
         decreases names@.len() - i,
     ))]
     while i < names.len() {
-        if names[i].as_str() == one.as_str() {
+        if names[i].as_str() == one {
             proof! { assert(views(names@)[i as int] == one@); }
             return;
         }
@@ -859,7 +869,7 @@ fn add_once(names: &mut Vec<String>, one: &String) {
             assert(names@[k]@ != one@);
         }
     }
-    names.push(one.clone());
+    names.push(String::from_str(one));
     proof! { assert(views(names@) =~= views(old(names)@).push(one@)); }
 }
 

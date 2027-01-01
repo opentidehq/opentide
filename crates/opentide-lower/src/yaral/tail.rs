@@ -227,6 +227,10 @@ fn names_in(set: &[(String, Term)]) -> Vec<String> {
     ensures
         is_written_beside(r.formal(), plan.formal(), table@, set@, texts_of(joined@)),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "one walk, with its proof")
+)]
 fn written_beside(
     plan: Plan,
     table: &str,
@@ -269,6 +273,9 @@ fn written_beside(
             }
             assert(names_of(all).take(i + 1).drop_last() =~= names_of(all).take(i as int));
             assert(names_of(all).take(i + 1).last() == name@);
+            if there {
+                assert(names_of(all).take(i + 1).filter(kept) == names_of(all).take(i as int).filter(kept));
+            }
         }
         if !there {
             names.push(name.clone());
@@ -276,8 +283,6 @@ fn written_beside(
                 assert(texts_of(names@) =~= texts_of(before).push(name@));
                 assert(texts_of(names@) =~= names_of(all).take(i + 1).filter(kept));
             }
-        } else {
-            proof! { assert(names_of(all).take(i + 1).filter(kept) == names_of(all).take(i as int).filter(kept)); }
         }
         i += 1;
     }
@@ -342,16 +347,16 @@ fn written_beside(
     proof_decl! { let ghost (wide, returned) = (set@, back@); }
     let sets = plan.map(set).at(at, &[]);
     proof_decl! { let ghost sets_json = sets.formal(); }
-    let sent = sets.write(table).at(at, &[]);
-    proof_decl! { let ghost sent_json = sent.formal(); }
-    let held = sent.map(back).at(at, &[]);
+    let stored = sets.write(table).at(at, &[]);
+    proof_decl! { let ghost stored_json = stored.formal(); }
+    let held = stored.map(back).at(at, &[]);
     proof_decl! { let ghost held_json = held.formal(); }
     proof_decl! { let ghost gone = texts_of(names@); }
     let r = without(held, names, at);
     proof! {
         assert(is_step(sets_json, "map"@, set_members(plan.formal(), wide)));
-        assert(is_step(sent_json, "write"@, write_members(sets_json, table@)));
-        assert(is_step(held_json, "map"@, set_members(sent_json, returned)));
+        assert(is_step(stored_json, "write"@, write_members(sets_json, table@)));
+        assert(is_step(held_json, "map"@, set_members(stored_json, returned)));
         assert(is_step(r.formal(), "map"@, map_members(held_json, Seq::empty(), "drop"@, gone)));
         assert(beside_set(wide, all, texts_of(joined@)));
         assert(back_set(returned, texts_of(joined@)));
@@ -535,6 +540,10 @@ impl Lowering<'_, '_> {
         ensures
             tail_gives(*old(self), *final(self), *parts, grouped, r@),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     pub(super) fn tail(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
         let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
         let mut steps = Vec::new();
@@ -709,6 +718,10 @@ impl Lowering<'_, '_> {
                         false,
                     )
                 },
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
     )]
     fn shown_of_a_copy(&mut self, parts: &Query, ctx: Ctx, place: ByteSpan) -> Vec<Term> {
         let mut per: Vec<Term> = Vec::new();
@@ -908,6 +921,11 @@ impl Lowering<'_, '_> {
                         assert(call.args@.take(a + 1).last() == *argument);
                         lemma_valued_within(call.args@, a + 1);
                     }
+                    proof! {
+                        if argument.value is None {
+                            assert(values_of(call.args@.take(a + 1)) =~= values_of(call.args@.take(a as int)));
+                        }
+                    }
                     if let Some(value) = argument.value.as_ref() {
                         proof_decl! { let ghost (was, terms) = (*self, shown@); }
                         let term = self.value(value, ctx, 0);
@@ -925,10 +943,6 @@ impl Lowering<'_, '_> {
                             }
                             read = read.push(*value);
                             assert(read =~= done + values_of(call.args@.take(a + 1)));
-                        }
-                    } else {
-                        proof! {
-                            assert(values_of(call.args@.take(a + 1)) =~= values_of(call.args@.take(a as int)));
                         }
                     }
                     a += 1;
@@ -960,6 +974,10 @@ impl Lowering<'_, '_> {
             own < self.inputs@.len(),
         ensures
             shown_as_one(*self, own as int, at, old(steps)@, final(steps)@),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
     )]
     fn shown_alone(&self, own: usize, at: ByteSpan, steps: &mut Vec<(After, ByteSpan)>) {
         proof! { reveal_strlit(""); assert(""@ =~= Seq::<char>::empty()); }
@@ -1337,6 +1355,10 @@ impl Lowering<'_, '_> {
                 all_left(*old(self), of@, of_parts) && forall|name: Text|
                     #[trigger] is_listed(r@, name) <==> names_left(*old(self), of_parts, name)
                         && !is_mandatory_name(*old(self), name),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
     )]
     fn left_above(&mut self, of: &[Part]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
@@ -2266,6 +2288,10 @@ impl Lowering<'_, '_> {
                 &&& shows_step(*old(self), *final(self), ctx, *parts, final(steps)@.last().0)
             },
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     fn columns(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
         proof_decl! {
             let ghost first = *self;
@@ -2654,6 +2680,9 @@ fn add_made(set: &[(String, Term)], made: &[String], joined: &mut Vec<String>) {
             assert(found == is_listed(made@, name@));
             assert(names_of(set@).take(i + 1).drop_last() =~= names_of(set@).take(i as int));
             assert(names_of(set@).take(i + 1).last() == name@);
+            if !found {
+                assert(names_of(set@).take(i + 1).filter(p) == names_of(set@).take(i as int).filter(p));
+            }
         }
         if found {
             joined.push(name.clone());
@@ -2661,10 +2690,6 @@ fn add_made(set: &[(String, Term)], made: &[String], joined: &mut Vec<String>) {
                 assert(texts_of(joined@) =~= texts_of(before).push(name@));
                 assert(names_of(set@).take(i + 1).filter(p) == names_of(set@).take(i as int).filter(p).push(name@));
                 assert(texts_of(joined@) =~= was + names_of(set@).take(i + 1).filter(p));
-            }
-        } else {
-            proof! {
-                assert(names_of(set@).take(i + 1).filter(p) == names_of(set@).take(i as int).filter(p));
             }
         }
         i += 1;

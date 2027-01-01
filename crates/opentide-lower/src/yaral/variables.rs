@@ -847,6 +847,10 @@ impl Lowering<'_, '_> {
             btree_set_inv(&self.optional) ==> forall|name: Text| #[trigger]
                 has_text(r@, name) == is_apart_name(*self, *parts, sides@, name),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     fn find_apart(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
         let mut apart: Vec<bool> = Vec::new();
         let mut names = Names::none();

@@ -4601,6 +4601,10 @@ impl Lowering<'_, '_> {
                     )
             },
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
         let mut out: Vec<Argument> = Vec::new();
         proof_decl! {
@@ -4638,13 +4642,10 @@ impl Lowering<'_, '_> {
             proof_decl! { let ghost (before, had) = (*self, out@); }
             proof! { lemma_still(before); }
             let filter = match &argument.value {
-                Some(of) => {
-                    let name = match &argument.name {
-                        Some(name) => Some(name.as_str()),
-                        None => None,
-                    };
-                    is_filter(name, of)
-                }
+                Some(of) => match &argument.name {
+                    Some(name) => is_filter(Some(name.as_str()), of),
+                    None => is_filter(None, of),
+                },
                 None => false,
             };
             proof! {
@@ -5182,7 +5183,7 @@ impl Lowering<'_, '_> {
         let value = self.value(of, ctx, depth + 1);
         proof_decl! { let ghost read = value; }
         let open = self.case_of_letters(reading, call.nocase);
-        let group = if count == 1 { 1 } else { 0 };
+        let group = u32::from(count == 1);
         let r = found_by(&value, reading, group, every, open, place);
         proof! {
             if value_covered(*of, depth as nat + 1) && proved_in(was) && !was.search && !call.nocase {

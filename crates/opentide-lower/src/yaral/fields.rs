@@ -438,6 +438,10 @@ impl Path {
                     #![trigger worth(w, made.1, s, values_of(w, s, self.steps@, self.zero, first as int, k))]
                     worth(w, made.1, s, values_of(w, s, self.steps@, self.zero, first as int, k)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     fn values(&self, profile: &Profile, first: usize, at: ByteSpan) -> Option<(String, Term)> {
         let mut n = self.open.len();
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -540,6 +544,16 @@ impl Path {
             i += 1;
         }
         proof! { assert(names.take(levels@.len() as int) =~= names); }
+        proof! {
+            if levels@.len() == 0 {
+                assert(names =~= Seq::<Seq<char>>::empty());
+                if proved {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, under_keys(or_none(cell_of(s, column)), names)) by {
+                        assert(gives_below(w, s, list, column, names));
+                    }
+                }
+            }
+        }
         if !levels.is_empty() {
             proof_decl! { let ghost before = list; }
             list = or_empty(list, at);
@@ -550,12 +564,14 @@ impl Path {
                     }
                 }
             }
-        } else {
-            proof! {
-                assert(names =~= Seq::<Seq<char>>::empty());
+        }
+        proof! {
+            if rest@.len() == 0 {
                 if proved {
-                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, under_keys(or_none(cell_of(s, column)), names)) by {
-                        assert(gives_below(w, s, list, column, names));
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, values_of(w, s, self.steps@, self.zero, first as int, innermost as int)) by {
+                        let above_v = or_none(cell_of(s, column));
+                        assert(levels@.len() == innermost - first);
+                        assert(innermost + 1 == self.steps@.len());
                     }
                 }
             }
@@ -621,16 +637,6 @@ impl Path {
                         lemma_mapped_worth(w, bare_list, whole, "$value"@, value, s, v, f);
                         lemma_placed_worth(w, list, bare_list, s, over_each(v, f));
                         assert(over_each(v, f) == values_of(w, s, self.steps@, self.zero, first as int, innermost as int));
-                    }
-                }
-            }
-        } else {
-            proof! {
-                if proved {
-                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, values_of(w, s, self.steps@, self.zero, first as int, innermost as int)) by {
-                        let above_v = or_none(cell_of(s, column));
-                        assert(levels@.len() == innermost - first);
-                        assert(innermost + 1 == self.steps@.len());
                     }
                 }
             }
@@ -1799,6 +1805,11 @@ pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) 
                 }
             }
         }
+        proof! {
+            if time is None && all_fields(steps@) && timed {
+                assert(i + 1 < steps@.len());
+            }
+        }
         if let Some(time) = time {
             proof_decl! { let ghost of = time; }
             value = or_seconds(value, time, at);
@@ -1812,12 +1823,6 @@ pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) 
                         assert(worth(w, stepped, s, under_keys(v, names.take(i + 1))));
                         assert(worth(w, of, s, under_keys(v, names.take(i as int))));
                     }
-                }
-            }
-        } else {
-            proof! {
-                if all_fields(steps@) && timed {
-                    assert(i + 1 < steps@.len());
                 }
             }
         }
@@ -3081,6 +3086,10 @@ impl Input {
             r.levels@.len() > 0 && since_list(path.steps@).len() == 0 ==> forall|w: World, s: Scope, v: Value|
                 s.elements.contains_pair(element_name(r.levels@.len() - 1), v) ==> #[trigger] worth(w, r.leaf, s, v),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
+    )]
     pub(super) fn quantified(
         &mut self,
         profile: &Profile,
@@ -3107,6 +3116,9 @@ impl Input {
             proof! {
                 assert(path.steps@.take(i + 1).drop_last() =~= path.steps@.take(i as int));
                 assert(path.steps@.take(i + 1).last() == path.steps@[i as int]);
+                if !is_a_list(path.steps@[i as int]) {
+                    assert(since_list(path.steps@.take(i + 1)) =~= path.steps@.subrange(from as int, i + 1));
+                }
             }
             if matches!(path.steps[i], Step::Field { repeated: true, .. }) {
                 let part = slice_subrange(path.steps.as_slice(), from, i + 1);
@@ -3123,11 +3135,6 @@ impl Input {
                     assert(since_list(path.steps@.take(i + 1)) =~= path.steps@.subrange(i + 1, i + 1));
                 }
                 from = i + 1;
-            } else {
-                proof! {
-                    assert(!is_a_list(path.steps@[i as int]));
-                    assert(since_list(path.steps@.take(i + 1)) =~= path.steps@.subrange(from as int, i + 1));
-                }
             }
             i += 1;
         }
@@ -3415,6 +3422,11 @@ impl Input {
                     }
                     i += 1;
                 }
+                proof! {
+                    if i < out@.len() {
+                        assert(out@[i as int]@ == set@[c as int].0@);
+                    }
+                }
                 if i == out.len() {
                     proof_decl! { let ghost before = out@; }
                     out.push(name.clone());
@@ -3426,8 +3438,6 @@ impl Input {
                             assert(out@[k] == before[k]);
                         }
                     }
-                } else {
-                    proof! { assert(out@[i as int]@ == set@[c as int].0@); }
                 }
                 c += 1;
             }

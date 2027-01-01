@@ -538,13 +538,7 @@ fn param(name: &str, at: ByteSpan) -> Term {
     ensures
         says_meets(r, nanos(seconds)),
 )]
-fn meeting(
-    from: &Term,
-    to: &Term,
-    start: &Term,
-    end: &Term,
-    at: ByteSpan,
-) -> Predicate {
+fn meeting(from: &Term, to: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate {
     proof_with!(Ghost(Sign::Le));
     let ordered = on_side(from, Op::Le, to, at);
     proof_with!(Ghost(Sign::Le));

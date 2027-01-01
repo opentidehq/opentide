@@ -153,10 +153,6 @@ impl Lowering<'_, '_> {
             },
         decreases *expr, 6nat, 2nat,
     )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(clippy::too_many_lines, reason = "one walk, with its proof")
-    )]
     pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
         proof_decl! { let ghost was = *self; }
         proof! { lemma_still(was); }

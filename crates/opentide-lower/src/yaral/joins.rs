@@ -2029,9 +2029,7 @@ impl Lowering<'_, '_> {
             },
     )]
     fn with_all_zeros(&self, result: Option<Plan>, order: &[usize], at: ByteSpan) -> Option<Plan> {
-        let Some(joined) = result else {
-            return None;
-        };
+        let joined = result?;
         proof_decl! { let ghost from = joined.formal(); }
         let mut made = joined;
         let mut i = 0;
@@ -2126,10 +2124,7 @@ impl Lowering<'_, '_> {
         ))]
         while n < chains.len() {
             let chain = &chains[n];
-            let start = match &result {
-                Some(plan) => Some(plan.again()),
-                None => None,
-            };
+            let start = result.as_ref().map(Plan::again);
             proof_decl! {
                 let ghost before = made@;
                 let ghost (had, asked) = (got, tests);
@@ -2173,18 +2168,18 @@ impl Lowering<'_, '_> {
             n += 1;
         }
         proof_decl! { let ghost parts = made@; }
-        let r = if made.len() > 1 {
-            let union = Plan::union(made);
-            proof_decl! { let ghost bare = union.formal(); }
-            let union = union.at(at, &[]);
-            proof! {
-                assert(dressed(union.formal(), bare));
+        let r = match made.len() {
+            0 => result,
+            1 => made.pop(),
+            _ => {
+                let union = Plan::union(made);
+                proof_decl! { let ghost bare = union.formal(); }
+                let union = union.at(at, &[]);
+                proof! {
+                    assert(dressed(union.formal(), bare));
+                }
+                Some(union)
             }
-            Some(union)
-        } else if made.len() == 1 {
-            made.pop()
-        } else {
-            result
         };
         proof! {
             assert(are_kept(parts, got, tests));
@@ -2409,6 +2404,10 @@ impl Lowering<'_, '_> {
                 ==> r is Some && exists|link: Link| #[trigger] joined_by(
                     *self, *events, window_of(window), chain@[0].0, chain@[0].1@, taken@,
                     (r->0.formal(), result->0.formal(), plans@[chain@[0].0 as int].formal()), link),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
     )]
     fn chained(
         &self,
