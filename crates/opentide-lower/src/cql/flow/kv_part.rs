@@ -15,8 +15,8 @@ use vstd::prelude::*;
 use super::super::stages::parsed::{kv_bare, kv_end, kv_key, kv_plain, kv_value, other_space, run};
 #[cfg(verus_keep_ghost)]
 use super::kv_regex::{
-    Class, Classes, angle_free, down, fits, forms, lemma_down_first, lemma_one, lemma_run,
-    lemma_run_end, lemma_run_to, lemma_some, many, one, row, run_end, taken, value,
+    Class, Classes, down, fits, forms, lemma_down_first, lemma_one, lemma_run, lemma_run_end,
+    lemma_run_to, lemma_some, many, one, row, run_end, taken, value,
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_repeat::{first, place, reaches, stops};
@@ -618,7 +618,6 @@ proof fn lemma_given(k: Classes, m: More, once: bool, s: Text, st: State)
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         st.at < s.len(),
         kv_value(s.skip(st.at as int), '=') is Some,
     ensures
@@ -699,7 +698,6 @@ proof fn lemma_given(k: Classes, m: More, once: bool, s: Text, st: State)
             assert(s[i] == after[i - p]);
             assert(bare(after[i - p]));
             assert(!other_space(s[i]));
-            assert(s[i] != '<' && s[i] != '>');
         }
         if end < s.len() {
             assert(s[end as int] == after[n as int]);
@@ -729,7 +727,6 @@ pub proof fn lemma_pair(k: Classes, m: More, once: bool, s: Text, st: State, w: 
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         pair_at(s, st.at, w, end),
     ensures
         stops(part(k, m, once), k.ends, s, st, end),

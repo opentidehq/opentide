@@ -735,7 +735,7 @@ proof fn lemma_behind(a: Text, b: Text, rest: Option<Text>)
 }
 
 /// The flags of an operator that searches by a regular expression.
-spec fn flags_of(op: means::Op) -> Text {
+pub(super) open(super) spec fn flags_of(op: means::Op) -> Text {
     match op {
         means::Op::Regex(_, flags, _) => flags,
         _ => Seq::empty(),
@@ -824,7 +824,7 @@ proof fn lemma_compared_as_texts(
 
 /// A regular expression is found in a value's text as the definition's operator
 /// says.
-proof fn lemma_regex_compare(
+pub(super) proof fn lemma_regex_compare(
     e: opentide_semantics::env::Env,
     own: Map<Text, Text>,
     op: means::Op,

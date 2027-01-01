@@ -31,6 +31,7 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::cells::{cell, lemma_one_twice, lemma_reads_itself};
+use super::expression::lines::in_lines;
 #[cfg(verus_keep_ghost)]
 use super::extracted_said::lemma_field_cell;
 #[cfg(verus_keep_ghost)]
@@ -535,13 +536,18 @@ fn other_keys(item: &SortKey, table: &Table) -> Option<Vec<Term>> {
     if matches!(kind, Kind::Time) {
         return Some(vec![read]);
     }
-    let cast = |to: &str| Term::call("cast", vec![read.again()]).with("to", to);
+    // Several values are one text, a line feed between them.
+    let text = || {
+        let list = table.column(&item.name).list;
+        let field = read.again();
+        if list { in_lines(field) } else { field }
+    };
     Some(match how {
         "num" if matches!(kind, Kind::Num) => vec![read],
-        "num" => vec![cast("real")],
-        "str" => vec![read],
-        "ip" => vec![cast("ip")],
-        "auto" => natural(&read).into(),
+        "num" => super::stages::numeric(&text()).into(),
+        "str" => vec![text()],
+        "ip" => vec![Term::call("cast", vec![text()]).with("to", "ip")],
+        "auto" => natural(&text()).into(),
         _ => return None,
     })
 }

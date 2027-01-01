@@ -87,6 +87,16 @@ pub(in crate::spl) open spec fn listed_of(table: Table) -> Seq<Text> {
     }
 }
 
+/// The names beside the known columns that are written again: the listed ones, and, where not
+/// every column of the table is known, those that the search names from its `join` on.
+pub(in crate::spl) open spec fn listed_with(table: Table, named: Seq<Text>) -> Seq<Text> {
+    if cols_of(table).closed {
+        listed_of(table)
+    } else {
+        listed_of(table) + named
+    }
+}
+
 /// Whether a column of times is one of seconds beside another table, which has no times there.
 pub(in crate::spl) open spec fn is_counted(a: Layout, b: Layout, name: Text) -> bool {
     b.known[name].kind is Time && may_have(a, name) && !(known_of(a, name).kind is Time)
@@ -326,21 +336,65 @@ spec fn are_gone(b: Layout, drop: means::Naming) -> bool {
 } // verus!
 
 // ---- The code
+/// Each of `more` after those of `to`.
+#[verus_spec(
+    ensures
+        texts_of(final(to)@) == texts_of(old(to)@) + texts_of(more@),
+)]
+fn push_names(to: &mut Vec<String>, more: &[String]) {
+    proof_decl! { let ghost was = texts_of(to@); }
+    let mut i = 0;
+    proof! { assert(was + texts_of(more@.take(0)) =~= was); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= more@.len(),
+            texts_of(to@) == was + texts_of(more@.take(i as int)),
+        decreases more@.len() - i,
+    ))]
+    while i < more.len() {
+        let name = more[i].as_str();
+        push_name(to, name);
+        proof! {
+            assert(texts_of(more@.take(i + 1)) =~= texts_of(more@.take(i as int)).push(name@));
+            assert((was + texts_of(more@.take(i as int))).push(name@) =~= was + texts_of(more@.take(i + 1)));
+        }
+        i += 1;
+    }
+    proof! { assert(more@.take(more@.len() as int) =~= more@); }
+}
+
+/// The names beside the known columns: see [`listed_with`].
+#[verus_spec(r =>
+    ensures
+        texts_of(r@) == listed_with(*right, texts_of(later@)),
+)]
+fn beside_the_known(right: &Table, later: &[String]) -> Vec<String> {
+    let mut r: Vec<String> = Vec::new();
+    if let Some(names) = &right.listed {
+        push_names(&mut r, as_slice(names));
+    }
+    proof! { assert(texts_of(r@) =~= listed_of(*right)); }
+    if !right.closed {
+        push_names(&mut r, later);
+    }
+    r
+}
+
 /// The names of the columns that are written again.
 #[verus_spec(r =>
     ensures
         texts_of(r@).no_duplicates(),
-        forall|name: Text| #[trigger] texts_of(r@).contains(name) <==> is_lined(cols_of(*left), cols_of(*right), listed_of(*right), name),
+        forall|name: Text| #[trigger] texts_of(r@).contains(name) <==> is_lined(cols_of(*left), cols_of(*right), texts_of(names@), name),
 )]
-fn lined_names(right: &Table, left: &Table) -> Vec<String> {
+fn lined_names(right: &Table, left: &Table, names: &[String]) -> Vec<String> {
     let mut r: Vec<String> = Vec::new();
     let all = right.columns.names();
-    proof_decl! { let ghost (a, b, more) = (cols_of(*left), cols_of(*right), listed_of(*right)); }
+    proof_decl! { let ghost (a, b, more) = (cols_of(*left), cols_of(*right), texts_of(names@)); }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= all@.len(),
-            a == cols_of(*left) && b == cols_of(*right) && more == listed_of(*right),
+            a == cols_of(*left) && b == cols_of(*right) && more == texts_of(names@),
             forall|name: Text| #[trigger] texts_of(all@).contains(name) <==> b.known.contains_key(name),
             texts_of(all@).no_duplicates(),
             texts_of(r@).no_duplicates(),
@@ -367,34 +421,31 @@ fn lined_names(right: &Table, left: &Table) -> Vec<String> {
         i += 1;
     }
     proof! { assert(all@.take(all@.len() as int) =~= all@); }
-    if let Some(names) = &right.listed {
-        let names = as_slice(names);
-        let mut i = 0;
-        proof! { assert(texts_of(names@.take(0)) =~= Seq::empty()); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= names@.len(),
-                more == texts_of(names@),
-                b == cols_of(*right),
-                texts_of(r@).no_duplicates(),
-                forall|name: Text| #[trigger] texts_of(r@).contains(name) <==> is_lined(a, b, more, name)
-                    && (b.known.contains_key(name) || texts_of(names@.take(i as int)).contains(name)),
-            decreases names@.len() - i,
-        ))]
-        while i < names.len() {
-            let name = names[i].as_str();
-            proof! {
-                assert(more[i as int] == name@);
-                assert(texts_of(names@.take(i + 1)) =~= texts_of(names@.take(i as int)).push(name@));
-                lemma_one_more(texts_of(names@.take(i as int)), name@);
-            }
-            if !is_internal(name) && !right.columns.contains_key(name) && !has(&r, name) {
-                push_name(&mut r, name);
-            }
-            i += 1;
+    i = 0;
+    proof! { assert(texts_of(names@.take(0)) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            more == texts_of(names@),
+            b == cols_of(*right),
+            texts_of(r@).no_duplicates(),
+            forall|name: Text| #[trigger] texts_of(r@).contains(name) <==> is_lined(a, b, more, name)
+                && (b.known.contains_key(name) || texts_of(names@.take(i as int)).contains(name)),
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        let name = names[i].as_str();
+        proof! {
+            assert(more[i as int] == name@);
+            assert(texts_of(names@.take(i + 1)) =~= texts_of(names@.take(i as int)).push(name@));
+            lemma_one_more(texts_of(names@.take(i as int)), name@);
         }
-        proof! { assert(names@.take(names@.len() as int) =~= names@); }
+        if !is_internal(name) && !right.columns.contains_key(name) && !has(&r, name) {
+            push_name(&mut r, name);
+        }
+        i += 1;
     }
+    proof! { assert(names@.take(names@.len() as int) =~= names@); }
     r
 }
 
@@ -701,15 +752,23 @@ impl Lowering<'_> {
         ensures
             flat_cols(cols_of(*left), cols_of(right), cols_of(r)),
             forall|may: spec_fn(Ground, Flow) -> bool| #[trigger] flows(*self, right, may) && right.order is Unknown
-                ==> flows(*self, r, flat_from(self.whole(), cols_of(right), listed_of(right), texts_of(fields@), may)),
+                ==> flows(*self, r, flat_from(self.whole(), cols_of(right), listed_with(right, texts_of(later@)), texts_of(fields@), may)),
     )]
-    pub(super) fn flattened(&self, right: Table, left: &Table, fields: &[String]) -> Table {
-        let lined = lined_names(&right, left);
+    pub(super) fn flattened(
+        &self,
+        right: Table,
+        left: &Table,
+        fields: &[String],
+        later: &[String],
+    ) -> Table {
+        let more = beside_the_known(&right, later);
+        let lined = lined_names(&right, left, &more);
         let keys = internal_ones(fields);
         let set = self.lines_written(&right, &lined, &keys);
         let (drop, like) = gone(&right);
         let columns = flat_columns(&right, left);
         proof_decl! { let ghost (from, made, gone, wild, p, q) = (right, set@, drop@, like@, texts_of(lined@), texts_of(keys@)); }
+        proof_decl! { let ghost listed = texts_of(more@); }
         let r = Table {
             plan: right.plan.moving_all(set, drop, like),
             columns,
@@ -723,8 +782,8 @@ impl Lowering<'_> {
             let drop = means::Naming { names: texts_of(gone), like: texts_of(wild) };
             lemma_maps_dropping(r.plan.formal(), from.plan.formal(), made, gone, wild);
             assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger] flows(*self, from, may) && from.order is Unknown
-                implies flows(*self, r, flat_from(self.whole(), cols_of(from), listed_of(from), texts_of(fields@), may)) by {
-                lemma_flattened(*self, *left, from, r, texts_of(fields@), p, q, made, drop, may);
+                implies flows(*self, r, flat_from(self.whole(), cols_of(from), listed, texts_of(fields@), may)) by {
+                lemma_flattened(*self, *left, from, r, listed, texts_of(fields@), p, q, made, drop, may);
             }
         }
         r
@@ -1472,6 +1531,7 @@ proof fn lemma_flattened(
     left: Table,
     from: Table,
     to: Table,
+    listed: Seq<Text>,
     fields: Seq<Text>,
     lined: Seq<Text>,
     keys: Seq<Text>,
@@ -1484,12 +1544,12 @@ proof fn lemma_flattened(
         from.order is Unknown,
         to.order is Unknown,
         flat_cols(cols_of(left), cols_of(from), cols_of(to)),
-        are_named(cols_of(left), cols_of(from), listed_of(from), fields, lined, keys),
+        are_named(cols_of(left), cols_of(from), listed, fields, lined, keys),
         are_gone(cols_of(from), drop),
         are_set(me, from, lined, keys, set, (lined.len() + keys.len()) as int),
         maps(to.plan.formal(), from.plan.formal(), sets(set), None, drop),
     ensures
-        flows(me, to, flat_from(me.whole(), cols_of(from), listed_of(from), fields, may)),
+        flows(me, to, flat_from(me.whole(), cols_of(from), listed, fields, may)),
 {
     hide(is_row);
     hide(stands_for);
@@ -1499,7 +1559,7 @@ proof fn lemma_flattened(
     hide(are_gone);
     hide(are_named);
     hide(flat_cols);
-    let (whole, a, b, listed) = (me.whole(), cols_of(left), cols_of(from), listed_of(from));
+    let (whole, a, b) = (me.whole(), cols_of(left), cols_of(from));
     let made = |g: Ground, row: Record| flat_row(asks_of(g, whole), b, lined, keys, set, drop, row);
     let values = |g: Ground, row: Record| values_at(asks_of(g, whole), b, lined, keys, row);
     let terms = Seq::new(set.len(), |i: int| set[i].1);
