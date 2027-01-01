@@ -64,6 +64,7 @@ use super::meaning::stages::reads::match_by;
 use super::ordinary::ordinary_lines;
 use super::plans::{are_behind, has_copies};
 use super::query::{Read, assembled, assembled_by, is_read, read_by};
+use super::read_vars::lists_plain;
 use super::ruled::{
     is_asked, is_asked_all, is_fed_all_so, is_fed_so, lemma_asked_groups, lemma_rule_events,
     lemma_rule_gives,
@@ -100,6 +101,7 @@ pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
     &&& starts_plainly(ctx.query)
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
+    &&& lists_plain(ctx.query)
     &&& names_apart(ctx.query)
     &&& lines_covered(ctx.query.condition@)
     &&& window_of(ctx.query) == Some(asked)
@@ -406,6 +408,7 @@ pub(super) open spec fn is_ordinary_events_rule(ctx: Pages) -> bool {
     &&& starts_plainly(ctx.query)
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
+    &&& lists_plain(ctx.query)
     &&& lines_covered(ctx.query.condition@)
     &&& ctx.query.matched@.len() == 0
     &&& in_turn(ctx.query.outcome@, 0)

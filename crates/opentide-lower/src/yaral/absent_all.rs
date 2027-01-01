@@ -720,7 +720,11 @@ proof fn lemma_one_out(
 }
 
 /// Variables of which none may lack a row.
-proof fn lemma_none_lacks(vars: Seq<Text>, of: spec_fn(Text) -> Seq<Bound>, lack: Set<Text>)
+pub(super) proof fn lemma_none_lacks(
+    vars: Seq<Text>,
+    of: spec_fn(Text) -> Seq<Bound>,
+    lack: Set<Text>,
+)
     requires
         forall|i: int| 0 <= i < vars.len() ==> !lack.contains(#[trigger] vars[i]),
     ensures

@@ -115,6 +115,8 @@ mod lone;
 #[cfg(verus_keep_ghost)]
 mod marked;
 #[cfg(verus_keep_ghost)]
+mod match_held;
+#[cfg(verus_keep_ghost)]
 mod matched;
 mod math;
 #[cfg(verus_keep_ghost)]
@@ -137,6 +139,8 @@ mod overlapped;
 #[cfg(verus_keep_ghost)]
 mod own;
 #[cfg(verus_keep_ghost)]
+mod own_ends;
+#[cfg(verus_keep_ghost)]
 mod own_rows;
 #[cfg(verus_keep_ghost)]
 mod page;
@@ -150,6 +154,8 @@ mod plans;
 mod quantify;
 mod query;
 mod read_rows;
+#[cfg(verus_keep_ghost)]
+mod read_vars;
 mod readings;
 #[cfg(verus_keep_ghost)]
 mod returned;
