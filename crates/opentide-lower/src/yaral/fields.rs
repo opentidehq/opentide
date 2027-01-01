@@ -31,6 +31,8 @@ use super::catalogue::{
 use super::catalogue::{field_of, has_field, is_time, nowhere, start_at, zero_at};
 use super::coded::or_else;
 #[cfg(verus_keep_ghost)]
+use super::each::lists_in;
+#[cfg(verus_keep_ghost)]
 use super::event_rows::whole_of;
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_placed_worth;
@@ -83,7 +85,9 @@ use super::spelled::{
 use super::unnested::{
     Reading, column_of, depth_of, element_of, filling, lemma_element_unique, lemma_first, source_of,
 };
-use crate::eql::value::written as number;
+use crate::eql::value::{decimal, written as number};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::decimal as decimal_text;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
 
@@ -1512,6 +1516,73 @@ pub(super) fn got(base: Term, key: Term, at: ByteSpan) -> Term {
     r
 }
 
+/// `$m` and the digits of `n`: the element of the `n`th level of `any` or `all`.
+#[verus_spec(r =>
+    ensures
+        r@ == "$m"@ + decimal_text(n as nat),
+)]
+fn element_of_level(n: usize) -> String {
+    let mut out = "$m".to_owned();
+    decimal(n as u64, &mut out);
+    out
+}
+
+verus! {
+
+/// The name of the element of the level at `n`, of the outermost at 0.
+pub(super) open spec fn element_name(n: int) -> Seq<char> {
+    "$m"@ + decimal_text((n + 1) as nat)
+}
+
+/// The steps behind the last repeated field: all of them where there is none.
+pub(super) open spec fn since_list(steps: Seq<Step>) -> Seq<Step>
+    decreases steps.len(),
+{
+    if steps.len() == 0 || is_a_list(steps.last()) {
+        Seq::empty()
+    } else {
+        since_list(steps.drop_last()).push(steps.last())
+    }
+}
+
+/// The steps cut behind each repeated field: what each level of `any` or `all`
+/// reads, the first from the event and each next one from the element above.
+pub(super) open spec fn level_parts(steps: Seq<Step>) -> Seq<Seq<Step>>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Seq::empty()
+    } else if is_a_list(steps.last()) {
+        level_parts(steps.drop_last()).push(since_list(steps.drop_last()).push(steps.last()))
+    } else {
+        level_parts(steps.drop_last())
+    }
+}
+
+/// There is a level for each repeated field, and where there is none, nothing is
+/// cut.
+pub(super) proof fn lemma_level_parts(steps: Seq<Step>)
+    ensures
+        level_parts(steps).len() == lists_in(all_said(steps)),
+        level_parts(steps).len() == 0 ==> since_list(steps) == steps,
+        steps.len() > 0 && is_a_list(steps.last()) && level_parts(steps).len() == 1 ==> level_parts(
+            steps,
+        )[0] == steps,
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        assert(all_said(steps) =~= Seq::empty());
+        assert(since_list(steps) =~= steps);
+    } else {
+        let before = steps.drop_last();
+        lemma_level_parts(before);
+        assert(all_said(steps).drop_last() =~= all_said(before));
+        assert(all_said(steps).last() == said(steps.last()));
+        assert(before.push(steps.last()) =~= steps);
+    }
+}
+
+} // verus!
 /// A value, or an empty list where there is none.
 #[verus_spec(r =>
     ensures
@@ -1954,6 +2025,8 @@ pub(super) struct Quantified {
     pub levels: Vec<(Term, String)>,
     pub leaf: Term,
     pub zero: Zero,
+    /// The column of the outermost list, where there is a level.
+    pub column: Option<String>,
 }
 
 #[verus_verify]
@@ -2983,7 +3056,30 @@ impl Input {
     }
 
     /// The lists and the value that `any` or `all` of a path looks at, over
-    /// the event's own lists.
+    /// the event's own lists: one level for each repeated field, its element
+    /// called `$m1`, `$m2` and so on. The outermost list is a column of the
+    /// input, set to the field or an empty list; a list below is what the steps
+    /// behind the level above read in that level's element, or an empty list. The
+    /// value is the innermost element where the last step is repeated.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            input_grows(*old(self), *final(self)),
+            r.levels@.len() == level_parts(path.steps@).len(),
+            r.column is Some <==> r.levels@.len() > 0,
+            r.column matches Some(name) ==> name@ == written_as(all_said(level_parts(path.steps@)[0]))
+                && final(self).sets(name@),
+            forall|n: int| 0 <= n < r.levels@.len() ==> (#[trigger] r.levels@[n]).1@ == element_name(n),
+            forall|n: int| 0 < n < r.levels@.len() && all_fields(level_parts(path.steps@)[n]) ==> forall|w: World, s: Scope, v: Value|
+                s.elements.contains_pair(element_name(n - 1), v) ==> #[trigger] worth(
+                    w,
+                    (#[trigger] r.levels@[n]).0,
+                    s,
+                    or_none(under_keys(v, names_typed(level_parts(path.steps@)[n]))),
+                ),
+            r.levels@.len() > 0 && since_list(path.steps@).len() == 0 ==> forall|w: World, s: Scope, v: Value|
+                s.elements.contains_pair(element_name(r.levels@.len() - 1), v) ==> #[trigger] worth(w, r.leaf, s, v),
+    )]
     pub(super) fn quantified(
         &mut self,
         profile: &Profile,
@@ -2992,52 +3088,201 @@ impl Input {
     ) -> Quantified {
         let mut parts: Vec<&[Step]> = Vec::new();
         let mut from = 0;
-        for (i, step) in path.steps.iter().enumerate() {
-            if let Step::Field { repeated: true, .. } = step {
-                parts.push(path.steps.get(from..=i).unwrap_or_default());
-                from = i + 1;
-            }
+        let mut i = 0;
+        proof! {
+            assert(path.steps@.take(0) =~= Seq::empty());
+            assert(since_list(path.steps@.take(0)) =~= path.steps@.subrange(0, 0));
         }
-        let rest = path.steps.get(from..).unwrap_or_default();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= i <= path.steps@.len(),
+                parts@.len() <= i,
+                parts@.len() == level_parts(path.steps@.take(i as int)).len(),
+                forall|n: int| 0 <= n < parts@.len() ==> (#[trigger] parts@[n])@ == level_parts(path.steps@.take(i as int))[n],
+                since_list(path.steps@.take(i as int)) == path.steps@.subrange(from as int, i as int),
+            decreases path.steps@.len() - i,
+        ))]
+        while i < path.steps.len() {
+            proof! {
+                assert(path.steps@.take(i + 1).drop_last() =~= path.steps@.take(i as int));
+                assert(path.steps@.take(i + 1).last() == path.steps@[i as int]);
+            }
+            if matches!(path.steps[i], Step::Field { repeated: true, .. }) {
+                let part = slice_subrange(path.steps.as_slice(), from, i + 1);
+                proof_decl! { let ghost had = parts@; }
+                parts.push(part);
+                proof! {
+                    assert(is_a_list(path.steps@[i as int]));
+                    assert(part@ =~= since_list(path.steps@.take(i as int)).push(path.steps@[i as int]));
+                    assert forall|n: int| 0 <= n < parts@.len() implies (#[trigger] parts@[n])@ == level_parts(path.steps@.take(i + 1))[n] by {
+                        if n < had.len() {
+                            assert(parts@[n] == had[n]);
+                        }
+                    }
+                    assert(since_list(path.steps@.take(i + 1)) =~= path.steps@.subrange(i + 1, i + 1));
+                }
+                from = i + 1;
+            } else {
+                proof! {
+                    assert(!is_a_list(path.steps@[i as int]));
+                    assert(since_list(path.steps@.take(i + 1)) =~= path.steps@.subrange(from as int, i + 1));
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            assert(path.steps@.take(i as int) =~= path.steps@);
+            lemma_level_parts(path.steps@);
+        }
+        let rest = slice_subrange(path.steps.as_slice(), from, path.steps.len());
         match parts.first() {
             Some(first) => self.ask_graph(first),
             None => {
                 self.ask_graph(&path.steps);
                 if path.timed {
-                    self.ask_graph(path.steps.split_last().map_or(&[], |(_, time)| time));
+                    let above = if path.steps.is_empty() {
+                        path.steps.as_slice()
+                    } else {
+                        slice_subrange(path.steps.as_slice(), 0, path.steps.len() - 1)
+                    };
+                    self.ask_graph(above);
                 }
             }
         }
         let mut levels: Vec<(Term, String)> = Vec::new();
-        for (n, part) in parts.iter().enumerate() {
+        let mut column: Option<String> = None;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                parts@.len() <= path.steps@.len(),
+                parts@.len() == level_parts(path.steps@).len(),
+                forall|m: int| 0 <= m < parts@.len() ==> (#[trigger] parts@[m])@ == level_parts(path.steps@)[m],
+                levels@.len() == n,
+                input_grows(*old(self), *self),
+                n == 0 ==> self.depths == old(self).depths && self.source == old(self).source,
+                column is Some <==> n > 0,
+                n > 0 ==> column->0@ == written_as(all_said(level_parts(path.steps@)[0])) && self.sets(column->0@),
+                forall|m: int| 0 <= m < n ==> (#[trigger] levels@[m]).1@ == element_name(m),
+                forall|m: int| 0 < m < n && all_fields(level_parts(path.steps@)[m]) ==> forall|w: World, s: Scope, v: Value|
+                    s.elements.contains_pair(element_name(m - 1), v) ==> #[trigger] worth(
+                        w,
+                        (#[trigger] levels@[m]).0,
+                        s,
+                        or_none(under_keys(v, names_typed(level_parts(path.steps@)[m]))),
+                    ),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            let part: &[Step] = parts[n];
+            proof_decl! { let ghost had = levels@; }
             let list = if n == 0 {
                 let shown = written(part);
-                let value = call("coalesce", vec![value_of(None, part, at), empty_list()]);
+                let value = or_empty(value_of(None, part, at), at);
                 self.zeros.push((shown.clone(), empty_list()));
-                self.set(0, &shown, value.at(at, &[]));
-                Term::field(&shown, None)
-            } else {
-                let mut value = Term::element(&format!("$m{n}"));
-                for step in *part {
-                    value = step_into(value, step, at);
+                proof_decl! { let ghost zeroed = *self; }
+                self.set(0, &shown, value);
+                proof! {
+                    assert(zeroed.depths == old(self).depths);
+                    assert forall|name: Seq<char>| #[trigger] has(*old(self), name) implies has(*self, name) by {
+                        if !(self.source is Stage) {
+                            let (d, k) = choose|d: int, k: int|
+                                0 <= d < old(self).depths@.len() && 0 <= k < old(self).depths@[d].0@.len()
+                                    && (#[trigger] old(self).depths@[d].0@[k]).0@ == name;
+                            assert(zeroed.depths@[d].0@[k].0@ == name);
+                            assert(zeroed.sets(name));
+                        }
+                    }
                 }
-                call("coalesce", vec![value, empty_list()])
+                let list = Term::field(&shown, None).at(at, &[]);
+                column = Some(shown);
+                list
+            } else {
+                let above = element_of_level(n);
+                let read = Term::element(&above);
+                proof_decl! { let ghost bare = read; }
+                let read = read.at(at, &[]);
+                proof! {
+                    assert forall|w: World, s: Scope, v: Value| s.elements.contains_pair(element_name(n - 1), v)
+                        implies #[trigger] worth(w, read, s, v) by {
+                        lemma_plain_gives(w, means::Term::Element(above@), s, v);
+                        assert(worth(w, bare, s, v));
+                        lemma_placed_worth(w, read, bare, s, v);
+                    }
+                }
+                proof_decl! { let ghost element = read; }
+                let value = steps_into(read, part, false, at);
+                proof_decl! { let ghost read_below = value; }
+                let list = or_empty(value, at);
+                proof! {
+                    if all_fields(part@) {
+                        assert forall|w: World, s: Scope, v: Value| s.elements.contains_pair(element_name(n - 1), v)
+                            implies #[trigger] worth(w, list, s, or_none(under_keys(v, names_typed(part@)))) by {
+                            assert(worth(w, element, s, v));
+                            assert(worth(w, read_below, s, under_keys(v, names_typed(part@))));
+                        }
+                    }
+                }
+                list
             };
-            levels.push((list.at(at, &[]), format!("$m{}", n + 1)));
+            let name = element_of_level(n + 1);
+            levels.push((list, name));
+            proof! {
+                assert forall|m: int| 0 <= m < n + 1 implies (#[trigger] levels@[m]).1@ == element_name(m) by {
+                    if m < n {
+                        assert(levels@[m] == had[m]);
+                    }
+                }
+                assert forall|m: int| 0 < m < n + 1 && all_fields(level_parts(path.steps@)[m]) implies forall|w: World, s: Scope, v: Value|
+                    s.elements.contains_pair(element_name(m - 1), v) ==> #[trigger] worth(
+                        w,
+                        (#[trigger] levels@[m]).0,
+                        s,
+                        or_none(under_keys(v, names_typed(level_parts(path.steps@)[m]))),
+                    ) by {
+                    if m < n {
+                        assert(levels@[m] == had[m]);
+                    }
+                }
+            }
+            n += 1;
         }
-        let mut leaf = match levels.last() {
-            Some((_, name)) => Term::element(name),
+        let last = if levels.is_empty() {
+            None
+        } else {
+            Some(element_of_level(levels.len()))
+        };
+        let made = match &last {
+            Some(name) => Term::element(name),
             None => Term::field(&written(&path.steps), None),
+        };
+        proof_decl! { let ghost bare = made; }
+        let mut leaf = made.at(at, &[]);
+        proof! {
+            if levels@.len() > 0 {
+                let name = element_name(levels@.len() - 1);
+                assert forall|w: World, s: Scope, v: Value| s.elements.contains_pair(name, v)
+                    implies #[trigger] worth(w, leaf, s, v) by {
+                    lemma_plain_gives(w, means::Term::Element(name), s, v);
+                    assert(worth(w, bare, s, v));
+                    lemma_placed_worth(w, leaf, bare, s, v);
+                }
+            }
         }
-        .at(at, &[]);
-        leaf = steps_into(leaf, rest, path.timed, at);
-        if let (false, Some(zero)) = (rest.is_empty(), path.zero.term(profile)) {
-            leaf = call("coalesce", vec![leaf, zero]).at(at, &[]);
+        if !rest.is_empty() {
+            leaf = steps_into(leaf, rest, path.timed, at);
+            if let Some(zero) = path.zero.term(profile) {
+                leaf = call("coalesce", vec![leaf, zero]).at(at, &[]);
+            }
+        }
+        proof! {
+            assert(rest@ == since_list(path.steps@));
         }
         Quantified {
             levels,
             leaf,
             zero: path.zero.clone(),
+            column,
         }
     }
 
