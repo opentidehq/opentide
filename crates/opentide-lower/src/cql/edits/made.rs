@@ -43,12 +43,6 @@ use crate::words::TextUnit;
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A call of one string by a function that reads no list: no value for a missing one, else what the

@@ -145,10 +145,8 @@ pub(in crate::cql) proof fn lemma_forget(j: formal::Json, names: Names, s: Shape
             lemma_seen_from(found, order, n);
             let seen = seen_from(found, order);
             assert(arranged(before, seen) =~= arranged(events(g, t, rows), order)) by {
-                assert forall|i: int| 0 <= i < n implies arranged(before, seen)[i] == arranged(
-                    events(g, t, rows),
-                    order,
-                )[i] by {
+                assert forall|i: int| 0 <= i < n implies #[trigger] arranged(before, seen)[i]
+                    == arranged(events(g, t, rows), order)[i] by {
                     assert(found[seen[i]] == order[i]);
                 }
             }

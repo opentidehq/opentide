@@ -253,6 +253,10 @@ proof fn lemma_read_there(
         forall|k: int| 0 <= k < members.len() ==> flat(value(rows[#[trigger] members[k]].row)),
     ensures
         present(read_of(true, rows, members, value)) == present(read_values(values)),
+        forall|i: int|
+            0 <= i < read_of(true, rows, members, value).len() ==> is_single(
+                #[trigger] read_of(true, rows, members, value)[i],
+            ),
     decreases members.len(),
 {
     if members.len() == 0 {
@@ -284,6 +288,44 @@ proof fn lemma_read_there(
         lemma_present_two(read_of(true, rows, less, value), elements_of(true, v));
         lemma_present_two(read_values(before), more);
         assert(one(values.last()) == one(v));
+        let (front, back) = (read_of(true, rows, less, value), elements_of(true, v));
+        let all = read_of(true, rows, members, value);
+        assert(all == front + back);
+        assert forall|i: int| 0 <= i < all.len() implies is_single(#[trigger] all[i]) by {
+            if i < front.len() {
+                assert(all[i] == front[i]);
+            } else {
+                assert(all[i] == back[i - front.len()]);
+            }
+        }
+    }
+}
+
+/// Whether a value is no list and no map.
+pub(super) open spec fn is_single(v: Value) -> bool {
+    !(v is List || v is Map)
+}
+
+/// What is there of some values is among them.
+proof fn lemma_present_within(s: Seq<Value>)
+    ensures
+        forall|i: int| 0 <= i < present(s).len() ==> s.contains(#[trigger] present(s)[i]),
+    decreases s.len(),
+{
+    reveal(Seq::filter);
+    if s.len() > 0 {
+        let less = s.drop_last();
+        lemma_present_within(less);
+        let (out, fewer) = (present(s), present(less));
+        assert forall|i: int| 0 <= i < out.len() implies s.contains(#[trigger] out[i]) by {
+            if i < fewer.len() {
+                assert(out[i] == fewer[i]);
+                let k = choose|k: int| 0 <= k < less.len() && less[k] == fewer[i];
+                assert(s[k] == out[i]);
+            } else {
+                assert(out[i] == s[s.len() - 1]);
+            }
+        }
     }
 }
 
@@ -325,6 +367,7 @@ proof fn lemma_gathers(
         forall|k: int| 0 <= k < members.len() ==> flat(value(rows[#[trigger] members[k]].row)),
     ensures
         has_these(values, v),
+        flat(v),
 {
     assert(is_exactly(e, a, rows, members, Some(value), v));
     let all = read_of(true, rows, members, value);
@@ -350,6 +393,15 @@ proof fn lemma_gathers(
         }
     }
     assert(one(v) == one(shaped(read)));
+    assert(flat(v)) by {
+        lemma_present_within(every);
+        assert forall|i: int| 0 <= i < read.len() implies is_single(#[trigger] read[i]) by {
+            assert(every.contains(read[i]));
+            let k = choose|k: int| 0 <= k < every.len() && every[k] == read[i];
+            assert(0 <= order[k] < all.len());
+            assert(is_single(all[order[k]]));
+        }
+    }
 }
 
 // The plan of a row ------------------------------------------------------------------
@@ -526,6 +578,7 @@ pub(in crate::esql) open spec fn is_found(
     &&& said.len() == names.len()
     &&& forall|k: int|
         0 <= k < names.len() ==> has_these(values_at(groups, places, names[k]), #[trigger] said[k])
+            && flat(said[k])
 }
 
 /// The one row that the plan gives for a row whose keys are passed in.
@@ -691,7 +744,7 @@ pub(super) proof fn lemma_finding(
     assert forall|k: int| 0 <= k < names.len() implies has_these(
         values_at(groups, places, names[k]),
         #[trigger] said[k],
-    ) by {
+    ) && flat(said[k]) by {
         let values = values_at(groups, places, names[k]);
         assert(is_told(w.env, aggs[k], rows, all, Some(at_name(names[k])), said[k]));
         assert forall|m: int| 0 <= m < all.len() implies flat(

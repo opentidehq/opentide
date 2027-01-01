@@ -28,13 +28,15 @@ use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
 use super::picked::{greatest_of, picked_by, shown_of};
 #[cfg(verus_keep_ghost)]
+use super::placed::{lemma_resolved, lemma_spread_names, lemma_spread_placed};
+#[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
-use super::spread::lemma_spread;
+use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
     lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
@@ -47,6 +49,8 @@ use super::united::lemma_union_stage;
 use super::{Kql, copies};
 use crate::form::{Term, under};
 use crate::words::BoxRows;
+#[cfg(verus_keep_ghost)]
+use lists::_VERUS_VERIFIED_number_name;
 
 mod added;
 pub(in crate::kql) mod after;
@@ -65,7 +69,7 @@ mod join;
 mod lists;
 mod narrowed;
 mod parse;
-mod parse_regex;
+pub(in crate::kql) mod parse_regex;
 mod parse_typed;
 pub(in crate::kql) mod picked;
 mod picks_beside;
@@ -89,9 +93,13 @@ pub(super) struct Item {
     pub(super) plain: bool,
 }
 
-/// The column of a `search` that says which table a row is of.
+/// The column of a `search` that says which table a row is of: `$table`, which its result has.
 #[verus_verify]
-pub(super) const TABLE: &str = "$table";
+pub(super) const TABLE: &str = "$$table";
+
+/// The same while the rows are still looked through, and for a `find`, which gives it under
+/// another name: a column of the module's own, in which no search of a whole row looks.
+pub(super) const SEARCHED: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
 pub(super) fn field_of(term: &Term) -> Option<&str> {
@@ -489,7 +497,7 @@ impl Kql<'_> {
             }
             Does::Expand(expand) => {
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
-                    if computed::are_computed(&table, expand) {
+                    if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
                         proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                         return r;
@@ -499,9 +507,23 @@ impl Kql<'_> {
                     return r;
                 };
                 let then = lists::casts_of(self.s.followed(), expand, &pairs);
-                let r = lists::spread(table, expand, pairs, then);
+                // The number's name is found over the columns as the lists leave them.
+                proof_decl! {
+                    let ghost columns = spread_columns(known(table.columns@), *expand, expand.lists@.len());
+                }
                 proof! {
-                    lemma_spread(*self, was, r, *expand, *of);
+                    lemma_spread_names(known(table.columns@), *expand, pairs@);
+                    vstd::std_specs::vec::axiom_spec_len(&table.columns);
+                    vstd::std_specs::vec::axiom_spec_len(&pairs);
+                }
+                let number = {
+                    proof_with! { Ghost(columns) }
+                    lists::number_name(&table.columns, &pairs, expand.index.as_ref())
+                };
+                let r = lists::spread(table, expand, pairs, then, number.as_ref());
+                proof! {
+                    lemma_resolved(columns, *expand, number);
+                    lemma_spread_placed(*self, was, r, *expand, *of, number);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
                 r

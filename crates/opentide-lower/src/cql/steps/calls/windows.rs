@@ -29,7 +29,9 @@ use super::super::super::flow::windows::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::once_each;
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::joins::{source_of, span_given, windowed_events};
+use super::super::super::stages::read::joins::{
+    source_known, source_of, span_given, windowed_events,
+};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{is_node, lemma_reach, lemma_source_windowed};
 #[cfg(verus_keep_ghost)]
@@ -126,7 +128,8 @@ impl Lowerer<'_> {
             once_each(args_of(*call)),
         ensures
             r matches Some(f) ==> f.told(self.query@, self.plans()) && staged(f)
-                && f.cols.layout() == first_layout() && f.may() == source_of(self.query@, args_of(*call)),
+                && f.cols.layout() == first_layout() && f.may() == source_of(self.query@, args_of(*call))
+                && source_known(args_of(*call)),
     )]
     pub(super) fn source_flow(&self, call: &Call, at: ByteSpan) -> Option<Flow> {
         if given(call, "repo").is_some() || given(call, "view").is_some() {

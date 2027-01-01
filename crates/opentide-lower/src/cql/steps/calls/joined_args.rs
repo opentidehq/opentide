@@ -84,7 +84,7 @@ pub(super) proof fn lemma_says_joined(
         number_given(args_of(call), "max"@, join_max(), 1, None) == Some(max),
         number_given(args_of(call), "limit"@, join_limit(), 1, Some(200000)) == Some(limit),
         either_word(args_of(call), "mode"@, "inner"@, "left"@) == Some(left),
-        negated ==> argument(args_of(call), "mode"@) is None,
+        negated ==> !left,
         argument(args_of(call), "query"@) == Some(query_arg),
         braced(query_arg) == Some(pipeline),
         inner(query, first_layout(), pipeline, depth, under),
@@ -123,7 +123,6 @@ pub(super) proof fn lemma_says_joined(
         "end"@,
         "repo"@,
         "view"@,
-        "live"@,
     ];
     assert forall|k: int| 0 <= k < args.len() implies all.contains((#[trigger] args[k]).0) by {
         assert(taken.contains(args[k].0));

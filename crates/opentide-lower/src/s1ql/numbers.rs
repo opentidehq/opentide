@@ -81,14 +81,9 @@ use crate::told::{
 };
 use crate::words::{As, Elements, Truth};
 
-/// The names of functions and options, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names of all functions.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     () => {
         letters![
@@ -2333,6 +2328,43 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// Whether the type of a value is `string`.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> true_when(w, r, here, v is Str),
+    )]
+    pub(super) fn typed_text(&self, of: Term, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost given = of; }
+        let args = vec![of];
+        proof_decl! { let ghost asked = args@; }
+        let call = Term::call("type_of", args);
+        proof_decl! { let ghost made_as = call; }
+        let read = term(self.s, call, at);
+        proof! {
+            assert(by_name(read, "type_of"@, asked)) by {
+                assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies says_term(made_as.formal(), x) by {}
+            }
+        }
+        let string = vec![self.plain_text("string", at)];
+        proof_decl! { let ghost words = string@; }
+        let test = Predicate::test(read, Op::Eq(None), string, Truth::False);
+        proof_decl! { let ghost tested = test; }
+        let is = put(self.s, test, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v) implies true_when(w, is, here, v is Str) by {
+                lemma_type_of(w, read, asked, here, v);
+                let words_are = seq![Value::Str("string"@)];
+                lemma_is_one_of(w, tested, read, words, here, type_said(v), words_are);
+                lemma_typed_text(v);
+                assert(words_are[0] == Value::Str("string"@));
+                assert forall|p: means::Predicate| #[trigger] says(is.formal(), p) implies tells(w, p, here, v is Str) by {
+                    assert(says(tested.formal(), p));
+                }
+            }
+        }
+        is
+    }
+
     /// Whether an operand of `+` is a text. `None` where it is known not to be one.
     #[verus_spec(r =>
         requires
@@ -2345,31 +2377,12 @@ impl Lower<'_, '_> {
         if side.kind.is_some() {
             return None;
         }
-        let args = vec![of.again()];
-        proof_decl! { let ghost asked = args@; }
-        let call = Term::call("type_of", args);
-        proof_decl! { let ghost made_as = call; }
-        let read = term(self.s, call, at);
-        proof! {
-            assert(by_name(read, "type_of"@, asked)) by {
-                assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies says_term(made_as.formal(), x) by {}
-            }
-        }
-        let string = vec![self.plain_text("string", at)];
-        proof_decl! { let ghost words = string@; }
-        let test = Predicate::test(read.again(), Op::Eq(None), string, Truth::False);
-        proof_decl! { let ghost tested = test; }
-        let is = put(self.s, test, at);
+        let typed = of.again();
+        proof_decl! { let ghost given = typed; }
+        let is = self.typed_text(typed, at);
         proof! {
             assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, *of, here, v) implies true_when(w, is, here, v is Str) by {
-                lemma_type_of(w, read, asked, here, v);
-                let words_are = seq![Value::Str("string"@)];
-                lemma_is_one_of(w, tested, read, words, here, type_said(v), words_are);
-                lemma_typed_text(v);
-                assert(words_are[0] == Value::Str("string"@));
-                assert forall|p: means::Predicate| #[trigger] says(is.formal(), p) implies tells(w, p, here, v is Str) by {
-                    assert(says(tested.formal(), p));
-                }
+                assert(worth(w, given, here, v));
             }
         }
         if !side.nan {

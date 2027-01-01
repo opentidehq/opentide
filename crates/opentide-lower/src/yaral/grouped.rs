@@ -1131,7 +1131,7 @@ proof fn lemma_reads_group(
     lemma_reads_some(at, rows.len(), |i: int| reads(made(i)), only, rows);
     assert(kept == counted(rows, at, only));
     assert(kept.map_values(made).map_values(worth) =~= read_of(rows, kept, read)) by {
-        assert forall|k: int| 0 <= k < kept.len() implies worth(made(kept[k])) == read(
+        assert forall|k: int| 0 <= k < kept.len() implies worth(made(#[trigger] kept[k])) == read(
             rows[kept[k]].row,
         ) by {
             opentide_semantics::algebra::seqs::lemma_filter_has(

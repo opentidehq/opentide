@@ -56,8 +56,9 @@ use super::expr::Stands;
 use super::expr_proof::lemma_same_state;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    all_proved, cols_of, covered, everywhere, fits, gives_each, gives_expr, keeps, proved, said_of,
-    shaped, steady, steady_under, takes_row, text_of, truth_of, typed, written_only,
+    all_proved, cased_texts, cols_of, covered, everywhere, fits, gives_each, gives_expr, keeps,
+    proved, said_of, shaped, steady, steady_under, takes_row, text_of, truth_of, typed,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -82,9 +83,10 @@ pub(super) open spec fn operands_proved(of: Expr) -> bool {
 /// `AND` and `OR` give a part that shares its operand ([`meaning::one_of_several`]).
 /// Of another, `meaning` says what is computed (`computed_equals`), and it
 /// differs from what the lowering gives. An `IN` with no casing ([`plain_in`]) is the
-/// same wherever it stands.
+/// same wherever it stands, and one of texts that differ is never one of several
+/// (`steady_under`).
 pub(super) open spec fn among_stands(of: Expr, stands: Stands) -> bool {
-    of.says is InTuples || plain_in(of) || (stands.several ==> {
+    of.says is InTuples || computed_in(of) || (stands.several ==> {
         &&& of.says matches Says::In(_, negated, values) && !negated && values@.len() == 1
         &&& meaning::cased_test(of) is Some
         &&& !stands.under_not
@@ -95,6 +97,12 @@ pub(super) open spec fn among_stands(of: Expr, stands: Stands) -> bool {
 pub(super) open spec fn plain_in(of: Expr) -> bool {
     of.says matches Says::In(x, _, values) && !meaning::is_casing(*x) && forall|i: int|
         0 <= i < values@.len() ==> !meaning::is_casing(#[trigger] values@[i])
+}
+
+/// Whether an `IN` of values is compared value by value as it is written: no side is a casing, or
+/// its texts differ ([`cased_texts`]).
+pub(super) open spec fn computed_in(of: Expr) -> bool {
+    plain_in(of) || cased_texts(of)
 }
 
 /// Whether an expression is an operand of an `IN`: what stands before it, one of
@@ -277,12 +285,13 @@ pub(super) open spec fn tests_casing(of: Expr) -> bool {
 
 /// What `one_of` needs of an `IN` for its predicate to be what `meaning` says: of
 /// one that the lowering gives to a casing (`in_handled`), what the casing reads
-/// is proved, and of any other that its operands are, none of them a casing.
+/// is proved, and of any other that its operands are, none of them a casing but of texts that
+/// differ.
 pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
     if in_handled(of, stands) {
         casing_reads_proved(of)
     } else {
-        operands_proved(of) && (of.says is In ==> plain_in(of))
+        operands_proved(of) && (of.says is In ==> computed_in(of))
     }
 }
 
@@ -607,7 +616,7 @@ proof fn lemma_in_each(q: Asked, of: Expr, values: Seq<Expr>)
 {
     let n = values.len() as nat;
     meaning::lemma_values_to(q, of, n);
-    assert forall|i: int| 0 <= i < n implies meaning::values_to(q, of, n)[i] == in_each(
+    assert forall|i: int| 0 <= i < n implies meaning::values_to(q, of, n)[i] == #[trigger] in_each(
         q,
         values,
     )[i] by {
@@ -1022,11 +1031,11 @@ proof fn lemma_holds_in(q: Asked, of: Expr)
     }
 }
 
-/// Of an `IN` with no casing on either side, a `NOT` over it is the `not` of what it
+/// Of an `IN` that is compared value by value, a `NOT` over it is the `not` of what it
 /// holds, and it holds null where the value before it is null.
 pub(super) proof fn lemma_in_not(q: Asked, of: Expr)
     requires
-        plain_in(of),
+        computed_in(of),
     ensures
         meaning::negation_truth(q, of) == not(meaning::holds(q, of)),
         meaning::holds(q, of) == in_truth(q, of),
@@ -1047,7 +1056,7 @@ pub(super) proof fn lemma_in_not(q: Asked, of: Expr)
 pub(super) proof fn lemma_in_null(q: Asked, choosing: bool, of: Expr)
     requires
         covered(q, choosing, of),
-        plain_in(of),
+        computed_in(of),
         of.says matches Says::In(x, _, _) && meaning::value(q, *x) is Missing,
     ensures
         meaning::holds(q, of) == Truth::Unknown,
@@ -1101,6 +1110,7 @@ proof fn lemma_said_in(q: Asked, of: Expr, whole: Stands)
         !meaning::lone_in(of),
         among_stands(of, whole),
         !in_handled(of, whole),
+        whole.several ==> !cased_texts(of),
     ensures
         said_of(q, of, whole) == in_truth(q, of),
 {
@@ -1528,7 +1538,7 @@ pub(super) proof fn lemma_truth_listed_plain(
     requires
         expr.says matches Says::In(xx, n, vv) && *xx == x && vv@ == values && n == negated,
         proved(x),
-        plain_in(expr),
+        computed_in(expr),
         all_proved(values),
         keeps(before, mid),
         gives_expr(before, l, x, stands),
@@ -1587,9 +1597,7 @@ pub(super) proof fn lemma_truth_listed_plain(
         assert(stays_truth(w, rq, at, equal_truth(q, l, vals, v, vs)));
         assert(equal_truth(q, l, vals, v, vs) == in_plain(q, x, values));
         assert(in_truth(q, expr) == meaning::negate_if(negated, in_plain(q, x, values)));
-        assert(!meaning::lone_in(expr)) by {
-            assert(!meaning::is_casing(x));
-        }
+        assert(!meaning::lone_in(expr));
         lemma_said_in(q, expr, whole);
     }
 }

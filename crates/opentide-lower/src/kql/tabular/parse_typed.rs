@@ -309,6 +309,8 @@ pub(super) proof fn lemma_typed_not_texts(parts: Seq<Piece>, columns: Seq<(Strin
     assert(columns[k].1 != Type::Str);
 }
 
+} // verus!
+
 // ------------------------------------------------------------------ what is taken
 /// The texts from a piece on, as one.
 #[verus_spec(r =>
@@ -331,7 +333,7 @@ fn texts_at(parts: &[Piece], from: usize) -> Vec<char> {
             Piece::Text(next) => characters(next),
             _ => {
                 break;
-            },
+            }
         };
         let mut j = 0;
         proof_decl! { let ghost had = all@; }
@@ -371,7 +373,8 @@ fn is_behind(b: &[char]) -> bool {
     }
     let first = b[0];
     if matches!(first, 'a'..='z' | 'A'..='Z' | '0'..='9' | '+' | '-' | '.' | '{' | '}' | '_')
-        || first as u32 >= 128 && !is_space(first) {
+        || first as u32 >= 128 && !is_space(first)
+    {
         return false;
     }
     let mut i = 0;
@@ -446,13 +449,13 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
     while i < parts.len() {
         proof_decl! { let ghost was = typed; }
         match &parts[i] {
-            Piece::Skip => {},
+            Piece::Skip => {}
             Piece::Text(of) => {
                 if characters(of).is_empty() {
                     proof! { assert(parts@[i as int] matches Piece::Text(t) && t@.len() == 0); }
                     return false;
                 }
-            },
+            }
             Piece::Column(_, read, declared) => {
                 let (read, declared) = (*read, *declared);
                 if !read.is(declared) {
@@ -460,7 +463,10 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
                     return false;
                 }
                 if !read.is(Type::Str) {
-                    if !matches!(read, Type::Int | Type::Long | Type::Bool | Type::Guid | Type::Real) {
+                    if !matches!(
+                        read,
+                        Type::Int | Type::Long | Type::Bool | Type::Guid | Type::Real
+                    ) {
                         proof! { assert(parts@[i as int] is Column); }
                         return false;
                     }
@@ -468,16 +474,16 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
                     let mut from = i + 1;
                     if i + 1 < parts.len() {
                         match &parts[i + 1] {
-                            Piece::Text(_) => {},
+                            Piece::Text(_) => {}
                             Piece::Skip => {
                                 from = i + 2;
                                 if i + 2 < parts.len() && !matches!(parts[i + 2], Piece::Text(_)) {
                                     return false;
                                 }
-                            },
+                            }
                             _ => {
                                 return false;
-                            },
+                            }
                         }
                     }
                     let b = texts_at(parts, from);
@@ -489,10 +495,10 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
                     }
                     typed = true;
                 }
-            },
+            }
             Piece::Unread => {
                 return false;
-            },
+            }
         }
         proof! {
             let (now, next) = (parts@.take(i as int), parts@.take(i + 1));
@@ -511,6 +517,8 @@ pub(super) fn takes(parts: &[Piece], relaxed: bool) -> bool {
     proof! { assert(parts@.take(i as int) =~= parts@); }
     typed
 }
+
+verus! {
 
 // ------------------------------------------------------------------ the pattern
 /// Bits are written one after another.
@@ -538,6 +546,8 @@ proof fn lemma_body_one(bit: Bit)
     assert(seq![bit].skip(1) =~= Seq::<Bit>::empty());
     assert(body(seq![bit], false) =~= bit_text(bit));
 }
+
+} // verus!
 
 /// The group of a typed column, with what stands before it and behind it.
 #[verus_spec(
@@ -593,13 +603,7 @@ fn write_typed(parts: &[Piece], n: usize, ty: Type, text: &mut String) {
             assert(r"[^\S ]*?"@ =~= bit_text(Bit::Gap(true)));
             assert(r"\s*?"@ =~= bit_text(Bit::Gap(false)));
         }
-        text.push_str(
-            if space {
-                r"[^\S ]*?"
-            } else {
-                r"\s*?"
-            },
-        );
+        text.push_str(if space { r"[^\S ]*?" } else { r"\s*?" });
         proof! {
             let bit = Bit::Gap(space);
             lemma_body_add(done, seq![bit]);
@@ -654,8 +658,7 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
     while n < parts.len() {
         proof_decl! { let ghost (had, before) = (text@, bits); }
         let part = &parts[n];
-        stops =
-        match part {
+        stops = match part {
             Piece::Skip => true,
             Piece::Text(_) => stops,
             _ => false,
@@ -674,7 +677,7 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
         match typed {
             Some(ty) => {
                 write_typed(parts, n, ty, &mut text);
-            },
+            }
             None => {
                 let spaced = group_at(parts, n);
                 let _written = piece(part, spaced, &mut text);
@@ -686,7 +689,7 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
                     assert(text@ == had + bit_text(one[0]));
                     lemma_body_one(one[0]);
                 }
-            },
+            }
         }
         if let Piece::Column(name, ty, _) = part {
             columns.push((name.clone(), *ty));
@@ -715,8 +718,14 @@ pub(super) fn writer(parts: &[Piece]) -> Written {
         text.push('$');
     }
     proof! { assert(text@ =~= pattern_of(parts@)); }
-    Written { text, case: Case::Exact, columns }
+    Written {
+        text,
+        case: Case::Exact,
+        columns,
+    }
 }
+
+verus! {
 
 // ------------------------------------------------------------------ what sure comes to
 /// What a test of a text by a shape comes to.

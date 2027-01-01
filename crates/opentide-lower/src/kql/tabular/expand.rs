@@ -5,8 +5,8 @@
 use super::applied::{applied_column, reads_around};
 use super::columns::{list_of, reads_all};
 use super::computed::as_hidden;
-use super::field_of;
-use super::lists::element_as;
+use super::lists::{element_as, list_names, number_name};
+use super::{Item, field_of};
 use crate::esql::value::stored;
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::kql::applied_term::listed_column;
@@ -95,8 +95,47 @@ impl Kql<'_> {
         self.elements(table, of, "mv-expand", at).0
     }
 
+    /// What each list of `mv-expand` or `mv-apply` reads of a row, under the name that it
+    /// has after the stage ([`list_names`]), and the type that it asks for.
+    // unproved(pending #5243)
+    fn read_lists(
+        &mut self,
+        table: &Table,
+        of: &Expand,
+        rewrites: bool,
+    ) -> Vec<(Option<Item>, Option<Type>)> {
+        let mut own = Vec::new();
+        let mut read = Vec::new();
+        for (item, to) in &of.lists {
+            own.push(match &item.gives {
+                Gives::Named(name, _) => Some(name.clone()),
+                Gives::Unnamed(of) => self.title(of, &Row::of(table)),
+                Gives::Several(..) => None,
+            });
+            read.push((self.items([item], &mut Row::of(table)).pop(), *to));
+        }
+        // Where not all of the table's columns are known, a name that the query reads before a
+        // list has it, or in a list, shows that the table has the column.
+        let mut columns = table.columns.clone();
+        for name in own.iter().flatten() {
+            if table.open && self.told.contains(name) && table.find(name).is_none() {
+                columns.push((name.clone(), Type::Dyn));
+            }
+        }
+        let names = list_names(&columns, &own, of.index.as_ref(), rewrites);
+        for ((made, _), name) in read.iter_mut().zip(names) {
+            if let Some(made) = made {
+                made.plain &= made.name == name;
+                made.name = name;
+            }
+        }
+        read
+    }
+
     /// A row for each element of some columns, for the stage of this name, and the
-    /// names that the elements have; or a box for the stage, and no names.
+    /// names that the elements and their number have; or a box for the stage, and no
+    /// names.
+    // unproved(pending #5243)
     pub(super) fn elements(
         &mut self,
         table: Table,
@@ -122,10 +161,7 @@ impl Kql<'_> {
         let mut copies = std::mem::take(&mut table.copies);
         // And each is read of the row as it came: the type that one is given is that
         // of its elements, not of the list that another names.
-        let mut read = Vec::new();
-        for (item, to) in &of.lists {
-            read.push((self.items([item], &mut Row::of(&table)).pop(), *to));
-        }
+        let read = self.read_lists(&table, of, stage == "mv-expand");
         // One plain column of lists of a closed table: the expansion that is proved.
         if stage == "mv-apply"
             && let Some((Some(made), _)) = read.first()
@@ -133,18 +169,13 @@ impl Kql<'_> {
         {
             table.copies = copies;
             if let Some((Some(made), _)) = read.into_iter().next() {
-                let table = applied_column(table, of, name, made.term);
+                let table = applied_column(table, of, name, name, made.term);
                 return (table, Some(vec![name.to_owned()]));
             }
             return (self.unlowered(stage, at, table, BoxRows::Any), None);
         }
         for (n, (made, to)) in read.into_iter().enumerate() {
             let Some(made) = made else { continue };
-            if stage == "mv-apply" && names.contains(&made.name) {
-                // Two lists of one name: no page says which one the name reads.
-                table.copies = copies;
-                return (self.unlowered(stage, at, table, BoxRows::Any), None);
-            }
             names.push(made.name.clone());
             // A column as the event has it: read as a value, a list of one is
             // its element, and a bag has a row for each of its keys. A copy of one
@@ -155,8 +186,8 @@ impl Kql<'_> {
             let from = if let Some(column) = column {
                 copies.source(column).to_owned()
             } else {
-                // `mv-apply` names it after its column, as the computed lists do: two lists
-                // of one name are a box above, so the name is its own.
+                // `mv-apply` names it after its column, as the computed lists do: each of
+                // its lists has a name of its own.
                 let hidden = if stage == "mv-apply" {
                     free_hidden(&table, &set, &made.name)
                 } else {
@@ -169,6 +200,8 @@ impl Kql<'_> {
             };
             expand.push((from, made.name.clone()));
             table.set(&made.name, Type::Dyn);
+            // The type of a list that a later one writes over goes with it.
+            then.retain(|(name, _)| *name != made.name);
             if let Some(to) = to
                 && !to.is_loose()
             {
@@ -181,11 +214,14 @@ impl Kql<'_> {
             copies.forget(name);
         }
         table.copies = copies;
-        let place = index
+        // The columns have the lists by now, as the number's name asks.
+        let number = number_name(&table.columns, &expand, index.as_ref());
+        let place = number
             .clone()
             .or_else(|| most.map(|_| "index::1".to_owned()));
-        if let Some(index) = &index {
-            table.set(index, Type::Long);
+        if let Some(number) = number {
+            table.set(&number, Type::Long);
+            names.push(number);
         } else if let Some(hidden) = &place {
             gone.push(hidden.clone());
         }
@@ -219,6 +255,7 @@ impl Kql<'_> {
     /// Whether what `mv-apply` does with each element depends on that element and
     /// its row alone, and can be done where the element stands beside the row: any
     /// `where` and `extend`, and one `project`.
+    // unproved(pending #5243)
     fn is_row_by_row(&self, table: &Table, of: &Expand, stages: &[Stage]) -> bool {
         // These read the elements around one.
         if self.names.iter().any(|name| reads_around(name)) {
@@ -227,7 +264,6 @@ impl Kql<'_> {
         // The columns that the pipeline makes. A `project` leaves them out, and
         // then the row's own column of the name is there again.
         let mut own: Vec<Option<&str>> = Vec::new();
-        own.extend(of.index.as_deref().map(Some));
         let mut projected = false;
         for stage in stages {
             match &stage.is {
@@ -249,7 +285,10 @@ impl Kql<'_> {
                     let is_new = |name: Option<&str>| {
                         name.is_some_and(|name| !table.open && table.find(name).is_none())
                     };
-                    if !own.iter().copied().all(is_new) {
+                    // The number's name is one that no column of the table has
+                    // ([`number_name`]), but a table may have others.
+                    let number_hides = of.index.is_some() && table.open;
+                    if number_hides || !own.iter().copied().all(is_new) {
                         return false;
                     }
                 }
@@ -270,6 +309,7 @@ impl Kql<'_> {
 
     /// `mv-apply` of such a pipeline: a row for each element, as `mv-expand` makes
     /// them, and the stages over those.
+    // unproved(pending #5243)
     fn applied_row_by_row(
         &mut self,
         table: Table,
@@ -285,7 +325,6 @@ impl Kql<'_> {
         };
         let (mut table, names) = self.elements(table, of, "mv-apply", at);
         let Some(mut own) = names else { return table };
-        own.extend(of.index.clone());
         table.plan = table.plan.at(self.s.place(at), self.s.via());
         for stage in stages {
             let at = self.s.place(stage.at);
@@ -318,6 +357,7 @@ impl Kql<'_> {
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
     )]
+    // unproved(pending #5243)
     pub(super) fn applied(
         &mut self,
         table: Table,
@@ -337,13 +377,8 @@ impl Kql<'_> {
         let mut cells = Vec::new();
         let mut lists = Vec::new();
         let mut gone = Vec::new();
-        for (item, to) in &of.lists {
-            let mut made = self.items([item], &mut Row::of(&table));
-            let Some(made) = made.pop() else { continue };
-            if columns.iter().any(|(name, _)| *name == made.name) {
-                // Two lists of one name: no page says which one the name reads.
-                return self.unlowered("mv-apply", at, table, BoxRows::Any);
-            }
+        for (made, to) in self.read_lists(&table, of, false) {
+            let Some(made) = made else { continue };
             if table.find(&made.name).is_some() || made.plain {
                 gone.push(made.name.clone());
             }
@@ -351,7 +386,7 @@ impl Kql<'_> {
             cells.push(whole_list(Term::param(&param)));
             params.push((param, elements_of(made.term)));
             columns.push((made.name.clone(), Type::Dyn));
-            lists.push((made.name, *to));
+            lists.push((made.name, to));
         }
         let mentioned: Vec<&str> = written
             .iter()
@@ -386,16 +421,19 @@ impl Kql<'_> {
                 rows.set(name, *to);
             }
         }
-        if let Some(index) = &index {
-            rows.set(index, Type::Long);
+        // Named beside the row's own columns and the lists, so that the pipeline
+        // reads a column whose name the query gives the number under that name.
+        let number = number_name(&table.columns, &expand, index.as_ref());
+        if let Some(number) = &number {
+            rows.set(number, Type::Long);
         }
         if of.limit.is_some() {
             return self.unlowered("mv-apply", at, table, BoxRows::Any);
         }
         let rows = rows.with(|plan| {
             let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
-            let plan = match &index {
-                Some(index) => plan.with("index", index.as_str()),
+            let plan = match &number {
+                Some(number) => plan.with("index", number.as_str()),
                 None => plan,
             };
             if then.is_empty() {

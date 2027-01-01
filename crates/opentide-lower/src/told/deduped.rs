@@ -866,6 +866,8 @@ pub proof fn lemma_first_of_each_arranged(
         }
     }
     assert forall|g: int, h: int, x: int|
+        #![trigger turns[g], turns[h].contains(x)]
+        #![trigger turns[g].contains(x), turns[h]]
         0 <= g < groups.len() && 0 <= h < groups.len() && turns[g].contains(x) && turns[h].contains(
             x,
         ) implies g == h by {

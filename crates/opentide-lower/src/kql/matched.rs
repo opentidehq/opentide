@@ -54,10 +54,6 @@ use crate::told::rows::within;
 use crate::told::{gives as term_gives, kept};
 use crate::words::{JoinKind, MissingKey};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ what is covered
@@ -106,7 +102,7 @@ pub(in crate::kql) open spec fn all_compare(
     }
 }
 
-/// Whether the proof covers a pair: a name that begins with `$` is another in a module, and a
+/// Whether the proof covers a pair: neither name begins with `$`, and a
 /// `string` that the query does not name may be absent there.
 pub(in crate::kql) open spec fn covers_pair(
     q: Asked,

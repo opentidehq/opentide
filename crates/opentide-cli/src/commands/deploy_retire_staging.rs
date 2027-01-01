@@ -5,7 +5,8 @@
 //! merging, and every `displaced` and `duplicates` id, on the staging
 //! tenants, then writes each inflight id record as the deletes leave it.
 //! An id that another workspace of the repository binds, or derives and may
-//! deploy, on the same backend is bound elsewhere too (#6097).
+//! deploy, on the same backend is bound elsewhere too (#6097), and so is a
+//! name-keyed object its state file names there (#6106).
 //!
 //! What to retire is [`retire::plan`]'s; this reads the facts it asks for,
 //! sends the deletes in its order and writes what [`retire::settle`] leaves.

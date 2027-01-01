@@ -347,6 +347,18 @@ fn let_stage(
             value: value_read,
         });
     }
+    // No page says whether the elements of two stand side by side, or each with each.
+    if expanded.len() > 1 {
+        return Err(unsupported("expand"));
+    }
+    // What another command made is no field that this `let` creates.
+    let created = names
+        .into_iter()
+        .filter(|name| {
+            let absent = columns.as_ref().is_some_and(|all| !all.contains(name));
+            absent || cx.scope.raw(name) || cx.scope.by_let.contains(name)
+        })
+        .collect::<Vec<String>>();
     for (name, kind) in kinds {
         if let Some(columns) = columns
             && !columns.contains(&name)
@@ -356,7 +368,7 @@ fn let_stage(
         cx.scope.defines(&name, kind);
     }
     cx.scope.copied.extend(copied);
-    cx.scope.by_let.extend(names);
+    cx.scope.by_let.extend(created);
     Ok(Does::Let(set, expanded))
 }
 
@@ -449,7 +461,7 @@ fn top(cx: &mut Cx, of: &ast::TopStage, columns: &mut Option<Vec<String>>) -> Re
     };
     let mut kinds = vec![
         (column.clone(), holds),
-        ("rank".to_owned(), Some(Kind::Number)),
+        ("rank".to_owned(), Some(Kind::Sure)),
     ];
     kinds.append(&mut by_kinds);
     let mut names: Vec<String> = by.iter().map(|set| set.name.clone()).collect();
@@ -482,7 +494,8 @@ fn sort(cx: &mut Cx, of: &ast::SortStage) -> Result<Does, Unread> {
         }
         let Some(expr) = key.expr() else { continue };
         let descends = key.sign().is_some_and(|sign| sign.kind() == K::MINUS);
-        keys.push((part(&expr, MOST_LEVELS, cx), descends));
+        let value = part(&expr, MOST_LEVELS, cx);
+        keys.extend(cx.sort_keys(value, descends));
     }
     cx.scope.capped = true;
     Ok(Does::Sort(keys))

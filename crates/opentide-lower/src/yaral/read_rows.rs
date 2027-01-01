@@ -163,10 +163,8 @@ pub(super) open spec fn made_of(r: Reads, e: Tuple) -> Table {
 /// its term is worth on the row of the levels below it.
 pub(super) open spec fn made_for(r: Reads, t: Tuple, e: Tuple, c: Copy) -> bool {
     exists|i: int|
-        0 <= i < made_of(r, e).len() && #[trigger] made_of(r, e)[i] == t && copies_by(
-            layout_of(r.input),
-            e.row,
-        )[i] == c
+        0 <= i < made_of(r, e).len() && i < copies_by(layout_of(r.input), e.row).len()
+            && #[trigger] made_of(r, e)[i] == t && copies_by(layout_of(r.input), e.row)[i] == c
 }
 
 /// Whether a row is that of an event and copy, before a placeholder is set: the one that the

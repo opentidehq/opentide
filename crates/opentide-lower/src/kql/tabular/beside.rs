@@ -35,11 +35,6 @@ use crate::words::{JoinKind, MissingKey};
 use std::collections::BTreeSet;
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names of some columns and of some others.
 // unproved(library): a set of the standard library
 #[verus_verify(external_body)]

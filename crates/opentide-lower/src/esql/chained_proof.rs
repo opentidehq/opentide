@@ -29,8 +29,9 @@ use vstd::prelude::*;
 use super::among_proof::tests_casing;
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_flat_reads, lemma_same_keys,
-    lemma_same_turns, lemma_sort_own, lemma_stored_kinds, lemma_unsorted_at, lemma_with_flat,
-    named_turns, no_other, row_stands, seen, standing, stands_for, tidy, tidy_row,
+    lemma_same_turns, lemma_sort_own, lemma_stored_kinds, lemma_unmarked_names, lemma_unsorted_at,
+    lemma_with_flat, lemma_with_unmarked, named_turns, no_other, row_stands, seen, standing,
+    stands_for, tidy, tidy_row,
 };
 use super::evaluated_proof::{
     chained, cols_at, field_cols, field_row, field_step, field_tuple, named_by,
@@ -670,9 +671,8 @@ proof fn lemma_where_order(
     }
     lemma_filter_mapped(whole, made, f, g);
     assert(in_turn(out, found) =~= some.map_values(made)) by {
-        assert forall|i: int| 0 <= i < found.len() implies in_turn(out, found)[i] == made(
-            some[i],
-        ) by {
+        assert forall|i: int| 0 <= i < found.len() implies #[trigger] in_turn(out, found)[i]
+            == made(some[i]) by {
             assert(0 <= found[i] < out.len());
             assert(out[found[i]] == rows[at[found[i]]]);
         }
@@ -959,6 +959,8 @@ pub(super) proof fn lemma_field_tidy(
     lemma_field_at(t, cols, name, e, row);
     lemma_field_apart(cols, name, e, single);
     lemma_with_flat(row, doubled(name), value(asked(t, cols, row), e));
+    lemma_unmarked_names();
+    lemma_with_unmarked(row, doubled(name), value(asked(t, cols, row), e));
     assert forall|k: int| 0 <= k < by.len() implies value_at(out, (#[trigger] by[k]).0) == value_at(
         row,
         by[k].0,

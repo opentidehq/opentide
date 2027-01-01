@@ -9,6 +9,13 @@
 //! the lowering writes too, so that both ask the same question.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use super::super::cuts::{
     INDEXED, INDEXED_NAME, TERM, TERM_NAME, WRITTEN, WRITTEN_NAME, minor_mark, word_mark,

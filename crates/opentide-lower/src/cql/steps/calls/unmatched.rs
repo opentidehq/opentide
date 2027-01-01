@@ -382,8 +382,8 @@ proof fn lemma_unmatched_flows(
                 );
             }
         }
-        assert forall|here: Scope| within(here, at.part(0)) && good(here.row) implies forall|i: int|
-
+        assert forall|here: Scope| #[trigger]
+            within(here, at.part(0)) && good(here.row) implies forall|i: int|
             0 <= i < params.len() ==> #[trigger] gives(w, params[i].1, here, of(here.row)[i]) by {
             assert(super::super::super::flow::sound(g, s.query, s.cols, here.row));
             assert forall|i: int| 0 <= i < params.len() implies #[trigger] gives(

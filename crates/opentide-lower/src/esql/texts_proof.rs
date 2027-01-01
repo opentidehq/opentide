@@ -102,6 +102,7 @@ use opentide_semantics::value::listed;
 
 /// The names of functions and of the keys of their options, letter by letter.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! function_names {
     () => {
         verus_proof_expr! {{

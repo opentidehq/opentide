@@ -110,12 +110,6 @@ use crate::told::{
 };
 use crate::words::{DropKeep, Fraction, Kind, Maps};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// One step of a path.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
@@ -388,8 +382,6 @@ pub(super) fn root_in<'r>(source: &Source, raw: &'r [Raw]) -> (Root, &'r [Raw]) 
     (root, below)
 }
 
-verus! {
-
 /// The list that one field of a `group` gives.
 #[verus_spec(r =>
     ensures
@@ -447,7 +439,7 @@ fn gathered_of(profile: &Profile, path: &Path, named: bool, at: ByteSpan) -> Ter
                 }
             }
             value
-        },
+        }
         None => value,
     };
     proof_decl! { let ghost filled = value; }
@@ -464,6 +456,8 @@ fn gathered_of(profile: &Profile, path: &Path, named: bool, at: ByteSpan) -> Ter
     }
     r
 }
+
+verus! {
 
 /// The text of one that is there.
 spec fn text_there(of: Option<&str>) -> Option<Text> {

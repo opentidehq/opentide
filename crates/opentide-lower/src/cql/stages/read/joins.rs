@@ -362,14 +362,15 @@ pub open spec fn windowed_rows(
     )
 }
 
-/// Whether the run ends, where it ends at all, at a time from 1970 on that 64 bits of
-/// nanoseconds hold. A module writes an edge as a time before that end, and a time that
-/// 64 bits do not hold is missing there.
+/// Whether the run ends, and at a time from 1970 on that 64 bits of nanoseconds hold. A
+/// module writes an edge as a time before that end, and a time that 64 bits do not hold is
+/// missing there, as is every edge of a run without an end.
 pub open spec fn ends_in_range(g: Ground) -> bool {
-    g.run.end matches Some(t) ==> 0 <= t && fits(t)
+    g.run.end matches Some(t) && 0 <= t && fits(t)
 }
 
-/// The events in that window, in any order. Of a run that ends out of range nothing is said.
+/// The events in that window, in any order. Of a run that has no end, or one out of range,
+/// nothing is said.
 pub open spec fn windowed_events(query: Text, start: Option<int>, end: Option<int>) -> May {
     |g: Ground, after: Events|
         ends_in_range(g) ==> exists|edges: Edges, order: Seq<int>|
@@ -387,7 +388,10 @@ pub open spec fn windowed_events(query: Text, start: Option<int>, end: Option<in
 
 /// The events a subquery reads: those the query's own search reads where it keeps its
 /// window; those of the window that `start` and `end` give as relative times; else events
-/// of another repository, or from "an absolute timestamp", which nothing here tells.
+/// of another repository, or from "an absolute timestamp", which nothing here tells
+/// ([`source_known`]). Assumed: a subquery inside another one that has a window of its own
+/// keeps that of the run. The page says that the defaults are "inherited from the primary
+/// query containing the `join(...)` usage", and not which that is for a join in a join.
 pub open spec fn source_of(query: Text, args: Seq<(Text, Arg)>) -> May {
     if own_window(args) {
         searched(query, first_layout())
@@ -401,12 +405,23 @@ pub open spec fn source_of(query: Text, args: Seq<(Text, Arg)>) -> May {
     }
 }
 
+/// Whether the pages and the call tell which events a subquery reads: those of the query's
+/// own window, or of one that relative times give, in its own repository.
+pub open spec fn source_known(args: Seq<(Text, Arg)>) -> bool {
+    &&& argument(args, "repo"@) is None
+    &&& argument(args, "view"@) is None
+    &&& span_given(args, "start"@) is Some
+    &&& span_given(args, "end"@) is Some
+}
+
 // ---- join()
 /// `join()` and `!join()` (functions-join): `field`; `key`, which "Defaults to the value
 /// of the field parameter"; `include`, none by default, "not supported when using a
 /// negated join"; `max`, 1; `limit`, 100000, "Minimum 1", "Maximum 200000"; `mode`,
 /// `inner` or `left`; `query`, which "can be omitted"; and `start`, `end`, `repo`,
-/// `view`, `live`. A negated join is "the inverse of the result", so it has no `mode`.
+/// `view`. With `live` the call reads as nothing here. A negated join is "the inverse of
+/// the result" of an inner join; of a left one, which lets every event through, the page
+/// says nothing.
 pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, stage: Stage) -> bool
     decreases room(depth), 2nat, 0nat, 0nat,
 {
@@ -441,10 +456,9 @@ pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, s
             "end"@,
             "repo"@,
             "view"@,
-            "live"@,
         ],
     )
-    &&& negated ==> argument(args, "mode"@) is None
+    &&& negated ==> left == Some(false)
     &&& match (fields, names, include, max, limit, left, sub) {
         (Some(fields), Some(names), Some(include), Some(max), Some(limit), Some(left), Some(p)) => {
             &&& fields.len() > 0
@@ -561,6 +575,16 @@ pub open spec fn keys_filtered(
             }
 }
 
+/// The parameter of `selfJoin()` that names the fields it keeps. It is a function of its own:
+/// an `if` written in `self_join_says` ends up in a trigger there, and Z3 drops such a trigger.
+pub open spec fn kept_by(collect: bool) -> Text {
+    if collect {
+        "collect"@
+    } else {
+        "select"@
+    }
+}
+
 /// `selfJoin()` (functions-selfjoin): `field`, `where` and `prefilter` as for
 /// `selfJoinFilter()`; `postfilter`, false; `limit`, 20000, at least 1, and no more
 /// than "GroupMaxLimit … 1,000,000"; and one of `collect` and `select`, the fields that
@@ -579,14 +603,7 @@ pub open spec fn self_join_says(
 {
     let args = args_of(call);
     let collect = argument(args, "collect"@) is Some;
-    let kept = names_given(
-        args,
-        if collect {
-            "collect"@
-        } else {
-            "select"@
-        },
-    );
+    let kept = names_given(args, kept_by(collect));
     match (
         names_given(args, "field"@),
         braced_given(args, "where"@),
@@ -1791,14 +1808,24 @@ pub open spec fn anchored(names: Seq<Text>, a: Option<(Text, int)>) -> Option<Op
 
 /// What `correlate()` is asked beside its queries.
 pub ghost struct Asks {
+    /// The fields of `globalConstraints`.
     pub global: Seq<Text>,
+    /// `sequence`: whether the events of a match must come in order.
     pub sequence: bool,
+    /// The fields of `sequenceBy`, by which a sequence is ordered, `@timestamp` where not given.
     pub sequence_by: Seq<Text>,
+    /// `jitterTolerance` in milliseconds, never negative, where given.
     pub jitter: Option<int>,
+    /// `within` in milliseconds, above zero, where given.
     pub within: Option<int>,
+    /// `maxPerRoot`: the most matches for one event of the root query.
     pub per_root: nat,
+    /// The number of the `root` query among the queries, the first where not given.
     pub root: int,
+    /// `includeMatchesOnceOnly`: whether two matches may not share an event, of the same query or
+    /// of any (the open value `cql:once_scope`).
     pub once: bool,
+    /// `includeConstraintValues`: whether a match shows the fields that constraints name.
     pub include_constraints: bool,
 }
 

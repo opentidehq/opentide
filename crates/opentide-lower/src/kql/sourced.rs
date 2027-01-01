@@ -103,7 +103,7 @@ pub(in crate::kql) uninterp spec fn hunts(of: CatalogRef) -> bool;
 /// The names that a query, or who reads its rows, writes.
 pub(in crate::kql) uninterp spec fn names_of_query(of: BTreeSet<String>) -> Set<Text>;
 
-/// The same, one after the other.
+/// The names of such a set, one after the other.
 pub(in crate::kql) uninterp spec fn spelled_of(of: BTreeSet<String>) -> Seq<Text>;
 
 /// The names that KQL has for the module's own columns.
@@ -154,7 +154,7 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& q.fields == own_fields(hunts(k.catalog))
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
     &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
-    &&& q.spelled == spelled_of(k.names)
+    &&& q.spelled == spelled_of(k.told)
     &&& given_everywhere(k.given@, q.given, q)
 }
 
@@ -1233,7 +1233,8 @@ proof fn lemma_events_give(
             assert(of[i] == event_row(mine[i]));
             q.events.lemma_filter_contains_rev(own, mine[i]);
             assert(mine.contains(mine[i]));
-            q.events.filter_lemma(own);
+            broadcast use vstd::seq_lib::group_filter_ensures;
+
             let at = choose|at: int| 0 <= at < q.events.len() && q.events[at] == mine[i];
             assert(q.events[at].source == name);
             lemma_row_fits(q, k, name, columns, mine[i]);
@@ -2685,11 +2686,10 @@ proof fn lemma_plans_there(
     }
 }
 
-/// As many plans as have names are among those of a module that is finite.
+/// As many plans as have names are among those of a module.
 proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
     requires
         all_apart(named),
-        m.plans.dom().finite(),
         forall|i: int| 0 <= i < named.len() ==> m.plans.dom().contains((#[trigger] named[i]).0),
     ensures
         m.plans.dom().len() >= named.len(),
@@ -2703,7 +2703,9 @@ proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
     }
     names.unique_seq_to_set();
     assert(names.to_set().subset_of(m.plans.dom())) by {
-        assert forall|n: Text| names.to_set().contains(n) implies m.plans.dom().contains(n) by {
+        assert forall|n: Text| #[trigger] names.to_set().contains(n) implies m.plans.dom().contains(
+            n,
+        ) by {
             let i = choose|i: int| 0 <= i < names.len() && names[i] == n;
             assert(named[i].0 == n);
         }
@@ -2725,6 +2727,7 @@ pub(in crate::kql) proof fn lemma_answers(
         k.made@.len() == 0 ==> begun.made@.len() == 0,
         begun.catalog == k.catalog,
         begun.names == k.names,
+        begun.told == k.told,
         begun.ordered == k.ordered,
         begun.given@ == k.given@,
         begun.s.named() == k.s.named(),

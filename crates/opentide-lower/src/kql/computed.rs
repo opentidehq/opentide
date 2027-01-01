@@ -21,8 +21,9 @@ use super::extended::{item_value, lemma_found_set};
 use super::frame::covered;
 use super::meaning::tables::expanded::{
     as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
-    expanded_row, expands, expansion, list_name, list_values, listed_columns, listed_row, longest,
-    rows_expanded, typed_element, typed_somewhere, well_listed,
+    expanded_row, expands, expansion, is_unnamed, list_name, list_values, listed_columns,
+    listed_row, longest, names_once, own_name, placed, rows_expanded, typed_element,
+    typed_somewhere, well_listed,
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::{after, count_of, on_row};
@@ -46,7 +47,8 @@ verus! {
 
 // ------------------------------------------------------------------ what is covered
 /// Whether an expression may come to a column that has lists, by how it is written: a name, or a
-/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own.
+/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own,
+/// and a member or an element of a `dynamic` is read, whose term is taken as it is.
 pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) -> bool
     decreases e,
 {
@@ -75,7 +77,9 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
         | Says::Compare(..)
         | Says::Between(..)
         | Says::Chain(..)
-        | Says::Minus(_) => false,
+        | Says::Minus(_)
+        | Says::Member(..)
+        | Says::Index(..) => false,
         _ => true,
     }
 }
@@ -299,6 +303,26 @@ pub(in crate::kql) open spec fn covers_computed(q: Asked, t: Tabled, x: Expand) 
 }
 
 // ------------------------------------------------------------------ the names
+/// Computed lists, no two of one name, have each a name of its own.
+pub(in crate::kql) proof fn lemma_computed_once(
+    columns: Seq<(Text, Type)>,
+    there: Seq<(Text, Type)>,
+    x: Expand,
+)
+    requires
+        some_computed(columns, x, x.lists@.len()),
+    ensures
+        names_once(there, x),
+{
+    reveal(names_once);
+    assert forall|k: int| 0 <= k < x.lists@.len() implies !is_unnamed(
+        there,
+        (#[trigger] x.lists@[k]).0,
+    ) && own_name(there, x.lists@[k].0) == Some(name_of(x.lists@[k].0)) by {
+        assert(is_computed(columns, x.lists@[k]));
+    }
+}
+
 /// A module has such a name as it is, and two are one only where the lists' are.
 pub(in crate::kql) proof fn lemma_as_list(a: Text, b: Text)
     ensures
@@ -697,6 +721,7 @@ proof fn lemma_one_computed(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         beside_it(q, t, x, y),
         in_order(row),
         holds_none(x, row),
@@ -833,6 +858,7 @@ proof fn lemma_so_expands(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         are_computed(t.columns, x),
         lists_come(q, t, x, row, vs),
         expansion(q, t, x, row, vs, cs, g),
@@ -861,6 +887,7 @@ proof fn lemma_some_outcome(
 ) -> (g: Fate<Seq<Record>>)
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         are_computed(t.columns, x),
         casts_go(q, t, x),
         values_covered(q, t, x, row),
@@ -1199,6 +1226,7 @@ pub(in crate::kql) proof fn lemma_computed(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -1364,6 +1392,7 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -1461,13 +1490,13 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
 
 /// Its name is no other's.
 #[verifier::spinoff_prover]
-proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
+pub(in crate::kql) proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
     requires
         !x.copied && !x.as_arrays && x.limit is None && x.index is None,
         x.lists@.len() == 1 && x.lists@[0].1 is None,
         x.lists@[0].0.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@)
             == name@,
-        e.says matches Says::Dynamic(c),
+        !may_keep(t.columns, e),
         !has_column(t.columns, hides_as(x, 0)),
     ensures
         are_computed(t.columns, x),
@@ -1523,7 +1552,7 @@ proof fn check_a_written_list(q: Asked, e: Expr)
 
 /// And so is the stage over its column.
 #[verifier::spinoff_prover]
-proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
+pub(in crate::kql) proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
     requires
         x.copied == false && x.as_arrays == false && x.limit is None && x.index is None,
         x.lists@.len() == 1 && x.lists@[0].1 is None,

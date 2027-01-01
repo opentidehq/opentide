@@ -289,6 +289,7 @@ proof fn lemma_alike_on(a: Events, b: Events, c: Events)
     }
 }
 
+/// Where a search may read some events, it may read any that are alike with them field by field.
 pub proof fn lemma_searched_closed(query: Text, cols: Layout)
     ensures
         closed(searched(query, cols)),

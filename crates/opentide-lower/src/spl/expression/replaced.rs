@@ -86,12 +86,6 @@ use opentide_semantics::text::Asks;
 use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// A value and what calls of `replace` make of it, one in the other.
 #[verus_verify]
 pub(super) struct Layers {

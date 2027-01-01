@@ -81,14 +81,9 @@ use crate::made::{each, each_pair, put_in, says_plan, says_term};
 use crate::session::refers;
 use crate::words::{ListKey, MissingKey, OnEmpty};
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 // What is asked ----------------------------------------------------------------------
 
 /// What [`finds`] says: whether a field names a column, or may read one that it does not
@@ -1824,6 +1819,7 @@ impl Lower<'_> {
             final(self).env == old(self).env,
             final(self).text == old(self).text,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             final(self).aggs matches Some(a) && a.env == old(self).aggs->Some_0.env && a.only == only
                 && a.made@ == old(self).aggs->Some_0.made@,
     )]

@@ -38,12 +38,6 @@ use opentide_semantics::text::fits;
 use opentide_semantics::value::{Key, Order, Text, Value, key, keys, listed, one};
 use vstd::prelude::*;
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- The order of numbers and texts

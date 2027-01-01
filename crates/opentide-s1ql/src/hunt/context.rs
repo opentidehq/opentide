@@ -9,7 +9,7 @@ use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 
 use super::calls::gives_list;
-use super::{Agg, Window, Within};
+use super::{Agg, Whole, Window, Within};
 use crate::ast;
 use crate::catalog::Catalog;
 use crate::reading::{
@@ -21,7 +21,10 @@ use crate::reading::{
 /// decides which function a name is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    /// A number, or the text `NaN` or `Infinity` that arithmetic may give.
     Number,
+    /// A number, and never one of those texts.
+    Sure,
     Text,
     Bool,
     Time,
@@ -34,11 +37,20 @@ impl Kind {
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(super) const fn what(self) -> Option<What> {
         match self {
-            Self::Number => Some(What::Number),
+            Self::Number | Self::Sure => Some(What::Number),
             Self::Text => Some(What::Text),
             Self::Bool => Some(What::Bool),
             Self::Time => Some(What::Time),
             Self::List | Self::Mixed => None,
+        }
+    }
+
+    /// What is known of a value that is one of two.
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    pub(super) fn agrees(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Number, Self::Sure) | (Self::Sure, Self::Number) => Some(Self::Number),
+            _ => (self == other).then_some(self),
         }
     }
 }
@@ -88,8 +100,10 @@ pub(super) struct Scope {
     pub defined: Vec<String>,
     /// Those of them that a `let` only copied from a field of the event.
     pub copied: HashSet<String>,
-    /// The names that a `let` defined last.
+    /// The names that a `let` defined, and no other command.
     pub by_let: HashSet<String>,
+    /// The names that were read as a field of the event, which the events then have.
+    pub stored: HashSet<String>,
     /// `== null` is accepted in a filter.
     pub nulls: bool,
     /// A `group`, `sort` or `limit` has passed.
@@ -146,6 +160,8 @@ pub(super) struct Collected {
     pub direct: Option<(ByteSpan, String)>,
     /// The columns of the aggregates, and whether each gives a list.
     pub(super) lists: HashMap<String, bool>,
+    /// The columns of the aggregates that give a number, and never `NaN`.
+    pub(super) sure: HashSet<String>,
     made: usize,
 }
 
@@ -201,7 +217,7 @@ pub(crate) struct Cx {
 }
 
 /// The most parts of an assigned value that another assignment of its `let` reads.
-const MOST_ASSIGNED: u32 = 12;
+const MOST_ASSIGNED: u32 = 32;
 
 impl Cx {
     pub(crate) fn rule() -> Self {
@@ -230,7 +246,7 @@ impl Cx {
 
     /// What a name stands for where it is written.
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
-    pub(crate) fn name(&self, name: String, at: ByteSpan, levels: u32) -> Says {
+    pub(crate) fn name(&mut self, name: String, at: ByteSpan, levels: u32) -> Says {
         if !self.hunt {
             return Says::Field(name);
         }
@@ -239,11 +255,14 @@ impl Cx {
         }
         let read = self.column(name.clone());
         let Some(assigned) = self.assigned.get(&name) else {
+            if self.scope.raw(&name) {
+                self.scope.stored.insert(name);
+            }
             return read;
         };
         // No page says whether a `let` reads what it has just assigned.
         let parts = parts_of(assigned);
-        if parts > MOST_ASSIGNED || levels.checked_sub(parts.saturating_add(2)).is_none() {
+        if parts > MOST_ASSIGNED || levels < parts.min(levels_of(assigned)).saturating_add(2) {
             return Says::Other(Form::Deep);
         }
         let read = Part { at, says: read };
@@ -306,8 +325,54 @@ impl Cx {
         match self.lists(of) {
             Lists::All => Some(Kind::List),
             Lists::Some => Some(Kind::Mixed),
-            Lists::None | Lists::Null => kind_of(of).map(of_what),
+            Lists::None | Lists::Null => match kind_of(of)? {
+                What::Number if self.is_sure(of) => Some(Kind::Sure),
+                what => Some(of_what(what)),
+            },
         }
+    }
+
+    /// Whether what gives a number never gives `NaN` or `Infinity`: what the lowering's
+    /// `maybe_nan` asks, and of a column what the commands before say.
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    fn is_sure(&self, of: &Part) -> bool {
+        match &of.says {
+            // A literal below 0.
+            Says::Minus(of) => matches!(of.says, Says::Literal(Literal::Number(_))),
+            Says::Math(..) => false,
+            Says::Call(f, _, args) => match f {
+                Function::Number | Function::ListSum | Function::ListMean => false,
+                Function::ListMin | Function::ListMax => false,
+                Function::Min | Function::Max => args.iter().all(|of| self.is_sure(of)),
+                _ => true,
+            },
+            Says::Choose(_, a, b) | Says::Either(_, a, b) => self.is_sure(a) && self.is_sure(b),
+            Says::Column(name, held) => self.sure_column(name, *held),
+            _ => true,
+        }
+    }
+
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    fn sure_column(&self, name: &str, held: Held) -> bool {
+        if let Some(window) = self.windows.iter().flatten().find(|w| w.column == name) {
+            return window.gives == Whole::Count
+                || window.of.as_ref().is_some_and(|of| self.numbers(of));
+        }
+        if let Some(group) = &self.group
+            && group.lists.contains_key(name)
+        {
+            return group.sure.contains(name);
+        }
+        if self.scope.raw(name) {
+            return held.what == Some(What::Number);
+        }
+        self.scope.kinds.get(name) == Some(&Kind::Sure)
+    }
+
+    /// Whether the values of an expression are surely numbers or null.
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    pub(super) fn numbers(&self, of: &Part) -> bool {
+        matches!(self.kind(of), Some(Kind::Sure | Kind::Time))
     }
 
     /// Whether a value is a list. Of several values that it may be, a null says nothing.
@@ -376,7 +441,7 @@ impl Cx {
     /// shortcut.
     // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn shortcut(
-        &self,
+        &mut self,
         of: &ast::ShortcutField,
         values: Option<usize>,
         levels: u32,
@@ -425,8 +490,14 @@ impl Cx {
     }
 
     /// `field in (query | …)`: what the query finds, where the field is the event's and
-    /// the query gives a column of its name. "On a field created by `let` it matches
-    /// nothing": it is one of no values.
+    /// the query gives a column of its name.
+    ///
+    /// SentinelOne tests the field as it is stored, wherever the filter stands. "On a field
+    /// created by `let` it matches nothing": it is one of no values. Of one that a `let`
+    /// overwrote, the table no longer has the stored value, so the test is not said.
+    /// A tenant's events may have fields that the catalogue lacks: a field counts as created
+    /// where the catalogue lacks it and nothing before the end of this subquery reads it from
+    /// the events.
     // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn member(&mut self, left: &Part, query: &ast::Subquery, levels: u32) -> Against {
         let at = spanned(query.syntax());
@@ -437,24 +508,31 @@ impl Cx {
         if self.scope.capped {
             return other;
         }
-        let name = match &left.says {
-            Says::Field(name) => name,
-            Says::Column(name, _) if self.scope.by_let.contains(name) => {
-                return Against::List(Vec::new());
-            }
+        let (name, by_let) = match &left.says {
+            Says::Field(name) => (name, false),
+            Says::Column(name, _) if self.scope.by_let.contains(name) => (name, true),
             _ => return other,
         };
         let stages: Vec<ast::Stage> = query.stages().collect();
         let mut inner = self.inner();
         let made = super::read::pipeline(&mut inner, query.expr(), &stages, at, levels);
+        let counted = inner.holds_time(name);
+        self.scope.stored.extend(inner.scope.stored);
         if !made.columns.is_some_and(|columns| columns.contains(name)) {
             return other;
+        }
+        if by_let {
+            return if self.scope.stored.contains(name) || Catalog::cached().field(name).is_some() {
+                other
+            } else {
+                Against::List(Vec::new())
+            };
         }
         let n = self.within.len();
         self.within.push(Within {
             hunt: made.hunt,
             column: name.clone(),
-            counted: inner.holds_time(name),
+            counted,
         });
         Against::Part(Box::new(Part {
             at,
@@ -467,7 +545,7 @@ impl Cx {
 // unproved(library): it reads a `rowan` tree or the catalogue
 fn catalogued(name: &str) -> Option<Kind> {
     match Catalog::cached().field(name)?.ty.as_str() {
-        "number" => Some(Kind::Number),
+        "number" => Some(Kind::Sure),
         "string" => Some(Kind::Text),
         "boolean" => Some(Kind::Bool),
         "timestamp" if name == "timestamp" => Some(Kind::Time),
@@ -482,7 +560,7 @@ const fn of_what_kind(kind: Kind) -> What {
         Kind::Text => What::Text,
         Kind::Bool => What::Bool,
         Kind::Time => What::Time,
-        Kind::Number | Kind::List | Kind::Mixed => What::Number,
+        Kind::Number | Kind::Sure | Kind::List | Kind::Mixed => What::Number,
     }
 }
 
@@ -539,7 +617,8 @@ fn kind_of_call(f: Function, args: &[Part]) -> Option<What> {
         F::ListSum | F::ListMean | F::ListMin | F::ListMax => Some(What::Number),
         F::Lower | F::Upper | F::Trim | F::TrimStart | F::TrimEnd => Some(What::Text),
         F::Substr | F::Replace | F::Join | F::ToJson | F::Text => Some(What::Text),
-        F::Bool | F::IsEmpty | F::IsBlank | F::IsIp | F::IsIpv4 | F::IsIpv6 => Some(What::Bool),
+        F::Bool | F::IsEmpty | F::IsBlank | F::IsText => Some(What::Bool),
+        F::IsIp | F::IsIpv4 | F::IsIpv6 => Some(What::Bool),
         F::InSubnet | F::IsRfc1918 | F::IsRfc4193 | F::Has => Some(What::Bool),
         F::Min | F::Max => match args {
             [a, b] => {
@@ -628,9 +707,31 @@ fn shortcut_fields(name: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// How many levels of the module a small value is: what reading it costs, but that a choice
+/// and its test are counted as they are written.
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
+fn levels_of(of: &Part) -> u32 {
+    let most = |parts: &[Part]| parts.iter().map(levels_of).max().unwrap_or(0);
+    match &of.says {
+        Says::Choose(when, a, b) => {
+            let written = levels_of(when).max(levels_of(a)).saturating_add(3);
+            written.max(levels_of(b).saturating_add(1))
+        }
+        Says::Either(_, a, b) => levels_of(a).max(levels_of(b)).saturating_add(2),
+        Says::Compare(of, _, Against::Part(with)) => {
+            levels_of(of).max(levels_of(with)).saturating_add(4)
+        }
+        Says::Not(of) => levels_of(of).saturating_add(1),
+        Says::Call(f, _, args) => most(args).saturating_add(crate::reading::around(*f)),
+        Says::Column(..) | Says::Field(_) | Says::Literal(_) => 1,
+        // What else is written around its parts is counted by them.
+        _ => parts_of(of).saturating_mul(4),
+    }
+}
+
 /// How many parts a part is made of, itself one.
 // unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn parts_of(of: &Part) -> u32 {
+pub(super) fn parts_of(of: &Part) -> u32 {
     let mut count: u32 = 0;
     let mut open = vec![of];
     while let Some(next) = open.pop() {
