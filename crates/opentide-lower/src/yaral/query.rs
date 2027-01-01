@@ -2,27 +2,46 @@
 //! `events` reads, the joins, `match`, `outcome`, `condition` and what comes
 //! after them.
 //!
-//! Verus: pending #5246
+//! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
+//! and `condition` make of the lines of the query, in their order, by the keys, the window and
+//! the lowering that `read_first` gives (`is_made_of`); and what `match_names`, `assignment` and
+//! `bare_variable` read. The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
 use vstd::prelude::*;
 
 use super::clauses::written_of;
 use super::compare::Compare;
-use super::expr::conjuncts_of;
 use super::fields::{self, Raw, Source};
+#[cfg(verus_keep_ghost)]
+use super::given::{gives_field, used_told};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{names_part, names_parts};
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::lines::assigned;
+#[cfg(verus_keep_ghost)]
+use super::marked::{definitions_told, names_in};
 use super::named::Named;
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::{children, lemma_pointed_push, lemma_preorder, pointed, preorder};
+#[cfg(verus_keep_ghost)]
+use super::shape::is_a_box;
+#[cfg(verus_keep_ghost)]
+use super::sorting::is_sorted;
+#[cfg(verus_keep_ghost)]
+use super::whole::{Made, Whole, is_beside, is_plan_of, is_whole, lemma_made, taken_by};
 use super::{Lowering, Matched, walk};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
@@ -239,21 +258,49 @@ impl Lowering<'_, '_> {
                 .push(fields::Input::new("", Source::Events, parts.at));
         }
     }
-
-    pub(super) fn is_event_variable(&self, name: &str) -> bool {
-        self.input_named(name).is_some()
-    }
 }
 
 /// The variables an expression names that are not fields.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        part.is is Field ==> r@.len() == 0,
+        r@.map_values(|name: String| name@) == names_in(preorder(*part)),
+)]
 pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
-    walk(part)
-        .filter_map(|p| match &p.is {
-            Kind::Variable(name) => Some(name.clone()),
-            _ => None,
-        })
-        .collect()
+    let mut parts = Vec::new();
+    parts_of(part, &mut parts);
+    let mut names: Vec<String> = Vec::new();
+    let mut n = 0;
+    proof! {
+        assert(pointed(parts@) =~= preorder(*part));
+        lemma_preorder(*part);
+        if part.is is Field {
+            assert(children(*part) =~= Seq::empty());
+            assert(preorder(*part) =~= seq![*part]);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            pointed(parts@) == preorder(*part),
+            part.is is Field ==> preorder(*part) == seq![*part] && names@.len() == 0,
+            names@.map_values(|name: String| name@) =~= names_in(preorder(*part).take(n as int)),
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        proof! {
+            let all = preorder(*part);
+            assert(all.take(n + 1).drop_last() =~= all.take(n as int));
+            assert(all.take(n + 1).last() == all[n as int]);
+        }
+        proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
+        if let Kind::Variable(name) = &parts[n].is {
+            names.push(name.clone());
+        }
+        n += 1;
+    }
+    proof! { assert(preorder(*part).take(n as int) =~= preorder(*part)); }
+    names
 }
 
 /// The name of a bare `$x`.
@@ -302,55 +349,160 @@ impl Blocks {
     }
 }
 
-/// The plan of a query, whose parts `session` is told of as they are read, and
-/// what a later stage has to know of it.
-// unproved(pending #5246)
-pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
-    l.scan(parts);
-    l.read_setup(parts);
-    let match_names = l.match_names(parts);
-    for statement in &parts.outcome {
-        if let Some(name) = assignment(statement).and_then(|(left, ..)| bare_variable(left)) {
-            l.outcomes.insert(name);
+/// What a query makes of its joined rows, and what it reads them by.
+#[verus_verify]
+struct Read<'p> {
+    /// The things that `match` lists.
+    names: Vec<(String, Option<&'p Part>)>,
+    events: Events<'p>,
+    rest: Rest,
+    /// Whether the query groups its joined rows.
+    grouped: bool,
+}
+
+verus! {
+
+/// What `Lowering::read_first` gives of a query, and the lowering that it leaves: its name alone.
+/// Nothing is known of it, so a theorem that needs more of it asks that.
+uninterp spec fn is_read(before: Lowering, query: Query, after: Lowering, read: Read) -> bool;
+
+/// Whether the lowering before `outcome`, the keys, the window and whether the query groups are
+/// those that `Lowering::read_first` gave of the query.
+pub(super) closed spec fn is_made_of(before: Lowering, made: Made, query: Query) -> bool {
+    exists|read: Read|
+        {
+            &&& #[trigger] is_read(before, query, made.first, read)
+            &&& made.grouped == read.grouped
+            &&& made.keys == read.rest.keys@
+            &&& made.window == read.rest.window
+        }
+}
+
+} // verus!
+
+#[verus_verify]
+impl<'a> Lowering<'a, '_> {
+    /// Reads all of a query before its `outcome`.
+    // unproved(pending #5246): it claims nothing, and `is_read` is just a name for what it gives
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            is_read(*old(self), *parts, *final(self), r),
+    )]
+    fn read_first(&mut self, parts: &'a Query) -> Read<'a> {
+        self.scan(parts);
+        self.read_setup(parts);
+        let names = self.match_names(parts);
+        for statement in &parts.outcome {
+            if let Some(name) = assignment(statement).and_then(|(left, ..)| bare_variable(left)) {
+                self.outcomes.insert(name);
+            }
+        }
+        for (name, _) in &names {
+            self.keys.insert(name.clone());
+        }
+        let events = self.events(parts);
+        let mut rest = Rest::default();
+        self.group_keys(parts, &names, &mut rest);
+        let grouped = !rest.keys.is_empty() || self.aggregates(parts);
+        self.rows = !grouped;
+        Read {
+            names,
+            events,
+            rest,
+            grouped,
         }
     }
-    for (name, _) in &match_names {
-        l.keys.insert(name.clone());
+
+    /// What a later stage has to know of a query that is read.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn stage_of(
+        &mut self,
+        parts: &Query,
+        names: &[(String, Option<&Part>)],
+        window: Option<&Window>,
+    ) -> Stage {
+        let window = window
+            .map(|w| {
+                if w.kind == WindowKind::Tumbling {
+                    Blocks::Apart(w.seconds)
+                } else {
+                    Blocks::Over
+                }
+            })
+            .or_else(|| {
+                parts
+                    .matched
+                    .iter()
+                    .any(|m| m.window.is_some())
+                    .then_some(Blocks::Over)
+            });
+        let mut columns = self.defined.clone();
+        for (name, expr) in names {
+            let typed = match expr {
+                Some(expr) => self.typed(expr),
+                None => self.typed_placeholder(name),
+            };
+            columns.insert(name.clone(), typed);
+        }
+        Stage { columns, window }
     }
-    let events = l.events(parts);
-    let mut rest = Rest::default();
-    l.group_keys(parts, &match_names, &mut rest);
-    let grouped = !rest.keys.is_empty() || l.aggregates(parts);
-    l.rows = !grouped;
+}
+
+/// The plan of a query, whose parts `session` is told of as they are read, and
+/// what a later stage has to know of it.
+#[verus_spec(r =>
+    ensures
+        is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
+            is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts)
+                && of.then == *final(l),
+)]
+pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
+    let read = l.read_first(parts);
+    proof_decl! { let ghost (first, given) = (*l, read); }
+    let Read {
+        names,
+        events,
+        rest,
+        grouped,
+    } = read;
     let outcomes = l.outcome(parts, !rest.keys.is_empty(), grouped);
+    proof_decl! { let ghost then = *l; }
     let condition = l.condition(parts, grouped);
-    let window = rest
-        .window
-        .as_ref()
-        .map(|w| {
-            if w.kind == WindowKind::Tumbling {
-                Blocks::Apart(w.seconds)
-            } else {
-                Blocks::Over
-            }
-        })
-        .or_else(|| {
-            parts
-                .matched
-                .iter()
-                .any(|m| m.window.is_some())
-                .then_some(Blocks::Over)
-        });
-    let mut columns = l.defined.clone();
-    for (name, expr) in &match_names {
-        let typed = match expr {
-            Some(expr) => l.typed(expr),
-            None => l.typed_placeholder(name),
+    proof_decl! {
+        let ghost made = Made {
+            first,
+            last: *l,
+            by: rest.keys@.len() > 0,
+            grouped,
+            keys: rest.keys@,
+            window: rest.window,
+            outcomes,
+            filters: condition.filters@,
         };
-        columns.insert(name.clone(), typed);
     }
+    proof! {
+        lemma_made(made, then, *parts);
+        assert(is_read(*old(l), *parts, made.first, given));
+        assert(is_made_of(*old(l), made, *parts));
+    }
+    let stage = l.stage_of(parts, names.as_slice(), rest.window.as_ref());
     let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
-    (plan, Stage { columns, window })
+    proof! {
+        if !is_a_box(plan.formal()) {
+            let of = choose|of: Whole| #[trigger] is_whole(
+                of,
+                plan.formal(),
+                taken_by(grouped, made.keys),
+                made.window,
+                made.outcomes,
+                made.filters,
+            ) && of.then == *l && is_beside(of, made.window, *parts);
+            assert(is_plan_of(of, made, plan.formal(), *parts));
+        }
+    }
+    (plan, stage)
 }
 
 /// The inputs' filters, and the order in which they are joined.
@@ -364,6 +516,8 @@ pub(super) struct Events<'p> {
 }
 
 /// What `match` makes of the joined rows.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default)]
 pub(super) struct Rest {
     pub(super) keys: Vec<(String, Term)>,
@@ -570,18 +724,53 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The conditions of `events`, sorted into filters, keys and the rest.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            are_sorted(*old(self), *final(self), parts.events@, r),
+    )]
     pub(super) fn events<'p>(&mut self, parts: &'p Query) -> Events<'p> {
         let mut out = Events {
-            filters: self.inputs.iter().map(|_| Vec::new()).collect(),
-            bound: self.inputs.iter().map(|_| Vec::new()).collect(),
+            filters: Vec::new(),
+            bound: Vec::new(),
             pairs: Vec::new(),
             wheres: Vec::new(),
         };
-        let mut conjuncts: Vec<&Part> = Vec::new();
-        for statement in &parts.events {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.inputs@.len(),
+                *self == *old(self),
+                out.filters@.len() == n,
+                out.bound@.len() == n,
+                forall|k: int| 0 <= k < n ==> (#[trigger] out.bound@[k])@.len() == 0,
+                forall|k: int| 0 <= k < n ==> (#[trigger] out.filters@[k])@.len() == 0,
+                out.pairs@.len() == 0,
+                out.wheres@.len() == 0,
+            decreases self.inputs@.len() - n,
+        ))]
+        while n < self.inputs.len() {
+            out.filters.push(Vec::new());
+            out.bound.push(Vec::new());
+            n += 1;
+        }
+        let mut conjuncts: Vec<&'p Part> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.events@.len(),
+                self.inputs == old(self).inputs,
+                self.outcomes == old(self).outcomes,
+                self.placeholders == old(self).placeholders,
+                self.profile == old(self).profile,
+                self.quantified == old(self).quantified,
+                pointed(conjuncts@) == all_conjuncts(parts.events@, n as int),
+            decreases parts.events@.len() - n,
+        ))]
+        while n < parts.events.len() {
+            let statement = &parts.events[n];
             match &statement.says {
                 Says::Cross(_) => {
                     self.session.stage(statement.at);
@@ -594,14 +783,150 @@ impl Lowering<'_, '_> {
                 Says::Outer(_) => self.session.stage(statement.at),
                 // The lines of a section are one `and`, so an `and` written on
                 // one of them is a part of the same chain.
-                Says::Part(expr) => conjuncts.extend(conjuncts_of(expr)),
+                Says::Part(expr) => add_conjuncts(expr, &mut conjuncts),
             }
+            n += 1;
         }
-        for conjunct in &conjuncts {
-            self.tell(conjunct, 0);
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= conjuncts@.len(),
+                self.inputs == old(self).inputs,
+                self.outcomes == old(self).outcomes,
+                self.placeholders == old(self).placeholders,
+                self.profile == old(self).profile,
+                self.quantified == old(self).quantified,
+            decreases conjuncts@.len() - n,
+        ))]
+        while n < conjuncts.len() {
+            self.tell(conjuncts[n], 0);
+            n += 1;
         }
+        proof_decl! { let ghost (from, none) = (*self, out); }
         let used = self.definitions(parts, &conjuncts, &mut out);
+        proof_decl! { let ghost (mid, had) = (*self, out); }
+        proof! {
+            assert forall|c: int, name: Text, input: usize| 0 <= c < conjuncts@.len() && #[trigger] gives_field(
+                *old(self), *conjuncts@[c], name, input) implies used@[c] by {
+                assert(gives_field(from, *conjuncts@[c], name, input));
+            }
+            assert(used_told(*old(self), conjuncts@, used@));
+        }
         self.sort_lines(&conjuncts, &used, &mut out);
+        proof! {
+            assert(defined_from(*old(self), from, mid, conjuncts@, none, had));
+            assert(sorted_from(*old(self), mid, *self, parts.events@, conjuncts@, used@, had, out));
+        }
         out
+    }
+}
+
+verus! {
+
+/// The lines that a part is: those of an `and`, or the part.
+pub(super) open spec fn conjuncts(part: Part) -> Seq<Part> {
+    match part.is {
+        Kind::And(of) => of@,
+        _ => seq![part],
+    }
+}
+
+/// The lines of the first `n` statements of `events`, an `and` as its parts.
+pub(super) open spec fn all_conjuncts(events: Seq<Line>, n: int) -> Seq<Part>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else {
+        all_conjuncts(events, n - 1) + match events[n - 1].says {
+            Says::Part(part) => conjuncts(part),
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// Whether some lines are those of `events`, the ones `used` are its definitions
+/// ([`used_told`]), and the others were sorted into what `r` has more than `had`.
+pub(super) open spec fn sorted_from(
+    l: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    events: Seq<Line>,
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    had: Events,
+    r: Events,
+) -> bool {
+    &&& pointed(lines) == all_conjuncts(events, events.len() as int)
+    &&& used_told(l, lines, used)
+    &&& exists|from: Lowering, none: Events| #[trigger] defined_from(l, from, mid, lines, none, had)
+    &&& is_sorted(mid, is, lines, used, had, r)
+}
+
+/// Whether nothing is there but the lists of each input.
+pub(super) open spec fn is_bare(l: Lowering, none: Events) -> bool {
+    &&& none.filters@.len() == l.inputs@.len() && none.bound@.len() == l.inputs@.len()
+    &&& forall|k: int| 0 <= k < none.filters@.len() ==> (#[trigger] none.filters@[k])@.len() == 0
+    &&& forall|k: int| 0 <= k < none.bound@.len() ==> (#[trigger] none.bound@[k])@.len() == 0
+    &&& none.pairs@.len() == 0 && none.wheres@.len() == 0
+}
+
+/// Whether `had` is what `Lowering::definitions` has made of the lines, in a lowering with the
+/// inputs, the outcomes and the placeholders of `l`, with nothing there before.
+pub(super) open spec fn defined_from(
+    l: Lowering,
+    from: Lowering,
+    mid: Lowering,
+    lines: Seq<&Part>,
+    none: Events,
+    had: Events,
+) -> bool {
+    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.placeholders
+        == l.placeholders
+    &&& from.profile == l.profile && from.quantified == l.quantified
+    &&& is_bare(l, none)
+    &&& definitions_told(from, mid, lines, none, had)
+}
+
+/// Whether `r` is the lines of `events`, sorted.
+pub(super) open spec fn are_sorted(
+    l: Lowering,
+    is: Lowering,
+    events: Seq<Line>,
+    r: Events,
+) -> bool {
+    exists|mid: Lowering, lines: Seq<&Part>, used: Seq<bool>, had: Events| #[trigger]
+        sorted_from(l, mid, is, events, lines, used, had, r)
+}
+
+} // verus!
+
+/// Adds the lines that a part is.
+#[verus_spec(
+    ensures
+        pointed(final(out)@) == pointed(old(out)@) + conjuncts(*part),
+)]
+fn add_conjuncts<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
+    proof! { broadcast use lemma_pointed_push; }
+    proof_decl! { let ghost was = pointed(out@); }
+    if let Kind::And(of) = &part.is {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= of@.len(),
+                pointed(out@) =~= was + of@.take(n as int),
+            decreases of@.len() - n,
+        ))]
+        while n < of.len() {
+            proof_decl! { let ghost before = out@; }
+            out.push(&of[n]);
+            proof! { lemma_pointed_push(before, &of@[n as int]); }
+            proof! { assert(of@.take(n + 1) =~= of@.take(n as int).push(of@[n as int])); }
+            n += 1;
+        }
+        proof! { assert(of@.take(n as int) =~= of@); }
+    } else {
+        out.push(part);
+        proof! { assert(pointed(out@) =~= was + seq![*part]); }
     }
 }

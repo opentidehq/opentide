@@ -129,7 +129,10 @@ const fn is_test(part: &Part) -> bool {
 }
 
 /// Whether the text of `part` is a constant.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        part.is is Field ==> !r,
+)]
 pub(super) fn is_literal(part: &Part) -> bool {
     match &part.is {
         Kind::Text(_)

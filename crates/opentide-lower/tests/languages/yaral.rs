@@ -325,14 +325,17 @@ fn an_any_quantifies_its_path_however_deep_it_stands() {
     assert_eq!(some[0]["some"]["field"], "principal.ip");
 }
 
-/// How many rows a table has is known only as none or some, which a `0` asks.
-/// Any other way to write the number is a box.
+/// How many entities there are is known only as none or some, which a `0` asks. Any other way
+/// to write the number is a box. The rows of a data table are counted.
 #[test]
-fn only_a_written_zero_asks_whether_a_table_has_rows() {
-    let rule =
-        |zero: &str| format!("rule r {{ events: $e.principal.ip = %t.c condition: #t > {zero} }}");
-    assert_eq!(boxes(&module_of(&rule("0"))), [""; 0]);
-    assert_eq!(boxes(&module_of(&rule("00"))), ["yaral.count"]);
+fn only_a_written_zero_asks_whether_there_is_an_entity() {
+    let rule = |other: &str, count: &str| {
+        format!("rule r {{ events: $e.principal.ip = {other} condition: $e and {count} }}")
+    };
+    let entity = |zero: &str| module_of(&rule("$g.graph.entity.ip", &format!("#g > {zero}")));
+    assert_eq!(boxes(&entity("0")), [""; 0]);
+    assert_eq!(boxes(&entity("00")), ["yaral.count"]);
+    assert_eq!(boxes(&module_of(&rule("%t.c", "#t > 00"))), [""; 0]);
 }
 
 /// A comparison in parentheses defines no outcome.
@@ -841,26 +844,29 @@ fn a_part_too_long_to_lower_is_a_box_with_all_its_text() {
 }
 
 /// A grouped field of Search is lowered for `=` and `!=` with a text that is
-/// not empty, the group on the left. Any other test of one asks a box.
+/// not empty, the group on the left, beside a regular expression, and in a
+/// list. Any other test of one asks a box.
 #[test]
-fn a_grouped_field_is_lowered_beside_a_text_alone() {
-    for query in [r#"ip = "a""#, r#"ip != "a""#] {
+fn a_grouped_field_is_lowered_beside_a_text_a_pattern_and_a_list() {
+    for query in [
+        r#"ip = "a""#,
+        r#"ip != "a""#,
+        "ip = /a/",
+        "/a/ != ip",
+        "email = /a/ nocase",
+        "ip in %l",
+        "ip in cidr %l",
+        "not ip in regex %l",
+    ] {
         assert_eq!(boxes(&module_of(query)), [""; 0], "{query}");
     }
-    for query in [
-        r#"ip = """#,
-        r#"ip != """#,
-        r#""" = ip"#,
-        "ip = /a/",
-        "ip != /a/",
-        "ip in %l",
-        r#""a" = ip"#,
-    ] {
+    for query in [r#"ip = """#, r#"ip != """#, r#""" = ip"#, r#""a" = ip"#] {
         let module = module_of(query);
         assert_eq!(boxes(&module), ["yaral"], "{query}");
         let args = &having(&module, "box")[0]["args"];
         assert_eq!(args[0]["const"], "ip", "{query}");
     }
+    assert_eq!(boxes(&module_of("ip < /a/")), ["yaral"]);
 }
 
 /// `!=` with a pattern is `not =`: it holds of a missing value.
@@ -1093,9 +1099,9 @@ fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
         past_ten("principal.q", inner)
     );
     assert_eq!(declared(&box_in(&query, inner)), [None; 3], "{query}");
-    // How many rows a table has is not in the count of the joined rows.
-    let query = "rule r { events: $e.principal.ip = %t.c condition: #t > 00 }";
-    let count = box_in(query, "#t > 00");
+    // How many entities there are is not in the count of the joined rows.
+    let query = "rule r { events: $g.graph.entity.ip = $e.principal.ip condition: $e and #g > 00 }";
+    let count = box_in(query, "#g > 00");
     assert_eq!(declared(&count), [None; 3], "{query}");
 }
 

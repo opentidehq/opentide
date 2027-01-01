@@ -104,7 +104,7 @@ fn digits(of: &Expr) -> Option<i64> {
         r matches Some(n) ==> place_written(*of) == Some(n as int),
         r is None ==> place_written(*of) is None,
 )]
-fn place(of: &Expr) -> Option<i64> {
+pub(super) fn place(of: &Expr) -> Option<i64> {
     let (n, minus) = match &of.says {
         Says::Minus(inner) => (digits(inner)?, true),
         _ => (digits(of)?, false),

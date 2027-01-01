@@ -22,7 +22,7 @@ use opentide_semantics::number::{RealFunction, fraction, real_call, real_value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::starts;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value, key, keys};
+use opentide_semantics::value::{Order, Text, Value, key, keys, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{OfOne, Over};
 #[cfg(verus_keep_ghost)]
@@ -38,7 +38,7 @@ use super::reads::{is_table, parts_of, reached_by};
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, Typing};
+use crate::yaral::meaning::asked::{Asked, From, Seen, Typing};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::value;
 
@@ -154,17 +154,49 @@ pub open spec fn argument(call: Call, n: int) -> Option<Part> {
     }
 }
 
-/// Whether a row has a value to aggregate. Where every event that an argument reads is absent, a
-/// data table's row is not counted ("count matched rows", data tables), and whether an absent
-/// event's field counts with its zero value is open (`absent_values`).
+/// What an argument is asked of where the fields of each of these events are null, as "the fields
+/// from the right side are returned as null" (outer joins), and not its zero values.
+pub open spec fn nulled(ctx: Ctx, m: Member, read: Set<Text>) -> Asked {
+    let q = asked_of(ctx, m);
+    let none = Seen {
+        from: From::Stage(Seq::empty()),
+        event: Seq::empty(),
+        there: false,
+        copy: Map::empty(),
+    };
+    Asked {
+        of: Map::new(
+            q.of.dom(),
+            |v: Text|
+                if read.contains(v) {
+                    none
+                } else {
+                    q.of[v]
+                },
+        ),
+        ..q
+    }
+}
+
+/// Whether a row has a value to aggregate. Where every event that an argument reads is absent,
+/// the row is left out where the value of the argument is null, and only there: of a data table
+/// without a match `strings.coalesce(%t.c, "UNKNOWN")` is "UNKNOWN" and counts (outer joins, "Rule
+/// join result"), and `%t.c` does not. Whether the fields of an absent event are null there too, or
+/// its zero values, is open (`absent_values`).
 pub open spec fn counted(ctx: Ctx, m: Member, arg: Part) -> bool {
     let read = reached_by(ctx.query, arg);
     let lacking = !read.is_empty() && forall|v: Text| #[trigger]
         read.contains(v) ==> !m.picks.contains_key(v);
-    !lacking || (!(forall|v: Text| #[trigger] read.contains(v) ==> is_table(v)) && !second(
-        ctx.base.env,
-        "yaral:absent_values"@,
-    ))
+    let tables = forall|v: Text| #[trigger] read.contains(v) ==> is_table(v);
+    if !lacking {
+        true
+    } else if tables {
+        !(one(value(asked_of(ctx, m), arg, 0)) is Missing)
+    } else {
+        second(ctx.base.env, "yaral:absent_values"@) ==> !(one(
+            value(nulled(ctx, m, read), arg, 0),
+        ) is Missing)
+    }
 }
 
 /// The value of an argument on each row of a group that has one; `*` counts every row.
@@ -215,6 +247,16 @@ pub open spec fn deviation(values: Seq<Value>, over: Over, one: OfOne) -> Value 
         Value::Real(r) => real_call(RealFunction::Sqrt, Value::Real(r), Value::Real(r)),
         v => v,
     }
+}
+
+/// Whether a value is the deviation of some. No page says what its last digit is: it is the root
+/// of the variance as it is rounded, or of the variance before that.
+pub open spec fn is_deviation(v: Value, values: Seq<Value>, over: Over, one: OfOne) -> bool {
+    v == deviation(values, over, one) || v == opentide_semantics::aggregate::deviation(
+        values,
+        over,
+        one,
+    )
 }
 
 /// A time to whole microseconds: `earliest` and `latest` have "microsecond resolution"
@@ -306,6 +348,20 @@ pub open spec fn of_nothing(env: Env, zero: Value) -> Value {
     }
 }
 
+/// Whether a value is the least of some, or the greatest: one of them that none is further
+/// than. Of a whole number and the float that equals it, as 1 and 1.0, no page says which.
+pub open spec fn is_extreme(v: Value, values: Seq<Value>, greatest: bool) -> bool {
+    values.contains(v) && forall|i: int|
+        0 <= i < values.len() ==> {
+            let stands = keys(key(#[trigger] values[i]), key(v));
+            if greatest {
+                !(stands is After)
+            } else {
+                !(stands is Before)
+            }
+        }
+}
+
 /// Whether `v` may be what an aggregate of the values gives. With no value a count is 0 and an
 /// array is empty; the others are [`of_nothing`].
 pub open spec fn is_of(
@@ -335,10 +391,10 @@ pub open spec fn is_of(
             mean(values)
         }
     } else if name == "min"@ || name == "max"@ {
-        v == if none {
-            of_nothing(env, Value::Int(0))
+        if none {
+            v == of_nothing(env, Value::Int(0))
         } else {
-            extreme(values, name == "max"@)
+            is_extreme(v, values, name == "max"@)
         }
     } else if name == "earliest"@ || name == "latest"@ {
         v == if none {
@@ -347,10 +403,11 @@ pub open spec fn is_of(
             to_microseconds(env, extreme(values, name == "latest"@))
         }
     } else if name == "stddev"@ {
-        v == if none {
-            of_nothing(env, as_float(Value::Int(0)))
+        if none {
+            v == of_nothing(env, as_float(Value::Int(0)))
         } else {
-            deviation(
+            is_deviation(
+                v,
                 values,
                 if second(env, "yaral:stdev_over"@) {
                     Over::Population
@@ -383,11 +440,11 @@ pub open spec fn is_of(
             Value::List(seq![as_float(extreme(left, false)), as_float(extreme(left, true))])
         }
     } else if name == "window.stddev"@ {
-        v == if none {
-            of_nothing(env, as_float(Value::Int(0)))
+        if none {
+            v == of_nothing(env, as_float(Value::Int(0)))
         } else {
             // "The examples of `window.stddev` are a sample's" (profile).
-            deviation(values, Over::Sample, of_one(env))
+            is_deviation(v, values, Over::Sample, of_one(env))
         }
     } else if name == "window.variance"@ {
         v == if none {
