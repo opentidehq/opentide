@@ -9,6 +9,8 @@ mod groups;
 #[cfg(verus_keep_ghost)]
 mod groups_told;
 pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod named_told;
 mod order;
 #[cfg(verus_keep_ghost)]
 mod order_told;
@@ -35,7 +37,9 @@ use super::{SOURCE, aside, place};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, says_term};
+use crate::made::{
+    dressed, each, lemma_dressed_plainly, lemma_dressed_term, says_term,
+};
 #[cfg(verus_keep_ghost)]
 use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
@@ -64,6 +68,8 @@ use whole::{
     lemma_hunts, lemma_less, lemma_next, lemma_stage, lemma_written, read_hunt, read_stage,
     read_start, sole, then_stage,
 };
+#[cfg(verus_keep_ghost)]
+use named_told::{is_constant, lemma_box_over, lemma_box_source};
 use order::{carried_keys, has};
 
 /// The rows a query with no `limit` and no `group` gives.
@@ -466,27 +472,37 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// The text at a place.
-    #[verus_verify(external_body)] // TEMP
+    // unproved(library): how `str::get` cuts a text is the standard library's
+    #[verus_verify(external_body)]
     pub(super) fn text_of(&self, at: ByteSpan) -> &'q str {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
     /// The text at a place, as the argument of a box.
-    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r => ensures is_constant(r))]
     pub(super) fn argument(&self, at: ByteSpan) -> Argument {
-        Argument::Of(self.term_at(Term::text(self.text_of(at)), at))
+        let text = Term::text(self.text_of(at));
+        proof_decl! { let ghost bare = text.formal(); }
+        let of = self.term_at(text, at);
+        proof! {
+            lemma_dressed_plainly(of.formal(), bare);
+            assert forall|x: opentide_semantics::module::Term| #[trigger]
+                says_term(of.formal(), x) implies x is Const by {
+                lemma_dressed_term(of.formal(), bare, x);
+            }
+        }
+        Argument::Of(of)
     }
 
     /// A box for what is at a place, as a value.
     // unproved(no-decision): a box of the text of a place
-    #[verus_verify(external_body)] // TEMP
+    #[verus_verify(external_body)]
     pub(super) fn box_term(&self, name: &str, why: Why, at: ByteSpan) -> Term {
         let args = vec![Argument::Of(Term::text(self.text_of(at)))];
         self.term_at(Term::boxed(Boxed::new(name, why, args)), at)
     }
 
     /// A command that is not lowered: any rows, made from the table before it.
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         ensures
             goes_on(*final(self), *old(self)),
@@ -504,20 +520,51 @@ impl<'q> Making<'_, 'q> {
         why: Why,
         at: ByteSpan,
     ) -> Plan {
-        let boxed = Boxed::new(name, why, vec![self.argument(at)]);
+        proof_decl! {
+            let ghost (from, names, of) = (plan.formal(), names_of(*self), hunting(*self));
+        }
+        let arg = self.argument(at);
+        proof_decl! { let ghost given = arg; }
+        let boxed = Boxed::new(name, why, vec![arg]);
+        proof_decl! { let ghost said = boxed; }
         known.opaque();
-        Plan::boxed(boxed, vec![plan], BoxRows::Any).at(self.session.place(at), self.session.via())
+        let inputs = vec![plan];
+        proof! { assert(each(inputs@)->List_0 =~= seq![from]); }
+        let node = Plan::boxed(boxed, inputs, BoxRows::Any);
+        proof_decl! { let ghost bare = node.formal(); }
+        let r = node.at(self.session.place(at), self.session.via());
+        proof! {
+            assert(said.args@ =~= seq![given]);
+            assert(names_of(*self) == names && hunting(*self) == of);
+            assert forall|k: Knows, may: spec_fn(Hunted, Flow) -> bool| #[trigger]
+                flows(from, names, of, k, may) implies flows(r.formal(), names, of,
+                new_table(true), box_after(may)) by {
+                lemma_box_over(r.formal(), bare, from, said, given, names, of, k, may);
+            }
+        }
+        r
     }
 
     /// Rows that no table gives: any rows.
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         ensures
             flows(r.formal(), names_of(*self), hunting(*self), new_table(true), from_box()),
     )]
     fn boxed_source(&self, name: &str, why: Why, at: ByteSpan) -> Plan {
-        let boxed = Boxed::new(name, why, vec![self.argument(at)]);
-        Plan::boxed(boxed, Vec::new(), BoxRows::Any).at(self.session.place(at), self.session.via())
+        let arg = self.argument(at);
+        proof_decl! { let ghost given = arg; }
+        let boxed = Boxed::new(name, why, vec![arg]);
+        proof_decl! { let ghost said = boxed; }
+        let inputs: Vec<Plan> = Vec::new();
+        proof! { assert(each(inputs@)->List_0 =~= Seq::empty()); }
+        let node = Plan::boxed(boxed, inputs, BoxRows::Any);
+        proof_decl! { let ghost bare = node.formal(); }
+        let r = node.at(self.session.place(at), self.session.via());
+        proof! {
+            assert(said.args@ =~= seq![given]);
+            lemma_box_source(r.formal(), bare, said, given, names_of(*self), hunting(*self));
+        }
+        r
     }
 
     /// A plan under a name of its own, which is evaluated once.
