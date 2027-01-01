@@ -17,14 +17,17 @@ use opentide_semantics::value::{
 };
 use vstd::prelude::*;
 
-use super::columns_proof::{flat_row, lemma_doubled_one, lemma_flat_reads};
+use super::chained_proof::{lemma_tidy_given, tidy_flow};
+use super::columns_proof::{
+    flat_row, known_to, lemma_doubled_one, lemma_flat_reads, tidy, tidy_row,
+};
 use super::evaluated_proof::{
     chained, cols_at, covers_eval, eval_ok, eval_static, field_cols, field_row, field_static,
     named_by, rows_at,
 };
 use super::meaning::{
     self, Asked, Columns, called, chain_type, chain_value, is_value_argument, read, source_at,
-    type_of, value, written, written_whole,
+    stored, type_of, value, written, written_whole,
 };
 use super::staged::{How, gives, gives_so, is_read, then};
 use super::stages::{
@@ -33,6 +36,7 @@ use super::stages::{
     over_chain, over_chain_type, over_constant, over_type, over_types, over_value, plain_literal,
     put, put_all, stats_command, stats_groups, title, titles, within as part_of,
 };
+use super::stats_proof::tidied::{lemma_named_apart, lemma_stats_apart, named_apart};
 use super::stats_proof::{
     alike_rows, bared, call_in, is_key, names_differ, names_once, rendered, stats_cols,
     stats_ready, stats_step,
@@ -346,7 +350,7 @@ pub(super) open spec fn reads_alike(row: Record, bare: Record, keys: Seq<Text>) 
 }
 
 /// `STATS`: from the table its input gives to one that reads as the rows
-/// [`stages::stats_command`](super::stages::stats_command) says.
+/// [`stages::stats_command`](super::stages::stats_command) says, and each is tidy.
 pub(super) open spec fn over_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) -> bool {
     |before: Flow, after: Flow|
         exists|bare: Flow| #[trigger]
@@ -354,7 +358,7 @@ pub(super) open spec fn over_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) -> 
                 after,
                 bare,
                 titles(t, of.by@),
-            )
+            ) && tidy_flow(after)
 }
 
 /// Whether a table reads as another.
@@ -2559,6 +2563,11 @@ proof fn lemma_over(
     ensures
         over_step(t, of)(before, end),
 {
+    hide(tidy_flow);
+    hide(plain_after);
+    hide(rows_at);
+    hide(cols_at);
+    hide(stats_groups);
     hide(group_values);
     hide(spined);
     hide(spine_ok);
@@ -2576,6 +2585,11 @@ proof fn lemma_over(
         stats_command(t, inner.by@, inner.gives@, before, bare) && mid.cols == bare.cols
             && mid.series == bare.series && alike_rows(mid.rows, bare.rows, titles(t, inner.by@));
     assert(mid.cols == stats_cols(t, cols, inner));
+    assert(tidy_flow(mid));
+    assert(tidy_flow(end)) by {
+        reveal(split_read);
+        lemma_over_tidy(t, cols, inner, after, flags, mid, end);
+    }
     let groups = choose|groups: Seq<Group>| #[trigger]
         stats_groups(t, cols, before.rows, of.by@, inner.gives@, groups) && groups_said(
             t,
@@ -2600,11 +2614,130 @@ proof fn lemma_over(
         mid.rows,
     );
     let to = Flow { cols: stats_cols(t, cols, of), rows, series: false };
-    assert(stats_groups(t, cols, before.rows, of.by@, of.gives@, groups));
+    assert(stats_groups(t, cols, before.rows, of.by@, of.gives@, groups)) by {
+        reveal(stats_groups);
+    }
     assert(stats_command(t, of.by@, of.gives@, before, to));
     lemma_types_all(t, cols, of, inner, after, places, flags);
     lemma_cols_over(t, cols, of, inner, after, places, flags);
     assert(over_alike(end, to, titles(t, of.by@)));
+}
+
+/// The columns after the fields are apart where those before them are.
+proof fn lemma_named_after(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq<bool>, k: nat)
+    requires
+        named_apart(cols),
+    ensures
+        named_apart(cols_at(t, cols, fields, flags, k)),
+        forall|name: Text|
+            cols.known.contains_key(name) ==> #[trigger] cols_at(
+                t,
+                cols,
+                fields,
+                flags,
+                k,
+            ).known.contains_key(name),
+    decreases k,
+{
+    if !(k == 0 || k > fields.len() || k > flags.len()) {
+        lemma_named_after(t, cols, fields, flags, (k - 1) as nat);
+        let before = cols_at(t, cols, fields, flags, (k - 1) as nat);
+        assert forall|name: Text| cols.known.contains_key(name) implies #[trigger] cols_at(
+            t,
+            cols,
+            fields,
+            flags,
+            k,
+        ).known.contains_key(name) by {
+            assert(before.known.contains_key(name));
+        }
+    }
+}
+
+/// The rows after the `EVAL` are tidy.
+#[verifier::spinoff_prover]
+proof fn lemma_over_tidy(
+    t: Told,
+    cols: Columns,
+    inner: Stats,
+    after: Seq<Field>,
+    flags: Seq<bool>,
+    mid: Flow,
+    end: Flow,
+)
+    requires
+        apart_names(t, after),
+        flags.len() == after.len(),
+        mid.cols == stats_cols(t, cols, inner),
+        tidy_flow(mid),
+        plain_after(t, mid.cols, after, flags, mid.rows),
+        end.cols == cols_at(t, mid.cols, after, flags, after.len()),
+        end.rows == rows_at(t, mid.cols, after, flags, after.len(), mid.rows),
+    ensures
+        tidy_flow(end),
+{
+    hide(stats_cols);
+    lemma_stats_apart(t, cols, inner);
+    lemma_named_apart(mid.cols);
+    lemma_named_after(t, mid.cols, after, flags, after.len());
+    lemma_named_apart(end.cols);
+    lemma_cols_after(t, mid.cols, after, flags, after.len());
+    lemma_rows_count(t, mid.cols, after, flags, mid.rows, after.len());
+    assert(plain_rows(rows_at(t, mid.cols, after, flags, after.len(), mid.rows)));
+    assert forall|i: int| 0 <= i < end.rows.len() implies tidy_row(
+        end.cols,
+        (#[trigger] end.rows[i]).row,
+    ) by {
+        assert(tidy_row(mid.cols, mid.rows[i].row));
+        lemma_rows_after(t, mid.cols, after, flags, mid.rows, after.len(), i);
+        assert forall|name: Text|
+            !known_to(end.cols, name) || stored(end.cols, name) != doubled(name) implies value_at(
+            end.rows[i].row,
+            #[trigger] doubled(name),
+        ) is Missing by {
+            assert(!known_to(mid.cols, name));
+            assert forall|l: int| 0 <= l < after.len() implies doubled(
+                named_by(t, #[trigger] after[l]),
+            ) != doubled(name) by {
+                lemma_doubled_one(named_by(t, after[l]), name);
+            }
+        }
+    }
+}
+
+/// What gives the rows of a computed `STATS` is tidy.
+pub(super) proof fn lemma_over_made_tidy(
+    j: Json,
+    h: How,
+    cols: Columns,
+    inner: Stats,
+    after: Seq<Field>,
+    flags: Seq<bool>,
+    of: Stats,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(
+            j,
+            h,
+            cols_at(h.t, stats_cols(h.t, cols, inner), after, flags, after.len()),
+            false,
+            then(may, over_step(h.t, of)),
+        ),
+    ensures
+        tidy(j, h, cols_at(h.t, stats_cols(h.t, cols, inner), after, flags, after.len())),
+{
+    hide(stats_cols);
+    let end = cols_at(h.t, stats_cols(h.t, cols, inner), after, flags, after.len());
+    lemma_stats_apart(h.t, cols, inner);
+    lemma_named_after(h.t, stats_cols(h.t, cols, inner), after, flags, after.len());
+    lemma_named_apart(end);
+    let all = then(may, over_step(h.t, of));
+    assert forall|f: Flow| #[trigger] all(f) && f.cols == end implies tidy_flow(f) by {
+        let before = choose|before: Flow| #[trigger] may(before) && over_step(h.t, of)(before, f);
+        assert(over_step(h.t, of)(before, f));
+    }
+    lemma_tidy_given(j, h, end, false, all);
 }
 
 /// The types of the computed fields.

@@ -10,6 +10,8 @@ use opentide_esql::reading::{Call, Expr, Field, Kind, Says, Stats, Title};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::columns_proof::tidy;
+#[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{covers_eval, eval_given, eval_static};
 use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
@@ -397,6 +399,10 @@ impl Lower<'_> {
                         cols_of(final(self).env),
                         false,
                         then(may, stats_step(h.t, *stats)),
+                    ) && tidy(
+                        r->Some_0.formal(),
+                        How { t: h.t, named: final(self).s.named() },
+                        cols_of(final(self).env),
                     ),
             exists|flags: Seq<bool>| #![trigger flags.len()]
                 forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
@@ -412,6 +418,10 @@ impl Lower<'_> {
                         cols_of(final(self).env),
                         false,
                         then(may, over_step(h.t, *stats)),
+                    ) && tidy(
+                        r->Some_0.formal(),
+                        How { t: h.t, named: final(self).s.named() },
+                        cols_of(final(self).env),
                     ),
     )]
     pub(super) fn split_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
@@ -462,7 +472,9 @@ impl Lower<'_> {
                             && gives(made_of, h, cols_of(mid.env), series, may)
                             && eval_static(h.t, cols_of(mid.env), after@, flags)
                             && covers_eval(made_of, h, cols_of(mid.env), after@, flags)
-                            ==> gives(
+                            ==> cols_of(self.env) == super::evaluated_proof::cols_at(
+                                h.t, cols_of(mid.env), after@, flags, after@.len() as nat,
+                            ) && gives(
                                 r.formal(),
                                 How { t: h.t, named: self.s.named() },
                                 cols_of(self.env),
@@ -482,7 +494,7 @@ impl Lower<'_> {
                         cols_of(self.env),
                         false,
                         then(may, over_step(h.t, *stats)),
-                    ) by {
+                    ) && tidy(r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env)) by {
                         lemma_over_ready(input, h, cols, *stats, alone, after@, places);
                         lemma_known_may(input, h, cols, series, may);
                         let known = known_may(may, cols);
@@ -498,6 +510,10 @@ impl Lower<'_> {
                         lemma_over_gives(
                             input, r.formal(), h, How { t: h.t, named: self.s.named() }, cols,
                             cols_of(self.env), *stats, alone, after@, places, flags, may,
+                        );
+                        super::stats_over_proof::lemma_over_made_tidy(
+                            r.formal(), How { t: h.t, named: self.s.named() }, cols, alone, after@,
+                            flags, *stats, may,
                         );
                     }
                     assert(flags.len() == after@.len());
