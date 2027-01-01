@@ -19,7 +19,7 @@ use super::flows::plain;
 use super::group_told::{always_gives, gave, gave_at};
 use super::meaning::groups::in_this_turn;
 use crate::told::ends::{ended_items, item_at, lemma_ended_items, lemma_line, orders_on};
-use crate::told::groups::{are_rows, rises};
+use crate::told::groups::are_rows;
 use crate::told::repeated::all_in;
 use crate::told::rows::{
     directions, lemma_places_order, lemma_places_stand, lemma_read_values, lemma_sorted_order,
@@ -177,7 +177,6 @@ proof fn lemma_times_once(members: Seq<int>, x: int)
 proof fn lemma_rows_read(rows: Tuples, members: Seq<int>, only: spec_fn(Record) -> bool)
     requires
         are_rows(members, rows.len()),
-        rises(members),
     ensures
         are_rows(rows_read(rows, members, only), rows.len()),
 {
@@ -269,7 +268,6 @@ pub proof fn lemma_picked(
         picks(w, m, keys, value, only, spot, good),
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
         are_rows(members, rows.len()),
-        rises(members),
         plain(at),
     ensures
         turned_by(

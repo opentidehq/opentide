@@ -41,6 +41,8 @@ mod rows_told;
 #[cfg(test)]
 mod tests;
 #[cfg(verus_keep_ghost)]
+mod said_told;
+#[cfg(verus_keep_ghost)]
 mod whole;
 #[cfg(verus_keep_ghost)]
 mod windows_told;
