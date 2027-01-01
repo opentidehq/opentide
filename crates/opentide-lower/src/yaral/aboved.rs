@@ -23,6 +23,8 @@ use super::fed::Fed;
 #[cfg(verus_keep_ghost)]
 use super::fits::{placeholder_column, placeholder_input, read_term};
 #[cfg(verus_keep_ghost)]
+use super::handing::lemma_all_assigned;
+#[cfg(verus_keep_ghost)]
 use super::joins::joined_as;
 #[cfg(verus_keep_ghost)]
 use super::joint::of_placeholder;
@@ -126,6 +128,8 @@ use super::ruled::{Given, inputs_stored, is_fed_joined, zeros_of};
 #[cfg(verus_keep_ghost)]
 use super::tied::{are_tied, feds_made};
 #[cfg(verus_keep_ghost)]
+use super::totalled::rows_fitted;
+#[cfg(verus_keep_ghost)]
 use super::whole::{Joining, Made, Whole};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
@@ -139,11 +143,24 @@ pub(super) open spec fn widest<'a, 's>(made: Made<'a, 's>, join: Joining) -> Low
     Lowering { inputs: join.l.inputs, rows: false, ..made.first }
 }
 
+/// Whether no number of the query was too large for the module.
+pub(super) open spec fn none_too_large(l: Lowering) -> bool {
+    l.session.large().len() == 0
+}
+
+/// The lowering by which the aggregates and the keys of the `group` are read on the joined rows:
+/// with every column that an input has in the end, and what was too large by then.
+pub(super) open spec fn read_below<'a, 's>(
+    made: Made<'a, 's>,
+    join: Joining<'a, 's, '_>,
+) -> Lowering<'a, 's> {
+    Lowering { session: join.l.session, ..widest(made, join) }
+}
+
 /// What is asked of the joined rows of several inputs. Of the world: that each row of an input
 /// fits what is asked of its event with all those columns (`ordinary::rows_fit`). Of the lowering:
-/// that no column of an input is named as that of a placeholder or of a window, and that each of
-/// its placeholders is one that a line assigns. Of each joined row: the parts of `match` are ready
-/// and have a value.
+/// that no column of an input is named as that of a placeholder or of a window. Of each joined row:
+/// the parts of `match` are ready and have a value.
 pub(super) open spec fn rows_read(
     f: Given,
     ctx: Pages,
@@ -164,8 +181,6 @@ pub(super) open spec fn rows_read(
             join.chain[a].0 as int,
             (#[trigger] feds[a]).reads,
         )
-    &&& forall|name: Text| #[trigger]
-        wide.placeholders.at(name) is Some ==> assigns(ctx.query, name)
     &&& forall|here: Scope, span, m|
         within(here, at) && #[trigger] is_of(
             ctx,
@@ -896,6 +911,13 @@ pub(super) proof fn lemma_joined_matches(
             at,
             super::ruled::own_of(f, ctx, lines, join),
         ),
+        none_too_large(join.l) ==> rows_fitted(
+            read_below(made, join),
+            ctx,
+            w,
+            at,
+            super::ruled::own_of(f, ctx, lines, join),
+        ),
 {
     let vars = vars_of(join.links);
     let feds = feds_made(lines, ctx, join, f.given);
@@ -949,6 +971,29 @@ pub(super) proof fn lemma_joined_matches(
             assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
         }
     }
+    assert forall|name: Text| #[trigger] wide.placeholders.at(name) is Some implies assigns(
+        ctx.query,
+        name,
+    ) by {
+        lemma_all_assigned(
+            lines.was,
+            lines.mid,
+            lines.is,
+            ctx.query,
+            lines.lines,
+            lines.at,
+            lines.used,
+            lines.none,
+            lines.had,
+            lines.sides,
+            lines.steps,
+            lines.by,
+            name,
+        );
+    }
+    assert(none_too_large(join.l) ==> widens(read_below(made, join), wide)) by {
+        lemma_before_on(made.first, steps.at[n], made.last);
+    }
     let own = super::ruled::own_of(f, ctx, lines, join);
     assert forall|here: Scope, span, mem|
         within(here, at) && #[trigger] is_of(ctx, own, here.row, span, mem) implies reads_match(
@@ -958,12 +1003,22 @@ pub(super) proof fn lemma_joined_matches(
         here,
         span,
         mem,
-    ) by {
+    ) && (none_too_large(join.l) ==> fits(
+        read_below(made, join),
+        super::Ctx::Above,
+        asked_of(ctx, mem),
+        w,
+        here,
+    )) by {
         assert(own == own_in(ctx, vars, feds, f.panes));
         assert(wide.placeholders == join.l.placeholders);
         lemma_row_placeholders(f, ctx, w, asked, window, lines, join, wide, here, span, mem);
         lemma_matched_fit(m, ctx, join.chain, vars, feds, f.panes, w, here, span, mem);
         lemma_fits_fewer(l, wide, super::Ctx::Above, asked_of(ctx, mem), w, here);
+        if none_too_large(join.l) {
+            let below = read_below(made, join);
+            lemma_fits_fewer(below, wide, super::Ctx::Above, asked_of(ctx, mem), w, here);
+        }
     }
 }
 
