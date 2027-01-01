@@ -5,6 +5,8 @@
 #[cfg(verus_keep_ghost)]
 pub mod appended;
 #[cfg(verus_keep_ghost)]
+pub mod appended_flow;
+#[cfg(verus_keep_ghost)]
 pub mod appended_nodes;
 #[cfg(verus_keep_ghost)]
 pub mod appended_stage;

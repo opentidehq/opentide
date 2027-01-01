@@ -1130,7 +1130,7 @@ proof fn lemma_piece_id(g: Ground, query: Text, cols: Layout, row: Record, array
 }
 
 /// The digits of a number are written as its text is.
-proof fn lemma_digits_decimal(n: nat)
+pub(in crate::cql) proof fn lemma_digits_decimal(n: nat)
     ensures
         digits(n) == decimal(n),
     decreases n,
