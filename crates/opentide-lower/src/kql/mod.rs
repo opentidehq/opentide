@@ -87,6 +87,8 @@ mod sourced;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod tabular;
+#[cfg(verus_keep_ghost)]
+mod tagged;
 mod texts;
 mod told_calls;
 mod told_times;

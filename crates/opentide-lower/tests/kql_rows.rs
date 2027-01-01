@@ -194,6 +194,27 @@ fn a_union_of_other_columns_names_them_as_kusto_does() {
     );
 }
 
+/// `withsource` has the name of a table, or the number of one that has none, in a column before
+/// the others. The table before a `union` has the number 0.
+#[test]
+fn a_union_says_which_table_a_row_is_of() {
+    let named = |query: &str| {
+        let made = module(query);
+        made.split("[\"t\",{\"const\":\"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named("union withsource=t SigninLogs, (SigninLogs | take 1), AuditLogs"),
+        ["SigninLogs", "union_arg1", "AuditLogs"]
+    );
+    assert_eq!(
+        named("SigninLogs | union withsource=t AuditLogs, (SigninLogs | take 1)"),
+        ["union_arg0", "AuditLogs", "union_arg2"]
+    );
+}
+
 /// No module says a column with no name, so a `union` that asks for one is a box: over the rows
 /// before it, or alone where a query begins with it.
 #[test]
