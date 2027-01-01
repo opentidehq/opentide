@@ -69,6 +69,10 @@
 //! - The columns of a rule's query that is not aggregating, which Kibana gives
 //!   `METADATA _id` and a `KEEP` of it (`injectMetadataId`): the rows are the
 //!   same but for those, unless a command reads every column.
+//! - A `WHERE` on another name of `_ignored` before a `LIMIT` (`RENAME _ignored AS q`,
+//!   `EVAL q = _ignored`), which Elasticsearch also runs on the index. Measured on 9.5.6:
+//!   `q == "a"` keeps a document with the ignored fields `a` and `b`, and here the list
+//!   gives null. A `WHERE` that writes `_ignored` itself is asked of the engine.
 //! - A fault of Elasticsearch 9.5.6: a `STATS … BY` of `BUCKET(d, 1 month)` or
 //!   `DATE_TRUNC(1 month, d)` where every `d` of the whole index falls in one
 //!   bucket counts the rows that have no `d` in that bucket, and gives no null
