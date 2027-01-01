@@ -91,6 +91,7 @@ mod once_proof;
 mod ordered_proof;
 mod others;
 mod outline;
+mod paired;
 #[cfg(verus_keep_ghost)]
 mod renamed_proof;
 mod rounded;

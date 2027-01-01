@@ -625,6 +625,9 @@ proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stand
             assert(meaning::value(q, operand) == meaning::interval_value(operand));
             assert(meaning::value(q, e) == Value::Duration(of as int));
         }
+        assert(super::fits::worth_of(l, r, e, stands));
+        assert(!written_only(e));
+        assert(plainly(r.term.formal()));
     }
     lemma_negative_span_bare(l, r, of, operand, stands);
 }

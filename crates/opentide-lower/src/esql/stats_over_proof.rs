@@ -2797,6 +2797,38 @@ proof fn lemma_rows_count(
     }
 }
 
+/// The rows of groups that are said are what the command gives.
+#[verifier::spinoff_prover]
+proof fn lemma_groups_command(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    groups: Seq<Group>,
+    before: Flow,
+    to: Flow,
+)
+    requires
+        before.cols == cols,
+        stats_groups(t, cols, before.rows, by, gives, groups),
+        groups_said(t, cols, before.rows, by, gives, groups, to.rows),
+        to.cols == given_columns(
+            t,
+            super::stages::key_columns(t, cols, by, false, cols),
+            gives,
+            true,
+            super::stages::key_columns(t, cols, by, true, super::stages::closed(Map::empty())),
+        ),
+        !to.series,
+    ensures
+        stats_command(t, by, gives, before, to),
+{
+    hide(stats_groups);
+    hide(group_values);
+    hide(given_columns);
+    hide(super::stages::key_columns);
+}
+
 /// The aggregates and then the `EVAL` give what the `STATS` says.
 #[verifier::spinoff_prover]
 proof fn lemma_over(
@@ -2878,7 +2910,7 @@ proof fn lemma_over(
     assert(stats_groups(t, cols, before.rows, of.by@, of.gives@, groups)) by {
         reveal(stats_groups);
     }
-    assert(stats_command(t, of.by@, of.gives@, before, to));
+    lemma_groups_command(t, cols, of.by@, of.gives@, groups, before, to);
     lemma_types_all(t, cols, of, inner, after, places, flags);
     lemma_cols_over(t, cols, of, inner, after, places, flags);
     assert(over_alike(end, to, titles(t, of.by@)));
