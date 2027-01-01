@@ -1275,17 +1275,11 @@ mod tests {
             let lowered = lower(&query.replace("CALL", call), Dialect::Sentinel).unwrap();
             let written = lowered.module.write();
             // Without the places in the query.
-            let module: String =
-                written
-                    .split(",\"at\":[")
-                    .enumerate()
-                    .fold(String::new(), |all, (n, part)| {
-                        all + if n == 0 {
-                            part
-                        } else {
-                            &part[part.find(']').unwrap() + 1..]
-                        }
-                    });
+            let mut parts = written.split(",\"at\":[");
+            let mut module = parts.next().unwrap_or_default().to_owned();
+            for part in parts {
+                module.push_str(part.split_once(']').unwrap().1);
+            }
             assert!(module.contains(is), "{call}: {module}");
         }
     }
