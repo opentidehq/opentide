@@ -190,6 +190,7 @@ pub(in crate::kql) open spec fn walks_body(before: Kql, after: Kql, r: Table, of
             &&& goes_with(unbound(q), before, after)
             &&& u.columns == known(r.columns@)
             &&& u.stored == Map::<Text, Text>::empty()
+            &&& r.order@.len() == 0
             &&& gives(r.plan.formal(), after.s.named(), outside(q), u)
         }
 }

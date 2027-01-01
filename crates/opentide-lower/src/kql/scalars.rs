@@ -596,6 +596,7 @@ pub(in crate::kql) proof fn lemma_table_walked(
         &&& goes_with(unbound(q), before, after)
         &&& u.columns == known(table.columns@)
         &&& u.stored == Map::<Text, Text>::empty()
+        &&& table.order@.len() == 0
         &&& gives(table.plan.formal(), after.s.named(), outside(q), u)
     } by {
         lemma_table_works(before, clean, done, table, of, q, w);
@@ -636,6 +637,7 @@ proof fn lemma_table_works(
         all_apart(done.s.named()),
         piped(outside(q), of).columns == known(table.columns@),
         piped(outside(q), of).stored == Map::<Text, Text>::empty(),
+        table.order@.len() == 0,
         gives(table.plan.formal(), done.s.named(), outside(q), piped(outside(q), of)),
         knows(done, outside(q)),
 {
@@ -681,7 +683,7 @@ pub(in crate::kql) proof fn lemma_toscalar_stageless(
     r: Expressed,
 )
     requires
-        of.says matches Says::Scalar(body) && !is_rows(known(row0.columns@), *body),
+        of.says matches Says::Scalar(body) && !is_rows(Seq::empty(), *body),
     ensures
         walks(k, row0, after, row1, of, r),
 {
@@ -802,6 +804,7 @@ proof fn lemma_body_walked(k: Kql, mid: Kql, table: Table, t: Tabular, row: Row,
         goes_with(unbound(q), k, mid),
         piped(outside(q), t).columns == known(table.columns@),
         piped(outside(q), t).stored == Map::<Text, Text>::empty(),
+        table.order@.len() == 0,
         gives(table.plan.formal(), mid.s.named(), outside(q), piped(outside(q), t)),
 {
     assert(gives_no_value(q.given));
@@ -858,7 +861,7 @@ proof fn lemma_toscalar_at(
         walks_body(k, mid, table, t),
         goes_with(unbound(q), mid, after),
         table.columns@.len() > 0,
-        reads_first(mid, after, table, r),
+        table.order@.len() == 0 ==> reads_first(mid, after, table, r),
         asked(k, row, q),
         asks(q, w, at),
         covered(q, of),
@@ -897,7 +900,7 @@ pub(in crate::kql) proof fn lemma_toscalar(
         of.says matches Says::Scalar(body) && walks_body(k, mid, table, *body),
         goes_on(mid, after),
         table.columns@.len() > 0,
-        reads_first(mid, after, table, r),
+        table.order@.len() == 0 ==> reads_first(mid, after, table, r),
     ensures
         walks(k, row, after, row, of, r),
 {
@@ -926,15 +929,13 @@ pub(in crate::kql) proof fn lemma_scalar_arm(
     requires
         of.says is Scalar,
         walks(k, row0, after, row1, of, made),
-        of.says matches Says::Scalar(body) && is_rows(known(row0.columns@), *body) ==> is_part(
-            made,
-        ),
+        of.says matches Says::Scalar(body) && is_rows(Seq::empty(), *body) ==> is_part(made),
         is_part(made) ==> r == made,
     ensures
         walks(k, row0, after, row1, of, r),
 {
     if let Says::Scalar(body) = of.says {
-        if !is_rows(known(row0.columns@), *body) {
+        if !is_rows(Seq::empty(), *body) {
             lemma_toscalar_stageless(k, row0, after, row1, of, r);
         }
     }

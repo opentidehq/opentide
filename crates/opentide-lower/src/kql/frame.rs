@@ -724,7 +724,7 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
                 == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, ss))))
         },
         Says::Dynamic(c) => is_json(c),
-        Says::Scalar(t) => (q.reads)(q.given, *t) && is_rows(q.columns, *t),
+        Says::Scalar(t) => (q.reads)(q.given, *t) && is_rows(Seq::empty(), *t),
         Says::Chain(first, rest) => {
             &&& 0 < rest@.len() <= super::DEEPEST
             &&& covered(q, *first)

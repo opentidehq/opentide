@@ -178,9 +178,36 @@ fn tokens(of: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
         .filter_map(NodeOrToken::into_token)
 }
 
-/// Every name a query writes.
+/// Whether the order of a pipeline's rows says which is its first: no stage after the last
+/// sort, and where none sorts no stage at all, gives rows that are in no order.
+fn first_by_order(of: &ast::TabularExpression) -> bool {
+    let stages: Vec<TabularOperator> = of.tabular_operators().collect();
+    let last = stages.iter().rev().find(|stage| {
+        matches!(
+            stage,
+            TabularOperator::SortOperator(_)
+                | TabularOperator::TopOperator(_)
+                | TabularOperator::CountOperator(_)
+                | TabularOperator::DistinctOperator(_)
+                | TabularOperator::SummarizeOperator(_)
+        )
+    });
+    last.is_none_or(|stage| {
+        matches!(
+            stage,
+            TabularOperator::SortOperator(_) | TabularOperator::TopOperator(_)
+        )
+    })
+}
+
+/// Every name a query writes, and the words of it that read the order of the rows: `toscalar`
+/// is one where it takes the first of rows that may be in an order (#6164).
 fn names(of: &SyntaxNode) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
+    let mut values = of.descendants().filter_map(ast::ToscalarExpr::cast);
+    if values.any(|value| value.body().is_some_and(|body| first_by_order(&body))) {
+        names.insert("toscalar".to_owned());
+    }
     for token in tokens(of) {
         if matches!(token.text(), "take" | "limit" | "scan") {
             names.insert(token.text().to_owned());
@@ -1484,6 +1511,41 @@ mod tests {
         assert!(!is_copied("d.a"));
         assert!(!is_copied("d[0]"));
         assert!(!is_copied("d[0].a"));
+    }
+
+    /// `toscalar` is a word that reads the order only where the order says which row is first:
+    /// of a query without one, and of one that takes its value of a `summarize`, the sort may
+    /// still be left out.
+    #[test]
+    fn a_toscalar_reads_the_order_where_it_says_the_first_row() {
+        let reads = |text: &str| {
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, text);
+            let mut session = Session::new(profile().unwrap(), text);
+            let read = query(&mut session, text, Dialect::Sentinel, &catalog).unwrap();
+            read.names.contains("toscalar")
+        };
+        for body in [
+            "T",
+            "T | sort by n",
+            "T | top 3 by n",
+            "T | sort by n | where n > 1 | project s",
+            "T | summarize n = count() by s | sort by n",
+            "T | distinct s | top 1 by s",
+            "T | count | top 1 by Count",
+        ] {
+            assert!(reads(&format!("print toscalar({body})")), "{body}");
+        }
+        for body in [
+            "T | count",
+            "T | sort by n | count",
+            "T | top 3 by n | summarize max(n) | project max_n",
+            "T | sort by n | distinct s",
+        ] {
+            let query = format!("T | where n > toscalar({body}) | sort by n");
+            assert!(!reads(&query), "{query}");
+        }
+        assert!(!reads("T | sort by n"));
+        assert!(reads("print toscalar(T | count), toscalar(T)"));
     }
 
     /// Each `let` holds the one before it: dropped by recursion, they would

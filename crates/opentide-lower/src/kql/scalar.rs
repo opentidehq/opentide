@@ -60,6 +60,7 @@ use super::searched::{self, TextOp};
 use super::searched::{lemma_pattern_unsaid, text_says};
 #[cfg(verus_keep_ghost)]
 use super::sourced::walks_body;
+use super::tabular::cut::first_of;
 use super::texts::or_empty;
 #[cfg(verus_keep_ghost)]
 use super::texts_held::lemma_reads_texts;
@@ -424,7 +425,9 @@ fn given_again(of: &[(usize, Held)]) -> Vec<(usize, Held)> {
             of[i].0,
             match &of[i].1 {
                 Held::Value(term, ty) => Held::Value(term.held_again(), *ty),
-                Held::Rows(plan, columns, open) => Held::Rows(plan.again(), columns.clone(), *open),
+                Held::Rows(plan, columns, open, order) => {
+                    Held::Rows(plan.again(), columns.clone(), *open, order.clone())
+                }
             },
         ));
         i += 1;
@@ -1948,23 +1951,30 @@ impl Kql<'_> {
         requires
             of.says is Scalar,
         ensures
-            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
-            of.says matches Says::Scalar(body) && is_rows(known(old(row).columns@), *body) ==> is_part(r),
+            walks(*old(self), *row, *final(self), *row, *of, r),
+            of.says matches Says::Scalar(body) && is_rows(Seq::empty(), *body) ==> is_part(r),
         decreases *of, 0nat,
     )]
-    fn toscalar(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
-        proof_decl! { let ghost (k, row0) = (*self, *row); }
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the proof names the row around it")
+    )]
+    fn toscalar(&mut self, of: &Expr, row: &Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; }
         let Says::Scalar(body) = &of.says else {
             return self.lost(of.at, "toscalar");
         };
+        // It is read once, before any row: no column of this one is in reach.
+        let mut none = Row::nothing();
+        proof! { assert(known(none.columns@) =~= Seq::empty()); }
         #[expect(
             clippy::collapsible_if,
             reason = "Verus has no `let` in a longer condition"
         )]
-        if !holds_rows(body, row) {
-            if let Some((term, ty)) = self.value_of(body, row) {
+        if !holds_rows(body, &none) {
+            if let Some((term, ty)) = self.value_of(body, &mut none) {
                 proof! {
-                    lemma_toscalar_stageless(k, row0, *self, *row, *of, Expressed::Value(term, ty));
+                    lemma_toscalar_stageless(k, *row, *self, *row, *of, Expressed::Value(term, ty));
                 }
                 return Expressed::Value(term, ty);
             }
@@ -1973,8 +1983,8 @@ impl Kql<'_> {
             proof_decl! { let ghost mid = *self; }
             let r = self.lost(of.at, "toscalar");
             proof! {
-                if !is_rows(known(row0.columns@), **body) {
-                    lemma_toscalar_stageless(k, row0, *self, *row, *of, r);
+                if !is_rows(Seq::empty(), **body) {
+                    lemma_toscalar_stageless(k, *row, *self, *row, *of, r);
                 } else {
                     lemma_toscalar_unread(k, mid, *self, *row, *of, r);
                 }
@@ -1985,8 +1995,8 @@ impl Kql<'_> {
         match self.scalar(table, of.at) {
             Some(value) => {
                 proof! {
-                    if !is_rows(known(row0.columns@), **body) {
-                        lemma_toscalar_stageless(k, row0, *self, *row, *of, value);
+                    if !is_rows(Seq::empty(), **body) {
+                        lemma_toscalar_stageless(k, *row, *self, *row, *of, value);
                     } else {
                         lemma_toscalar(k, mid, *self, *row, *of, read, value);
                     }
@@ -1997,8 +2007,8 @@ impl Kql<'_> {
                 proof_decl! { let ghost named = *self; }
                 let r = self.lost(of.at, "toscalar");
                 proof! {
-                    if !is_rows(known(row0.columns@), **body) {
-                        lemma_toscalar_stageless(k, row0, *self, *row, *of, r);
+                    if !is_rows(Seq::empty(), **body) {
+                        lemma_toscalar_stageless(k, *row, *self, *row, *of, r);
                     } else {
                         lemma_goes_then(mid, named, *self);
                         lemma_toscalar_unnamed(k, mid, *self, *row, *of, read, r);
@@ -2212,12 +2222,8 @@ impl Kql<'_> {
             r is None && table.columns@.len() > 0 ==> final(self).s.large().len() > old(
                 self,
             ).s.large().len(),
-            r matches Some(v) ==> table.columns@.len() > 0 && reads_first(
-                *old(self),
-                *final(self),
-                table,
-                v,
-            ),
+            r matches Some(v) ==> table.columns@.len() > 0 && (table.order@.len() == 0
+                ==> reads_first(*old(self), *final(self), table, v)),
     )]
     pub(super) fn scalar(&mut self, table: Table, at: ByteSpan) -> Option<Expressed> {
         if table.columns.is_empty() {
@@ -2226,6 +2232,13 @@ impl Kql<'_> {
         proof_decl! { let ghost (before, was) = (*self, table); }
         let name = table.columns[0].0.clone();
         let ty = table.columns[0].1;
+        // Of several rows an engine takes any: the first in their order is said.
+        // unproved(pending #5243): a table in an order, which no covered body has
+        let table = if table.order.is_empty() {
+            table
+        } else {
+            first_of(table, 1)
+        };
         let plan = self.read_once("scalar", table.plan, at)?;
         proof_decl! { let ghost by_name = plan.formal(); }
         let term = Term::scalar(plan, &name);
@@ -2236,7 +2249,11 @@ impl Kql<'_> {
         } else {
             term
         };
-        proof! { lemma_reads_first(before, *self, was, by_name, alone, term, ty); }
+        proof! {
+            if was.order@.len() == 0 {
+                lemma_reads_first(before, *self, was, by_name, alone, term, ty);
+            }
+        }
         Some(Expressed::Value(term, ty))
     }
 }

@@ -316,15 +316,21 @@ impl Kql<'_> {
     fn held_as(&mut self, name: &str, number: usize, table: Table) -> Table {
         let plan_name = format!("as::{name}::{}", self.number());
         let plan = self.s.plan(&plan_name, table.plan, true);
-        let rows = Self::unordered(Table {
-            plan: plan.again(),
-            columns: table.columns.clone(),
-            open: table.open,
-            order: table.order.clone(),
-            split: Vec::new(),
-            copies: table.copies.clone(),
-        });
-        self.give(number, Held::Rows(rows.plan, rows.columns, rows.open));
+        let rows = Self::let_go(
+            Table {
+                plan: plan.again(),
+                columns: table.columns.clone(),
+                open: table.open,
+                order: table.order.clone(),
+                split: Vec::new(),
+                copies: table.copies.clone(),
+            },
+            true,
+        );
+        self.give(
+            number,
+            Held::Rows(rows.plan, rows.columns, rows.open, rows.order),
+        );
         self.bound.insert(name.to_owned());
         Table { plan, ..table }
     }
@@ -783,7 +789,7 @@ impl Kql<'_> {
     pub(super) fn invoked(&mut self, table: Table, call: &Call, at: ByteSpan) -> Table {
         let name = call.name.as_str();
         if call.stands.function().is_some() {
-            let table = Self::unordered(table);
+            let table = Self::let_go(table, true);
             return self.table_function(name, at, call, Some(table));
         }
         let enriches = name == "FileProfile";

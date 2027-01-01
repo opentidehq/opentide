@@ -61,7 +61,7 @@ mod beside;
 mod chosen;
 mod columns;
 mod computed;
-mod cut;
+pub(super) mod cut;
 mod distinct;
 mod expand;
 pub(super) mod grouped;

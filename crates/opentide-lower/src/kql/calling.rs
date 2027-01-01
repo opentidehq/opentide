@@ -739,7 +739,7 @@ impl Kql<'_> {
     fn rows_argument(&mut self, table: Table) -> Held {
         let argument = convert::numbered("argument", self.number());
         let argument = self.s.plan(&argument, table.plan, false);
-        Held::Rows(argument, table.columns, table.open)
+        Held::Rows(argument, table.columns, table.open, table.order)
     }
 
     /// A table that an argument gives a parameter.
