@@ -584,7 +584,7 @@ impl Lower<'_> {
                             more,
                             cols_of(final(self).env),
                             false,
-                            turned(turns, then(turned(turns, may), inline_step(h.t, *stats))),
+                            turned(turns, then(may, inline_step(h.t, *stats))),
                         )
                         &&& tidy(r->0.formal(), more, cols_of(final(self).env))
                     }
