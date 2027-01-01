@@ -630,6 +630,7 @@ impl Lowering<'_, '_> {
 
     /// The rows of the input of `beside_tables` for a join: what `projected` gives
     /// them, beside every column that they have.
+    // unproved(pending #5246): it claims nothing, as `under_name` does not
     #[verus_spec]
     fn beside_own(&self, input: usize, plan: Plan, at: ByteSpan) -> Plan {
         plan.map(self.under_name(input, at)).at(at, &[])

@@ -23,6 +23,7 @@ use super::boxes::lemma_grows_on;
 use super::carried::under;
 use super::clauses::written_of;
 use super::compare::one_of_reference;
+use super::exists::ROW;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value};
 use super::fields::{self, Raw, Source, Step};
@@ -420,9 +421,11 @@ impl Lowering<'_, '_> {
     }
 
     /// A search of events beside data tables, with no `select`, shows the fields of its
-    /// event under their own names: every column of a variable goes, and of what `unselect`
-    /// lists a field of the event goes by its own name. One step does both, after what
-    /// `export` writes, and once all that the query reads is read.
+    /// event under their own names, and the columns of the table that it reads: "the results
+    /// reference the data table rows that are linked to the matching events" (UDM search). So
+    /// the event's columns under its variable go, and of what `unselect` lists a field of the
+    /// event goes by its own name. One step does both, after what `export` writes, and once all
+    /// that the query reads is read.
     // unproved(pending #5246)
     fn shown_alone(&self, own: usize, at: ByteSpan, steps: &mut Vec<(After, ByteSpan)>) {
         let prefix = under(&self.inputs[own], "");
@@ -447,8 +450,9 @@ impl Lowering<'_, '_> {
             steps.remove(i);
         }
         for input in 0..self.inputs.len() {
-            let columns = self.under_name(input, at).into_iter();
-            names.extend(columns.map(|(name, _)| name));
+            let made = under(&self.inputs[input], ROW);
+            let columns = self.under_name(input, at).into_iter().map(|(name, _)| name);
+            names.extend(columns.filter(|name| input == own || *name == made));
         }
         let names = names.into_iter().collect();
         steps.insert(place.min(steps.len()), (After::Unselect(names), span));

@@ -206,7 +206,7 @@ reason = "The page says that the trim functions remove white space and the chara
 
 [[open]]
 name = "missing_order"
-reason = "No page says where a value that is missing stands in an ascending order: before the others, as GoogleSQL has it, or behind them."
+reason = "No page says where a value that is missing stands in an ascending order: before the others, as GoogleSQL has it, or behind them. In a descending order it is taken to be behind them, as GoogleSQL has it."
 
 [[open]]
 name = "bad_time"

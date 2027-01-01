@@ -18561,6 +18561,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h",
     "metadata.product_name": "P"
    }
@@ -18595,6 +18596,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h",
     "metadata.enrichment_state": "ENRICHED"
    }
@@ -18602,7 +18604,7 @@
   "quiet": true
  },
  {
-  "name": "a search beside a data table shows every field of the event and none of the table",
+  "name": "a search beside a data table shows every field of the event and the table's columns that it reads",
   "query": "$e.principal.hostname = %t.host",
   "covers": [
    "operator::="
@@ -18630,6 +18632,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h",
     "principal.port": 1,
     "metadata.product_name": "P"
@@ -18668,6 +18671,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h"
    }
   ],
@@ -18704,6 +18708,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h"
    }
   ],
@@ -18738,6 +18743,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h",
     "principal.port": 1,
     "metadata.product_name": "P",
@@ -18747,7 +18753,7 @@
   "quiet": true
  },
  {
-  "name": "a search beside two data tables shows the fields of the event alone",
+  "name": "a search beside two data tables shows the event's fields under their own names",
   "query": "$e.principal.hostname = %t.host\n$e.principal.hostname = %u.name",
   "covers": [
    "operator::="
@@ -18781,6 +18787,8 @@
   },
   "rows": [
    {
+    "%t.host": "h",
+    "%u.name": "h",
     "principal.hostname": "h",
     "principal.port": 1,
     "metadata.product_name": "P"
@@ -18794,8 +18802,8 @@
   "covers": [
    "operator::="
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "says": "hand",
+  "source": "\"The results reference the data table rows that are linked to the matching events\" (UDM search); that each such row of the table gives a row of the result is by hand.",
   "events": [
    {
     "fields": {
@@ -18821,11 +18829,13 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "principal.hostname": "h",
     "principal.port": 1,
     "metadata.product_name": "P"
    },
    {
+    "%t.host": "h",
     "principal.hostname": "h",
     "principal.port": 1,
     "metadata.product_name": "P"
@@ -18863,6 +18873,7 @@
   },
   "rows": [
    {
+    "%t.host": "h",
     "entity.hostname": "h",
     "entity.user.userid": "u",
     "metadata.entity_type": "ASSET",

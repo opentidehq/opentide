@@ -435,7 +435,7 @@ pub open spec fn sorts(query: Query) -> Seq<(Part, bool)> {
 
 /// Which of two rows comes first by the values they are sorted by: the first that differ decide.
 /// A value that is missing is less than each other, so it is last where the greatest comes
-/// first. In an ascending order no page says where it stands: before the others, or behind
+/// first: no page says so, it is GoogleSQL's order. In an ascending order no page says where it stands: before the others, or behind
 /// them (open `missing_order`).
 pub open spec fn stands(env: Env, a: Seq<Key>, b: Seq<Key>, down: Seq<bool>) -> Order
     decreases down.len(),
@@ -685,6 +685,10 @@ pub open spec fn lists(parts: Seq<Part>, among: Seq<Part>, name: Text) -> bool {
 /// of groups, the `match` and outcome variables and the window. `select` "Specifies the list of
 /// UDM fields, `outcome` variables, or `match` variables to include in the query results", and
 /// `unselect` those to leave out (select and unselect).
+///
+/// Beside a data table "the results reference the data table rows that are linked to the matching
+/// events", and the reader of the results picks the table's columns to display (UDM search). Which
+/// those are is no part of the query, so they are not here; the lowering has those that it reads.
 pub open spec fn shown(ctx: Ctx, f: Found) -> Shown {
     let select = listed_of(ctx.query.select@);
     let unselect = listed_of(ctx.query.unselect@);
