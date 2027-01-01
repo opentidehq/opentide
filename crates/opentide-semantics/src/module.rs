@@ -6,6 +6,13 @@
 //! So a module and its canonical form are one value here, and that the
 //! canonical form keeps the meaning is a fact about how a module is read into
 //! this type.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 use vstd::prelude::*;
 
 use crate::truth::Truth;
