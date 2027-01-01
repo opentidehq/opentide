@@ -40,7 +40,7 @@ use super::flows::{
 };
 use super::meaning::rows::{
     is_window, made_in, mentions, one_step, over_values, reads_window, set_in, some_mentions,
-    stepped, widened, window_held, window_in, window_value,
+    stepped, widened, window_held, window_in, window_value, window_whole,
 };
 use super::meaning::{Flow, Hunted, on, seen};
 use crate::form::{Agg, Aggregate, Frame, Order, Term, Value as _};
@@ -404,8 +404,8 @@ pub open spec fn is_agg(
             Whole::Count => false,
             Whole::Sum => m.agg is Sum && m.empty == Some(Value::Int(0)),
             Whole::Mean => m.agg is Avg && m.empty == Some(Value::Missing),
-            Whole::Min => m.agg is Min,
-            Whole::Max => m.agg is Max,
+            Whole::Min => m.agg is Min && m.empty == Some(Value::Missing),
+            Whole::Max => m.agg is Max && m.empty == Some(Value::Missing),
         }
     }
 }
@@ -668,10 +668,98 @@ proof fn lemma_items(
     }
 }
 
-/// An aggregate over some rows gives what its window does over them, in whatever order the engine
-/// has it read them. Of the least and the greatest that is not so: of two values that stand alike
-/// and are not one (`1` and `1.0`), each row of the node picks for itself.
-pub proof fn lemma_agg_value(
+/// Whether `v` is what a window may give a row whose frame is the rows of `near`: what it does
+/// over them, and, of a window over the whole table, what it does over the table in some order.
+pub open spec fn given_over(
+    s: Hunted,
+    window: Window,
+    found: Seq<Value>,
+    from: Flow,
+    near: Seq<int>,
+    v: Value,
+) -> bool {
+    if window.so_far {
+        window_value(s, window, found, from, near) matches Some(x) ==> v == x
+    } else {
+        exists|turn: Seq<int>| #[trigger]
+            is_order(turn, from.rows.len()) && (window_value(s, window, found, from, turn)
+                matches Some(x) ==> v == x)
+    }
+}
+
+/// The rows of a frame that holds each row of a table once, in another order, still do.
+proof fn lemma_orders_composed(order: Seq<int>, of: Seq<int>, n: nat)
+    requires
+        is_order(order, n),
+        is_order(of, n),
+    ensures
+        is_order(order.map_values(|i: int| of[i]), n),
+{
+    assert(of.len() == n);
+    let c = order.map_values(|i: int| of[i]);
+    assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] c[i] < n by {
+        assert(0 <= order[i] < n);
+    }
+    assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] c[i] != #[trigger] c[j] by {
+        assert(order[i] != order[j]);
+        assert(0 <= order[i] < n && 0 <= order[j] < n);
+        if order[i] < order[j] {
+            assert(of[order[i]] != of[order[j]]);
+        } else {
+            assert(of[order[j]] != of[order[i]]);
+        }
+    }
+}
+
+/// The order that the engine picks is one.
+proof fn lemma_picked_is_order(e: Env, site: Site, n: nat)
+    ensures
+        is_order(picked(e, site, n), n),
+{
+}
+
+/// What is read of the rows of a frame in another order is what is read of them, as often.
+proof fn lemma_read_alike(e: Env, site: Site, of: Seq<int>, value: spec_fn(int) -> Value)
+    ensures
+        ({
+            let read_in = picked(e, site, of.len()).map_values(|i: int| of[i]);
+            Seq::new(read_in.len(), |j: int| value(read_in[j])).to_multiset() == Seq::new(
+                of.len(),
+                |j: int| value(of[j]),
+            ).to_multiset()
+        }),
+{
+    let read_in = picked(e, site, of.len()).map_values(|i: int| of[i]);
+    let seen = Seq::new(of.len(), |j: int| value(of[j]));
+    lemma_picked_is_order(e, site, of.len());
+    assert(Seq::new(read_in.len(), |j: int| value(read_in[j])) =~= shuffled(e, site, seen)) by {
+        let order = picked(e, site, of.len());
+        assert forall|j: int| 0 <= j < of.len() implies #[trigger] shuffled(e, site, seen)[j]
+            == value(read_in[j]) by {
+            assert(0 <= order[j] < of.len());
+        }
+    }
+    crate::told::pending::order::lemma_shuffled_multiset(e, site, seen);
+}
+
+/// The values of a column of a window, over some rows.
+pub open spec fn values_of(
+    s: Hunted,
+    window: Window,
+    found: Seq<Value>,
+    from: Flow,
+    rows: Seq<int>,
+) -> Seq<Value> {
+    Seq::new(
+        rows.len(),
+        |j: int| one(meaning::value(on(s, from.rows[rows[j]].cols, found), window.of->Some_0)),
+    )
+}
+
+/// An aggregate over some rows gives what its window does over them in the order in which the
+/// engine has it read them.
+#[verifier::spinoff_prover]
+proof fn lemma_agg_read_in(
     w: World,
     s: Hunted,
     window: Window,
@@ -682,17 +770,17 @@ pub proof fn lemma_agg_value(
     of: Seq<int>,
     turn: Site,
     at: Scope,
-)
+) -> (read_in: Seq<int>)
     requires
         is_agg(w, s, window, found, m),
-        !(window.gives is Min || window.gives is Max),
         plain(at),
         from.rows.len() == rows.len(),
         forall|i: int| 0 <= i < rows.len() ==> (#[trigger] from.rows[i]).cols == rows[i].row,
         forall|k: int| 0 <= k < of.len() ==> 0 <= #[trigger] of[k] < rows.len(),
     ensures
+        read_in == picked(w.env, own_scope(m, at).site, of.len()).map_values(|i: int| of[i]),
         aggregate(w.env, opentide_semantics::meaning::agg(w, m), rows, of, turn, at) matches Ok(v)
-            && (window_value(s, window, found, from, of) matches Some(x) ==> v == x),
+            && (window_value(s, window, found, from, read_in) matches Some(x) ==> v == x),
 {
     reveal(opentide_semantics::meaning::agg);
     reveal(opentide_semantics::meaning::says);
@@ -700,6 +788,10 @@ pub proof fn lemma_agg_value(
     assert(by.agg == m && by.condition is None && by.order is None);
     let own = own_scope(m, at);
     assert(plain(own));
+    let order = picked(w.env, own.site, of.len());
+    assert(order.len() == of.len() && forall|j: int|
+        0 <= j < of.len() ==> 0 <= #[trigger] order[j] < of.len());
+    let read_in = order.map_values(|i: int| of[i]);
     if !(window.gives is Count) {
         let part = window.of->Some_0;
         let x = m.of->Some_0;
@@ -717,43 +809,146 @@ pub proof fn lemma_agg_value(
         let made = items(values, rows, of);
         let mixed = shuffled(w.env, own.site, made);
         let every = mixed.map_values(|i: Item| i.value);
-        let seen_ones = Seq::new(
-            of.len(),
-            |j: int| one(meaning::value(on(s, from.rows[of[j]].cols, found), part)),
-        );
-        assert(made.map_values(|i: Item| i.value) =~= seen_ones) by {
-            assert forall|j: int| 0 <= j < of.len() implies #[trigger] made[j].value
-                == seen_ones[j] by {
-                assert(from.rows[of[j]].cols == rows[of[j]].row);
+        assert(values_of(s, window, found, from, read_in) =~= every) by {
+            assert forall|j: int| 0 <= j < read_in.len() implies #[trigger] every[j] == one(
+                meaning::value(on(s, from.rows[read_in[j]].cols, found), part),
+            ) by {
+                assert(mixed[j] == made[order[j]]);
+                assert(from.rows[of[order[j]]].cols == rows[of[order[j]]].row);
             }
         }
-        crate::told::pending::order::lemma_shuffled_multiset(w.env, own.site, made);
-        crate::told::pending::order::lemma_map_multiset(mixed, made, |i: Item| i.value);
-        assert(every.to_multiset() == seen_ones.to_multiset());
+    }
+    read_in
+}
+
+/// But for the least and the greatest, the same values in another order give the same.
+proof fn lemma_over_permuted(gives: Whole, a: Seq<Value>, b: Seq<Value>)
+    requires
+        !(gives is Min || gives is Max),
+        a.to_multiset() == b.to_multiset(),
+    ensures
+        over_values(gives, a) matches Some(x) ==> over_values(gives, b) matches Some(y) && y == x,
+{
+    if over_values(gives, a) is Some {
+        assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) is Str) by {
+            assert(b.contains(b[i]));
+            vstd::seq_lib::to_multiset_contains(a, b[i]);
+            vstd::seq_lib::to_multiset_contains(b, b[i]);
+            let j = choose|j: int| 0 <= j < a.len() && a[j] == b[i];
+            assert(a[j] == b[i]);
+        }
+        assert(a.len() == b.len()) by {
+            broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+            assert(a.len() == a.to_multiset().len() && b.len() == b.to_multiset().len());
+        }
         let there = |v: Value| !(v is Missing);
-        opentide_semantics::algebra::seqs::lemma_filter_permuted(every, seen_ones, there);
-        assert(present(every).to_multiset() == present(seen_ones).to_multiset());
+        opentide_semantics::algebra::seqs::lemma_filter_permuted(a, b, there);
+        assert(present(a).to_multiset() == present(b).to_multiset());
         let number = |v: Value|
             match opentide_semantics::number::operand(v) {
                 Some(v) => v,
                 None => Value::Missing,
             };
-        crate::told::pending::order::lemma_map_multiset(
-            present(every),
-            present(seen_ones),
-            number,
-        );
+        crate::told::pending::order::lemma_map_multiset(present(a), present(b), number);
         opentide_semantics::algebra::seqs::lemma_filter_permuted(
-            present(every).map_values(number),
-            present(seen_ones).map_values(number),
+            present(a).map_values(number),
+            present(b).map_values(number),
             there,
         );
-        assert(summed(present(every)).to_multiset() == summed(present(seen_ones)).to_multiset())
-            by {
-            assert(summed(present(every)) =~= present(present(every).map_values(number)));
-            assert(summed(present(seen_ones)) =~= present(present(seen_ones).map_values(number)));
+        assert(summed(present(a)).to_multiset() == summed(present(b)).to_multiset()) by {
+            assert(summed(present(a)) =~= present(present(a).map_values(number)));
+            assert(summed(present(b)) =~= present(present(b).map_values(number)));
         }
-        lemma_numbers_permuted(summed(present(every)), summed(present(seen_ones)));
+        lemma_numbers_permuted(summed(present(a)), summed(present(b)));
+    }
+}
+
+/// An aggregate over some rows gives what its window may. The least and the greatest take one of
+/// two values that stand alike and are not one (`1` and `1.0`) by the order that the engine has
+/// it read them in: each row of a node has its own.
+pub proof fn lemma_agg_value(
+    w: World,
+    s: Hunted,
+    window: Window,
+    found: Seq<Value>,
+    m: means::Aggregate,
+    rows: Tuples,
+    from: Flow,
+    of: Seq<int>,
+    turn: Site,
+    at: Scope,
+)
+    requires
+        is_agg(w, s, window, found, m),
+        window.gives is Min || window.gives is Max ==> !window.so_far,
+        !window.so_far ==> is_order(of, rows.len()),
+        plain(at),
+        from.rows.len() == rows.len(),
+        forall|i: int| 0 <= i < rows.len() ==> (#[trigger] from.rows[i]).cols == rows[i].row,
+        forall|k: int| 0 <= k < of.len() ==> 0 <= #[trigger] of[k] < rows.len(),
+    ensures
+        aggregate(w.env, opentide_semantics::meaning::agg(w, m), rows, of, turn, at) matches Ok(v)
+            && given_over(s, window, found, from, of, v),
+{
+    hide(opentide_semantics::aggregate::aggregate);
+    hide(opentide_semantics::env::is_order);
+    hide(window_value);
+    let read_in = lemma_agg_read_in(w, s, window, found, m, rows, from, of, turn, at);
+    if !window.so_far {
+        let order = picked(w.env, own_scope(m, at).site, of.len());
+        lemma_picked_is_order(w.env, own_scope(m, at).site, of.len());
+        assert(of.len() == rows.len()) by {
+            reveal(opentide_semantics::env::is_order);
+        }
+        lemma_orders_composed(order, of, rows.len());
+        assert(is_order(read_in, from.rows.len()));
+    } else {
+        lemma_window_alike(w.env, own_scope(m, at).site, s, window, found, from, of);
+    }
+}
+
+/// A window that counts from the first row gives the same over the rows of its frame in whatever
+/// order the engine has them read.
+proof fn lemma_window_alike(
+    e: Env,
+    site: Site,
+    s: Hunted,
+    window: Window,
+    found: Seq<Value>,
+    from: Flow,
+    of: Seq<int>,
+)
+    requires
+        !(window.gives is Min || window.gives is Max),
+    ensures
+        window_value(s, window, found, from, of) matches Some(y) ==> window_value(
+            s,
+            window,
+            found,
+            from,
+            picked(e, site, of.len()).map_values(|i: int| of[i]),
+        ) matches Some(x) && x == y,
+{
+    let read_in = picked(e, site, of.len()).map_values(|i: int| of[i]);
+    lemma_picked_is_order(e, site, of.len());
+    assert(read_in.len() == of.len()) by {
+        reveal(opentide_semantics::env::is_order);
+    }
+    if !(window.gives is Count) && window.of is Some {
+        let part = window.of->Some_0;
+        let value = |i: int| one(meaning::value(on(s, from.rows[i].cols, found), part));
+        lemma_read_alike(e, site, of, value);
+        assert(values_of(s, window, found, from, of) =~= Seq::new(of.len(), |j: int| value(of[j])));
+        assert(values_of(s, window, found, from, read_in) =~= Seq::new(
+            read_in.len(),
+            |j: int| value(read_in[j]),
+        ));
+        lemma_over_permuted(
+            window.gives,
+            values_of(s, window, found, from, of),
+            values_of(s, window, found, from, read_in),
+        );
     }
 }
 
@@ -874,7 +1069,7 @@ pub open spec fn batched(of: Hunting, batch: Seq<Window>, k: Knows, l: Knows) ->
 }
 
 /// Whether the draft's aggregates are those of some windows of one reach, each with a column of the
-/// hunt's own. The least and the greatest are not among them ([`lemma_agg_value`]).
+/// hunt's own. The least and the greatest are only of the whole table.
 pub open spec fn batch_of(
     names: Names,
     of: Hunting,
@@ -895,7 +1090,7 @@ pub open spec fn batch_of(
     &&& forall|a: int|
         0 <= a < batch.len() ==> {
             &&& (#[trigger] batch[a]).so_far == frame is Rows
-            &&& !(batch[a].gives is Min || batch[a].gives is Max)
+            &&& batch[a].gives is Min || batch[a].gives is Max ==> !batch[a].so_far
             &&& starts(batch[a].column@, "$table"@)
         }
     &&& forall|a: int, b: int|
@@ -1037,7 +1232,7 @@ proof fn lemma_window_each(
         forall|a: int|
             0 <= a < batch.len() ==> {
                 &&& (#[trigger] batch[a]).so_far == so_far
-                &&& !(batch[a].gives is Min || batch[a].gives is Max)
+                &&& batch[a].gives is Min || batch[a].gives is Max ==> !batch[a].so_far
             },
         from.rows.len() == rows.len(),
         forall|k: int| 0 <= k < rows.len() ==> (#[trigger] from.rows[k]).cols == rows[k].row,
@@ -1057,13 +1252,14 @@ proof fn lemma_window_each(
                     i,
                     at.part(1).site,
                     at.part(3).part(placed[i].row as nat),
-                ) matches Ok(v) && (window_value(
+                ) matches Ok(v) && given_over(
                     s,
                     batch[a],
                     found,
                     from,
                     near_of(so_far, turn, i),
-                ) matches Some(x) ==> v == x)
+                    v,
+                )
             },
 {
     let n = rows.len();
@@ -1079,13 +1275,7 @@ proof fn lemma_window_each(
             i,
             at.part(1).site,
             at.part(3).part(placed[i].row as nat),
-        ) matches Ok(v) && (window_value(
-            s,
-            batch[a],
-            found,
-            from,
-            near_of(so_far, turn, i),
-        ) matches Some(x) ==> v == x)
+        ) matches Ok(v) && given_over(s, batch[a], found, from, near_of(so_far, turn, i), v)
     } by {
         assert forall|k: int| 0 <= k < n implies (#[trigger] placed[k]).row == turn[k] && 0
             <= turn[k] < n by {}
@@ -1220,13 +1410,14 @@ proof fn lemma_window_made(
                     i,
                     at.part(1).site,
                     at.part(3).part(placed[i].row as nat),
-                ) matches Ok(v) && (window_value(
+                ) matches Ok(v) && given_over(
                     s,
                     batch[a],
                     found,
                     flow_of(s, known, rows),
                     near_of(so_far, numbers(placed), i),
-                ) matches Some(x) ==> v == x)
+                    v,
+                )
             },
     ensures
         window(w.env, rows, by, order, reach_of(so_far), None, None, made, at) matches Ok(out)
@@ -1240,6 +1431,7 @@ proof fn lemma_window_made(
 {
     hide(opentide_semantics::nodes::windowed);
     hide(window_value);
+    hide(given_over);
     let n = rows.len();
     let m = batch.len();
     let frame = reach_of(so_far);
@@ -1278,7 +1470,7 @@ proof fn lemma_window_made(
         }
         assert(cols(i) =~= Seq::new(batch.len(), |a: int| (batch[a].column@, value(i, a))));
     }
-    assert forall|i: int, a: int| 0 <= i < n && 0 <= a < batch.len() implies (window_value(
+    assert forall|i: int, a: int| 0 <= i < n && 0 <= a < batch.len() implies given_over(
         s,
         #[trigger] batch[a],
         found,
@@ -1288,7 +1480,8 @@ proof fn lemma_window_made(
         } else {
             turn
         },
-    ) matches Some(x) ==> #[trigger] value(i, a) == x) by {
+        #[trigger] value(i, a),
+    ) by {
         assert(near_of(so_far, turn, i) == if so_far {
             turn.take(i + 1)
         } else {
@@ -1418,7 +1611,7 @@ pub proof fn lemma_window_rows(
         forall|a: int|
             0 <= a < batch.len() ==> {
                 &&& (#[trigger] batch[a]).so_far == so_far
-                &&& !(batch[a].gives is Min || batch[a].gives is Max)
+                &&& batch[a].gives is Min || batch[a].gives is Max ==> !batch[a].so_far
                 &&& starts(batch[a].column@, "$table"@)
             },
         forall|a: int, b: int|
@@ -1503,12 +1696,13 @@ proof fn lemma_one_windowed(
 )
     requires
         is_agg(w, s, window, found, m),
-        !(window.gives is Min || window.gives is Max),
+        window.so_far == so_far,
+        window.gives is Min || window.gives is Max ==> !window.so_far,
         plain(at),
         from.rows.len() == rows.len(),
         forall|k: int| 0 <= k < rows.len() ==> (#[trigger] from.rows[k]).cols == rows[k].row,
         placed.len() == rows.len(),
-        turn.len() == rows.len(),
+        is_order(turn, rows.len()),
         forall|k: int|
             0 <= k < rows.len() ==> (#[trigger] placed[k]).row == turn[k] && 0 <= turn[k]
                 < rows.len(),
@@ -1530,7 +1724,7 @@ proof fn lemma_one_windowed(
             };
             let made = opentide_semantics::meaning::agg(w, m);
             &&& windowed(w.env, made, frame, order, rows, placed, i, turns, at) matches Ok(v)
-                && (window_value(s, window, found, from, near) matches Some(x) ==> v == x)
+                && given_over(s, window, found, from, near, v)
         }),
 {
     let frame = FrameOf {
@@ -1695,7 +1889,7 @@ proof fn lemma_batch_output(
             0 <= a < b < batch.len() ==> (#[trigger] batch[a]).column@ != (
             #[trigger] batch[b]).column@,
         forall|i: int, a: int|
-            0 <= i < rows.len() && 0 <= a < batch.len() ==> (window_value(
+            0 <= i < rows.len() && 0 <= a < batch.len() ==> given_over(
                 s,
                 #[trigger] batch[a],
                 found,
@@ -1705,7 +1899,8 @@ proof fn lemma_batch_output(
                 } else {
                     turn
                 },
-            ) matches Some(x) ==> #[trigger] value(i, a) == x),
+                #[trigger] value(i, a),
+            ),
     ensures
         batch_step(s, batch, found, flow_of(s, known, rows), flow_of(s, known, out)),
 {
@@ -1757,30 +1952,50 @@ proof fn lemma_batch_output(
         turn,
     ) by {
         let one_window = batch[a];
-        assert forall|i: int, p: int|
-            #![trigger to.rows[i], turn[p]]
-            0 <= i < to.rows.len() && 0 <= p < turn.len() && turn[p] == turn[i] implies {
-            let near = if one_window.so_far {
-                turn.take(p + 1)
-            } else {
-                turn
-            };
-            window_value(s, one_window, found, from, near) matches Some(x) ==> value_at(
-                to.rows[i].cols,
-                one_window.column@,
-            ) == x
-        } by {
-            assert(p == i) by {
-                if p < i {
-                    assert(turn[p] != turn[i]);
+        if one_window.so_far {
+            assert forall|i: int, p: int|
+                #![trigger to.rows[i], turn[p]]
+                0 <= i < to.rows.len() && 0 <= p < turn.len() && turn[p] == turn[i] implies {
+                let near = if one_window.so_far {
+                    turn.take(p + 1)
+                } else {
+                    turn
+                };
+                window_value(s, one_window, found, from, near) matches Some(x) ==> value_at(
+                    to.rows[i].cols,
+                    one_window.column@,
+                ) == x
+            } by {
+                assert(p == i) by {
+                    if p < i {
+                        assert(turn[p] != turn[i]);
+                    }
+                    if i < p {
+                        assert(turn[i] != turn[p]);
+                    }
                 }
-                if i < p {
-                    assert(turn[i] != turn[p]);
-                }
+                assert(to.rows[i].rank == from.rows[turn[i]].rank);
+                assert(value_at(to.rows[i].cols, batch[a].column@) == value(i, a));
+                assert(given_over(s, batch[a], found, from, turn.take(i + 1), value(i, a)));
             }
-            assert(to.rows[i].rank == from.rows[turn[i]].rank);
+            assert(window_in(s, one_window, found, from, to, turn, turn));
+        } else {
+            assert forall|i: int| 0 <= i < to.rows.len() implies window_whole(
+                s,
+                one_window,
+                found,
+                from,
+                (#[trigger] to.rows[i]).cols,
+            ) by {
+                let near = if so_far {
+                    turn.take(i + 1)
+                } else {
+                    turn
+                };
+                assert(value_at(to.rows[i].cols, batch[a].column@) == value(i, a));
+                assert(given_over(s, batch[a], found, from, near, value(i, a)));
+            }
         }
-        assert(window_in(s, one_window, found, from, to, turn, turn));
     }
     assert(batch_made(s, batch, found, from, to, turn));
 }
@@ -2325,9 +2540,6 @@ pub proof fn lemma_picked_batch(
     requires
         taken_of(windows, levels, level, so_far, windows.len() as int, batch, ids),
         windows_read(windows),
-        forall|k: int|
-            0 <= k < windows.len() ==> !((#[trigger] windows[k]).gives is Min
-                || windows[k].gives is Max),
         aggs.len() == batch.len(),
         forall|a: int|
             0 <= a < aggs.len() ==> aggregates(
@@ -2343,7 +2555,7 @@ pub proof fn lemma_picked_batch(
 {
     assert forall|a: int| 0 <= a < batch.len() implies {
         &&& (#[trigger] batch[a]).so_far == so_far
-        &&& !(batch[a].gives is Min || batch[a].gives is Max)
+        &&& batch[a].gives is Min || batch[a].gives is Max ==> !batch[a].so_far
         &&& starts(batch[a].column@, "$table"@)
     } by {
         assert(0 <= ids[a] < windows.len());

@@ -617,11 +617,6 @@ impl Making<'_, '_> {
 
     /// Puts what a command's expressions read of the whole table below it, an aggregate
     /// after those it reads.
-    // Proved in `stepped`, but where a window gives the least or the greatest over the table:
-    // there every row of the node picks for itself among values that stand alike, and the
-    // meaning has one order for all of them.
-    // unproved(pending #5731): `overall_min` and `overall_max`, see `lemma_agg_value`
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -641,34 +636,6 @@ impl Making<'_, '_> {
         stage: &Stage,
         found: &[Term],
     ) -> Plan {
-        self.stepped(plan, known, stage, found)
-    }
-
-    /// The same, level by level.
-    #[verus_spec(r =>
-        requires
-            neat(knows(*old(known))),
-            windows_read(stage.windows@),
-        ensures
-            goes_on(*final(self), *old(self)),
-            neat(knows(*final(known))),
-            may_be_put(knows(*old(known)), knows(*final(known))),
-            (forall|k: int|
-                0 <= k < stage.windows@.len() ==> !((#[trigger] stage.windows@[k]).gives is Min
-                    || stage.windows@[k].gives is Max)) ==> makes(
-                r.formal(),
-                plan.formal(),
-                names_of(*final(self)),
-                found@,
-                widens(
-                    hunting(*final(self)),
-                    stage.windows@,
-                    knows(*old(known)),
-                    knows(*final(known)),
-                ),
-            ),
-    )]
-    fn stepped(&mut self, plan: Plan, known: &mut Known, stage: &Stage, found: &[Term]) -> Plan {
         let at = stage.at;
         let levels = levels(&stage.windows);
         proof_decl! {
@@ -689,9 +656,6 @@ impl Making<'_, '_> {
                         1int
                     }) as nat,
             );
-            let ghost plain_ones = forall|k: int|
-                0 <= k < windows.len() ==> !((#[trigger] windows[k]).gives is Min
-                    || windows[k].gives is Max);
         }
         let mut plan = plan;
         let mut left = stage.windows.len();
@@ -722,12 +686,9 @@ impl Making<'_, '_> {
                             1int
                         }) as nat,
                 ),
-                plain_ones == forall|k: int|
-                    0 <= k < windows.len() ==> !((#[trigger] windows[k]).gives is Min
-                        || windows[k].gives is Max),
                 level <= windows.len(),
                 left == waiting(levels@, level as int, 0, levels@.len()),
-                plain_ones ==> makes(
+                makes(
                     plan.formal(),
                     from,
                     names,
@@ -874,75 +835,71 @@ impl Making<'_, '_> {
             proof! { assert(names_of(*self) == names && hunting(*self) == of); }
             proof! {
                 let k3 = knows(*known);
-                if plain_ones {
-                    lemma_picked_batch(
-                        names, of, terms, all_aggs, windows, levels@, level, false, Frame::All,
-                        whole_batch, whole_ids,
-                    );
-                    lemma_picked_batch(
-                        names, of, terms, run_aggs, windows, levels@, level, true,
-                        Frame::Rows(None, Some(0i64)), run_batch, run_ids,
-                    );
-                    assert(batch_of(names, of, terms, all_aggs, whole_batch, Frame::All));
-                    assert(batch_of(
-                        names,
-                        of,
-                        terms,
-                        run_aggs,
-                        run_batch,
-                        Frame::Rows(None, Some(0i64)),
-                    ));
-                    lemma_level(
-                        plan.formal(), second, first, from, names, terms, of, windows, levels@,
-                        level, steps, k0, k1, k2, k3, whole_batch, whole_ids, run_batch, run_ids,
-                    );
-                }
+                lemma_picked_batch(
+                    names, of, terms, all_aggs, windows, levels@, level, false, Frame::All,
+                    whole_batch, whole_ids,
+                );
+                lemma_picked_batch(
+                    names, of, terms, run_aggs, windows, levels@, level, true,
+                    Frame::Rows(None, Some(0i64)), run_batch, run_ids,
+                );
+                assert(batch_of(names, of, terms, all_aggs, whole_batch, Frame::All));
+                assert(batch_of(
+                    names,
+                    of,
+                    terms,
+                    run_aggs,
+                    run_batch,
+                    Frame::Rows(None, Some(0i64)),
+                ));
+                lemma_level(
+                    plan.formal(), second, first, from, names, terms, of, windows, levels@,
+                    level, steps, k0, k1, k2, k3, whole_batch, whole_ids, run_batch, run_ids,
+                );
             }
             level = level.saturating_add(1);
         }
         proof! {
             lemma_waiting_some(levels@, level as int, levels@.len());
-            if plain_ones {
-                let kn = knows(*known);
-                let m = (4 * level) as nat;
-                let last = widens(of, windows, k0, kn);
-                assert forall|w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
-                    carries(w, names) && #[trigger] done(of, windows, steps, m, k0, kn)(
-                        w,
-                        found,
-                        rows,
-                        out,
-                    ) implies last(w, found, rows, out) by {
-                    let s = hunted(ground(w), of);
-                    assert forall|k: int| 0 <= k < windows.len() implies #[trigger] steps[k]
-                        < m by {
-                        assert(levels@[k] < level);
-                    }
-                    assert forall|k: int, j: int|
-                        0 <= k < windows.len() && 0 <= j < windows.len()
-                            && #[trigger] reads_window(windows, k, j) implies steps[j]
-                        < steps[k] by {
-                        assert(levels@[j] < levels@[k]);
-                    }
-                    lemma_all_made(
-                        s,
-                        windows,
-                        found,
-                        steps,
-                        m,
-                        flow_of(s, k0, rows),
-                        flow_of(s, kn, out),
-                    );
+            let kn = knows(*known);
+            let m = (4 * level) as nat;
+            let last = widens(of, windows, k0, kn);
+            assert forall|w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+                carries(w, names) && #[trigger] done(of, windows, steps, m, k0, kn)(
+                    w,
+                    found,
+                    rows,
+                    out,
+                ) implies last(w, found, rows, out) by {
+                let s = hunted(ground(w), of);
+                assert forall|k: int| 0 <= k < windows.len() implies #[trigger] steps[k]
+                    < m by {
+                    assert(levels@[k] < level);
                 }
-                lemma_made_less(
-                    plan.formal(),
-                    from,
-                    names,
-                    terms,
-                    done(of, windows, steps, m, k0, kn),
-                    last,
+                assert forall|k: int, j: int|
+                    0 <= k < windows.len() && 0 <= j < windows.len()
+                        && #[trigger] reads_window(windows, k, j) implies steps[j]
+                    < steps[k] by {
+                    assert(levels@[j] < levels@[k]);
+                }
+                lemma_all_made(
+                    s,
+                    windows,
+                    found,
+                    steps,
+                    m,
+                    flow_of(s, k0, rows),
+                    flow_of(s, kn, out),
                 );
             }
+            lemma_made_less(
+                plan.formal(),
+                from,
+                names,
+                terms,
+                done(of, windows, steps, m, k0, kn),
+                last,
+            );
         }
         plan
     }
