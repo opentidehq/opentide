@@ -86,30 +86,40 @@ pub(crate) proof fn lemma_map_multiset<A, B>(a: Seq<A>, b: Seq<A>, f: spec_fn(A)
     }
 }
 
-/// The order that the engine picks has each item as often as it stood.
-pub(super) proof fn lemma_shuffled_multiset<T>(e: Env, site: Site, items: Seq<T>)
+/// Two orders of as many items are the same numbers.
+pub(crate) proof fn lemma_orders_bag(a: Seq<int>, b: Seq<int>, n: nat)
+    requires
+        is_order(a, n),
+        is_order(b, n),
     ensures
-        shuffled(e, site, items).to_multiset() == items.to_multiset(),
+        a.to_multiset() == b.to_multiset(),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
 
+    lemma_is_order(a, n);
+    lemma_is_order(b, n);
+    a.lemma_multiset_has_no_duplicates();
+    b.lemma_multiset_has_no_duplicates();
+    assert(a.to_multiset() =~= b.to_multiset()) by {
+        assert forall|i: int| #[trigger] a.to_multiset().count(i) == b.to_multiset().count(i) by {
+            vstd::seq_lib::to_multiset_contains(a, i);
+            vstd::seq_lib::to_multiset_contains(b, i);
+            assert(a.contains(i) <==> b.contains(i));
+        }
+    }
+}
+
+/// The order that the engine picks has each item as often as it stood.
+pub(crate) proof fn lemma_shuffled_multiset<T>(e: Env, site: Site, items: Seq<T>)
+    ensures
+        shuffled(e, site, items).to_multiset() == items.to_multiset(),
+{
     let n = items.len();
     let order = picked(e, site, n);
     let ids = Seq::new(n, |i: int| i);
     assert(is_order(ids, n));
     assert(is_order(order, n));
-    lemma_is_order(order, n);
-    lemma_is_order(ids, n);
-    order.lemma_multiset_has_no_duplicates();
-    ids.lemma_multiset_has_no_duplicates();
-    assert(order.to_multiset() =~= ids.to_multiset()) by {
-        assert forall|i: int| #[trigger]
-            order.to_multiset().count(i) == ids.to_multiset().count(i) by {
-            vstd::seq_lib::to_multiset_contains(order, i);
-            vstd::seq_lib::to_multiset_contains(ids, i);
-            assert(order.contains(i) <==> ids.contains(i));
-        }
-    }
+    lemma_orders_bag(order, ids, n);
     let at = |i: int| items[i];
     lemma_map_multiset(order, ids, at);
     assert(ids.map_values(at) =~= items);

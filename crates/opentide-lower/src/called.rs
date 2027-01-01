@@ -1333,6 +1333,7 @@ pub fn bytes(of: Term) -> Term {
 
 /// What a text has after the last `/`; all of it where it has none.
 #[must_use]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
