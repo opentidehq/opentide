@@ -10350,6 +10350,27 @@
     ]
   },
   {
+    "name": "top: the first of each, no share",
+    "query": "index=main | top limit=2 showperc=f u BY h",
+    "covers": ["command::search", "command::top", "option::top:limit", "option::top:showperc", "option::top:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"h": "x", "u": "c", "count": 1},
+      {"h": "x", "u": "b", "count": 1},
+      {"h": "y", "u": "b", "count": 2}
+    ]
+  },
+  {
     "name": "inputlookup: NOT over an order drops a row without the column",
     "query": "| inputlookup f38.csv where NOT v<3 | table k v",
     "covers": ["command::inputlookup", "command::where", "command::table"],

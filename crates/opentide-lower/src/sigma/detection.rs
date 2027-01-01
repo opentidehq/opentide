@@ -227,9 +227,11 @@ pub(super) fn alone(documents: &[Document]) -> bool {
 ///
 /// # Errors
 ///
-/// When it has no rule, or its text is too long.
+/// When it has no rule, or [`Refused::Long`] where there is no module of it.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Empty || why is Long,
+        r matches Err(why) ==> why is Empty ==> detections(documents@).len() == 0,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0
             ==> {
             &&& it.module@.plans.dom().contains("main"@)

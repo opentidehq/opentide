@@ -4,7 +4,7 @@
 //! the profile, `data/catalogs/datadog/mir/profile.toml`. A rule's window,
 //! groups and cases are the alert's and are not read here.
 //!
-//! What is proved: the module of a query (`alerting`) gives an event exactly when
+//! What is proved: the module of a query (`lower`) gives an event exactly when
 //! the query finds it, as `meaning` defines that, for every query, event and answer
 //! of Datadog's, where the module is as drafted (`Lowered::as_drafted`) and
 //! `Lowered::unread` is empty. The pattern of a wildcard may be one that a module
@@ -79,6 +79,8 @@ static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
 /// # Errors
 ///
 /// When the compiled-in text is no profile, which a test would show.
+// unproved(library): std reads a profile when it is first asked for
+#[verus_verify(external_body)]
 pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     PROFILE.as_ref()
 }
@@ -88,24 +90,56 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 ///
 /// # Errors
 ///
-/// When the query does not parse, holds no clause, or is too long.
-// unproved(library): it hands the tree of a text to `alerting`, and tells the
-// session what the tree has
+/// When the query does not parse or holds no clause, and with [`Refused::Long`]
+/// for one of more bytes than a module can say places in, or of which not even a
+/// box is a module.
+#[verus_spec(r =>
+    ensures
+        // A text that does not parse, and one without a clause, have no module.
+        tree_of(query@) is None || tree_of(query@) == Some(None::<Part>) ==> r is Err,
+        // Nor has one of more bytes than a module can say places in.
+        query.len() > u32::MAX ==> r is Err,
+        // A `Syntax` without a place is what a broken profile would be refused with.
+        r matches Err(why) ==> why is Long || why matches Refused::Syntax(None, _)
+            || tree_of(query@) is None || (why is Empty && tree_of(query@) == Some(None::<Part>)),
+        tree_of(query@) matches Some(Some(part)) ==> (r matches Ok(it) ==> it.as_drafted
+            && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& keeps(it.module@.plans["main"@], query@, surface, part)
+        }),
+)]
 pub fn lower(query: &str, surface: Surface) -> Result<Lowered, Refused> {
-    let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
-    if u32::try_from(query.len()).is_err() {
+    let profile = match profile() {
+        Ok(profile) => profile,
+        Err(wrong) => return Err(Refused::Syntax(None, wrong.0.clone())),
+    };
+    if query.len() > u32::MAX as usize {
         return Err(Refused::Long);
     }
-    let part = reading::read(query).map_err(|(at, says)| Refused::Syntax(Some(at), says))?;
-    let Some(part) = part else {
+    let Some(part) = parsed(query)? else {
         return Err(Refused::Empty);
     };
     alerting(session(profile, query, &part), query, surface, &part)
 }
 
+/// The tree of a text: `None` where it has no clause.
+// unproved(library): `opentide_datadog::reading` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(part) => tree_of(query@) == Some(part),
+            Err(_) => tree_of(query@) is None,
+        },
+)]
+fn parsed(query: &str) -> Result<Option<Part>, Refused> {
+    reading::read(query).map_err(|(at, says)| Refused::Syntax(Some(at), says))
+}
+
 /// The module of a query that is read: the events that it finds.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], query@, surface, *part)
@@ -167,6 +201,10 @@ fn alerting(
 
 verus! {
 
+/// What `opentide_datadog::reading` reads a text as: `None` where it does not
+/// parse, and `Some(None)` where it has no clause.
+pub uninterp spec fn tree_of(query: Text) -> Option<Option<Part>>;
+
 /// What a query is asked of where a module reads a row of the events.
 pub open spec fn asked_of(w: World, query: Text, surface: Surface, row: Record) -> Asked {
     Asked { env: w.env, own: w.module.tokenizers, query, surface, row }
@@ -193,6 +231,28 @@ pub open spec fn keeps(p: means::Plan, query: Text, surface: Surface, part: Part
         }
 }
 
+/// The contract of a query has one answer: two plans that both keep it give the
+/// same table in every run. A contract that a wrong plan also meets would not
+/// show that.
+proof fn lemma_one_answer(
+    query: Text,
+    surface: Surface,
+    part: Part,
+    one: means::Plan,
+    other: means::Plan,
+    w: World,
+    at: Scope,
+)
+    requires
+        keeps(one, query, surface, part),
+        keeps(other, query, surface, part),
+        admits(w.module, w.env),
+    ensures
+        table(w, one, at) == table(w, other, at),
+{
+    assert(*one->Filter_input == *other->Filter_input);
+}
+
 /// One plan is found by its name.
 proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
     ensures
@@ -204,7 +264,10 @@ proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
 } // verus!
 /// A session on a query, told of every connective in it before anything is made
 /// of it.
-// unproved(no-decision): it starts a session and tells it of the query
+#[verus_spec(r =>
+    ensures
+        r.named().len() == 0,
+)]
 fn session<'q>(profile: &'static Profile, query: &'q str, part: &Part) -> Session<'q> {
     let mut s = Session::new(profile, query);
     connectives(&mut s, part);
@@ -212,48 +275,153 @@ fn session<'q>(profile: &'static Profile, query: &'q str, part: &Part) -> Sessio
 }
 
 /// Tells the session of every connective in a query.
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+    decreases *part,
+)]
 fn connectives(s: &mut Session<'_>, part: &Part) {
     let (what, of) = match &part.says {
-        Says::Or(of) => (Connective::Any, of.as_slice()),
-        Says::And(of) => (Connective::All, of.as_slice()),
-        Says::Not(of) => (Connective::Not, std::slice::from_ref(&**of)),
+        Says::Or(of) => {
+            proof! {
+                assert(is_smaller_than_lexicographic((*of,), (part.says,)));
+                assert(is_smaller_than_lexicographic((part.says,), (*part,)));
+            }
+            (Connective::Any, of)
+        }
+        Says::And(of) => {
+            proof! {
+                assert(is_smaller_than_lexicographic((*of,), (part.says,)));
+                assert(is_smaller_than_lexicographic((part.says,), (*part,)));
+            }
+            (Connective::All, of)
+        }
+        Says::Not(of) => {
+            let places = vec![s.place(of.at)];
+            let at = s.place(part.at);
+            s.connective(at, Connective::Not, &places);
+            return connectives(s, of);
+        }
         Says::Clause(field, value) => return values(s, field, value),
         _ => return,
     };
-    let places: Vec<ByteSpan> = of.iter().map(|part| s.place(part.at)).collect();
+    let mut places: Vec<ByteSpan> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for one in of {
+        places.push(s.place(one.at));
+    }
     let at = s.place(part.at);
     s.connective(at, what, &places);
-    for part in of {
-        connectives(s, part);
+    proof_decl! { let ghost named = s.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            s.named() == named,
+            iter.seq() == of@.map_values(|below: Part| &below),
+            is_smaller_than_lexicographic((*of,), (*part,)),
+    ))]
+    for below in of {
+        proof! {
+            lemma_element(*of, iter.index() as int);
+            assert(*below == of@[iter.index() as int]);
+        }
+        connectives(s, below);
     }
 }
 
 /// The same of the values of a clause. The outermost one is where the clause is:
 /// the clause as a whole is what an operator around it takes.
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+)]
 fn values(s: &mut Session<'_>, field: &Field, value: &Written) {
-    let name = target(field);
-    if !matches!(name.as_deref(), Some("_exists_" | "_missing_")) {
-        connected(s, name.as_deref(), value);
+    match target(field) {
+        Some(name) => {
+            if !(name.as_str() == "_exists_" || name.as_str() == "_missing_") {
+                connected(s, Some(name.as_str()), value);
+            }
+        }
+        None => connected(s, None, value),
     }
 }
 
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+    decreases *value,
+)]
 fn connected(s: &mut Session<'_>, name: Option<&str>, value: &Written) {
     let (what, of) = match &value.asks {
-        // Texts make one test.
-        Asks::Or(of) if plain(name, of).is_some() => return,
-        Asks::Or(of) => (Connective::Any, of.as_slice()),
-        Asks::And(of) => (Connective::All, of.as_slice()),
-        Asks::Not(of) => (Connective::Not, std::slice::from_ref(&**of)),
+        Asks::Or(of) => {
+            // Texts make one test.
+            if plain(name, of.as_slice()).is_some() {
+                return;
+            }
+            proof! {
+                assert(is_smaller_than_lexicographic((*of,), (value.asks,)));
+                assert(is_smaller_than_lexicographic((value.asks,), (*value,)));
+            }
+            (Connective::Any, of)
+        }
+        Asks::And(of) => {
+            proof! {
+                assert(is_smaller_than_lexicographic((*of,), (value.asks,)));
+                assert(is_smaller_than_lexicographic((value.asks,), (*value,)));
+            }
+            (Connective::All, of)
+        }
+        Asks::Not(of) => {
+            let places = vec![s.place(of.at)];
+            let at = s.place(value.at);
+            s.connective(at, Connective::Not, &places);
+            return connected(s, name, of);
+        }
         _ => return,
     };
-    let places: Vec<ByteSpan> = of.iter().map(|value| s.place(value.at)).collect();
+    let mut places: Vec<ByteSpan> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for one in of {
+        places.push(s.place(one.at));
+    }
     let at = s.place(value.at);
     s.connective(at, what, &places);
-    for value in of {
-        connected(s, name, value);
+    proof_decl! { let ghost named = s.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            s.named() == named,
+            iter.seq() == of@.map_values(|below: Written| &below),
+            is_smaller_than_lexicographic((*of,), (*value,)),
+    ))]
+    for below in of {
+        proof! {
+            lemma_value(*of, iter.index() as int);
+            assert(*below == of@[iter.index() as int]);
+        }
+        connected(s, name, below);
     }
 }
 
+verus! {
+
+/// An element of a list is within it.
+proof fn lemma_element(of: Vec<Part>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i],), (of,)),
+{
+}
+
+/// The same of the values of a field.
+proof fn lemma_value(of: Vec<Written>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i],), (of,)),
+{
+}
+
+} // verus!
 #[cfg(test)]
 mod tests {
     use super::*;

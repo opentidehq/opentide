@@ -19,6 +19,8 @@ use super::staged::{lemma_where, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
+#[cfg(verus_keep_ghost)]
+use super::tallied::tallied_so;
 use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
@@ -64,6 +66,7 @@ impl Lowering<'_> {
             stage_said(*old(self), table, *final(self), r.table, *of, first),
             told_stage(cols_of(table), *of) && stops_on(*of) && !first && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
+            first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats)),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {
@@ -125,6 +128,10 @@ impl Lowering<'_> {
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),
             Does::Top(_) => super::ranked::topped(self, of, table),
+            Does::Tstats(tstats) if first => match super::tallied::tallied(self, of, tstats) {
+                Some(table) => Ok(table),
+                None => Err(table),
+            },
             _ => Err(table),
         };
         match done {
