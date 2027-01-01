@@ -3,28 +3,6 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Table, Tuple, is_order};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::as_keys;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::stood::lemma_keys;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Record, Text, Value, key, keys, two_to, value_at};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Dir, Place};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::kept_columns::lemma_over;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{Group, with_ints};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::number::cast;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{one, over, place};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Fraction, Kind};
-#[cfg(verus_keep_ghost)]
 use super::super::super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::one_string;
@@ -36,8 +14,8 @@ use super::super::columns::lemma_columns_apart;
 use super::super::{Shape, events, fit};
 #[cfg(verus_keep_ghost)]
 use super::groups::{
-    can_group, key_values, lemma_apart_at, lemma_keys_held, lemma_meant_grouping,
-    lemma_text_same, taken_of, text_keys,
+    can_group, key_values, lemma_apart_at, lemma_keys_held, lemma_meant_grouping, lemma_text_same,
+    taken_of, text_keys,
 };
 #[cfg(verus_keep_ghost)]
 use super::top_present::{dropping_keys, has_texts, lemma_top_present};
@@ -45,14 +23,36 @@ use super::top_present::{dropping_keys, has_texts, lemma_top_present};
 use crate::told::groups::{counted, is_given, is_grouped, is_row_given};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Table, Tuple, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::kept_columns::lemma_over;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::as_keys;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{Group, with_ints};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::stood::lemma_keys;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Key, Order, Record, Text, Value, key, keys, two_to, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{one, over, place};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Dir, Place};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Fraction, Kind};
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::{Event, Events, same, set, there};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::aggregates::{
     combined, key_row, more, nothing, places, top_exact, top_rows, weigh_count, weight_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::{Event, Events, same, set, there};
 #[cfg(verus_keep_ghost)]
 use super::top::{greatest, lemma_top_greatest, lemma_top_rows, shown_of};
 #[cfg(verus_keep_ghost)]
