@@ -1,4 +1,5 @@
-//! `sort()` and `table()`, whatever their keys are; `head()` and `tail()` are in `ends`.
+//! `sort()` and `table()`, whatever their keys are; `head()` and `tail()` are in `ends` and
+//! `either`.
 //!
 //! What is proved: the events behind their nodes are those that `meaning`'s `sort_means` says.
 //! `steps::sorts` proves what the nodes do where the events have what their keys compare
@@ -18,8 +19,8 @@ use super::super::super::stages::rows;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// `sort()`, `table()`, `head()` and `tail()`, as proved here and in `ends`. What `ends`
-    /// does not prove goes to `ends_rest`.
+    /// `sort()`, `table()`, `head()` and `tail()`, as proved here, in `ends` and in
+    /// `either`. A call that none of them lowers is a box of it.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -38,11 +39,12 @@ impl Lowerer<'_> {
     pub(in crate::cql) fn sort_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! { let ghost was = flow.may(); }
         let sorts = call.name.as_str() == "sort" || call.name.as_str() == "table";
-        if !sorts {
-            if !self.ends_proved(call, flow, at) {
-                self.ends_rest(call, flow, at);
-            }
-        } else if !self.sort_proved(call, flow, at) {
+        let lowered = if sorts {
+            self.sort_proved(call, flow, at)
+        } else {
+            self.ends_proved(call, flow, at) || self.ends_either(call, flow, at)
+        };
+        if !lowered {
             self.box_call(call, flow, at);
             proof! {
                 let (rows, fields) = choose|rows: BoxRows, fields: Option<Set<Text>>|

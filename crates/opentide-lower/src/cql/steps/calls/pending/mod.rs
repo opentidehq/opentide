@@ -4,5 +4,4 @@ mod arrays;
 mod branches;
 mod correlate;
 mod joins;
-mod orders;
 mod parsed;

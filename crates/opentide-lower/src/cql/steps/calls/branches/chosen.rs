@@ -7,10 +7,9 @@
 //! the columns that the assignments before it leave, so it reads what they set.
 //!
 //! A branch with no filter of its own, as one of `match` that has only a guard, reads its
-//! first value of exactly the event of the statement: that value is a literal or a field,
-//! which is the same of any two rows of one event. Another value there, a function say, may
-//! tell such rows apart, as a box of one is given every column. Where a branch is not of the
-//! form, or a value is not read as a value, the flow is left as it was.
+//! first value of any row of the statement's event, as the meaning's first stage does
+//! (`starts`). Where a branch is not of the form, or a value is not read as a value, the
+//! flow is left as it was.
 // A glob: as in the module above.
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::stages::read::branches::{guard_test, match_guards};
@@ -47,11 +46,7 @@ use super::super::super::super::flow::turns::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::stages::read::branches::guarding;
 #[cfg(verus_keep_ghost)]
-use super::copies::{lemma_source, source};
-#[cfg(verus_keep_ghost)]
 use super::moves::*;
-#[cfg(verus_keep_ghost)]
-use super::{lemma_literal, literal};
 
 verus! {
 
@@ -73,40 +68,6 @@ spec fn sets_of(steps: Seq<Step>, from: int, depth: nat) -> Sets {
     Seq::new((steps.len() - from) as nat, |i: int| assigned(steps[from + i], depth))
 }
 
-/// Whether the value of an assignment is of the fields of the event alone: a literal, or a
-/// field.
-spec fn of_fields(step: Step) -> bool {
-    step.is matches Written::Assign(a) && (literal(*a.value) || source(*a.value) is Some)
-}
-
-/// Such a value is the same of any two rows whose events are alike.
-proof fn lemma_fields_only(expr: Expr, depth: nat)
-    requires
-        literal(expr) || source(expr) is Some,
-        depth < DEPTH,
-    ensures
-        fields_only(value_says(expr, depth)),
-{
-    let says = value_says(expr, depth);
-    assert forall|g: Ground, a: Asked, b: Asked, x: Event, y: Event|
-        #![trigger is_row(g, a, x), is_row(g, b, y)]
-        is_row(g, a, x) && is_row(g, b, y) && alike(x, y) implies says(a) == says(b) by {
-        if literal(expr) {
-            lemma_literal(expr, depth);
-            let stead = |q: Asked| meaning::value(q, expr, depth);
-            assert(stead(a) == stead(b));
-        } else {
-            let name = source(expr)->0;
-            lemma_source(expr, depth);
-            let copied = |q: Asked| meaning::value(q, expr, depth);
-            assert(copied(a) == field(a, name));
-            assert(copied(b) == field(b, name));
-            assert(x(name) == field(a, name));
-            assert(y(name) == field(b, name));
-        }
-    }
-}
-
 /// What is known of a branch once its guard and its filters are read: `test` picks the rows
 /// that it takes.
 spec fn read_ok(
@@ -121,7 +82,6 @@ spec fn read_ok(
 ) -> bool {
     &&& 0 <= from <= pipeline.steps@.len()
     &&& 0 < pipeline.steps@.len()
-    &&& from == 0 ==> of_fields(pipeline.steps@[0])
     &&& forall|i: int|
         from <= i < pipeline.steps@.len() ==> (#[trigger] pipeline.steps@[i]).is is Assign
     &&& forall|i: int| 0 <= i < from ==> per_event(#[trigger] pipeline.steps@[i])
@@ -130,34 +90,6 @@ spec fn read_ok(
     &&& true_there(names, query, cols, test, entered(one))
     &&& reads_chain(step_means(query, depth), cols, pipeline.steps@.take(from), one.tests, cols)
     &&& gives_for(query, cols, one.tests, one.test, unchanged(), |g: Ground| true)
-}
-
-/// A branch with no stage of a filter reads its first value of the event itself.
-proof fn lemma_opens(
-    names: Names,
-    query: Text,
-    cols: Layout,
-    depth: nat,
-    pipeline: Pipeline,
-    from: int,
-    test: Predicate,
-    one: Moves,
-)
-    requires
-        read_ok(names, query, cols, depth, pipeline, from, test, one),
-        depth < DEPTH,
-    ensures
-        opens(one),
-{
-    if one.tests.len() == 0 && one.to.len() > 0 {
-        let step = pipeline.steps@[0];
-        let a = match step.is {
-            Written::Assign(a) => a,
-            _ => arbitrary(),
-        };
-        lemma_fields_only(*a.value, depth);
-        assert(one.to[0] == assigned(step, depth));
-    }
 }
 
 /// Whether the assignment at a stage was read as its name and value.
@@ -372,7 +304,6 @@ proof fn lemma_chosen_flows(
                 unchanged(),
                 |g: Ground| true,
             ),
-        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         t.query == s.query,
         s.by == flow::ways::by_keys(ways, false),
         t.by == s.by,
@@ -489,7 +420,6 @@ impl Lowerer<'_> {
             r matches Some(one) ==> {
                 &&& 0 <= one.from <= pipeline.steps@.len()
                 &&& 0 < pipeline.steps@.len()
-                &&& one.from == 0 ==> of_fields(pipeline.steps@[0])
                 &&& forall|i: int| one.from <= i < pipeline.steps@.len() ==> (#[trigger] pipeline.steps@[i]).is is Assign
                 &&& forall|i: int| 0 <= i < one.from ==> per_event(#[trigger] pipeline.steps@[i])
                 &&& one.tests@.len() == one.from
@@ -500,7 +430,6 @@ impl Lowerer<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
-    #[expect(clippy::manual_let_else, reason = "Verus has no `let else`")]
     fn filters_read(&mut self, pipeline: &Pipeline, cols: &Columns) -> Option<Read> {
         proof_decl! {
             let ghost (plans, query, depth) = (self.plans(), self.query@, self.depth as nat);
@@ -567,18 +496,9 @@ impl Lowerer<'_> {
             tests.push(test);
             from += 1;
         }
-        // With no filter, the first value is read of the event of the statement itself.
-        if from == 0 {
-            if steps.is_empty() {
-                return None;
-            }
-            let first = match &steps[0].is {
-                Written::Assign(assignment) => assignment,
-                _ => return None,
-            };
-            if !is_literal(&first.value) && source_of(&first.value).is_none() {
-                return None;
-            }
+        // A branch with no stage is not one of the form.
+        if steps.is_empty() {
+            return None;
         }
         let mut k = from;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1339,10 +1259,6 @@ impl Lowerer<'_> {
             assert(done =~= of.map_values(|one: Moves| one.to));
             assert forall|b: int| 0 <= b < of.len() implies gives_for(query, cols, (#[trigger] of[b]).tests, of[b].test, unchanged(), |g: Ground| true) by {
                 assert(read_ok(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]));
-            }
-            assert forall|b: int| 0 <= b < of.len() implies opens(#[trigger] of[b]) by {
-                assert(read_ok(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]));
-                lemma_opens(plans, query, cols, depth, *bodies@[b], reads@[b].from as int, reads@[b].test, of[b]);
             }
             lemma_by_keys(kept.1, false);
             lemma_chosen_flows(made.plan.formal(), start, plans, s, t, was, of, kept.1, kept.0, made.cols.kept().0);

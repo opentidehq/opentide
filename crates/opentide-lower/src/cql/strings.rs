@@ -29,6 +29,8 @@ const PLAIN: &str = r#"[^\s,="'\\()\[\]{}<>;&]"#;
 
 /// How a text of `kvParse()` writes a pair.
 struct Pairs {
+    /// One part of a text: a pair, or a word.
+    part: String,
     /// A text whose parts are all in the forms that leave no doubt: words and
     /// pairs, apart by spaces or commas.
     text: String,
@@ -41,8 +43,9 @@ struct Pairs {
 
 impl Pairs {
     /// `spaced` is whether `key = value` is a pair, or else a key with an
-    /// empty value.
-    fn new(spaced: bool) -> Self {
+    /// empty value. With `no_empty` a pair with an empty value is none: the key
+    /// is taken where it has a value, also behind or before that pair.
+    fn new(spaced: bool, no_empty: bool) -> Self {
         // An `=` in a value is of the value. A mark at its end may be the
         // sentence's.
         let plain = format!("{PLAIN}+(?:={PLAIN}+)*(?<![.:!?])");
@@ -52,13 +55,15 @@ impl Pairs {
         } else {
             ("", "=", "| =(?= [^\\s,=])", "| =(?= [^\\s,=])()")
         };
-        let quoted = r#""[^"\\=]*"|'[^'\\=]*'"#;
-        let text = format!(
-            r#"(?s)^[\s,]*(?:(?:{KEY}(?:{sign}(?:{quoted}|{plain}){bare})|[^\s,="'\\]+)(?:[\s,]+|$))*$"#
-        );
-        let value = format!(r#"(?:{sign}(?:"([^"]*)"|'([^']*)'|({plain}))(?=[\s,]|$){empty})"#);
-        let groups = if spaced { 3 } else { 4 };
+        let quoted = r#""[^"\\]*"|'[^'\\]*'"#;
+        let part = format!(r#"(?:{KEY}(?:{sign}(?:{quoted}|{plain}){bare})|[^\s,="'\\]+)"#);
+        let text = format!(r#"(?s)^[\s,]*(?:{part}(?:[\s,]+|$))*$"#);
+        let (many, empty) = if no_empty { ("+", "") } else { ("*", empty) };
+        let value =
+            format!(r#"(?:{sign}(?:"([^"]{many})"|'([^']{many})'|({plain}))(?=[\s,]|$){empty})"#);
+        let groups = if empty.is_empty() { 3 } else { 4 };
         Self {
+            part,
             text,
             start,
             value,
@@ -233,21 +238,21 @@ impl Lowerer<'_> {
             Some("keepFirst") => Some(true),
             _ => None,
         };
-        let pairs = match call.get("separatorPadding") {
-            None => Some(Pairs::new(true)),
+        let spaced = match call.get("separatorPadding") {
+            None => Some(true),
             Some(padding) => match padding.literal().as_deref() {
-                Some("unknown") => Some(Pairs::new(true)),
-                Some("no") => Some(Pairs::new(false)),
+                Some("unknown") => Some(true),
+                Some("no") => Some(false),
                 _ => None,
             },
         };
-        let (Some(field), Some(prefix), Some(first), Some(over), Some(empty), Some(pairs), true) = (
+        let (Some(field), Some(prefix), Some(first), Some(over), Some(empty), Some(spaced), true) = (
             field,
             prefix,
             first,
             call.flag("override", false),
             call.flag("excludeEmpty", false),
-            pairs,
+            spaced,
             call.only(&[
                 "field",
                 "as",
@@ -282,6 +287,7 @@ impl Lowerer<'_> {
             return false;
         }
 
+        let pairs = Pairs::new(spaced, empty);
         let read = self.read(&field, &flow.cols, at).0;
         let text = self.at(Term::call("cast", vec![read]).with("to", "string"), at);
         // It gives one event or none for each, and not which gives none.
@@ -328,13 +334,16 @@ impl Lowerer<'_> {
         pairs: &Pairs,
         at: ByteSpan,
     ) -> Term {
-        // What stands before the key: as little as can be for the first of
-        // it, and as much for the last.
-        let (skip, take) = if first { ("*?", "??") } else { ("*", "?") };
+        // What stands before the key: as few parts as can be for the first of
+        // it, and as many for the last. A key is taken where a part starts, so
+        // never inside a value in quotes.
+        let skip = if first { "*?" } else { "*" };
         let key = literal(key);
-        let Pairs { start, value, .. } = pairs;
+        let Pairs {
+            part, start, value, ..
+        } = pairs;
         let pattern =
-            format!(r#"(?s)^(?:.{skip}[\s,]){take}{start}(?:{key}|"{key}"|'{key}'){value}"#);
+            format!(r#"(?s)^[\s,]*(?:{part}[\s,]+){skip}{start}(?:{key}|"{key}"|'{key}'){value}"#);
         let groups = (1..=pairs.groups)
             .map(|group| {
                 let taken = Term::call("capture", vec![text.again()])
