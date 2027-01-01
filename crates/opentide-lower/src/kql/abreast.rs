@@ -406,6 +406,8 @@ proof fn lemma_beside_here(
 )
     requires
         covers_beside(q, t, u, Some(pairs)),
+        t.beside is None,
+        u.beside is None,
         looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
         p matches means_as::Plan::Join {
             kind: word,
