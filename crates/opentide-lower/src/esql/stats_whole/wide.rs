@@ -748,6 +748,11 @@ pub(in crate::esql) proof fn lemma_wide_table(
         );
         assert(group_values(t, cols, rows, of.by@, of.gives@, groups[g], vs));
     }
+    assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] groups[g]).values.len()
+        == of.by@.len() by {
+        assert(wide_said(t, cols, of, rows, names, aggs, place, groups[g], said[g], mid[g]));
+        reveal(wide_said);
+    }
     lemma_table_said(t, cols, of, rows, groups, out, gives_of, series);
     assert(singles(t, stats_cols(t, cols, of), out)) by {
         assert forall|k: int| 0 <= k < out.len() implies super::super::fits::singles_hold(

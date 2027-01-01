@@ -1933,7 +1933,7 @@ impl Lower<'_> {
         reason = "much of it is the proof, and Verus takes no closure here"
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    #[verus_verify(spinoff_prover)]
+    #[verus_verify(spinoff_prover, rlimit(60))]
     #[verus_spec(r =>
         requires
             old(self).aggs matches Some(a) && a.made@.len() == 0,
