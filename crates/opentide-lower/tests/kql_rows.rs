@@ -815,6 +815,50 @@ fn a_name_that_an_expand_makes_is_no_column_of_a_table_of_unknown_columns() {
             "\"index\":\"n_d1\"",
         ),
         (
+            "where k > 0 | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-expand with_itemindex=k x = split(Raw_s, \",\")",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | extend a = todynamic(Raw_s) | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-apply with_itemindex=k a on (where k1 == 0)",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-apply with_itemindex=k a on (top 1 by k1)",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | project-away k | mv-expand with_itemindex=k a",
+            "\"index\":\"k\"",
+        ),
+        (
+            "where k > 0 | project-rename n = k | mv-apply with_itemindex=k a on (where k == 0)",
+            "\"index\":\"k\"",
+        ),
+        (
+            "project-rename k = n | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where x > 0 | project-away x | mv-expand x = a, x = b",
+            "\"columns\":[[\"a\",\"x\"],[\"b\",\"x1\"]]",
+        ),
+        (
+            "where kind > 0 | mv-expand with_itemindex=k a",
+            "\"index\":\"k\"",
+        ),
+        (
+            "extend a = todynamic(Raw_s) | mv-expand with_itemindex=k a | where k > 0",
+            "\"index\":\"k\"",
+        ),
+        (
             "mv-expand x_s = a, x_s = b | project x_s, x_s1",
             "\"columns\":[[\"a\",\"x_s\"],[\"b\",\"x_s1\"]]",
         ),

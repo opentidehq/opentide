@@ -110,6 +110,7 @@ pub(super) fn applied_column(
         lists,
         limit: None,
         copied: of.copied,
+        gone: BTreeSet::new(),
     };
     let set = vec![(as_hidden(new), listed_column(read, name))];
     let pairs = vec![(as_hidden(new), new.to_owned())];
@@ -594,6 +595,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            gone: BTreeSet::new(),
         }
     }
 

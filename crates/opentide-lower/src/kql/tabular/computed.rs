@@ -3,6 +3,8 @@
 //!
 //! Verus: pending #5243
 
+use std::collections::BTreeSet;
+
 use vstd::prelude::*;
 
 use super::cut::count_written;
@@ -404,6 +406,7 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
+        gone: BTreeSet::new(),
     }
 }
 
@@ -544,6 +547,8 @@ impl Kql<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use opentide_core::ByteSpan;
 
     use super::{are_computed_apart, as_hidden, whole_value};
@@ -590,6 +595,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            gone: BTreeSet::new(),
         }
     }
 

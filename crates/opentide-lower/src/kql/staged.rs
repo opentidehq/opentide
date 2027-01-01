@@ -57,7 +57,7 @@ use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
-use super::sourced::{knows, lemma_knows_on};
+use super::sourced::{knows, lemma_knows_on, names_of_query};
 use super::spread::{are_lists, covers_expand, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
@@ -774,7 +774,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
         // Of lists each under a name of its own, and of the expand under the name that its
         // number gets ([`placed`]).
-        Does::Expand(x) => names_once(t.columns, x) && {
+        Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
             let y = placed(t, x, true);
             covers_expand(q, t, y) || covers_computed(q, t, y)
         },
@@ -1015,6 +1015,39 @@ pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, t
     ensures
         walks_stage(k, from, after, to, of),
 {
+}
+
+/// Whether a name is this one, or this one with a number after it: the names among which that of
+/// an `mv-expand`'s number is found.
+pub(in crate::kql) open spec fn numbers_on(of: Text, name: Text) -> bool {
+    of.is_prefix_of(name) && forall|i: int|
+        of.len() <= i < name.len() ==> '0' <= #[trigger] name[i] <= '9'
+}
+
+/// Whether the number of an `mv-expand` may meet a column that nobody lists: where the table may
+/// have others than are known, one that the query reads before. With a number after it the name
+/// may also be the one that the stage gives, which the lowering takes it for, so nothing is claimed
+/// of that either.
+pub(in crate::kql) open spec fn hides_told(told: Set<Text>, open: bool, x: Expand) -> bool {
+    open && (x.index matches Some(index) && exists|name: Text| #[trigger]
+        told.contains(name) && numbers_on(index@, name))
+}
+
+/// Of an `mv-expand` with such a number nothing is claimed.
+pub(in crate::kql) proof fn lemma_open_number(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is matches Does::Expand(x) && hides_told(names_of_query(k.told), from.open, x),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
 }
 
 /// Whether nothing is said of a stage: it is not covered of this table, or of no query of

@@ -7,7 +7,10 @@
 //! that name with 1, 2, … after it that no column has: of a table `(s, k)`,
 //! `with_itemindex=k x=split(s, ",")` gives `s, k, x, k1`. The column that had the name
 //! stays, and an `mv-apply`'s pipeline reads it under that name. Names are case-sensitive. Of a
-//! table whose columns are not all known, only the known ones count.
+//! table whose columns are not all known, a name that the query reads before is a column too,
+//! unless a `project-away` or a `project-rename` takes it away since. The
+//! lowering goes by that, and this meaning by the columns that are known: no theorem covers a
+//! number of such a name (`kql::staged::hides_told`).
 //!
 //! No two lists have one column, as measured on Kusto. The first list of a name keeps it, and
 //! a later one of `mv-expand` writes that column again where the table has it, so the last one

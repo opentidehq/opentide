@@ -53,7 +53,7 @@ use crate::kql::sourced::{
     sets_kept, spelled_of, walks_let_table, walks_source, walks_tabular,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::staged::{is_typed, typed_split};
+use crate::kql::staged::{is_typed, numbers_on, typed_split};
 use crate::kql::tree::{
     Argument, Body, Call, Expr, Gives, Name, Of, Primary, Says, Search, Source, Stands, Tabular,
 };
@@ -455,6 +455,30 @@ fn made_of_table(plan: String, table: &Table) -> Made {
 )]
 pub(super) fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
+}
+
+/// Whether a name of the query is this one, or this one with a number after it.
+// unproved(library): a set of the standard library
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == exists|name: Seq<char>| #[trigger]
+            names_of_query(*names).contains(name) && numbers_on(of@, name),
+)]
+pub(super) fn any_numbers_on(names: &BTreeSet<String>, of: &str) -> bool {
+    names.iter().any(|name| is_numbered(of, name))
+}
+
+/// Whether a name is another one, or that one with a number after it.
+// unproved(library): the texts of the standard library
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == numbers_on(of@, name@),
+)]
+fn is_numbered(of: &str, name: &str) -> bool {
+    name.strip_prefix(of)
+        .is_some_and(|rest| rest.bytes().all(|one| one.is_ascii_digit()))
 }
 
 /// The names of a set, one after the other.
