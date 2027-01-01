@@ -62,6 +62,25 @@ fn every_public_rule_lowers() {
     });
 }
 
+/// No query gives more than 10,000 rows, whatever a run puts after it: a `SORT` of more rows
+/// says which of them it gives.
+#[test]
+fn a_sort_of_more_rows_than_any_query_gives_stays() {
+    for (rows, limit, sorts) in [
+        (20_000, 20_000, true),
+        (10_001, 20_000, true),
+        (10_000, 20_000, false),
+        (101, 100, true),
+        (100, 100, false),
+    ] {
+        let query = format!("FROM t | LIMIT {rows} | SORT a");
+        let context = Context { limit: Some(limit) };
+        let module = lower(&query, context).unwrap().module.write();
+        let sorted = module.contains("$sort.1");
+        assert_eq!(sorted, sorts, "{query} under {limit}: {module}");
+    }
+}
+
 /// Elasticsearch refuses a blank index name, alone or in a list: the module
 /// reads neither other events nor only those of the names beside it.
 #[test]

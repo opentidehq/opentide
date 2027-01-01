@@ -55,10 +55,11 @@ use crate::told::{gives as term_gives, worth};
 verus! {
 
 // A `SORT` that is left out -------------------------------------------------------------
-/// Whether nothing reads the order of a `SORT`: another `SORT` follows, a `STATS`, or a join
-/// (nothing says that it keeps it), before a `LIMIT` or an `MV_EXPAND` does, or none of them
-/// and the end cuts none of the rows. Each branch of a `FORK` has its rows in that order, and
-/// where a branch has none of these commands, so has what comes behind it.
+/// Whether nothing reads the order of a `SORT`: another `SORT` follows, a `STATS` that is not
+/// inline, or a join (nothing says that it keeps it), before a `LIMIT` or an `MV_EXPAND` does,
+/// or none of them and the end cuts none of the rows. An `INLINE STATS` keeps the order, as an
+/// `EVAL` does. Each branch of a `FORK` has its rows in that order, and where a branch has none
+/// of these commands, so has what comes behind it.
 pub(super) open spec fn sort_left(rest: Seq<Step>, most: Option<u32>, last_cut: u32) -> bool
     decreases rest.len(),
 {
@@ -67,7 +68,8 @@ pub(super) open spec fn sort_left(rest: Seq<Step>, most: Option<u32>, last_cut: 
     } else {
         match rest[0].does {
             Does::Limit(..) | Does::Expand(_) => false,
-            Does::Sort(_) | Does::Stats(_) | Does::Join(_) => true,
+            Does::Sort(_) | Does::Join(_) => true,
+            Does::Stats(of) if !of.is_inline => true,
             Does::Fork(branches) => {
                 &&& forall|i: int|
                     0 <= i < branches@.len() ==> branch_reads((#[trigger] branches@[i]).steps@)
@@ -93,7 +95,8 @@ pub(super) open spec fn branch_reads(steps: Seq<Step>) -> Option<bool>
     } else {
         match steps[0].does {
             Does::Limit(..) | Does::Expand(_) | Does::Fork(_) => Some(true),
-            Does::Sort(_) | Does::Stats(_) | Does::Join(_) => Some(false),
+            Does::Sort(_) | Does::Join(_) => Some(false),
+            Does::Stats(of) if !of.is_inline => Some(false),
             _ => branch_reads(steps.skip(1)),
         }
     }
