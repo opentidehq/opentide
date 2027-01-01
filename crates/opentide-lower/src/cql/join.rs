@@ -14,7 +14,6 @@ use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
-use super::texts::chosen_if;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
@@ -849,22 +848,11 @@ impl Lowerer<'_> {
             let column = column.clone();
             let row = format!("$m{i}");
             let asked = self.asked_row(call, flow, &column, fields, most == 1, at);
-            let more = self.more_rows(most, at);
-            let value = self.at(Term::field(&row, None), at);
-            let there = self.at(Predicate::present(value), at);
-            let value = self.at(Term::field(&row, None), at);
-            let old = self.at(Term::field(&column, None), at);
-            let value = self.at(chosen_if(there, value, old), at);
-            set.push((column, self.at(chosen_if(more, asked, value), at)));
+            let more = self.more_rows(MATCHED, most, at);
+            let value = self.chosen_column(more, asked, &row, &column, at);
+            set.push((column, value));
             held.push(row);
         }
         self.node(flow, at, |plan| plan.map(set).without(held));
-    }
-
-    /// Whether the event's key has more rows than `most`.
-    pub(super) fn more_rows(&self, most: u32, at: ByteSpan) -> Predicate {
-        let count = self.at(Term::field(MATCHED, None), at);
-        let limit = self.whole(i64::from(most), at);
-        self.holds(count, Op::Gt, limit, at)
     }
 }
