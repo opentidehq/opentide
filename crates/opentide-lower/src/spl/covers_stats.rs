@@ -932,7 +932,7 @@ proof fn check_bin(cols: Layout, of: Stage, words: Seq<Word>, by: Text)
 }
 
 /// `1h` is an hour and `1d` a day.
-proof fn lemma_one_run(by: Text)
+pub(in crate::spl) proof fn lemma_one_run(by: Text)
     requires
         by == seq!['1', 'h'] || by == seq!['1', 'd'],
     ensures

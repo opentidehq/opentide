@@ -20,7 +20,7 @@ use super::staged::{lemma_where, stage_said, told_stage};
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
 #[cfg(verus_keep_ghost)]
-use super::tallied::tallied_so;
+use super::tallied::{spanned_so, tallied_so};
 use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
@@ -66,7 +66,7 @@ impl Lowering<'_> {
             stage_said(*old(self), table, *final(self), r.table, *of, first),
             told_stage(cols_of(table), *of) && stops_on(*of) && !first && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
-            first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats)),
+            first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {

@@ -1738,6 +1738,10 @@ fn spl_groups_by_a_time_as_it_is() {
             "index=a | stats count by h, _time",
             r#"["_time",{"field":"$time"}]"#,
         ),
+        (
+            "| tstats count where index=a by h, _time span=1h",
+            r#"["_time",{"field":"_time"}]"#,
+        ),
     ];
     for (query, key) in queries {
         let module = lower("spl", query).module.write();

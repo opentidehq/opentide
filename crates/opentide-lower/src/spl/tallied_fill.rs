@@ -10,6 +10,7 @@ use opentide_semantics::value::{Record, Text, Value, one};
 use vstd::prelude::*;
 
 use super::cells::{cell, lemma_column_of, lemma_one_twice};
+use super::counted_ends::by_time;
 use super::counted_flow::all_few;
 use super::counted_lists::{is_listed, lists_settled};
 use super::counted_said::{grouped_cols, is_said, told_groups};
@@ -24,8 +25,8 @@ use super::flows::asks_of;
 use super::held::Whole;
 use super::meaning::stages::rows::{field_of, texts_written, with_text};
 use super::meaning::stages::statistics::{
-    Asked, How, Of, all_groups, asks_honest, cells_of, gives, grouped, groups_layout, has_all,
-    held_in, known_read, members, names_of, read_of, tstats_cells, tstats_has,
+    Asked, Function, How, Of, all_groups, asks_honest, cells_of, gives, grouped, groups_layout,
+    has_all, held_in, known_read, members, names_of, read_of, tstats_cells, tstats_has,
 };
 use super::meaning::stages::{Flow, Searched, of_events};
 use super::meaning::{Layout, column_of, known_of, place_of};
@@ -206,7 +207,18 @@ pub(in crate::spl) proof fn lemma_filled_groups(by: Seq<Text>, asks: Seq<Asked>,
 }
 
 // ---- The rows
-/// Whether two rows, each of its columns, are the same to some aggregates and have the same time.
+/// Whether a function goes by the time of the rows.
+pub(in crate::spl) open spec fn is_timed_by(f: Function) -> bool {
+    by_time(f) || f is EarliestTime || f is LatestTime
+}
+
+/// Whether one of some aggregates does.
+pub(in crate::spl) open spec fn goes_by_time(asks: Seq<Asked>) -> bool {
+    exists|j: int| 0 <= j < asks.len() && is_timed_by((#[trigger] asks[j]).function)
+}
+
+/// Whether two rows, each of its columns, are the same to some aggregates, and have the same time
+/// where one of them goes by it.
 pub(in crate::spl) open spec fn same_read(
     s: Searched,
     full: Layout,
@@ -215,7 +227,7 @@ pub(in crate::spl) open spec fn same_read(
     a: Record,
     b: Record,
 ) -> bool {
-    &&& field_of(s, full, a, "_time"@) == field_of(s, cols, b, "_time"@)
+    &&& goes_by_time(asks) ==> field_of(s, full, a, "_time"@) == field_of(s, cols, b, "_time"@)
     &&& forall|j: int|
         0 <= j < asks.len() ==> read_of(s, full, a, (#[trigger] asks[j]).of) == read_of(
             s,
@@ -366,20 +378,28 @@ proof fn lemma_same_gives(
     ensures
         gives(s, cols, b, false, asks[j], v),
 {
+    use super::meaning::stages::statistics::{at_end, at_time, numbers_in, outer, texts_in};
+    hide(at_end);
+    hide(at_time);
+    hide(numbers_in);
+    hide(outer);
+    hide(texts_in);
     hide(held_in);
     hide(field_of);
     hide(read_of);
     lemma_same_held(s, full, cols, asks, a, b, j);
     let of = asks[j].of;
+    let timed = is_timed_by(asks[j].function);
+    assert(timed ==> goes_by_time(asks));
     assert forall|i: int| 0 <= i < a.len() implies #[trigger] read_of(s, full, a[i], of) == read_of(
         s,
         cols,
         b[i],
         of,
-    ) && field_of(s, full, a[i], "_time"@) == field_of(s, cols, b[i], "_time"@) by {
+    ) && (timed ==> field_of(s, full, a[i], "_time"@) == field_of(s, cols, b[i], "_time"@)) by {
         assert(same_read(s, full, cols, asks, a[i], b[i]));
     }
-    lemma_same_ends(s, full, cols, a, b, of);
+    lemma_same_ends(s, full, cols, a, b, of, timed);
 }
 
 /// The rows that the first, the last and the ones by time are taken from stand at the same places.
@@ -391,17 +411,23 @@ proof fn lemma_same_ends(
     a: Seq<Record>,
     b: Seq<Record>,
     of: Of,
+    timed: bool,
 )
     requires
         a.len() == b.len(),
         forall|i: int|
             0 <= i < a.len() ==> #[trigger] read_of(s, full, a[i], of) == read_of(s, cols, b[i], of)
-                && field_of(s, full, a[i], "_time"@) == field_of(s, cols, b[i], "_time"@),
+                && (timed ==> field_of(s, full, a[i], "_time"@) == field_of(
+                s,
+                cols,
+                b[i],
+                "_time"@,
+            )),
     ensures
         forall|last: bool, v: Value| #[trigger]
             super::meaning::stages::statistics::at_end(s, full, a, of, last, v)
                 ==> super::meaning::stages::statistics::at_end(s, cols, b, of, last, v),
-        forall|last: bool, time: bool, v: Value| #[trigger]
+        timed ==> forall|last: bool, time: bool, v: Value| #[trigger]
             super::meaning::stages::statistics::at_time(s, full, a, of, last, time, v)
                 ==> super::meaning::stages::statistics::at_time(s, cols, b, of, last, time, v),
 {
@@ -432,7 +458,7 @@ proof fn lemma_same_ends(
     }
     assert forall|i: int| 0 <= i < a.len() implies {
         &&& read_of(s, full, #[trigger] a[i], of) == read_of(s, cols, b[i], of)
-        &&& field_of(s, full, a[i], "_time"@) == field_of(s, cols, b[i], "_time"@)
+        &&& timed ==> field_of(s, full, a[i], "_time"@) == field_of(s, cols, b[i], "_time"@)
     } by {
         assert(read_of(s, full, a[i], of) == read_of(s, cols, b[i], of));
     }
@@ -456,14 +482,14 @@ proof fn lemma_same_ends(
         assert(has_value(s, full, a[i], of));
     }
     assert forall|last: bool, i: int|
-        0 <= i < a.len() && #[trigger] timed_row(s, full, a, of, last, i) implies timed_row(
-        s,
-        cols,
-        b,
-        of,
-        last,
-        i,
-    ) by {
+        timed && 0 <= i < a.len() && #[trigger] timed_row(
+            s,
+            full,
+            a,
+            of,
+            last,
+            i,
+        ) implies timed_row(s, cols, b, of, last, i) by {
         assert(has_value(s, full, a[i], of));
         assert forall|j: int|
             0 <= j < b.len() && has_value(s, cols, #[trigger] b[j], of) implies if last {
@@ -476,7 +502,7 @@ proof fn lemma_same_ends(
             assert(has_value(s, full, a[j], of));
         }
     }
-    if untimed(s, full, a, of) {
+    if timed && untimed(s, full, a, of) {
         let j = choose|j: int|
             0 <= j < a.len() && has_value(s, full, #[trigger] a[j], of)
                 && super::meaning::stages::statistics::row_time(s, full, a[j]) is None;
@@ -503,8 +529,16 @@ proof fn lemma_same_ends(
             assert(end_row(s, cols, b, of, last, i));
         }
     }
-    assert forall|last: bool, time: bool, v: Value| #[trigger]
-        at_time(s, full, a, of, last, time, v) implies at_time(s, cols, b, of, last, time, v) by {
+    assert forall|last: bool, time: bool, v: Value|
+        timed && #[trigger] at_time(s, full, a, of, last, time, v) implies at_time(
+        s,
+        cols,
+        b,
+        of,
+        last,
+        time,
+        v,
+    ) by {
         if some_has(s, full, a, of) && !untimed(s, full, a, of) {
             let i = choose|i: int|
                 0 <= i < a.len() && #[trigger] timed_row(s, full, a, of, last, i)
@@ -580,61 +614,38 @@ proof fn lemma_same_members(
 }
 
 // ---- The groups
-/// The groups of the table that is filled are those that the command says of the events.
+/// Two tables that are the same to the aggregates and have the same keys have the same groups.
 #[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_fill_groups(
+pub(in crate::spl) proof fn lemma_alike_groups(
     s: Searched,
+    full: Layout,
+    cols: Layout,
     by: Seq<Text>,
     asks: Seq<Asked>,
-    v: Text,
+    x: spec_fn(Record) -> Seq<Value>,
+    y: spec_fn(Record) -> Seq<Value>,
     was: Seq<Record>,
     rows: Seq<Record>,
     after: Flow,
 )
     requires
-        told_groups(of_events(), by, asks),
-        reads_no_key(by, asks),
-        forall|j: int| 0 <= j < asks.len() ==> tstats_has(#[trigger] asks[j]),
-        rows.len() == was.len(),
-        forall|i: int| 0 <= i < rows.len() ==> refill_row(by, v, was[i], #[trigger] rows[i]),
-        ({
-            let full = texts_written(of_events(), by, false);
-            grouped(
-                s,
-                full,
-                rows,
-                cells_of(s, full, by),
-                by,
-                asks,
-                How { all: false, once: false, chart: false },
-                after,
-            )
-        }),
+        same_reads(s, full, cols, asks, rows, was),
+        forall|i: int| 0 <= i < rows.len() ==> x(#[trigger] rows[i]) == y(was[i]),
+        groups_layout(cols, by, names_of(asks), after),
+        asks_honest(cols, asks, after),
+        grouped(s, full, rows, x, by, asks, How { all: false, once: false, chart: false }, after),
     ensures
-        grouped(
-            s,
-            of_events(),
-            was,
-            tstats_cells(s, by, None, Some(v)),
-            by,
-            asks,
-            How { all: false, once: false, chart: false },
-            after,
-        ),
+        grouped(s, cols, was, y, by, asks, How { all: false, once: false, chart: false }, after),
 {
     hide(gives);
     hide(members);
     hide(same_read);
-    hide(refill_row);
+    hide(groups_layout);
+    hide(asks_honest);
     hide(super::meaning::stages::statistics::has_keys);
     hide(super::meaning::stages::statistics::only_has);
     hide(super::meaning::stages::statistics::honest);
     hide(super::meaning::stages::statistics::groups_order);
-    hide(tstats_has);
-    let (cols, full) = (of_events(), texts_written(of_events(), by, false));
-    let (x, y) = (cells_of(s, full, by), tstats_cells(s, by, None, Some(v)));
-    lemma_rows(s, by, asks, v, was, rows);
-    lemma_same_layout(by, asks, after);
     assert forall|a: Seq<Record>, b: Seq<Record>, row: Record|
         same_reads(s, full, cols, asks, a, b) && #[trigger] has_all(
             s,
@@ -736,6 +747,62 @@ pub(in crate::spl) proof fn lemma_fill_groups(
             ));
         }
     }
+}
+
+/// The groups of the table that is filled are those that the command says of the events.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_fill_groups(
+    s: Searched,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    v: Text,
+    was: Seq<Record>,
+    rows: Seq<Record>,
+    after: Flow,
+)
+    requires
+        told_groups(of_events(), by, asks),
+        reads_no_key(by, asks),
+        forall|j: int| 0 <= j < asks.len() ==> tstats_has(#[trigger] asks[j]),
+        rows.len() == was.len(),
+        forall|i: int| 0 <= i < rows.len() ==> refill_row(by, v, was[i], #[trigger] rows[i]),
+        ({
+            let full = texts_written(of_events(), by, false);
+            grouped(
+                s,
+                full,
+                rows,
+                cells_of(s, full, by),
+                by,
+                asks,
+                How { all: false, once: false, chart: false },
+                after,
+            )
+        }),
+    ensures
+        grouped(
+            s,
+            of_events(),
+            was,
+            tstats_cells(s, by, None, Some(v)),
+            by,
+            asks,
+            How { all: false, once: false, chart: false },
+            after,
+        ),
+{
+    hide(grouped);
+    hide(same_read);
+    hide(refill_row);
+    hide(tstats_has);
+    let (cols, full) = (of_events(), texts_written(of_events(), by, false));
+    let (x, y) = (cells_of(s, full, by), tstats_cells(s, by, None, Some(v)));
+    lemma_rows(s, by, asks, v, was, rows);
+    assert(groups_layout(full, by, names_of(asks), after) && asks_honest(full, asks, after)) by {
+        reveal(grouped);
+    }
+    lemma_same_layout(by, asks, after);
+    lemma_alike_groups(s, full, cols, by, asks, x, y, was, rows, after);
 }
 
 /// The rows of the two tables are the same to the aggregates, and have the same keys.
@@ -873,6 +940,64 @@ pub(in crate::spl) proof fn lemma_fill_ready(
     }
 }
 
+/// A table is ready to be grouped where one that is the same to the aggregates and has the same keys
+/// is.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_alike_ready(
+    s: Searched,
+    full: Layout,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    y: spec_fn(Record) -> Seq<Value>,
+    was: Seq<Record>,
+    rows: Seq<Record>,
+)
+    requires
+        same_reads(s, full, cols, asks, rows, was),
+        forall|i: int|
+            0 <= i < rows.len() ==> cells_of(s, full, by)(#[trigger] rows[i]) == y(was[i]),
+        forall|j: int| 0 <= j < asks.len() ==> !((#[trigger] asks[j]).of is Says),
+        few_texts(s, cols, asks, was),
+        forall|k: Seq<Text>, j: int|
+            #![trigger members(was, y, k, false), asks[j]]
+            0 <= j < asks.len() ==> is_ready(
+                asks[j],
+                held_in(s, cols, members(was, y, k, false), asks[j].of),
+            ),
+    ensures
+        few_texts(s, full, asks, rows),
+        all_ready(s, full, by, asks, rows),
+        rows_reached(s, full, asks, rows),
+{
+    hide(same_read);
+    hide(is_ready);
+    hide(held_in);
+    hide(members);
+    let x = cells_of(s, full, by);
+    assert forall|j: int| 0 <= j < asks.len() implies super::counted_said::texts_found(
+        s,
+        full,
+        rows,
+        (#[trigger] asks[j]).of,
+    ).len() <= super::counted_said::most_values() by {
+        lemma_same_held(s, full, cols, asks, rows, was, j);
+    }
+    assert forall|k: Seq<Text>, j: int| 0 <= j < asks.len() implies #[trigger] key_ready(
+        s,
+        full,
+        by,
+        asks[j],
+        rows,
+        k,
+    ) by {
+        lemma_same_members(s, full, cols, asks, rows, was, x, y, k);
+        let (a, b) = (members(rows, x, k, false), members(was, y, k, false));
+        lemma_same_held(s, full, cols, asks, a, b, j);
+        assert(is_ready(asks[j], held_in(s, cols, b, asks[j].of)));
+    }
+}
+
 /// One such table is.
 #[verifier::spinoff_prover]
 proof fn lemma_one_ready(
@@ -905,30 +1030,10 @@ proof fn lemma_one_ready(
     let (cols, full) = (of_events(), texts_written(of_events(), by, false));
     let (x, y) = (cells_of(s, full, by), tstats_cells(s, by, None, Some(v)));
     lemma_rows(s, by, asks, v, was, rows);
-    assert forall|j: int| 0 <= j < asks.len() implies super::counted_said::texts_found(
-        s,
-        full,
-        rows,
-        (#[trigger] asks[j]).of,
-    ).len() <= super::counted_said::most_values() by {
-        lemma_same_held(s, full, cols, asks, rows, was, j);
-    }
-    assert forall|k: Seq<Text>, j: int| 0 <= j < asks.len() implies #[trigger] key_ready(
-        s,
-        full,
-        by,
-        asks[j],
-        rows,
-        k,
-    ) by {
-        lemma_same_members(s, full, cols, asks, rows, was, x, y, k);
-        let (a, b) = (members(rows, x, k, false), members(was, y, k, false));
-        lemma_same_held(s, full, cols, asks, a, b, j);
-        assert(is_ready(asks[j], held_in(s, cols, b, asks[j].of)));
-    }
     assert forall|j: int| 0 <= j < asks.len() implies !((#[trigger] asks[j]).of is Says) by {
         assert(tstats_has(asks[j]));
     }
+    lemma_alike_ready(s, full, cols, by, asks, y, was, rows);
 }
 
 } // verus!
