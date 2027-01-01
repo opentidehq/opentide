@@ -414,7 +414,9 @@ proof fn lemma_hash(j: formal::Json, name: Seq<char>, of: Algorithm)
 /// A text without the characters of `chars` at its start, its end or both; opaque, for it
 /// unfolds text by text.
 #[verifier::opaque]
-pub(super) open spec fn cut_at(start: bool, end: bool, chars: Text) -> spec_fn(Text) -> Value {
+pub(in crate::spl) open spec fn cut_at(start: bool, end: bool, chars: Text) -> spec_fn(
+    Text,
+) -> Value {
     |s: Text| Value::Str(cut_ends(start, end, chars, s))
 }
 
@@ -931,7 +933,7 @@ pub(super) fn digest_of(of: Term, name: &str) -> Term {
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && in_order(v)
             ==> worth(w, r, at, per_each(true, v, cut_at(start, end, chars@))),
 )]
-pub(super) fn without(of: Term, chars: &str, start: bool, end: bool) -> Term {
+pub(in crate::spl) fn without(of: Term, chars: &str, start: bool, end: bool) -> Term {
     if chars.is_empty() {
         // A module names no empty set of characters: nothing is cut.
         let r = as_texts(of);

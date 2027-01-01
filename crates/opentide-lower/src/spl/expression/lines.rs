@@ -201,7 +201,7 @@ proof fn lemma_join(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
 }
 
 /// Every value has a text, so all have.
-proof fn lemma_all_texts(items: Seq<Value>)
+pub(in crate::spl) proof fn lemma_all_texts(items: Seq<Value>)
     requires
         forall|i: int| 0 <= i < items.len() ==> as_text(#[trigger] items[i]) is Some,
     ensures

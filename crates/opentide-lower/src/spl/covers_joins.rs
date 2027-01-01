@@ -5,17 +5,39 @@
 #[cfg(verus_keep_ghost)]
 use super::appended::{can_mix, mix_of};
 #[cfg(verus_keep_ghost)]
-use super::meaning::Layout;
+use super::cells::{cell, is_plain_row, lemma_reads_itself};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::joined::{is_file, pair};
+use super::flattened::flat_cols;
+#[cfg(verus_keep_ghost)]
+use super::held::Whole;
+#[cfg(verus_keep_ghost)]
+use super::meaning::column_of;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::joined::{Joining, is_file, joining, pair, woven as is_woven};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::{Flow, Searched};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, On};
+#[cfg(verus_keep_ghost)]
+use super::nested::{meets, settles, single};
+#[cfg(verus_keep_ghost)]
+use super::nested_said::{asks_all, slash_in_text};
+#[cfg(verus_keep_ghost)]
+use super::paired::{is_joint, joined_column, times_apart};
+#[cfg(verus_keep_ghost)]
+use super::paired_said::can_join;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Asks, Does, Given, Inputlookup, Lookup, Stage};
 #[cfg(verus_keep_ghost)]
-use super::staged::{stands, told_stage};
+use super::spread_told::{spread_in_reach, told_spread};
 #[cfg(verus_keep_ghost)]
-use super::table::{Column, Kind, any_text, one_of};
+use super::staged::{in_reach, runs_for, stands, told_stage};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use super::table::{Column, Kind, Running, any_text, one_of};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, listed, one};
 use vstd::prelude::*;
 
 verus! {
@@ -90,6 +112,167 @@ proof fn check_append(a: Layout, b: Layout)
     reveal_strlit("_time");
     reveal_strlit("_indextime");
     assert("a"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+}
+
+/// `join h [search … ]` asks for the first partner of each row, and drops a row that has none.
+proof fn check_joining(of: Stage)
+    requires
+        of.options@.len() == 0,
+    ensures
+        joining(of) == Some(Joining { left: false, most: 1, over: true }),
+{
+    reveal_strlit("inner");
+    reveal_strlit("left");
+    reveal_strlit("outer");
+}
+
+/// The tables of `table h` and of a subsearch with numbers under `h` and lists under `v`.
+proof fn check_join(a: Layout, b: Layout, r: Layout, to: Layout)
+    requires
+        a.closed && b.closed && r.closed && to.closed,
+        a.clock is Gone && r.clock is Gone && to.clock is Gone,
+        !a.arrival && !r.arrival && !to.arrival,
+        a.elements == Map::<Text, Text>::empty(),
+        b.elements == Map::<Text, Text>::empty(),
+        r.elements == Map::<Text, Text>::empty(),
+        to.elements == Map::<Text, Text>::empty(),
+        a.known == Map::<Text, Column>::empty().insert("h"@, any_text()),
+        b.known == Map::<Text, Column>::empty().insert("h"@, one_of(Kind::Num)).insert(
+            "v"@,
+            any_text(),
+        ),
+        r.known == Map::<Text, Column>::empty().insert("h"@, one_of(Kind::Num)).insert(
+            "v"@,
+            one_of(Kind::Text),
+        ),
+        to.known == Map::<Text, Column>::empty().insert("h"@, any_text()).insert(
+            "v"@,
+            one_of(Kind::Text),
+        ),
+    ensures
+        can_join(a, b, r, to),
+{
+    reveal_strlit("h");
+    reveal_strlit("v");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("h"@[0] == 'h' && "v"@[0] == 'v');
+    assert("h"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    assert(times_apart(a, b));
+    assert(flat_cols(a, b, r));
+    assert(joined_column(a, r, "h"@) == any_text());
+    assert(joined_column(a, r, "v"@) == one_of(Kind::Text));
+    assert(is_joint(a, r, to));
+}
+
+/// A column of times beside one of texts of the subsearch is left out.
+proof fn check_times(a: Layout, b: Layout)
+    requires
+        a.known.contains_key("t"@) && a.known["t"@].kind is Time,
+        !b.closed && !b.known.contains_key("t"@),
+        b.elements == Map::<Text, Text>::empty(),
+    ensures
+        !times_apart(a, b),
+{
+    reveal_strlit("t");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("t"@[0] == 't' && "_indextime"@[0] == '_' && "_time"@[0] == '_');
+}
+
+/// The rows of two tables that say nothing of a column are woven, whatever their order.
+proof fn check_woven(a: Record, b: Record, cols: Layout)
+    requires
+        cols.clock is Gone,
+    ensures
+        ({
+            let both = seq![Flow { rows: seq![a], cols }, Flow { rows: seq![b], cols }];
+            is_woven(both, cols, seq![b, a], seq![(1int, 0int), (0int, 0int)])
+        }),
+{
+    let whence = seq![(1int, 0int), (0int, 0int)];
+    assert(whence[0] == (1int, 0int) && whence[1] == (0int, 0int));
+}
+
+/// The columns of `[search … | table h _x]`: `h` alone is asked.
+proof fn check_asked(cols: Layout)
+    requires
+        cols.closed && cols.elements == Map::<Text, Text>::empty(),
+        cols.known == Map::<Text, Column>::empty().insert("h"@, any_text()).insert(
+            "_x"@,
+            any_text(),
+        ),
+    ensures
+        asks_all(cols, seq!["h"@]),
+{
+    reveal_strlit("h");
+    reveal_strlit("_x");
+    assert("h"@[0] == 'h' && "_x"@[0] == '_');
+    let all = seq!["h"@];
+    assert(all[0] == "h"@);
+}
+
+/// A field that is not there meets no value, and any field meets a column without one.
+proof fn check_met()
+    ensures
+        meets(Value::Missing, Value::Missing),
+        !meets(Value::Missing, Value::Str("a"@)),
+        single(Value::Missing) && single(Value::Str("a/b"@)) && slash_in_text(Value::Str("a/b"@)),
+{
+    reveal_strlit("a");
+    let all = listed(one(Value::Missing));
+    assert(all =~= seq![Value::Missing]);
+}
+
+/// A subsearch that gives no row settles that no row passes.
+proof fn check_settled(g: Ground, whole: Whole, cols: Layout, of: On)
+    ensures
+        settles(
+            g,
+            whole,
+            cols,
+            seq!["h"@],
+            of,
+            |g: Ground, f: Flow| f == Flow { rows: Seq::empty(), cols },
+            false,
+        ),
+{
+}
+
+/// `mvexpand user` of a row with two values, and of one without the field.
+proof fn check_mvexpand(
+    s: Searched,
+    cols: Layout,
+    of: Stage,
+    order: Running,
+    row: Record,
+    bare: Record,
+)
+    requires
+        of.does matches Does::Mvexpand(Some(name)) && name@ == "user"@,
+        of.options@.len() == 0,
+        order is By,
+        !cols.closed,
+        !cols.known.contains_key("user"@),
+        is_plain_row(row) && is_plain_row(bare),
+        cell(row, column_of("user"@)) == Value::List(seq![Value::Str("a"@), Value::Str("b"@)]),
+        cell(bare, column_of("user"@)) is Missing,
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        stands(of, false),
+        in_reach(s, cols, of, row),
+        in_reach(s, cols, of, bare),
+{
+    reveal(told_spread);
+    reveal(spread_in_reach);
+    reveal_strlit("user");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("user"@.len() == 4 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    lemma_reads_itself(row, column_of("user"@));
+    lemma_reads_itself(bare, column_of("user"@));
+    assert(listed(Value::Missing) =~= seq![Value::Missing]);
 }
 
 } // verus!

@@ -502,7 +502,9 @@ proof fn lemma_numbered_node(
     ) == Ok::<Table, Stop>(seq![outs[g][i]]) by {
         lemma_numbered_row(e, made, framing, ways, rows, turns[g], i, at);
     }
-    lemma_window_node(e, rows, by, ways, framing, made, at, groups, turns, outs);
+    let none = Seq::<int>::empty();
+    lemma_window_node(e, rows, by, ways, framing, made, at, groups, none, turns, outs);
+    assert(rows_alone(rows, made, none) + outs.flatten() =~= outs.flatten());
     if len == 0 {
         assert(outs.flatten() =~= out);
     } else {
@@ -1568,7 +1570,9 @@ proof fn lemma_window_parts(
     ) by {
         assert(made_row(w.env, made, framing, ways, rows, turns[g], i, top) is Ok);
     }
-    lemma_window_node(w.env, rows, by, ways, framing, made, top, groups, turns, outs);
+    let none = Seq::<int>::empty();
+    lemma_window_node(w.env, rows, by, ways, framing, made, top, groups, none, turns, outs);
+    assert(rows_alone(rows, made, none) + outs.flatten() =~= outs.flatten());
     lemma_parted(rows, keys, directions(w.env, of), values, groups, parts);
     (parts, outs)
 }
@@ -2088,7 +2092,7 @@ proof fn lemma_each_kept(
 }
 
 /// The node's frame of a row is [`frame_rows`].
-proof fn lemma_framed(
+pub(super) proof fn lemma_framed(
     w: World,
     frame: means::Frame,
     rows: Table,
@@ -2480,7 +2484,7 @@ proof fn lemma_passing(
 
 // ---- A `window` as a whole
 /// What a `window` with no part that starts again makes of the row at place `i`.
-spec fn made_row(
+pub(super) open spec fn made_row(
     e: Env,
     made: Seq<AggregateOf>,
     framing: nodes::FrameOf,
@@ -2542,9 +2546,23 @@ broadcast proof fn lemma_same_rows<T>(
     }
 }
 
+/// The rows that stand alone, with nothing for each aggregate.
+pub(super) open spec fn rows_alone(rows: Table, made: Seq<AggregateOf>, alone: Seq<int>) -> Table {
+    alone.map_values(
+        |i: int|
+            Tuple {
+                row: over(
+                    rows[i].row,
+                    made.map_values(|a: AggregateOf| (a.agg.name, Value::Missing)),
+                ),
+                ..rows[i]
+            },
+    )
+}
+
 /// The table of the node, where its groups stand in these orders and each row of
 /// them is made into these.
-proof fn lemma_window_node(
+pub(super) proof fn lemma_window_node(
     e: Env,
     rows: Table,
     by: KeyedBy,
@@ -2553,12 +2571,13 @@ proof fn lemma_window_node(
     made: Seq<AggregateOf>,
     at: Scope,
     groups: Seq<Group>,
+    alone: Seq<int>,
     turns: Seq<Seq<Placed>>,
     outs: Seq<Table>,
 )
     requires
         grouped_by(by, rows, at.part(0), rows.len()) == Ok::<Groups, Stop>(
-            Groups { groups, alone: Seq::empty() },
+            Groups { groups, alone },
         ),
         turns.len() == groups.len(),
         outs.len() == groups.len(),
@@ -2584,7 +2603,7 @@ proof fn lemma_window_node(
             ) == Ok::<Table, Stop>(seq![outs[g][i]]),
     ensures
         nodes::window(e, rows, by, ways, framing, None, None, made, at) == Ok::<Table, Stop>(
-            outs.flatten(),
+            rows_alone(rows, made, alone) + outs.flatten(),
         ),
 {
     hide(grouped_by);
@@ -2639,17 +2658,6 @@ proof fn lemma_window_node(
     }
     lemma_each_list(groups.len(), step, outs);
     assert(outs.take(groups.len() as int) =~= outs);
-    assert(Seq::<int>::empty().map_values(
-        |i: int|
-            Tuple {
-                row: over(
-                    rows[i].row,
-                    made.map_values(|a: AggregateOf| (a.agg.name, Value::Missing)),
-                ),
-                ..rows[i]
-            },
-    ) =~= Seq::<Tuple>::empty());
-    assert(Seq::<Tuple>::empty() + outs.flatten() =~= outs.flatten());
     broadcast use lemma_same_rows;
 
 }
@@ -2706,7 +2714,7 @@ proof fn lemma_flatten_one<T>(of: Seq<T>)
 // ---- Some rows in order
 /// The rows with these numbers, sorted as a `window` or a `keep` sorts them: each
 /// once, in an order that goes by the values of the order's keys.
-proof fn lemma_sorted_members(
+pub(super) proof fn lemma_sorted_members(
     w: World,
     of: Seq<means::OrderKey>,
     rows: Table,
@@ -2981,7 +2989,7 @@ proof fn lemma_place(
 }
 
 /// Terms that are read in turn give their values.
-proof fn lemma_read(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
+pub(super) proof fn lemma_read(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
     requires
         terms.len() == of.len(),
         forall|k: int|
