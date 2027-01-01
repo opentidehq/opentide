@@ -23,7 +23,8 @@ use super::agg_told::{rows_read, values_read};
 use super::flows::{Hunting, Knows, carries, flow_of, found_at, hunted, nth_name, plain, row_of};
 use super::group_told::{has_set, is_read, read_rows};
 use super::meaning::groups::{
-    computed_at, copied_at, in_size, in_this_turn, meets, numbers, or_nan, percentile_of, told_text,
+    computed_at, copied_at, in_size, in_this_turn, meets, nan, numbers, or_nan, percentile_of,
+    told_text,
 };
 use super::meaning::{Hunted, cell, on, second};
 use super::rows_told::lemma_nth;
@@ -114,6 +115,32 @@ pub proof fn lemma_draft_kept(
 /// Whether the number of rows that a column holds is above 0.
 pub open spec fn counted_above(v: Value) -> bool {
     v->Int_0 > 0
+}
+
+// ---- What `numeric` makes
+/// What the column of an aggregate of numbers is shown as.
+pub open spec fn shown(v: Value, none_is_nan: bool) -> Value {
+    if none_is_nan {
+        or_nan(v)
+    } else {
+        v
+    }
+}
+
+/// Whether a condition holds of a row where the value of a term is a text.
+pub open spec fn tells_text(p: Predicate, of: Term) -> bool {
+    forall|w: World, here: Scope, v: Value|
+        #![trigger worth(w, of, here, v)]
+        worth(w, of, here, v) ==> true_when(w, p, here, v is Str)
+}
+
+/// The same, or `NaN` where the count of the texts is above 0.
+pub open spec fn shown_or_text(count: Value, v: Value, none_is_nan: bool) -> Value {
+    if counted_above(count) {
+        nan()
+    } else {
+        shown(v, none_is_nan)
+    }
 }
 
 // ---- What a draft is read as
