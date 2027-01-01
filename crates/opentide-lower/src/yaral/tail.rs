@@ -20,6 +20,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
+use super::carried::under;
 use super::clauses::written_of;
 use super::compare::one_of_reference;
 #[cfg(verus_keep_ghost)]
@@ -377,6 +378,12 @@ impl Lowering<'_, '_> {
         }
         if ctx == Ctx::Above {
             self.keep_joined(&mut steps);
+            if parts.select.is_empty() {
+                let place = self.session.place(parts.at);
+                if let Some(own) = self.beside_tables() {
+                    self.shown_alone(own, place, &mut steps);
+                }
+            }
         }
         steps
     }
@@ -410,6 +417,41 @@ impl Lowering<'_, '_> {
             per.push(self.value(part, ctx, 0));
         }
         per
+    }
+
+    /// A search of events beside data tables, with no `select`, shows the fields of its
+    /// event under their own names: every column of a variable goes, and of what `unselect`
+    /// lists a field of the event goes by its own name. One step does both, after what
+    /// `export` writes, and once all that the query reads is read.
+    // unproved(pending #5246)
+    fn shown_alone(&self, own: usize, at: ByteSpan, steps: &mut Vec<(After, ByteSpan)>) {
+        let prefix = under(&self.inputs[own], "");
+        let mut names = BTreeSet::new();
+        // Where the step stands without an `unselect`: before the options' boxes.
+        let mut place = steps
+            .iter()
+            .position(|(step, _)| matches!(step, After::Option(_) | After::Suppression(_)))
+            .unwrap_or(steps.len());
+        let mut span = at;
+        let mut i = 0;
+        while i < steps.len() {
+            let (After::Unselect(listed), said) = &steps[i] else {
+                i += 1;
+                continue;
+            };
+            let bare = listed
+                .iter()
+                .map(|name| name.strip_prefix(&prefix).unwrap_or(name).to_owned());
+            names.extend(bare);
+            (place, span) = (i, *said);
+            steps.remove(i);
+        }
+        for input in 0..self.inputs.len() {
+            let columns = self.under_name(input, at).into_iter();
+            names.extend(columns.map(|(name, _)| name));
+        }
+        let names = names.into_iter().collect();
+        steps.insert(place.min(steps.len()), (After::Unselect(names), span));
     }
 
     /// Says of each write which of its columns a join has made: after all that

@@ -18533,6 +18533,346 @@
   "quiet": true
  },
  {
+  "name": "unselect beside a data table shows the other fields of the event",
+  "query": "$e.principal.hostname = %t.host\nunselect:\n  $e.principal.port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "metadata.product_name": "P"
+   }
+  ]
+ },
+ {
+  "name": "unselect keeps the enrichment state of an event beside a data table",
+  "query": "$e.principal.hostname = %t.host\nunselect:\n  $e.metadata.enrichment_state, $e.principal.port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.enrichment_state": "ENRICHED"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "metadata.enrichment_state": "ENRICHED"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search beside a data table shows every field of the event and none of the table",
+  "query": "$e.principal.hostname = %t.host",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a map's key beside a data table leaves out the whole map",
+  "query": "$e.principal.hostname = %t.host\nunselect:\n  $e.additional.fields[\"k\"]",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1",
+      "j": "2"
+     }
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a repeated field beside a data table leaves out the element that was tested",
+  "query": "$e.principal.hostname = %t.host\n$e.principal.ip = \"1\"\nunselect:\n  $e.principal.ip",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of an outcome beside a data table",
+  "query": "$e.principal.hostname = %t.host\noutcome:\n  $port = $e.principal.port\n  $name = $e.metadata.product_name\nunselect:\n  $port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P",
+    "name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search beside two data tables shows the fields of the event alone",
+  "query": "$e.principal.hostname = %t.host\n$e.principal.hostname = %u.name",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ],
+    "u": [
+     {
+      "name": "h",
+      "site": "y"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event that two rows of a data table match is two rows",
+  "query": "$e.principal.hostname = %t.host",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     },
+     {
+      "host": "h",
+      "team": "z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   },
+   {
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search of entities beside a data table shows the entity's fields",
+  "query": "$g.graph.entity.hostname = %t.host",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ],
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.user.userid": "u",
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "entity.hostname": "h",
+    "entity.user.userid": "u",
+    "metadata.entity_type": "ASSET",
+    "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+    "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
   "name": "select keeps the type of an entity and the start of its interval",
   "query": "graph.entity.hostname = \"h\"\nselect:\n  graph.entity.ip",
   "covers": [

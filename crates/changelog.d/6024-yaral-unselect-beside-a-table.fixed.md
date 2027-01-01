@@ -1,0 +1,2 @@
+#### `opentide-lower`
+- **A YARA-L search of events beside a data table shows every field of its event.** With `$e.principal.hostname = %t.host` and `unselect: $e.principal.port`, or neither `select` nor `unselect`, the rows had only the columns that the query reads, under the variable's name. They now have the event's fields under their own names, without those that `unselect` lists and without the table's columns ([#6024](https://github.com/opentidehq/opentide/issues/6024)).

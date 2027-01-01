@@ -85,6 +85,12 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
         (i, false)
     }
 
+    /// Whether no name has a value.
+    #[verus_spec]
+    pub(super) fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
     /// The value of a name.
     #[verus_spec(r =>
         ensures
