@@ -3,7 +3,7 @@
 //! order.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_esql::reading::{Does, Key as SortKey, Step};
+use opentide_esql::reading::{Does, Key as SortKey, Pipeline, Step};
 use opentide_semantics::env::{Scope, Stop, Table, Tuple, is_order};
 use opentide_semantics::json::Json;
 use opentide_semantics::kept_columns::lemma_with;
@@ -55,9 +55,11 @@ use crate::told::{gives as term_gives, worth};
 verus! {
 
 // A `SORT` that is left out -------------------------------------------------------------
-/// Whether nothing reads the order of a `SORT`: another `SORT` follows, a `STATS`, or a
-/// `FORK` or a join (nothing says that these keep it), before a `LIMIT` or an `MV_EXPAND`
-/// does, or none of them and the end cuts none of the rows.
+/// Whether nothing reads the order of a `SORT`: another `SORT` follows, a `STATS` that is not
+/// inline, or a join (nothing says that it keeps it), before a `LIMIT` or an `MV_EXPAND` does,
+/// or none of them and the end cuts none of the rows. An `INLINE STATS` keeps the order, as an
+/// `EVAL` does. Each branch of a `FORK` has its rows in that order, and where a branch has none
+/// of these commands, so has what comes behind it.
 pub(super) open spec fn sort_left(rest: Seq<Step>, most: Option<u32>, last_cut: u32) -> bool
     decreases rest.len(),
 {
@@ -66,9 +68,50 @@ pub(super) open spec fn sort_left(rest: Seq<Step>, most: Option<u32>, last_cut: 
     } else {
         match rest[0].does {
             Does::Limit(..) | Does::Expand(_) => false,
-            Does::Sort(_) | Does::Stats(_) | Does::Fork(_) | Does::Join(_) => true,
+            Does::Sort(_) | Does::Join(_) => true,
+            Does::Stats(of) if !of.is_inline => true,
+            Does::Fork(branches) => {
+                &&& forall|i: int|
+                    0 <= i < branches@.len() ==> branch_reads((#[trigger] branches@[i]).steps@)
+                        != Some(true)
+                &&& some_reach_end(branches@) ==> sort_left(
+                    rest.skip(1),
+                    times(most, branches@.len()),
+                    last_cut,
+                )
+            },
             _ => sort_left(rest.skip(1), most, last_cut),
         }
+    }
+}
+
+/// Whether a branch reads the order of the rows that it is given, or `None` where that order
+/// is the one of the rows it gives. No branch has a `FORK` of its own.
+pub(super) open spec fn branch_reads(steps: Seq<Step>) -> Option<bool>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        None
+    } else {
+        match steps[0].does {
+            Does::Limit(..) | Does::Expand(_) | Does::Fork(_) => Some(true),
+            Does::Sort(_) | Does::Join(_) => Some(false),
+            Does::Stats(of) if !of.is_inline => Some(false),
+            _ => branch_reads(steps.skip(1)),
+        }
+    }
+}
+
+/// Whether the rows of some branch keep the order before the `FORK`.
+pub(super) open spec fn some_reach_end(of: Seq<Pipeline>) -> bool {
+    exists|i: int| 0 <= i < of.len() && branch_reads((#[trigger] of[i]).steps@) is None
+}
+
+/// The most rows that `n` branches give, each of which has at most `most`.
+pub(super) open spec fn times(most: Option<u32>, n: nat) -> Option<u32> {
+    match most {
+        Some(most) if most * n <= u32::MAX => Some((most * n) as u32),
+        _ => None,
     }
 }
 

@@ -1,0 +1,48 @@
+{
+  "about": "KQL: mv-expand keeps a row where one list is null and the others are empty, and drops one where each list is empty. Kusto emulator 1.0.9861",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "expand",
+          "input": {"node": "source", "name": "events"},
+          "columns": [["ip", "i"], ["host", "h"]],
+          "index": "n",
+          "missing": "keep",
+          "empty": "drop",
+          "maps": "entries"
+        },
+        "set": [],
+        "keep": ["i", "h", "n"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": []}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"host": []}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": [], "host": []}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"host": {}}},
+      {"id": "f", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"ip": [], "host": {}}},
+      {"id": "g", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"host": ["x"]}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"n": 0}},
+        {"events": ["b"], "columns": {"n": 0}},
+        {"events": ["d"], "columns": {"n": 0}},
+        {"events": ["e"], "columns": {"n": 0}},
+        {"events": ["g"], "columns": {"h": "x", "n": 0}}
+      ]
+    }
+  ]
+}

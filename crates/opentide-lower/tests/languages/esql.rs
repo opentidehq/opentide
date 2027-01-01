@@ -62,6 +62,25 @@ fn every_public_rule_lowers() {
     });
 }
 
+/// No query gives more than 10,000 rows, whatever a run puts after it: a `SORT` of more rows
+/// says which of them it gives.
+#[test]
+fn a_sort_of_more_rows_than_any_query_gives_stays() {
+    for (rows, limit, sorts) in [
+        (20_000, 20_000, true),
+        (10_001, 20_000, true),
+        (10_000, 20_000, false),
+        (101, 100, true),
+        (100, 100, false),
+    ] {
+        let query = format!("FROM t | LIMIT {rows} | SORT a");
+        let context = Context { limit: Some(limit) };
+        let module = lower(&query, context).unwrap().module.write();
+        let sorted = module.contains("$sort.1");
+        assert_eq!(sorted, sorts, "{query} under {limit}: {module}");
+    }
+}
+
 /// Elasticsearch refuses a blank index name, alone or in a list: the module
 /// reads neither other events nor only those of the names beside it.
 #[test]
@@ -927,4 +946,50 @@ fn a_part_that_reads_no_row_names_no_column() {
         }
     }
     assert!(checked > 100, "{checked} parts checked");
+}
+
+/// Which branch of a `FORK` or subquery of a `FROM` gives its rows first is open only where a
+/// command or the end of the query reads the order behind it.
+#[test]
+fn the_first_branch_is_open_only_where_the_order_is_read() {
+    let asks = |query: &str| {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        module.contains("esql:fork:") || module.contains("esql:subquery:")
+    };
+    for (query, is_open) in [
+        ("FROM t | FORK (SORT a) (SORT b)", true),
+        ("FROM t | FORK (SORT a) (WHERE b > 1)", true),
+        ("FROM t | SORT a | FORK (WHERE b < 1) (WHERE b > 1)", true),
+        ("FROM t | FORK (WHERE b < 1) (WHERE b > 1)", false),
+        (
+            "FROM t | FORK (SORT a) (SORT b) | STATS c = COUNT(*)",
+            false,
+        ),
+        ("FROM t | FORK (SORT a) (SORT b) | SORT c | LIMIT 2", false),
+        ("FROM t | FORK (SORT a | LIMIT 2) (SORT b | LIMIT 2)", false),
+        (
+            "FROM t | FORK (SORT a | LIMIT 2) (SORT b | LIMIT 2) | LIMIT 3",
+            true,
+        ),
+        (
+            "FROM t | FORK (SORT a | LIMIT 600) (SORT b | LIMIT 600)",
+            true,
+        ),
+        ("FROM t | FORK (LIMIT 5 | SORT a) (WHERE b > 1)", true),
+        (
+            "FROM t | SORT a | FORK (STATS c = COUNT(*)) (STATS d = MAX(b))",
+            false,
+        ),
+        (
+            "FROM t | SORT a | LIMIT 3 | FORK (EVAL b = 1) (EVAL c = 1)",
+            false,
+        ),
+        ("FROM (FROM t | SORT a), (FROM u) | LIMIT 2", true),
+        (
+            "FROM (FROM t | SORT a), (FROM u) | STATS c = COUNT(*)",
+            false,
+        ),
+    ] {
+        assert_eq!(asks(query), is_open, "{query}");
+    }
 }

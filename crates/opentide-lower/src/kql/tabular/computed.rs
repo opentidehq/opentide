@@ -6,7 +6,9 @@
 use vstd::prelude::*;
 
 use super::cut::count_written;
-use super::lists::{casts_of, spread};
+#[cfg(verus_keep_ghost)]
+use super::lists::_VERUS_VERIFIED_number_name;
+use super::lists::{casts_of, number_name, spread};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
@@ -23,7 +25,7 @@ use crate::kql::computed::{
     may_keep as may, reads_hidden, some_computed,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::computed_plan::{computed_values, is_listed, lemma_computed_stage, sets_lists};
+use crate::kql::computed_plan::{computed_values, is_listed, sets_lists};
 #[cfg(verus_keep_ghost)]
 use crate::kql::cut::{keeps_so_many, written_count};
 #[cfg(verus_keep_ghost)]
@@ -32,9 +34,13 @@ use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::rows::has_column;
+#[cfg(verus_keep_ghost)]
+use crate::kql::placed::{lemma_computed_placed, lemma_resolved, lemma_spread_names, resolved};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use crate::kql::spread::{are_pairs, index_of, limit_of, list_of, makes, name_of};
+use crate::kql::spread::{
+    are_pairs, index_of, is_spread, limit_of, list_of, makes, name_of, spread_columns,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::walks_stage;
 use crate::kql::tree::{Argument, Call, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
@@ -506,17 +512,30 @@ impl Kql<'_> {
         let then = casts_of(self.s.followed(), &over, &pairs);
         let plan = table.plan.map(set);
         let table = Table { plan, ..table };
-        proof_decl! { let ghost (first, names) = (table.plan.formal(), gone@); }
-        let table = spread(table, &over, pairs, then);
-        proof_decl! { let ghost second = table.plan.formal(); }
+        // The number's name is found over the columns as the lists leave them.
+        proof_decl! { let ghost listed = spread_columns(columns, over, of.lists@.len()); }
+        proof! {
+            lemma_spread_names(columns, over, pairs@);
+            vstd::std_specs::vec::axiom_spec_len(&table.columns);
+            vstd::std_specs::vec::axiom_spec_len(&pairs);
+        }
+        let number = {
+            proof_with! { Ghost(listed) }
+            number_name(&table.columns, &pairs, of.index.as_ref())
+        };
+        proof_decl! { let ghost (listing, first, names) = (table, table.plan.formal(), gone@); }
+        let table = spread(table, &over, pairs, then, number.as_ref());
+        proof_decl! { let ghost (spread_out, second) = (table, table.plan.formal()); }
         let plan = table.plan.without(gone);
         let r = Table { plan, ..table };
         proof! {
+            lemma_resolved(listed, over, number);
             if was.copies.keeps_none() && was.order@.len() == 0 {
-                assert(is_listed(was, r, *of, over, sets, names, first, second, self.s.follows().says().rows));
+                assert(is_spread(listing, spread_out, resolved(listed, over), self.s.follows().says().rows));
+                assert(is_listed(was, r, *of, resolved(listed, over), sets, names, first, second, self.s.follows().says().rows));
             }
             assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) implies #[trigger] walks_stage(*old(self), was, *self, r, s) by {
-                lemma_computed_stage(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second);
+                lemma_computed_placed(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second, number);
             }
         }
         r

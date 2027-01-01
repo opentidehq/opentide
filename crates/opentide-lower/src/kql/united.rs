@@ -128,7 +128,7 @@ pub(in crate::kql) open spec fn unites_typed(q: Asked, all: Seq<Tabled>) -> bool
         )[m]).0.contains('.')
 }
 
-/// Whether each column is kept under its own name: one that begins with `$` is not.
+/// Whether no column has a name that begins with `$`: a module has such a name with one more.
 pub(in crate::kql) open spec fn plain_names(columns: Seq<(Text, Type)>) -> bool {
     forall|m: int| 0 <= m < columns.len() ==> doubled((#[trigger] columns[m]).0) == columns[m].0
 }
