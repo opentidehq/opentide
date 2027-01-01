@@ -317,8 +317,8 @@ pub open spec fn step_grouped(
 
 pub open spec fn step_numbered(from: formal::Json, to: formal::Json, total: Text) -> bool {
     forall|p: means::Plan| #[trigger]
-        says_plan(to, p) ==> says_plan(from, *p->Window_input) && (forall|w: World|
-            #[trigger] numbers_groups(w, p, total))
+        says_plan(to, p) ==> says_plan(from, *p->Window_input) && (forall|w: World| #[trigger]
+            numbers_groups(w, p, total))
 }
 
 pub open spec fn step_most(
