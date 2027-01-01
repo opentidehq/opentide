@@ -1,41 +1,79 @@
 //! The other workspaces of the repository (#5410): a rule one of them holds
 //! and deploys to the backend of a tenant is not retired there, whether the
-//! rule moved to it in an earlier commit or it keeps a copy. A workspace that
-//! provably deploys to other backends only keeps nothing. Where the run
-//! cannot tell, the rule stays and the run warns.
+//! rule moved to it in an earlier commit or it keeps a copy. Nor is an id its
+//! deployment state binds there, which a pull request may have adopted
+//! (#6097). A workspace that provably deploys to other backends only keeps
+//! nothing. Where the run cannot tell, the rule stays and the run warns.
+//! `opentide deploy retire-staging` reads the same workspaces.
 //!
 //! Verus: out of scope (rule 4): opens the workspaces of the checkout and
 //! reads their files.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use opentide_compile::Json as CJson;
 use opentide_compile::backend::{Across, peers_of};
 use opentide_compile::config::Config;
-use opentide_compile::git::{CommittedWorkspace, committed_workspaces};
+use opentide_compile::git::{CommittedWorkspace, committed_workspaces, target_tip_files};
 use opentide_compile::plan;
 use opentide_schema::platforms::PlatformKey;
 use opentide_workspace::{Options, RootOptions, Workspace};
 
 use super::{Binding, Found, Request, Retirement, Search, deploy_state, lost, selected, strays};
+use crate::env::Env;
 
 /// Another workspace of the repository.
-struct Other {
+pub(in crate::commands) struct Other {
     /// As a warning names it.
-    name: String,
-    found: CommittedWorkspace,
+    pub name: String,
+    pub found: CommittedWorkspace,
     /// What it holds; else why its tenants are not known.
-    held: Result<Held, &'static str>,
+    pub held: Result<Held, &'static str>,
 }
 
 /// What a workspace whose configuration reads holds.
-struct Held {
+pub(in crate::commands) struct Held {
     config: Config,
     /// Each rule its files hold, with their `configurations`; null for a file
     /// that deploy does not read there, which may select any tenant.
-    rules: HashMap<String, Vec<CJson>>,
+    pub rules: HashMap<String, Vec<CJson>>,
     /// Whether it has a file that does not read, so may hold any rule.
-    unread: bool,
+    pub unread: bool,
+    /// Its rules folder, as it spells it.
+    rules_folder: String,
+}
+
+impl Held {
+    /// Its tenants of *platform* that are, or may be, of the backend of
+    /// *tenant* of *config*, those that certainly are first.
+    pub(in crate::commands) fn peers(
+        &self,
+        config: &Config,
+        platform: &str,
+        tenant: &str,
+        env: &Env,
+    ) -> Vec<Across> {
+        let env = |name: &str| env.get(name).map(str::to_owned);
+        peers_of(config, platform, tenant, &self.config, &env)
+    }
+
+    /// The first of *peers*, tenants of *platform*, that a rule of *blocks*
+    /// selects.
+    pub(in crate::commands) fn selecting(
+        &self,
+        peers: &[Across],
+        platform: &str,
+        blocks: &[CJson],
+    ) -> Option<Across> {
+        let tables = plan::tenants(&self.config, &PlatformKey::new(platform));
+        let selects = |across: &&Across| {
+            let name = across.peer.tenant.as_str();
+            let manual = (tables.iter()).any(|table| table.name == name && table.manual);
+            (blocks.iter()).any(|blocks| selected(blocks, platform, name, manual))
+        };
+        peers.iter().find(selects).cloned()
+    }
 }
 
 /// Why another workspace's tenants are not known.
@@ -52,7 +90,7 @@ pub(super) fn keep_held(search: &Search<'_>, found: &mut Found) {
     if !found.retirements.iter().any(deletes) {
         return;
     }
-    let others = match others(search) {
+    let others = match discover(search.workspace, search.env, search.cwd) {
         Ok(others) => others,
         Err(error) => {
             found.warnings.push(format!(
@@ -76,13 +114,21 @@ pub(super) fn keep_held(search: &Search<'_>, found: &mut Found) {
     });
 }
 
-/// The workspaces of the repository other than the run's own.
-fn others(search: &Search<'_>) -> Result<Vec<Other>, String> {
-    let fs = search.workspace.fs();
-    let root = search.workspace.root();
-    let env = |name: &str| search.env.get(name).map(str::to_owned);
-    let all = committed_workspaces(root, &env).map_err(|error| error.message())?;
-    let own = fs.resolve(root);
+/// The workspaces of the repository other than *workspace*, each opened as a
+/// run in its folder would be.
+///
+/// # Errors
+///
+/// The checked-out commit cannot be read.
+pub(in crate::commands) fn discover(
+    workspace: &Workspace,
+    env: &Env,
+    cwd: &Path,
+) -> Result<Vec<Other>, String> {
+    let fs = workspace.fs();
+    let lookup = |name: &str| env.get(name).map(str::to_owned);
+    let all = committed_workspaces(workspace.root(), &lookup).map_err(|error| error.message())?;
+    let own = fs.resolve(workspace.root());
     Ok(all
         .into_iter()
         .filter(|found| fs.resolve(&found.folder) != own)
@@ -95,29 +141,28 @@ fn others(search: &Search<'_>) -> Result<Vec<Other>, String> {
             held: if found.configuration_missing {
                 Err(NOT_CHECKED_OUT)
             } else {
-                open(search, &found).ok_or(NOT_RESOLVED)
+                open(workspace, env, cwd, &found).ok_or(NOT_RESOLVED)
             },
             found,
         })
         .collect())
 }
 
-/// What *other* holds, opened as a run in its folder would; `None` when its
-/// configuration does not load. Nothing of this run's workspace variables
-/// applies to it.
-fn open(search: &Search<'_>, other: &CommittedWorkspace) -> Option<Held> {
+/// What *other* holds; `None` when its configuration does not load. Nothing
+/// of this run's workspace variables applies to it.
+fn open(run: &Workspace, env: &Env, cwd: &Path, other: &CommittedWorkspace) -> Option<Held> {
     let options = Options {
         roots: RootOptions {
             repo: Some(other.folder.clone()),
-            cwd: search.cwd.to_path_buf(),
-            ceilings: search.workspace.options().roots.ceilings.clone(),
+            cwd: cwd.to_path_buf(),
+            ceilings: run.options().roots.ceilings.clone(),
             ..RootOptions::default()
         },
     };
-    let workspace = Workspace::open(search.workspace.fs().clone(), options).ok()?;
+    let workspace = Workspace::open(run.fs().clone(), options).ok()?;
     let config = Config::from_resolved(&workspace.configuration().resolved).ok()?;
     let index = workspace.index();
-    let strays = strays::strays(&workspace, search.env);
+    let strays = strays::strays(&workspace, env);
     let mut rules: HashMap<String, Vec<CJson>> = super::present(index)
         .into_iter()
         .map(|(uuid, files)| (uuid, super::configurations(&files)))
@@ -131,13 +176,28 @@ fn open(search: &Search<'_>, other: &CommittedWorkspace) -> Option<Held> {
         unread: !index.load_errors.is_empty()
             || !strays.unread.is_empty()
             || strays.commit_error.is_some(),
+        rules_folder: opentide_compile::dry_run::rules_folder(&workspace).1,
     })
+}
+
+/// The `configurations` of each file of *other*'s rules folder that holds the
+/// rule *uuid* at the commit production deploys from.
+fn at_production(env: &Env, other: &Other, held: &Held, uuid: &str) -> Result<Vec<CJson>, String> {
+    let lookup = |name: &str| env.get(name).map(str::to_owned);
+    let files = target_tip_files(&other.found.folder, &lookup, &held.rules_folder)?;
+    let blocks = files.iter().filter_map(|(_, text)| {
+        let document = opentide_schema::node::load_bytes(text.as_bytes()).ok()?;
+        let data = CJson::from_node(document.root_node()?);
+        (super::uuid_of(&data).as_deref() == Some(uuid))
+            .then(|| data.get("configurations").cloned().unwrap_or(CJson::Null))
+    });
+    Ok(blocks.collect())
 }
 
 /// How another workspace keeps a retirement back.
 enum Kept<'a> {
-    /// Its tenants are not known.
-    Unknown(&'a Other, &'static str),
+    /// What it deploys is not known: why.
+    Unknown(&'a Other, String),
     /// It selects a tenant that is, or may be, of the backend; `holds` when
     /// it certainly has the rule.
     Tenant {
@@ -145,11 +205,22 @@ enum Kept<'a> {
         across: Across,
         holds: bool,
     },
+    /// Its deployment state binds the id on such a tenant; `unread` when the
+    /// state does not read, so may.
+    Bound {
+        other: &'a Other,
+        across: Across,
+        unread: bool,
+    },
 }
 
 impl Kept<'_> {
     fn certain(&self) -> bool {
-        matches!(self, Self::Tenant { across, holds: true, .. } if across.peer.certain)
+        match self {
+            Self::Unknown(..) => false,
+            Self::Tenant { across, holds, .. } => *holds && across.peer.certain,
+            Self::Bound { across, unread, .. } => !*unread && across.peer.certain,
+        }
     }
 }
 
@@ -185,58 +256,92 @@ fn keeps<'a>(
 ) -> Option<Kept<'a>> {
     let held = match &other.held {
         Ok(held) => held,
-        Err(why) => return Some(Kept::Unknown(other, why)),
+        Err(why) => return Some(Kept::Unknown(other, (*why).to_owned())),
     };
     let (platform, uuid) = (retirement.platform.as_str(), retirement.uuid.as_str());
-    // A binding only this change's record holds is its own copy's, which no
-    // other workspace's rule is, unless the id is one both can come to: a
-    // HarfangLab Sigma rule's address is its uuid, and a rule adopted by its
-    // marker has the id the other workspace binds.
-    let address = platform == opentide_compile::harfanglab::PLATFORM && rule_id == uuid;
-    if matches!(binding, Binding::Record { .. })
-        && !address
-        && !binds(search, other, (platform, uuid), rule_id)
-    {
-        return None;
-    }
-    let files = held.rules.get(uuid);
-    let blocks = match files {
-        Some(blocks) => blocks.as_slice(),
-        None if held.unread => &[CJson::Null],
-        None => return None,
-    };
-    let tables = plan::tenants(&held.config, &PlatformKey::new(platform));
-    let selects = |across: &Across| {
-        let name = across.peer.tenant.as_str();
-        let manual = (tables.iter()).any(|table| table.name == name && table.manual);
-        (blocks.iter()).any(|blocks| selected(blocks, platform, name, manual))
-    };
-    let env = |name: &str| search.env.get(name).map(str::to_owned);
-    let across = peers_of(
+    let peers = held.peers(
         &search.owned.config,
         platform,
         &retirement.tenant,
-        &held.config,
-        &env,
-    )
-    .into_iter()
-    .find(selects)?;
+        search.env,
+    );
+    // A binding only this change's record holds is its own copy's, unless the
+    // id is one both can come to: a rule adopted by its marker has the id the
+    // other workspace binds, whether or not it still holds the rule's file,
+    // and a HarfangLab Sigma rule's address is its uuid.
+    let record = matches!(binding, Binding::Record { .. });
+    let address = platform == opentide_compile::harfanglab::PLATFORM && rule_id == uuid;
+    if record {
+        if let Some((across, unread)) = bound(search, other, (platform, uuid), rule_id, &peers) {
+            return Some(Kept::Bound {
+                other,
+                across,
+                unread,
+            });
+        }
+        if !address {
+            return None;
+        }
+    }
+    let files = held.rules.get(uuid);
+    let mut blocks = files.cloned().unwrap_or_default();
+    // A change that moved the file here and dropped it again leaves it where
+    // production deploys from.
+    if record && blocks.is_empty() && !peers.is_empty() {
+        match at_production(search.env, other, held, uuid) {
+            Ok(there) => blocks = there,
+            Err(why) => {
+                return Some(Kept::Unknown(
+                    other,
+                    format!("may deploy the rule, and what it deploys is not known: {why}"),
+                ));
+            }
+        }
+    }
+    let holds = !blocks.is_empty();
+    if !holds {
+        if !held.unread {
+            return None;
+        }
+        blocks = vec![CJson::Null];
+    }
+    let across = held.selecting(&peers, platform, &blocks)?;
     Some(Kept::Tenant {
         other,
         across,
-        holds: files.is_some(),
+        holds,
     })
 }
 
-/// Whether the deployment state of *other* binds *id* to the rule *uuid* on
-/// a tenant of *platform*; also when it does not read.
-fn binds(search: &Search<'_>, other: &Other, (platform, uuid): (&str, &str), id: &str) -> bool {
+/// The first of *peers* on which the deployment state of *other* binds *id*
+/// to the rule *uuid*, and whether that is because it does not read.
+fn bound(
+    search: &Search<'_>,
+    other: &Other,
+    (platform, uuid): (&str, &str),
+    id: &str,
+    peers: &[Across],
+) -> Option<(Across, bool)> {
     let fs = search.workspace.fs().as_ref();
     match deploy_state::Shard::load(fs, &other.found.folder, uuid) {
-        Ok(shard) => (shard.platforms.get(platform))
-            .is_some_and(|tenants| tenants.values().any(|bound| bound == id)),
-        Err(_) => true,
+        Ok(shard) => (peers.iter())
+            .find(|across| shard.get(platform, &across.peer.tenant) == Some(id))
+            .map(|across| (across.clone(), false)),
+        Err(_) => peers.first().map(|across| (across.clone(), true)),
     }
+}
+
+/// What a warning adds when the setups do not tell two backends apart.
+fn untold(across: &Across) -> String {
+    if across.peer.certain {
+        return String::new();
+    }
+    let mut untold = ": this run cannot tell the two backends apart by their setup".to_owned();
+    if !across.unset.is_empty() {
+        let unset: Vec<String> = across.unset.iter().map(|name| format!("${name}")).collect();
+        untold.push_str(&format!(" (not set in this run: {})", unset.join(", ")));
+    }
+    untold
 }
 
 /// The warning of *retirement*, by *binding*, that *kept* keeps back.
@@ -260,6 +365,29 @@ fn warning(retirement: &Retirement, binding: &Binding, kept: &Kept<'_>) -> Strin
     );
     let (other, across, holds) = match kept {
         Kept::Unknown(other, why) => return format!("{start} {} {why}", other.name),
+        Kept::Bound {
+            other,
+            across,
+            unread,
+        } => {
+            let backend = if across.peer.certain {
+                "the same backend"
+            } else {
+                "what may be the same backend"
+            };
+            let (binds, fix) = if *unread {
+                ("does not read, so may bind", ". Fix the file")
+            } else {
+                ("binds", "")
+            };
+            return format!(
+                "{start} the deployment state of {} {binds} its id on {backend} (its tenant \
+                 {:?}){}{fix}",
+                other.name,
+                across.peer.tenant,
+                untold(across)
+            );
+        }
         Kept::Tenant {
             other,
             across,
@@ -277,16 +405,10 @@ fn warning(retirement: &Retirement, binding: &Binding, kept: &Kept<'_>) -> Strin
         "may deploy to"
     };
     let mut warning = format!(
-        "{start} {other} {holding} and {reaching} the same backend (its tenant {:?})",
-        across.peer.tenant
+        "{start} {other} {holding} and {reaching} the same backend (its tenant {:?}){}",
+        across.peer.tenant,
+        untold(across)
     );
-    if !across.peer.certain {
-        warning.push_str(": this run cannot tell the two backends apart by their setup");
-        if !across.unset.is_empty() {
-            let unset: Vec<String> = across.unset.iter().map(|name| format!("${name}")).collect();
-            warning.push_str(&format!(" (not set in this run: {})", unset.join(", ")));
-        }
-    }
     if !holds {
         warning.push_str(". Fix the file (opentide validate there shows where)");
     } else if across.peer.certain && *binding == Binding::Shard {

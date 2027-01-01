@@ -48,7 +48,7 @@ use opentide_workspace::{FileSystem, Index, Workspace};
 use super::deploy_state;
 use crate::env::Env;
 
-mod others;
+pub(super) mod others;
 mod strays;
 
 /// The reason a Carbon Black Cloud row carries: its connector retires a

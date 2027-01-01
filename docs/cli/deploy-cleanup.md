@@ -44,6 +44,8 @@ To take a rule off every platform, write `configurations: {}`. `--prune` with a 
 
 A repository may hold several workspaces, such as `a/` and `b/`. Before `b/` retires a rule from a tenant, it reads the others. It keeps the rule, with a warning, when `a/` holds it and one of the tenants its file selects there reaches the same backend. This covers a rule that you moved from `b/` to `a/`, and a copy both keep.
 
+A pull request run in `a/` can also adopt a rule that `b/` deployed, by its marker. So `a/` keeps the rule's id when `b/`'s deployment state binds it on the same backend, whether or not `b/` still holds the file. [`deploy retire-staging`](#deploy-retire-staging) keeps it too.
+
 A copy for another backend does not count. Backends are compared by the tenants' `setup` (address, account, organization), never by tenant name.
 
 The rule also stays when opentide cannot tell:
@@ -54,6 +56,7 @@ The rule also stays when opentide cannot tell:
 | An object file of it does not load, so it may hold any rule | Fix the file |
 | Its configuration does not load | Fix it |
 | Committed configuration files are not in the work tree (a sparse checkout) | Check them out |
+| Its state file for the rule does not read | Fix the file |
 
 Once `a/` has deployed a moved rule, remove the tenant's entry from `b/.opentide/states/deployment/<uuid>.json`. That ends the warning.
 
@@ -169,12 +172,15 @@ It reads the [inflight id records](./deploy-state.md#pull-request-runs-the-infli
 It leaves a copy, and says why, when:
 
 - Deployment state or another record still points to it.
+- [Another workspace of the repository](#several-workspaces-in-one-repository) on the same backend uses it: its deployment state or an inflight id record binds it. Where the id comes from the rule itself (a platform that keeps no id, or a HarfangLab Sigma rule), holding the rule is enough.
 - On a `RELEASE` tenant, the default branch deploys the rule there.
 - The copy does not carry this rule's marker. It is then forgotten.
 - A rule file at the tip does not load, or the tip cannot be read.
 - A Sysdig rename on a production tenant is not finished.
 
 Before each delete, the platform checks that the copy is opentide's, by its marker or the rule's UUID. The [platform specifications](/docs/specifications/specs/platforms/) give each check. A platform plugin without a check keeps its copies.
+
+When it cannot tell what another workspace uses, it keeps the record, and the run fails. The causes are a configuration that does not load or is not checked out, a state file or record that does not read, and, for an id that comes from the rule, an object file that does not load.
 
 A delete the tenant refuses is kept for the next run (`staging_retire_failed`, exit `1`). A record or state file that cannot be read fails the run, and then no other copy is deleted. A tenant that refuses the credential fails its remaining deletes.
 
