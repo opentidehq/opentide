@@ -52,11 +52,11 @@ use super::stages::{Flow, Told, closed, given_columns, is_aggregate_call, key_co
 #[cfg(verus_keep_ghost)]
 use super::stats_made::{
     adds_wide, aggs_grow, is_list, is_open, is_ready, lemma_call_reads, lemma_reads_value,
-    lemma_written_reads, lemma_written_renamed, names_apart, of_rows, open_id, takes_name,
-    written_call, written_list,
+    lemma_written_reads, lemma_written_renamed, names_apart, of_rows, open_id, takes_all,
+    takes_name, written_call, written_list,
 };
 #[cfg(verus_keep_ghost)]
-use super::stats_proof::ends::{ends, gives_one, lemma_ends_apart};
+use super::stats_proof::ends::{ends, gives_one, lemma_ends_apart, stamped};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::tidied::lemma_stats_tidy;
 #[cfg(verus_keep_ghost)]
@@ -163,6 +163,7 @@ pub(super) open spec fn made_ready(l: Lower<'_>, f: Field) -> bool {
     &&& agg_proved(f.value)
     &&& l.aggs matches Some(a) && (is_ready(*a, call_in(f.value)) || is_open(*a, call_in(f.value)))
     &&& f.only matches Some(c) ==> proved(c)
+    &&& stamped(call_in(f.value)) ==> f.only is None
 }
 
 /// The same of each of some fields.
@@ -485,13 +486,10 @@ proof fn lemma_one_more(
         l2.aggs matches Some(a) && a.env == l1.aggs->Some_0.env && a.only == only && a.made@
             == l1.aggs->Some_0.made@,
         l2.text@ == l1.text@,
-        is_ready(*l2.aggs->Some_0, c) || is_open(*l2.aggs->Some_0, c) ==> adds_wide(
-            l2,
-            l3,
-            r,
+        (is_ready(*l2.aggs->Some_0, c) || is_open(*l2.aggs->Some_0, c)) && takes_all(
+            *l2.aggs->Some_0,
             c,
-            plain(),
-        ),
+        ) ==> adds_wide(l2, l3, r, c, plain()),
     ensures
         l3.aggs is Some,
         l3.aggs->Some_0.env == start.aggs->Some_0.env,

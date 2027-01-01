@@ -18,12 +18,14 @@ use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::records::lemma_texts;
 use opentide_semantics::value::{
-    Order, Record, Text, Value, in_order, key, listed, one, over, texts, with,
+    Order, Record, Text, Value, in_order, key, listed, one, over, texts, value_at, with,
 };
 use opentide_semantics::words::{ListKey, MissingKey, OnEmpty};
 use vstd::prelude::*;
 
-use self::ends::{end_ok, ends, gives_one, is_last, lemma_agg_ends, lemma_ends_apart, pair_read};
+use self::ends::{
+    end_ok, ends, gives_one, is_last, lemma_agg_ends, lemma_ends_apart, named, pair_read, stamped,
+};
 use self::tidied::lemma_tidy_group;
 use super::chained_proof::tidy_flow;
 use super::columns_proof::{flat as is_flat, flat_row, tidy_row};
@@ -161,7 +163,7 @@ pub(super) open spec fn precision_in(t: Told, c: Call) -> int {
 
 /// Whether an aggregate reads one expression, and is one of those that are proved.
 pub(super) open spec fn reads_one(c: Call) -> bool {
-    &&& c.args@.len() == 1 || c.args@.len() == 2 && differs(c) && is_precision(c.args@[1]) || ends(
+    &&& c.args@.len() == 1 || c.args@.len() == 2 && differs(c) && is_precision(c.args@[1]) || named(
         c,
     ) && arg_proved(c.args@[1])
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
@@ -170,8 +172,9 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
 /// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `PRESENT`, `ABSENT`,
-/// `FIRST` and `LAST` but of a column by a column, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
-/// computes, and each of an expression that waits or that names no column.
+/// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
+/// and with no condition of the field, `WEIGHTED_AVG`, those that only the engine computes,
+/// and each of an expression that waits or that names no column.
 pub(super) open spec fn agg_proved(of: Expr) -> bool {
     of.says matches Says::Call(c) && c.kind is Aggregate && (counts_rows(c) || reads_one(c))
 }
@@ -277,10 +280,13 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
             ty,
         )
         // Nor does a column of a `FIRST` become one that holds no list.
-        &&& ends(call_in(f.value)) ==> typed(cols, call_in(f.value).args@[1]) && single(
-            rows_cols(t, cols, of),
+        &&& named(call_in(f.value)) ==> typed(cols, call_in(f.value).args@[1])
+        &&& ends(call_in(f.value)) ==> single(rows_cols(t, cols, of), x) == single(
+            cols,
             x,
-        ) == single(cols, x)
+        )
+        // An `EARLIEST` leaves a condition of its field out, against the engine's pages.
+        &&& stamped(call_in(f.value)) ==> f.only is None
     }
 }
 
@@ -1801,8 +1807,18 @@ proof fn lemma_end_call(
     assert(agg_proved(of.gives@[i].value) && !row_free(c.args@[0])) by {
         reveal(field_ready);
     }
-    let by = |r: Record| on(t, kc, r, c.args@[1]);
-    lemma_agg_ends(t, cols, of, rows, e, a, i, read, by, v);
+    letters!["earliest" "latest"];
+    assert("earliest"@[0] == 'e' && "earliest"@.len() == 8 && "latest"@[0] == 'l' && "latest"@[2]
+        == 't' && "latest"@.len() == 6 && "values"@.len() == 6 && "values"@[2] == 'l'
+        && "variance"@.len() == 8 && "median"@.len() == 6 && "sample"@.len() == 6 && "absent"@.len()
+        == 6 && "count"@.len() == 5 && "first"@.len() == 5);
+    if named(c) {
+        let by = |r: Record| on(t, kc, r, c.args@[1]);
+        lemma_agg_ends(t, cols, of, rows, e, a, i, read, by, v);
+    } else {
+        let by = |r: Record| value_at(r, stored(kc, "@timestamp"@));
+        lemma_agg_ends(t, cols, of, rows, e, a, i, read, by, v);
+    }
 }
 
 /// What the module's aggregate gives of the rows it reads is what the engine's gives of

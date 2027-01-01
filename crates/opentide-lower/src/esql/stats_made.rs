@@ -32,7 +32,7 @@ use opentide_semantics::meaning::{World, pred};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, listed, own};
+use opentide_semantics::value::{Record, Text, Value, column, listed, one, own, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word as _;
 use vstd::prelude::*;
@@ -45,7 +45,7 @@ use super::expr::{Lower, Rank, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     cols_of, column_in, const_of, extends, fits_64, gives_expr, int_of, keeps, mapping_of, proved,
-    truth_of, typed,
+    said_single, truth_of, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::keyed_proof::own_key;
@@ -59,7 +59,9 @@ use super::stages::{Told, asked, reads_only, title};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
-use super::stats_proof::ends::{end_ok, ends, gives_one, is_last, lemma_ends_apart};
+use super::stats_proof::ends::{
+    by_read, end_ok, ends, gives_one, is_last, lemma_ends_apart, named, stamped,
+};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type,
@@ -130,8 +132,14 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
         &&& !(type_of(cols, x) is Vector || type_of(cols, x) is Summary)
         &&& ranks(c) ==> type_ranked(type_of(cols, x))
         &&& adds(c) || varies(c) ==> type_added(type_of(cols, x))
-        &&& ends(c) ==> typed(cols, c.args@[1])
+        &&& named(c) ==> typed(cols, c.args@[1])
     }
+}
+
+/// Whether an aggregate reads all the rows it is said to read: an `EARLIEST` leaves a
+/// condition of its field out, and is a box beside one.
+pub(super) open spec fn takes_all(rows: Aggs, c: Call) -> bool {
+    stamped(c) ==> rows.only is None
 }
 
 /// Whether a term is the least, or the greatest, of what a value holds.
@@ -139,6 +147,25 @@ pub(super) open spec fn end_of(of: Val, r: Term, greatest: bool) -> bool {
     forall|w: World, at: Scope, v: Value| #[trigger]
         worth(w, of.term, at, v) && (of.one ==> !(v is List)) && fits_64(listed(v).len() as int)
             ==> worth(w, r, at, own_key(v, greatest))
+}
+
+/// Whether a value is the column `@timestamp` of these rows, as the rows are ordered by it.
+pub(super) open spec fn is_stamp(cols: super::meaning::Columns, v: Val) -> bool {
+    &&& v.one == said_single(cols, "@timestamp"@)
+    &&& forall|x: means::Term| #[trigger]
+        says_term(v.term.formal(), x) ==> x == means::Term::Field(
+            super::meaning::stored(cols, "@timestamp"@),
+            None,
+        )
+}
+
+/// Whether a value is what a call orders its rows by.
+pub(super) open spec fn sorts_by(rows: Lower<'_>, v: Val, c: Call, stands: Stands) -> bool {
+    if named(c) {
+        gives_expr(rows, v, c.args@[1], stands)
+    } else {
+        is_stamp(cols_of(rows.env), v)
+    }
 }
 
 /// Whether an order is that of one term, a row without a value of it at the end that is not
@@ -157,7 +184,7 @@ pub(super) open spec fn order_to(of: Order, by: Term, last: bool) -> bool {
 /// `LAST`.
 pub(super) open spec fn written_end(l: Lower<'_>, of: Written, c: Call, stands: Stands) -> bool {
     exists|rows: Lower<'_>, v: Val, by: Term, order: Order|
-        of_rows(l, rows) && #[trigger] gives_expr(rows, v, c.args@[1], stands) && #[trigger] end_of(
+        of_rows(l, rows) && #[trigger] sorts_by(rows, v, c, stands) && #[trigger] end_of(
             v,
             by,
             is_last(c),
@@ -172,7 +199,7 @@ pub(super) open spec fn reads_end(
     stands: Stands,
 ) -> bool {
     exists|rows: Lower<'_>, v: Val, by: Term|
-        of_rows(l, rows) && #[trigger] gives_expr(rows, v, c.args@[1], stands) && #[trigger] end_of(
+        of_rows(l, rows) && #[trigger] sorts_by(rows, v, c, stands) && #[trigger] end_of(
             v,
             by,
             is_last(c),
@@ -346,6 +373,10 @@ pub(super) open spec fn word_of(c: Call) -> Text {
         "distinct"@
     } else if gathers(c) {
         "set"@
+    } else if c.name@ == "earliest"@ {
+        "first"@
+    } else if c.name@ == "latest"@ {
+        "last"@
     } else {
         c.name@
     }
@@ -589,12 +620,13 @@ pub(super) proof fn lemma_written_renamed(
     }
     if ends(c) {
         let (rows, v, by, order) = choose|rows: Lower<'_>, v: Val, by: Term, order: Order|
-            of_rows(l, rows) && #[trigger] gives_expr(rows, v, c.args@[1], stands)
-                && #[trigger] end_of(v, by, is_last(c)) && #[trigger] order_to(
-                order,
+            of_rows(l, rows) && #[trigger] sorts_by(rows, v, c, stands) && #[trigger] end_of(
+                v,
                 by,
                 is_last(c),
-            ) && get(of, "order"@) == Some(order.formal());
+            ) && #[trigger] order_to(order, by, is_last(c)) && get(of, "order"@) == Some(
+                order.formal(),
+            );
         assert(get(r, "order"@) == get(of, "order"@));
         assert(written_end(l, r, c, stands));
     }
@@ -640,7 +672,7 @@ proof fn lemma_end_says(l: Lower<'_>, of: Written, a: means::Aggregate, c: Call,
     hide(end_of);
     letters!["order" "elements" "estimate" "skip_missing"];
     let (rows, v, by, order) = choose|rows: Lower<'_>, v: Val, by: Term, order: Order|
-        of_rows(l, rows) && #[trigger] gives_expr(rows, v, c.args@[1], stands) && #[trigger] end_of(
+        of_rows(l, rows) && #[trigger] sorts_by(rows, v, c, stands) && #[trigger] end_of(
             v,
             by,
             is_last(c),
@@ -1043,6 +1075,47 @@ proof fn lemma_end_here(
     assert(worth(w, v.term, here, super::meaning::value(q, of)));
 }
 
+/// The same of `@timestamp`.
+proof fn lemma_stamp_here(l: Lower<'_>, v: Val, by: Term, last: bool, h: How, w: World, here: Scope)
+    requires
+        h.t.text == l.text@,
+        is_stamp(cols_of(l.env), v),
+        end_of(v, by, last),
+        singles_hold(asked(h.t, cols_of(l.env), here.row)),
+        ({
+            let b = value_at(here.row, super::meaning::stored(cols_of(l.env), "@timestamp"@));
+            &&& one(
+                column(Value::Map(here.row), super::meaning::stored(cols_of(l.env), "@timestamp"@)),
+            ) == b
+            &&& fits_64(listed(b).len() as int)
+        }),
+    ensures
+        worth(
+            w,
+            by,
+            here,
+            own_key(
+                value_at(here.row, super::meaning::stored(cols_of(l.env), "@timestamp"@)),
+                last,
+            ),
+        ),
+{
+    let cols = cols_of(l.env);
+    let name = super::meaning::stored(cols, "@timestamp"@);
+    let b = value_at(here.row, name);
+    let q = asked(h.t, cols, here.row);
+    assert(super::meaning::read(q, "@timestamp"@) == b);
+    assert forall|x: means::Term| #[trigger] says_term(v.term.formal(), x) implies term_gives(
+        w,
+        x,
+        here,
+        b,
+    ) by {
+        crate::told::lemma_plain_gives(w, x, here, b);
+    }
+    assert(worth(w, v.term, here, b));
+}
+
 /// What the order of a `FIRST` or a `LAST` reads of each row.
 #[verifier::spinoff_prover]
 proof fn lemma_end_reads(
@@ -1094,11 +1167,11 @@ proof fn lemma_end_reads(
     lemma_ends_apart(c);
     let value = value_of(h.t, cols, c)->Some_0;
     let (under, v, by) = choose|under: Lower<'_>, v: Val, by: Term|
-        of_rows(l, under) && #[trigger] gives_expr(under, v, c.args@[1], plain())
-            && #[trigger] end_of(v, by, last) && says_term(
-            by.formal(),
-            a.order->Some_0->Set_0[0].by,
-        );
+        of_rows(l, under) && #[trigger] sorts_by(under, v, c, plain()) && #[trigger] end_of(
+            v,
+            by,
+            last,
+        ) && says_term(by.formal(), a.order->Some_0->Set_0[0].by);
     let x = a.order->Some_0->Set_0[0].by;
     assert forall|here: Scope, e: Value|
         #![trigger here.element(0, "value"@, e)]
@@ -1115,8 +1188,12 @@ proof fn lemma_end_reads(
         assert(end_ok(h.t, cols, stats, rows, c, rows[k].row));
         let there = here.element(0, "value"@, e);
         assert(there.row == rows[k].row);
-        lemma_end_here(under, v, by, c.args@[1], last, h, w, there);
-        assert(pair_in(value(here.row)).1 == own_key(on(h.t, cols, here.row, c.args@[1]), last));
+        if named(c) {
+            lemma_end_here(under, v, by, c.args@[1], last, h, w, there);
+        } else {
+            lemma_stamp_here(under, v, by, last, h, w, there);
+        }
+        assert(pair_in(value(here.row)).1 == own_key(by_read(h.t, cols, c, here.row), last));
     }
 }
 
@@ -1370,7 +1447,7 @@ pub(super) proof fn lemma_end_rows(a: Lower<'_>, b: Lower<'_>, of: Written, c: C
         written_end(b, of, c, stands),
 {
     let (rows, v, by, order) = choose|rows: Lower<'_>, v: Val, by: Term, order: Order|
-        of_rows(a, rows) && #[trigger] gives_expr(rows, v, c.args@[1], stands) && #[trigger] end_of(
+        of_rows(a, rows) && #[trigger] sorts_by(rows, v, c, stands) && #[trigger] end_of(
             v,
             by,
             is_last(c),
@@ -1535,19 +1612,36 @@ fn agg_name(n: usize) -> String {
     format!("$agg.{n}")
 }
 
-/// Whether a call is a `FIRST` or a `LAST` of a column by a column.
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Whether a function and its arguments are those of a `FIRST` or a `LAST` of a column by a
+/// column, or of an `EARLIEST` or a `LATEST` of a column.
+pub(super) open spec fn is_taking(function: Seq<char>, args: Seq<Expr>) -> bool {
+    &&& args.len() > 0
+    &&& args[0].says matches Says::Name(Some(_))
+    &&& (function == "first"@ || function == "last"@) ==> args.len() == 2 && (
+    args[1].says matches Says::Name(Some(_)))
+    &&& !(function == "first"@ || function == "last"@) ==> (function == "earliest"@ || function
+        == "latest"@) && args.len() == 1
+}
+
+} // verus!
+
+/// Whether a call takes the value of one row.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r == ((function@ == "first"@ || function@ == "last"@) && args@.len() == 2
-            && (args@[0].says matches Says::Name(Some(_)))
-            && (args@[1].says matches Says::Name(Some(_)))),
+        r == is_taking(function@, args@),
 )]
 fn is_end_call(function: &str, args: &[Expr]) -> bool {
     (function == "first" || function == "last")
         && args.len() == 2
         && matches!(args[0].says, Says::Name(Some(_)))
         && matches!(args[1].says, Says::Name(Some(_)))
+        || (function == "earliest" || function == "latest")
+            && args.len() == 1
+            && matches!(args[0].says, Says::Name(Some(_)))
 }
 
 /// Whether one of some aggregates has this name.
@@ -1843,15 +1937,16 @@ impl Lower<'_> {
         r
     }
 
-    /// `FIRST` or `LAST` of a column by a column: the value of the row with the least, or the
-    /// greatest, of the other.
+    /// `FIRST` or `LAST` of a column by a column, and `EARLIEST` or `LATEST` of one, which
+    /// have no `by`: the value of the row with the least, or the greatest, of the other, or of
+    /// `@timestamp`.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         requires
             old(self).aggs is Some,
-            function@ == "first"@ || function@ == "last"@,
-            by.says is Name,
+            by is Some ==> (function@ == "first"@ || function@ == "last"@) && by->0.says is Name,
+            by is None ==> function@ == "earliest"@ || function@ == "latest"@,
         ensures
             keeps(*old(self), *final(self)),
             old(self).aggs is Some ==> final(self).aggs is Some,
@@ -1859,7 +1954,8 @@ impl Lower<'_> {
             forall|x: means::Term| #[trigger] says_term(r.term.formal(), x)
                 ==> x == means::Term::Field(column_in(r.term)->Some_0, None),
             forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
-                c.name@ == function@ && c.args@.len() == 2 && c.args@[1] == *by && ends(c)
+                c.name@ == function@ && ends(c)
+                    && (match by { Some(by) => c.args@.len() == 2 && c.args@[1] == *by, None => stamped(c) })
                     && of.one == super::meaning::single(cols_of(old(self).aggs->Some_0.env), c.args@[0])
                     && of.ty == type_of(cols_of(old(self).aggs->Some_0.env), c.args@[0])
                     && is_ready(*old(self).aggs->Some_0, c) && of_rows(*old(self), rows)
@@ -1870,7 +1966,7 @@ impl Lower<'_> {
         &mut self,
         function: &str,
         of: Val,
-        by: &Expr,
+        by: Option<&Expr>,
         at: ByteSpan,
         stands: Stands,
     ) -> Val {
@@ -1879,19 +1975,24 @@ impl Lower<'_> {
             let ghost read_as = of;
         }
         proof! {
-            letters!["first" "last" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing" "empty"
+            letters!["first" "last" "earliest" "latest" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing" "empty"
                 "order" "estimate" "max" "set" "distinct" "count_distinct" "values"];
             assert("first"@.len() == 5 && "last"@.len() == 4 && "set"@.len() == 3 && "values"@.len() == 6);
             assert("distinct"@.len() == 8 && "count_distinct"@.len() == 14);
+            assert("earliest"@.len() == 8 && "latest"@.len() == 6 && "first"@[0] == 'f' && "last"@[0] == 'l'
+                && "latest"@[2] == 't' && "earliest"@[0] == 'e' && "values"@[2] == 'l');
         }
         let place = self.s.place(at);
-        let newest = function == "last";
-        let sorts = self.value_of_rows(by, stands);
+        let newest = function == "last" || function == "latest";
+        let sorts = match by {
+            Some(by) => self.value_of_rows(by, stands),
+            None => self.stamp(),
+        };
         proof_decl! {
             let ghost middle = *self;
             let ghost sorted_as = sorts;
             let ghost under = choose|rows: Lower<'_>| #[trigger] of_rows(start, rows)
-                && (proved(*by) ==> gives_expr(rows, sorts, *by, stands));
+                && (by matches Some(by) ==> proved(*by) ==> gives_expr(rows, sorts, *by, stands));
         }
         // A row without `by` is read only where no row has one: it stands at the end that is
         // not taken.
@@ -1923,7 +2024,8 @@ impl Lower<'_> {
             lemma_apart_more(a, b, name@);
             let x = read_as.term.formal();
             assert forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
-                c.name@ == function@ && c.args@.len() == 2 && c.args@[1] == *by && ends(c)
+                c.name@ == function@ && ends(c)
+                    && (match by { Some(by) => c.args@.len() == 2 && c.args@[1] == *by, None => stamped(c) })
                     && of.one == super::meaning::single(cols_of(start.aggs->Some_0.env), c.args@[0])
                     && of.ty == type_of(cols_of(start.aggs->Some_0.env), c.args@[0])
                     && is_ready(*start.aggs->Some_0, c) && of_rows(start, rows)
@@ -1931,12 +2033,17 @@ impl Lower<'_> {
                     implies adds_call(start, *self, r, c, stands) by {
                 lemma_ends_apart(c);
                 let of = b.last().formal();
-                assert(reads_one(c) && proved(*by));
+                assert(reads_one(c));
                 assert(newest == is_last(c));
                 assert(get(of, "order"@) == Some(order_as.formal()));
-                assert(of_rows(start, under) && gives_expr(under, sorted_as, c.args@[1], stands));
+                let sorted_over = if by is Some { under } else { rows };
+                assert(of_rows(start, sorted_over) && sorts_by(sorted_over, sorted_as, c, stands)) by {
+                    if let Some(by) = by {
+                        assert(proved(*by));
+                    }
+                }
                 assert(written_end(start, of, c, stands));
-                assert(word_of(c) == function@);
+                assert(word_of(c) == if newest { "last"@ } else { "first"@ });
                 assert(is_plain(of, name@, word_of(c), Some(x)));
                 assert(written_call(start, of, name@, start.aggs->Some_0.only, c, stands));
                 assert(aggs_grow(start, *self, 1));
@@ -1945,16 +2052,35 @@ impl Lower<'_> {
         r
     }
 
+    /// The column `@timestamp` of the rows.
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+        ensures
+            *final(self) == *old(self),
+            is_stamp(cols_of(old(self).aggs->Some_0.env), r),
+    )]
+    fn stamp(&mut self) -> Val {
+        proof! { reveal_strlit("@timestamp"); }
+        let column = match &self.aggs {
+            Some(stage) => stage.env.column("@timestamp"),
+            None => self.env.column("@timestamp"),
+        };
+        Val {
+            term: Term::field(&column.stored, None),
+            ty: column.ty,
+            one: column.one,
+        }
+    }
+
     /// The same for the arguments of the call, and the value of the first.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         requires
             old(self).aggs is Some,
-            function@ == "first"@ || function@ == "last"@,
-            args@.len() == 2,
-            args@[0].says matches Says::Name(Some(_)),
-            args@[1].says matches Says::Name(Some(_)),
+            is_taking(function@, args@),
+            function@ == "earliest"@ || function@ == "latest"@ ==> old(self).aggs->Some_0.only is None,
         ensures
             keeps(*old(self), *final(self)),
             forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*old(self).aggs->Some_0, c), of_rows(*old(self), rows)]
@@ -1985,7 +2111,17 @@ impl Lower<'_> {
             one,
         };
         proof_decl! { let ghost given = of; }
-        let r = self.end_of_rows(function, of, &args[1], at, stands);
+        proof! {
+            letters!["first" "last" "earliest" "latest"];
+            assert("first"@[0] == 'f' && "last"@[0] == 'l' && "earliest"@[0] == 'e' && "latest"@[2] == 't'
+                && "first"@.len() == 5 && "last"@.len() == 4 && "earliest"@.len() == 8 && "latest"@.len() == 6);
+        }
+        let by = if args.len() == 2 {
+            Some(&args[1])
+        } else {
+            None
+        };
+        let r = self.end_of_rows(function, of, by, at, stands);
         proof! {
             assert forall|c: Call, rows: Lower<'_>| #![trigger is_ready(*start.aggs->Some_0, c), of_rows(start, rows)]
                 c.name@ == function@ && c.args@ == args@ && is_ready(*start.aggs->Some_0, c)
@@ -2045,12 +2181,13 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
                 c.name@ == function@ && c.args@ == args@ && old(self).aggs is Some
-                    && is_ready(*old(self).aggs->Some_0, c)
+                    && is_ready(*old(self).aggs->Some_0, c) && takes_all(*old(self).aggs->Some_0, c)
                     ==> adds_call(*old(self), *final(self), r, c, stands),
             forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
                 #![trigger is_open(*old(self).aggs->Some_0, c)]
                 c.name@ == function@ && c.args@ == args@ && old(self).aggs is Some
                     && (is_ready(*old(self).aggs->Some_0, c) || is_open(*old(self).aggs->Some_0, c))
+                    && takes_all(*old(self).aggs->Some_0, c)
                     ==> adds_wide(*old(self), *final(self), r, c, stands),
     )]
     pub(super) fn aggregated(
@@ -2158,7 +2295,12 @@ impl Lower<'_> {
                 return r;
             }
         }
-        if read && is_end_call(function, args) {
+        let filtered = match &self.aggs {
+            Some(stage) => stage.only.is_some(),
+            None => false,
+        };
+        let stamps = function == "earliest" || function == "latest";
+        if read && is_end_call(function, args) && !(stamps && filtered) {
             let r = self.end_of_args(function, args, of, at, stands);
             proof! {
                 assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
@@ -2276,9 +2418,10 @@ impl Lower<'_> {
             || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ ==> r >= 1,
         function@ == "count_distinct"@ ==> r == 2,
         function@ == "first"@ || function@ == "last"@ ==> r == 2,
+        function@ == "earliest"@ || function@ == "latest"@ ==> r >= 1,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"
