@@ -136,7 +136,7 @@ proof fn lemma_declared(a: Asked, b: Asked, f: Function, k: nat)
 }
 
 /// A value that a call is given names what the call does.
-proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vstd::set::Set<Text>)
+pub(in crate::kql) proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vstd::set::Set<Text>)
     requires
         writes(e, n),
         e.says == Says::Call(c),
@@ -1107,6 +1107,23 @@ pub(in crate::kql) open spec fn valued_args(c: Call) -> bool
             Argument::Named(_, Some(a), _) => valued(a),
             _ => true,
         }
+}
+
+pub(in crate::kql) proof fn lemma_given_valued_args(c: Call, i: int, x: Expr)
+    requires
+        valued_args(c),
+        0 <= i < c.args@.len(),
+        c.args@[i] == Argument::Of(x) || (c.args@[i] matches Argument::Named(_, Some(y), _) && y
+            == x),
+    ensures
+        valued(x),
+{
+    reveal_with_fuel(valued_args, 2);
+    assert(match c.args@[i] {
+        Argument::Of(a) => valued(a),
+        Argument::Named(_, Some(a), _) => valued(a),
+        _ => true,
+    });
 }
 
 proof fn lemma_given_valued(e: Expr, c: Call, i: int, x: Expr)
