@@ -61,12 +61,6 @@ use crate::profile::Given;
 use crate::told::worth;
 use crate::words::Kind;
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether `timestamp.as_unix_seconds` is asked of what its page speaks of: one text, or

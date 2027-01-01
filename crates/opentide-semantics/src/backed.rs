@@ -786,8 +786,9 @@ pub broadcast proof fn join_backed(
                     },
             );
         assert forall|i: int| all_of(#[trigger] of_left(i), below(right.len())) by {
-            assert forall|j: int| 0 <= j < right.len() implies all(
-                #[trigger] seq![j],
+            assert forall|one: Seq<int>|
+                one.len() == 1 && 0 <= one[0] < right.len() implies #[trigger] all(
+                one,
                 below(right.len()),
             ) by {
                 reveal(all);

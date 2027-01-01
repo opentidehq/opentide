@@ -21,14 +21,9 @@ use crate::spl::plain::{Expr, Says};
 use opentide_semantics::pattern::among;
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names that the type check knows.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     () => {
         letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"

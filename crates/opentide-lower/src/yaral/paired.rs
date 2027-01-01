@@ -58,12 +58,6 @@ use crate::told::rows::within;
 use crate::told::{alike, kept, lemma_all_tells, tells, true_when, worth};
 use crate::words::{JoinKind, MissingKey};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The join of what is so far with one input more, on some keys and where some tests hold.
 #[verus_spec(r =>
     ensures

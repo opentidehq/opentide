@@ -3,6 +3,8 @@
 //! has its shape. The way back is in
 //! `shapes_plain`. The proof for `real` is in
 //! `shapes_real`.
+// The module above allows this for its own enums.
+#![cfg_attr(verus_keep_ghost, warn(missing_docs))]
 
 use vstd::prelude::*;
 
@@ -44,6 +46,7 @@ pub open spec fn bool_shape() -> Text {
 }
 
 // ------------------------------------------------------------------ the plain values
+/// A digit from `0` to `9`.
 pub open spec fn is_decimal_digit(c: char) -> bool {
     '0' <= c && c <= '9'
 }
@@ -53,6 +56,7 @@ pub open spec fn digit_run(t: Text) -> bool {
     t.len() > 0 && forall|k: int| 0 <= k < t.len() ==> is_decimal_digit(#[trigger] t[k])
 }
 
+/// The text after its leading `+` or `-`, if it has one.
 pub open spec fn without_sign(t: Text) -> Text {
     if t.len() > 0 && (t[0] == '+' || t[0] == '-') {
         t.skip(1)
@@ -85,20 +89,24 @@ pub open spec fn plain_exponent(t: Text) -> bool {
     }
 }
 
+/// Optional sign, a mantissa, then optionally an exponent.
 pub open spec fn plain_real(t: Text) -> bool {
     let u = without_sign(t);
     plain_mantissa(u) || exists|at: int|
         0 <= at <= u.len() && plain_mantissa(#[trigger] u.take(at)) && plain_exponent(u.skip(at))
 }
 
+/// `true` or `false` in any ASCII case, or an optional sign and 1 to 18 digits.
 pub open spec fn plain_bool(t: Text) -> bool {
     fold(Case::Ascii, t) == "true"@ || fold(Case::Ascii, t) == "false"@ || plain_whole(t, 18)
 }
 
+/// A digit, or a letter from `a` to `f` in either case.
 pub open spec fn is_hex_character(c: char) -> bool {
     is_decimal_digit(c) || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
+/// 32 hex characters, or those with a `-` after the 8th, 12th, 16th and 20th.
 pub open spec fn guid_bare(t: Text) -> bool {
     ||| t.len() == 32 && forall|k: int| 0 <= k < 32 ==> is_hex_character(#[trigger] t[k])
     ||| t.len() == 36 && forall|k: int|

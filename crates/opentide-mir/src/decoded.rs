@@ -100,7 +100,7 @@ fn from_base64(s: &[u8]) -> Option<Vec<u8>> {
                     let made = formal::three(a as int, b as int, c as int, d as int);
                     assert(out@ =~= before + made);
                     assert(s@.skip(at as int).skip(4) =~= s@.skip(at + 4));
-                    assert(forall|x: Seq<u8>| before + (made + x) =~= (before + made) + x);
+                    assert(forall|x: Seq<u8>| before + (made + x) =~= #[trigger] ((before + made) + x));
                 }
             }
             (Some(c), None) => {
@@ -163,7 +163,7 @@ fn from_hex(s: &[u8]) -> Option<Vec<u8>> {
         out.push(made);
         proof! {
             assert(s@.skip(at as int).skip(2) =~= s@.skip(at + 2));
-            assert(forall|x: Seq<u8>| before + (seq![made] + x) =~= out@ + x);
+            assert(forall|x: Seq<u8>| before + (seq![made] + x) =~= #[trigger] (out@ + x));
         }
         at += 2;
     }
@@ -205,7 +205,7 @@ fn from_url(s: &[u8]) -> Option<Vec<u8>> {
         out.push(made);
         proof! {
             assert(s@.skip(at as int).skip(wide as int) =~= s@.skip(at + wide));
-            assert(forall|x: Seq<u8>| before + (seq![made] + x) =~= out@ + x);
+            assert(forall|x: Seq<u8>| before + (seq![made] + x) =~= #[trigger] (out@ + x));
         }
         at += wide;
     }
@@ -278,7 +278,7 @@ fn from_utf16(s: &[u8], low_first: bool) -> Option<String> {
         proof! {
             assert(made == code as char);
             assert(s@.skip(at as int).skip(wide as int) =~= s@.skip(at + wide));
-            assert(forall|x: Seq<char>| before + (seq![made] + x) =~= out@ + x);
+            assert(forall|x: Seq<char>| before + (seq![made] + x) =~= #[trigger] (out@ + x));
         }
         at += wide;
     }

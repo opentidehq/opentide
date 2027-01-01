@@ -26,7 +26,9 @@ verus! {
 
 /// A class of characters as a tree has it: its parts, and whether it is negated.
 pub ghost struct Class {
+    /// The characters, ranges and named sets that the class lists.
     pub parts: Seq<Part>,
+    /// Whether it is `[^…]`, which takes what no part does.
     pub negated: bool,
 }
 
@@ -50,6 +52,7 @@ pub ghost struct Classes {
     pub ends: Class,
 }
 
+/// Whether the class takes the character.
 pub open spec fn taken(k: Class, c: char) -> bool {
     takes(k.parts, k.negated, c)
 }
@@ -72,14 +75,17 @@ pub open spec fn fits(k: Classes) -> bool {
     &&& taken(k.ends, ' ') && taken(k.ends, ',')
 }
 
+/// The tree that takes one character of the class.
 pub open spec fn one(k: Class) -> Tree {
     Tree::One(k.parts, k.negated)
 }
 
+/// The class `least` or more times, greedy; `once` is the flag of [`Tree::Repeat`].
 pub open spec fn many(k: Class, least: nat, once: bool) -> Tree {
     Tree::Repeat(Box::new(one(k)), least, None, How::Greedy, once)
 }
 
+/// The tree of `a` and then `b`.
 pub open spec fn row(a: Tree, b: Tree) -> Tree {
     Tree::Row(Box::new(a), Box::new(b))
 }
@@ -154,6 +160,7 @@ pub open spec fn down(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat) -> S
     }
 }
 
+/// [`down`] has one state for each place, the one at `end` first.
 pub proof fn lemma_down_first(groups: Seq<Option<(nat, nat)>>, from: nat, end: nat)
     requires
         from <= end,
@@ -251,6 +258,7 @@ pub proof fn lemma_greedy(k: Class, s: Text, once: bool, later: bool, st: State)
     }
 }
 
+/// The class takes all from `at` to [`run_end`], and not the character there.
 pub proof fn lemma_run_end(s: Text, at: nat, k: Class)
     requires
         at <= s.len(),

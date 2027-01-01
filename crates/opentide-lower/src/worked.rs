@@ -41,12 +41,6 @@ use opentide_semantics::value::{Value, lemma_one_is_settled, one};
 use opentide_semantics::words::{Quotient, Whole};
 use vstd::prelude::*;
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The arithmetic of two values.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]

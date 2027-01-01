@@ -43,10 +43,6 @@ use crate::told::expanded::{
 };
 use crate::told::plans::lemma_node;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// `MV_EXPAND`, as [`expand_command`] says it.
@@ -559,7 +555,7 @@ proof fn lemma_spread_into(rows: Table, o: Opening, order: Seq<int>) -> (places:
     ) by {
         lemma_spread_whence(rows, o);
         assert(from_one(rows, o, k));
-        let (j, i) = choose|j: int, i: int|
+        let (j, i) = choose|j: int, i: int| #[trigger]
             comes_from(rows, o, rows.len() as int, k, j, i) && all[k] == row_at(rows[j], o, i);
         assert(from_here(rows, o, k, (j, i)));
     }
@@ -624,7 +620,8 @@ proof fn lemma_spread_moved(rows: Table, o: Opening, order: Seq<int>) -> (places
         assert(order[back[a]] == a && order[back[b]] == b);
     }
     assert(moved(other, back) =~= rows) by {
-        assert forall|j: int| 0 <= j < rows.len() implies moved(other, back)[j] == rows[j] by {
+        assert forall|j: int| 0 <= j < rows.len() implies moved(other, back)[j]
+            == #[trigger] rows[j] by {
             assert(order[back[j]] == j);
         }
     }
@@ -715,7 +712,7 @@ pub(super) proof fn lemma_gives_expand(
         assert forall|k: int| 0 <= k < out.len() implies tidy_row(after, (#[trigger] out[k]).row)
             && singles_hold(asked(h.t, after, out[k].row)) by {
             assert(from_one(rows, o, k));
-            let (j, i) = choose|j: int, i: int|
+            let (j, i) = choose|j: int, i: int| #[trigger]
                 comes_from(rows, o, rows.len() as int, k, j, i) && out[k] == row_at(rows[j], o, i);
             assert(singles_hold(asked(h.t, cols, rows[j].row)));
             lemma_row_expands(h.t, cols, name, rows[j], i);

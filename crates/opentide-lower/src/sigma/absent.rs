@@ -57,12 +57,6 @@ use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Quantor;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The empty text, as a list of what a field is compared with.

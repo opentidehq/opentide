@@ -43,11 +43,6 @@ use crate::told::lemma_each;
 use crate::told::windowed::{lemma_reads_row, reads_row, row_with, values_of};
 use crate::words::{Case, Kind};
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- what the term reads ----

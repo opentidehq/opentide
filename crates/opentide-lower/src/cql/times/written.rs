@@ -49,7 +49,7 @@ use super::super::given::Named;
 #[cfg(verus_keep_ghost)]
 use super::super::given::lemma_argument;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::numbers::double;
+use super::super::meaning::numbers::{double, no_bool};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::times::{
     clock_time, format_time_given, format_time_of, hour_minute, names_the_zone, stamp, stamped_at,
@@ -75,12 +75,6 @@ use super::weeks::lemma_stand;
 use super::{field_or, zone_of};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
-
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
 
 verus! {
 
@@ -1424,7 +1418,7 @@ spec fn whole_of(v: Value) -> Value {
 /// The whole number as a time of each unit.
 proof fn lemma_timed(v: Value)
     requires
-        !(v is List) && !(v is Map),
+        !(v is List) && !(v is Map) && !(v is Bool),
     ensures
         ({
             let k = whole_of(v);
@@ -2016,7 +2010,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, *read, s, v)]
-                worth(w, *read, s, v) && !(v is List) && !(v is Map) ==> worth(w, r, s, timed(v, unit_word(unit))),
+                worth(w, *read, s, v) && !(v is List) && !(v is Map) && !(v is Bool) ==> worth(w, r, s, timed(v, unit_word(unit))),
     )]
     fn counted_time(&self, read: &Term, unit: Counted, at: ByteSpan) -> Term {
         let copy = read.again();
@@ -2034,7 +2028,7 @@ impl Lowerer<'_> {
                 proof! {
                     assert forall|w: World, s: Scope, v: Value|
                         #![trigger worth(w, *read, s, v)]
-                        worth(w, *read, s, v) && !(v is List) && !(v is Map) implies worth(w, r, s, timed(v, "auto"@)) by {
+                        worth(w, *read, s, v) && !(v is List) && !(v is Map) && !(v is Bool) implies worth(w, r, s, timed(v, "auto"@)) by {
                         lemma_timed(v);
                         let k = whole_of(v);
                         assert(worth(w, copy, s, v));
@@ -2052,7 +2046,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, *read, s, v)]
-                worth(w, *read, s, v) && !(v is List) && !(v is Map) implies worth(w, r, s, timed(v, unit_word(unit))) by {
+                worth(w, *read, s, v) && !(v is List) && !(v is Map) && !(v is Bool) implies worth(w, r, s, timed(v, unit_word(unit))) by {
                 lemma_timed(v);
                 let k = whole_of(v);
                 assert(worth(w, copy, s, v));
@@ -2133,7 +2127,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, f: Value, held: Value, out: Value, v0: Value|
                 #![trigger worth(w, read, s, f), worth(w, *time, s, held), worth(w, said, s, out), worth(w, *boxed, s, v0)]
-                (held is Time || held is Missing) && worth(w, read, s, f) && worth(w, *time, s, held)
+                (held is Time || held is Missing) && worth(w, read, s, f) && !(f is Bool) && worth(w, *time, s, held)
                     && worth(w, said, s, out) && worth(w, *boxed, s, v0)
                     ==> worth(w, r, s, if there(crate::cql::meaning::numbers::double(f)) && !there(held) { v0 } else { out }),
     )]
@@ -2149,7 +2143,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, f: Value, held: Value, out: Value, v0: Value|
                 #![trigger worth(w, tested, s, f), worth(w, *time, s, held), worth(w, so, s, out), worth(w, *boxed, s, v0)]
-                (held is Time || held is Missing) && worth(w, tested, s, f) && worth(w, *time, s, held)
+                (held is Time || held is Missing) && worth(w, tested, s, f) && !(f is Bool) && worth(w, *time, s, held)
                     && worth(w, so, s, out) && worth(w, *boxed, s, v0)
                     implies worth(w, r, s, if there(double(f)) && !there(held) { v0 } else { out }) by {
                 let b = there(double(f)) && !there(held);
@@ -2166,7 +2160,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, f: Value, held: Value|
                 #![trigger worth(w, read, s, f), worth(w, *time, s, held)]
-                (held is Time || held is Missing) && worth(w, read, s, f) && worth(w, *time, s, held)
+                (held is Time || held is Missing) && worth(w, read, s, f) && !(f is Bool) && worth(w, *time, s, held)
                     ==> true_when(w, r, s, there(crate::cql::meaning::numbers::double(f)) && !there(held)),
     )]
     fn no_time_read(&self, read: Term, time: &Term, at: ByteSpan) -> Predicate {
@@ -2178,7 +2172,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, f: Value, held: Value|
                 #![trigger worth(w, tested, s, f), worth(w, *time, s, held)]
-                (held is Time || held is Missing) && worth(w, tested, s, f) && worth(w, *time, s, held)
+                (held is Time || held is Missing) && worth(w, tested, s, f) && !(f is Bool) && worth(w, *time, s, held)
                     implies true_when(w, r, s, there(double(f)) && !there(held)) by {
                 assert(true_when(w, some_number, s, there(double(f))));
                 assert(true_when(w, none_read, s, !there(held)));
@@ -2187,12 +2181,12 @@ impl Lowerer<'_> {
         r
     }
 
-    /// Whether a value is a number.
+    /// Whether a value, which is no boolean, is a number.
     #[verus_spec(r =>
         ensures
             forall|w: World, s: Scope, f: Value|
                 #![trigger worth(w, read, s, f)]
-                worth(w, read, s, f) ==> true_when(w, r, s, there(crate::cql::meaning::numbers::double(f))),
+                worth(w, read, s, f) && !(f is Bool) ==> true_when(w, r, s, there(crate::cql::meaning::numbers::double(f))),
     )]
     fn has_number(&self, read: Term, at: ByteSpan) -> Predicate {
         proof_decl! { let ghost tested = read; }
@@ -2203,7 +2197,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, f: Value|
                 #![trigger worth(w, tested, s, f)]
-                worth(w, tested, s, f) implies true_when(w, r, s, there(double(f))) by {
+                worth(w, tested, s, f) && !(f is Bool) implies true_when(w, r, s, there(double(f))) by {
                 lemma_double_kind(f);
                 assert(worth(w, counted, s, double(f)));
             }
@@ -2279,7 +2273,7 @@ impl Lowerer<'_> {
             Some(field) => field.at,
             None => call.at,
         };
-        let read = self.read(&name, cols, written_at).0;
+        let read = self.countable(&name, cols, written_at, call.at);
         let time = self.counted_time(&read, unit, call.at);
         let chars = characters(&format);
         let Some(said) = self.format_read(chars.as_slice(), utc, zone.as_str(), &time, call.at)
@@ -2298,7 +2292,8 @@ impl Lowerer<'_> {
                 if !(hedged && other(q, "parameter_default"@)) {
                     lemma_seen(self.place(*cols), q, w, s);
                     lemma_field_seen(self.place(*cols), q, w, s, name@);
-                    let f = field(q, name@);
+                    let f = no_bool(field(q, name@));
+                    lemma_written_no_bool(format@, unit_word(unit), zone@, field(q, name@));
                     let word = unit_word(unit);
                     let held = timed(f, word);
                     assert(worth(w, tested, s, f));
@@ -2324,6 +2319,15 @@ impl Lowerer<'_> {
 }
 
 verus! {
+
+/// It says the same of a value without the booleans.
+proof fn lemma_written_no_bool(format: Text, word: Text, zone: Text, f: Value)
+    ensures
+        format_time_of(format, word, zone, no_bool(f)) == format_time_of(format, word, zone, f),
+{
+    hide(stamped_at);
+    super::super::expr::lemma_no_bool(f);
+}
 
 /// What `formatTime` says of a value, where every time is written.
 proof fn lemma_written(f: Value, word: Text, format: Text, zone: Text)

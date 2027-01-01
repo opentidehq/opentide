@@ -24,11 +24,6 @@ use super::rows::{
 };
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over, lemma_with};
 
-/// The names of columns, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- the columns of a row ----

@@ -60,9 +60,10 @@ pub open spec fn folding(q: Asked) -> Case {
 }
 
 /// Whether a search's own setting makes its text comparisons ignore case
-/// (profile, open `search_case`).
+/// (profile, open `search_case`). "Queries in Search are case-insensitive by default" is said of
+/// the whole query (known issues), so it is so in the groups too.
 pub open spec fn search_ignores(q: Asked) -> bool {
-    q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@)
+    q.search && crate::told::second(q.env, "yaral:search_case"@)
 }
 
 /// The letter case that a comparison of texts goes by. A written `nocase` wins

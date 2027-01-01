@@ -33,11 +33,6 @@ use crate::made::nodes::{aggregate_json, lemma_agg, lemma_aggregate_says, says_a
 use crate::made::{lemma_absent, lemma_there, put_in};
 use crate::told::repeated::is_of;
 
-/// The names, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// One more square of a sum of them.

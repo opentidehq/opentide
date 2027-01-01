@@ -112,12 +112,6 @@ pub(in crate::spl) fn matches(of: Term, regex: &str) -> Predicate {
     r
 }
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a pattern is another and a letter case: a leading `(?i)` is that of the test.

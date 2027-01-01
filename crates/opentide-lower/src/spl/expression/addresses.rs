@@ -69,12 +69,6 @@ use opentide_semantics::text::{digits_value, find, leading, split};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// Whether a text has a character, as the slash that a network is written with.
 #[verus_spec(r => ensures r == of@.contains(sign))]
 pub(super) fn has_sign(of: &str, sign: char) -> bool {

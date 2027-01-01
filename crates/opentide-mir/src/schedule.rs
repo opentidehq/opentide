@@ -296,7 +296,7 @@ fn reruns(env: &Given<'_>, of: &Vec<Choice<i64>>) -> Result<Vec<i64>, Ended> {
             assert(spans_of(*of).map_values(|c: means::Choice<int>| taken(e, c)) =~= all@.map_values(
                 |x: i64| x as int)) by {
                 assert forall|k: int| 0 <= k < of@.len() implies taken(e, spans_of(*of)[k])
-                    == all@[k] as int by {}
+                    == #[trigger] all@[k] as int by {}
             }
         }
     }

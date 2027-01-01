@@ -49,10 +49,6 @@ use crate::told::plans::lemma_node;
 use crate::told::rows::{directions, is_sorted, within};
 use crate::told::windowed::ones;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What a row is told apart by.
@@ -624,7 +620,10 @@ pub(super) proof fn lemma_limited_turned(
     // None of those kept is left out.
     let kept = in_turn(rows, some);
     assert(kept =~= in_turn(out, again)) by {
-        assert forall|i: int| 0 <= i < kept.len() implies kept[i] == in_turn(out, again)[i] by {
+        assert forall|i: int| 0 <= i < kept.len() implies #[trigger] kept[i] == in_turn(
+            out,
+            again,
+        )[i] by {
             assert(out[again[i]] == rows[some[i]]);
         }
     }

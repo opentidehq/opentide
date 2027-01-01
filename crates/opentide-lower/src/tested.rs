@@ -52,12 +52,6 @@ use crate::told::{alike, gives, lemma_each, plain, second, tells, worth};
 use crate::words::Case;
 use crate::words::{As, Elements, Quantor, Truth};
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// How the comparisons of a test are put together.
 #[verus_verify]
 #[derive(Clone, Copy)]
