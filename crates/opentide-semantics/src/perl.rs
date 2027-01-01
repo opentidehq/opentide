@@ -1,4 +1,4 @@
-//! How the five dialects that descend from Perl's are read (specs/mir.md,
+//! How the six dialects that descend from Perl's are read (specs/mir.md,
 //! "Regular expressions", "What is read").
 //!
 //! Each function takes the place it reads from and gives the one behind what
@@ -84,7 +84,8 @@ pub open spec fn unquoted(d: Dialect, p: Text, quoted: bool) -> Option<Quoted>
         Some(Seq::empty())
     } else {
         let one = seq![(p[0], quoted)];
-        let more = p.len() > 1 && p[0] == '\\' && (d is Re2 || d is Pcre || d is Java);
+        let more = p.len() > 1 && p[0] == '\\' && (d is Re2 || d is Kusto || d is Pcre
+            || d is Java);
         let (now, after, rest) = if more && p[1] == (if quoted {
             'E'
         } else {
@@ -186,9 +187,9 @@ pub open spec fn flags(d: Dialect, p: Quoted, i: nat, f: Flags, on: bool, some: 
             flags(d, p, i + 1, Flags { dot: on, ..f }, on, true)
         } else if c == 'm' {
             flags(d, p, i + 1, Flags { lines: on, ..f }, on, true)
-        } else if c == 'x' && !(d is Re2) {
+        } else if c == 'x' && !(d is Re2 || d is Kusto) {
             flags(d, p, i + 1, Flags { spaced: on, ..f }, on, true)
-        } else if c == 'U' && (d is Re2 || d is Rust) {
+        } else if c == 'U' && (d is Re2 || d is Kusto || d is Rust) {
             flags(d, p, i + 1, Flags { swapped: on, ..f }, on, true)
         } else {
             None
@@ -334,7 +335,16 @@ pub open spec fn repeated(d: Dialect, p: Quoted, i: nat, f: Flags, t: Tree) -> O
                         // "A repetition of a repetition."
                         Some(k) if !(at(p, k) == Some('*') || at(p, k) == Some('+') || at(p, k)
                             == Some('?') || doubtful_brace(p, k)) => Some(
-                            (Tree::Repeat(Box::new(t), least, most, how, d is Re2 || d is Rust), k),
+                            (
+                                Tree::Repeat(
+                                    Box::new(t),
+                                    least,
+                                    most,
+                                    how,
+                                    d is Re2 || d is Kusto || d is Rust,
+                                ),
+                                k,
+                            ),
                         ),
                         _ => None,
                     }
@@ -397,14 +407,14 @@ pub open spec fn property(d: Dialect, p: Quoted, i: nat, f: Flags, negated: bool
 pub open spec fn letter_set(d: Dialect, c: char, f: Flags) -> Option<Named> {
     match c {
         'd' => Some(
-            if d is Rust {
+            if d is Rust || d is Kusto {
                 Named::UnicodeDigit
             } else {
                 Named::Digit
             },
         ),
         'w' => Some(
-            if d is Rust {
+            if d is Rust || d is Kusto {
                 Named::UnicodeWord
             } else if d is Re2 && f.case is Simple {
                 // "In `re2`, `\w` under `simple` holds U+017F and U+212A."
@@ -414,7 +424,7 @@ pub open spec fn letter_set(d: Dialect, c: char, f: Flags) -> Option<Named> {
             },
         ),
         's' => Some(
-            if d is Rust {
+            if d is Rust || d is Kusto {
                 Named::UnicodeSpace
             } else if d is Re2 {
                 Named::SpaceRe2
@@ -529,7 +539,7 @@ pub open spec fn character(d: Dialect, p: Quoted, i: nat, inside: bool) -> Optio
             Some(('\r', i + 1))
         } else if c == 't' {
             Some(('\t', i + 1))
-        } else if c == 'v' && (d is Re2 || d is Rust || d is Oniguruma) {
+        } else if c == 'v' && (d is Re2 || d is Kusto || d is Rust || d is Oniguruma) {
             Some(('\u{b}', i + 1))
         } else if c == 'e' && is_backtracking(d) {
             Some(('\u{1b}', i + 1))
@@ -615,11 +625,11 @@ pub open spec fn posix(d: Dialect, p: Quoted, i: nat, f: Flags) -> Option<(Part,
     };
     let end = start + small_here(p, start);
     match posix_named(plain(p, start, end)) {
-        // "`[:^alpha:]` under `exact`", and none in `pcre`.
+        // "`[:^alpha:]` under `exact`", and none in `pcre` and `kusto`.
         Some(of) if at(p, end) == Some(':') && at(p, end + 1) == Some(']') && !(negated && (
-        d is Pcre || !(f.case is Exact))) => {
+        d is Pcre || d is Kusto || !(f.case is Exact))) => {
             let part = if !(d is Pcre) {
-                // "`[:…:]` is folded in `re2` and `rust`."
+                // "`[:…:]` is folded in `re2`, `rust` and `kusto`."
                 Part { of: Chars::Of(of), negated, case: f.case }
             } else if !(f.case is Exact) && (of is Upper || of is Lower) {
                 set(Named::Alpha, false)
@@ -646,8 +656,9 @@ pub open spec fn member(d: Dialect, p: Quoted, i: nat, f: Flags) -> Option<(Memb
         None
     } else {
         match at(p, i) {
-            // A quoted character is itself, "not in a class in `re2`".
-            None => if d is Re2 {
+            // A quoted character is itself, "not in a class in `re2`
+            // and `kusto`".
+            None => if d is Re2 || d is Kusto {
                 None
             } else {
                 Some((Member::Is(p[i as int].0), i + 1))
@@ -657,10 +668,9 @@ pub open spec fn member(d: Dialect, p: Quoted, i: nat, f: Flags) -> Option<(Memb
                     Some((part, j)) => Some((Member::Part(part), j)),
                     None => None,
                 }
-            } else if c == '[' && (!(d is Re2 || d is Pcre) || at(p, i + 1) == Some('.') || at(
-                p,
-                i + 1,
-            ) == Some('=')) {
+            } else if c == '[' && (!(d is Re2 || d is Kusto || d is Pcre) || at(p, i + 1) == Some(
+                '.',
+            ) || at(p, i + 1) == Some('=')) {
                 None
             } else if c == '\\' {
                 match set_escape(d, p, i + 1, f) {
@@ -771,7 +781,7 @@ pub open spec fn class(d: Dialect, p: Quoted, i: nat, f: Flags) -> Option<(Tree,
     } else {
         i
     };
-    if at(p, start) == Some(']') && (d is Java || d is Oniguruma) {
+    if at(p, start) == Some(']') && (d is Java || d is Oniguruma || d is Kusto) {
         None
     } else {
         match pieces(d, p, start, f, true) {
@@ -978,7 +988,7 @@ pub open spec fn opened(d: Dialect, p: Quoted, i: nat) -> Option<(Opened, nat)> 
     } else {
         let start = if second == Some('<') {
             Some(i + 3)
-        } else if second == Some('P') && third == Some('<') && (d is Re2 || d is Pcre
+        } else if second == Some('P') && third == Some('<') && (d is Re2 || d is Kusto || d is Pcre
             || d is Rust) {
             Some(i + 4)
         } else {
@@ -1314,7 +1324,7 @@ pub open spec fn may_repeat(d: Dialect, a: Tree, least: nat, most: Option<nat>, 
         &&& !(empty && held && widest(a) == Some(0nat))
     }
     &&& !(empty && (most is Some || least > 1))
-    &&& (d is Re2 || d is Rust) ==> !(empty && has_lazy(a))
+    &&& (d is Re2 || d is Kusto || d is Rust) ==> !(empty && has_lazy(a))
     &&& d is Oniguruma ==> !(empty && held)
 }
 
@@ -1435,7 +1445,7 @@ pub ghost struct Pattern {
     pub names: Seq<(Text, nat)>,
 }
 
-/// A pattern of one of these five dialects. `seen` says that what a group holds
+/// A pattern of one of these six dialects. `seen` says that what a group holds
 /// is asked for.
 pub open spec fn read_perl(d: Dialect, p: Text, f: Flags, seen: bool) -> Option<Pattern> {
     match unquoted(d, p, false) {

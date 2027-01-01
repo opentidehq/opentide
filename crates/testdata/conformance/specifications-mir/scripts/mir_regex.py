@@ -27,7 +27,7 @@ Span = tuple[int, int]
 State = tuple[int, tuple]
 """A place in the text, and what each group holds."""
 
-DIALECTS = ("re2", "pcre", "java", "lucene", "rust", "oniguruma")
+DIALECTS = ("re2", "pcre", "java", "lucene", "rust", "oniguruma", "kusto")
 MOST = 1000
 """The greatest count of a repetition."""
 
@@ -176,7 +176,7 @@ class Reader:
 
     def unquoted(self, p: str) -> list[tuple[str, bool]]:
         r"""The characters, each with whether `\Q…\E` quotes it."""
-        if self.d not in ("re2", "pcre", "java"):
+        if self.d not in ("re2", "pcre", "java", "kusto"):
             return [(c, False) for c in p]
         out, i, quoted = [], 0, False
         while i < len(p):
@@ -275,7 +275,7 @@ class Reader:
                 f["s"] = on
             elif c == "m" or (c == "s" and self.d != "oniguruma"):
                 f[c] = on
-            elif (c == "x" and self.d != "re2") or (c == "U" and self.d in ("re2", "rust")):
+            elif (c == "x" and self.d not in ("re2", "kusto")) or (c == "U" and self.d in ("re2", "rust", "kusto")):
                 f[c] = on
             else:
                 raise NotRead(f"the flag {c!r}")
@@ -336,7 +336,7 @@ class Reader:
             if self.d == "java" and self.groups != before:
                 raise NotRead("a group in an atomic one, which Java leaves set where it fails")
             return ("atomic", tree)
-        if self.take("(?<") or (self.d in ("re2", "pcre", "rust") and self.take("(?P<")):
+        if self.take("(?<") or (self.d in ("re2", "pcre", "rust", "kusto") and self.take("(?P<")):
             return self.group(f, self.name())
         if self.comes("(?") or self.comes("(*"):
             raise NotRead("a kind of group")
@@ -376,7 +376,7 @@ class Reader:
         if self.at() and (self.at() in "*+?" or (self.comes("{") and self.at(1) and self.at(1) in "0123456789, ")):
             raise NotRead("a repetition of a repetition")
         self.allowed(tree, low, high, how)
-        return ("repeat", tree, low, high, how, self.d in ("re2", "rust"))
+        return ("repeat", tree, low, high, how, self.d in ("re2", "rust", "kusto"))
 
     def allowed(self, tree: Tree, low: int, high: int | None, how: str) -> None:
         """Whether the engines agree with this text on the repetition."""
@@ -393,7 +393,7 @@ class Reader:
             return
         if high is not None or low > 1:
             raise NotRead("a count of what can be empty")
-        if self.d in ("re2", "rust") and somewhere(tree, lambda x: x[0] == "repeat" and x[4] == "lazy"):
+        if self.d in ("re2", "rust", "kusto") and somewhere(tree, lambda x: x[0] == "repeat" and x[4] == "lazy"):
             raise NotRead("a lazy repetition in a repetition of what can be empty")
         if held and (self.d == "oniguruma" or (self.d == "java" and most == 0)):
             raise NotRead("a group in a repetition of what can be empty")
@@ -455,7 +455,7 @@ class Reader:
         """The character that an escape stands for, behind its backslash."""
         c, d = self.at(), self.d
         letters = {"a": "\a", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
-        if d in ("re2", "rust", "oniguruma"):
+        if d in ("re2", "rust", "oniguruma", "kusto"):
             letters["v"] = "\v"
         if d in ("pcre", "java", "oniguruma"):
             letters["e"] = "\x1b"
@@ -514,7 +514,7 @@ class Reader:
             if name not in CATEGORIES or f["case"] != "exact":
                 raise NotRead("a property, or one without regard to letter case")
             return Set(named=[(name, no)])
-        if d == "rust":
+        if d in ("rust", "kusto"):
             return Set(named=[({"d": "digit", "w": "word", "s": "space"}[low], no)])
         items = {"d": DIGITS, "w": WORD, "s": singles(SPACES[d]), "h": singles(HORIZONTAL), "v": singles(VERTICAL)}[low]
         if low == "w" and d == "re2" and f["case"] == "simple":
@@ -525,7 +525,7 @@ class Reader:
 
     def posix(self, f: dict) -> Set | None:
         """`[:alpha:]` and its like, where one comes."""
-        if not self.comes("[") or self.d not in ("re2", "pcre"):
+        if not self.comes("[") or self.d not in ("re2", "pcre", "kusto"):
             if self.comes("[") and not (self.d == "rust" and self.comes("[:")):
                 raise NotRead("a class in a class")
             if not self.comes("["):
@@ -539,7 +539,7 @@ class Reader:
             k += 1
         name = "".join(self.at(x) for x in range(2, k))
         no, name = name.startswith("^"), name.removeprefix("^")
-        if self.at(k) != ":" or self.at(k + 1) != "]" or name not in POSIX or (no and (f["case"] != "exact" or self.d == "pcre")):
+        if self.at(k) != ":" or self.at(k + 1) != "]" or name not in POSIX or (no and (f["case"] != "exact" or self.d in ("pcre", "kusto"))):
             raise NotRead("a POSIX class")
         self.i += k + 2
         if self.d == "pcre" and f["case"] != "exact" and name in ("upper", "lower"):
@@ -558,7 +558,7 @@ class Reader:
         if self.end():
             raise NotRead("a class that does not end")
         c = self.at()
-        if not c and self.d == "re2":
+        if not c and self.d in ("re2", "kusto"):
             raise NotRead("a quoted character in a class")
         if c and c in "&~" and self.at(1) == c and d not in ("re2", "pcre"):
             raise NotRead("an operator between classes")
@@ -571,7 +571,7 @@ class Reader:
         d, out = self.d, Set(case=f["case"])
         out.negated = self.take("^")
         first, posix, upper = True, False, False
-        if d in ("java", "oniguruma") and self.at() == "]":
+        if d in ("java", "oniguruma", "kusto") and self.at() == "]":
             raise NotRead("a class that starts with ]")
         while first or not self.take("]"):
             if self.at() == "-" and ((not first and self.at(1) != "]") or self.at(1) == "-"):
@@ -608,6 +608,7 @@ PLACES = {
     # `^`, `$`, both under the flag `m`, and `\Z`.
     "re2": ("start", "end", "after_newline", "before_newline", ""),
     "rust": ("start", "end", "after_newline", "before_newline", ""),
+    "kusto": ("start", "end", "after_newline", "before_newline", ""),
     "pcre": ("start", "last_newline", "line_start", "before_newline", "last_newline"),
     "java": ("start", "last_line_end", "java_line_start", "java_line_end", "last_line_end"),
     "oniguruma": ("line_start", "ruby_line_end", "line_start", "ruby_line_end", "last_newline"),
@@ -772,7 +773,7 @@ def read(
         if lucene.i < len(pattern) or set(flags) - {"s"}:
             raise NotRead("a flag, or a parenthesis that closes nothing")
         return tree, 0, {}
-    if set(flags) - set("sm" if dialect == "re2" else "smx") or (dialect == "oniguruma" and every):
+    if set(flags) - set("sm" if dialect in ("re2", "kusto") else "smx") or (dialect == "oniguruma" and every):
         raise NotRead("a flag, or every match of Oniguruma")
     given = {"case": case, "U": False, **{letter: letter in flags for letter in "smx"}}
 
@@ -801,6 +802,8 @@ def read(
         if dialect == "oniguruma" and reader.names:
             # Only a reference by number stops the reading above and not this one.
             raise NotRead("a reference by number where a group has a name")
+    if dialect == "kusto" and every and width(reader.tree)[0] == 0:
+        raise NotRead("every match of what can be empty, which Kusto looks for inside a character")
     return reader.tree, reader.groups, reader.names
 
 
@@ -935,7 +938,7 @@ def matches(
     at, last = 0, -1
     while at <= n:
         found = next(((at, *x) for x in matcher.outcomes(tree, (at, none))), None)
-        if found is None or (found[1] == at == last and dialect in ("re2", "rust")):
+        if found is None or (found[1] == at == last and dialect in ("re2", "rust", "kusto")):
             at += 1
             continue
         yield ((at, found[1]), *found[2][1:])
