@@ -1025,7 +1025,8 @@ pub open spec fn allowed(op: Operator, sort: Sort) -> bool {
 
 // Patterns. Each is what its operator matches, written for the regular
 // expressions or the globs of a module. What a glob and a path are written as
-// is in `globbed`, and what they find is `fnmatch`'s.
+// is in `globbed`. `found` proves that it finds what `fnmatch` and `is_under` say,
+// so that [`how`] asks a glob and a path for what the C library and `pmatch` do.
 /// Whether a glob has a `\` that a module's globs and `fnmatch` read two ways.
 /// Both read one before `\`, `*` or `?` as that character. Before any other
 /// character `fnmatch` reads the character alone and a module's globs keep the
