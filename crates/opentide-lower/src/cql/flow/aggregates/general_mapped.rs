@@ -11,22 +11,22 @@
 #![cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, as_map, is_order};
 use opentide_semantics::json as formal;
+use opentide_semantics::kept_columns::{lemma_left, lemma_listed, lemma_over};
 use opentide_semantics::keys::{Group, those};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::kept_columns::{lemma_left, lemma_listed, lemma_over};
 use opentide_semantics::nodes::staying;
 use opentide_semantics::value::{Record, Text, Value, holds, over, value_at};
 use vstd::prelude::*;
 
 use super::super::super::meaning::column_of;
 use super::super::super::stages::Events;
+use super::super::super::stages::aggregates;
 use super::super::super::stages::read::aggregates::{Reading, alone, as_function};
 use super::super::super::stages::read::columns::rows_asked;
-use super::super::super::stages::aggregates;
 use super::super::columns::lemma_columns_apart;
 use super::super::folds::Said;
-use super::groups::{can_group, text_said};
+use super::super::folds_noughts::set_names;
 use super::super::maps::{last_of, lemma_drops, lemma_sets, says_map};
 use super::super::ways::by_keys;
 use super::super::{May, Shape, arranged, behind, events, flows, sits, worth_there};
@@ -35,8 +35,8 @@ use super::general::{
     said_part,
 };
 use super::general_meant::{answers, lemma_general_sits, lemma_general_stands};
+use super::groups::{can_group, text_said};
 use super::members::says_in;
-use super::super::folds_noughts::set_names;
 use crate::form::Term;
 use crate::form::Value as _;
 use crate::made::nodes::is_node;
