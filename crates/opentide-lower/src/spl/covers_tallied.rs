@@ -92,8 +92,8 @@ pub(in crate::spl) open spec fn with_times(items: Seq<Item>) -> bool {
 /// What is asked there: each of the rows or of their times, and none a sum.
 spec fn asks_times(asks: Seq<Asked>) -> bool {
     forall|j: int|
-        0 <= j < asks.len() ==> !((#[trigger] asks[j]).function is Sum) && (asks[j].of is Rows
-            || asks[j].of == Of::Field("_time"@))
+        0 <= j < asks.len() ==> !((#[trigger] asks[j]).function is Sum) && !(
+        asks[j].function is Percentile) && (asks[j].of is Rows || asks[j].of == Of::Field("_time"@))
 }
 
 /// Whether a stage is `tstats count where index=main a=b by x`, or that with the first and the
