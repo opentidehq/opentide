@@ -1429,6 +1429,7 @@ pub(super) proof fn lemma_eval_step(
         next == placed && after.s.named() == mid.s.named() || exists|nm: Text|
             after.s.named() == mid.s.named().push((nm, placed)) && #[trigger] refers(next, nm),
         after.text@ == mid.text@,
+        after.names == mid.names,
         (after.aggs is None) == (mid.aggs is None),
     ensures
         inv_cols(start, after, fields, flags.push(r.one), i + 1),

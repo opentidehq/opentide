@@ -154,7 +154,8 @@ pub(super) open spec fn keeps_all_but_carried(before: Lower<'_>, after: Lower<'_
 /// its place: the plans only grow. `x IN (FROM …)` lowers a query, which may push plans of
 /// its own.
 pub(super) open spec fn extends(before: Lower<'_>, after: Lower<'_>) -> bool {
-    before.s.named().is_prefix_of(after.s.named())
+    &&& before.s.named().is_prefix_of(after.s.named())
+    &&& after.names == before.names
 }
 
 /// A lowering step that changes nothing extends.

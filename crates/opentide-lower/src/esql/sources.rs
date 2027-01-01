@@ -1,14 +1,13 @@
-//! `FROM`, `ROW`, `TS`, the subqueries of `FROM`, `FORK` and `LOOKUP JOIN`.
+//! `FROM`, `ROW`, `TS` and the subqueries of `FROM`.
 //!
 //! Verus: pending #5242
 //!
 //! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
 //! `stages::from_command` and `stages::row_command`: see `sources_proof`.
 //! So is a `FROM` with subqueries whose parts know the columns alike: see `several_proof`.
-//! `FORK` and `LOOKUP JOIN` are not.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Does, Field, Join, Pipeline, Source, Step};
+use opentide_esql::reading::{Does, Field, Pipeline, Source, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
@@ -49,8 +48,8 @@ use super::steps::{Been, leads_by, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Keys, Plan, Term, Why};
-use crate::words::{BoxRows, Clash, JoinKind, ListKey, MissingKey};
+use crate::form::{Argument, Boxed, Plan, Term, Why};
+use crate::words::BoxRows;
 
 /// Whether a list has a name.
 #[verus_spec(r =>
@@ -157,6 +156,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
                 &&& final(self).s == old(self).s
+                &&& final(self).names == old(self).names
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut
                 &&& final(self).env.series == of.is_series
@@ -527,6 +527,7 @@ impl Lower<'_> {
                 &&& final(self).text@ == old(self).text@
                 &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {
                     &&& final(self).s == old(self).s
+                    &&& final(self).names == old(self).names
                     &&& final(self).carried == old(self).carried
                     &&& final(self).last_cut == old(self).last_cut
                     &&& final(self).env.series == of.is_series
@@ -597,108 +598,5 @@ impl Lower<'_> {
                 self.unread(step.at, Vec::new())
             }
         }
-    }
-}
-
-impl Lower<'_> {
-    // unproved(pending #5242)
-    pub(super) fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
-        self.carried.clear();
-        pipe.order.clear();
-        pipe.most = None;
-        self.named += 1;
-        let shared = self.s.plan(&format!("fork::{}", self.named), plan, true);
-        let env = self.env.clone();
-        let mut branches = Vec::new();
-        for (n, branch) in of.iter().enumerate() {
-            self.env = env.clone();
-            self.carried.clear();
-            let made = self.pipeline(branch, Some(shared.again()), &mut Pipe::default());
-            let tag = Term::text(&format!("fork{}", n + 1));
-            let made = made.map(vec![("_fork".to_owned(), tag)]);
-            let mut after = std::mem::take(&mut self.env);
-            after
-                .columns
-                .insert("_fork".to_owned(), Column::made("_fork", Ty::Text, true));
-            branches.push((made, after));
-        }
-        self.carried.clear();
-        self.united(branches)
-    }
-
-    /// `LOOKUP JOIN`.
-    // unproved(pending #5242)
-    pub(super) fn lookup(&mut self, plan: Plan, at: ByteSpan, join: &Join, rest: &[Step]) -> Plan {
-        // The columns a result shows must be known: those the later commands
-        // name, up to one that lists all it gives.
-        let shown = rest.iter().any(|c| match &c.does {
-            Does::Stats(of) => !of.is_inline,
-            Does::Keep(of) => Self::patterns(of).is_some_and(|(_, patterns)| patterns.is_empty()),
-            _ => false,
-        });
-        let (Some(lookup), true) = (&join.lookup, shown) else {
-            self.env.open = true;
-            self.env.ecs = false;
-            self.env.columns.forget();
-            let args = self.given(&join.parts);
-            return self.boxed_stage(at, &join.name, args, BoxRows::Any, vec![plan], None);
-        };
-        let on = &lookup.on;
-        let later = match (rest.first(), rest.last()) {
-            (Some(first), Some(last)) => first.names.0..last.names.1,
-            _ => 0..0,
-        };
-        let mut read: Vec<String> = self
-            .names
-            .get(later)
-            .unwrap_or_default()
-            .iter()
-            .filter(|n| !n.contains('*') && !on.contains(n))
-            .cloned()
-            .collect();
-        read.sort_unstable();
-        read.dedup();
-        let table = Plan::reference(
-            &self.of(lookup.index),
-            on.iter().chain(&read).map(|n| stored(n)).collect(),
-        );
-        self.named += 1;
-        let own = |name: &str| format!("$lookup.{}.{name}", self.named);
-        let set = on
-            .iter()
-            .chain(&read)
-            .map(|name| (own(name), Term::field(&stored(name), None)))
-            .collect();
-        let table = table.project(set, Vec::new());
-        let keys = on
-            .iter()
-            .map(|name| {
-                let left = self.env.column(name).stored;
-                (Term::field(&left, None), Term::field(&own(name), None))
-            })
-            .collect();
-        let keys = Keys::By(
-            keys,
-            MissingKey::Alone.into(),
-            Some(ListKey::Missing.into()),
-        );
-        let joined = Plan::join(JoinKind::Left, plan, table, keys)
-            .clash(Clash::Left)
-            .at(self.s.place(at), self.s.via());
-        let mut set = Vec::new();
-        for name in &read {
-            let left = self.env.column(name);
-            let right = Term::field(&own(name), None);
-            let why = self.unknown("lookup", Some(name));
-            set.push((
-                stored(name),
-                Term::open(&why, right, Term::field(&left.stored, None)),
-            ));
-        }
-        for name in read {
-            let column = Column::made(&name, Ty::Unknown, false);
-            self.env.columns.insert(name, column);
-        }
-        joined.map(set)
     }
 }

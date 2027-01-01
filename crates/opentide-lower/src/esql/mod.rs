@@ -57,6 +57,9 @@ mod fits;
 mod fits_call;
 #[cfg(verus_keep_ghost)]
 mod flags_proof;
+mod forked;
+#[cfg(verus_keep_ghost)]
+mod forked_proof;
 #[cfg(verus_keep_ghost)]
 mod keyed_proof;
 #[cfg(verus_keep_ghost)]
@@ -68,6 +71,9 @@ mod limited_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
+mod looked;
+#[cfg(verus_keep_ghost)]
+mod looked_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
 mod matched_proof;
@@ -118,6 +124,8 @@ mod stats_proof;
 mod stats_values;
 mod stats_whole;
 mod steps;
+#[cfg(verus_keep_ghost)]
+mod tagged_proof;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;

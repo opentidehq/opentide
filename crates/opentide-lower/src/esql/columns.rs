@@ -187,7 +187,7 @@ proof fn lemma_last_piece(pieces: Seq<Text>, name: Text, from: int)
     ensures
         r@ == of@,
 )]
-fn chars_of(of: &str) -> Vec<char> {
+pub(super) fn chars_of(of: &str) -> Vec<char> {
     let mut all = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>
         invariant
@@ -467,6 +467,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             final(self).carried == old(self).carried,
             final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
     )]
@@ -874,7 +875,10 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
-            final(self).s == old(self).s || keeps(*old(self), *final(self)),
+            final(self).s == old(self).s && final(self).names == old(self).names || keeps(
+                *old(self),
+                *final(self),
+            ),
             all_named(clauses@) && all_there(stages_clauses(clauses@)) ==> {
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series
