@@ -748,8 +748,8 @@ pub(super) fn mark_copied(source: &mut Source, stages: &mut [Stage]) {
 /// [`mark_copied`] of stages over a table of which `outer` says whether a column may be a
 /// copy, and whose reader makes rows of the columns `after`. It gives the columns of that table that
 /// are made rows of.
-// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
-#[verus_verify(external_body)]
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered; Verus reads no
+// `dyn Fn`
 fn mark(
     outer: &dyn Fn(&str) -> bool,
     stages: &mut [Stage],
