@@ -57,6 +57,7 @@ use super::page::{rows_fit, same_picked};
 use super::paired::{Link, spine};
 use super::plans::{
     are_behind, are_gathered, are_steps, ends_there, has_copies, keeps_once, only_filters,
+    zeros_put,
 };
 use super::query::{Events, Outcomes, Window, WindowKind};
 use super::steps::is_over;
@@ -248,6 +249,7 @@ pub(super) open spec fn is_joined_up(
     grouped: bool,
 ) -> bool {
     &&& only_filters(events, join.last)
+    &&& zeros_put(l, query, events, join.last)
     &&& grows(l, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.tail.len() == 0

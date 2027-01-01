@@ -332,6 +332,18 @@ pub(super) open spec fn put_on(
     &&& each_put(was, is, tests, n)
 }
 
+/// Whether the inputs have the filters of the zero values that `match` asks for
+/// ([`zero_filters_of`]), each on those that it stands on, and no other more.
+pub(super) open spec fn zeros_put(l: Lowering, query: Query, was: Events, is: Events) -> bool {
+    &&& query.matched@.len() == 0 ==> is == was
+    &&& query.matched@.len() > 0 ==> exists|
+        keys: Seq<String>,
+        by: Seq<int>,
+        tests: Seq<(Vec<usize>, Predicate)>,
+    | #[trigger]
+        zero_filters_of(l, query, keys, by, tests) && put_on(was, is, tests, tests.len() as int)
+}
+
 /// Whether a filter of an input is the one of a test that stands on it.
 pub(super) open spec fn is_put(
     tests: Seq<(Vec<usize>, Predicate)>,
@@ -932,7 +944,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             only_filters(events, r),
-            parts.matched@.len() == 0 ==> r == events,
+            zeros_put(*self, *parts, events, r),
     )]
     fn with_zeros<'p>(&self, parts: &Query, mut events: Events<'p>) -> Events<'p> {
         self.zero_filters(parts, &mut events);
