@@ -17,7 +17,6 @@ mod context;
 #[cfg(verus_keep_ghost)]
 mod kinds;
 mod read;
-#[cfg(verus_keep_ghost)]
 #[doc(hidden)]
 pub mod seen_to;
 #[cfg(test)]

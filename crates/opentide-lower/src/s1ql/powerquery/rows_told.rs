@@ -667,6 +667,35 @@ proof fn lemma_filter_over(r: Record, set: Record, f: spec_fn((Text, Value)) -> 
     }
 }
 
+/// A name that a query writes, or that the reader makes, is read from no column of the
+/// lowering's own.
+proof fn lemma_name_theirs(name: Text, column: Text)
+    requires
+        read_name(name),
+        read_from(name, column),
+    ensures
+        !is_ours(column),
+{
+    reveal_strlit("$time");
+    if column != name {
+        let k = column.len() as int;
+        assert(name[k] == '.');
+        assert(column[0] == name.take(k)[0]);
+        if name == "$time"@ {
+            assert("$time"@[k] != '.');
+        }
+    }
+}
+
+/// The column that such a name is has such a name.
+proof fn lemma_name_column(name: Text)
+    requires
+        read_name(name),
+    ensures
+        read_name(column_of(name)),
+{
+}
+
 /// Columns of the lowering's own beside those of a row change nothing of what is read.
 pub proof fn lemma_alike_over(a: Record, set: Record)
     requires
@@ -696,7 +725,7 @@ pub proof fn lemma_alike_over(a: Record, set: Record)
             b,
             c,
         ) && value_at(a, c) == value_at(b, c) by {
-            assert(!is_ours(c));
+            lemma_name_theirs(name, c);
             lemma_listed(set, c);
             if has_name(set, c) {
                 let j = choose|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0 == c;
@@ -708,28 +737,16 @@ pub proof fn lemma_alike_over(a: Record, set: Record)
     }
 }
 
-/// The names that the reader makes, and a search reads, are read of no column of the lowering's.
+/// The names that the reader makes, and a search reads, are such names.
 proof fn lemma_read_names()
     ensures
         read_name("message"@),
-        read_name(column_of("timestamp"@)),
+        read_name("timestamp"@),
 {
     reveal_strlit("message");
     reveal_strlit("timestamp");
-    reveal_strlit("$time");
-    assert forall|c: Text| #[trigger] read_from("message"@, c) implies !is_ours(c) by {
-        assert("message"@[0] == 'm');
-        if c != "message"@ {
-            assert(c.len() > 0 && "message"@.take(c.len() as int) == c);
-            assert(c[0] == "message"@.take(c.len() as int)[0]);
-        }
-    }
-    assert(column_of("timestamp"@) == "$time"@);
-    assert forall|c: Text| #[trigger] read_from("$time"@, c) implies !is_ours(c) by {
-        if c != "$time"@ {
-            assert("$time"@[c.len() as int] == '.');
-        }
-    }
+    assert("message"@[0] == 'm');
+    assert("timestamp"@[0] == 't');
 }
 
 // ---- The same of each part
@@ -748,10 +765,11 @@ proof fn lemma_one_reads(of: Seq<Part>, i: int)
 proof fn lemma_read_alike(q: Asked, r: Record, name: Text)
     requires
         reads_same(q.row, r),
-        read_name(column_of(name)),
+        read_name(name),
     ensures
         meaning::read(of_row(q, r), name) == meaning::read(q, name),
 {
+    lemma_name_column(name);
     assert(cell(q.row, column_of(name)) == cell(r, column_of(name)));
 }
 
