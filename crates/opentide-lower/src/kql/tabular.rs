@@ -18,6 +18,8 @@ use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
 use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
+use super::picked::beside::{Walked, is_walked_beside, lemma_beside};
+#[cfg(verus_keep_ghost)]
 use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
 use super::picked::{greatest_of, picked_by, shown_of};
@@ -61,6 +63,7 @@ mod parse;
 mod parse_regex;
 mod parse_typed;
 pub(in crate::kql) mod picked;
+mod picks_beside;
 mod printed;
 mod renamed;
 mod sources;
@@ -380,6 +383,16 @@ impl Kql<'_> {
                                     )
                                 };
                             lemma_picked(*old(self), was, row0, *self, row1, *of, made, r);
+                            lemma_walked(ordered, *old(self), was, *self, r, *of);
+                        }
+                        return r;
+                    }
+                    if picks_beside::is_picked_beside(&table, keys, aggs) {
+                        let r = self.picks_beside_rows(table, keys, aggs, of);
+                        proof! {
+                            let walked = choose|walked: Walked|
+                                #[trigger] is_walked_beside(*old(self), was, *self, r, keys@, aggs@, walked);
+                            lemma_beside(*old(self), was, *self, *of, walked, r);
                             lemma_walked(ordered, *old(self), was, *self, r, *of);
                         }
                         return r;
