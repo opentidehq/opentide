@@ -78,7 +78,7 @@ pub open spec fn dead(part: Tree, sep: Class, rest: Tree, s: Text, st: State) ->
         ).len() == 0 && outcomes(rest, s, place(q, st)).len() == 0
 }
 
-proof fn lemma_each_joined(a: Seq<State>, b: Seq<State>, then: spec_fn(State) -> Seq<State>)
+pub proof fn lemma_each_joined(a: Seq<State>, b: Seq<State>, then: spec_fn(State) -> Seq<State>)
     ensures
         each(a + b, then) == each(a, then) + each(b, then),
     decreases a.len(),
@@ -104,7 +104,7 @@ proof fn lemma_each_head(a: Seq<State>, then: spec_fn(State) -> Seq<State>)
 }
 
 /// From a separator, or the end, there is nothing.
-proof fn lemma_dead(
+pub proof fn lemma_dead(
     part: Tree,
     sep: Class,
     rest: Tree,
