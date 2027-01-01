@@ -53,8 +53,8 @@ use opentide_semantics::canonical::has_key;
 use super::super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{
-    ceil_of, double, floor_of, half_of, is_math, math_given, math_of, round_given, round_of,
-    unless_past, written_or,
+    ceil_of, double, floor_of, half_of, is_math, math_given, math_of, no_bool, round_given,
+    round_of, unless_past, written_or,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::open_name;
@@ -494,11 +494,12 @@ pub proof fn lemma_how_not_list(q: Asked, how: u8, c: Value)
 {
 }
 
-/// A value as a double is the cast of the number it is, whatever is cut off a whole one.
+/// A value as a double is the cast of the number it is, whatever is cut off a whole one:
+/// of what is left without the booleans.
 #[verifier::spinoff_prover]
 pub proof fn lemma_double_kind(v: Value)
     ensures
-        as_kind(v, Kind::Real, None) == double(v),
+        as_kind(no_bool(v), Kind::Real, None) == double(v),
 {
 }
 

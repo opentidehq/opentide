@@ -1005,6 +1005,31 @@ pub(in crate::kql) open spec fn parses_regex(
     }
 }
 
+/// The same of what the text comes to: its stop, or what its value has as a text, null none.
+pub(in crate::kql) open spec fn regex_of_value(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    row: Record,
+    v: Fate<Value>,
+    g: Fate<Seq<Record>>,
+) -> bool {
+    match v {
+        Err(stop) => g == Err::<Seq<Record>, Stop>(stop),
+        Ok(v) => parses_regex(
+            q,
+            t,
+            p,
+            row,
+            match v {
+                Value::Str(s) => s,
+                _ => Seq::empty(),
+            },
+            g,
+        ),
+    }
+}
+
 /// The same of the row with this number: of its text, the value as a `string`.
 pub(in crate::kql) open spec fn regex_at(
     q: Asked,
@@ -1016,26 +1041,13 @@ pub(in crate::kql) open spec fn regex_at(
     decreases e, 3nat,
 {
     |i: int, g: Fate<Seq<Record>>|
-        exists|v: Fate<Value>| #[trigger]
+        exists|v: Fate<Value>|
             converted(
                 on_row(q, t, rows[i]),
                 value(on_row(q, t, rows[i]), e),
                 type_of(on_row(q, t, rows[i]), e),
                 Type::Str,
-            )(v) && match v {
-                Err(stop) => g == Err::<Seq<Record>, Stop>(stop),
-                Ok(v) => parses_regex(
-                    on_row(q, t, rows[i]),
-                    t,
-                    p,
-                    rows[i],
-                    match v {
-                        Value::Str(s) => s,
-                        _ => Seq::empty(),
-                    },
-                    g,
-                ),
-            }
+            )(v) && #[trigger] regex_of_value(on_row(q, t, rows[i]), t, p, rows[i], v, g)
 }
 
 /// What `parse kind=regex` makes of rows, row by row.

@@ -828,6 +828,10 @@ pub(super) fn nothing_of(to: Type) -> Term {
             && (!flagged(p) ==> forall|w: World, at: Scope, s: Comes|
                 texts(s) && #[trigger] worth_any(w, of, at, s)
                     ==> worth_any(w, x, at, extracted_all(s, p)))),
+        r matches Some(x) ==> no_constant(x.formal()),
+        r is None ==> (constant_text(*pattern) matches Some(p) ==> groups_counted(p) != Some(
+            1nat,
+        ) || may_skip(p)),
 )]
 pub(super) fn extract_all(pattern: &Term, of: Term) -> Option<Term> {
     let pattern = text_of(pattern)?;
@@ -855,6 +859,13 @@ pub(super) fn extract_all(pattern: &Term, of: Term) -> Option<Term> {
         reveal_strlit("row");
         assert(args =~= seq![a]);
         lemma_made_capture_all(m0, m1, m2, m3, m4, x, args, pattern, case, 1);
+        // The call is no constant, and the keys put on it make it none.
+        lemma_call_is_no_constant(m0, "capture"@, each_written_out(args));
+        reveal_strlit("const");
+        reveal_strlit("pattern");
+        reveal_strlit("dialect");
+        reveal_strlit("case");
+        reveal_strlit("group");
         if !flagged(written) {
             assert forall|w: World, at: Scope, s: Comes|
                 texts(s) && #[trigger] worth_any(w, a, at, s)
@@ -866,12 +877,32 @@ pub(super) fn extract_all(pattern: &Term, of: Term) -> Option<Term> {
     Some(x)
 }
 
+verus! {
+
+/// Whether a character may leave what stands before it out of a match.
+pub(in crate::kql) open spec fn skips(c: char) -> bool {
+    c == '|' || c == '?' || c == '*' || c == '{'
+}
+
+/// Whether a pattern has such a character. A guess: nothing is said of groups.
+pub(in crate::kql) open spec fn may_skip(pattern: Text) -> bool {
+    exists|i: int| 0 <= i < pattern.len() && skips(#[trigger] pattern[i])
+}
+
+} // verus!
 /// Whether a pattern has what may leave a group out of a match.
-// unproved(no-promise): a guess by the characters; what comes of a match is
-// proved of the call, whichever it says.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == may_skip(pattern@),
+)]
 fn may_skip_the_group(pattern: &str) -> bool {
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == pattern@,
+            forall|i: int| 0 <= i < iter.index() ==> !skips(#[trigger] pattern@[i]),
+    ))]
     for c in pattern.chars() {
+        proof! { assert(c == pattern@[iter.index() as int]); }
         if c == '|' || c == '?' || c == '*' || c == '{' {
             return true;
         }
@@ -2236,17 +2267,25 @@ fn rewritten(of: &str) -> Option<String> {
     Some(out)
 }
 
+verus! {
+
+/// How many groups [`groups`] counts in a pattern: `None` for one that is not read, or that
+/// takes more steps than an evaluation has. Which patterns those are is not said.
+pub(in crate::kql) uninterp spec fn groups_counted(pattern: Text) -> Option<nat>;
+
+} // verus!
 /// How many groups of a pattern take a part of the text; `None` for one that is not read.
+// unproved(library): that the count is a function of the pattern alone, which `groups_counted`
+// names, follows from `pattern_groups` having no other input; the rest is its own contract.
+#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r matches Some(many) ==> (read_pattern(Dialect::Kusto, pattern@, Seq::empty(), Case::Exact, Asks::First) matches Some(of)
+        r is Some == groups_counted(pattern@) is Some,
+        r matches Some(many) ==> groups_counted(pattern@) == Some(many as nat)
+            && (read_pattern(Dialect::Kusto, pattern@, Seq::empty(), Case::Exact, Asks::First) matches Some(of)
             && of.groups == many),
 )]
 pub(super) fn groups(pattern: &str) -> Option<usize> {
-    proof! {
-        reveal_strlit("");
-        assert(""@ =~= Seq::<char>::empty());
-    }
     pattern_groups(Dialect::Kusto, pattern, "", Case::Exact, Asks::First)
 }
 

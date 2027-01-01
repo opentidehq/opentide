@@ -22,7 +22,8 @@ use super::meaning::tables::named::{
     same_but_nulls,
 };
 use super::meaning::tables::parsed::{
-    parse_at, parse_rows, parses, parses_text, sets_piece, with_pieces,
+    parse_at, parse_rows, parses, parses_regex, parses_text, regex_at, regex_of_value, regex_row,
+    regex_rows, sets_piece, with_pieces,
 };
 use super::meaning::tables::rows::{
     Rows, exactly, in_any_order, in_order_of, names_of, only_columns, picks, refused, reorders,
@@ -107,7 +108,11 @@ pub(in crate::kql) open spec fn items_each(q: Asked, t: Tabled, s: Stage) -> Eac
 
 /// What a `parse` says of each row.
 pub(in crate::kql) open spec fn parse_each(q: Asked, t: Tabled, p: Parse, e: Expr) -> Each {
-    |rows: Seq<Record>| parse_at(q, t, p, e, rows)
+    if p.regex {
+        |rows: Seq<Record>| regex_at(q, t, p, e, rows)
+    } else {
+        |rows: Seq<Record>| parse_at(q, t, p, e, rows)
+    }
 }
 
 /// What a stage that goes row by row makes of rows.
@@ -899,6 +904,95 @@ proof fn lemma_text_same(
 {
 }
 
+/// A row of `kind=regex` is the same of tables that differ in their rows alone.
+proof fn lemma_regex_row_same(
+    a: Tabled,
+    b: Tabled,
+    parts: Seq<Piece>,
+    row: Record,
+    got: Seq<Value>,
+    n: nat,
+)
+    requires
+        a.stored == b.stored,
+    ensures
+        regex_row(a, parts, row, got, n) == regex_row(b, parts, row, got, n),
+    decreases n,
+{
+    if 0 < n <= parts.len() {
+        lemma_regex_row_same(a, b, parts, row, got, (n - 1) as nat);
+    }
+}
+
+/// So is what it makes of each.
+proof fn lemma_regex_same(q: Asked, a: Tabled, b: Tabled, p: Parse, e: Expr, rows: Seq<Record>)
+    requires
+        a == (Tabled { may: a.may, ..b }),
+    ensures
+        regex_at(q, a, p, e, rows) == regex_at(q, b, p, e, rows),
+{
+    assert forall|i: int, g: Fate<Seq<Record>>| #[trigger]
+        regex_at(q, a, p, e, rows)(i, g) == regex_at(q, b, p, e, rows)(i, g) by {
+        lemma_regex_one_way(q, a, b, p, e, rows, i, g);
+        lemma_regex_one_way(q, b, a, p, e, rows, i, g);
+    }
+    assert(regex_at(q, a, p, e, rows) =~= regex_at(q, b, p, e, rows));
+}
+
+proof fn lemma_regex_one_way(
+    q: Asked,
+    a: Tabled,
+    b: Tabled,
+    p: Parse,
+    e: Expr,
+    rows: Seq<Record>,
+    i: int,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        a == (Tabled { may: a.may, ..b }),
+    ensures
+        regex_at(q, a, p, e, rows)(i, g) ==> regex_at(q, b, p, e, rows)(i, g),
+{
+    let one = on_row(q, a, rows[i]);
+    assert(one == on_row(q, b, rows[i]));
+    if regex_at(q, a, p, e, rows)(i, g) {
+        let v = choose|v: Fate<Value>|
+            converted(one, value(one, e), type_of(one, e), Type::Str)(v)
+                && #[trigger] regex_of_value(one, a, p, rows[i], v, g);
+        if let Ok(x) = v {
+            let s = match x {
+                Value::Str(s) => s,
+                _ => Seq::empty(),
+            };
+            lemma_regex_text_same(one, a, b, p, rows[i], s, g);
+        }
+        assert(regex_of_value(one, b, p, rows[i], v, g));
+    }
+}
+
+proof fn lemma_regex_text_same(
+    q: Asked,
+    a: Tabled,
+    b: Tabled,
+    p: Parse,
+    row: Record,
+    s: Text,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        a.stored == b.stored,
+        parses_regex(q, a, p, row, s, g),
+    ensures
+        parses_regex(q, b, p, row, s, g),
+{
+    let n = p.parts@.len();
+    assert forall|got: Seq<Value>| #[trigger]
+        regex_row(a, p.parts@, row, got, n) == regex_row(b, p.parts@, row, got, n) by {
+        lemma_regex_row_same(a, b, p.parts@, row, got, n);
+    }
+}
+
 /// `parse` goes along where it asks each row alone.
 proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
@@ -916,12 +1010,21 @@ proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
         if let Some(e) = p.of {
             let one = parse_each(q, has, p, e);
             lemma_rows_turn(one);
-            assert forall|rows: Seq<Record>| #[trigger]
-                parse_at(q, has, p, e, rows) == parse_at(q, may, p, e, rows) by {
-                lemma_parse_same(q, has, may, p, e, rows);
+            if p.regex {
+                assert forall|rows: Seq<Record>| #[trigger]
+                    regex_at(q, has, p, e, rows) == regex_at(q, may, p, e, rows) by {
+                    lemma_regex_same(q, has, may, p, e, rows);
+                }
+                assert(regex_rows(q, has, p, e) =~= by_each(one));
+                assert(regex_rows(q, may, p, e) =~= by_each(one));
+            } else {
+                assert forall|rows: Seq<Record>| #[trigger]
+                    parse_at(q, has, p, e, rows) == parse_at(q, may, p, e, rows) by {
+                    lemma_parse_same(q, has, may, p, e, rows);
+                }
+                assert(parse_rows(q, has, p, e) =~= by_each(one));
+                assert(parse_rows(q, may, p, e) =~= by_each(one));
             }
-            assert(parse_rows(q, has, p, e) =~= by_each(one));
-            assert(parse_rows(q, may, p, e) =~= by_each(one));
             lemma_then_along(has.may, may.may, by_each(one));
         }
     }

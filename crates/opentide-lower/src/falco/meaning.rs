@@ -61,6 +61,10 @@ use super::Definitions;
 #[cfg(verus_keep_ghost)]
 use super::field::{Many, Transformer, Ty};
 #[cfg(verus_keep_ghost)]
+pub use super::fnmatch::is_globbed;
+#[cfg(verus_keep_ghost)]
+pub use super::globbed::{beyond_glob, glob_regex, under_regex};
+#[cfg(verus_keep_ghost)]
 use super::operator::{Join, Operator, Sign};
 #[cfg(verus_keep_ghost)]
 use crate::called::{after_last, how_many, in_case, over_each, per_text, together};
@@ -1041,11 +1045,9 @@ pub open spec fn allowed(op: Operator, sort: Sort) -> bool {
 }
 
 // Patterns. Each is what its operator matches, written for the regular
-// expressions or the globs of a module by functions that are trusted to.
-/// Whether a glob has a part that a module's globs do not: a bracket, or a `?`,
-/// which is one byte for Falco.
-pub uninterp spec fn beyond_glob(pattern: Text) -> bool;
-
+// expressions or the globs of a module. What a glob and a path are written as
+// is in `globbed`. `found` proves that it finds what `fnmatch` and `is_under` say,
+// so that [`how`] asks a glob and a path for what the C library and `pmatch` do.
 /// Whether a glob has a `\` that a module's globs and `fnmatch` read two ways.
 /// Both read one before `\`, `*` or `?` as that character. Before any other
 /// character `fnmatch` reads the character alone and a module's globs keep the
@@ -1069,12 +1071,6 @@ pub open spec fn needs_a_regex(pattern: Text) -> bool {
     beyond_glob(pattern) || odd_escape(pattern)
 }
 
-/// Whether a path of `pmatch` has a glob character.
-pub open spec fn is_globbed(path: Text) -> bool {
-    exists|i: int|
-        0 <= i < path.len() && (#[trigger] path[i] == '*' || path[i] == '?' || path[i] == '[')
-}
-
 /// Whether two of the paths of a `pmatch` have a glob. libsinsp keeps such
 /// components of the paths in a hash table, and once one of them fits, compares
 /// the next one of the table with the component after it
@@ -1087,17 +1083,30 @@ pub open spec fn two_globbed(paths: Seq<Text>) -> bool {
         )
 }
 
-/// A glob as a regular expression over the whole text (`fnmatch` in the C locale).
-pub uninterp spec fn glob_regex(pattern: Text) -> Option<Text>;
-
-/// A POSIX regular expression as RE2 writes it; `None` where RE2 refuses it.
-pub uninterp spec fn posix_regex(pattern: Text) -> Option<Text>;
-
-/// What matches the paths under one, component by component.
-pub uninterp spec fn under_regex(path: Text) -> Option<Text>;
+/// A `regex` of Falco, which RE2 reads in its POSIX mode, as a module writes it
+/// for the default mode; `None` where the POSIX mode refuses what the default
+/// one takes. What both refuse, such as a count over 1,000 or `[b-a]`, is
+/// written through, and the module's pattern is then one that is not read. The
+/// two modes read a quantifier after a quantifier differently: `x+?` is `(x+)?`
+/// in the POSIX mode, which is how a POSIX pattern is meant, and a lazy `+` in
+/// the default one. So what is written is each item with its first quantifier,
+/// and each one more joined or put around `(?:...)`
+/// ([`posix::item`](super::posix::item)).
+pub open spec fn posix_regex(pattern: Text) -> Option<Text> {
+    match super::posix::level(pattern) {
+        Some((written, rest)) => if rest.len() == 0 {
+            Some(written)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
 
 /// Whether a path has no component, so that every path is under it.
-pub uninterp spec fn is_root(path: Text) -> bool;
+pub open spec fn is_root(path: Text) -> bool {
+    forall|i: int| 0 <= i < path.len() ==> #[trigger] path[i] == '/'
+}
 
 /// The text whose bytes some hexadecimal digits say.
 pub ghost enum Bytes {
@@ -1187,10 +1196,11 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
                 case_of(folds),
                 texts,
             )
-        } else if exists|i: int| 0 <= i < texts.len() && glob_regex(#[trigger] texts[i]) is None {
+        } else if exists|i: int|
+            0 <= i < texts.len() && glob_regex(#[trigger] texts[i], folds) is None {
             How::Beyond
         } else {
-            How::Test(regex("s"@), case_of(folds), each(|s: Text| glob_regex(s)))
+            How::Test(regex("s"@), case_of(folds), each(|s: Text| glob_regex(s, folds)))
         },
         // `^` and `$` also match at line breaks.
         Sign::Regex => if exists|i: int|

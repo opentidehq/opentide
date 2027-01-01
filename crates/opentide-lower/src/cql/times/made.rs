@@ -269,7 +269,7 @@ pub proof fn lemma_window(at: Option<int>)
 /// A value as a whole number of milliseconds, as a time of the module.
 pub proof fn lemma_nanos(v: Value)
     requires
-        !(v is List) && !(v is Map),
+        !(v is List) && !(v is Map) && !(v is Bool),
     ensures
         cast(
             cast(v, Kind::Int, None, Fraction::Missing),

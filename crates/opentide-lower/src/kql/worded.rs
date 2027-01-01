@@ -17,8 +17,8 @@ use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{choice_named, is_call, is_column, is_literal, types_said, values_said};
 use super::frame::{asked, covered, goes_on, ready, values_of};
 use super::meaning::calls::{
-    as_texts, builtin, builtin_type, delimiting, extracted, joined_all, joining, odd_rewrite,
-    replaced_pattern, split_text, substring, swapped_all, trimmed, typed_by,
+    as_texts, builtin, builtin_type, delimiting, extracted, extracted_all, joined_all, joining,
+    odd_rewrite, replaced_pattern, split_text, substring, swapped_all, trimmed, typed_by,
 };
 use super::meaning::texts::text_of;
 use super::meaning::values::{as_written, asks, converted, mapped, of_all};
@@ -29,7 +29,7 @@ use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
 use super::texts::reads::{lemma_comes_all, texts};
 use super::texts::regexes::{plain_pattern, trim_name};
-use super::texts::{cut, mapped_text, reads_group, short};
+use super::texts::{cut, flagged, groups_counted, mapped_text, may_skip, reads_group, short};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
 use super::wording::{Worded, Wording};
@@ -71,6 +71,8 @@ pub(in crate::kql) open spec fn word_named(name: Text, n: nat) -> Option<Wording
         Some(Wording::Trim(false, true))
     } else if n == 3 && name == "extract"@ {
         Some(Wording::Extract)
+    } else if n == 2 && (name == "extract_all"@ || name == "extractall"@) {
+        Some(Wording::ExtractAll)
     } else {
         None
     }
@@ -87,12 +89,13 @@ pub(in crate::kql) open spec fn takes_so_many(word: Wording, n: nat) -> bool {
         Wording::Substring => n == 2 || n == 3,
         Wording::ReplaceString | Wording::ReplaceRegex | Wording::Replace | Wording::Extract => n
             == 3,
+        Wording::ExtractAll => n == 2,
     }
 }
 
 /// The type of what it makes.
 pub(in crate::kql) open spec fn word_type(word: Wording) -> Type {
-    if word is Split || word is Part {
+    if word is Split || word is Part || word is ExtractAll {
         Type::Dyn
     } else {
         Type::Str
@@ -199,6 +202,13 @@ pub(in crate::kql) open spec fn fits_word(
             &&& text(0) matches Some(pattern) && (the_number(types[1], consts[1]) matches Some(n)
                 && 0 <= n && reads_group(pattern, n))
         },
+        // A pattern with one group that takes part in every match, as far as
+        // the code can tell.
+        Wording::ExtractAll => {
+            &&& texts(said[1])
+            &&& text(0) matches Some(pattern) && !flagged(pattern) && groups_counted(pattern)
+                == Some(1nat) && !may_skip(pattern)
+        },
     }
 }
 
@@ -235,6 +245,7 @@ pub(in crate::kql) open spec fn word_value(
         Wording::Replace => replaced_pattern(said[2], text(0), text(1)),
         Wording::Trim(start, end) => trimmed(trim_name(start, end), text(0), said[1]),
         Wording::Extract => extracted(said[2], text(0), number(1) as nat),
+        Wording::ExtractAll => extracted_all(said[1], text(0)),
     }
 }
 
@@ -334,9 +345,11 @@ proof fn lemma_apart(name: Text, n: nat)
         !meaning::calls::is_window(name),
         !super::told_calls::is_a_row(name),
         choice_named(name, n) is None,
-        name != "abs"@ && name != "round"@ && name != "extract_all"@ && name != "extractall"@
-            && name != "bag_pack"@ && name != "pack"@ && name != "pack_dictionary"@ && name
-            != "pack_array"@ && name != "range"@ && name != "array_slice"@,
+        word_named(name, n) != Some(Wording::ExtractAll) ==> name != "extract_all"@ && name
+            != "extractall"@,
+        name != "abs"@ && name != "round"@ && name != "bag_pack"@ && name != "pack"@ && name
+            != "pack_dictionary"@ && name != "pack_array"@ && name != "range"@ && name
+            != "array_slice"@,
         name != "isnull"@ && name != "isnotnull"@ && name != "notnull"@ && name != "isempty"@
             && name != "isnotempty"@ && name != "notempty"@ && name != "not"@ && name != "iff"@
             && name != "iif"@ && name != "case"@ && name != "coalesce"@ && name != "now"@ && name
@@ -363,6 +376,8 @@ proof fn lemma_apart(name: Text, n: nat)
     assert(calls::is_named(calls::Known::Trim(true, false), "trim_start"@));
     assert(calls::is_named(calls::Known::Trim(false, true), "trim_end"@));
     assert(calls::is_named(calls::Known::Extract, "extract"@));
+    assert(calls::is_named(calls::Known::ExtractAll, "extract_all"@));
+    assert(calls::is_named(calls::Known::ExtractAll, "extractall"@));
 }
 
 /// The names here are each their own.
@@ -388,9 +403,16 @@ proof fn lemma_names()
         "trim_start"@ != "substring"@ && "trim_start"@ != "trim_end"@ && "trim_end"@
             != "substring"@,
         "trim_start"@ != "extract"@ && "trim_end"@ != "extract"@ && "trim"@ != "extract"@,
+        "extract_all"@ != "extract"@ && "extract_all"@ != "substring"@ && "extract_all"@
+            != "split"@,
+        "extractall"@ != "extract"@ && "extractall"@ != "substring"@ && "extractall"@ != "split"@,
+        "extract_all"@ != "replace"@ && "extract_all"@ != "replace_regex"@ && "extract_all"@
+            != "replace_string"@ && "extract_all"@ != "trim"@,
+        "extractall"@ != "replace"@ && "extractall"@ != "replace_regex"@ && "extractall"@
+            != "replace_string"@ && "extractall"@ != "trim"@,
 {
     letters!["strcat" "strcat_delim" "split" "substring" "replace_string" "replace_regex" "replace"
-        "trim" "trim_start" "trim_end" "extract"];
+        "trim" "trim_start" "trim_end" "extract" "extract_all" "extractall"];
 }
 
 /// A call that is worded is no other that the proof covers.
@@ -622,6 +644,28 @@ proof fn lemma_extract_means(
     lemma_said(q, args, types, consts);
 }
 
+/// By `extract_all`.
+proof fn lemma_all_means(
+    q: Asked,
+    name: Text,
+    word: Wording,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        is_said_so(q, name, word, args, types, consts, written, typed),
+        word is ExtractAll,
+    ensures
+        means_word(q, name, word, args, types, consts, written, typed),
+{
+    lemma_apart(name, args.len());
+    lemma_names();
+    lemma_said(q, args, types, consts);
+}
+
 /// What KQL means by such a call.
 pub(in crate::kql) proof fn lemma_word_means(
     q: Asked,
@@ -700,6 +744,7 @@ pub(in crate::kql) proof fn lemma_word_means(
         ),
         Wording::Trim(..) => lemma_trim_means(q, name, word, args, types, consts, written, typed),
         Wording::Extract => lemma_extract_means(q, name, word, args, types, consts, written, typed),
+        Wording::ExtractAll => lemma_all_means(q, name, word, args, types, consts, written, typed),
     }
 }
 
@@ -783,7 +828,7 @@ pub(in crate::kql) proof fn lemma_gives_text(
 )
     requires
         !(word is Split) && !(word is Part) && !(word is Strcat) && !(word is Delimited) && !(
-        word is Extract),
+        word is Extract) && !(word is ExtractAll),
     ensures
         gives_text(word_value(q, word, args, types, consts)),
 {

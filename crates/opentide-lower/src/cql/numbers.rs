@@ -39,7 +39,9 @@ use super::filter::text_test;
 use super::given::lemma_argument;
 use super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
-use super::meaning::numbers::{double, half_of, is_math, math_given, round_given, written_or};
+use super::meaning::numbers::{
+    double, half_of, is_math, math_given, no_bool, round_given, written_or,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, args_of, field, other};
 #[cfg(verus_keep_ghost)]
@@ -58,6 +60,7 @@ pub(super) mod formats;
 pub(super) mod held;
 pub(super) mod lasting;
 pub(super) mod made;
+mod no_bool;
 mod parsed;
 pub(super) mod subnets;
 pub(super) mod two;
@@ -345,14 +348,14 @@ impl Lowerer<'_> {
                 worth(w, r, s, double(field(q, name@))),
     )]
     fn as_double(&self, name: &str, place: ByteSpan, cols: &Columns, at: ByteSpan) -> Term {
-        let read = self.read(name, cols, place).0;
+        let read = self.countable(name, cols, place, at);
         proof_decl! { let ghost tested = read; }
         let r = term(&self.s, cast::number(read), at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
                 worth(w, r, s, double(field(q, name@))) by {
                 lemma_double_kind(field(q, name@));
-                assert(worth(w, tested, s, field(q, name@)));
+                assert(worth(w, tested, s, no_bool(field(q, name@))));
             }
         }
         r

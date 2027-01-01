@@ -417,6 +417,7 @@ fn removals_go_before_the_removed_macros_they_call() {
         )),
         from_record: false,
         elsewhere: false,
+        holder: None,
         kept: None,
     };
     let mut snapshots = BTreeMap::new();
@@ -855,6 +856,7 @@ fn a_malformed_call_names_no_macro() {
         recorded: None,
         from_record: false,
         elsewhere: false,
+        holder: None,
         kept: None,
     };
     let on = run.resolver.tenant("prod").unwrap();
