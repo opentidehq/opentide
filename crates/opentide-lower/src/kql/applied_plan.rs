@@ -1567,18 +1567,7 @@ proof fn check_a_renamed_apply_is_covered(
         assert(covers_expand(q, t, x)) by {
             assert forall|rows: Seq<Record>, i: int|
                 (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
-                    < rows.len() implies !disagree(x, #[trigger] rows[i]) && no_list_of_one(
-                x,
-                rows[i],
-            ) by {
-                if disagree(x, rows[i]) {
-                    let j = choose|k: int|
-                        0 <= k < x.lists@.len() && #[trigger] held(x, rows[i], k) is Missing;
-                    let k = choose|k: int|
-                        0 <= k < x.lists@.len() && !(#[trigger] held(x, rows[i], k) is Missing);
-                    assert(j == k);
-                }
-            }
+                    < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
         }
         assert(covers_applied_list(q, t, x));
         reveal(covers_applied_in_place);
