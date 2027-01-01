@@ -23,7 +23,7 @@ use super::sourced::{
     covers_source, covers_tabular, covers_workspace, knows, makes, piped, remembers, same_columns,
     walks_source, walks_tabular,
 };
-use super::staged::{all_apart, at_work, extends, gives, moves_on, sees};
+use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, typed_split};
 use super::tree::{
     Argument, Body, Call, Expr, Function, Name, Of, Primary, Says, Source, Stands, Tabular,
 };
@@ -440,7 +440,7 @@ pub(in crate::kql) proof fn lemma_called_source(
         r.open == bare.open,
         r.order == bare.order,
         r.copies == bare.copies,
-        bare.split@.len() == 0 ==> r.split@.len() == 0,
+        typed_split(bare.split@) ==> typed_split(r.split@),
     ensures
         walks_source(k, after, r, of),
 {
@@ -529,7 +529,7 @@ proof fn lemma_result(
         r.open == bare.open,
         r.order == bare.order,
         r.copies == bare.copies,
-        bare.split@.len() == 0 ==> r.split@.len() == 0,
+        typed_split(bare.split@) ==> typed_split(r.split@),
     ensures
         makes(k, after, r, q, Tabled { given: q.given, ..tt }),
 {

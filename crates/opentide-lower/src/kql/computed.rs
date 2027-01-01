@@ -1437,16 +1437,11 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     ensures
         covers_computed(q, t, x),
 {
-    assert(is_computed(t.columns, x.lists@[0]));
-    assert(name_of(x.lists@[0].0) != hides_as(x, 0)) by {
-        reveal_strlit("list::");
-        assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
-    }
+    check_its_names(q, t, x, e);
+    check_a_row_of_nothing(q, t, x, e);
     assert forall|row: Record| #[trigger] values_covered(q, t, x, row) by {
         check_a_written_values(q, t, x, e, row);
     }
-    let none: Record = Seq::empty();
-    assert(fits_row(q, t, none) && values_covered(q, t, x, none));
     assert forall|y: Expand| #[trigger] reads_hidden(x, y) implies covers_expand(
         q,
         listed_table(q, t, x),
@@ -1454,6 +1449,44 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     ) by {
         check_its_column_is_covered(q, t, x, y);
     }
+}
+
+/// Its name is no other's.
+#[verifier::spinoff_prover]
+proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
+    requires
+        !x.copied && !x.as_arrays && x.limit is None && x.index is None,
+        x.lists@.len() == 1 && x.lists@[0].1 is None,
+        x.lists@[0].0.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@)
+            == name@,
+        e.says matches Says::Dynamic(c),
+        !has_column(t.columns, hides_as(x, 0)),
+    ensures
+        are_computed(t.columns, x),
+        lists_apart(t, x),
+        casts_go(q, t, x),
+{
+    assert(is_computed(t.columns, x.lists@[0]));
+    assert(name_of(x.lists@[0].0) != hides_as(x, 0)) by {
+        reveal_strlit("list::");
+        assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
+    }
+}
+
+/// A row with no field is one of such a table.
+#[verifier::spinoff_prover]
+proof fn check_a_row_of_nothing(q: Asked, t: Tabled, x: Expand, e: Expr)
+    requires
+        x.lists@.len() == 1,
+        x.lists@[0].0.gives matches Gives::Named(_, Some(value)) && value == e,
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+        forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str) || !q.names.contains(c),
+    ensures
+        exists|row: Record| #[trigger] fits_row(q, t, row) && values_covered(q, t, x, row),
+{
+    let none: Record = Seq::empty();
+    check_a_written_values(q, t, x, e, none);
+    assert(fits_row(q, t, none) && values_covered(q, t, x, none));
 }
 
 /// Its values are covered at any row.
