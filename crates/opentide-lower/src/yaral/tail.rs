@@ -616,14 +616,44 @@ impl Lowering<'_, '_> {
     }
 
     /// The options that a module says something of.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(self).inputs == old(self).inputs,
+            ({
+                let unknown = unknown_options(parts.options@);
+                let held = option_said(parts.options@, "suppression_window"@) is Some;
+                let n = old(steps)@.len();
+                &&& final(steps)@.len() == n + unknown + if held { 1int } else { 0int }
+                &&& final(steps)@.take(n as int) == old(steps)@
+                &&& forall|k: int| n <= k < n + unknown ==> (#[trigger] final(steps)@[k]).0 is Option
+                &&& held ==> final(steps)@.last().0 is Suppression
+            }),
+    )]
     fn options(&mut self, parts: &Query, steps: &mut Vec<(After, ByteSpan)>) {
         // One the page does not have may do anything.
-        for option in &parts.options {
-            if matches!(
-                option.name.as_str(),
-                "allow_zero_values" | "suppression_window"
-            ) {
+        let mut i = 0;
+        proof! { assert(parts.options@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.options@.len(),
+                self.inputs == old(self).inputs,
+                steps@.len() == old(steps)@.len() + unknown_options(parts.options@.take(i as int)),
+                old(steps)@.len() <= steps@.len(),
+                steps@.take(old(steps)@.len() as int) == old(steps)@,
+                forall|k: int| old(steps)@.len() <= k < steps@.len() ==> (#[trigger] steps@[k]).0 is Option,
+            decreases parts.options@.len() - i,
+        ))]
+        while i < parts.options.len() {
+            let option = &parts.options[i];
+            proof! {
+                assert(parts.options@.take(i + 1).drop_last() =~= parts.options@.take(i as int));
+                assert(parts.options@.take(i + 1).last() == *option);
+            }
+            i += 1;
+            if option.name.as_str() == "allow_zero_values"
+                || option.name.as_str() == "suppression_window"
+            {
                 continue;
             }
             self.session.stage(option.at);
@@ -631,8 +661,11 @@ impl Lowering<'_, '_> {
             let text = self.session.written(option.at);
             let args = vec![Argument::Of(Term::text(text).at(at, &[]))];
             let of = Boxed::new("options", Why::Unresolved, args);
+            proof_decl! { let ghost before = steps@; }
             steps.push((After::Option(of), at));
+            proof! { assert(steps@.take(old(steps)@.len() as int) =~= before.take(old(steps)@.len() as int)); }
         }
+        proof! { assert(parts.options@.take(i as int) =~= parts.options@); }
         if let Some((at, value)) = self.option(parts, "suppression_window") {
             self.session.stage(*at);
             let at = self.session.place(*at);
@@ -641,7 +674,9 @@ impl Lowering<'_, '_> {
                 Why::Unsupported,
                 vec![Argument::Of(Term::text(value).at(at, &[]))],
             );
+            proof_decl! { let ghost before = steps@; }
             steps.push((After::Suppression(of), at));
+            proof! { assert(steps@.take(old(steps)@.len() as int) =~= before.take(old(steps)@.len() as int)); }
         }
     }
 
@@ -1386,6 +1421,26 @@ fn another_owns<'a>(
     owners.push((shown, owner));
     false
 }
+
+verus! {
+
+/// How many of the settings of `options` are neither of the two that the page has.
+pub(super) open spec fn unknown_options(of: Seq<Setting>) -> int
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        0
+    } else {
+        unknown_options(of.drop_last()) + if of.last().name@ == "allow_zero_values"@
+            || of.last().name@ == "suppression_window"@ {
+            0int
+        } else {
+            1int
+        }
+    }
+}
+
+} // verus!
 
 /// The text of what is no field, as a column's name.
 // unproved(pending #5246): `trim_start_matches` has no specification.
