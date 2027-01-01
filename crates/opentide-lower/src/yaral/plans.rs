@@ -72,7 +72,7 @@ use super::joins::{Apart, events_at, input_over, is_order, joined_apart_as, join
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::groups::{allows_zero, from_function};
+use super::meaning::stages::groups::{allows_zero, from_function, gives_call};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::reads::parts_of as stage_parts;
 #[cfg(verus_keep_ghost)]
@@ -85,7 +85,7 @@ use super::own::zero_value;
 use super::paired::{Link, spine};
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
-use super::parts::pointed;
+use super::parts::{children, lemma_child_below, pointed};
 #[cfg(verus_keep_ghost)]
 use super::parts::preorder;
 use super::query::{
@@ -1846,16 +1846,17 @@ pub(super) open spec fn equals_one(part: Part, name: Seq<char>, call: bool) -> b
         })
 }
 
-/// The same of some part of a line, however deep.
-pub(super) open spec fn equals_in_line(line: Line, name: Seq<char>, call: bool) -> bool {
+/// Whether some part of a line, however deep, is an `=` of the variable and a column of a data
+/// table.
+pub(super) open spec fn equals_in_line(line: Line, name: Seq<char>) -> bool {
     line.says matches Says::Part(part) && exists|m: int|
-        0 <= m < preorder(part).len() && equals_one(#[trigger] preorder(part)[m], name, call)
+        0 <= m < preorder(part).len() && equals_one(#[trigger] preorder(part)[m], name, false)
 }
 
 /// The same of some line of `events`.
-pub(super) open spec fn equals_in_events(query: Query, name: Seq<char>, call: bool) -> bool {
+pub(super) open spec fn equals_in_events(query: Query, name: Seq<char>) -> bool {
     exists|k: int|
-        0 <= k < query.events@.len() && equals_in_line(#[trigger] query.events@[k], name, call)
+        0 <= k < query.events@.len() && equals_in_line(#[trigger] query.events@[k], name)
 }
 
 /// Whether one of some lines is a `left join` or a `right join`.
@@ -1941,64 +1942,105 @@ proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
 }
 
 } // verus!
-/// Whether a line of `events` has, anywhere in it, a variable equal to a call. That is more than
-/// the meaning's `from_function`, which reads only an equality that is a whole line.
+/// Whether some line of `events` assigns a variable what a function gives.
 #[verus_spec(r =>
     ensures
-        r == equals_in_events(*parts, name@, true),
-        from_function(*parts, name@) ==> r,
+        r == from_function(*parts, name@),
 )]
 fn is_function(parts: &Query, name: &str) -> bool {
-    proof! {
-        if from_function(*parts, name@) {
-            lemma_from_a_line(*parts, name@);
+    let lines = &parts.events;
+    let mut i = 0;
+    proof! { assert(lines@.take(0) =~= Seq::<Line>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lines@ == parts.events@,
+            i <= lines@.len(),
+            forall|k: int| 0 <= k < stage_parts(lines@.take(i as int)).len() ==> !gives_call(
+                #[trigger] stage_parts(lines@.take(i as int))[k], name@),
+        decreases lines@.len() - i,
+    ))]
+    while i < lines.len() {
+        proof! {
+            assert(lines@.take(i + 1).drop_last() =~= lines@.take(i as int));
+            assert(lines@.take(i + 1).last() == lines@[i as int]);
         }
+        let given = match &lines[i].says {
+            Says::Part(line) => is_given_by_call(line, name),
+            _ => false,
+        };
+        if given {
+            proof! {
+                let line = match lines@[i as int].says {
+                    Says::Part(line) => line,
+                    _ => arbitrary(),
+                };
+                let before = stage_parts(lines@.take(i as int));
+                let upto = stage_parts(lines@.take(i + 1));
+                assert(upto == before.push(line));
+                lemma_parts_grow(lines@, i + 1);
+                assert(stage_parts(lines@)[before.len() as int] == upto[before.len() as int]);
+                assert(gives_call(stage_parts(lines@)[before.len() as int], name@));
+            }
+            return true;
+        }
+        i += 1;
     }
-    is_assigned(parts, name, true)
+    proof! { assert(lines@.take(lines@.len() as int) =~= lines@); }
+    false
+}
+
+/// Whether a part assigns a variable what a function gives: an `=` of the two, also as one of
+/// the parts of an `and` or an `or`.
+#[verus_spec(r =>
+    ensures
+        r == gives_call(*part, name@),
+    decreases *part,
+)]
+fn is_given_by_call(part: &Part, name: &str) -> bool {
+    let (Kind::And(of) | Kind::Or(of)) = &part.is else {
+        return is_equal_to(part, name, true);
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            part.is == Kind::And(*of) || part.is == Kind::Or(*of),
+            forall|k: int| 0 <= k < i ==> !gives_call(#[trigger] of@[k], name@),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! {
+            assert(children(*part) == of@);
+            lemma_child_below(*part, i as int);
+        }
+        if is_given_by_call(&of[i], name) {
+            proof! { assert(gives_call(of@[i as int], name@)); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 verus! {
 
-/// A part of some lines is what one of them says.
-proof fn lemma_part_of_a_line(lines: Seq<Line>, i: int)
+/// The parts of the first lines are the first parts of the lines.
+proof fn lemma_parts_grow(lines: Seq<Line>, n: int)
     requires
-        0 <= i < stage_parts(lines).len(),
+        0 <= n <= lines.len(),
     ensures
-        exists|k: int|
-            0 <= k < lines.len() && (#[trigger] lines[k]).says == Says::Part(stage_parts(lines)[i]),
+        stage_parts(lines.take(n)).len() <= stage_parts(lines).len(),
+        forall|k: int|
+            0 <= k < stage_parts(lines.take(n)).len() ==> #[trigger] stage_parts(lines)[k]
+                == stage_parts(lines.take(n))[k],
     decreases lines.len(),
 {
-    if lines.len() > 0 {
-        let before = stage_parts(lines.drop_last());
-        if i < before.len() {
-            lemma_part_of_a_line(lines.drop_last(), i);
-            let k = choose|k: int|
-                0 <= k < lines.drop_last().len() && (#[trigger] lines.drop_last()[k]).says
-                    == Says::Part(before[i]);
-            assert(lines[k] == lines.drop_last()[k]);
-        } else {
-            assert(lines[lines.len() - 1] == lines.last());
-        }
+    if n == lines.len() {
+        assert(lines.take(n) =~= lines);
+    } else {
+        lemma_parts_grow(lines.drop_last(), n);
+        assert(lines.drop_last().take(n) =~= lines.take(n));
     }
-}
-
-/// What the meaning finds a function to give is found among the lines.
-proof fn lemma_from_a_line(query: Query, name: Seq<char>)
-    requires
-        from_function(query, name),
-    ensures
-        equals_in_events(query, name, true),
-{
-    let parts = stage_parts(query.events@);
-    let (i, j) = choose|i: int, j: int|
-        0 <= i < parts.len() && 0 <= j < sides(parts[i]).len() && (#[trigger] sides(parts[i])[j]).0
-            == name && sides(parts[i])[j].1.is is Call;
-    lemma_part_of_a_line(query.events@, i);
-    let k = choose|k: int|
-        0 <= k < query.events@.len() && (#[trigger] query.events@[k]).says == Says::Part(parts[i]);
-    assert(preorder(parts[i])[0] == parts[i]);
-    assert(equals_one(preorder(parts[i])[0], name, true));
-    assert(equals_in_line(query.events@[k], name, true));
 }
 
 } // verus!
@@ -2008,20 +2050,11 @@ proof fn lemma_from_a_line(query: Query, name: Seq<char>)
         r == of_a_column(*parts, name@),
 )]
 fn is_column(parts: &Query, name: &str) -> bool {
-    is_assigned(parts, name, false)
-}
-
-/// Whether a line of `events` has, anywhere in it, a variable equal to a call, or to a column.
-#[verus_spec(r =>
-    ensures
-        r == equals_in_events(*parts, name@, call),
-)]
-fn is_assigned(parts: &Query, name: &str, call: bool) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= parts.events@.len(),
-            forall|k: int| 0 <= k < i ==> !equals_in_line(#[trigger] parts.events@[k], name@, call),
+            forall|k: int| 0 <= k < i ==> !equals_in_line(#[trigger] parts.events@[k], name@),
         decreases parts.events@.len() - i,
     ))]
     while i < parts.events.len() {
@@ -2040,15 +2073,15 @@ fn is_assigned(parts: &Query, name: &str, call: bool) -> bool {
                     forall|m: int| 0 <= m < n ==> !equals_one(
                         #[trigger] preorder(*line)[m],
                         name@,
-                        call,
+                        false,
                     ),
                 decreases within@.len() - n,
             ))]
             while n < within.len() {
                 proof! { assert(pointed(within@)[n as int] == *within@[n as int]); }
-                if is_equal_to(within[n], name, call) {
+                if is_equal_to(within[n], name, false) {
                     proof! {
-                        assert(equals_in_line(parts.events@[i as int], name@, call));
+                        assert(equals_in_line(parts.events@[i as int], name@));
                     }
                     return true;
                 }

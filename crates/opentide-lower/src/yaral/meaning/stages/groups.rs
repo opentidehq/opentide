@@ -473,12 +473,26 @@ pub open spec fn allows_zero(query: Query) -> bool {
         ) == "true"@)
 }
 
+/// Whether a part assigns a placeholder what a function gives: it is an `=` of the two, or an
+/// `and` or an `or` of parts of which one does. A `not` of such an `=` assigns nothing: it compares
+/// with what the placeholder has.
+pub open spec fn gives_call(part: Part, x: Text) -> bool
+    decreases part,
+{
+    match part.is {
+        Kind::And(of) => exists|i: int| 0 <= i < of@.len() && gives_call(#[trigger] of@[i], x),
+        Kind::Or(of) => exists|i: int| 0 <= i < of@.len() && gives_call(#[trigger] of@[i], x),
+        _ => exists|j: int|
+            0 <= j < sides(part).len() && (#[trigger] sides(part)[j]).0 == x && sides(
+                part,
+            )[j].1.is is Call,
+    }
+}
+
 /// Whether a placeholder is assigned what a function gives.
 pub open spec fn from_function(query: Query, x: Text) -> bool {
     let parts = parts_of(query.events@);
-    exists|i: int, j: int|
-        0 <= i < parts.len() && 0 <= j < sides(parts[i]).len() && (#[trigger] sides(parts[i])[j]).0
-            == x && sides(parts[i])[j].1.is is Call
+    exists|i: int| 0 <= i < parts.len() && gives_call(#[trigger] parts[i], x)
 }
 
 /// Whether a `match` variable's zero values are filtered out: "Google SecOps implicitly filters

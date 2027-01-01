@@ -3514,7 +3514,14 @@ impl Lowering<'_, '_> {
             Some(text) => Some(text.as_str()),
             None => None,
         };
-        match self.case_of(call.nocase, with) {
+        let case = match with {
+            // What the pattern finds says whether case matters: `\101` is an `A`.
+            Some(pattern) if call.name.as_str() == "re.regex" => {
+                self.case_of_letters(pattern, call.nocase)
+            }
+            _ => self.case_of(call.nocase, with),
+        };
+        match case {
             Some(case) => put_case_of(filled, case),
             None => filled,
         }

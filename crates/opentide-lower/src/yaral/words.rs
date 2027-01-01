@@ -42,7 +42,7 @@ use super::fits::{
 };
 use super::funcs::string_of;
 #[cfg(verus_keep_ghost)]
-use super::kinds::{case_in, case_taken, folded_alike, is_read, text_written};
+use super::kinds::{case_in, case_taken, is_read, text_written, without_letters};
 #[cfg(verus_keep_ghost)]
 use super::lists::rows_ready;
 #[cfg(verus_keep_ghost)]
@@ -70,7 +70,7 @@ use super::own::{
     zero_value,
 };
 #[cfg(verus_keep_ghost)]
-use super::patterns::unflagged;
+use super::patterns::{found_alike, unflagged};
 #[cfg(verus_keep_ghost)]
 use super::spelled::unique::{reader_steps, spelled};
 #[cfg(verus_keep_ghost)]
@@ -921,14 +921,12 @@ spec fn value_among(q: Asked, sought: Among, v: Value) -> bool {
 }
 
 /// Whether a pattern is one whose lowering finds it: it has no `(?i)`, which the meaning
-/// of a grouped field does not read, and it finds the same in two cases that fold its own
-/// source alike, which is what the lowering chooses its case by; and each row that is looked
-/// in has one value.
+/// of a grouped field does not read, and one that the lowering says has no letters is found in
+/// the same values by every case (`patterns::found_alike`); and each row that is looked in has
+/// one value.
 pub(super) open spec fn among_ready(q: Asked, sought: Among) -> bool {
     match sought {
-        Among::Pattern(pattern, _) => unflagged(pattern@) && forall|c: Case, d: Case, x: Value|
-            #![trigger found_in(pattern@, x, c), found_in(pattern@, x, d)]
-            folded_alike(pattern@, c, d) ==> found_in(pattern@, x, c) == found_in(pattern@, x, d),
+        Among::Pattern(pattern, _) => unflagged(pattern@) && found_alike(pattern@),
         Among::Rows(_, rows, _) => rows_ready(q, *rows),
     }
 }
@@ -1572,7 +1570,9 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost of = value; }
         match sought {
             Among::Pattern(pattern, nocase) => {
-                let case = self.case_of(*nocase, Some(pattern));
+                // What the pattern finds says whether case matters, and not how it is written:
+                // `\101` is an `A`.
+                let case = self.case_of_letters(pattern, *nocase);
                 proof_decl! { let ghost letters = case; }
                 let readings = std::slice::from_ref(*pattern);
                 let r = self.pattern(value, readings, case, at, false);
@@ -1586,6 +1586,8 @@ impl Lowering<'_, '_> {
                         let d = case_in(w.env, self.search, *nocase);
                         assert(d == letter_case(q, *nocase));
                         let by = if is_read(letters) { case_taken(letters, w.env) } else { d };
+                        assert(without_letters(pattern@) ==> literal_found(pattern@, v, Case::Exact)
+                            == literal_found(pattern@, v, d));
                         assert(found_in(pattern@, v, by) == found_in(pattern@, v, d));
                         assert(literal_found(pattern@, v, by) == found_in(pattern@, v, by));
                         assert(literal_found(readings@[0]@, v, by) == found_in(pattern@, v, d));
