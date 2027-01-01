@@ -57,6 +57,7 @@ use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
 use super::spread::{are_lists, covers_expand};
+use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
 use super::tree::{Does, Expr, Item, Stage};
@@ -748,7 +749,13 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             aggs@,
         ) || covers_beside(q, t, keys@, aggs@),
         Does::Where(Some(e)) => covers_where(q, t, e),
-        Does::Search(exact, Some(e)) => super::found_alone::covers_searched(q, t, exact, e),
+        Does::Search(exact, Some(e), called) => super::found_alone::covers_searched(
+            q,
+            t,
+            exact,
+            e,
+            called,
+        ),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
         Does::Fewer(keep, of) => covers_fewer(t, of@, keep),
@@ -1009,7 +1016,8 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
     match of.is {
         Does::Extend(items) => !all_new(items@),
         Does::Project(items) => !all_own(items@),
-        Does::Search(_, Some(asks)) => !(text_alone(asks) matches Some(s) && lone_word(s)),
+        Does::Search(_, Some(asks), called) => !(text_alone(asks) matches Some(s) && lone_word(s))
+            || called is Unsaid || !is_told_row(known(from.columns@), from.open),
         Does::Fewer(_, of) => by_pattern(of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,

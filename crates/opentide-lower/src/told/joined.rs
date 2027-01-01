@@ -437,6 +437,34 @@ proof fn lemma_one_key(by: KeyedBy, values: Seq<Value>)
     assert(keys_of(by, values) =~= one_key(by.missing, values));
 }
 
+/// What the values of key terms are as keys: under `missing` a list is no value, and else it
+/// is itself. A list of one value is that value.
+pub open spec fn read_keys(list: ListKey, values: Seq<Value>) -> Seq<Value> {
+    values.map_values(
+        |v: Value|
+            if list is Missing && one(v) is List {
+                Value::Missing
+            } else {
+                v
+            },
+    )
+}
+
+/// The keys of a row where a list is one value or none.
+proof fn lemma_read_key(by: KeyedBy, values: Seq<Value>)
+    requires
+        by.list is Whole || by.list is Missing,
+    ensures
+        keys_of(by, values) == one_key(by.missing, read_keys(by.list, values)),
+{
+    let whole = KeyedBy { list: ListKey::Whole, ..by };
+    let read = read_keys(by.list, values);
+    assert(values.map_values(|v: Value| choices(v, by.list)) =~= read.map_values(
+        |v: Value| choices(v, whole.list),
+    ));
+    lemma_one_key(whole, read);
+}
+
 /// Two rows share a key exactly when they are a pair.
 pub(super) proof fn lemma_share(missing: MissingKey, a: Seq<Value>, b: Seq<Value>)
     ensures
@@ -500,6 +528,52 @@ pub(super) proof fn lemma_side(
         let here = at.on(i as nat, rows[i].row);
         assert(read_all(by.terms, here) == Ok::<Seq<Value>, Stop>(values(rows[i].row)));
         lemma_one_key(by, values(rows[i].row));
+    }
+    lemma_each(rows.len(), f);
+    assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] f(i)) is Ok by {}
+    let got = each(rows.len(), f)->Ok_0;
+    assert forall|i: int| 0 <= i < rows.len() implies #[trigger] got[i] == want[i] by {
+        assert(f(i) == Ok::<Seq<RowKey>, Stop>(got[i]));
+    }
+    assert(got =~= want);
+    assert(side_keys(by, rows, at) == each(rows.len(), f));
+}
+
+/// The same where a list may be no value.
+pub(super) proof fn lemma_side_keys(
+    by: KeyedBy,
+    rows: Table,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        by.list is Whole || by.list is Missing,
+        forall|i: int|
+            0 <= i < rows.len() ==> read_all(by.terms, #[trigger] at.on(i as nat, rows[i].row))
+                == Ok::<Seq<Value>, Stop>(values(rows[i].row)),
+    ensures
+        side_keys(by, rows, at) == Ok::<Seq<Seq<RowKey>>, Stop>(
+            Seq::new(
+                rows.len(),
+                |i: int| one_key(by.missing, read_keys(by.list, values(rows[i].row))),
+            ),
+        ),
+{
+    let f = |i: int|
+        match row_keys(by, at.on(i as nat, rows[i].row)) {
+            Err(Stop::Row) => Ok(Seq::empty()),
+            out => out,
+        };
+    let want = Seq::new(
+        rows.len(),
+        |i: int| one_key(by.missing, read_keys(by.list, values(rows[i].row))),
+    );
+    assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == Ok::<Seq<RowKey>, Stop>(
+        want[i],
+    ) by {
+        let here = at.on(i as nat, rows[i].row);
+        assert(read_all(by.terms, here) == Ok::<Seq<Value>, Stop>(values(rows[i].row)));
+        lemma_read_key(by, values(rows[i].row));
     }
     lemma_each(rows.len(), f);
     assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] f(i)) is Ok by {}

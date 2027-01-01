@@ -90,6 +90,7 @@ pub(super) struct Item {
 }
 
 /// The column of a `search` that says which table a row is of.
+#[verus_verify]
 pub(super) const TABLE: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
@@ -513,8 +514,8 @@ impl Kql<'_> {
                 }
                 table
             }
-            Does::Search(exact, asks) => {
-                self.search_stage(of, table, *exact, asks.as_ref(), ordered)
+            Does::Search(exact, asks, called) => {
+                self.search_stage(of, table, *exact, asks.as_ref(), called, ordered)
             }
             Does::As(name, number) => {
                 let r = self.named_as(at, name, *number, table);
@@ -608,10 +609,9 @@ impl Kql<'_> {
                 }
                 self.never_missing(table)
             }
-            Does::Search(exact, predicate) => match predicate {
-                Some(predicate) => self.searched(table, predicate, *exact),
-                None => table,
-            },
+            Does::Search(exact, predicate, called) => {
+                self.any_search_stage(table, predicate.as_ref(), *exact, called, at)
+            }
             Does::Invoke(call) => self.invoked(table, call, at),
             Does::Unread(name, keeps) => {
                 let rows = match keeps {

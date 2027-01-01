@@ -20,7 +20,7 @@ use super::super::meaning::{Asked, field};
 use super::super::stages::aggregates::{
     above_zero, below_zero, exact_limit, exact_sums, magnitude, numbers_of, past_doubles, summed,
 };
-use super::super::stages::read::aggregates::{no_truths, plain_in};
+use super::super::stages::read::aggregates::plain_in;
 use super::super::stages::read::orders::plain;
 use super::super::stages::{Event, Events, number_of};
 use super::aggregates::members::{places_in, said_in, says_in};
@@ -33,6 +33,8 @@ use super::folds_mean::{
     lemma_sum_units, lemma_summed_numbers, one_of, plain_numbers, units,
 };
 use super::sort_reads::reads_as;
+#[cfg(verus_keep_ghost)]
+use super::ways::real_key;
 use super::{Shape, arranged, asked, events, fit};
 use crate::form::{Agg, Term, Value as _};
 use crate::made::nodes::{aggregate_json, lemma_aggregate_says, says_aggregate};
@@ -744,15 +746,10 @@ pub open spec fn sum_of(xs: Seq<Value>, v: Value) -> bool {
         summed(xs, x) && key(x) == key(v) && (x is Missing <==> v is Missing)
 }
 
-/// Whether the values of a field are ones that `sum()` is said of.
-pub open spec fn summable(read: Events, f: Text) -> bool {
-    plain_in(read, f) && no_truths(read, f)
-}
-
 /// What the column of `sum()` of a field says of the events it reads.
 pub open spec fn says_sum(f: Text) -> Said {
     |e: Env, read: Events, v: Value|
-        a_number(v) && (summable(read, f) ==> if numbers_of(read, f).len() > 0 {
+        a_number(v) && (plain_in(read, f) ==> if numbers_of(read, f).len() > 0 {
             sum_of(numbers_of(read, f), v)
         } else {
             v == nothing_sum(e)
@@ -763,7 +760,7 @@ pub open spec fn says_sum(f: Text) -> Said {
 /// the text that says that it read no number.
 pub open spec fn says_summed(f: Text) -> Said {
     |e: Env, read: Events, v: Value|
-        (v is Real || v is Missing || v == Value::Str("nothing"@)) && (summable(read, f)
+        (v is Real || v is Missing || v == Value::Str("nothing"@)) && (plain_in(read, f)
             ==> if numbers_of(read, f).len() > 0 {
             !(v is Str) && sum_of(numbers_of(read, f), v)
         } else {
@@ -790,21 +787,15 @@ pub(in crate::cql) proof fn lemma_sum_shown(f: Text, e: Env, read: Events, v: Va
     assert(a_number(summed_shown(e, v)));
 }
 
-/// The number that a cast to a real gives of a value.
-pub open spec fn cast_real(v: Value) -> Value {
-    cast(v, Kind::Real, None, Fraction::Cut)
-}
-
-/// The cast of a value that is no bool is the double of the number that it is.
+/// The double that is read of a value is that of the number that it is.
 proof fn lemma_cast_number(v: Value)
     requires
         plain(v),
-        !(v is Bool),
     ensures
-        cast_real(v) == real_of(number_of(v)),
+        real_key(v) == real_of(number_of(v)),
         !(number_of(v) is Missing) ==> held_number(number_of(v)),
-        cast_real(v) is Real || cast_real(v) is Missing,
-        one(cast_real(v)) == cast_real(v),
+        real_key(v) is Real || real_key(v) is Missing,
+        one(real_key(v)) == real_key(v),
 {
     assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
     match number_of(v) {
@@ -911,7 +902,7 @@ pub(in crate::cql) proof fn lemma_sum_said(
     if ms.len() > 0 {
         lemma_doubles_total(ms);
     }
-    if summable(read, f) {
+    if plain_in(read, f) {
         let other = number_base(g0, s, rows, f);
         assert forall|i: int| 0 <= i < n implies #[trigger] base[i] == real_of(other[i]) && (
         other[i] is Missing || held_number(other[i])) by {
@@ -989,14 +980,14 @@ proof fn lemma_same_total(n: int, d: int, m: int, e: int, many: int)
 
 proof fn lemma_cast_shape(v: Value)
     ensures
-        cast_real(v) is Real || cast_real(v) is Missing,
-        one(cast_real(v)) == cast_real(v),
+        real_key(v) is Real || real_key(v) is Missing,
+        one(real_key(v)) == real_key(v),
 {
 }
 
 /// What the module reads of each row.
 pub open spec fn cast_base(g0: Ground, s: Shape, rows: Table, f: Text) -> Seq<Value> {
-    Seq::new(rows.len(), |i: int| cast_real(field(asked(g0, s.query, s.cols, rows[i].row), f)))
+    Seq::new(rows.len(), |i: int| real_key(field(asked(g0, s.query, s.cols, rows[i].row), f)))
 }
 
 /// What an aggregate that is `sum()` is read as.
@@ -1088,7 +1079,7 @@ pub(in crate::cql) proof fn lemma_in_sum(
             s.cols,
             term,
             |q: Asked| field(q, f),
-            |e: Env, v: Value| cast_real(v),
+            |e: Env, v: Value| real_key(v),
         ),
     ensures
         says_in(names, s, j, column, says_summed(f)),
@@ -1113,7 +1104,7 @@ pub(in crate::cql) proof fn lemma_in_sum(
             let g0 = ground(w);
             lemma_sum_aggregate(j, column, term, m, a);
             reveal(opentide_semantics::meaning::agg);
-            let value = |row: Record| cast_real(field(asked(g0, s.query, s.cols, row), f));
+            let value = |row: Record| real_key(field(asked(g0, s.query, s.cols, row), f));
             let good = |row: Record| fit(g0, s, row);
             let own = own_scope(a, at);
             let x = a.of->Some_0;
@@ -1193,17 +1184,17 @@ proof fn lemma_cast_gives(
             s.cols,
             term,
             |q: Asked| field(q, f),
-            |e: Env, v: Value| cast_real(v),
+            |e: Env, v: Value| real_key(v),
         ),
         fit(ground(w), s, here.row),
     ensures
-        gives(w, x, here, cast_real(field(asked(ground(w), s.query, s.cols, here.row), f))),
+        gives(w, x, here, real_key(field(asked(ground(w), s.query, s.cols, here.row), f))),
 {
     hide(has_plans);
     hide(crate::cql::flow::sound);
     hide(crate::cql::flow::asked);
     assert(crate::cql::flow::sound(ground(w), s.query, s.cols, here.row));
-    assert(worth(w, term, here, cast_real(field(asked(ground(w), s.query, s.cols, here.row), f))));
+    assert(worth(w, term, here, real_key(field(asked(ground(w), s.query, s.cols, here.row), f))));
 }
 
 } // verus!

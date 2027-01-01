@@ -23,7 +23,8 @@
 //!   too (`MulDivSimplifier`), where the last digit differs: `d * 3 == 1` is
 //!   `d == 1.0 / 3` to the engine, which `d` = 0.33333333333333337 does not meet.
 //! - `x IS NULL AND …`, where it puts null for `x` in the other parts
-//!   (`PropagateNullable.java`): under a `NOT`.
+//!   (`PropagateNullable.java`): under a `NOT`, where `x` is no column. For a column in a
+//!   `WHERE` the reader writes that null.
 //! - Contradictions it finds between operands that are not columns
 //!   (`PropagateEquals.java`, `CombineBinaryComparisons.java`): for a null.
 //! - A null argument that makes a whole call null before a row is read, inside a
@@ -59,7 +60,8 @@
 //!   is false, and `COALESCE(x, 5)` is 5.0 where `x` is null: for a whole number.
 //!   So are the bounds of a `CLAMP`, `CLAMP_MIN` or `CLAMP_MAX` of such a column.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
-//!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
+//!   holds, which the engine drops there too (`PruneFilters.java`): for a null. The reader
+//!   drops one beside an `x IS NULL` and one that a function or a list makes of a `null`.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
 //!   reaches it (`process` of `Substring.java` has no `warnExceptions`): this file
 //!   gives null.
@@ -138,15 +140,21 @@
 //! - `+`, `-`, `*` and `/` of a `double` and a whole number past 2^53, which the
 //!   engine makes a `double` first: `-9007199254740992.0 - l` of `l` =
 //!   -9007199254740993 is 0.0, and here 1.0.
-//! - `AND` and `OR` beside a boolean column that holds a list: the engine gives null for
-//!   the whole (measured: `b OR n == 1` is null for `b` = [true, false] and `n` = 1), and
-//!   here the list alone is null, so the other side can still decide (#6046).
-//! - `NOT` over a null in the `WHERE` of an aggregate, where every aggregate of the `STATS`
-//!   has the same one and there is no `BY`: the engine makes it the query's `WHERE` and
-//!   pushes the `NOT` down: a different count (#6051).
-//! - Two tests of one column that exclude each other, one of them under a `NOT` or beside a
-//!   constant: the engine writes `false` for the `AND`, and `NOT` of it keeps every row
-//!   (`NOT (n == 1 AND NOT n != 2)`): for a null or a list (#6053).
+//! - Beside a boolean column that holds a list ([`folded`]), what the engine drops, takes
+//!   together and puts in another order before it reads a row (`BooleanSimplification.java`,
+//!   `PropagateEquals.java`, `CombineBinaryComparisons.java`, `CombineDisjunctions.java`) the
+//!   reader writes into the plain tree (`sides.rs` of `opentide-esql`). Of 3,600 random `AND`
+//!   and `OR`, 800 of them with functions, 3 differ from 9.5.6: for a constant that is not a
+//!   literal (`1 == 1`, `COALESCE(null, true)`) where the column holds a list, and in one of
+//!   them for tests that exclude each other in a function in a function.
+//! - Beside such a column and two more parts, what an aggregate is given and the condition of
+//!   one that is computed with (`COUNT(*) + 1 WHERE b OR c OR n == 1`): the engine puts the
+//!   parts in the order of their hash codes (#5738), and here they stay as the query writes
+//!   them. 22 of 250 random ones differ, and 3 of 360 without such a column, each for a part
+//!   inside another that denies or repeats one outside it.
+//! - An aggregate with a `WHERE` that a later `KEEP` or `DROP` takes away: the engine does not
+//!   compute it, so where each other one has one condition, that is the query's `WHERE`, and
+//!   here it is the aggregate's ([`super::stages::reads_only`]): for a null in an `OR`.
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.
@@ -1631,6 +1639,7 @@ pub open spec fn simplified(q: Asked, of: Expr, to: bool) -> bool
 /// writes as `text`: it is written so, or it is `NOT NOT` of it, or an `AND` of
 /// it with itself and `true`s, or an `OR` of it with itself and `false`s
 /// ([`simplified`]), from the inside out.
+#[verifier::opaque]
 pub open spec fn comes_to(q: Asked, of: Expr, text: Text) -> bool
     decreases of, 1nat, 0nat,
 {
@@ -1660,6 +1669,7 @@ pub open spec fn comes_to(q: Asked, of: Expr, text: Text) -> bool
 /// Whether one of the parts that a condition joins, an `AND`'s where `and` and an
 /// `OR`'s else, comes to the condition written `text` ([`comes_to`]), through
 /// `AND`s of `AND`s (`splitAnd` of `Predicates.java`) and `OR`s of `OR`s.
+#[verifier::opaque]
 pub open spec fn holds_part(q: Asked, of: Expr, text: Text, and: bool) -> bool
     decreases of, 2nat, 0nat,
 {
@@ -1680,6 +1690,7 @@ pub open spec fn holds_part(q: Asked, of: Expr, text: Text, and: bool) -> bool
 /// nothing left on one side, `simplifyAndOr`). Measured on 9.5.6: `NOT
 /// (TO_LOWER(s) == "A" OR (TO_LOWER(s) == "A" AND c == 1))` is `NOT TO_LOWER(s)
 /// == "A"`, false without `s`.
+#[verifier::opaque]
 pub open spec fn gone_beside(q: Asked, part: Expr, text: Text, and: bool) -> bool
     decreases part, 7nat, 0nat,
 {
@@ -1698,8 +1709,18 @@ pub open spec fn gone_beside(q: Asked, part: Expr, text: Text, and: bool) -> boo
 /// drops it, stands after the rule of the casing in `operators()`. Where a part
 /// is a [`lone_in`], it is not one test: that part is [`open_in`].
 pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), text: Text) -> bool
-    decreases of, 0nat, 0nat,
+    decreases of, 2nat, 0nat,
 {
+    left_beside(of, constant_sides(q, of, sides(of)), column, text)
+}
+
+/// The same, `gone` saying which parts are that constant.
+pub open spec fn left_beside(
+    of: Expr,
+    gone: Seq<bool>,
+    column: (Seq<Text>, Text),
+    text: Text,
+) -> bool {
     !(match of.says {
         Says::Any(parts) => exists|k: int| 0 <= k < parts@.len() && lone_in(#[trigger] parts@[k]),
         Says::All(parts) => exists|k: int| 0 <= k < parts@.len() && lone_in(#[trigger] parts@[k]),
@@ -1709,20 +1730,12 @@ pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), te
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || simplified(
-                q,
-                parts@[i],
-                false,
-            ),
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || gone[i],
         Says::All(parts) => (exists|i: int|
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || simplified(
-                q,
-                parts@[i],
-                true,
-            ),
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || gone[i],
         _ => false,
     })
 }
@@ -1862,60 +1875,83 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
         } else {
             None
         },
-        Says::All(parts) => if exists|i: int|
-            0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-                0 <= j < parts@.len() && j != i ==> gone_beside(
-                    q,
-                    #[trigger] parts@[j],
-                    source_at(q.text, parts@[i].at),
-                    true,
-                ) {
-            let i = choose|i: int|
-                0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-
-                    0 <= j < parts@.len() && j != i ==> gone_beside(
-                        q,
-                        #[trigger] parts@[j],
-                        source_at(q.text, parts@[i].at),
-                        true,
-                    );
-            one_test(q, parts@[i])
-        } else {
-            said_again(q, of)
+        Says::All(parts) => {
+            let alone = alone_tests(q, of, parts@.len());
+            let i = one_so(alone);
+            if 0 <= i < parts@.len() && alone[i] {
+                one_test(q, parts@[i])
+            } else {
+                said_again(q, of)
+            }
         },
-        Says::Any(parts) => if exists|i: int|
-            0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-                0 <= j < parts@.len() && j != i ==> gone_beside(
-                    q,
-                    #[trigger] parts@[j],
-                    source_at(q.text, parts@[i].at),
-                    false,
-                ) {
-            let i = choose|i: int|
-                0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-
-                    0 <= j < parts@.len() && j != i ==> gone_beside(
-                        q,
-                        #[trigger] parts@[j],
-                        source_at(q.text, parts@[i].at),
-                        false,
-                    );
-            one_test(q, parts@[i])
-        } else {
-            said_again(q, of)
+        Says::Any(parts) => {
+            let alone = alone_tests(q, of, parts@.len());
+            let i = one_so(alone);
+            if 0 <= i < parts@.len() && alone[i] {
+                one_test(q, parts@[i])
+            } else {
+                said_again(q, of)
+            }
         },
         _ => None,
+    }
+}
+
+/// An index that is said to be so, where there is one. Which of several it is turns on what is
+/// said alone.
+pub open spec fn one_so(so: Seq<bool>) -> int {
+    choose|i: int| 0 <= i < so.len() && #[trigger] so[i]
+}
+
+/// Whether the part at `i` of an `AND` or `OR` is one test of a casing beside which the engine
+/// takes each other part away ([`gone_beside`]).
+pub open spec fn alone_at(q: Asked, of: Expr, i: int) -> bool
+    decreases of, 2nat, 1nat,
+{
+    match of.says {
+        Says::All(parts) => 0 <= i < parts@.len() && one_test(q, parts@[i]) is Some && forall|
+            j: int,
+        |
+            0 <= j < parts@.len() && j != i ==> gone_beside(
+                q,
+                #[trigger] parts@[j],
+                source_at(q.text, parts@[i].at),
+                true,
+            ),
+        Says::Any(parts) => 0 <= i < parts@.len() && one_test(q, parts@[i]) is Some && forall|
+            j: int,
+        |
+            0 <= j < parts@.len() && j != i ==> gone_beside(
+                q,
+                #[trigger] parts@[j],
+                source_at(q.text, parts@[i].at),
+                false,
+            ),
+        _ => false,
+    }
+}
+
+/// Which of the first `n` parts are so.
+pub open spec fn alone_tests(q: Asked, of: Expr, n: nat) -> Seq<bool>
+    decreases of, 3nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        alone_tests(q, of, (n - 1) as nat).push(alone_at(q, of, n - 1))
     }
 }
 
 /// The test of an `AND` or `OR` that says one test of a column twice or more.
 #[verifier::opaque]
 pub open spec fn said_again(q: Asked, of: Expr) -> Option<OneTest>
-    decreases of, 1nat, 0nat,
+    decreases of, 3nat, 0nat,
 {
-    if exists|column: (Seq<Text>, Text), text: Text| #[trigger] where_left_as(q, of, column, text) {
+    let gone = constant_sides(q, of, sides(of));
+    if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
+        left_beside(of, gone, column, text) {
         let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
-            where_left_as(q, of, column, text);
+            left_beside(of, gone, column, text);
         Some(
             OneTest {
                 x: read(q, column.1),
@@ -3593,8 +3629,20 @@ pub open spec fn value(q: Asked, of: Expr) -> Value
         } else {
             call_value(q, of, values_to(q, of, c.args@.len()))
         },
-        Says::All(parts) => as_value(all_truth(q, facts(q, of), values_to(q, of, parts@.len()))),
-        Says::Any(parts) => as_value(any(any_parts(q, of, parts@.len()))),
+        Says::All(parts) => as_value(
+            if lists_side(q, of) {
+                listed_truth(q, of)
+            } else {
+                all_truth(q, facts(q, of), values_to(q, of, parts@.len()))
+            },
+        ),
+        Says::Any(parts) => as_value(
+            if lists_side(q, of) {
+                listed_truth(q, of)
+            } else {
+                any(any_parts(q, of, parts@.len()))
+            },
+        ),
         Says::Not(x) => as_value(negation_truth(q, *x)),
         Says::Compare(op, left, right) => if (op is Eq || op is Ne) && (folds(q, *right, true)
             || folds(q, *right, false)) && one_test(q, *left) is Some {
@@ -3717,6 +3765,82 @@ pub open spec fn value_at(q: Asked, of: Expr, i: int) -> Value
             Value::Missing
         },
         _ => Value::Missing,
+    }
+}
+
+/// Whether a side of an `AND` or `OR` is a value that holds a list.
+#[verifier::opaque]
+pub open spec fn lists_side(q: Asked, of: Expr) -> bool
+    decreases of, 2nat, 0nat,
+{
+    some_list(values_to(q, of, sides(of)))
+}
+
+/// How many sides an `AND` or `OR` has.
+pub open spec fn sides(of: Expr) -> nat {
+    match of.says {
+        Says::All(parts) => parts@.len(),
+        Says::Any(parts) => parts@.len(),
+        _ => 0,
+    }
+}
+
+/// Whether one of some values is a list.
+pub open spec fn some_list(vs: Seq<Value>) -> bool {
+    exists|i: int| 0 <= i < vs.len() && (#[trigger] vs[i]) is List
+}
+
+/// An `AND` or `OR` with a side that holds a list ([`folded`]). A constant that decides it
+/// does before a row is read, as does a contradiction: `b OR true` is `true` and `n == 1 AND
+/// n == 2 AND b` `false` (measured).
+#[verifier::opaque]
+pub open spec fn listed_truth(q: Asked, of: Expr) -> Truth
+    decreases of, 2nat, 1nat,
+{
+    match of.says {
+        Says::All(parts) => if contradicted(q, facts(q, of)) || exists|i: int|
+            0 <= i < parts@.len() && simplified(q, #[trigger] parts@[i], false) {
+            Truth::False
+        } else {
+            folded(
+                true,
+                values_to(q, of, parts@.len()).map_values(|v: Value| as_truth(v)),
+                held_lists(values_to(q, of, parts@.len())),
+                constant_sides(q, of, parts@.len()),
+                parts@.len(),
+            )
+        },
+        Says::Any(parts) => if exists|i: int|
+            0 <= i < parts@.len() && simplified(q, #[trigger] parts@[i], true) {
+            Truth::True
+        } else {
+            folded(
+                false,
+                any_parts(q, of, parts@.len()),
+                held_lists(values_to(q, of, parts@.len())),
+                constant_sides(q, of, parts@.len()),
+                parts@.len(),
+            )
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// Which of the first `n` sides are the constant that an `AND` or `OR` drops: `true` of an
+/// `AND` and `false` of an `OR`.
+pub open spec fn constant_sides(q: Asked, of: Expr, n: nat) -> Seq<bool>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        constant_sides(q, of, (n - 1) as nat).push(
+            match of.says {
+                Says::All(parts) => n <= parts@.len() && simplified(q, parts@[n - 1], true),
+                Says::Any(parts) => n <= parts@.len() && simplified(q, parts@[n - 1], false),
+                _ => false,
+            },
+        )
     }
 }
 
@@ -3944,6 +4068,69 @@ pub open spec fn all_truth(q: Asked, said: Seq<Fact>, each: Seq<Value>) -> Truth
         Truth::False
     } else {
         all(each.map_values(|v: Value| as_truth(v)))
+    }
+}
+
+/// What an `AND` or an `OR` of two sides is, of which neither holds a list.
+pub open spec fn both_of(and: bool, a: Truth, b: Truth) -> Truth {
+    if and {
+        all(seq![a, b])
+    } else {
+        any(seq![a, b])
+    }
+}
+
+/// Which values are lists.
+pub open spec fn held_lists(vs: Seq<Value>) -> Seq<bool> {
+    vs.map_values(|v: Value| v is List)
+}
+
+/// What the first `n` sides of an `AND` or an `OR` come to, and whether that is the value of
+/// one side that holds a list: `ts` what each says, `lists` whether its value is a list and
+/// `gone` whether the engine drops it before a row is read. Nothing where each is gone.
+pub open spec fn folded_to(
+    and: bool,
+    ts: Seq<Truth>,
+    lists: Seq<bool>,
+    gone: Seq<bool>,
+    n: nat,
+) -> Option<(Truth, bool)>
+    decreases n,
+{
+    if n == 0 {
+        None
+    } else {
+        let before = folded_to(and, ts, lists, gone, (n - 1) as nat);
+        if gone[n - 1] {
+            before
+        } else {
+            match before {
+                None => Some((ts[n - 1], lists[n - 1])),
+                Some((t, list)) => if list || lists[n - 1] {
+                    Some((Truth::Unknown, false))
+                } else {
+                    Some((both_of(and, t, ts[n - 1]), false))
+                },
+            }
+        }
+    }
+}
+
+/// An `AND` or an `OR` where a side may hold a list. The engine works two sides out at a
+/// time, from the left, and gives null where a side is a list, whatever the other is
+/// (`EvaluatorMapper` of a block of several values). Measured on 9.5.6, of `b` = `[true,
+/// false]` and `n` = 1: `b OR n == 1` is null, `b OR n == 1 OR s == "x"` is `true` where `s`
+/// is `"x"`, `n == 1 OR s == "x" OR b` is null.
+pub open spec fn folded(
+    and: bool,
+    ts: Seq<Truth>,
+    lists: Seq<bool>,
+    gone: Seq<bool>,
+    n: nat,
+) -> Truth {
+    match folded_to(and, ts, lists, gone, n) {
+        Some((t, _)) => t,
+        None => said(and),
     }
 }
 
@@ -4435,14 +4622,34 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
         } else if null_for_all(q, of) {
             Truth::Unknown
         } else {
-            all(filtered_all(q, of, parts@.len()))
+            if lists_side(q, of) {
+                folded(
+                    true,
+                    filtered_all(q, of, parts@.len()),
+                    held_lists(values_to(q, of, parts@.len())),
+                    dropped_sides(q, of, parts@.len()),
+                    parts@.len(),
+                )
+            } else {
+                all(filtered_all(q, of, parts@.len()))
+            }
         },
         Says::Any(parts) => if decided(q, of, true) {
             Truth::True
         } else if null_for_all(q, of) {
             Truth::Unknown
         } else {
-            any(filtered_any(q, of, parts@.len()))
+            if lists_side(q, of) {
+                folded(
+                    false,
+                    filtered_any(q, of, parts@.len()),
+                    held_lists(values_to(q, of, parts@.len())),
+                    dropped_sides(q, of, parts@.len()),
+                    parts@.len(),
+                )
+            } else {
+                any(filtered_any(q, of, parts@.len()))
+            }
         },
         // Of one test of a casing the engine writes the `NOT` with it
         // ([`negation_truth`]); of any other `AND` or `OR` it is the `not`.
@@ -4453,6 +4660,20 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
         },
         _ => holds(q, of),
     }
+}
+
+/// Which of the first `n` sides of an `AND` or `OR` a `WHERE` drops: the constant that gives
+/// the others back, and of an `OR` a null.
+pub open spec fn dropped_sides(q: Asked, of: Expr, n: nat) -> Seq<bool> {
+    Seq::new(
+        n,
+        |i: int|
+            match of.says {
+                Says::All(parts) => decided(q, parts@[i], true),
+                Says::Any(parts) => decided(q, parts@[i], false) || null_for_all(q, parts@[i]),
+                _ => false,
+            },
+    )
 }
 
 /// What the part at `i` of an `AND` is to it in a `WHERE`.
@@ -4606,6 +4827,62 @@ pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
         let last = any_part(q, of, n - 1);
         assert(any_parts(q, of, n) == so_far.push(last));
     }
+}
+
+/// What [`lists_side`] is.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lists_side(q: Asked, of: Expr)
+    ensures
+        lists_side(q, of) == some_list(values_to(q, of, sides(of))),
+{
+    hide(some_list);
+    reveal(lists_side);
+}
+
+/// What [`constant_sides`] holds.
+pub proof fn lemma_constant_sides(q: Asked, of: Expr, n: nat)
+    ensures
+        constant_sides(q, of, n).len() == n,
+        forall|i: int|
+            #![trigger constant_sides(q, of, n)[i]]
+            0 <= i < n ==> constant_sides(q, of, n)[i] == match of.says {
+                Says::All(parts) => i < parts@.len() && simplified(q, parts@[i], true),
+                Says::Any(parts) => i < parts@.len() && simplified(q, parts@[i], false),
+                _ => false,
+            },
+    decreases n,
+{
+    if n > 0 {
+        lemma_constant_sides(q, of, (n - 1) as nat);
+    }
+}
+
+/// What [`alone_tests`] holds.
+#[verifier::spinoff_prover]
+pub proof fn lemma_alone_tests(q: Asked, of: Expr, n: nat)
+    ensures
+        alone_tests(q, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] alone_tests(q, of, n)[i] == alone_at(q, of, i),
+    decreases n,
+{
+    hide(alone_tests);
+    hide(alone_at);
+    lemma_alone_step(q, of, n);
+    if n > 0 {
+        lemma_alone_tests(q, of, (n - 1) as nat);
+    }
+}
+
+/// One step of [`alone_tests`].
+#[verifier::spinoff_prover]
+proof fn lemma_alone_step(q: Asked, of: Expr, n: nat)
+    ensures
+        alone_tests(q, of, n) == if n == 0 {
+            Seq::empty()
+        } else {
+            alone_tests(q, of, (n - 1) as nat).push(alone_at(q, of, n - 1))
+        },
+{
 }
 
 /// What the parts of an `AND` are to it in a `WHERE`, part by part.
