@@ -23,7 +23,11 @@ use super::stages::{Flow, Told, given_fields, last_named, title};
 use super::stats::REPLACED;
 use super::stats_over::same_field;
 #[cfg(verus_keep_ghost)]
+use super::stats_over_proof::alike_cols;
+#[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{covers_over, named, over_ready, over_step};
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::stats_cols;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{stats_ready, stats_step};
 #[cfg(verus_keep_ghost)]
@@ -73,7 +77,7 @@ pub(super) open spec fn stats_lowered(
             h,
             then(may, stats_step(h.t, kept)),
             r,
-        )
+        ) && cols_of(after.env) == stats_cols(h.t, cols_of(before.env), kept)
     &&& forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
         #![trigger gives(input, h, cols_of(before.env), series, may)]
         all_named(before.text@, of) && is_open_to(before, h) && gives(
@@ -88,7 +92,10 @@ pub(super) open spec fn stats_lowered(
             cols_of(before.env),
             kept,
             may,
-        ) ==> stats_given(after, h, then(may, over_step(h.t, kept)), r)
+        ) ==> stats_given(after, h, then(may, over_step(h.t, kept)), r) && alike_cols(
+            cols_of(after.env),
+            stats_cols(h.t, cols_of(before.env), kept),
+        )
 }
 
 /// Whether a stage can be added to a query that is told so: no `STATS` is being read, and its

@@ -2921,6 +2921,37 @@ pub(super) proof fn lemma_over_covers(
     }
 }
 
+/// The columns after the aggregates and the `EVAL` are those of the `STATS`, but for what
+/// is said of lists.
+pub(super) proof fn lemma_over_cols(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    inner: Stats,
+    after: Seq<Field>,
+    places: Seq<int>,
+    flags: Seq<bool>,
+)
+    requires
+        split_so(t.text, of, inner, after, places),
+        over_ready(t, cols, of),
+        flags.len() == after.len(),
+    ensures
+        alike_cols(
+            cols_at(t, stats_cols(t, cols, inner), after, flags, after.len()),
+            stats_cols(t, cols, of),
+        ),
+{
+    hide(spined);
+    hide(spine_ok);
+    hide(stats_cols);
+    hide(alike_cols);
+    hide(split_read);
+    lemma_split_read(t, cols, of, inner, after, places);
+    lemma_types_all(t, cols, of, inner, after, places, flags);
+    lemma_cols_over(t, cols, of, inner, after, places, flags);
+}
+
 /// From the plan of the aggregates and the `EVAL` after it to the `STATS` that is both.
 pub(super) proof fn lemma_over_gives(
     j: Json,

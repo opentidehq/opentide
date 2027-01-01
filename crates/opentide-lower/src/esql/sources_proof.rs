@@ -768,6 +768,13 @@ pub(super) open spec fn made_of_row(
         #![trigger eval_given(h, before, fields)]
         eval_given(h, before, fields) && row_ready(h.t, fields) ==> {
             let more = How { t: h.t, named: after.s.named() };
+            &&& cols_of(after.env) == cols_at(
+                h.t,
+                closed(Map::empty()),
+                fields,
+                flags,
+                fields.len(),
+            )
             &&& gives(
                 made,
                 more,
@@ -922,6 +929,7 @@ pub(super) proof fn lemma_made_of_row(
         #![trigger eval_given(h, before, fields)]
         eval_given(h, before, fields) && row_ready(h.t, fields) implies {
         let more = How { t: h.t, named: after.s.named() };
+        &&& cols_of(after.env) == cols_at(h.t, none, fields, flags, n)
         &&& gives(
             made,
             more,
@@ -931,6 +939,7 @@ pub(super) proof fn lemma_made_of_row(
         )
         &&& tidy(made, more, cols_of(after.env))
     } by {
+        let none = closed(Map::empty());
         let more = How { t: h.t, named: after.s.named() };
         assert(eval_static(h.t, none, fields, flags)) by {
             reveal(any_static);

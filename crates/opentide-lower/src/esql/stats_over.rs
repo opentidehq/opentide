@@ -23,6 +23,8 @@ use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, is_aggregate_call, plain_literal, title};
 #[cfg(verus_keep_ghost)]
+use super::stats_over_proof::alike_cols;
+#[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{
     around, covers_over, field_split, has_spine, known_may, lemma_known_may, lemma_no_spine,
     lemma_over_covers, lemma_over_gives, lemma_over_ready, lemma_split_more, named, over_mids,
@@ -405,7 +407,7 @@ impl Lower<'_> {
                         r->Some_0.formal(),
                         How { t: h.t, named: final(self).s.named() },
                         cols_of(final(self).env),
-                    ),
+                    ) && cols_of(final(self).env) == stats_cols(h.t, cols_of(old(self).env), *stats),
             forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
                 old(self).aggs is None && !old(self).env.series
@@ -423,6 +425,9 @@ impl Lower<'_> {
                         r->Some_0.formal(),
                         How { t: h.t, named: final(self).s.named() },
                         cols_of(final(self).env),
+                    ) && alike_cols(
+                        cols_of(final(self).env),
+                        stats_cols(h.t, cols_of(old(self).env), *stats),
                     ),
     )]
     pub(super) fn split_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
@@ -493,7 +498,8 @@ impl Lower<'_> {
                         cols_of(self.env),
                         false,
                         then(may, over_step(h.t, *stats)),
-                    ) && tidy(r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env)) by {
+                    ) && tidy(r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env))
+                        && alike_cols(cols_of(self.env), stats_cols(h.t, cols, *stats)) by {
                         lemma_over_ready(input, h, cols, *stats, alone, after@, places);
                         lemma_known_may(input, h, cols, series, may);
                         let known = known_may(may, cols);
@@ -514,6 +520,9 @@ impl Lower<'_> {
                             input, r.formal(), h, How { t: h.t, named: self.s.named() }, cols,
                             cols_of(self.env), *stats, alone, after@, places, flags, may, h1,
                             cols_of(mid.env),
+                        );
+                        super::stats_over_proof::lemma_over_cols(
+                            h.t, cols, *stats, alone, after@, places, flags,
                         );
                         super::stats_over_proof::lemma_over_made_tidy(
                             r.formal(), How { t: h.t, named: self.s.named() }, cols, alone, after@,
