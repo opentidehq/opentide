@@ -121,6 +121,8 @@ pub mod kv_classes;
 #[cfg(verus_keep_ghost)]
 pub mod kv_found;
 #[cfg(verus_keep_ghost)]
+pub mod kv_holds;
+#[cfg(verus_keep_ghost)]
 pub mod kv_lean;
 #[cfg(verus_keep_ghost)]
 pub mod kv_named;

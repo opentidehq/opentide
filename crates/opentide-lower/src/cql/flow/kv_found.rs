@@ -452,7 +452,7 @@ proof fn lemma_word_step(k: Classes, m: More, s: Text, a: nat, pairs: Seq<(Text,
 }
 
 /// What the tokens of a text are that the meaning reads.
-proof fn lemma_tokens(k: Classes, m: More, s: Text, a: nat, pairs: Seq<(Text, Text)>)
+pub(super) proof fn lemma_tokens(k: Classes, m: More, s: Text, a: nat, pairs: Seq<(Text, Text)>)
     requires
         fits_more(k, m),
         kv_plain(s),
