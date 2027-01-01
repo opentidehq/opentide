@@ -3,6 +3,9 @@
 //! Two tables that can stand in one as they are go to `appended` and `woven`, which are proved.
 //! What is here makes others so first: a time that is the event's own in one table alone is a
 //! column of each, and a time beside something else is its seconds.
+//!
+//! What is proved is in the contract of [`union`]. Not proved: the rows where a time is made
+//! seconds.
 #[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::appended::appended;

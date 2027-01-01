@@ -904,7 +904,10 @@ impl Lowering<'_> {
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(clippy::too_many_lines, reason = "one list of the calls that are proved")
+        expect(
+            clippy::too_many_lines,
+            reason = "one list of the calls that are proved"
+        )
     )]
     pub(super) fn call_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Call(name, args) = &of.says else {
