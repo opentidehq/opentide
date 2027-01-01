@@ -9,6 +9,8 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -35,14 +37,12 @@ use super::sifted::{
     sifted, sifts, unread,
 };
 #[cfg(verus_keep_ghost)]
-use super::steps::is_step;
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::is_node;
+use crate::made::nodes::{lemma_box_keys, lemma_box_node};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each_says, lemma_dressed, pair, says, says_plan};
+use crate::made::{dressed, each, each_says, lemma_dressed, pair, says, says_plan};
 use crate::words::BoxRows;
 
 /// The most filters or columns in a row before they are written as one, so
@@ -65,7 +65,8 @@ verus! {
 
 /// Whether a plan is one box: nothing is said of its rows.
 pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
-    exists|members: Seq<(Text, formal::Json)>| #[trigger] is_step(j, "box"@, members)
+    exists|m: formal::Json| #[trigger]
+        dressed(j, m) && get(m, "node"@) == Some(formal::Json::Str("box"@))
 }
 
 } // verus!
@@ -77,12 +78,18 @@ pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
 )]
 pub(super) fn whole_box(name: &str, what: &str, at: ByteSpan) -> Plan {
     let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(what))]);
+    proof_decl! { let ghost boxed = of; }
     let made = Plan::boxed(of, Vec::new(), BoxRows::Any);
     proof_decl! { let ghost node = made.formal(); }
     let r = made.at(at, &[]);
     proof! {
-        let members = choose|members: Seq<(Text, formal::Json)>| #[trigger] is_node(node, "box"@, members);
-        assert(is_step(r.formal(), "box"@, members));
+        let (inputs, rows) = (each(Seq::<Plan>::empty()), BoxRows::Any.formal());
+        let members = boxed.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows));
+        assert(each(Seq::<Plan>::empty()) =~= each::<Plan>(Seq::empty()));
+        assert(members + Seq::<(Text, formal::Json)>::empty() =~= members);
+        lemma_box_keys(boxed);
+        lemma_box_node(boxed.says(), inputs, rows, None, node);
+        assert(dressed(r.formal(), node));
     }
     r
 }

@@ -28,6 +28,7 @@ impl<V> Default for Named<V> {
     #[verus_spec(r =>
         ensures
             forall|name: Seq<char>| (#[trigger] r.at(name)) is None,
+            r.entries().len() == 0,
     )]
     fn default() -> Self {
         Self { all: Vec::new() }
