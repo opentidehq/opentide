@@ -42,6 +42,9 @@ mod counted_ends;
 mod counted_flow;
 #[cfg(verus_keep_ghost)]
 mod counted_gives;
+mod counted_listing;
+#[cfg(verus_keep_ghost)]
+mod counted_lists;
 #[cfg(verus_keep_ghost)]
 mod counted_rows;
 #[cfg(verus_keep_ghost)]

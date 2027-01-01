@@ -103,10 +103,19 @@ pub(in crate::spl) open spec fn is_turned(a: Asked) -> bool {
     by_turn(a.function) && a.of is Field
 }
 
+/// Whether a function goes by the order of the table: these two, and `list`.
+pub(in crate::spl) open spec fn by_order(f: Function) -> bool {
+    by_turn(f) || f is List
+}
+
+/// Whether an aggregate does, of a field.
+pub(in crate::spl) open spec fn is_ordered(a: Asked) -> bool {
+    by_order(a.function) && a.of is Field
+}
+
 /// Whether the order of a table is known, where one of some aggregates goes by it.
 pub(in crate::spl) open spec fn turns_known(order: Running, asks: Seq<Asked>) -> bool {
-    forall|j: int|
-        0 <= j < asks.len() && by_turn((#[trigger] asks[j]).function) ==> order is By
+    forall|j: int| 0 <= j < asks.len() && by_order((#[trigger] asks[j]).function) ==> order is By
 }
 
 /// The last value of what a field holds.
@@ -200,7 +209,8 @@ pub(in crate::spl) open spec fn as_turned(f: Function, a: means::Aggregate) -> b
 /// Whether an aggregate reads its rows in an order of the table, where that is known.
 pub(in crate::spl) open spec fn runs_so(order: Running, a: means::Aggregate) -> bool {
     order matches Running::By(keys) ==> (a.order matches Some(o) && exists|j: formal::Json|
-        #[trigger] says_order(j, o) && runs_by(j, keys@))
+     #[trigger]
+        says_order(j, o) && runs_by(j, keys@))
 }
 
 /// Such an aggregate is read as it is made.
@@ -607,7 +617,7 @@ proof fn lemma_same_end(
 
 /// The order of the aggregate has the keys of the table, in their directions.
 #[verifier::spinoff_prover]
-proof fn lemma_order_so(
+pub(super) proof fn lemma_order_so(
     w: World,
     o: means::Choice<Seq<means::OrderKey>>,
     j: formal::Json,
@@ -737,16 +747,8 @@ pub(in crate::spl) proof fn lemma_turned_told(
             members,
             turn,
             here,
-        ) matches Ok(v) && end_told(
-            s,
-            cols,
-            ask.of,
-            table,
-            members,
-            found,
-            ask.function is Last,
-            v,
-        ) && end_well(known_read(cols, ask.of).kind, v),
+        ) matches Ok(v) && end_told(s, cols, ask.of, table, members, found, ask.function is Last, v)
+            && end_well(known_read(cols, ask.of).kind, v),
 {
     hide(reads_last_of);
     hide(all_in);
@@ -1042,8 +1044,12 @@ pub(in crate::spl) proof fn lemma_end_of_group(
         assert(some_has(s, cols, all, of));
         assert(end_row(s, cols, all, of, last, i));
     } else {
-        assert forall|i: int| 0 <= i < all.len() implies !has_value(s, cols, #[trigger] all[i], of)
-        by {
+        assert forall|i: int| 0 <= i < all.len() implies !has_value(
+            s,
+            cols,
+            #[trigger] all[i],
+            of,
+        ) by {
             if has_value(s, cols, all[i], of) {
                 lemma_member_of(s, cols, of, rows, cells, k, i);
                 let p = choose|p: int|
@@ -1056,18 +1062,21 @@ pub(in crate::spl) proof fn lemma_end_of_group(
     }
 }
 
-/// The two words are the functions.
+/// The words are the functions.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_words_turned()
     ensures
         super::meaning::stages::statistics::function("first"@) == Some(Function::First),
         super::meaning::stages::statistics::function("last"@) == Some(Function::Last),
+        super::meaning::stages::statistics::function("list"@) == Some(Function::List),
 {
     letters!["count" "c" "dc" "distinct_count" "estdc" "sum" "avg" "mean" "sumsq" "min" "max" "range" "stdev" "stdevp" "var" "varp" "median" "values" "list" "first" "last"];
     assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Ascii, "first"@)
         =~= "first"@);
     assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Ascii, "last"@)
         =~= "last"@);
+    assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Ascii, "list"@)
+        =~= "list"@);
     assert("first"@.len() == 5 && "first"@[0] == 'f');
     assert("last"@.len() == 4 && "last"@[0] == 'l' && "last"@[1] == 'a');
     assert("count"@[0] == 'c' && "sumsq"@[0] == 's' && "range"@[0] == 'r' && "stdev"@[0] == 's'

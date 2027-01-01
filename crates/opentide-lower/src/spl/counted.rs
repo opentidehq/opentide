@@ -1,5 +1,5 @@
 //! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev`, `var`, `earliest`,
-//! `latest`, `first` and `last` of the fields that it names, and of `count(eval(…))` of a
+//! `latest`, `first`, `last` and `list` of the fields that it names, and of `count(eval(…))` of a
 //! condition, by the fields that it names.
 //!
 //! What is proved: the table has a row for each key, once, in the order of the keys' texts, and in
@@ -15,15 +15,17 @@
 //! - a key that is a time, which stays one;
 //! - `sum`, `avg` and a spread of a time, and `min` and `max` of a field that may hold texts;
 //! - `earliest` and `latest` of rows whose `_time` is not known to be a time;
-//! - `first` and `last` of a table whose order nobody says
+//! - `first`, `last` and `list` of a table whose order nobody says
 //!   ([`turns_known`](super::counted_turns::turns_known)), and beside rows (`eventstats`);
-//! - `list`: a module has the values of rows that tie, and the several values of one row, in any
-//!   order, for each aggregate and group by itself, and Splunk one order of the rows;
+//! - `list` of a field that may have several values, which a module puts in any order;
 //! - neither `count` nor `dc` without `by`: of no value Splunk gives no row, and a module gives
 //!   one without a field.
 //!
 //! Out of reach ([`stats_in_reach`]) is a row that a condition is not proved of, a table
-//! whose field has more texts than a list can be counted to, and a sum past 64 bits or a double.
+//! whose field has more texts than a list can be counted to, and a sum past 64 bits or a double. So
+//! is a `list` of a table where two rows of different values tie in its order
+//! ([`lists_settled`](super::counted_lists::lists_settled)): a module puts them in any order, for
+//! each aggregate and group by itself, and Splunk has one order of the rows.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
@@ -58,8 +60,9 @@ use super::counted_ends::{at_an_end, first_value};
 #[cfg(verus_keep_ghost)]
 use super::counted_flow::{
     all_few, asks_read, groups_of, is_ask, is_groups, lemma_groups_flow, reads_field, reads_first,
-    reads_last, reads_numbers, reads_texts, runs_by, texts_read,
+    reads_last, reads_numbers, reads_plain, reads_texts, runs_by, texts_read,
 };
+use super::counted_listing::listing;
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
 #[cfg(verus_keep_ghost)]
@@ -72,7 +75,7 @@ use super::counted_tests::{is_a_test, rows_if};
 use super::counted_turns::{at_a_turn, last_value};
 #[cfg(verus_keep_ghost)]
 use super::counted_turns::{
-    by_turn, is_turned, last_of, lemma_last_of, lemma_words_turned, runs_so, turns_known,
+    by_turn, is_ordered, last_of, lemma_last_of, lemma_words_turned, runs_so, turns_known,
 };
 use super::expression::Val;
 use super::expression::texted::as_texts;
@@ -165,14 +168,16 @@ pub(super) enum Word {
     First,
     /// `last`.
     Last,
+    /// `list`.
+    List,
 }
 
 #[verus_verify]
 impl Word {
-    /// Whether it is `values`.
-    #[verus_spec(r => ensures r == (self is Values))]
+    /// Whether it gives several values.
+    #[verus_spec(r => ensures r == (self is Values || self is List))]
     const fn lists(self) -> bool {
-        matches!(self, Self::Values)
+        matches!(self, Self::Values | Self::List)
     }
 
     /// Whether it is another word for the same.
@@ -195,6 +200,7 @@ impl Word {
                 | (Self::Latest, Self::Latest)
                 | (Self::First, Self::First)
                 | (Self::Last, Self::Last)
+                | (Self::List, Self::List)
         )
     }
 
@@ -239,7 +245,8 @@ impl Word {
             | Self::Earliest
             | Self::Latest
             | Self::First
-            | Self::Last => true,
+            | Self::Last
+            | Self::List => true,
         }
     }
 }
@@ -288,6 +295,7 @@ impl Word {
             Word::Latest => Function::Latest,
             Word::First => Function::First,
             Word::Last => Function::Last,
+            Word::List => Function::List,
         }
     }
 
@@ -335,6 +343,7 @@ pub open spec fn is_word(w: Text) -> bool {
     ||| w == "sum"@ || w == "avg"@ || w == "mean"@ || w == "min"@ || w == "max"@
     ||| w == "stdev"@ || w == "stdevp"@ || w == "var"@ || w == "varp"@
     ||| w == "earliest"@ || w == "latest"@ || w == "first"@ || w == "last"@
+    ||| w == "list"@
 }
 
 /// Whether a name is one of a field.
@@ -498,6 +507,7 @@ pub(in crate::spl) proof fn lemma_words()
         function("latest"@) == Some(Function::Latest),
         function("first"@) == Some(Function::First),
         function("last"@) == Some(Function::Last),
+        function("list"@) == Some(Function::List),
 {
     lemma_words_counted();
     lemma_words_summed();
@@ -519,7 +529,7 @@ pub(in crate::spl) proof fn lemma_words()
 fn word(name: &str) -> Option<Word> {
     proof! {
         lemma_words();
-        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last"];
+        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last" "list"];
         assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "mean"@[0] == 'm' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("dc"@[0] != "c"@[0] && "dc"@.len() != "count"@.len());
     }
@@ -553,6 +563,8 @@ fn word(name: &str) -> Option<Word> {
         Some(Word::First)
     } else if name == "last" {
         Some(Word::Last)
+    } else if name == "list" {
+        Some(Word::List)
     } else {
         None
     }
@@ -759,7 +771,15 @@ pub(super) fn are_asks(asks: &[Ask], names: &[String], table: &Table, beside: bo
             What::Field(_, of) => ask.word.reads(table.column(of).kind),
             _ => true,
         };
-        if !read || (ask.word.timed() && !is_timely(table)) || (beside && ask.word.turns()) {
+        let listed = matches!(ask.word, Word::List);
+        let several = match ask.of {
+            What::Field(_, of) => table.column(of).list,
+            _ => true,
+        };
+        if !read || (ask.word.timed() && !is_timely(table)) {
+            return false;
+        }
+        if (beside && (ask.word.turns() || listed)) || (listed && several) {
             return false;
         }
         if among(names, &ask.name) {
@@ -1080,7 +1100,7 @@ pub(in crate::spl) open spec fn is_made(
     r: Aggregate,
 ) -> bool {
     &&& forall|a: means::Aggregate| #[trigger]
-        says_aggregate(r.formal(), a) ==> is_ask(cols_of(from), ask, name, t, a) && (is_turned(ask)
+        says_aggregate(r.formal(), a) ==> is_ask(cols_of(from), ask, name, t, a) && (is_ordered(ask)
             ==> runs_so(from.order, a))
     &&& ask.of matches Of::Says(e) ==> t matches Source::If(p) && test_said(me, from, e, p)
     &&& ask.of matches Of::Field(name) ==> t matches Source::Of(t)
@@ -1092,6 +1112,8 @@ pub(in crate::spl) open spec fn is_made(
         reads_first(me, from, name, t)
     } else if by_turn(ask.function) {
         reads_last(me, from, name, t)
+    } else if ask.function is List {
+        reads_plain(me, from, name, t)
     } else {
         reads_texts(me, from, name, t)
     }
@@ -1123,7 +1145,7 @@ proof fn lemma_rows_read(cols: Layout, ask: Asked, name: Text, j: formal::Json, 
 }
 
 /// What an aggregate of a field has under each name.
-spec fn field_members(j: formal::Json, name: Text, word: Text, t: Term) -> bool {
+pub(super) open spec fn field_members(j: formal::Json, name: Text, word: Text, t: Term) -> bool {
     &&& get(j, "name"@) == Some(formal::Json::Str(name))
     &&& get(j, "agg"@) == Some(formal::Json::Str(word))
     &&& get(j, "of"@) == Some(t.formal())
@@ -1159,7 +1181,7 @@ proof fn lemma_time_members(name: Text, word: Text, agg: Agg, t: Term, r: formal
 
 /// They are those of the aggregate, each value of a list being one.
 #[verifier::spinoff_prover]
-proof fn lemma_field_members(name: Text, word: Text, agg: Agg, t: Term, r: formal::Json)
+pub(super) proof fn lemma_field_members(name: Text, word: Text, agg: Agg, t: Term, r: formal::Json)
     requires
         agg.says() == (word, Seq::<(Seq<char>, formal::Json)>::empty()),
         agg.reads() == Some(t),
@@ -1387,6 +1409,7 @@ fn aggregate(
         }
         Word::Earliest | Word::Latest => at_a_time(me, ask, name, field, table),
         Word::First | Word::Last => in_its_turn(me, ask, name, field, table),
+        Word::List => in_a_row(me, ask, name, &field, table),
     }
 }
 
@@ -1599,6 +1622,37 @@ fn in_its_turn(me: &Lowering, ask: &Ask, name: &str, field: Val, table: &Table) 
                 assert forall|on: meaning::On, w: World, at: Scope| #[trigger] me.fits(*table, on, w, at) && is_held(known, meaning::field(on, of)) implies worth(w, t, at, last_of(meaning::field(on, of))) by {
                     assert(worth(w, whole, at, meaning::field(on, of)));
                     lemma_last_of(known, meaning::field(on, of));
+                }
+            }
+        }
+        assert(is_made(*me, *table, ask.asked(), name@, Source::Of(t), r));
+    }
+    r
+}
+
+/// `list` of a field, in the order of the table.
+#[verus_spec(r =>
+    requires
+        ask.word is List,
+        ask.of matches What::Field(_, of) && reads_field(*me, *table, of@, field.term) && (me.elements() == Map::<Text, Text>::empty() ==> field.kind == known_of(cols_of(*table), of@).kind),
+    ensures
+        exists|t: Source| #[trigger] is_made(*me, *table, ask.asked(), name@, t, r),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the proof names them")
+)]
+fn in_a_row(me: &Lowering, ask: &Ask, name: &str, field: &Val, table: &Table) -> Aggregate {
+    let plain = field.plain();
+    proof_decl! { let ghost t = plain; }
+    let r = listing(me.session.profile(), name, plain, table);
+    proof! {
+        let of = match ask.of { What::Field(_, of) => of@, _ => ""@ };
+        assert(reads_plain(*me, *table, of, t)) by {
+            if me.elements() == Map::<Text, Text>::empty() {
+                let known = known_of(cols_of(*table), of);
+                assert forall|on: meaning::On, w: World, at: Scope| #[trigger] me.fits(*table, on, w, at) implies worth(w, t, at, super::expression::as_tested(known.kind, meaning::field(on, of))) by {
+                    assert(worth(w, field.term, at, meaning::field(on, of)));
                 }
             }
         }
@@ -2061,7 +2115,7 @@ proof fn lemma_node_read(
             assert(is_made(me, from, asks[k], ask_columns(asks)[k], terms[k], aggs[k]));
             assert(says_aggregate(aggs[k].formal(), read[k]));
         }
-        assert forall|k: int| 0 <= k < asks.len() && is_turned(asks[k]) implies runs_so(
+        assert forall|k: int| 0 <= k < asks.len() && is_ordered(asks[k]) implies runs_so(
             from.order,
             #[trigger] read[k],
         ) by {
@@ -2187,7 +2241,7 @@ proof fn lemma_word_plain(w: Text)
 {
     hide(function);
     lemma_words();
-    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last"];
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last" "list"];
 }
 
 /// What a plain item asks.

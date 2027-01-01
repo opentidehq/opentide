@@ -25,6 +25,7 @@ use super::counted_gives::{
     is_unordered, lemma_counted, lemma_distinct, lemma_gives_bag, lemma_held_flat, lemma_set_of,
     some_texts,
 };
+use super::counted_lists::{is_listed, is_single, list_well};
 use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
@@ -35,7 +36,7 @@ use super::counted_sums::{
     lemma_summed,
 };
 use super::counted_tests::{holds_of, is_told_test, lemma_tested_told};
-use super::counted_turns::{by_turn, is_turned};
+use super::counted_turns::{by_order, by_turn, is_turned};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
 use super::meaning::stages::rows::{at as at_name, field_of, shown};
@@ -98,7 +99,7 @@ pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
 /// goes by the order of the table, which [`turns_known`](super::counted_turns::turns_known) asks
 /// for.
 pub(in crate::spl) open spec fn is_said(cols: Layout, a: Asked) -> bool {
-    is_told(cols, a) || is_turned(a)
+    is_told(cols, a) || is_turned(a) || is_listed(cols, a)
 }
 
 /// Whether the keys and the aggregates of a table are such that it is proved: no key is a time,
@@ -147,7 +148,7 @@ pub(in crate::spl) open spec fn key_column(was: Column) -> Column {
 
 /// What is known of an aggregate's column.
 pub(in crate::spl) open spec fn ask_column(cols: Layout, a: Asked) -> Column {
-    if a.function is Values {
+    if a.function is Values || a.function is List {
         Column { kind: Kind::Text, list: true, evaluated: false }
     } else if is_timed(cols, a) {
         Column { kind: Kind::Time, list: false, evaluated: false }
@@ -193,6 +194,8 @@ pub(in crate::spl) open spec fn most_values() -> int {
 pub(in crate::spl) open spec fn well(cols: Layout, a: Asked, v: Value, most: nat) -> bool {
     if a.function is Values {
         some_texts(v, most)
+    } else if a.function is List {
+        list_well(v)
     } else if counts_always(a.function) {
         v is Int
     } else if is_timed(cols, a) {
@@ -225,7 +228,7 @@ pub(in crate::spl) open spec fn asks_told(s: Searched, cols: Layout, asks: Seq<A
     |k: int, table: Tuples, members: Seq<int>, v: Value|
         {
             let rows = rows_at(table, members);
-            &&& !by_turn(asks[k].function) && is_ready(asks[k], held_in(s, cols, rows, asks[k].of))
+            &&& !by_order(asks[k].function) && is_ready(asks[k], held_in(s, cols, rows, asks[k].of))
                 ==> gives_of(s, cols, rows, false, asks[k], one(v))
             &&& well(cols, asks[k], v, texts_found(s, cols, rows, asks[k].of).len())
         }
@@ -808,13 +811,15 @@ pub(in crate::spl) proof fn lemma_well_flat(cols: Layout, a: Asked, v: Value, mo
     if let Value::List(items) = v {
         if items.len() == 1 {
             reveal_with_fuel(one, 2);
-            assert(items[0] is Str);
+            assert(a.function is List ==> is_single(items[0]));
+            assert(!(a.function is List) ==> items[0] is Str);
         } else {
             assert forall|i: int| 0 <= i < listed(one(v)).len() implies ({
                 let x = #[trigger] listed(one(v))[i];
                 !(x is List) && !(x is Map) && (x is Missing ==> one(v) is Missing)
             }) by {
-                assert(items[i] is Str);
+                assert(a.function is List ==> is_single(items[i]));
+                assert(!(a.function is List) ==> items[i] is Str);
             }
         }
     }
@@ -1027,10 +1032,13 @@ pub(in crate::spl) proof fn lemma_known_cell(
         if let Value::List(items) = v {
             if items.len() == 1 {
                 reveal_with_fuel(one, 2);
-                assert(items[0] is Str);
+                assert(asks[j].function is List ==> is_single(items[0]));
+                assert(!(asks[j].function is List) ==> items[0] is Str);
                 assert(listed(one(v)) =~= seq![items[0]]);
             } else {
                 assert(one(v) == v);
+                assert(asks[j].function is List ==> forall|i: int|
+                    0 <= i < items.len() ==> is_single(#[trigger] items[i]));
             }
         } else {
             assert(listed(one(v)) =~= seq![v]);

@@ -798,6 +798,9 @@ proof fn lemma_few(
         all_few(whole, cols, by, seq![counts_all(asks, text)], may),
 {
     let all = seq![counts_all(asks, text)];
+    assert(super::counted_lists::lists_settled(whole, cols, all, may)) by {
+        reveal(counts_all);
+    }
     assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies few_texts(
         asks_of(g, whole),
         cols,

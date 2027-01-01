@@ -588,7 +588,7 @@ pub proof fn lemma_line(e: Env, turn: Site, n: nat)
 }
 
 /// How places stand is an order.
-proof fn lemma_by_places(order: Seq<By>)
+pub(super) proof fn lemma_by_places(order: Seq<By>)
     ensures
         ({
             let by = |x: Item, y: Item| places(order, x.place, y.place, order.len());

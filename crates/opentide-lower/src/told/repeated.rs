@@ -922,7 +922,7 @@ proof fn lemma_items_read(
 }
 
 /// Sorting gives the same items, none after a later one.
-proof fn lemma_sorted_bag<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
+pub(super) proof fn lemma_sorted_bag<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
     requires
         forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
         forall|a: T, b: T, c: T|

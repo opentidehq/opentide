@@ -42,6 +42,7 @@ use super::binned::{bin_in_reach, told_bin};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
 use super::counted::{stats_in_reach, told_stats};
+use super::counted_lists::lists_settled;
 use super::counted_turns::turns_known;
 use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
@@ -160,7 +161,7 @@ pub(in crate::spl) open spec fn table_in_reach(
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage
-/// brings.
+/// brings; and that no two rows of different values tie where a `list` goes by their order.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
@@ -177,6 +178,12 @@ pub(in crate::spl) open spec fn reached(
         )
     &&& forall|g: Ground, f: Flow| #[trigger]
         may(g, f) && f.cols == cols ==> table_in_reach(asks_of(g, whole), cols, of, f.rows)
+    &&& of.does matches Does::Counts(counts) ==> lists_settled(
+        whole,
+        cols,
+        all_asked(counts.items@),
+        may,
+    )
     &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
 }
 

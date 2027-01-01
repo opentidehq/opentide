@@ -16,6 +16,8 @@ use super::counted_tests::is_told_test;
 #[cfg(verus_keep_ghost)]
 use super::expression::told_covered;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::Flow;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
@@ -34,9 +36,11 @@ use super::staged::{runs_for, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, leading};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
@@ -515,6 +519,103 @@ proof fn check_turn_alone(cols: Layout, of: Stage, items: Seq<Item>, order: Runn
     assert(told_groups(cols, by, all));
     assert(!said_again(all, 0) && !said_again(all, 1));
     assert(is_plain_item(items[0]) && is_plain_item(items[1]));
+}
+
+/// `stats list(b) as c by h`, of a table whose order is known, where `b` has one value.
+#[verifier::spinoff_prover]
+proof fn check_list(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 1,
+        is_of_b(items[0], "list"@, "c"@),
+        order is By,
+        !cols.known.contains_key("h"@),
+        !known_of(cols, "b"@).list,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        !runs_for(Running::Unknown, of),
+{
+    hide(function);
+    hide(known);
+    reveal(told_stats);
+    letters();
+    super::counted::lemma_words();
+    let (by, all) = (seq!["h"@], all_asked(items));
+    assert(all[0].name == "c"@ && all[0].function is List && all[0].of == Of::Field("b"@));
+    assert(names_of(all) =~= seq!["c"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(super::counted_lists::is_listed(cols, all[0]));
+    assert(told_groups(cols, by, all));
+    assert(!said_again(all, 0));
+    assert(is_plain_item(items[0]));
+    assert(super::counted_turns::by_order(all[0].function));
+}
+
+/// A row with a number of its own and a text.
+spec fn numbered(n: int, t: Text) -> Record {
+    seq![("n"@, Value::Int(n)), ("b"@, Value::Str(t))]
+}
+
+/// Whether a table has these two rows in an order by their numbers.
+spec fn by_number(a: Record, b: Record) -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, f: Flow|
+        f.rows.to_multiset() == seq![a, b].to_multiset() && forall|i: int, j: int|
+            0 <= i < j < f.rows.len() ==> (#[trigger] f.rows[i])[0].1->Int_0 <= (
+            #[trigger] f.rows[j])[0].1->Int_0
+}
+
+/// A table in which no two rows tie has one list: the rows of two numbers in the order of these.
+#[verifier::spinoff_prover]
+proof fn check_settled(
+    whole: super::held::Whole,
+    cols: Layout,
+    asks: Seq<Asked>,
+    g: Ground,
+    s: Text,
+    t: Text,
+)
+    ensures
+        super::counted_lists::lists_settled(
+            whole,
+            cols,
+            asks,
+            by_number(numbered(1, s), numbered(2, t)),
+        ),
+        by_number(numbered(1, s), numbered(2, t))(
+            g,
+            Flow { rows: seq![numbered(1, s), numbered(2, t)], cols },
+        ),
+{
+    let (a, b) = (numbered(1, s), numbered(2, t));
+    let rows = seq![a, b];
+    assert(a[0].1 == Value::Int(1) && b[0].1 == Value::Int(2));
+    assert forall|g: Ground, f: Flow| #[trigger] by_number(a, b)(g, f) implies f.rows == rows by {
+        broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+        assert(f.rows.len() == f.rows.to_multiset().len() && rows.len()
+            == rows.to_multiset().len());
+        assert(rows[0] == a && rows[1] == b);
+        vstd::seq_lib::to_multiset_contains(rows, a);
+        vstd::seq_lib::to_multiset_contains(rows, b);
+        vstd::seq_lib::to_multiset_contains(f.rows, a);
+        vstd::seq_lib::to_multiset_contains(f.rows, b);
+        let i = choose|i: int| 0 <= i < f.rows.len() && f.rows[i] == a;
+        let j = choose|j: int| 0 <= j < f.rows.len() && f.rows[j] == b;
+        assert(f.rows[i] == a && f.rows[j] == b && i != j);
+        if j < i {
+            assert(f.rows[j][0].1->Int_0 <= f.rows[i][0].1->Int_0);
+        }
+        assert(f.rows =~= rows);
+    }
+    assert(rows[0] == a && rows[1] == b);
 }
 
 /// `stats count(eval(c)) as c by h`, of a comparison that is proved.
