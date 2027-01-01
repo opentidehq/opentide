@@ -10,6 +10,7 @@ mod group_counts;
 mod group_functions;
 mod groups;
 mod joined;
+mod latest;
 mod lists;
 mod orders;
 pub(in crate::cql) mod passed;

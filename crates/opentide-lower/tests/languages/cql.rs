@@ -1052,6 +1052,31 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
     }
 }
 
+/// `selectLast()` of one field in `groupBy()` is a `last` aggregate in the order of the
+/// times that the events came with.
+#[test]
+fn select_last_in_a_group_is_a_last_aggregate_by_the_events_time() {
+    for query in [
+        "groupBy(u, function=selectLast(n))",
+        "groupBy(u, function=[count(), selectLast([n])])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        assert!(
+            written.contains(r#""agg":"last""#) && written.contains("$time"),
+            "{query}: {written}"
+        );
+        assert!(
+            written.contains(r#""past":"partial""#),
+            "{query}: {written}"
+        );
+    }
+}
+
 /// A count, a number or an array under the name of a key would take the key's place, so the
 /// call is asked of the vendor. A text collected from the key's own field is the key.
 #[test]
