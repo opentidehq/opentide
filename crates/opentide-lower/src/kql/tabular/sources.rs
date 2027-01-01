@@ -1245,9 +1245,10 @@ impl Kql<'_> {
     ) -> Table {
         match stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Rows(plan, columns, open)) => {
-                    Table::new(plan.again(), columns.clone(), *open)
-                }
+                Some(Held::Rows(plan, columns, open, order)) => Table {
+                    order: order.clone(),
+                    ..Table::new(plan.again(), columns.clone(), *open)
+                },
                 Some(Held::Value(term, _)) => {
                     let term = term.again();
                     Self::not_a_table(name, term)

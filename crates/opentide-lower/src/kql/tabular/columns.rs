@@ -23,7 +23,9 @@ use crate::kql::scalar::Row;
 use crate::kql::staged::{lemma_filtered, walks_where};
 #[cfg(verus_keep_ghost)]
 use crate::kql::topped::{has_no_order, names_order};
-use crate::kql::tree::{Argument, Call, Called, Column, Expr, Gives, Name, Says, Sort, Stands};
+use crate::kql::tree::{
+    Argument, Call, Called, Column, Expr, Gives, Name, Ranks, Says, Sort, Stands,
+};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
 use crate::words::{BoxRows, Dir, MissingKey, OnEmpty, Place};
@@ -111,6 +113,45 @@ pub(super) fn like(pattern: &str, name: &str) -> bool {
         }
     }
     rest.ends_with(last)
+}
+
+/// What `project-reorder` sorts the name of a column by, as Kusto was seen to: signs before
+/// digits before letters, upper and lower case alike. With `numbers`, a run of digits is a
+/// number, the shorter first of two that are the same, and it ends the text before it.
+// unproved(pending #5243): what a pattern of `project-reorder` gives
+fn rank_of(name: &str, numbers: bool) -> Vec<(u8, u128, usize, String)> {
+    let name = name.to_lowercase();
+    if !numbers {
+        let of = |c: char| {
+            let kind = match c {
+                _ if c.is_alphabetic() => 2,
+                _ if c.is_ascii_digit() => 1,
+                _ => 0,
+            };
+            (kind, 0, 0, c.to_string())
+        };
+        return name.chars().map(of).collect();
+    }
+    let is_digit = |c: char| c.is_ascii_digit();
+    let mut parts = Vec::new();
+    let mut rest = name.as_str();
+    while let Some(first) = rest.chars().next() {
+        let digits = is_digit(first);
+        let end = rest.find(|c| is_digit(c) != digits).unwrap_or(rest.len());
+        let (run, after) = rest.split_at(end);
+        parts.push(if digits {
+            (
+                0,
+                run.parse().unwrap_or(u128::MAX),
+                run.len(),
+                String::new(),
+            )
+        } else {
+            (1, 0, 0, run.to_owned())
+        });
+        rest = after;
+    }
+    parts
 }
 
 /// The columns that a walk asked of the rows before and after its own.
@@ -316,15 +357,21 @@ impl Kql<'_> {
     fn held_as(&mut self, name: &str, number: usize, table: Table) -> Table {
         let plan_name = format!("as::{name}::{}", self.number());
         let plan = self.s.plan(&plan_name, table.plan, true);
-        let rows = Self::unordered(Table {
-            plan: plan.again(),
-            columns: table.columns.clone(),
-            open: table.open,
-            order: table.order.clone(),
-            split: Vec::new(),
-            copies: table.copies.clone(),
-        });
-        self.give(number, Held::Rows(rows.plan, rows.columns, rows.open));
+        let rows = Self::let_go(
+            Table {
+                plan: plan.again(),
+                columns: table.columns.clone(),
+                open: table.open,
+                order: table.order.clone(),
+                split: Vec::new(),
+                copies: table.copies.clone(),
+            },
+            true,
+        );
+        self.give(
+            number,
+            Held::Rows(rows.plan, rows.columns, rows.open, rows.order),
+        );
         self.bound.insert(name.to_owned());
         Table { plan, ..table }
     }
@@ -529,6 +576,42 @@ impl Kql<'_> {
         let at = self.s.place(at);
         let plan = Plan::boxed(of, vec![table.plan], rows).at(at, self.s.via());
         Table::new(plan, columns, true)
+    }
+
+    /// `project-reorder`: the columns of each name and pattern in turn, then the others. A
+    /// column that a name is of is of no pattern, and the first pattern has a column.
+    // unproved(pending #5243): what a pattern of `project-reorder` gives
+    pub(super) fn ranked(mut table: Table, of: &[Column], ranks: &[Option<Ranks>]) -> Table {
+        let mut rest = std::mem::take(&mut table.columns);
+        for one in of {
+            if let Column::Named(name) = one
+                && table.open
+                && !rest.iter().any(|(n, _)| n == name)
+            {
+                rest.push((name.clone(), Type::Unknown));
+            }
+        }
+        let is_named = |name: &str| {
+            of.iter()
+                .any(|one| matches!(one, Column::Named(n) if n == name))
+        };
+        for (one, ranks) in of.iter().zip(ranks) {
+            let (mut come, stay): (Columns, Columns) =
+                rest.into_iter().partition(|(n, _)| match one {
+                    Column::Named(name) => n == name,
+                    Column::Like(pattern) => like(pattern, n) && !is_named(n),
+                });
+            if let Some(ranks) = ranks {
+                come.sort_by_cached_key(|(n, _)| rank_of(n, ranks.numbers));
+                if ranks.down {
+                    come.reverse();
+                }
+            }
+            table.columns.extend(come);
+            rest = stay;
+        }
+        table.columns.extend(rest);
+        table
     }
 
     /// `project-rename`: each new name with the old.
@@ -783,7 +866,7 @@ impl Kql<'_> {
     pub(super) fn invoked(&mut self, table: Table, call: &Call, at: ByteSpan) -> Table {
         let name = call.name.as_str();
         if call.stands.function().is_some() {
-            let table = Self::unordered(table);
+            let table = Self::let_go(table, true);
             return self.table_function(name, at, call, Some(table));
         }
         let enriches = name == "FileProfile";
