@@ -21,6 +21,11 @@
 //! what is still only said to exist; of longer queries, that no choice makes a later premise
 //! false is not proved.
 //!
+//! [`answers`] says of a command what the lowering makes of it (`steps::led`).
+//! [`lemma_answers_meant`] says the same theorem of `stages` alone, of a query without a `FORK`
+//! and a `SET`: the rows are those that [`query`](super::stages::query) gives, up to what
+//! `meant_proof::came_so` gives up of each command.
+//!
 //! Of a query with one `FORK` the theorem is [`answers_forked`]: the walk before it, the
 //! `FORK` of what that gives, and a walk behind it, with the same cut. What it shows is tried
 //! by [`lemma_forked_where_answers`]: a `FROM` with a `FORK` of two `WHERE`s gives, whatever
@@ -565,24 +570,6 @@ pub(super) open spec fn is_ordered(of: Pipeline) -> bool {
     super::stages::reads_series(of) ==> super::stages::orders_in(of, of.steps@.len())
 }
 
-/// The cut is the one that [`ended`](super::stages::ended) makes.
-proof fn lemma_cut_meant(of: Query, context: Context)
-    ensures
-        ({
-            let series = super::stages::series_stats(of.main.steps@);
-            let most = super::stages::most_rows(series, of.is_limited || context.limit is Some);
-            last_cut(context, of.is_limited, series) as int == match context.limit {
-                Some(n) => if n < most {
-                    n as int
-                } else {
-                    most
-                },
-                None => most,
-            }
-        }),
-{
-}
-
 /// Whether a plan answers a query: it gives what comes of the commands one after the other,
 /// cut at the last, in an order that `turns` allows. `been` is how the lowering came to it
 /// ([`has_been`]): what [`all_ready`] asks is asked of plans that give what the commands
@@ -815,6 +802,129 @@ impl Lower<'_> {
 }
 
 verus! {
+
+// What the theorem says of a query as it is written --------------------------------------
+/// A query has a source, and where the order of a `TS` is given by a command, its end gives it
+/// none.
+proof fn lemma_order_given(first: Lower<'_>, of: Pipeline, t: Told)
+    requires
+        is_begun(first, of),
+        is_ordered(of),
+        t.unordered == !super::stages::orders_in(of, of.steps@.len()),
+        t.newest == (t.unordered && super::stages::reads_series(of)),
+    ensures
+        of.steps@.len() >= 1,
+        !t.newest,
+{
+    hide(super::stages::orders_in);
+    hide(super::stages::reads_series);
+}
+
+/// The theorem of a whole query, said of `stages` alone: whatever rows a plan gives that
+/// [`answers`] a query, they are, in every order that the last `SORT` allows, the rows that
+/// [`query`](super::stages::query) gives, up to what
+/// [`came_so`](super::meant_proof::came_so) gives up of each command.
+///
+/// What it asks beside `answers`: no `SET`, which the engine answers; that `t` says of the order
+/// of a `TS` what `query` takes it to say; that no `SORT` is left out for a cut that is greater
+/// than the last; and that the rule's `LIMIT` is not taken in by a comment at the end
+/// ([`put_after`](super::stages::put_after)).
+proof fn lemma_answers_meant(
+    first: Lower<'_>,
+    of: Query,
+    context: Context,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+    p: means::Plan,
+    w: World,
+    at: Scope,
+) -> (rows: Table)
+    requires
+        is_begun(first, of.main),
+        is_ordered(of.main),
+        answers(
+            first,
+            of.main,
+            last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int,
+            been,
+            turns,
+            now,
+            r,
+        ),
+        all_ready(t, 1, of.main.steps@, been, of.main.steps@.len()),
+        is_for(t, first, source_start(first, None, of.main)),
+        first.names@ == of.names@,
+        first.last_cut <= last_cut(
+            context,
+            of.is_limited,
+            super::stages::series_stats(of.main.steps@),
+        ),
+        t.unordered == !super::stages::orders_in(of.main, of.main.steps@.len()),
+        t.newest == (t.unordered && super::stages::reads_series(of.main)),
+        says_plan(r, p),
+        is_read(How { t, named: now.s.named() }, w),
+    ensures
+        table(w, p, at) == Ok::<Table, opentide_semantics::env::Stop>(rows),
+        exists|found: Seq<int>| #[trigger] allowed(turns, rows, found),
+        forall|found: Seq<int>| #[trigger]
+            allowed(turns, rows, found) ==> super::meant_proof::query_so(
+                t,
+                of,
+                context,
+                Flow {
+                    cols: cols_of(now.env),
+                    rows: in_turn(rows, found),
+                    series: is_serial(
+                        source_series(of.main),
+                        1,
+                        of.main.steps@,
+                        of.main.steps@.len() as int,
+                    ),
+                },
+            ),
+{
+    hide(led_by);
+    hide(all_ready);
+    hide(begins);
+    hide(source_start);
+    hide(super::meant_proof::query_so);
+    hide(is_ordered);
+    hide(is_begun);
+    hide(pinned);
+    lemma_order_given(first, of.main, t);
+    let n = of.main.steps@.len();
+    let start = source_start(first, None, of.main);
+    let cut = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int;
+    let series = is_serial(source_series(of.main), 1, of.main.steps@, n as int);
+    let may = led_by(begins(t, start, been), 1, t, of.main.steps@, been, n);
+    let whole = turned(turns, then(may, first_step(cut)));
+    let cols = cols_of(now.env);
+    let h = How { t, named: now.s.named() };
+    assert(gives(r, h, cols, series, whole));
+    assert(gives_so(p, h, w, at, cols, series, whole)) by {
+        reveal(gives);
+    }
+    let rows = table(w, p, at)->Ok_0;
+    let some = lemma_some_order(turns, rows);
+    assert forall|found: Seq<int>| #[trigger]
+        allowed(turns, rows, found) implies super::meant_proof::query_so(
+        t,
+        of,
+        context,
+        Flow { cols, rows: in_turn(rows, found), series },
+    ) by {
+        let f = Flow { cols, rows, series };
+        assert(whole(f));
+        assert(allowed(turns, f.rows, found));
+        let got = Flow { rows: in_turn(f.rows, found), ..f };
+        assert(then(may, first_step(cut))(got));
+        super::meant_proof::lemma_cut_last(first, of, context, been, t, cols, got);
+    }
+    rows
+}
 
 // No choice of `been` empties the theorem -------------------------------------------------
 /// Whether `_ignored` is a column the query knows after its first `k` commands, by the text
