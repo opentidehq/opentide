@@ -63,8 +63,15 @@ pub(in crate::kql) proof fn lemma_none_listed(t: Tabled, x: Expand, h: Text, k: 
 
 /// The same rows without one column, or the same stop.
 pub(in crate::kql) open spec fn dropped(h: Text, f: Fate<Seq<Record>>) -> Fate<Seq<Record>> {
+    dropped_all(seq![h], f)
+}
+
+/// The same without some columns.
+pub(in crate::kql) open spec fn dropped_all(gone: Seq<Text>, f: Fate<Seq<Record>>) -> Fate<
+    Seq<Record>,
+> {
     match f {
-        Ok(rows) => Ok(all_without(rows, seq![h])),
+        Ok(rows) => Ok(all_without(rows, gone)),
         Err(stop) => Err(stop),
     }
 }
@@ -114,30 +121,27 @@ proof fn lemma_never_there(r: Record, h: Text, v: Value)
     }
 }
 
-/// Rows in turn without a column are those of each in turn without it.
-proof fn lemma_dropped_each(
-    h: Text,
+/// Rows in turn without some columns are those of each in turn without it.
+pub(in crate::kql) proof fn lemma_dropped_each(
+    gone: Seq<Text>,
     n: nat,
     f: spec_fn(int) -> Fate<Seq<Record>>,
     g: spec_fn(int) -> Fate<Seq<Record>>,
 )
     requires
-        forall|i: int| 0 <= i < n ==> #[trigger] g(i) == dropped(h, f(i)),
+        forall|i: int| 0 <= i < n ==> #[trigger] g(i) == dropped_all(gone, f(i)),
     ensures
-        each_row(n, g) == dropped(h, each_row(n, f)),
+        each_row(n, g) == dropped_all(gone, each_row(n, f)),
     decreases n,
 {
     if n > 0 {
-        lemma_dropped_each(h, (n - 1) as nat, f, g);
-        assert(g(n - 1) == dropped(h, f(n - 1)));
+        lemma_dropped_each(gone, (n - 1) as nat, f, g);
+        assert(g(n - 1) == dropped_all(gone, f(n - 1)));
         if let (Ok(a), Ok(b)) = (each_row((n - 1) as nat, f), f(n - 1)) {
-            assert(all_without(a + b, seq![h]) =~= all_without(a, seq![h]) + all_without(
-                b,
-                seq![h],
-            ));
+            assert(all_without(a + b, gone) =~= all_without(a, gone) + all_without(b, gone));
         }
     } else {
-        assert(all_without(Seq::empty(), seq![h]) =~= Seq::empty());
+        assert(all_without(Seq::empty(), gone) =~= Seq::empty());
     }
 }
 
@@ -232,7 +236,7 @@ proof fn lemma_one_dropped(
             n,
             |k: int| super::meaning::tables::expanded::elements(vs[k]->Ok_0, y.as_arrays),
         ));
-        lemma_dropped_each(h, many, a, b);
+        lemma_dropped_each(seq![h], many, a, b);
     }
     assert(expansion(q, t, x, row, vs, cs, dropped(h, g)));
 }
@@ -294,7 +298,7 @@ pub(in crate::kql) proof fn lemma_dropped(
             assert(!holds(rows[i], h));
             lemma_one_dropped(q, t, x, y, h, rows[i], pick(i));
         }
-        lemma_dropped_each(h, rows.len(), pick, less);
+        lemma_dropped_each(seq![h], rows.len(), pick, less);
         assert(picks(rows.len(), held_at(q, t, x, rows), less, dropped(h, f)));
         assert(held_rows(q, t, x)(rows)(dropped(h, f)));
     }

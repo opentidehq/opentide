@@ -665,7 +665,7 @@ proof fn lemma_columns(t: Tabled, x: Expand, k: nat)
 }
 
 /// The names are apart.
-proof fn lemma_apart(t: Tabled, x: Expand)
+pub(in crate::kql) proof fn lemma_apart(t: Tabled, x: Expand)
     requires
         are_lists(t.columns, x),
         names_well(t, x),
@@ -1794,7 +1794,7 @@ proof fn lemma_spread_plan(
 }
 
 /// Such outcomes are what a row expands to.
-proof fn lemma_expands(
+pub(in crate::kql) proof fn lemma_expands(
     q: Asked,
     t: Tabled,
     s: Stage,

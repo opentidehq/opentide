@@ -35,6 +35,8 @@ mod choosing;
 #[cfg(verus_keep_ghost)]
 mod chosen_values;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod computed;
 mod convert;
 mod copies;
 #[cfg(verus_keep_ghost)]
