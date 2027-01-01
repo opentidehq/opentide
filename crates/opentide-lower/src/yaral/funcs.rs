@@ -43,7 +43,7 @@ use super::coded::{cut_at, first_written, in_a_row, text_or_default};
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_one_grew, reads};
 #[cfg(verus_keep_ghost)]
-use super::compare::single;
+use super::compare::{of_each, single};
 #[cfg(verus_keep_ghost)]
 use super::dates::{
     dated, format_text, is_dated, is_second, is_written, lemma_default_setting, lemma_week_said,
@@ -69,8 +69,8 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::gathering::{
-    gathers_fields, group_call, group_fits, group_ready, lemma_group_column, lemma_group_meant,
-    lemma_has_zero, lemma_same_group, path_at, read_as,
+    call_of, gathers_fields, group_call, group_fits, group_ready, lemma_group_column,
+    lemma_group_meant, lemma_has_zero, lemma_same_group, path_at, read_as,
 };
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, goes_by, is_read, text_in, with_case, without_letters};
@@ -99,8 +99,8 @@ use super::meaning::is_boolean;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     boxed_as, boxed_as_at, calculated, called, counted, depth_limit, each_list, eaches_of,
-    field_here, given, held, holds, leaf, literal_found, nested, source_at, tested, told, towers,
-    value_in as meant,
+    field_here, given, held, holds, leaf, literal_found, nested, source_at, takes_whole, tested,
+    told, towers, value_in as meant,
 };
 use super::numbers::{logarithm, nearest, nearest_to};
 #[cfg(verus_keep_ghost)]
@@ -121,6 +121,8 @@ use super::stamps::seconds_of;
 use super::stamps::{is_stamp, stamped};
 use super::times::zone_of;
 use super::trims::trimmed;
+#[cfg(verus_keep_ghost)]
+use super::words::of_word;
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, lemma_one_again};
@@ -587,7 +589,8 @@ pub(super) open spec fn matches_literal(part: Part, call: Call, depth: nat) -> b
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 1nat,
 {
-    part.is matches Kind::Call(call) && (is_boxed(call) || (match defined(call.name@) {
+    part.is matches Kind::Call(call) && (is_boxed(call) || (asks_vendor(call, depth)
+        && !takes_list_of(call.name@)) || (match defined(call.name@) {
         Some(Defined::Value(_)) | Some(Defined::Test(_)) => true,
         Some(Defined::Here) => of_texts(part, call, depth) || of_two(part, call, depth)
             || of_arrays(part, call),
@@ -618,7 +621,9 @@ pub(super) open spec fn name_of(of: Written) -> Option<Seq<char>> {
 
 /// Whether the lowering of an argument is proved to keep what is there: `*`, a filter, a
 /// word, or a part that is covered.
-pub(super) open spec fn argument_covered(of: Written, below: nat) -> bool {
+pub(super) open spec fn argument_covered(of: Written, below: nat) -> bool
+    decreases of,
+{
     of.value matches Some(part) ==> meaning_filter(of) || part.is is Word || expr_covered(
         part,
         below,
@@ -626,7 +631,9 @@ pub(super) open spec fn argument_covered(of: Written, below: nat) -> bool {
 }
 
 /// The same of each argument of a call.
-pub(super) open spec fn arguments_covered(call: Call, below: nat) -> bool {
+pub(super) open spec fn arguments_covered(call: Call, below: nat) -> bool
+    decreases call, 0nat,
+{
     forall|i: int| 0 <= i < call.args@.len() ==> argument_covered(#[trigger] call.args@[i], below)
 }
 
@@ -665,6 +672,34 @@ pub(super) open spec fn filter_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part
     &&& forall|i: int| 0 <= i < told(q, part).len() ==> !((#[trigger] told(q, part)[i]) is Missing)
 }
 
+/// Whether a part is a call that the vendor is asked, with each of its arguments.
+pub(super) open spec fn vendor_call(part: Part) -> bool {
+    part.is matches Kind::Call(call) && defined(call.name@) == Some(Defined::Vendor) && !is_boxed(
+        call,
+    ) && !takes_list_of(call.name@) && !is_aggregate(call) && !call.nocase
+}
+
+/// An argument is as ready in a lowering that has grown.
+pub(super) proof fn lemma_same_argument(
+    was: Lowering,
+    is: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    of: Written,
+    below: nat,
+)
+    requires
+        grows(was, is),
+    ensures
+        argument_ready(is, ctx, q, of, below) == argument_ready(was, ctx, q, of, below),
+    decreases of,
+{
+    if let Some(part) = of.value {
+        lemma_same_filter(was, is, ctx, q, part);
+        lemma_same_ready(was, is, ctx, q, part, below);
+    }
+}
+
 /// A filter is as ready in a lowering that has grown.
 proof fn lemma_same_filter(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
     requires
@@ -690,7 +725,9 @@ pub(super) open spec fn argument_ready(
     q: Asked,
     of: Written,
     below: nat,
-) -> bool {
+) -> bool
+    decreases of,
+{
     &&& argument_covered(of, below)
     &&& of.value matches Some(part) ==> if meaning_filter(of) {
         filter_ready(l, ctx, q, part)
@@ -1067,6 +1104,86 @@ proof fn lemma_given(q: Asked, part: Part, call: Call, i: int, depth: nat)
     hide(towers);
     assert(!metric_argument(call, i));
     lemma_arguments(call);
+}
+
+/// The term of a call that only the vendor answers is worth what the meaning gives for it.
+#[verifier::spinoff_prover]
+proof fn lemma_vendor_value(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        call.args@.len() <= 32,
+        vendor_call(part),
+        asks_vendor(call, depth),
+        answered_by_vendor(was, is, r, call, ctx, depth),
+    ensures
+        gives_value(was, is, r, part, ctx, depth),
+{
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
+        w,
+        r,
+        s,
+        meant(q, part, depth, None),
+    ) by {
+        assert(!group_call(part)) by {
+            reveal_strlit("group");
+        }
+        assert forall|i: int| 0 <= i < call.args@.len() implies argument_ready(
+            was,
+            ctx,
+            q,
+            #[trigger] call.args@[i],
+            depth + 1,
+        ) by {
+            assert(!of_each(part));
+            assert(!of_word(part));
+            assert(call_of(part) == call);
+            assert(ready(was, ctx, q, part, depth));
+            assert(call_of(part).args@[i] == call.args@[i]);
+        }
+        lemma_vendor_meant(q, part, call, depth);
+    }
+}
+
+/// The meaning of such a call is the vendor's answer for what it is told.
+#[verifier::spinoff_prover]
+proof fn lemma_vendor_meant(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        call.args@.len() <= 32,
+        vendor_call(part),
+    ensures
+        meant(q, part, depth, None) == (q.said)(
+            call.name@,
+            vendor_told(q, call, argument_values(q, call, depth + 1)),
+        ),
+{
+    lemma_asked_of(q, part, call, depth);
+    let args = all_given(q, part, call, depth);
+    assert forall|i: int| 0 <= i < call.args@.len() implies #[trigger] args[i] == argument_values(
+        q,
+        call,
+        depth + 1,
+    )[i] by {
+        assert(!takes_whole(call, i));
+    }
+    assert(args =~= argument_values(q, call, depth + 1));
+    assert(call_value(q, call, args, boxed_as(q, "yaral"@, part)) == (q.said)(
+        call.name@,
+        vendor_told(q, call, args),
+    ));
 }
 
 /// The meaning of a call whose row is an expression or a test of its values.
@@ -2420,6 +2537,7 @@ proof fn lemma_carried(
         fits(is, ctx, q, w, s),
         ready(was, ctx, q, part, depth),
         part.is matches Kind::Call(call) && !is_boxed(call),
+        !vendor_call(part),
     ensures
         !of_lists(part) ==> read_at(q, part, depth + 1) == values_at(q, part, depth + 1),
         read_at(q, part, depth + 1).len() == given.len(),
@@ -2878,7 +2996,14 @@ impl Lowering<'_, '_> {
                         };
                     }
                     Lowers::Box(_) => {
-                        return self.call_elsewhere(expr, call, row, ctx, depth);
+                        let r = self.call_elsewhere(expr, call, row, ctx, depth);
+                        proof! {
+                            if all {
+                                assert(defined(call.name@) == Some(Defined::Vendor));
+                                lemma_vendor_value(was, *self, r, *expr, *call, ctx, depth as nat);
+                            }
+                        }
+                        return r;
                     }
                     Lowers::Test(_) => {
                         if let Some(test) = self.test_row(expr, call, ctx, depth) {
@@ -3543,7 +3668,9 @@ impl Lowering<'_, '_> {
             depth < NEST,
             expr.is matches Kind::Call(of) && of == *call,
         ensures
-            covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(*old(self)) ==> grows(
+            covered(*expr, depth as nat) && !is_boxed(*call) && !vendor_call(*expr) && proved_in(
+                *old(self),
+            ) ==> grows(
                 *old(self),
                 *final(self),
             ) && carries(*old(self), *final(self), r@, *expr, ctx, depth as nat + 1),
@@ -3559,7 +3686,8 @@ impl Lowering<'_, '_> {
             let ghost was = *self;
             let ghost below = depth as nat + 1;
             let ghost of = children(*expr);
-            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was);
+            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && !vendor_call(*expr)
+                && proved_in(was);
         }
         proof! { lemma_still(was); }
         let mut i = 0;
@@ -3575,7 +3703,8 @@ impl Lowering<'_, '_> {
                 forall|k: int| 0 <= k < args@.len() ==> *(#[trigger] args@[k]).1 == of[k],
                 i <= args@.len(),
                 out@.len() == i,
-                all ==> covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was) && grows(
+                all ==> covered(*expr, depth as nat) && !is_boxed(*call) && !vendor_call(*expr)
+                    && proved_in(was) && grows(
                     was,
                     *self,
                 ),
@@ -5312,7 +5441,9 @@ pub(super) open spec fn is_aggregate(call: Call) -> bool {
 }
 
 /// Whether a call is one that only the vendor answers, of arguments whose lowering is proved.
-pub(super) open spec fn asks_vendor(call: Call, depth: nat) -> bool {
+pub(super) open spec fn asks_vendor(call: Call, depth: nat) -> bool
+    decreases call, 1nat,
+{
     &&& defined(call.name@) == Some(Defined::Vendor)
     &&& !is_aggregate(call)
     &&& !call.nocase
