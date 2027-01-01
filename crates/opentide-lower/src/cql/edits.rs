@@ -6,7 +6,6 @@
 //! `None` is a call this crate does not lower as written, as in `values`.
 //!
 
-use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -15,15 +14,14 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
+use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Op, Predicate, Term};
 use crate::placed::term;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::{Case, Dialect, Span, TextUnit, Truth};
+use crate::words::TextUnit;
 
-use super::filter::text_test;
 #[cfg(verus_keep_ghost)]
 use super::given::lemma_argument;
 use super::given::{Named, named};
@@ -267,17 +265,5 @@ impl Lowerer<'_> {
             }
         }
         r
-    }
-}
-
-impl Lowerer<'_> {
-    pub(super) fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
-        let test = text_test(
-            value,
-            Op::Regex(Case::Exact.into(), Dialect::Java, "", Span::Part),
-            vec![self.at(Term::text(pattern), at)],
-            Truth::False,
-        );
-        self.at(test, at)
     }
 }
