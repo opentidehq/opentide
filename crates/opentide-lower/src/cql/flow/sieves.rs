@@ -13,23 +13,24 @@ use super::super::stages::read::filters::row_of;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::joins::{decided_all, keys_filtered};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::{Event, Events, in_any_order, joins};
+use super::super::stages::{Event, joins};
 #[cfg(verus_keep_ghost)]
-use super::joins::{key_of, key_says, lemma_there};
-#[cfg(verus_keep_ghost)]
-use super::joins_all::{Joining, carries};
-#[cfg(verus_keep_ghost)]
-use super::joins_meets::{lemma_cell, lemma_key_text, lemma_one_key_of, main_values, right_values};
-#[cfg(verus_keep_ghost)]
-use super::joins_right::lemma_right_set;
+use super::joins::{key_of, key_says};
 #[cfg(verus_keep_ghost)]
 use super::joins_all::keyed;
 #[cfg(verus_keep_ghost)]
+use super::joins_all::{Joining, carries};
+#[cfg(verus_keep_ghost)]
+use super::joins_meets::{lemma_cell, lemma_one_key_of, right_values};
+#[cfg(verus_keep_ghost)]
+use super::joins_right::lemma_right_set;
+#[cfg(verus_keep_ghost)]
 use super::maps::says_map;
 #[cfg(verus_keep_ghost)]
+use super::sieves_stage::lemma_sieved_sits;
+#[cfg(verus_keep_ghost)]
 use super::{
-    May, Shape, Stage, an_order, arranged, asked, behind, event_of, events, flows, in_turn,
-    lemma_kept_sits, only, sits, sound, worth_there,
+    May, Shape, Stage, an_order, asked, behind, event_of, flows, sits, sound, worth_there,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Term, Value as Part};
@@ -38,7 +39,11 @@ use crate::made::{says, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::session::refers;
 #[cfg(verus_keep_ghost)]
-use crate::told::joined::{has_pair, is_pair, lacks_key, lemma_join_exists, with_pair, without_pair};
+use crate::told::joined::{
+    has_pair, is_pair, lacks_key, lemma_join_exists, with_pair, without_pair,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, Names, ground, has_plans, table_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_on, within};
 #[cfg(verus_keep_ghost)]
@@ -46,19 +51,17 @@ use crate::told::{
     gives, kept, lemma_kept_all, lemma_kept_twice, lemma_plain_gives, tells, true_when, worth,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_plans, table_of};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, key, one};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{JoinKind as Kinds, ListKey, MissingKey as Missing};
 use vstd::prelude::*;
@@ -153,7 +156,9 @@ pub open spec fn keys_plan(
 }
 
 /// What the key's term of a row says where a condition may take the key away.
-pub open spec fn key_if(field_: Text, test: Option<Test>) -> spec_fn(super::Asked) -> opentide_semantics::value::Value {
+pub open spec fn key_if(field_: Text, test: Option<Test>) -> spec_fn(
+    super::Asked,
+) -> opentide_semantics::value::Value {
     |q: super::Asked|
         if test matches Some(test) ==> test(q) {
             key_says(field_)(q)
@@ -255,7 +260,11 @@ proof fn lemma_sieved(
 }
 
 /// Two tests that agree on each row of a table keep the same rows of it.
-proof fn lemma_kept_same(rows: Table, a: spec_fn(Record) -> bool, b: spec_fn(Record) -> bool)
+pub(in crate::cql) proof fn lemma_kept_same(
+    rows: Table,
+    a: spec_fn(Record) -> bool,
+    b: spec_fn(Record) -> bool,
+)
     requires
         forall|i: int| 0 <= i < rows.len() ==> a(#[trigger] rows[i].row) == b(rows[i].row),
     ensures
@@ -295,16 +304,21 @@ proof fn lemma_kept_members(rows: Table, holds: spec_fn(Record) -> bool)
         assert(out.contains(out[j]));
         rows.lemma_filter_contains_rev(test, out[j]);
     }
-    assert forall|k: int| 0 <= k < rows.len() && holds((#[trigger] rows[k]).row) implies out.contains(
-        rows[k],
-    ) by {
+    assert forall|k: int|
+        0 <= k < rows.len() && holds((#[trigger] rows[k]).row) implies out.contains(rows[k]) by {
         rows.lemma_filter_contains(test, k);
     }
 }
 
 /// A reference to a plan that is evaluated once keeps all its rows.
 #[verifier::external_body]
-pub(in crate::cql) proof fn lemma_base(j: formal::Json, name: Text, names: Names, s: Shape, may: May)
+pub(in crate::cql) proof fn lemma_base(
+    j: formal::Json,
+    name: Text,
+    names: Names,
+    s: Shape,
+    may: May,
+)
     requires
         refers(j, name),
         names.once.contains(name),
@@ -315,7 +329,7 @@ pub(in crate::cql) proof fn lemma_base(j: formal::Json, name: Text, names: Names
 }
 
 /// Each row of a flow is sound.
-proof fn lemma_sound_there(g: Ground, s: Shape, may: May, rows: Table, k: int)
+pub(in crate::cql) proof fn lemma_sound_there(g: Ground, s: Shape, may: May, rows: Table, k: int)
     requires
         sits(g, s, may, rows),
         0 <= k < rows.len(),
@@ -369,8 +383,7 @@ pub(in crate::cql) proof fn lemma_sieve_filter(
         let first = |row: Record| keeps(g, all, row);
         let holds = |row: Record| says_of(g, s, test, row);
         let good = |row: Record| sound(g, s.query, s.cols, row);
-        assert forall|here: Scope|
-            within(here, at) && good(here.row) implies #[trigger] tells(
+        assert forall|here: Scope| within(here, at) && good(here.row) implies #[trigger] tells(
             w,
             p->Filter_condition,
             here,
@@ -430,7 +443,13 @@ spec fn values_if(g: Ground, s: Shape, fields: Seq<Text>, test: Test, row: Recor
 }
 
 /// Two rows have one key where, and only where, their events meet in the key.
-proof fn lemma_row_keys(g: Ground, s: Shape, fields: Seq<Text>, x: Record, u: Record)
+pub(in crate::cql) proof fn lemma_row_keys(
+    g: Ground,
+    s: Shape,
+    fields: Seq<Text>,
+    x: Record,
+    u: Record,
+)
     requires
         sound(g, s.query, s.cols, x),
         sound(g, s.query, s.cols, u),
@@ -490,25 +509,12 @@ proof fn lemma_one_pair(
     let lv = values_if(g, s, a.by, test, x);
     let rv = right_values(a.by.len())(r);
     let t = says_of(g, s, test, x);
-    assert forall|i: int| 0 <= i < n implies #[trigger] rv[i] == key_of(g, s, a.by[i], u) && (t ==> (
-    key(lv[i]) == key(rv[i])) == (lv[i] == rv[i])) && one(lv[i]) == lv[i] && (t ==> lv[i] == key_of(
-        g,
-        s,
-        a.by[i],
-        x,
-    )) && (!t ==> lv[i] is Missing) by {
+    assert forall|i: int| 0 <= i < n implies #[trigger] rv[i] == key_of(g, s, a.by[i], u) && (t
+        ==> (key(lv[i]) == key(rv[i])) == (lv[i] == rv[i])) && one(lv[i]) == lv[i] && (t ==> lv[i]
+        == key_of(g, s, a.by[i], x)) && (!t ==> lv[i] is Missing) by {
         assert(a.by[i].len() > 0);
         lemma_cell(g, s, a, u, r, i);
-        lemma_one_key_of(
-            g,
-            s,
-            s,
-            a.by[i],
-            a.by[i],
-            x,
-            u,
-            event_of(g, s.query, s.cols, u),
-        );
+        lemma_one_key_of(g, s, s, a.by[i], a.by[i], x, u, event_of(g, s.query, s.cols, u));
     }
     assert(lv.len() == n && rv.len() == n);
     if is_pair(m, lv, rv) {
@@ -525,7 +531,8 @@ proof fn lemma_one_pair(
         }
     }
     if t && one_key(g, s, a.by, x, u) {
-        assert forall|i: int| 0 <= i < n implies #[trigger] lv[i] == rv[i] && !(lv[i] is Missing) by {
+        assert forall|i: int| 0 <= i < n implies #[trigger] lv[i] == rv[i] && !(
+        lv[i] is Missing) by {
             assert(rv[i] == key_of(g, s, a.by[i], u));
             assert(super::super::stages::there(key_of(g, s, a.by[i], x)));
         }
@@ -586,8 +593,8 @@ proof fn lemma_paired(
     let lv = values_if(g, s, a.by, test, x);
     let rv = right_values(a.by.len());
     lemma_kept_members(all, holds);
-    assert forall|j: int| 0 <= j < made.len() implies is_pair(m, lv, rv(#[trigger] made[j].row)) == (
-    says_of(g, s, test, x) && one_key(g, s, a.by, x, few[j].row)) by {
+    assert forall|j: int| 0 <= j < made.len() implies is_pair(m, lv, rv(#[trigger] made[j].row))
+        == (says_of(g, s, test, x) && one_key(g, s, a.by, x, few[j].row)) by {
         let k = choose|k: int| 0 <= k < all.len() && all[k] == few[j];
         lemma_sound_there(g, s, may, all, k);
         lemma_one_pair(g, s, a, test, x, few[j].row, made[j].row, m);
@@ -807,18 +814,7 @@ proof fn lemma_semi_rows(
         all[i].row,
     )) == (and_mate(keeps, s, fields, side))(g, all, all[i].row) by {
         lemma_sound_there(g, s, may, all, i);
-        lemma_paired(
-            g,
-            s,
-            may,
-            joining(fields),
-            said,
-            side,
-            all,
-            made,
-            all[i].row,
-            Missing::Drop,
-        );
+        lemma_paired(g, s, may, joining(fields), said, side, all, made, all[i].row, Missing::Drop);
         assert(says_of(g, s, said, all[i].row));
     }
     lemma_kept_same(
@@ -886,18 +882,7 @@ proof fn lemma_anti_rows(
         test,
     ))(g, all, all[i].row) by {
         lemma_sound_there(g, s, may, all, i);
-        lemma_paired(
-            g,
-            s,
-            may,
-            joining(fields),
-            test,
-            side,
-            all,
-            made,
-            all[i].row,
-            Missing::Alone,
-        );
+        lemma_paired(g, s, may, joining(fields), test, side, all, made, all[i].row, Missing::Alone);
     }
     lemma_kept_same(all, alone, |row: Record| (no_mate(s, fields, side, test))(g, all, row));
 }
@@ -1282,15 +1267,13 @@ pub open spec fn of_event(g: Ground, s: Shape, test: Test) -> spec_fn(Event) -> 
 }
 
 /// The same of each of some conditions.
-pub open spec fn of_events(g: Ground, s: Shape, tests: Seq<Test>) -> Seq<
-    spec_fn(Event) -> bool,
-> {
+pub open spec fn of_events(g: Ground, s: Shape, tests: Seq<Test>) -> Seq<spec_fn(Event) -> bool> {
     tests.map_values(|test: Test| of_event(g, s, test))
 }
 
 /// The rows that such a plan keeps are the stage of `selfJoinFilter()`, or of its
 /// negation.
-#[verifier::external_body]
+#[verifier::spinoff_prover]
 pub(in crate::cql) proof fn lemma_self_filtered(
     j: formal::Json,
     j_base: formal::Json,
@@ -1315,6 +1298,27 @@ pub(in crate::cql) proof fn lemma_self_filtered(
     ensures
         flows(j, names, s, behind(may, keys_filtered(stages, fields, prefilter, negated))),
 {
+    hide(sits);
+    hide(sieved);
+    hide(decided_all);
+    hide(keys_filtered);
+    let stage = keys_filtered(stages, fields, prefilter, negated);
+    let keeps = sieved(s, fields, clauses, prefilter, negated);
+    let q = choose|q: means::Plan| #[trigger] says_plan(j_base, q);
+    assert forall|w: World, p: means::Plan, at: Scope|
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(rows) && sits(ground(w), s, behind(may, stage), rows)) by {
+        let g = ground(w);
+        lemma_sieved(j, j_base, names, keeps, w, p, q, at, at);
+        lemma_flow_rows(w, q, at, j_base, names, s, may);
+        let all = table(w, q, at)->Ok_0;
+        assert(decided_all(g, stages, of_events(g, s, clauses)));
+        lemma_sieved_sits(g, s, may, stages, fields, clauses, prefilter, negated, all);
+    }
+    reveal(table_of);
 }
 
 } // verus!
