@@ -24608,7 +24608,6 @@
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
   "events": [{"fields": {"a[0].b": "x", "a[1].b": "y"}}],
-  "environment": {"boxes": {"split": {"else": [null, null]}}},
   "rows": [{"_count": 2}]
  },
  {
@@ -24618,7 +24617,6 @@
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
   "events": [{"fields": {"a[0].b": "x", "a[1].b": "y", "a": "own", "k": "1"}}, {"fields": {"a[0]": "v", "k": "2"}}],
-  "environment": {"boxes": {"split": {"else": [null, null]}}},
   "rows": [{"k": "1", "a": "own", "_index": 0}, {"k": "1", "a": "own", "_index": 1}, {"k": "2", "a": "v", "_index": 0}]
  },
  {
@@ -24628,7 +24626,7 @@
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
   "events": [{"fields": {"a[0]": "p", "a[1]": "p", "a[2]": "p", "a[3]": "p", "a[4]": "p", "a[5]": "p", "a[6]": "p", "a[7]": "p", "a[8]": "p", "a[9]": "p", "a[10]": "p", "a[11]": "p", "a[12]": "p", "a[13]": "p", "a[14]": "p", "a[15]": "p", "a[16]": "p", "a[17]": "p"}}],
-  "environment": {"boxes": {"split": {"else": ["p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p"]}}},
+  "environment": {"open": {"cql:split_longer": {"value": ["p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p"]}}},
   "rows": [{"a": "p", "_count": 18}]
  },
  {
@@ -24637,8 +24635,8 @@
   "covers": ["function::split"],
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
-  "events": [{"fields": {"a[0]": "p", "a[0].b": "x", "a[17]": "q", "a[0][1]": "z", "ab[0]": "k", "a b": "l", "_index": "old"}}],
-  "rows": [{"a": "p", "_index": 0, "ab[0]": "k", "a b": "l"}]
+  "events": [{"fields": {"a[0]": "p", "a[1]": "q", "ab[0]": "k", "a b": "l", "a.b": "m", "_index": "old"}}],
+  "rows": [{"a": "p", "_index": 0, "ab[0]": "k", "a b": "l", "a.b": "m"}, {"a": "q", "_index": 1, "ab[0]": "k", "a b": "l", "a.b": "m"}]
  },
  {
   "name": "split keeps an event without the array as it is, or drops it",
@@ -24646,9 +24644,9 @@
   "covers": ["function::split"],
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
-  "events": [{"fields": {"k": "1", "_index": "old", "a[1]": "q"}}],
-  "environment": {"boxes": {"split": {"else": []}}, "open": {"cql:split_empty": 1}},
-  "rows": [{"k": "1", "_index": "old", "a[1]": "q"}]
+  "events": [{"fields": {"k": "1", "_index": "old", "ab[1]": "q"}}],
+  "environment": {"open": {"cql:split_empty": 1}},
+  "rows": [{"k": "1", "_index": "old", "ab[1]": "q"}]
  },
  {
   "name": "parseJson leaves a field whose key the object does not have",
@@ -24747,7 +24745,6 @@
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
   "events": [{"fields": {"a[0].b": "x", "k": "1", "_index": "old"}}],
-  "environment": {"boxes": {"split": {"else": [null]}}},
   "rows": [{"k": "1", "_index": 0, "@id": "a__0"}]
  },
  {
@@ -24778,7 +24775,7 @@
   "says": "documented",
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
   "events": [{"fields": {"f": "{\"a\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}"}}],
-  "environment": {"open": {"cql:split_longer": {"value": "1"}}},
+  "environment": {"open": {"cql:split_longer": {"value": ["1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1"]}}},
   "rows": [{"_count": 20}]
  },
  {
@@ -24918,5 +24915,98 @@
   "events": [{"fields": {"k": "1"}}, {"fields": {"k": "2"}}],
   "environment": {"references": {"n.csv": [{"$k": "1", "x": "one"}, {"$k": "3", "x": "three"}]}},
   "rows": [{"k": "1", "x": "one"}]
+ },
+ {
+  "name": "split of an array of values and objects gives an event for each",
+  "query": "split(a) | select([a, _index])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "v", "a[1].b": "y", "a[2].b": "z", "a[2].c": "w"}}],
+  "rows": [{"a": "v", "_index": 0}, {"_index": 1}, {"_index": 2}]
+ },
+ {
+  "name": "split of an array that starts with an object",
+  "query": "split(a) | select([a, _index])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0].b.c": "x", "a[1]": "v", "a[2][0]": "y", "a[2][1]": "z"}}],
+  "rows": [{"_index": 0}, {"a": "v", "_index": 1}, {"_index": 2}]
+ },
+ {
+  "name": "split ends at the first gap of an array of objects",
+  "query": "split(a) | select([k, _index])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "a[0].b": "x", "a[2].b": "y"}},
+   {"fields": {"k": "2", "a[1].b": "y"}}],
+  "environment": {"open": {"cql:split_empty": 0}},
+  "rows": [{"k": "1", "_index": 0}]
+ },
+ {
+  "name": "split of sixteen objects",
+  "query": "split(a) | count()",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0].b": "x", "a[1].b": "x", "a[2].b": "x", "a[3].b": "x", "a[4].b": "x", "a[5].b": "x", "a[6].b": "x", "a[7].b": "x", "a[8].b": "x", "a[9].b": "x", "a[10].b": "x", "a[11].b": "x", "a[12].b": "x", "a[13].b": "x", "a[14].b": "x", "a[15].b": "x"}}],
+  "rows": [{"_count": 16}]
+ },
+ {
+  "name": "split after parseJson of an array of objects that the event has",
+  "query": "parseJson(f) | split(a) | select([k, _index])",
+  "covers": ["function::split", "function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"f": "{\"k\":1}", "a[0].b": "x", "a[1].b": "y"}}],
+  "rows": [{"k": "1", "_index": 0}, {"k": "1", "_index": 1}]
+ },
+ {
+  "name": "split after two parseJson that give values and an object",
+  "query": "parseJson(f) | parseJson(g) | split(a) | select([a, _index])",
+  "covers": ["function::split", "function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"f": "{\"a\":[\"x\",\"y\",\"z\"]}", "g": "{\"a\":[{\"b\":1}]}"}}],
+  "rows": [{"a": "x", "_index": 0}, {"a": "y", "_index": 1}, {"a": "z", "_index": 2}]
+ },
+ {
+  "name": "split after parseJson of an object beside values of the event",
+  "query": "parseJson(f) | split(a) | select([a, _index])",
+  "covers": ["function::split", "function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "u", "a[1]": "v", "a[2]": "w", "f": "{\"a\":[{\"b\":1}]}"}}],
+  "rows": [{"a": "u", "_index": 0}, {"a": "v", "_index": 1}, {"a": "w", "_index": 2}]
+ },
+ {
+  "name": "split twice of arrays of objects",
+  "query": "split(a) | split(b) | count()",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0].x": "1", "a[1].x": "2", "b[0].y": "3", "b[1].y": "4", "b[2].y": "5"}}],
+  "rows": [{"_count": 6}]
+ },
+ {
+  "name": "split of an array of objects whose name begins with a dollar sign",
+  "query": "split(\"$a\") | count()",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"$$a[0].b": "x", "$$a[1].b": "y"}}],
+  "rows": [{"_count": 2}]
+ },
+ {
+  "name": "split of an array of objects in the subquery of a join",
+  "query": "join({b=* OR c=1 | split(b) | select([j, _index])}, field=j, include=_index, max=5) | select([j, _index])",
+  "covers": ["function::split", "function::join"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"j": "1"}},
+   {"fields": {"c": "1", "j": "1", "b[0].x": "x", "b[1].x": "y"}}],
+  "rows": [{"j": "1", "_index": 0}, {"j": "1", "_index": 1}, {"j": "1", "_index": 0}, {"j": "1", "_index": 1}]
  }
 ]

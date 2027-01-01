@@ -400,6 +400,27 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
     boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
 }
 
+/// The rows of an array of objects have the fields of each, whose names no module knows. So
+/// where all columns are shown, or read by what is not told which, LogScale is asked of an
+/// event with such a field.
+#[test]
+fn a_split_that_shows_all_columns_asks_for_the_fields_of_an_object() {
+    boxes(
+        "split",
+        &[
+            ("split(a)", true),
+            ("split(a) | k=1", true),
+            ("split(a) | sort(k) | head(5)", true),
+            ("split(a) | split(b)", true),
+            ("split(a) | count()", false),
+            ("split(a) | select([k, _index])", false),
+            ("split(a) | split(b) | groupBy(k)", false),
+            ("parseJson(f) | split(a) | groupBy(k)", false),
+            ("parseJson(f) | select([k, a[0], a[1]]) | split(k)", true),
+        ],
+    );
+}
+
 /// functions-join ("Minimum 1", "Maximum 200000"), functions-match ("Maximum 500"),
 /// functions-selfjoin and functions-readfile ("Minimum 1"): a number of rows outside of
 /// what the page allows is a box.
