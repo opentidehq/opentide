@@ -119,6 +119,8 @@ pub mod keeps;
 #[cfg(verus_keep_ghost)]
 pub mod kv_named;
 #[cfg(verus_keep_ghost)]
+pub mod kv_regex;
+#[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
 pub mod maps;
