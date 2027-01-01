@@ -19,8 +19,10 @@ use super::meaning::tables::parsed::{
     reads, real_written, scanned_there, scanned_type, scans, starts_at, texts_from, token_at,
     trimmed_back, trimmed_front, typed_fit, white_alone, whole_written, without_sign, written_as,
 };
-use super::meaning::values::written_text;
-use super::patterned::{is_closed, is_sought, must_of};
+use super::patterned::{
+    all_plain, bits_from, covered_type, has_blank, has_gap, is_closed, is_plain, is_sought,
+    kind_of, lemma_last_piece, lemma_tests, must_of, named, pattern_of, piece_bits, scan_bits,
+};
 use super::tree::Piece;
 use super::types::Type;
 use crate::clock::ten_to;
@@ -29,22 +31,6 @@ verus! {
 
 // ------------------------------------------------------------------ the bits
 /// The types whose columns are covered.
-pub(in crate::kql) open spec fn covered_type(ty: Type) -> bool {
-    ty == Type::Int || ty == Type::Long || ty == Type::Bool || ty == Type::Guid || ty == Type::Real
-}
-
-pub(in crate::kql) open spec fn kind_of(ty: Type) -> Kind {
-    if ty == Type::Bool {
-        Kind::Bool
-    } else if ty == Type::Guid {
-        Kind::Guid
-    } else if ty == Type::Real {
-        Kind::Real
-    } else {
-        Kind::Whole
-    }
-}
-
 /// Whether the piece at `i` is a covered typed column.
 pub(in crate::kql) open spec fn is_typed(parts: Seq<Piece>, i: int) -> bool {
     0 <= i < parts.len() && (parts[i] matches Piece::Column(_, ty, _) && covered_type(ty))
@@ -57,53 +43,6 @@ pub(in crate::kql) open spec fn all_scannable(parts: Seq<Piece>) -> bool {
             Piece::Column(_, ty, _) => ty == Type::Str || covered_type(ty),
             Piece::Unread => false,
         }
-}
-
-pub(in crate::kql) open spec fn has_blank(parts: Seq<Piece>, i: int) -> bool {
-    parts[i] matches Piece::Column(_, ty, _) && ty != Type::Guid
-}
-
-pub(in crate::kql) open spec fn has_gap(parts: Seq<Piece>, i: int) -> bool {
-    parts[i] matches Piece::Column(_, ty, _) && !(ty == Type::Guid && i + 1 == parts.len())
-}
-
-/// The bits of the piece at `i`.
-pub(in crate::kql) open spec fn piece_bits(parts: Seq<Piece>, i: int) -> Seq<Bit> {
-    match parts[i] {
-        Piece::Text(t) => seq![Bit::Letters(t@)],
-        Piece::Column(_, ty, _) => if covered_type(ty) {
-            (if has_blank(parts, i) {
-                seq![Bit::Blank]
-            } else {
-                Seq::empty()
-            }) + seq![Bit::Token(kind_of(ty))] + (if has_gap(parts, i) {
-                seq![Bit::Gap(texts_from(parts, i + 1) == seq![' '])]
-            } else {
-                Seq::empty()
-            })
-        } else {
-            seq![Bit::Held(must_of(parts, i))]
-        },
-        _ => seq![Bit::Any],
-    }
-}
-
-pub(in crate::kql) open spec fn bits_from(parts: Seq<Piece>, i: int) -> Seq<Bit>
-    decreases parts.len() - i,
-{
-    if 0 <= i < parts.len() {
-        piece_bits(parts, i) + bits_from(parts, i + 1)
-    } else {
-        Seq::empty()
-    }
-}
-
-pub(in crate::kql) open spec fn scan_bits(parts: Seq<Piece>) -> Seq<Bit> {
-    if is_sought(parts) {
-        seq![Bit::Any] + bits_from(parts, 0)
-    } else {
-        bits_from(parts, 0)
-    }
 }
 
 // ------------------------------------------------------------------ the premises
@@ -1243,7 +1182,7 @@ proof fn lemma_sooner_behind(bits: Seq<Bit>, a: Seq<Text>, b: Seq<Text>, j: int)
 }
 
 /// The bits of the pieces from `i` on are those behind the parts of the pieces before.
-proof fn lemma_off(parts: Seq<Piece>, i: int)
+pub(in crate::kql) proof fn lemma_off(parts: Seq<Piece>, i: int)
     requires
         0 <= i <= parts.len(),
     ensures
@@ -1513,7 +1452,7 @@ spec fn premises(parts: Seq<Piece>, s: Text, o: Seq<Text>) -> bool {
     &&& is_first(scan_bits(parts), is_closed(parts), s, 0, o)
 }
 
-spec fn type_of_piece(parts: Seq<Piece>, i: int) -> Type {
+pub(in crate::kql) open spec fn type_of_piece(parts: Seq<Piece>, i: int) -> Type {
     match parts[i] {
         Piece::Column(_, ty, _) => ty,
         _ => Type::Str,
@@ -2084,15 +2023,66 @@ proof fn lemma_where_token(ty: Type, of: Text, w1: Text, tok: Text, w2: Text, a:
     }
 }
 
-/// No split that the meaning allows comes before that of the first split of the bits.
-proof fn lemma_order(parts: Seq<Piece>, s: Text, o: Seq<Text>, p: Text, x: Seq<Text>)
+/// A split that begins earlier than the first split of the bits is a split of those that
+/// is tried sooner.
+proof fn lemma_order_begins(parts: Seq<Piece>, s: Text, o: Seq<Text>, p: Text, x: Seq<Text>)
     requires
         premises(parts, s, o),
         forall|i: int| #[trigger]
             is_typed(parts, i) ==> scans(type_of_piece(parts, i), token_of(parts, o, i)),
         is_split(s, parts, p, x),
         typed_fit(s, parts, false, p, x),
-        before(p, x, pre_of(parts, o), pieces(parts, o)),
+        p.len() < pre_of(parts, o).len(),
+    ensures
+        false,
+{
+    hide(reaches);
+    hide(is_token);
+    hide(scans);
+    hide(texts_from);
+    hide(written_as);
+    hide(typed_fit);
+    hide(apart);
+    hide(none_open);
+    let (pre, q, closed) = (pre_of(parts, o), pieces(parts, o), is_closed(parts));
+    let bits = scan_bits(parts);
+    lemma_pieces_fit(parts, s, o);
+    let theirs = p + x.flatten();
+    assert(theirs =~= s.take(theirs.len() as int));
+    assert(is_sought(parts));
+    assert(p =~= theirs.take(p.len() as int));
+    assert(p =~= s.subrange(0, p.len() as int));
+    assert(x.take(0) =~= Seq::empty());
+    assert(x.take(0).flatten() =~= Seq::empty());
+    let tail = lemma_rest_to_bits(parts, s, p, x, 0);
+    lemma_cons(Bit::Any, bits_from(parts, 0), closed, s, 0, p, tail);
+    let other = seq![p] + tail;
+    assert(reaches(bits, closed, s, 0, other));
+    lemma_uncons(bits, closed, s, 0, o);
+    assert(sooner(bits, other, o));
+    assert(false);
+}
+
+/// So is one that begins there and has the first piece that differs shorter.
+proof fn lemma_order_shorter(
+    parts: Seq<Piece>,
+    s: Text,
+    o: Seq<Text>,
+    p: Text,
+    x: Seq<Text>,
+    i: int,
+)
+    requires
+        premises(parts, s, o),
+        forall|i: int| #[trigger]
+            is_typed(parts, i) ==> scans(type_of_piece(parts, i), token_of(parts, o, i)),
+        is_split(s, parts, p, x),
+        typed_fit(s, parts, false, p, x),
+        p.len() == pre_of(parts, o).len(),
+        0 <= i < x.len(),
+        i < parts.len(),
+        x[i].len() < pieces(parts, o)[i].len(),
+        forall|k: int| 0 <= k < i ==> (#[trigger] x[k]).len() == pieces(parts, o)[k].len(),
     ensures
         false,
 {
@@ -2111,49 +2101,56 @@ proof fn lemma_order(parts: Seq<Piece>, s: Text, o: Seq<Text>, p: Text, x: Seq<T
     let theirs = p + x.flatten();
     assert(mine =~= s.take(mine.len() as int));
     assert(theirs =~= s.take(theirs.len() as int));
+    assert(p =~= theirs.take(p.len() as int));
+    assert(pre =~= mine.take(pre.len() as int));
+    assert(p =~= pre);
+    lemma_same_start(x, q, i);
+    let at = starts_at(pre, q, i);
+    assert(starts_at(p, x, i) == at);
+    lemma_taken(parts, s, p, x, i);
+    let tail = lemma_rest_to_bits(parts, s, p, x, i + 1);
+    let head = lemma_piece_to_bits(parts, i, closed, s, at as nat, x[i], tail);
+    lemma_at(parts, s, o, i);
+    lemma_off(parts, i);
+    let j = off(parts, i);
+    let rr = o.skip(j);
+    let w = piece_bits(parts, i).len() as int;
+    lemma_sooner_here(parts, s, o, i, x[i], head, tail);
+    let here = head + tail;
+    let mybits = bits_from(parts, i);
+    assert(bits.skip(j) == mybits);
+    lemma_splice(bits, closed, s, 0, o, j, here);
+    let other = o.take(j) + here;
+    assert(other.skip(j) =~= here);
+    lemma_sooner_behind(bits, other, o, j);
+    assert(false);
+}
+
+/// No split that the meaning allows comes before that of the first split of the bits.
+proof fn lemma_order(parts: Seq<Piece>, s: Text, o: Seq<Text>, p: Text, x: Seq<Text>)
+    requires
+        premises(parts, s, o),
+        forall|i: int| #[trigger]
+            is_typed(parts, i) ==> scans(type_of_piece(parts, i), token_of(parts, o, i)),
+        is_split(s, parts, p, x),
+        typed_fit(s, parts, false, p, x),
+        before(p, x, pre_of(parts, o), pieces(parts, o)),
+    ensures
+        false,
+{
+    hide(typed_fit);
+    hide(scans);
+    hide(reaches);
+    let (pre, q) = (pre_of(parts, o), pieces(parts, o));
     if p.len() < pre.len() {
-        assert(is_sought(parts));
-        assert(p =~= theirs.take(p.len() as int));
-        assert(p =~= s.subrange(0, p.len() as int));
-        assert(x.take(0) =~= Seq::empty());
-        assert(x.take(0).flatten() =~= Seq::empty());
-        let tail = lemma_rest_to_bits(parts, s, p, x, 0);
-        lemma_cons(Bit::Any, bits_from(parts, 0), closed, s, 0, p, tail);
-        let other = seq![p] + tail;
-        assert(reaches(bits, closed, s, 0, other));
-        lemma_uncons(bits, closed, s, 0, o);
-        assert(sooner(bits, other, o));
-        assert(false);
+        lemma_order_begins(parts, s, o, p, x);
     } else {
         let i = choose|i: int|
             0 <= i < x.len() && i < q.len() && (#[trigger] x[i]).len() < q[i].len() && forall|
                 k: int,
             |
                 0 <= k < i ==> (#[trigger] x[k]).len() == q[k].len();
-        assert(p =~= theirs.take(p.len() as int));
-        assert(pre =~= mine.take(pre.len() as int));
-        assert(p =~= pre);
-        lemma_same_start(x, q, i);
-        let at = starts_at(pre, q, i);
-        assert(starts_at(p, x, i) == at);
-        lemma_taken(parts, s, p, x, i);
-        let tail = lemma_rest_to_bits(parts, s, p, x, i + 1);
-        let head = lemma_piece_to_bits(parts, i, closed, s, at as nat, x[i], tail);
-        lemma_at(parts, s, o, i);
-        lemma_off(parts, i);
-        let j = off(parts, i);
-        let rr = o.skip(j);
-        let w = piece_bits(parts, i).len() as int;
-        let here = head + tail;
-        lemma_sooner_here(parts, s, o, i, x[i], head, tail);
-        let here = head + tail;
-        let mybits = bits_from(parts, i);
-        assert(bits.skip(j) == mybits);
-        lemma_splice(bits, closed, s, 0, o, j, here);
-        let other = o.take(j) + here;
-        assert(other.skip(j) =~= here);
-        lemma_sooner_behind(bits, other, o, j);
-        assert(false);
+        lemma_order_shorter(parts, s, o, p, x, i);
     }
 }
 
@@ -2255,6 +2252,21 @@ pub(in crate::kql) proof fn lemma_one(parts: Seq<Piece>, s: Text, o: Seq<Text>)
             }
         }
         assert(is_match(s, parts, false, pre, q));
+    }
+}
+
+/// A plain token scans.
+pub(in crate::kql) proof fn lemma_plain_token_scans(parts: Seq<Piece>, o: Seq<Text>, i: int)
+    requires
+        is_typed(parts, i),
+        parts[i] matches Piece::Column(_, ty, _) && plain(ty, token_of(parts, o, i)) && (ty
+            == Type::Real || ty == Type::Guid ==> scans(ty, token_of(parts, o, i))),
+    ensures
+        scans(type_of_piece(parts, i), token_of(parts, o, i)),
+{
+    let ty = type_of_piece(parts, i);
+    if ty == Type::Long || ty == Type::Int || ty == Type::Bool {
+        lemma_plain_scans(ty, token_of(parts, o, i));
     }
 }
 
