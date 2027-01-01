@@ -9,8 +9,8 @@
 //!   there; neither takes a line break without the flag `s`;
 //! - a column of another type has white space on both sides, and a group of its type;
 //! - the match may begin and end anywhere;
-//! - a value that is in its group and is not of its type (an `int` of ten nines) leaves the
-//!   row without a match: Kusto looks for no other.
+//! - a value that is not of its type (an `int` of ten nines), or whose group takes no part in
+//!   the match, leaves the row without a match: Kusto looks for no other.
 //!
 //! Verus: pending #5243
 
