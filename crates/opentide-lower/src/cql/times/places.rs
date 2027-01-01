@@ -7,7 +7,7 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::times::{before_year, width};
+use super::super::meaning::times::{after_year, before_year, width};
 #[cfg(verus_keep_ghost)]
 use super::pattern::lemma_part_before;
 
@@ -18,8 +18,95 @@ verus! {
 pub(super) struct Places {
     /// The characters before the year, where each part before it takes the same.
     pub before: Option<i64>,
+    /// The characters that all the parts take, on the same terms.
+    pub all: Option<i64>,
+    /// The characters after the year, on the same terms.
+    pub after: Option<i64>,
+    pub year: bool,
     pub day: bool,
     pub month: bool,
+}
+
+pub(super) open spec fn is_year(p: Piece) -> bool {
+    p is Year
+}
+
+/// The characters that all the parts take, where each of them takes the same of every text.
+pub(super) open spec fn total(ps: Seq<Piece>) -> Option<int>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Some(0int)
+    } else {
+        match (width(ps[0]), total(ps.skip(1))) {
+            (Some(w), Some(t)) => Some(w + t),
+            _ => None,
+        }
+    }
+}
+
+/// The parts take what all but the last take, and what the last takes.
+proof fn lemma_total_last(ps: Seq<Piece>)
+    requires
+        ps.len() > 0,
+        total(ps) is Some,
+    ensures
+        width(ps.last()) is Some,
+        total(ps.drop_last()) is Some,
+        total(ps)->0 == total(ps.drop_last())->0 + width(ps.last())->0,
+    decreases ps.len(),
+{
+    if ps.len() == 1 {
+        assert(ps.skip(1) =~= Seq::<Piece>::empty());
+        assert(ps.drop_last() =~= Seq::<Piece>::empty());
+        assert(ps.last() == ps[0]);
+        reveal_with_fuel(total, 2);
+    } else {
+        let rest = ps.skip(1);
+        lemma_total_last(rest);
+        assert(rest.last() == ps.last());
+        assert(ps.drop_last().skip(1) =~= rest.drop_last());
+        assert(ps.drop_last()[0] == ps[0]);
+    }
+}
+
+/// What one part before some parts leaves after the year.
+proof fn lemma_after_one_more(p: Piece, rest: Seq<Piece>)
+    ensures
+        (exists|k: int| 0 <= k < rest.len() && is_year(#[trigger] rest[k])) ==> after_year(
+            seq![p] + rest,
+        ) == after_year(rest),
+        !(exists|k: int| 0 <= k < rest.len() && is_year(#[trigger] rest[k])) && p is Year && total(
+            rest,
+        ) is Some ==> after_year(seq![p] + rest) == total(rest),
+    decreases rest.len(),
+{
+    let all = seq![p] + rest;
+    if rest.len() == 0 {
+        assert(all.last() == p);
+    } else {
+        let short = rest.drop_last();
+        assert(all.last() == rest.last());
+        assert(all.drop_last() =~= seq![p] + short);
+        lemma_after_one_more(p, short);
+        if !(rest.last() is Year) {
+            if exists|k: int| 0 <= k < rest.len() && is_year(#[trigger] rest[k]) {
+                let k = choose|k: int| 0 <= k < rest.len() && is_year(#[trigger] rest[k]);
+                assert(is_year(short[k]));
+            } else {
+                assert forall|k: int| 0 <= k < short.len() implies !is_year(
+                    #[trigger] short[k],
+                ) by {
+                    assert(short[k] == rest[k]);
+                }
+                if total(rest) is Some {
+                    lemma_total_last(rest);
+                }
+            }
+        } else {
+            assert(is_year(rest[rest.len() - 1]));
+        }
+    }
 }
 
 pub(super) open spec fn is_day(p: Piece) -> bool {
@@ -36,6 +123,10 @@ pub(super) open spec fn placed(ps: Seq<Piece>, of: Places) -> bool {
     &&& of.day == exists|k: int| 0 <= k < ps.len() && is_day(#[trigger] ps[k])
     &&& of.month == exists|k: int| 0 <= k < ps.len() && is_month(#[trigger] ps[k])
     &&& of.before matches Some(b) ==> before_year(ps) == Some(b as int) && 0 <= b
+    &&& of.before is None ==> before_year(ps) is None
+    &&& of.all matches Some(t) ==> total(ps) == Some(t as int) && 0 <= t
+    &&& of.after matches Some(a) ==> of.year && after_year(ps) == Some(a as int) && 0 <= a
+    &&& of.year == exists|k: int| 0 <= k < ps.len() && is_year(#[trigger] ps[k])
 }
 
 /// One part before some parts.
@@ -50,12 +141,37 @@ proof fn lemma_one_more(p: Piece, rest: Seq<Piece>, of: Places, made: Places)
         } else {
             width(p) matches Some(w) && (of.before matches Some(a) && b == w + a)
         }),
+        made.before is None ==> !(p is Year) && (width(p) is None || of.before is None),
+        made.year == (p is Year || of.year),
+        made.all matches Some(t) ==> 0 <= t && (width(p) matches Some(w) && (of.all matches Some(a)
+            && t == w + a)),
+        made.after matches Some(a) ==> 0 <= a && made.year && (if of.year {
+            of.after == Some(a)
+        } else {
+            p is Year && of.all == Some(a)
+        }),
     ensures
         placed(seq![p] + rest, made),
 {
     let all = seq![p] + rest;
     assert(all.skip(1) =~= rest);
     assert(all[0] == p);
+    lemma_after_one_more(p, rest);
+    assert((exists|k: int| 0 <= k < all.len() && is_year(#[trigger] all[k])) == made.year) by {
+        if is_year(p) {
+            assert(is_year(all[0]));
+        }
+        if of.year {
+            let k = choose|k: int| 0 <= k < rest.len() && is_year(#[trigger] rest[k]);
+            assert(is_year(all[k + 1]));
+        }
+        if exists|k: int| 0 <= k < all.len() && is_year(#[trigger] all[k]) {
+            let k = choose|k: int| 0 <= k < all.len() && is_year(#[trigger] all[k]);
+            if k > 0 {
+                assert(is_year(rest[k - 1]));
+            }
+        }
+    }
     assert forall|k: int| 0 <= k < all.len() implies is_read(#[trigger] all[k]) by {
         if k > 0 {
             assert(all[k] == rest[k - 1]);
@@ -146,7 +262,7 @@ proof fn lemma_first_part(s: Text)
         r matches Some((letters, many, year, day, month)) ==> (first_part(f@.skip(i as int)) matches Some(
             (p, n),
         ) && n == many && i + many <= f@.len() && is_read(p) && (p is Year) == year && is_day(p) == day
-            && is_month(p) == month && (letters matches Some(w) ==> width(p) == Some(w as int) && 0 <= w <= 9)),
+            && is_month(p) == month && (letters matches Some(w) ==> width(p) == Some(w as int) && 0 <= w <= 9) && (letters is None ==> width(p) is None)),
 )]
 fn part_at(f: &[char], i: usize) -> Option<(Option<i64>, usize, bool, bool, bool)> {
     let n = f.len();
@@ -199,7 +315,9 @@ fn part_at(f: &[char], i: usize) -> Option<(Option<i64>, usize, bool, bool, bool
     ensures
         r matches Some(of) ==> (pieces(f@.skip(i as int)) matches Some(ps) && placed(ps, of)) && (of.before matches Some(
             b,
-        ) ==> b <= 9 * (f@.len() - i)),
+        ) ==> b <= 9 * (f@.len() - i)) && (of.all matches Some(t) ==> t <= 9 * (f@.len() - i)) && (of.after matches Some(
+            a,
+        ) ==> a <= 9 * (f@.len() - i)),
     decreases f@.len() - i,
 )]
 pub(super) fn places(f: &[char], i: usize) -> Option<Places> {
@@ -210,6 +328,9 @@ pub(super) fn places(f: &[char], i: usize) -> Option<Places> {
         }
         return Some(Places {
             before: None,
+            all: Some(0),
+            after: None,
+            year: false,
             day: false,
             month: false,
         });
@@ -224,8 +345,22 @@ pub(super) fn places(f: &[char], i: usize) -> Option<Places> {
             _ => None,
         }
     };
+    let all = match (letters, rest.all) {
+        (Some(w), Some(t)) => Some(w + t),
+        _ => None,
+    };
+    let after = if rest.year {
+        rest.after
+    } else if year {
+        rest.all
+    } else {
+        None
+    };
     let made = Places {
         before,
+        all,
+        after,
+        year: year || rest.year,
         day: day || rest.day,
         month: month || rest.month,
     };

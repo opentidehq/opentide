@@ -40,7 +40,7 @@ use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_list::{Worth, numeric, own_names, said_by};
+use super::super::super::flow::folds_list::{Worth, numeric, own_names, reads_as_column, said_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
@@ -71,10 +71,11 @@ use super::super::chain::staged;
 use super::super::folds::grouped_columns;
 use super::super::written::{each_once, given, items_in, names_written};
 use super::groups::groups_written;
-use super::lists::{Column, Function, column_asked, columns_read, named_already};
+use super::latest::events_by_time;
+use super::lists::{Column, Function, column_asked, columns_read, latest_among, named_already};
 #[cfg(verus_keep_ghost)]
 use super::lists::{
-    all_written, lemma_read_items, lemma_read_list, named, names_of, readings, worths_of,
+    all_written, lemma_read_items, lemma_read_list, named, names_of, readings, worth_of, worths_of,
     written_as,
 };
 #[cfg(verus_keep_ghost)]
@@ -95,6 +96,28 @@ spec fn of_a_count(columns: Seq<Column>, name: Text) -> bool {
 /// What the column of each function says.
 spec fn said_of(columns: Seq<Column>) -> Seq<Said> {
     worths_of(columns).map_values(|w: Worth| said_by(w))
+}
+
+/// The column of `selectLast()` has the name of its field.
+proof fn lemma_latest_names(cols: Layout, items: Seq<Arg>, depth: nat, columns: Seq<Column>)
+    requires
+        depth < DEPTH,
+        all_written(items, columns),
+    ensures
+        forall|k: int|
+            #![trigger columns[k]]
+            0 <= k < columns.len() ==> (columns[k].of matches Function::Latest(f)
+                ==> columns[k].name@ == f@),
+{
+    lemma_read_items(cols, items, depth, columns);
+    assert forall|k: int| #![trigger columns[k]] 0 <= k < columns.len() implies (
+    columns[k].of matches Function::Latest(f) ==> columns[k].name@ == f@) by {
+        assert(reads_as_column(
+            readings(cols, items, depth)[k],
+            names_of(columns)[k],
+            worths_of(columns)[k],
+        ));
+    }
 }
 
 /// How `groupBy()` with these functions is read.
@@ -215,6 +238,13 @@ proof fn lemma_functions_answer(
     let (names, worths) = (names_of(columns), worths_of(columns));
     let of = readings(cols, items, depth);
     lemma_read_items(cols, items, depth, columns);
+    lemma_latest_names(cols, items, depth, columns);
+    assert forall|j: int| 0 <= j < names.len() implies (#[trigger] worths[j] matches Worth::Latest(
+        f,
+    ) ==> names[j] == f) by {
+        assert(worths[j] == worth_of(columns[j]));
+        assert(names[j] == columns[j].name@);
+    }
     let both = fields + names;
     assert(own_names(both)) by {
         assert(own_names(names));
@@ -383,12 +413,15 @@ fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        cols.set(columns[i].name.as_str(), true);
+        // The value that `selectLast()` takes may be any value.
+        let number = !matches!(&columns[i].of, Function::Latest(_));
+        cols.set(columns[i].name.as_str(), number);
         proof! {
             let at = names@.len() + i;
             assert(to.take(at + 1).drop_last() =~= to.take(at));
-            assert(numeric(worths_of(columns@)[i as int]));
-            assert(to.take(at + 1).last() == (columns@[i as int].name@, true));
+            assert(worths_of(columns@)[i as int] == worth_of(columns@[i as int]));
+            assert(number == numeric(worths_of(columns@)[i as int]));
+            assert(to.take(at + 1).last() == (columns@[i as int].name@, number));
             reveal_with_fuel(sets_in, 2);
         }
         i += 1;
@@ -460,6 +493,9 @@ impl Lowerer<'_> {
         if columns.is_empty() || given(call, "field").is_none() {
             return false;
         }
+        if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
+            return false;
+        }
         let Some(names) = names_written(call, "field") else {
             return false;
         };
@@ -506,6 +542,7 @@ impl Lowerer<'_> {
                 && named(columns@[k].of) by {
                 assert(written_as(items[k], columns@[k]));
             }
+            lemma_latest_names(layout, items, self.depth as nat, columns@);
         }
         let pairs = self.named_keys(&names, &flow.cols, at);
         proof_with! { Ghost(s) }

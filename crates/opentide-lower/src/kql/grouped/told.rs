@@ -765,6 +765,7 @@ proof fn lemma_one_given(
 }
 
 /// The rows that a `group` makes of such rows are what the stage gives of them.
+#[verifier::spinoff_prover]
 proof fn lemma_rows_given(
     q: Asked,
     t: Tabled,

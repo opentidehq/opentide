@@ -2050,11 +2050,11 @@ impl<'a> Pass<'a> {
             self.expression(condition.syntax(), ctx, scope, made_by.span, None);
         }
         let mut out = match kind.as_str() {
-            "leftsemi" | "leftanti" | "leftantisemi" => left.clone(),
+            "leftsemi" | "leftanti" | "anti" | "leftantisemi" => left.clone(),
             "rightsemi" | "rightanti" | "rightantisemi" => right.clone(),
             _ => {
                 let mut out = left.clone();
-                out.push_all_unique(right.columns.iter().cloned());
+                out.push_right(&right, &HashSet::default());
                 out.weaken(right.known);
                 out.custom_columns |= right.custom_columns;
                 out
@@ -2077,7 +2077,7 @@ impl<'a> Pass<'a> {
             .tabular_source()
             .map(|r| self.primary(&r, scope))
             .unwrap_or_else(Schema::open);
-        let mut keys = BTreeSet::new();
+        let mut keys = HashSet::default();
         for condition in op.exprs() {
             let condition = condition.syntax();
             self.expression(
@@ -2104,13 +2104,7 @@ impl<'a> Pass<'a> {
             }
         }
         let mut out = left.clone();
-        out.push_all_unique(
-            right
-                .columns
-                .iter()
-                .filter(|c| !keys.contains(&c.name))
-                .cloned(),
-        );
+        out.push_right(&right, &keys);
         out.weaken(right.known);
         out.custom_columns |= right.custom_columns;
         out.reshaped_by = Some(made_by.operator);

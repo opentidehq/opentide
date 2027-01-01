@@ -516,6 +516,8 @@ pub(super) proof fn lemma_said_generic(
 
 /// What `meaning` says of one of several comparisons of a casing for a text: the
 /// engine computes the casing.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(50)]
 pub(super) proof fn lemma_said_computed(
     q: Asked,
     e: Expr,

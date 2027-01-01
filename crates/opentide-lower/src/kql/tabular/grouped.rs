@@ -455,6 +455,7 @@ impl Kql<'_> {
                 r.columns == bare.columns,
                 r.open == bare.open,
                 r.order == bare.order,
+                r.split == bare.split,
                 r.copies.keeps_none(),
             decreases lists@.len() - i,
         ))]

@@ -55,8 +55,8 @@ use super::super::super::flow::folds_count::says_all;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{
     Worth, all_read_as, columns_named, headed, lemma_in_list_row, lemma_list_columns,
-    lemma_list_flows, lemma_list_layout, lemma_typed_numbered, numbered, own_names,
-    reads_as_column, said_by, shown_all, stands, typed,
+    lemma_list_flows, lemma_list_layout, own_names, reads_as_column, said_by, shown_all, stands,
+    typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::{
@@ -71,10 +71,14 @@ use super::super::super::flow::sort_terms::{lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Layout, args_of, argument, column_of, items_of};
 #[cfg(verus_keep_ghost)]
+use super::super::super::names::texts_of;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
     Reading, alone, called_reading, columns_of, function_read, gathered, item_reading,
     list_reading, one_field_of, stats_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::aggregates::{fields_in, only, select_last_read, texts};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::{aggregate_means, is_box, stats_means};
 use super::super::super::{Columns, DEPTH, Flow, Lowerer};
@@ -83,7 +87,8 @@ use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
-use super::super::written::{each_once, given, items_in};
+use super::super::written::{each_once, given, items_in, names_written};
+use super::latest::events_by_time;
 
 /// What a function of a list is.
 #[verus_verify]
@@ -94,6 +99,8 @@ pub(super) enum Function {
     Count(Option<String>),
     /// `avg()` of a field.
     Mean(String),
+    /// `selectLast()` of one field, whose column has the field's name.
+    Latest(String),
 }
 
 /// One function of a list: the column that it writes, and where it is written.
@@ -112,6 +119,7 @@ pub(super) open spec fn worth_of(column: Column) -> Worth {
         Function::Furthest(field, greatest) => Worth::Furthest(field@, greatest),
         Function::Count(of) => Worth::Count(written_of(of)),
         Function::Mean(field) => Worth::Mean(field@),
+        Function::Latest(field) => Worth::Latest(field@),
     }
 }
 
@@ -121,6 +129,7 @@ pub(super) open spec fn named(of: Function) -> bool {
         Function::Furthest(field, _) => field@.len() > 0,
         Function::Count(of) => of matches Some(field) ==> field@.len() > 0,
         Function::Mean(field) => field@.len() > 0,
+        Function::Latest(field) => field@.len() > 0,
     }
 }
 
@@ -146,15 +155,6 @@ pub(super) open spec fn all_written(items: Seq<Arg>, columns: Seq<Column>) -> bo
     &&& columns.len() == items.len()
     &&& own_names(names_of(columns))
     &&& forall|i: int| 0 <= i < columns.len() ==> written_as(items[i], #[trigger] columns[i])
-}
-
-/// Every function here gives a number, so every column of a list is declared to hold one.
-proof fn lemma_numbered_columns(columns: Seq<Column>)
-    ensures
-        typed(names_of(columns), worths_of(columns)) == numbered(names_of(columns)),
-        headed(numbered(names_of(columns)), names_of(columns)),
-{
-    lemma_typed_numbered(names_of(columns), worths_of(columns));
 }
 
 /// The readings of the items of a list.
@@ -285,6 +285,9 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
     } else if call.name.as_str() == "avg" {
         let (name, field) = mean_asked(call)?;
         (name, Function::Mean(field))
+    } else if call.name.as_str() == "selectLast" {
+        let field = latest_asked(call)?;
+        (field.clone(), Function::Latest(field))
     } else {
         return None;
     };
@@ -299,6 +302,8 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
         reveal_strlit("avg");
         reveal_strlit("min");
         reveal_strlit("max");
+        reveal_strlit("selectLast");
+        assert("selectLast"@.len() == 10);
         assert("count"@.len() == 5);
         assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("min"@[1] == 'i' && "max"@[1] == 'a');
@@ -311,6 +316,27 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
             assert(call.name@ != "count"@);
             assert(call.name@ != "min"@ && call.name@ != "max"@);
         }
+        if column.of is Latest {
+            assert(call.name@ == "selectLast"@);
+            assert(call.name@ != "count"@ && call.name@ != "avg"@);
+            assert(call.name@ != "min"@ && call.name@ != "max"@);
+            reveal_strlit("stats");
+            reveal_strlit("range");
+            reveal_strlit("stdDev");
+            reveal_strlit("percentile");
+            reveal_strlit("collect");
+            reveal_strlit("groupBy");
+            reveal_strlit("appendAggregation");
+            reveal_strlit("selectFromMax");
+            reveal_strlit("selectFromMin");
+            assert("selectLast"@[0] == 's' && "percentile"@[0] == 'p');
+            assert("selectLast"@[1] == 'e');
+            assert(call.name@ != "percentile"@ && call.name@ != "collect"@);
+            assert(one_field_of(call.name@) is None);
+            assert(column.of matches Function::Latest(f) ==> f@ == column.name@);
+            assert(fields_in(args_of(*call), "fields"@) == Some(seq![column.name@]));
+            assert(texts(seq![column.name@]) =~= seq![(column.name@, false)]);
+        }
         assert forall|cols: Layout, depth: nat| depth < DEPTH implies (#[trigger] item_reading(
             cols,
             *item,
@@ -321,6 +347,38 @@ pub(super) fn column_asked(item: &Arg) -> Option<Column> {
         }
     }
     Some(column)
+}
+
+/// The field of a call of `selectLast()` that names one field and nothing else.
+#[verus_spec(r =>
+    ensures
+        r matches Some(field) ==> field@.len() > 0 && fields_in(args_of(*call), "fields"@) == Some(
+            seq![field@],
+        ) && only(args_of(*call), call.stray, seq!["fields"@]),
+)]
+pub(super) fn latest_asked(call: &Call) -> Option<String> {
+    let parameters = ["fields"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        reveal_strlit("fields");
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["fields"@]);
+    }
+    given(call, "fields")?;
+    let mut names = names_written(call, "fields")?;
+    if names.len() != 1 {
+        return None;
+    }
+    proof_decl! { let ghost all = texts_of(names@); }
+    let field = names.pop()?;
+    if field.is_empty() {
+        return None;
+    }
+    proof! {
+        assert(all =~= seq![field@]);
+    }
+    Some(field)
 }
 
 /// Whether a column of the list has this name.
@@ -410,6 +468,29 @@ pub(super) fn columns_read(items: &[Arg]) -> Option<Vec<Column>> {
         i += 1;
     }
     Some(columns)
+}
+
+/// Whether there is a `selectLast()` among the columns of a list.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        !r ==> forall|k: int| 0 <= k < columns@.len() ==> !((#[trigger] columns@[k]).of is Latest),
+)]
+pub(super) fn latest_among(columns: &[Column]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Latest),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        if let Function::Latest(_) = &columns[i].of {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether there is a count among the columns of a list.
@@ -547,6 +628,11 @@ impl Lowerer<'_> {
             s.query == self.query@,
             s.cols == cols.layout(),
             forall|k: int| 0 <= k < columns@.len() ==> (#[trigger] columns@[k]).name@.len() > 0 && named(columns@[k].of),
+            forall|k: int|
+                #![trigger columns@[k]]
+                0 <= k < columns@.len() ==> (columns@[k].of matches Function::Latest(f) ==> columns@[k].name@
+                    == f@ && !s.cols.made.contains(column_of("@timestamp"@))
+                    && !s.cols.lists.contains(column_of("@timestamp"@))),
         ensures
             r@.len() == columns@.len(),
             forall|k: int|
@@ -582,6 +668,11 @@ impl Lowerer<'_> {
                 plans == self.plans(),
                 forall|k: int| 0 <= k < columns@.len() ==> (#[trigger] columns@[k]).name@.len() > 0 && named(columns@[k].of),
                 forall|k: int|
+                    #![trigger columns@[k]]
+                    0 <= k < columns@.len() ==> (columns@[k].of matches Function::Latest(f) ==> columns@[k].name@
+                        == f@ && !s.cols.made.contains(column_of("@timestamp"@))
+                        && !s.cols.lists.contains(column_of("@timestamp"@))),
+                forall|k: int|
                     0 <= k < i ==> flow::folds::says_of(
                         plans,
                         s,
@@ -616,6 +707,12 @@ impl Lowerer<'_> {
                     proof_with! { Ghost(s) }
                     let made =
                         self.mean_aggregate(column.name.as_str(), field.as_str(), cols, column.at);
+                    aggs.push(made);
+                }
+                Function::Latest(field) => {
+                    proof! { assert(columns@[i as int].name@ == field@); }
+                    proof_with! { Ghost(s) }
+                    let made = self.latest_aggregate(field.as_str(), cols, column.at);
                     aggs.push(made);
                 }
                 Function::Count(of) => {
@@ -658,6 +755,9 @@ impl Lowerer<'_> {
         let Some(columns) = columns_asked(items) else {
             return false;
         };
+        if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
+            return false;
+        }
         let counts = counts_among(columns.as_slice());
         // The count of all rows stands under a name that no query writes.
         let rows = if counts {
@@ -681,6 +781,19 @@ impl Lowerer<'_> {
             assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
                 && named(columns@[k].of) by {
                 assert(written_as(items@[k], columns@[k]));
+            }
+        }
+        proof! {
+            lemma_read_items(cols_g, items@, self.depth as nat, columns@);
+            assert forall|k: int|
+                #![trigger columns@[k]]
+                0 <= k < columns@.len() implies (columns@[k].of matches Function::Latest(f)
+                    ==> columns@[k].name@ == f@) by {
+                assert(reads_as_column(
+                    readings(cols_g, items@, self.depth as nat)[k],
+                    names_of(columns@)[k],
+                    worths_of(columns@)[k],
+                ));
             }
         }
         proof_with! { Ghost(s) }
@@ -792,21 +905,27 @@ impl Lowerer<'_> {
         self.closes(&flow.cols);
         let mut cols = grouped_columns();
         let mut i = 0;
-        proof! { assert(numbered(names.take(0)) =~= Seq::empty()); }
+        proof_decl! { let ghost to = typed(names, worths); }
+        proof! { assert(to.take(0) =~= Seq::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= columns@.len(),
                 names == names_of(columns@),
-                cols.layout() == sets_in(gathered(), numbered(names.take(i as int))),
+                to == typed(names, worths),
+                worths == worths_of(columns@),
+                cols.layout() == sets_in(gathered(), to.take(i as int)),
                 cols.kept().0 == Set::<Text>::empty(),
                 cols.kept().1.len() == 0,
             decreases columns@.len() - i,
         ))]
         while i < columns.len() {
-            cols.set(columns[i].name.as_str(), true);
+            // The value that `selectLast()` takes may be any value.
+            let number = !matches!(&columns[i].of, Function::Latest(_));
+            cols.set(columns[i].name.as_str(), number);
             proof! {
-                assert(numbered(names.take(i + 1)).drop_last() =~= numbered(names.take(i as int)));
-                assert(numbered(names.take(i + 1)).last() == (names[i as int], true));
+                assert(to.take(i + 1).drop_last() =~= to.take(i as int));
+                assert(worths_of(columns@)[i as int] == worth_of(columns@[i as int]));
+                assert(to.take(i + 1).last() == (names[i as int], number));
                 reveal_with_fuel(sets_in, 2);
                 assert(cols.kept().0 =~= Set::<Text>::empty());
             }
@@ -815,13 +934,12 @@ impl Lowerer<'_> {
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
-            assert(names.take(columns@.len() as int) =~= names);
+            assert(to.take(columns@.len() as int) =~= to);
             let cols = columns_named(names);
             let said: Seq<Said> = worths.map_values(|w: Worth| said_by(w));
             let of_none = |e: Env| true;
             lemma_read_items(cols_g, items@, self.depth as nat, columns@);
             lemma_read_list(cols_g, items@, self.depth as nat);
-            lemma_numbered_columns(columns@);
             lemma_list_columns(
                 readings(cols_g, items@, self.depth as nat),
                 names,
@@ -834,7 +952,7 @@ impl Lowerer<'_> {
                 assert(picks::<OnEmpty>(on, e, OnEmpty::Row));
             }
             let t = flow.shape(query);
-            assert(t.cols == sets_in(gathered(), numbered(names)));
+            assert(t.cols == sets_in(gathered(), typed(names, worths)));
             assert(flow.cols.kept().1 =~= Seq::empty());
             assert forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record|
                 #[trigger] (t.also)(g, row) by {
@@ -906,7 +1024,7 @@ impl Lowerer<'_> {
             flow.said@ = behind;
             lemma_behind_closed(was.said@, alone(reading));
             assert(flow.told(query, plans));
-            lemma_list_layout(names, numbered(names));
+            lemma_list_layout(names, typed(names, worths));
             assert(staged(*flow));
         }
         true
@@ -1064,8 +1182,7 @@ proof fn lemma_extreme_list_flows(
         own_names(names),
         all_read_as(of, names, worths),
         forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
-        t.cols == sets_in(gathered(), numbered(names)),
-        typed(names, worths) == numbered(names),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
@@ -1154,8 +1271,7 @@ proof fn lemma_extreme_list_node(
         own_names(names),
         all_read_as(of, names, worths),
         forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
-        t.cols == sets_in(gathered(), numbered(names)),
-        typed(names, worths) == numbered(names),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
@@ -1247,8 +1363,7 @@ proof fn lemma_counted_list_node(
         forall|k: int|
             0 <= k < at.len() ==> (#[trigger] set[k]).0@ == column_of(names[at[k]])
                 && takes_noughts(set[k].1, column_of(names[at[k]]), column_of(rows)),
-        t.cols == sets_in(gathered(), numbered(names)),
-        typed(names, worths) == numbered(names),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),

@@ -308,11 +308,6 @@ pub open spec fn columns_named(names: Seq<Text>) -> Seq<Text> {
     names.map_values(|n: Text| column_of(n))
 }
 
-/// The columns of a list as a layout has them: each a number.
-pub open spec fn numbered(names: Seq<Text>) -> Seq<(Text, bool)> {
-    names.map_values(|n: Text| (n, true))
-}
-
 /// What stands in the row of a list, under the column of a name.
 pub proof fn lemma_in_list_row(names: Seq<Text>, values: Seq<Value>)
     requires
@@ -389,18 +384,6 @@ pub open spec fn typed(names: Seq<Text>, worths: Seq<Worth>) -> Seq<(Text, bool)
 pub open spec fn headed(to: Seq<(Text, bool)>, names: Seq<Text>) -> bool {
     &&& to.len() == names.len()
     &&& forall|i: int| 0 <= i < names.len() ==> (#[trigger] to[i]).0 == names[i]
-}
-
-/// Columns whose functions all give numbers are all declared to hold them.
-pub proof fn lemma_typed_numbered(names: Seq<Text>, worths: Seq<Worth>)
-    requires
-        worths.len() == names.len(),
-        forall|i: int| 0 <= i < worths.len() ==> numeric(#[trigger] worths[i]),
-    ensures
-        typed(names, worths) == numbered(names),
-        headed(numbered(names), names),
-{
-    assert(typed(names, worths) =~= numbered(names));
 }
 
 /// The layout after a list: its columns, numbers where they are declared so, and nothing

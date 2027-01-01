@@ -11,7 +11,7 @@ use vstd::prelude::*;
 use super::super::flow;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_ends::{
-    lemma_back_is_turned, lemma_headed, lemma_said_other_way, lemma_tailed, other_way, time_key,
+    lemma_back_is_turned, lemma_headed, lemma_said_other_way, other_way, time_key,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_keep;
@@ -26,15 +26,17 @@ use super::super::flow::sort_page::page_order;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_ready;
 #[cfg(verus_keep_ghost)]
-use super::super::flow::sort_rows::lemma_keys_stand_as;
+use super::super::flow::sort_rows::{SeenAs, plain_view, sorts_said_as, viewed};
 #[cfg(verus_keep_ghost)]
-use super::super::flow::sort_rows::sorts_said;
+use super::super::flow::sort_rows::{lemma_keys_stand_as, lemma_keys_stand_as_viewed};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_stages::lemma_first_behind;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_stages::{lemma_by_fields, lemma_sorted_behind, lemma_table_behind};
 #[cfg(verus_keep_ghost)]
-use super::super::flow::sort_turned::lemma_either_way;
+use super::super::flow::sort_turned::{
+    keeps_alike, lemma_either_way_as, lemma_plain_takes, lemma_viewed_by_fields, takes_newest,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sorts;
 #[cfg(verus_keep_ghost)]
@@ -735,6 +737,7 @@ impl Lowerer<'_> {
                         ),
                     ),
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(in crate::cql) fn lower_ends(
         &mut self,
         call: &Call,
@@ -812,8 +815,9 @@ impl Lowerer<'_> {
             }
         }
         if tail {
+            proof! { lemma_plain_takes(field@, found, limit); }
             proof_with! { Ghost(was.may()), Ghost(found), Ghost(sources), Ghost(field@), Ghost(timed),
-            Ghost(limit) }
+            Ghost(limit), Ghost(plain_view()), Ghost(tailed(field@, limit)) }
             self.keep_newest(flow, at, rows, order);
         } else {
             proof_decl! { let ghost is = page_order(up, found); }
@@ -845,7 +849,8 @@ impl Lowerer<'_> {
     }
 
     /// Keeps the newest rows of those that `order_by` made ready newest first. They
-    /// stand oldest first too.
+    /// stand oldest first too. `view` is how the key sees an event, and `out_stage` what
+    /// the rows then are ([`takes_newest`]).
     #[verus_spec(
         with
             Ghost(may): Ghost<flow::May>,
@@ -853,15 +858,19 @@ impl Lowerer<'_> {
             Ghost(sources): Ghost<Seq<flow::Says>>,
             Ghost(field): Ghost<Text>,
             Ghost(timed): Ghost<bool>,
-            Ghost(n): Ghost<nat>
+            Ghost(n): Ghost<nat>,
+            Ghost(view): Ghost<SeenAs>,
+            Ghost(out_stage): Ghost<flow::Stage>
         requires
+            takes_newest(out_stage, field, found, view, n),
+            keeps_alike(view),
             sort_ready::ready(old(flow).plan.formal(), self.plans(), self.query@, old(flow).cols.layout(),
                 old(flow).cols.kept().0, may, order.0@, true, found, sources, old(flow).cols.kept().2),
             sorts::counts(rows.formal(), n),
             field == "@timestamp"@ || field == "@ingesttimestamp"@,
             found.len() == 1,
             sources.len() == 1,
-            sorts_said(
+            sorts_said_as(
                 flow::Shape {
                     query: self.query@,
                     cols: old(flow).cols.layout(),
@@ -873,6 +882,7 @@ impl Lowerer<'_> {
                 found,
                 sources,
                 timed,
+                view,
             ),
             !old(flow).cols.kept().2 ==> old(flow).cols.kept().1 == found,
             old(flow).cols.kept().2 ==> old(flow).cols.kept().1.len() == 0,
@@ -880,11 +890,17 @@ impl Lowerer<'_> {
         ensures
             final(flow).told(self.query@, self.plans()),
             final(flow).may() == flow::behind(may,
-                in_any_order(old(flow).cols.kept().2, tailed(field, n))),
+                in_any_order(old(flow).cols.kept().2, out_stage)),
             final(flow).cols.layout() == old(flow).cols.layout(),
             final(flow).cols.kept() == old(flow).cols.kept(),
     )]
-    fn keep_newest(&self, flow: &mut Flow, at: ByteSpan, rows: Limit<u32>, order: Order) {
+    pub(in crate::cql) fn keep_newest(
+        &self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        rows: Limit<u32>,
+        order: Order,
+    ) {
         proof_decl! { let ghost was = *flow; }
         proof_decl! { let ghost (given, count) = (order, rows); }
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
@@ -906,24 +922,25 @@ impl Lowerer<'_> {
             let also = sort_ready::ready_also(query, cols, present, found, sources, lost);
             let turn = other_way(found);
             let down = time_key(field, false);
-            let is = page_order(down, turn);
+            let is = viewed(page_order(down, turn), view);
             let shape = flow::Shape { query, cols, by: ways::by_keys(found, true), also };
             let free = flow::Shape { query, cols, by: sort_nodes::any_order(), also };
-            assert(sorts_said(free, time_key(field, true), found, sources, timed)) by {
+            assert(sorts_said_as(free, time_key(field, true), found, sources, timed, view)) by {
                 assert forall|g: Ground, row: Record| #[trigger] flow::fit(g, free, row)
                     == flow::fit(g, shape, row) by {}
             }
-            lemma_said_other_way(free, field, found, sources, timed);
+            lemma_said_other_way(free, field, found, sources, timed, view);
             lemma_back_is_turned(free, found, sources);
-            lemma_keys_stand_as(free, down, turn, sources, timed);
+            lemma_keys_stand_as_viewed(free, down, turn, sources, timed, view);
             assert(down[0].field == field);
             reveal_strlit("@timestamp");
             reveal_strlit("@ingesttimestamp");
             lemma_by_fields(down, turn);
+            lemma_viewed_by_fields(page_order(down, turn), view);
             sort_keep::lemma_kept_ready(node.formal(), was.plan.formal(), self.plans(), query, cols,
                 present, may, given, count.formal(), n, found, sources, kept, lost, is, true);
             let taken = sort_keep::kept_may(may, is, n, lost);
-            let stage = tailed(field, n);
+            let stage = out_stage;
             let made = flow::behind(may, in_any_order(lost, stage));
             let end = flow::Shape { by: ways::by_keys(kept, false), ..shape };
             if lost {
@@ -935,14 +952,12 @@ impl Lowerer<'_> {
                     after,
                 ) by {
                     assert forall|before: Events, first: Events| #[trigger]
-                        flow::firsts(is, n)(g, before, first) implies stage(g, before, first) by {
-                        lemma_tailed(g, field, turn, n, before, first);
-                    }
+                        flow::firsts(is, n)(g, before, first) implies stage(g, before, first) by {}
                     lemma_first_behind(may, is, n, stage, lost, g, after);
                 }
                 lemma_weaker(node.formal(), self.plans(), end, also, taken, made);
             } else {
-                lemma_either_way(node.formal(), self.plans(), shape, field, found, sources, timed, may, n);
+                lemma_either_way_as(node.formal(), self.plans(), shape, field, found, sources, timed, may, n, view, out_stage);
                 assert(made =~= flow::behind(may, stage)) by {
                     assert(in_any_order(lost, stage) =~= stage);
                 }

@@ -42,6 +42,8 @@ use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
+use super::meaning::tables::suffix_type;
+#[cfg(verus_keep_ghost)]
 use super::meaning::values::negated;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
@@ -1790,38 +1792,45 @@ pub(super) const fn beside(ty: Type) -> Type {
     }
 }
 
-/// What follows the last `_` of a name.
-fn suffix_of(name: &str) -> Option<&str> {
-    match name.rsplit_once('_') {
-        Some((_, suffix)) => Some(suffix),
-        None => None,
+/// The type that the end of a custom table's column says.
+#[verus_spec(r =>
+    ensures
+        r == suffix_type(name@),
+)]
+pub(super) fn suffixed(name: &str) -> Type {
+    let (mut before, mut last) = (None, None);
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == name@,
+            match last {
+                Some(c) => it.index@ > 0 && c == name@[it.index@ - 1],
+                None => it.index@ == 0,
+            },
+            match before {
+                Some(c) => it.index@ > 1 && c == name@[it.index@ - 2],
+                None => it.index@ <= 1,
+            },
+    ))]
+    for c in name.chars() {
+        before = last;
+        last = Some(c);
+    }
+    match (before, last) {
+        (Some('_'), Some('s')) => Type::Str,
+        (Some('_'), Some('d')) => Type::Real,
+        (Some('_'), Some('b')) => Type::Bool,
+        (Some('_'), Some('t')) => Type::Time,
+        (Some('_'), Some('g')) => Type::Guid,
+        _ => Type::Unknown,
     }
 }
 
-// unproved(pending #5243)
-/// A custom table's column says its type in its name.
+/// The same of a column that no table is known to have.
 pub(super) fn custom(name: &str) -> Type {
-    if let Some(suffix) = suffix_of(name) {
-        if suffix == "s" {
-            return Type::Str;
-        }
-        if suffix == "d" {
-            return Type::Real;
-        }
-        if suffix == "b" {
-            return Type::Bool;
-        }
-        if suffix == "t" {
-            return Type::Time;
-        }
-        if suffix == "g" {
-            return Type::Guid;
-        }
-    }
     if name == "TimeGenerated" {
         Type::Time
     } else {
-        Type::Unknown
+        suffixed(name)
     }
 }
 
@@ -1884,8 +1893,9 @@ pub(super) fn without_flag(pattern: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Constant, Is, Term, is_guid, is_no_guid, long_part, negated_bits, one_as, read_guid,
-        read_span, read_time, real_from, real_text, text_as, whole_part, written_whole,
+        Constant, Is, Term, custom, is_guid, is_no_guid, long_part, negated_bits, one_as,
+        read_guid, read_span, read_time, real_from, real_text, suffixed, text_as, whole_part,
+        written_whole,
     };
     use crate::form::Predicate;
     use crate::kql::types::Type;
@@ -2051,6 +2061,28 @@ mod tests {
         }
         assert!(!is_guid(guid.trim_start_matches('7')));
         assert!(!is_guid(&format!("{guid}0")));
+    }
+
+    #[test]
+    fn a_custom_column_says_its_type_at_its_end() {
+        for (name, ty) in [
+            ("Host_s", Type::Str),
+            ("a_b_d", Type::Real),
+            ("_b", Type::Bool),
+            ("Seen_t", Type::Time),
+            ("Id_g", Type::Guid),
+            ("Host_S", Type::Unknown),
+            ("Host_ss", Type::Unknown),
+            ("Hosts", Type::Unknown),
+            ("s", Type::Unknown),
+            ("_", Type::Unknown),
+            ("", Type::Unknown),
+            ("TimeGenerated", Type::Unknown),
+        ] {
+            assert_eq!(suffixed(name), ty, "{name}");
+        }
+        assert_eq!(custom("TimeGenerated"), Type::Time);
+        assert_eq!(custom("Host_s"), Type::Str);
     }
 
     #[test]

@@ -261,13 +261,41 @@ pub(in crate::cql) open spec fn sorts_said(
     sources: Seq<Says>,
     timed: bool,
 ) -> bool {
+    sorts_said_as(s, by, ways, sources, timed, plain_view())
+}
+
+/// How an order sees an event.
+pub type SeenAs = spec_fn(Event) -> Event;
+
+/// An event as it is.
+pub(in crate::cql) open spec fn plain_view() -> spec_fn(Event) -> Event {
+    |e: Event| e
+}
+
+/// The order of two events as a view of them has it: what `head()` and `tail()` go by is
+/// the first of two times that is there, which is no field of the event.
+pub(in crate::cql) open spec fn viewed(is: Before, view: spec_fn(Event) -> Event) -> Before {
+    |g: Ground, a: Event, b: Event| is(g, view(a), view(b))
+}
+
+/// The same of the events as `view` has them.
+pub(in crate::cql) open spec fn sorts_said_as(
+    s: Shape,
+    by: Seq<rows::By>,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    view: spec_fn(Event) -> Event,
+) -> bool {
     &&& timed ==> by.len() > 0 && by.last().field == "@timestamp"@
     &&& forall|g: Ground, row: Record, k: int|
         #![trigger sources[k](asked(g, s.query, s.cols, row)), fit(g, s, row), by[k]]
-        fit(g, s, row) && 0 <= k < by.len() && compared_by(by, event_of(g, s.query, s.cols, row))
-            ==> {
+        fit(g, s, row) && 0 <= k < by.len() && compared_by(
+            by,
+            view(event_of(g, s.query, s.cols, row)),
+        ) ==> {
             let has = sources[k](asked(g, s.query, s.cols, row));
-            let x = event_of(g, s.query, s.cols, row)(by[k].field);
+            let x = view(event_of(g, s.query, s.cols, row))(by[k].field);
             if timed && k == by.len() - 1 {
                 keyed_by_time(by[k], ways[k], has, x)
             } else {
@@ -291,19 +319,43 @@ pub(in crate::cql) proof fn lemma_keys_stand_as(
     ensures
         stands_as(s, by_sources(s.query, s.cols, ways, false, sources), page_order(by, ways)),
 {
+    lemma_keys_stand_as_viewed(s, by, ways, sources, timed, plain_view());
+    assert(viewed(page_order(by, ways), plain_view()) =~= page_order(by, ways));
+}
+
+/// The same of the events as `view` has them.
+pub(in crate::cql) proof fn lemma_keys_stand_as_viewed(
+    s: Shape,
+    by: Seq<rows::By>,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    view: spec_fn(Event) -> Event,
+)
+    requires
+        ways.len() == by.len(),
+        sources.len() == by.len(),
+        sorts_said_as(s, by, ways, sources, timed, view),
+    ensures
+        stands_as(
+            s,
+            by_sources(s.query, s.cols, ways, false, sources),
+            viewed(page_order(by, ways), view),
+        ),
+{
     let rows_by = by_sources(s.query, s.cols, ways, false, sources);
-    let is = page_order(by, ways);
+    let is = viewed(page_order(by, ways), view);
     assert forall|g: Ground, a: Record, b: Record| #[trigger]
         rows_by(g, a, b) && fit(g, s, a) && fit(g, s, b) implies is(
         g,
         event_of(g, s.query, s.cols, a),
         event_of(g, s.query, s.cols, b),
     ) by {
-        if compared_by(by, event_of(g, s.query, s.cols, a)) && compared_by(
+        if compared_by(by, view(event_of(g, s.query, s.cols, a))) && compared_by(
             by,
-            event_of(g, s.query, s.cols, b),
+            view(event_of(g, s.query, s.cols, b)),
         ) {
-            lemma_two_rows(g, s, by, ways, sources, timed, a, b);
+            lemma_two_rows(g, s, by, ways, sources, timed, view, a, b);
         }
     }
 }
@@ -316,26 +368,27 @@ proof fn lemma_two_rows(
     ways: Seq<Way>,
     sources: Seq<Says>,
     timed: bool,
+    view: spec_fn(Event) -> Event,
     a: Record,
     b: Record,
 )
     requires
         ways.len() == by.len(),
         sources.len() == by.len(),
-        sorts_said(s, by, ways, sources, timed),
+        sorts_said_as(s, by, ways, sources, timed, view),
         by_sources(s.query, s.cols, ways, false, sources)(g, a, b),
         fit(g, s, a),
         fit(g, s, b),
-        compared_by(by, event_of(g, s.query, s.cols, a)),
-        compared_by(by, event_of(g, s.query, s.cols, b)),
+        compared_by(by, view(event_of(g, s.query, s.cols, a))),
+        compared_by(by, view(event_of(g, s.query, s.cols, b))),
     ensures
         sorted_before(
             profiled(g.env),
             by,
             missing_first(g.env, ways),
             texts_first(g.env, ways),
-            event_of(g, s.query, s.cols, a),
-            event_of(g, s.query, s.cols, b),
+            view(event_of(g, s.query, s.cols, a)),
+            view(event_of(g, s.query, s.cols, b)),
         ),
 {
     hide(stand);
@@ -347,7 +400,7 @@ proof fn lemma_two_rows(
     let e = g.env;
     let left = seen(sources, asked(g, s.query, s.cols, a));
     let right = seen(sources, asked(g, s.query, s.cols, b));
-    let (x, y) = (event_of(g, s.query, s.cols, a), event_of(g, s.query, s.cols, b));
+    let (x, y) = (view(event_of(g, s.query, s.cols, a)), view(event_of(g, s.query, s.cols, b)));
     let n = by.len();
     // The fields before the last, or all of them, stand exactly.
     let exact: nat = if timed {

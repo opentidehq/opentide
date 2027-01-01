@@ -4,12 +4,14 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod branches;
+mod either;
 mod ends;
 mod exists;
 mod group_counts;
 mod group_functions;
 mod groups;
 mod joined;
+mod latest;
 mod lists;
 mod orders;
 pub(in crate::cql) mod passed;
