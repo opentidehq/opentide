@@ -494,7 +494,9 @@ same time boxes, shards and packing, and a base of its own (`nightly_mutants.py 
   `external_body`). Code inside `verus!` is a macro and is not mutated. With nothing proved, the
   plan lists nothing: an empty `--re` would select every mutant. cargo-mutants (27.1.0) holds a
   deleted struct field (`delete field x from struct S expression in f`) to neither argument, so the
-  plan and the report of both nights read the patterns on its list again (`in_the_night`).
+  plan and the report of both nights hold its list to the patterns themselves (`in_the_night`). The
+  plan passes it none, and a shard only its own packages', because cargo-mutants compiles 10 MiB of
+  them at most (#5958).
 - **The oracle.** cargo-mutants' test command is `$CARGO` (cargo-mutants runs `cargo-mutants mutants`
   itself, not as a `cargo` subcommand, so it can be set): `scripts/ci/mutants-spec-cargo.sh` passes
   every build to cargo, and for the test phase first runs `cargo run -p xtask-verus -- -p <crate>`
