@@ -455,7 +455,7 @@ impl Lowerer<'_> {
         let Some(left) = mode_written(call) else {
             return false;
         };
-        if negated.is_some() && given(call, "mode").is_some() {
+        if negated.is_some() && left {
             return false;
         }
         let Some(query_arg) = given(call, "query") else {
@@ -1046,7 +1046,8 @@ impl Lowerer<'_> {
         proof_with! { Ghost(a) }
         let right = self.right_side(sub.plan, set, per, limit.0, one, at);
 
-        // A mark that a stage before left would be taken for one of this join's.
+        // The proof needs that no event comes with the mark. In truth none does: an event that
+        // a stage before kept found no row, so it has no mark.
         let main = std::mem::replace(&mut flow.plan, Plan::named(""));
         let main = self.without_mark(main, at);
         proof_decl! { let ghost input = main.formal(); }

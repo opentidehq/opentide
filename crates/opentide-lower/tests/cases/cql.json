@@ -28535,5 +28535,115 @@
   "ids": [
    "c"
   ]
+ },
+ {
+  "name": "a join with a start reads the events from so long before the end",
+  "query": "t=main | join(query={t=side}, field=u, start=1h)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "documented",
+  "source": "`start`, \"before the end of the main query\" (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "window": "1d",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    },
+    "time": "2026-01-01T23:30:00Z"
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "eve"
+    },
+    "time": "2026-01-01T23:30:00Z"
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "ann"
+    },
+    "time": "2026-01-01T23:30:00Z"
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob"
+    },
+    "time": "2026-01-01T23:20:00Z"
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "eve"
+    },
+    "time": "2026-01-01T22:30:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob"
+   }
+  ]
+ },
+ {
+  "name": "a negated join with a start reads the events from so long before the end",
+  "query": "t=main | !join(query={t=side}, field=u, start=1h)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "documented",
+  "source": "`start`, \"before the end of the main query\" (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "window": "1d",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    },
+    "time": "2026-01-01T23:30:00Z"
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "eve"
+    },
+    "time": "2026-01-01T23:30:00Z"
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "ann"
+    },
+    "time": "2026-01-01T23:30:00Z"
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob"
+    },
+    "time": "2026-01-01T23:20:00Z"
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "eve"
+    },
+    "time": "2026-01-01T22:30:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "eve"
+   },
+   {
+    "t": "main",
+    "u": "ann"
+   }
+  ]
  }
 ]

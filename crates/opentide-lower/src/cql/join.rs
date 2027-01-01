@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::form::{
     Agg, Aggregate, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
 };
-use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
+use crate::words::{Case, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
@@ -76,33 +76,6 @@ impl Lowerer<'_> {
             }
         }
         Some(names)
-    }
-
-    /// The join of the rows with a subquery's, on its keys.
-    fn join_to(
-        &mut self,
-        flow: &mut Flow,
-        at: ByteSpan,
-        right: Plan,
-        left: bool,
-        on: Vec<(Term, Term)>,
-        adds: bool,
-    ) {
-        let kind = if left {
-            JoinKind::Left
-        } else {
-            JoinKind::Inner
-        };
-        // A left join gives every row of the main query.
-        let missing = if left {
-            MissingKey::Alone
-        } else {
-            MissingKey::Drop
-        };
-        self.node(flow, at, |plan| {
-            let node = Plan::join(kind, plan, right, Keys::by(on, missing));
-            if adds { node.clash(Clash::Right) } else { node }
-        });
     }
 
     /// `not` over whether a row was found: what `!match()` keeps.
@@ -258,7 +231,10 @@ impl Lowerer<'_> {
             self.node(&mut side, at, |plan| {
                 plan.project(vec![(hit.clone(), yes)], keys)
             });
-            self.join_to(flow, at, side.plan, true, on, false);
+            self.node(flow, at, |plan| {
+                let keys = Keys::by(on, MissingKey::Alone);
+                Plan::join(JoinKind::Left, plan, side.plan, keys)
+            });
             let hit = self.at(Term::field(&hit, None), call.at);
             hits.push(self.at(Predicate::present(hit), call.at));
         }
