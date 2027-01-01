@@ -66,12 +66,6 @@ use crate::told::many::lemma_call_gives;
 use crate::told::{gives, lemma_constant_worth, second, worth};
 use crate::words::Kind;
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a value has a whole number nearest to it, whichever way a half goes: a number

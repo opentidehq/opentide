@@ -1101,7 +1101,10 @@ impl Lower<'_> {
                     from.push(i);
                     proof! {
                         assert(from@[had.len() as int] == i);
-                        assert(forall|c: int| 0 <= c < had.len() ==> from@[c] == had[c] && given@[c] == held_before[c]);
+                        assert(forall|c: int|
+                            #![trigger had[c]]
+                            #![trigger held_before[c]]
+                            0 <= c < had.len() ==> from@[c] == had[c] && given@[c] == held_before[c]);
                         assert forall|j: int| 0 <= j < i + 1 && !gone@[j] && (#[trigger] sides@[j]) is Some implies
                             exists|c: int| 0 <= c < from@.len() && #[trigger] from@[c] == j by {
                             if j < i {

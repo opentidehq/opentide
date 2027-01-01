@@ -40,11 +40,6 @@ use crate::told::rows::{lemma_key_chain, lemma_key_turn};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_is_order, second};
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- Which values
@@ -162,7 +157,7 @@ pub proof fn lemma_turned(xs: Seq<Value>, order: Seq<int>)
     ensures
         turned_to(xs, order).to_multiset() == xs.to_multiset(),
         turned_to(xs, order).len() == xs.len(),
-        forall|v: Value| turned_to(xs, order).contains(v) <==> xs.contains(v),
+        forall|v: Value| turned_to(xs, order).contains(v) <==> #[trigger] xs.contains(v),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
 
@@ -401,7 +396,7 @@ pub open spec fn keys_of(xs: Seq<Value>) -> Seq<Key> {
 pub(super) proof fn lemma_different_keys(xs: Seq<Value>)
     ensures
         keys_of(different(xs)).no_duplicates(),
-        forall|k: Key| keys_of(different(xs)).contains(k) <==> keys_of(xs).contains(k),
+        forall|k: Key| keys_of(different(xs)).contains(k) <==> #[trigger] keys_of(xs).contains(k),
         forall|i: int| 0 <= i < different(xs).len() ==> xs.contains(#[trigger] different(xs)[i]),
     decreases xs.len(),
 {

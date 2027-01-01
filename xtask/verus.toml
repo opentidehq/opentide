@@ -465,9 +465,7 @@ enforce = false
 # How many places of these crates still have one, on 1 January 2027. A number
 # only goes down; a crate at none loses its line.
 [warnings.left]
-opentide-lower = 626
-opentide-mir = 12
-opentide-semantics = 87
+opentide-lower = 34
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):

@@ -346,7 +346,7 @@ pub(in crate::eql) proof fn lemma_node(
 {
     match s {
         Step::Keep { count, latest } => {
-            let t = choose|t: Seq<int>|
+            let t = choose|t: Seq<int>| #[trigger]
                 arranges(t, cur) && sorted_by(
                     t,
                     if latest == front {
@@ -387,7 +387,8 @@ pub(in crate::eql) proof fn lemma_node(
                 assert(arranges(next, kept.reverse())) by {
                     lemma_reverse_arranges(kept);
                     assert(kept.reverse().no_duplicates());
-                    assert forall|x: int| next.contains(x) <==> kept.reverse().contains(x) by {
+                    assert forall|x: int| #[trigger]
+                        next.contains(x) <==> kept.reverse().contains(x) by {
                         if next.contains(x) {
                             let i = choose|i: int| 0 <= i < next.len() && next[i] == x;
                             assert(kept.reverse()[c - 1 - i] == x);
@@ -403,6 +404,8 @@ pub(in crate::eql) proof fn lemma_node(
         },
         Step::After { skip, latest } => {
             let t = choose|t: Seq<int>|
+                #![trigger arranges(t, cur)]
+                #![trigger sorted_by(t, ok)]
                 arranges(t, cur) && sorted_by(t, ok) && arranges(
                     next,
                     t.skip(lesser(greater(skip as int, 0), cur.len() as int)),

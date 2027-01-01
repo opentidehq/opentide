@@ -219,11 +219,12 @@ proof fn lemma_found_renamed(columns: Seq<(Text, Type)>, of: Pairs, name: Text)
     if columns.len() > 0 {
         let rest = columns.drop_first();
         let c = columns[0].0;
-        assert forall|i: int| 0 <= i < of.len() implies (found(rest, (#[trigger] of[i]).0@) is Some
-            ==> is_old(of, of[i].0@)) by {
-            if found(rest, of[i].0@) is Some {
-                assert(found(columns, of[i].0@) is Some);
-            }
+        assert forall|i: int|
+            0 <= i < of.len() && found(rest, (#[trigger] of[i]).0@) is Some implies is_old(
+            of,
+            of[i].0@,
+        ) by {
+            assert(found(columns, of[i].0@) is Some);
         }
         lemma_found_renamed(rest, of, name);
         assert(all.drop_first() =~= rest.map_values(with_new_name(of)));

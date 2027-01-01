@@ -249,6 +249,13 @@ pub open spec fn same_number(a: Value, b: Value) -> bool {
     n * e == m * d
 }
 
+/// Whether a value of the list has the text of `other`. It is a function of its own: where
+/// `list` is bound by an `if`, the trigger would hold that `if`, and Z3 drops such a trigger.
+pub open spec fn has_text_of(list: Made, other: Made) -> bool {
+    exists|i: int|
+        0 <= i < items(list).len() && as_text_of(other) == Some(text_in(#[trigger] items(list)[i]))
+}
+
 /// Whether `x` is the value `v` in `in`; none where one of them is nothing. A number
 /// that the search computes or a field that reads as one is never a text that the
 /// search writes (Splunk: `in("5", 5)` is false); two that read as numbers are
@@ -268,12 +275,7 @@ pub open spec fn is_value(x: Made, v: Made) -> Option<bool> {
         } else {
             (v, x)
         };
-        Some(
-            !(other.ty is Num) && exists|i: int|
-                0 <= i < items(list).len() && as_text_of(other) == Some(
-                    text_in(#[trigger] items(list)[i]),
-                ),
-        )
+        Some(!(other.ty is Num) && has_text_of(list, other))
     } else if x.ty is Num && v.ty is Str || x.ty is Str && v.ty is Num {
         Some(false)
     } else {

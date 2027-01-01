@@ -64,11 +64,6 @@ use crate::told::{gives, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::{OfOne, Over};
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The functions whose aggregate is proved here. Not `stddev`, of which it is open what it is
@@ -754,7 +749,9 @@ pub proof fn lemma_gives_total(
         };
     let every = order.map_values(|i: int| one(value(rows[read[i]].row)));
     assert(every =~= order.map_values(|i: int| one(xs[i]))) by {
-        assert forall|i: int| 0 <= i < order.len() implies every[i] == one(xs[order[i]]) by {
+        assert forall|i: int| 0 <= i < order.len() implies #[trigger] every[i] == one(
+            xs[order[i]],
+        ) by {
             assert(0 <= order[i] < read.len());
         }
     }

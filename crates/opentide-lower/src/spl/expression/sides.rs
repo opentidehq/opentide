@@ -70,12 +70,6 @@ use opentide_semantics::truth::{Truth as Said, all, any};
 use opentide_semantics::value::{Text, Value, key, keys, listed, one, texts};
 use vstd::prelude::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// What the types of two sides ask of their comparison.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
