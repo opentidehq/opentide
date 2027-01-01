@@ -257,7 +257,12 @@ proof fn lemma_taken(q: Asked, t: Tabled, s: Stage)
 }
 
 /// What a name finds once a column is set.
-pub(in crate::kql) proof fn lemma_found_set(columns: Seq<(Text, Type)>, name: Text, ty: Type, c: Text)
+pub(in crate::kql) proof fn lemma_found_set(
+    columns: Seq<(Text, Type)>,
+    name: Text,
+    ty: Type,
+    c: Text,
+)
     ensures
         found(set_column(columns, name, ty), c) == if c == name {
             Some(ty)
