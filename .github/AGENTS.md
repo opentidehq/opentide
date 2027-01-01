@@ -175,7 +175,8 @@ xtask verify -p <crate> --part N`): each part is a job of its own, with its own 
 leaves no plan under 22 minutes of proving (`PROOF_JOB_SECONDS`): move a module between the parts, or
 add one. A part also takes a module inside another (`esql::condition`): what is left of `esql`, and a
 module added to it later, stays in the part that lists `esql`. Verus loads the whole crate for every part,
-so every part needs the memory of the whole crate. The job adds swap, and its step `What was swapped` prints how much was written to it and read back. Only third-party crates are cached: a proof runs every time. A crate fails when the solver works more than twice its budget plus
+so every part needs the memory of the whole crate. The job adds swap, and its step `What was swapped` prints how
+much was written to it and read back. Only third-party crates are cached: a proof runs every time. A crate fails when the solver works more than twice its budget plus
 100 million units for it (`tests/bench/verus.toml`): a count, the same on every runner, not a time. The
 [`verus`](../.agents/skills/verus/SKILL.md) skill has the rest.
 
