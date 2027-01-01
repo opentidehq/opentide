@@ -607,6 +607,10 @@ impl Lowerer<'_> {
         ignore: bool,
         at: ByteSpan,
     ) -> Predicate {
+        // The usual form, which is proved against what the pages say of it.
+        if !matches!(mode, "cidr" | "glob") && !ignore {
+            return self.exact_key(param, column, at);
+        }
         let given = self.at(Term::param(param), at);
         let held = self.at(Term::field(column, None), at);
         let test = match mode {
@@ -617,8 +621,9 @@ impl Lowerer<'_> {
                 vec![held],
                 Truth::False,
             ),
+            // The exact mode that ignores the letter case.
             _ => {
-                let case: Option<Choice<Case>> = ignore.then(|| self.case(true, "ignore_case"));
+                let case: Option<Choice<Case>> = Some(self.case(true, "ignore_case"));
                 text_test(held, Op::Eq(case), vec![given], Truth::False)
             }
         };
