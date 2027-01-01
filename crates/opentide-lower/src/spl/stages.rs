@@ -1084,7 +1084,7 @@ fn leading_number(of: super::expression::Val) -> Term {
         let all = Term::call("list_map", vec![of.plain()])
             .with("as", "it")
             .with("do", one);
-        full(all)
+        unless_empty(all)
     } else {
         let text = Term::call("cast", vec![of.plain()]).with("to", "string");
         numbered(text, 0)

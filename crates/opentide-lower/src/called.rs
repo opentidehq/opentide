@@ -2123,7 +2123,6 @@ pub proof fn lemma_filtered_worth(
     assert(worth(w, r, at, Value::List(items.filter(hold))));
 }
 
-
 /// Such a list has the elements that it holds for, and none where the list is missing.
 pub proof fn lemma_which_filtered(
     w: World,
