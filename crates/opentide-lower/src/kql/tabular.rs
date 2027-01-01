@@ -37,6 +37,7 @@ use crate::form::{Term, under};
 use crate::words::BoxRows;
 
 mod added;
+pub(in crate::kql) mod after;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
@@ -45,7 +46,7 @@ mod computed;
 mod cut;
 mod distinct;
 mod expand;
-mod grouped;
+pub(super) mod grouped;
 mod join;
 mod lists;
 mod narrowed;
