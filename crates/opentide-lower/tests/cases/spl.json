@@ -9286,5 +9286,53 @@
     "rows": [
       {"x": "1", "y": ["2", "3"]}
     ]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through a join",
+    "query": "index=main | fields h, _indextime | join h [search index=main | fields h n] | eval lag=_indextime-_time | table h lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::join"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"h": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through append",
+    "query": "index=main | fields h, _indextime | append [search index=main | fields h _indextime] | eval lag=_indextime-_time | table h lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::append"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"h": "a", "lag": 60.0}, {"h": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through rename of a pattern",
+    "query": "index=main | fields h, _indextime | rename h* as k* | eval lag=_indextime-_time | table k lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::rename"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"k": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: a removed _raw is not filled",
+    "query": "index=main | fields h n | fields - _raw | fillnull value=0 | stats count by _raw",
+    "covers": ["command::search", "command::fields", "command::fillnull", "command::stats"],
+    "says": "hand",
+    "source": "rows by hand: a field that no event has is not filled, and stats gives no row for it",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": []
   }
 ]

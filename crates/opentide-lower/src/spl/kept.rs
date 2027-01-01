@@ -518,7 +518,8 @@ impl Asked<'_> {
     }
 
     /// The names of the columns after it, where it may have others but only such as begin with
-    /// `_`.
+    /// `_` and are not named. `_raw` is among them until it is taken away. The time is not: the
+    /// table's clock has it.
     // unproved(only what is known of the names for the commands that go through all of them): no
     // proof reads it.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
@@ -526,14 +527,18 @@ impl Asked<'_> {
         if table.closed || self.only && !patterns {
             return None;
         }
-        let known = match &table.listed {
-            Some(names) => names,
+        let raw = ["_raw".to_owned()];
+        let (known, more) = match &table.listed {
+            Some(names) => (&names[..], if self.minus { &[][..] } else { self.names }),
             None if self.minus || patterns => return None,
-            None => self.names,
+            None => (self.names, &raw[..]),
         };
         let mut left: Vec<String> = Vec::new();
-        for name in known {
-            if self.stays(name) && !name.starts_with('_') && !left.contains(name) {
+        for name in known.iter().chain(
+            more.iter()
+                .filter(|n| n.starts_with('_') && (*n != "_raw" || table.listed.is_none())),
+        ) {
+            if self.stays(name) && name != "_time" && !name.contains('*') && !left.contains(name) {
                 left.push(name.clone());
             }
         }

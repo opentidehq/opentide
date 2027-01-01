@@ -450,7 +450,8 @@ impl Table {
 
 impl Table {
     /// The table where every column but those that begin with `_` is known by name, as one with
-    /// no other column: for the commands that go through all of them. `_raw` is one of them.
+    /// no other column: for the commands that go through all of them. `_raw` is one of them, and
+    /// so is another that begins with `_` where `fields` names it.
     // unproved(pending #5244)
     pub(super) fn all_known(mut self) -> Self {
         if self.closed {
@@ -459,8 +460,12 @@ impl Table {
         let Some(listed) = self.listed.take() else {
             return self;
         };
-        for name in listed.iter().map(String::as_str).chain(["_raw"]) {
-            if !self.columns.contains_key(name) {
+        for name in &listed {
+            if self.is_arrival(name) {
+                let arrived = vec![(name.clone(), self.read(name))];
+                self.plan = self.plan.map(arrived);
+                self.columns.insert(name, Column::one(Kind::Time));
+            } else if !self.columns.contains_key(name) {
                 self.columns.insert(name, Column::TEXT);
             }
         }
