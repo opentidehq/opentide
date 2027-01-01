@@ -4,6 +4,7 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod branches;
+mod collects;
 mod distinct;
 mod either;
 mod ends;

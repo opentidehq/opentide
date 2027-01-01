@@ -311,6 +311,15 @@ pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, 
             assert(crate::cql::stages::read::aggregates::plain_in(read, f));
         },
         Worth::Latest(f) => {},
+        Worth::Collected(f, limit, separator) => {
+            assert(super::folds_collect::says_collected(f, limit, separator)(e, read, v));
+            let kept = choose|kept: Seq<Text>| #[trigger]
+                crate::cql::stages::aggregates::collected(read, f, limit, kept) && v
+                    == crate::cql::stages::aggregates::together(kept, separator);
+            if kept.len() > 0 {
+                assert(crate::cql::stages::aggregates::held(read, f, kept[0]));
+            }
+        },
         Worth::Count(..) => {},
     }
 }

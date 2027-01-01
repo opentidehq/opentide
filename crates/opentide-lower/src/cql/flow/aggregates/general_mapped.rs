@@ -52,7 +52,7 @@ verus! {
 
 /// Whether a row of a group has a column: it is one of the fields of the key or one of the
 /// aggregates.
-proof fn lemma_general_holds(
+pub(in crate::cql) proof fn lemma_general_holds(
     fields: Seq<Text>,
     values: Seq<Value>,
     names: Seq<Text>,
@@ -107,7 +107,7 @@ proof fn lemma_general_holds(
 }
 
 /// What the row of a group holds under a column of the key or of an aggregate.
-proof fn lemma_general_at(fields: Seq<Text>, values: Seq<Value>, names: Seq<Text>, got: Seq<Value>)
+pub(in crate::cql) proof fn lemma_general_at(fields: Seq<Text>, values: Seq<Value>, names: Seq<Text>, got: Seq<Value>)
     requires
         (fields + names).no_duplicates(),
         values.len() == fields.len(),
