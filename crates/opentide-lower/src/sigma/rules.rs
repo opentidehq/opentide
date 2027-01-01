@@ -226,6 +226,7 @@ pub(super) open spec fn goes_on(
     requires
         s.named().len() == 0,
     ensures
+        r matches Err(why) ==> why is Empty || why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> if is_alone(own.documents@) {
             it.module@.plans.dom().contains("main"@) && is_file(
                 it.module@.plans["main"@],
@@ -260,6 +261,7 @@ pub(super) fn file(
     requires
         s.named().len() == 0,
     ensures
+        r matches Err(why) ==> why is Empty || why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> is_book(
             it.module@,
             dialect,

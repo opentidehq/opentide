@@ -230,6 +230,7 @@ pub(super) fn alone(documents: &[Document]) -> bool {
 /// When it has no rule, or its text is too long.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Empty || why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0
             ==> {
             &&& it.module@.plans.dom().contains("main"@)
