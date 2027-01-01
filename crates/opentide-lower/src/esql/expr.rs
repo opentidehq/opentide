@@ -31,7 +31,7 @@ use super::array_proof::{
     lemma_array_item, lemma_array_refused, list_items,
 };
 #[cfg(verus_keep_ghost)]
-use super::call_proof::is_call;
+use super::call_proof::{casts_by, is_call};
 #[cfg(verus_keep_ghost)]
 use super::compared_said::gives_opaque_not;
 #[cfg(verus_keep_ghost)]
@@ -42,7 +42,7 @@ use super::expr_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_interval, all_proved, bare, calendar, cast_named, chain_step, cols_of, column_in,
+    agrees_interval, all_proved, bare, calendar, cast_named, casts, chain_step, cols_of, column_in,
     column_of, const_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant,
     gives_each, gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
@@ -653,6 +653,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            r@.len() == of@.len(),
             all_proved(of@) ==> gives_each(*old(self), r@, of@, stands),
     )]
     pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
@@ -663,6 +664,7 @@ impl Lower<'_> {
             verus_spec(
                 invariant
                     i <= of@.len(),
+                    values@.len() == i,
                     keeps(*old(self), *self),
                     all_proved(of@) ==> gives_each(*old(self), values@, of@.take(i as int), stands),
                 decreases of@.len() - i,
@@ -860,12 +862,35 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            proved(*expr) && casts(*expr, *of, to@) ==> gives_expr(
+                *old(self),
+                r,
+                *expr,
+                stands,
+            ) && bare(*old(self), r, *expr, stands),
     )]
     pub(super) fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
         let Some(function) = cast_function(to) else {
-            return self.opaque(expr);
+            let r = self.opaque(expr);
+            proof! {
+                if casts(*expr, *of, to@) {
+                    lemma_unread(cols_of(old(self).env), *expr);
+                    lemma_opaque(*old(self), r, *expr, stands);
+                    lemma_bare_plain(*old(self), r, *expr, stands);
+                }
+            }
+            return r;
         };
-        self.function(&function, std::slice::from_ref(of), expr.at, stands)
+        let args = std::slice::from_ref(of);
+        let r = self.function(&function, args, expr.at, stands);
+        proof! {
+            if proved(*expr) && casts(*expr, *of, to@) {
+                reveal_with_fuel(everywhere, 1);
+                assert(args@ =~= seq![*of]);
+                assert(casts_by(*expr, function@, *of));
+            }
+        }
+        r
     }
 
     /// Something whose value the query's text does not give: a parameter, a

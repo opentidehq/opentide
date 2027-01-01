@@ -73,6 +73,20 @@
 //!   not seen to be one `IN` (`CombineDisjunctions.java` compares expressions):
 //!   for a null or a letter that is not ASCII, and for a text in the other case
 //!   under a `NOT`.
+//! - `LIKE` of one pattern on a `TO_LOWER` or `TO_UPPER` in a `WHERE` that is not
+//!   handed to the index (beside `LENGTH(s) > 100` in an `OR`, after a `LIMIT`, of
+//!   a `CONCAT`): the engine folds every letter there, and this file those of
+//!   ASCII: for the Kelvin sign and the long s.
+//! - That `LIKE` in the `WHERE` of an aggregate, where the engine hands the condition to
+//!   the index: every aggregate of the `STATS` has the same `WHERE`, there is no `BY` and
+//!   no `LIMIT` before it. There it folds the letters of ASCII only, and this file every
+//!   letter, which is right of each other `STATS`. Measured on 9.5.6: `STATS c = COUNT(*)
+//!   WHERE TO_LOWER(s) LIKE "k*"` does not count the Kelvin sign: for the Kelvin sign and
+//!   the long s.
+//! - A network of `CIDR_MATCH` that the query computes, of IPv6 and around addresses of
+//!   IPv4, or of IPv4 beside an event that writes `::ffff:10.0.0.1`: the engine finds the
+//!   address, and this file, which reads what is written, does not. Measured on 9.5.6:
+//!   `CIDR_MATCH(a, CONCAT("::/0", ""))` holds of `10.0.0.1`.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
 //!   one: for a null, under a `NOT`. (`EVAL f = false | WHERE TO_LOWER(s) IN
@@ -176,6 +190,8 @@ use opentide_semantics::words::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::in_lucene;
+#[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{row_truth, row_value};
@@ -274,11 +290,6 @@ pub uninterp spec fn ecs_type(name: Text) -> Ty;
 /// The instant, in nanoseconds since the epoch, that the engine reads a text as
 /// where it stands beside a date; `None` where it reads none.
 pub uninterp spec fn dated(text: Text) -> Option<int>;
-
-/// The pattern of `RLIKE` with each ASCII letter that stands outside a range
-/// written as both its cases: Lucene's `RegExp`, told to ignore case, folds a
-/// letter and not the ends of a range (`RLikePattern.java` of 9.5.6).
-pub uninterp spec fn letters_folded(pattern: Text) -> Text;
 
 /// Whether Lucene's automaton for a pattern is larger than the engine builds.
 pub uninterp spec fn too_costly(pattern: Text) -> bool;
@@ -1170,9 +1181,12 @@ pub open spec fn is_value_argument(of: Expr) -> bool {
     !(of.says is Star || of.says is Options)
 }
 
-/// Whether an expression is `TO_LOWER(x)` or `TO_UPPER(x)`.
+/// Whether an expression is `TO_LOWER(x)` or `TO_UPPER(x)` of an `x` that names a column.
+/// Elasticsearch works out one of a constant before it reads a row, so what a test finds
+/// there is a value like any (measured on 9.5.6).
 pub open spec fn is_casing(of: Expr) -> bool {
-    of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
+    &&& of.has_name
+    &&& of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
         && c.args@.len() == 1 && is_value_argument(c.args@[0])
 }
 
@@ -1961,10 +1975,10 @@ pub open spec fn only_text(pattern: Text, regex: bool) -> Option<Text> {
 }
 
 /// Whether a text matches a pattern of `LIKE`: "`*` any run, `?` one character,
-/// `\` escapes".
+/// `\` escapes", both sides in the letter case that `case` folds to.
 pub open spec fn glob_matches(pattern: Text, case: Case, s: Text) -> bool {
     opentide_semantics::text::glob(
-        s,
+        fold(case, s),
         opentide_semantics::text::pieces(pattern, Wildcards::StarMark, case),
     )
 }
@@ -2003,9 +2017,33 @@ pub open spec fn like_plain(q: Asked, v: Value, patterns: Seq<Text>, regex: bool
     }
 }
 
+/// Whether a text matches a pattern of `RLIKE` whatever the letter case: Lucene's
+/// `RegExp`, told to ignore case, folds a letter and not the ends of a range
+/// (`RLikePattern.java` of 9.5.6), as it does for EQL's `regex~`. "One whose automaton
+/// is too large is a box."
+pub open spec fn lucene_uncased(q: Asked, pattern: Text, v: Text) -> Truth {
+    match in_lucene(pattern, true, v) {
+        Some(found) if pattern_read(pattern, Case::Exact) => said(found),
+        _ => as_truth(boxed(q, "RLIKE"@, seq![Value::Str(v), Value::Str(pattern)])),
+    }
+}
+
+/// One value against one pattern that does not match every text, whatever the letter
+/// case ([`matches_one`]).
+pub open spec fn matches_folded(q: Asked, v: Value, pattern: Text, regex: bool) -> Truth {
+    if regex {
+        match one(v) {
+            Value::Missing | Value::List(_) => Truth::Unknown,
+            Value::Str(s) => lucene_uncased(q, pattern, s),
+            _ => Truth::False,
+        }
+    } else {
+        matches_one(q, v, pattern, false, Case::Ascii)
+    }
+}
+
 /// `LIKE` or `RLIKE` of a value with some patterns, whatever the letter case of
-/// ASCII: `LIKE` ignores it, and `RLIKE` is the exact test of the pattern with
-/// [`letters_folded`]. With a letter that is not ASCII, in the value or in a
+/// ASCII ([`matches_folded`]). With a letter that is not ASCII, in the value or in a
 /// pattern, the engine is asked of the value and the patterns (cases
 /// `TO_LOWER(s) LIKE "k*"` and `LIKE ("k*","foo")`, where the value is the
 /// Kelvin sign).
@@ -2023,16 +2061,7 @@ pub open spec fn matches_uncased(q: Asked, x: Value, patterns: Seq<Text>, regex:
                 seq![one(x)] + patterns.map_values(|p: Text| Value::Str(p)),
             ),
         ),
-        _ => any(
-            patterns.map_values(
-                |p: Text|
-                    if regex {
-                        matches_one(q, x, letters_folded(p), true, Case::Exact)
-                    } else {
-                        matches_one(q, x, p, false, Case::Ascii)
-                    },
-            ),
-        ),
+        _ => any(patterns.map_values(|p: Text| matches_folded(q, x, p, regex))),
     }
 }
 
@@ -4329,6 +4358,8 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
 }
 
 /// What the part at `i` of an `AND` is to it in a `WHERE`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
     decreases of, 0nat, 0nat,
 {
@@ -4348,6 +4379,8 @@ pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
 
 /// What the part at `i` of an `OR` is to it in a `WHERE`. A part that is null for
 /// all is gone, which `False` is to an `OR`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
     decreases of, 0nat, 0nat,
 {

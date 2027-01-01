@@ -147,7 +147,7 @@ fn without(plan: Plan, names: Vec<String>, at: ByteSpan) -> Plan {
     ensures
         r == (exists|k: int| 0 <= k < set@.len() && (#[trigger] set@[k]).0@ == name@),
 )]
-fn has_column(set: &[(String, Term)], name: &str) -> bool {
+pub(super) fn has_column(set: &[(String, Term)], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

@@ -181,13 +181,15 @@ pub(super) open spec fn goes(by: Turns, rows: Table, found: Seq<int>) -> bool {
 }
 
 /// Where one more place goes.
-proof fn lemma_goes_one(by: Turns, rows: Table, found: Seq<int>, x: int) -> (at: int)
+pub(super) proof fn lemma_goes_one(by: Turns, rows: Table, found: Seq<int>, x: int) -> (at: int)
     requires
         goes(by, rows, found),
         !found.contains(x),
     ensures
         0 <= at <= found.len(),
         goes(by, rows, found.insert(at, x)),
+        // Only what stands behind it is behind it: what ties with it is before it.
+        forall|j: int| at <= j < found.len() ==> turn_of(by, rows)(#[trigger] found[j], x) is After,
 {
     hide(turn_of);
     let cmp = turn_of(by, rows);
@@ -195,6 +197,9 @@ proof fn lemma_goes_one(by: Turns, rows: Table, found: Seq<int>, x: int) -> (at:
     let at = crate::told::rows::slot(found, x, cmp);
     crate::told::rows::lemma_placed_slot(found, x, cmp);
     let more = found.insert(at, x);
+    assert forall|j: int| at <= j < found.len() implies cmp(#[trigger] found[j], x) is After by {
+        assert(found.contains(found[j]));
+    }
     assert forall|i: int, j: int| #![trigger more[i], more[j]] 0 <= i < j < more.len() implies !(
     cmp(more[i], more[j]) is After) && more[i] != more[j] by {
         let a = if i < at {
@@ -248,7 +253,7 @@ proof fn lemma_filter_insert(of: Seq<int>, at: int, x: int, f: spec_fn(int) -> b
 }
 
 /// A list with one more has what it had, and that one.
-proof fn lemma_insert_has(of: Seq<int>, at: int, x: int)
+pub(super) proof fn lemma_insert_has(of: Seq<int>, at: int, x: int)
     requires
         0 <= at <= of.len(),
     ensures
@@ -347,7 +352,7 @@ proof fn lemma_filter_from<T>(of: Seq<T>, f: spec_fn(T) -> bool, k: int)
 }
 
 /// Places below a number, each once and all of them, are an order.
-proof fn lemma_all_order(all: Seq<int>, n: nat)
+pub(super) proof fn lemma_all_order(all: Seq<int>, n: nat)
     requires
         all.no_duplicates(),
         forall|i: int| 0 <= i < n <==> #[trigger] all.contains(i),
@@ -402,7 +407,7 @@ pub(super) proof fn lemma_some_order(by: Turns, rows: Table) -> (all: Seq<int>)
     all
 }
 
-proof fn lemma_goes_allowed(by: Turns, rows: Table, found: Seq<int>)
+pub(super) proof fn lemma_goes_allowed(by: Turns, rows: Table, found: Seq<int>)
     requires
         is_order(found, rows.len()),
     ensures

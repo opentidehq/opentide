@@ -4,36 +4,41 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
-use opentide_mir::Kind as Is;
 
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
-    given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
-    is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_first_known_prefix,
-    lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call, lemma_row_called,
-    lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over, lemma_unwraps_held,
-    lemma_word_of_cut, read_ty, reads_event, row_bare, row_keys, row_unwraps, row_worth,
-    row_worth_under, takes_every, types_of, word_of,
+    calls_scalar, given_type, gives_casts, gives_list, gives_maybe_list, gives_scalars, gives_term,
+    gives_terms, is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives,
+    lemma_coded_box, lemma_coded_called, lemma_coded_made, lemma_coded_type,
+    lemma_first_known_prefix, lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call,
+    lemma_row_called, lemma_row_casts, lemma_row_settles, lemma_same_term, lemma_scalar_box,
+    lemma_term_over, lemma_test_over, lemma_unwraps_held, lemma_word_of_cut, read_ty, reads_event,
+    row_bare, row_keys, row_settles, row_unwraps, row_worth, row_worth_under, takes_every,
+    types_of, word_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
 use super::compared::converted;
-use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
+use super::expr::{Lower, Stands, pure, pure_of, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    all_proved, bare, casts, covered, filled_row, fits, gives_box, gives_call, gives_expr, keeps,
-    proved, steady, written_only,
+    all_proved, bare, calls, casts, cols_of, covered, filled_row, fits, gives_box, gives_call,
+    gives_expr, keeps, proved, steady, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
-    box_row, esql_says, narrows, pending_name, plain_function, plain_operator, plain_signature,
-    proved_name, rounding_rows, row_called, takes_lists, test_called,
+    always_coded, box_row, code_type, coded_called, converts, esql_says, lists_some, narrows,
+    never_one, pending_name, plain_function, plain_operator, plain_signature, proved_name,
+    rounding_rows, row_called, takes_lists, test_called,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+#[cfg(verus_keep_ghost)]
+use super::networks::{asks_networks, lemma_cidr, lemma_cidr_events, lemma_networks_box};
 use super::once::{bound, held, held_one};
 use super::rounded::is_rounding;
+use super::settled::settled;
 use super::value::{Ty, Val};
 use super::widened::widened;
 use crate::fill::writes_again;
@@ -45,7 +50,6 @@ use crate::made::{plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::profile::LowersSays;
 use crate::profile::{Given, Lowers, Profile, Row, Signature, Template, asks};
-use crate::texts::address::{addressed, as_own, every_ipv4};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
@@ -92,8 +96,7 @@ impl Lower<'_> {
     }
 
     /// A call of a function that the catalogue does not have: a box of its name.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -280,8 +283,7 @@ impl Lower<'_> {
     }
 
     /// A box of a call that reads the event, and the time of the run.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -301,6 +303,13 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             all_proved(args@) && proved_name(function@, args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
+            all_proved(args@) && converts(function@) && args@.len() == 1 && !written_only(args@[0]) ==> gives_casts(
+                *old(self),
+                r,
+                function@,
+                args@[0],
+                stands,
+            ),
     )]
     pub(super) fn function(
         &mut self,
@@ -312,12 +321,20 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("function");
             lemma_row_called(function@, args@.len());
+            lemma_coded_called(function@, args@.len());
+            reveal_strlit("cidr_match");
         }
         if is_row_called(function, args.len()) && !has_options(args) {
             return self.row_call(function, args, stands);
         }
+        if function == "cidr_match" && args.len() > 1 && !has_options(args) {
+            return self.cidr_match(args, stands);
+        }
         if is_rounding(function, args.len()) && !has_options(args) {
             return self.rounded(function, args, stands);
+        }
+        if is_coded_called(function, args.len()) && !has_options(args) {
+            return self.code_call(function, args, at, stands);
         }
         match rows().row("function", function) {
             None => self.boxed(function, args, None, stands),
@@ -337,6 +354,42 @@ impl Lower<'_> {
         }
     }
 
+    /// `CIDR_MATCH`, or the engine asked for it.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            asks_networks("cidr_match"@, args@.len()),
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(args@) && (forall|i: int| 0 <= i < args@.len() ==> !written_only(#[trigger] args@[i])) ==> gives_scalars(
+                *old(self),
+                r,
+                "cidr_match"@,
+                args@,
+                stands,
+            ),
+    )]
+    fn cidr_match(&mut self, args: &[Expr], stands: Stands) -> Val {
+        proof_decl! { let ghost before = *self; }
+        if let Some(of) = self.in_networks(args, stands) {
+            return of;
+        }
+        let made = self.boxed("cidr_match", args, None, stands);
+        let r = Val {
+            term: made.term,
+            ty: Ty::Bool,
+            one: false,
+        };
+        proof! {
+            lemma_cidr();
+            lemma_cidr_events();
+            if all_proved(args@) {
+                lemma_networks_box(before, made, r, args@, stands);
+            }
+        }
+        r
+    }
+
     /// A call of a function of [`row_called`]. Nothing is converted around it as `filled`
     /// does, for that is not needed.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
@@ -346,11 +399,26 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             all_proved(args@) && proved_name(function@, args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
+            all_proved(args@) && converts(function@) && args@.len() == 1 && !written_only(args@[0]) ==> gives_casts(
+                *old(self),
+                r,
+                function@,
+                args@[0],
+                stands,
+            ),
     )]
     fn row_call(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
         let values = self.values(args, stands);
         proof_decl! { let ghost given = values@; }
+        let one = !is_never_one(function) && (!is_takes_lists(function) || all_one(&values));
+        // A date is counted from 1970.
+        let dated =
+            (function == "to_long" || function == "to_double") && matches!(values[0].ty, Ty::Time);
         let (gives, filled) = match rows().row("function", function) {
+            Some(row) if dated => (gives_of(row), None),
+            Some(row) if is_converts(function) || is_lists_some(function) => {
+                (gives_of(row), row_settled(row, &values, one))
+            }
             Some(row) => (gives_of(row), row_holding(row, &values)),
             None => ("", None),
         };
@@ -360,13 +428,27 @@ impl Lower<'_> {
         } else {
             ty
         };
-        let one = function != "mv_append" && (!is_takes_lists(function) || all_one(&values));
-        proof_decl! { let ghost asked = filled is None; }
+        proof_decl! {
+            let ghost asked = filled is None;
+            let ghost made;
+        }
         let term = match filled {
-            Some(of) => of,
-            None => boxed_call(function, values),
+            Some(of) => {
+                proof! { made = of; }
+                of
+            }
+            None if dated => {
+                let (date, held) = held_one(&values[0]);
+                let of = since_1970(&date, function == "to_long");
+                proof! { made = of; }
+                bound(settled(of, one), held)
+            }
+            None => {
+                let of = boxed_call(function, values);
+                proof! { made = of; }
+                of
+            }
         };
-        proof_decl! { let ghost made = term; }
         // Each value is in the type of the call (`meaning::case_value`), and an `integer`
         // has 32 bits.
         let term = if (function == "coalesce" || is_clamp(function)) && matches!(ty, Ty::Double) {
@@ -381,17 +463,136 @@ impl Lower<'_> {
             reveal_strlit("function");
             reveal_strlit("coalesce");
             reveal_strlit("mv_append");
+            reveal_strlit("to_long");
+            reveal_strlit("to_double");
             assert(plain_function(function@));
             if all_proved(args@) && proved_name(function@, args@) {
                 lemma_row_call(*old(self), made, r, function@, args@, given, asked, stands);
+            }
+            if all_proved(args@) && converts(function@) && !written_only(args@[0]) {
+                assert(args@ =~= seq![args@[0]]);
+                lemma_row_casts(*old(self), made, r, function@, args@[0], given, asked, stands);
             }
         }
         r
     }
 
+    /// A call of a function of [`coded_called`]: by its code, or, where the query does not
+    /// write what that needs, asked of the engine, with the type that the function gives.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            coded_called(function@, args@.len()),
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
+    )]
+    fn code_call(&mut self, function: &str, args: &[Expr], at: ByteSpan, stands: Stands) -> Val {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost proved_all = all_proved(args@);
+        }
+        proof! { lemma_coded_called(function@, args@.len()); }
+        let ty = match self.coded(function, args, at, stands) {
+            Some(of) => {
+                // The null of a negative length is the one constant. That no other is a
+                // constant or a truth value is what the proof reads here: a condition would
+                // take it for one.
+                if function == "substring" || function == "case" || is_plain_call(&of.term) {
+                    proof! {
+                        reveal_strlit("substring");
+                        reveal_strlit("case");
+                        reveal_strlit("field_extract");
+                        if proved_all {
+                            lemma_coded_made(before, of, function@, args@, stands);
+                        }
+                    }
+                    return of;
+                }
+                of.ty
+            }
+            None => self.asked_type(function, args, stands),
+        };
+        proof_decl! { let ghost middle = *self; }
+        let made = self.boxed(function, args, None, stands);
+        let r = Val {
+            term: made.term,
+            ty,
+            one: false,
+        };
+        proof! {
+            reveal_strlit("case");
+            if proved_all {
+                assert forall|of: Expr|
+                    #![trigger calls_scalar(of, function@, args@)]
+                    calls_scalar(of, function@, args@) && before.aggs is None
+                        && typed(cols_of(before.env), of) implies ty == meaning::type_of(
+                    cols_of(before.env),
+                    of,
+                ) by {
+                    assert(calls(of, function@, args@));
+                }
+                lemma_coded_box(before, made, r, function@, args@, stands);
+            }
+        }
+        r
+    }
+
+    /// The type of such a call that the engine is asked.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            coded_called(function@, args@.len()),
+            !always_coded(function@),
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(args@) ==> forall|of: Expr|
+                #![trigger calls_scalar(of, function@, args@)]
+                calls_scalar(of, function@, args@) && old(self).aggs is None
+                    && typed(cols_of(old(self).env), of) ==> r == meaning::type_of(cols_of(old(self).env), of),
+    )]
+    fn asked_type(&mut self, function: &str, args: &[Expr], stands: Stands) -> Ty {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost mut first: Option<Val> = None;
+        }
+        let ty = if let Some(ty) = type_of_code(function) {
+            ty
+        } else {
+            let of = if function == "date_trunc" {
+                self.value(&args[1], stands)
+            } else {
+                self.value(&args[0], stands)
+            };
+            proof! { first = Some(of); }
+            if function == "bucket" && !matches!(of.ty, Ty::Time) {
+                Ty::Unknown
+            } else {
+                of.ty
+            }
+        };
+        proof! {
+            if all_proved(args@) {
+                assert forall|of: Expr|
+                    #![trigger calls_scalar(of, function@, args@)]
+                    calls_scalar(of, function@, args@) && before.aggs is None
+                        && typed(cols_of(before.env), of) implies ty == meaning::type_of(
+                    cols_of(before.env),
+                    of,
+                ) by {
+                    let c = match of.says {
+                        Says::Call(c) => c,
+                        _ => arbitrary(),
+                    };
+                    lemma_coded_type(before, ty, first, of, c, stands);
+                }
+            }
+        }
+        ty
+    }
+
     /// A function whose row is a term, a test, code or nothing.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -410,18 +611,15 @@ impl Lower<'_> {
                 Some(of) => of,
                 None => self.boxed(function, args, None, stands),
             },
-            Lowers::Test(_) if function == "cidr_match" => match self.in_networks(args, stands) {
-                Some(of) => of,
-                None => self.boxed(function, args, None, stands),
-            },
             Lowers::Term(_) if function == "exp" => match self.power_of_e(args, stands) {
                 Some(of) => of,
                 None => self.boxed(function, args, None, stands),
             },
             // A call of nothing is no term.
-            Lowers::Term(_) | Lowers::Test(_)
-                if !(options || args.is_empty() && function == "coalesce") =>
-            {
+            Lowers::Term(_) | Lowers::Test(_) => {
+                if options || args.is_empty() && function == "coalesce" {
+                    return self.boxed(function, args, None, stands);
+                }
                 let values = self.values(args, stands);
                 self.filled("function", function, function, values)
             }
@@ -473,30 +671,9 @@ impl Lower<'_> {
         } else {
             (args, Vec::new())
         };
-        if (name == "to_long" || name == "to_double")
-            && args.len() == 1
-            && matches!(args[0].ty, Ty::Time)
-        {
-            let of = since_1970(&args[0], name == "to_long");
-            return Val {
-                term: bound(of.term, held),
-                ty: of.ty,
-                one: of.one,
-            };
-        }
         let term = match row_over(row, &args) {
             Some(of) => of,
             None => boxed_call(called, args),
-        };
-        // A conversion that fails gives no element, and an empty list is null.
-        let term = if matches!(row.lowers, Lowers::Term(_)) && maps(&term) {
-            if one {
-                Term::call("get", vec![term, whole(0)])
-            } else {
-                some_of_it(term, ty).term
-            }
-        } else {
-            term
         };
         let ty = if matches!(row.lowers, Lowers::Test(_)) {
             Ty::Bool
@@ -505,60 +682,6 @@ impl Lower<'_> {
         };
         let term = bound(term, held);
         Val { term, ty, one }
-    }
-
-    /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
-    /// network leaves the answer unknown. `None` for a network that only the engine
-    /// reads, `fe80::1%eth0`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
-        if args.is_empty() {
-            return None;
-        }
-        let mut given = vec![self.value(&args[0], stands)];
-        let mut i = 1;
-        while i < args.len() {
-            let block = self.value(&args[i], stands);
-            if matches!(block.ty, Ty::Null) {
-                self.leave_all_out(args);
-                return Some(constant(Constant::Missing, Ty::Null));
-            }
-            i += 1;
-            let Some(own) = own_network(&block) else {
-                given.push(block);
-                continue;
-            };
-            if !addressed(&own) {
-                return None;
-            }
-            if every_ipv4(&own) {
-                given.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
-            }
-            // An address that a log writes as IPv6 is the IPv4 one to the engine,
-            // which holds it so.
-            if let Some(mapped) = mapped_block(&own) {
-                given.push(constant(Constant::Text(mapped), Ty::Text));
-            }
-            given.push(constant(Constant::Text(own), Ty::Text));
-        }
-        Some(self.filled("function", "cidr_match", "cidr_match", given))
-    }
-
-    /// Leaves arguments out of the answer, which is null whatever they say.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn leave_all_out(&mut self, args: &[Expr]) {
-        let mut i = 0;
-        while i < args.len() {
-            self.s
-                .leave_out(args[i].outer, "the answer is null whatever it says");
-            i += 1;
-        }
     }
 
     /// `EXP`.
@@ -600,6 +723,7 @@ impl Lower<'_> {
         plain_operator("neg"@) && plain_operator("mod"@),
         forall|name: Text, args: nat| #[trigger] row_called(name, args) ==> plain_function(name),
         rounding_rows(),
+        plain_function("cidr_match"@),
 )]
 pub(super) fn rows() -> &'static Profile {
     super::profile()
@@ -630,6 +754,10 @@ fn as_arguments(terms: Vec<Term>) -> Vec<Argument> {
 }
 
 /// A box as a value.
+#[verus_spec(r =>
+    ensures
+        r.ty is Unknown && !r.one,
+)]
 fn boxed_value(of: Boxed) -> Val {
     Val {
         term: Term::boxed(of),
@@ -679,30 +807,32 @@ fn is_row_called(name: &str, args: usize) -> bool {
         reveal_strlit("clamp_min");
         reveal_strlit("mv_append");
     }
-    args == 1
-        && (name == "acos"
-            || name == "asin"
-            || name == "atan"
-            || name == "cos"
-            || name == "sin"
-            || name == "tan"
-            || name == "sqrt"
-            || name == "log10"
-            || name == "length"
-            || name == "byte_length"
-            || name == "bit_length"
-            || name == "trim"
-            || name == "ltrim"
-            || name == "rtrim"
-            || name == "md5"
-            || name == "sha1"
-            || name == "sha256"
-            || name == "mv_count"
-            || name == "signum"
-            || name == "mv_avg"
-            || name == "to_lower"
-            || name == "to_upper"
-            || is_narrowed(name))
+    args == 1 && is_converts(name)
+        || args == 1
+            && (name == "acos"
+                || name == "asin"
+                || name == "atan"
+                || name == "cos"
+                || name == "sin"
+                || name == "tan"
+                || name == "sqrt"
+                || name == "log10"
+                || name == "length"
+                || name == "byte_length"
+                || name == "bit_length"
+                || name == "trim"
+                || name == "ltrim"
+                || name == "rtrim"
+                || name == "md5"
+                || name == "sha1"
+                || name == "sha256"
+                || name == "mv_count"
+                || name == "signum"
+                || name == "mv_avg"
+                || name == "to_lower"
+                || name == "to_upper"
+                || name == "mv_dedupe"
+                || is_narrowed(name))
         || args == 2
             && (name == "atan2"
                 || name == "pow"
@@ -712,6 +842,9 @@ fn is_row_called(name: &str, args: usize) -> bool {
                 || name == "clamp_max"
                 || name == "clamp_min"
                 || name == "mv_append"
+                || name == "split"
+                || name == "mv_intersection"
+                || name == "mv_difference"
                 || is_test_called(name))
         || args == 3 && name == "clamp"
         || args >= 1 && (name == "concat" || name == "coalesce")
@@ -795,6 +928,59 @@ fn clamped(args: &[Val], first: Ty) -> Ty {
     }
 }
 
+/// The type of the functions of code that have one ([`code_type`]).
+#[verus_spec(r =>
+    ensures
+        r == code_type(name@),
+)]
+fn type_of_code(name: &str) -> Option<Ty> {
+    if name == "substring"
+        || name == "replace"
+        || name == "hash"
+        || name == "date_format"
+        || name == "day_name"
+        || name == "month_name"
+    {
+        Some(Ty::Text)
+    } else if name == "locate" || name == "date_diff" {
+        Some(Ty::Int)
+    } else if name == "date_extract" {
+        Some(Ty::Long)
+    } else if name == "date_parse" {
+        Some(Ty::Time)
+    } else if name == "log" {
+        Some(Ty::Double)
+    } else {
+        None
+    }
+}
+
+/// Whether a call is one of those that `code_call` lowers ([`coded_called`]).
+#[verus_spec(r =>
+    ensures
+        r == coded_called(name@, args as nat),
+)]
+fn is_coded_called(name: &str, args: usize) -> bool {
+    args > 0
+        && (type_of_code(name).is_some()
+            || name == "case"
+            || name == "greatest"
+            || name == "least"
+            || name == "mv_union"
+            || args <= 2 && name == "mv_sort"
+            || args == 3 && name == "mv_slice"
+            || args == 2 && (name == "date_trunc" || name == "bucket"))
+}
+
+/// Whether a term is no constant and no truth value.
+#[verus_spec(r =>
+    ensures
+        r ==> get(of.formal(), "const"@) is None && get(of.formal(), "bool"@) is None,
+)]
+fn is_plain_call(of: &Term) -> bool {
+    under(of.draft(), "const").is_none() && under(of.draft(), "bool").is_none()
+}
+
 /// Whether the row of a function of [`row_called`] is a test ([`test_called`]).
 #[verus_spec(r =>
     ensures
@@ -826,7 +1012,62 @@ fn is_takes_lists(name: &str) -> bool {
         reveal_strlit("to_lower");
         reveal_strlit("to_upper");
     }
-    name == "coalesce" || name == "to_lower" || name == "to_upper"
+    name == "coalesce" || name == "to_lower" || name == "to_upper" || is_converts(name)
+}
+
+/// Whether a function gives some values of a list ([`lists_some`]).
+#[verus_spec(r =>
+    ensures
+        r == lists_some(name@),
+)]
+fn is_lists_some(name: &str) -> bool {
+    proof! {
+        reveal_strlit("split");
+        reveal_strlit("mv_dedupe");
+        reveal_strlit("mv_intersection");
+        reveal_strlit("mv_difference");
+    }
+    name == "split" || name == "mv_dedupe" || name == "mv_intersection" || name == "mv_difference"
+}
+
+/// Whether a function may give a list of no list ([`never_one`]).
+#[verus_spec(r =>
+    ensures
+        r == never_one(name@),
+)]
+fn is_never_one(name: &str) -> bool {
+    proof! { reveal_strlit("mv_append"); }
+    name == "mv_append" || is_lists_some(name)
+}
+
+/// Whether a function converts each value of a list ([`converts`]).
+#[verus_spec(r =>
+    ensures
+        r == converts(name@),
+)]
+fn is_converts(name: &str) -> bool {
+    proof! {
+        reveal_strlit("to_string");
+        reveal_strlit("to_text");
+        reveal_strlit("to_version");
+        reveal_strlit("to_long");
+        reveal_strlit("to_integer");
+        reveal_strlit("to_unsigned_long");
+        reveal_strlit("to_double");
+        reveal_strlit("to_boolean");
+        reveal_strlit("to_ip");
+        reveal_strlit("to_datetime");
+    }
+    name == "to_string"
+        || name == "to_text"
+        || name == "to_version"
+        || name == "to_long"
+        || name == "to_integer"
+        || name == "to_unsigned_long"
+        || name == "to_double"
+        || name == "to_boolean"
+        || name == "to_ip"
+        || name == "to_datetime"
 }
 
 /// Whether a call names an option.
@@ -1166,6 +1407,37 @@ pub(super) fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
     Some(r)
 }
 
+/// What a column holds of the list that a row gives of these arguments ([`settled`]), where
+/// a large argument is held. `one` says that it is asked of lists of one value at most.
+#[verus_spec(r =>
+    ensures
+        r matches Some(term) ==> row_settles(row.says(), args@, term, one),
+        r matches Some(term) ==> plainly(term.formal()) && get(term.formal(), "const"@) is None && get(
+            term.formal(),
+            "field"@,
+        ) is None && get(term.formal(), "bool"@) is None,
+        r matches Some(term) ==> row_unwraps(row.says(), args@, term),
+)]
+fn row_settled(row: &Row, args: &[Val], one: bool) -> Option<Term> {
+    if one {
+        let of = row_holding(row, args)?;
+        return Some(settled(of, true));
+    }
+    let again = again_each(args);
+    proof_decl! { let ghost copy = again@; }
+    let (now, held) = held(again);
+    let of = row_over(row, &now)?;
+    proof_decl! {
+        let ghost list = of;
+        let ghost around = held@;
+    }
+    let body = settled(of, false);
+    proof_decl! { let ghost inner = body; }
+    let r = bound(body, held);
+    proof! { lemma_row_settles(row.says(), args@, copy, now@, around, list, inner, r); }
+    Some(r)
+}
+
 /// A row's template over one argument, where it fits.
 // unproved(pending #5242)
 fn filled_with(row: &Row, of: &Val) -> Option<Term> {
@@ -1211,39 +1483,15 @@ pub(super) fn boxed_call(called: &str, args: Vec<Val>) -> Term {
     r
 }
 
-/// The block of IPv6 addresses that an IPv4 block maps to: `10.0.0.0/8` is
-/// `::ffff:10.0.0.0/104`.
-fn mapped_block(own: &str) -> Option<String> {
-    let (at, bits) = match own.split_once('/') {
-        Some((at, bits)) => (at, bits.parse::<u8>().ok()?),
-        None => (own, 32),
-    };
-    let address: std::net::Ipv4Addr = at.parse().ok()?;
-    (bits <= 32).then(|| format!("{}/{}", address.to_ipv6_mapped(), 96 + u16::from(bits)))
-}
-
-/// A network that is a text, as a module writes it.
-fn own_network(block: &Val) -> Option<String> {
-    block.text().map(as_own)
-}
-
-/// Whether a term converts each element of a list.
+/// Each date of a value as its milliseconds, in a list. A time with more than those is a
+/// `date_nanos`, which counts in nanoseconds.
 // unproved(pending #5242)
-fn maps(of: &Term) -> bool {
-    match under(of.draft(), "call") {
-        Some(called) => matches!(&called.kind, Is::Str(call) if call == "list_map"),
-        None => false,
-    }
-}
-
-/// A date as its milliseconds. A time with more than those is a `date_nanos`,
-/// which counts in nanoseconds.
-// unproved(pending #5242)
-fn since_1970(of: &Val, whole: bool) -> Val {
-    let (to, name, ty) = if whole {
-        ("int", "TO_LONG", Ty::Long)
+#[verus_verify(external_body)]
+fn since_1970(of: &Val, whole: bool) -> Term {
+    let (to, name) = if whole {
+        ("int", "TO_LONG")
     } else {
-        ("real", "TO_DOUBLE", Ty::Double)
+        ("real", "TO_DOUBLE")
     };
     let says = Term::call("cast", vec![Term::element("v")]).with("to", "string");
     let date = Op::Regex(Choice::of(Case::Exact), Dialect::Re2, "", Span::Whole);
@@ -1265,18 +1513,9 @@ fn since_1970(of: &Val, whole: bool) -> Val {
         vec![(date, count)],
         Some(Term::boxed(pure(name, vec![Term::element("v")]))),
     );
-    let all = Term::call("list_map", vec![of.term.again()])
+    Term::call("list_map", vec![of.term.again()])
         .with("as", "v")
-        .with("do", each);
-    Val {
-        term: if of.one {
-            Term::call("get", vec![all, Term::constant(Constant::Int(0))])
-        } else {
-            some_of_it(all, ty).term
-        },
-        ty,
-        one: of.one,
-    }
+        .with("do", each)
 }
 
 #[cfg(test)]
@@ -1288,10 +1527,19 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        Given, Lowers, Repeats, Term, Ty, is_row_called, is_test_called, maps, takes_all, under,
+        Given, Lowers, Repeats, Term, Ty, is_row_called, is_test_called, takes_all, under,
         uppercase,
     };
     use crate::words::{Depends, OnFailure};
+    use opentide_mir::Kind as Is;
+
+    /// Whether a term converts each element of a list.
+    fn maps(of: &Term) -> bool {
+        match under(of.draft(), "call") {
+            Some(called) => matches!(&called.kind, Is::Str(call) if call == "list_map"),
+            None => false,
+        }
+    }
 
     /// The names that stand between double quotes and `@`, as the meaning and
     /// the premises write them, in a text.
@@ -1449,16 +1697,21 @@ mod tests {
     /// What `rows` claims of the functions of `row_called` (`fits_call::plain_function`),
     /// and that the row is all that `row_call` writes, but for a large argument that it
     /// holds around the row (`row_holding`), the cast of a `COALESCE` or a `CLAMP` that is a
-    /// `double` (`widened`) and the bounds of an `ABS` or a `MV_SUM` that is an `integer`
-    /// (`within_32_bits`): nothing is converted or taken from a list.
+    /// `double` (`widened`), the bounds of an `ABS` or a `MV_SUM` that is an `integer`
+    /// (`within_32_bits`), and what a column holds of the list that a conversion maps
+    /// (`settled`): nothing else is converted or taken from a list.
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
-        assert_eq!(names.len(), 33);
+        assert_eq!(names.len(), 37);
         let lists = names_in(spec_fn(include_str!("fits_call.rs"), "takes_lists"));
         let fixed = fixed_types();
         let narrowed = names_in(spec_fn(include_str!("fits_call.rs"), "narrows"));
-        for name in names.iter().chain(&narrowed) {
+        let converts = names_in(spec_fn(include_str!("fits_call.rs"), "converts"));
+        assert_eq!(converts.len(), 10);
+        let some = names_in(spec_fn(include_str!("fits_call.rs"), "lists_some"));
+        assert_eq!(some.len(), 4);
+        for name in names.iter().chain(&narrowed).chain(&converts) {
             let args = (1..=3).find(|n| is_row_called(name, *n)).expect("a call");
             let row = crate::esql::profile().row("function", name).expect("a row");
             let Lowers::Term(template) = &row.lowers else {
@@ -1468,7 +1721,15 @@ mod tests {
             assert!(row.absent.is_none() && row.takes.is_empty(), "{name}");
             assert!(takes_all(template, args), "{name}");
             let gives = row.gives.as_deref().unwrap_or_default();
-            if lists.contains(name) {
+            if converts.contains(name) {
+                // Each value of a list, in the type of the function.
+                let own = gives.strip_suffix('*').expect("a list of a list");
+                assert_eq!(
+                    Some(&format!("{:?}", Ty::read(own))),
+                    fixed.get(name.as_str()),
+                    "{name}"
+                );
+            } else if lists.contains(name) {
                 // A list of a list, of the type of the arguments or a text.
                 let own = if name == "coalesce" {
                     "same*"
@@ -1476,7 +1737,9 @@ mod tests {
                     "keyword*"
                 };
                 assert_eq!(gives, own, "{name}");
-            } else if name == "mv_append" {
+            } else if name == "split" {
+                assert_eq!(gives, "keyword[]", "{name}");
+            } else if name == "mv_append" || some.contains(name) {
                 assert_eq!(gives, "same[]", "{name}");
             } else if name.starts_with("clamp") || narrowed.contains(name) {
                 assert_eq!(gives, "same", "{name}");
@@ -1495,7 +1758,7 @@ mod tests {
                 })
                 .collect();
             let filled = Term::from_json(row.fill(&holes).expect("each hole is filled"));
-            assert!(!maps(&filled), "{name}");
+            assert_eq!(maps(&filled), converts.contains(name), "{name}");
             for key in ["row", "const", "field", "bool"] {
                 assert!(under(filled.draft(), key).is_none(), "{name}: {key}");
             }
@@ -1509,9 +1772,13 @@ mod tests {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "test_called"));
         assert_eq!(names.len(), 5);
         let fixed = fixed_types();
-        for name in &names {
-            assert!(is_test_called(name) && is_row_called(name, 2), "{name}");
-            assert!(!is_row_called(name, 1) && !is_row_called(name, 3), "{name}");
+        // `CIDR_MATCH` takes any number of networks (`networks`).
+        let networks = "cidr_match".to_owned();
+        for name in names.iter().chain([&networks]) {
+            if name != &networks {
+                assert!(is_test_called(name) && is_row_called(name, 2), "{name}");
+                assert!(!is_row_called(name, 1) && !is_row_called(name, 3), "{name}");
+            }
             let row = crate::esql::profile().row("function", name).expect("a row");
             let Lowers::Test(template) = &row.lowers else {
                 panic!("`{name}` is a test");

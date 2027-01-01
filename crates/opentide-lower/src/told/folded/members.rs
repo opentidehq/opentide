@@ -145,12 +145,10 @@ pub proof fn lemma_keyed_groups(
         forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len(),
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
     ensures
-        grouped_by(keyed(w, keys), rows, at, rows.len()) matches Ok(found) && found.alone
-            == Seq::<int>::empty() && is_grouped(
-            rows,
-            keys_by(w.env, keys, values),
-            found.groups,
-        ) && forall|g: int|
+        grouped_by(keyed(w, keys), rows, at, rows.len()) matches Ok(found) && found.alone == Seq::<
+            int,
+        >::empty() && is_grouped(rows, keys_by(w.env, keys, values), found.groups) && forall|g: int|
+
             0 <= g < found.groups.len() ==> (#[trigger] found.groups[g]).values.len()
                 == keys.terms.len(),
 {
@@ -160,8 +158,8 @@ pub proof fn lemma_keyed_groups(
     lemma_wide_keys(w.env, keys, values);
     lemma_all_grouped(by, rows, at, of);
     let found = grouped_by(by, rows, at, rows.len())->Ok_0;
-    assert forall|g: int| 0 <= g < found.groups.len() implies (#[trigger] found.groups[g]).values.len()
-        == keys.terms.len() by {
+    assert forall|g: int| 0 <= g < found.groups.len() implies (
+    #[trigger] found.groups[g]).values.len() == keys.terms.len() by {
         lemma_members(rows, of, found.groups, g);
         let first = found.groups[g].rows[0];
         assert(found.groups[g].rows.len() > 0);

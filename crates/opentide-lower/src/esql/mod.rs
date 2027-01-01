@@ -42,6 +42,9 @@ mod dates_proof;
 mod evaluated;
 #[cfg(verus_keep_ghost)]
 mod evaluated_proof;
+mod expanded;
+#[cfg(verus_keep_ghost)]
+mod expanded_proof;
 mod expr;
 #[cfg(verus_keep_ghost)]
 mod expr_proof;
@@ -51,9 +54,13 @@ mod fits;
 #[cfg(verus_keep_ghost)]
 mod fits_call;
 #[cfg(verus_keep_ghost)]
+mod keyed_proof;
+#[cfg(verus_keep_ghost)]
 mod known_proof;
 #[cfg(verus_keep_ghost)]
 mod like_proof;
+#[cfg(verus_keep_ghost)]
+mod limited_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
@@ -62,6 +69,7 @@ mod matched;
 mod matched_proof;
 #[cfg(verus_keep_ghost)]
 mod meaning;
+mod networks;
 mod once;
 #[cfg(verus_keep_ghost)]
 mod once_proof;
@@ -73,16 +81,27 @@ mod outline;
 mod renamed_proof;
 mod rounded;
 mod same;
+mod settled;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sorted_proof;
+#[cfg(verus_keep_ghost)]
+mod sorting_proof;
+#[cfg(verus_keep_ghost)]
+mod sorts_proof;
 mod sources;
+#[cfg(verus_keep_ghost)]
+mod sources_proof;
 #[cfg(verus_keep_ghost)]
 mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;
 mod stats;
 mod stats_made;
+mod stats_named;
+mod stats_over;
+#[cfg(verus_keep_ghost)]
+mod stats_over_proof;
 #[cfg(verus_keep_ghost)]
 mod stats_proof;
 #[cfg(verus_keep_ghost)]
@@ -98,16 +117,16 @@ mod widened;
 
 use std::sync::LazyLock;
 
-use opentide_esql::reading::{self, Does, Pipeline, Says, Step};
+use opentide_esql::reading::{self, Does, Pipeline, Step};
 use vstd::prelude::*;
 
-use self::expr::{Env, Lower, Stands};
+use self::expr::{Env, Lower};
 use self::sorted::Pipe;
 use self::value::stored;
 use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Term, Why, under};
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{BoxRows, DropKeep, Maps, MissingKey};
+use crate::words::{BoxRows, MissingKey};
 
 /// How many rows a query gives that states no `LIMIT`.
 #[verus_verify]
@@ -272,33 +291,7 @@ impl Lower<'_> {
                     self.boxed_stage(step.at, name, args, BoxRows::Any, vec![again], None)
                 })
             }
-            Does::Expand(of) => {
-                pipe.most = None;
-                let Says::Name(Some(column)) = &of.says else {
-                    let args = vec![Argument::Of(self.value(of, Stands::default()).term)];
-                    let inputs = vec![plan];
-                    return self.boxed_stage(
-                        step.at,
-                        "mv_expand",
-                        args,
-                        BoxRows::Any,
-                        inputs,
-                        None,
-                    );
-                };
-                let mut of = self.env.column(column);
-                let own = stored(column);
-                let plan = plan.expand(
-                    vec![(of.stored.clone(), own.clone())],
-                    DropKeep::Keep,
-                    DropKeep::Keep,
-                    Maps::One,
-                );
-                of.stored = own;
-                of.one = true;
-                self.env.columns.insert(column.clone(), of);
-                plan
-            }
+            Does::Expand(of) => self.expand(plan, step.at, of, pipe),
             Does::Grok(of) => self.grok(plan, step.at, of),
             Does::Fork(branches) => self.fork(plan, branches, pipe),
             Does::Join(of) => {

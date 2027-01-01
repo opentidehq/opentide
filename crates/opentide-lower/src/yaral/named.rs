@@ -178,6 +178,15 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
         self.all.as_slice().iter()
     }
 
+    /// The same, as a list.
+    #[verus_spec(r =>
+        ensures
+            r@ == self.entries(),
+    )]
+    pub(super) fn all(&self) -> &[(String, V)] {
+        self.all.as_slice()
+    }
+
     #[rustfmt::skip]
     verus! {
 

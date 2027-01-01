@@ -18,6 +18,7 @@ use opentide_semantics::value::{Record, Text, Value, column, one};
 use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
 
+use super::columns_proof::{tidy, tidy_row};
 use super::fits::{singles_hold, whole_literal};
 use super::meaning::{self, Columns};
 use super::staged::{How, gives, gives_so, is_read, singles, then};
@@ -363,8 +364,11 @@ pub(super) proof fn lemma_gives_first(
         ),
     ensures
         gives(node, h, cols, series, turned(by, then(may, first_step(n as int)))),
+        tidy(input, h, cols) ==> tidy(node, h, cols),
 {
+    hide(tidy_row);
     reveal(gives);
+    reveal(tidy);
     let next = then(may, first_step(n as int));
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(node, p) && is_read(h, w) implies #[trigger] gives_so(
@@ -375,7 +379,11 @@ pub(super) proof fn lemma_gives_first(
         cols,
         series,
         turned(by, next),
-    ) by {
+    ) && (tidy(input, h, cols) ==> forall|i: int|
+        0 <= i < table(w, p, at)->Ok_0.len() ==> tidy_row(
+            cols,
+            (#[trigger] table(w, p, at)->Ok_0[i]).row,
+        )) by {
         lemma_keep_names(input, count, order, by, n, node, p);
         let q = *p->Keep_input;
         let keys = p->Keep_order->Set_0;
@@ -403,7 +411,7 @@ pub(super) proof fn lemma_gives_first(
         assert(allowed(by, rows, found));
         assert forall|k: int| 0 <= k < out.len() implies singles_hold(
             asked(h.t, cols, (#[trigger] out[k]).row),
-        ) by {
+        ) && (tidy(input, h, cols) ==> tidy_row(cols, out[k].row)) by {
             assert(out[k] == rows[found[k]]);
         }
         let after = Flow { cols, rows: out, series };
@@ -418,6 +426,15 @@ pub(super) proof fn lemma_gives_first(
             assert(first_step(n as int)(before, Flow { rows: in_turn(out, again), ..after }));
         }
         assert(turned(by, next)(after));
+    }
+    if tidy(input, h, cols) {
+        assert forall|p: means::Plan, w: World, at: Scope|
+            #![trigger table(w, p, at)]
+            says_plan(node, p) && is_read(h, w) implies (table(w, p, at) matches Ok(rows)
+            ==> forall|i: int|
+            0 <= i < rows.len() ==> tidy_row(cols, (#[trigger] rows[i]).row)) by {
+            assert(gives_so(p, h, w, at, cols, series, turned(by, next)));
+        }
     }
 }
 
@@ -484,6 +501,7 @@ pub(super) proof fn lemma_gives_limit(
         ),
     ensures
         gives(node, h, cols, series, turned(by, then(may, limit_step(h.t, count)))),
+        tidy(input, h, cols) ==> tidy(node, h, cols),
 {
     lemma_gives_first(input, n.formal(), order, by, n, node, h, cols, series, may);
     let (a, b) = (then(may, first_step(n as int)), then(may, limit_step(h.t, count)));

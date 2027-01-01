@@ -221,6 +221,18 @@ pub(super) open spec fn here(ctx: Ctx, input: int) -> bool {
     }
 }
 
+/// Whether such an input has a row here. In the `where` of a join the later inputs of the joins
+/// have none yet: `q` is asked of the events so far, and has none of theirs. Above the joins
+/// each event is there but one that may be absent, whose columns say so, and a key of a join is
+/// read above them of the rows of one side, which have the columns of that side alone.
+pub(super) open spec fn stands_here(l: Lowering, ctx: Ctx, q: Asked, input: int) -> bool {
+    here(ctx, input) && match ctx {
+        Ctx::Where { .. } => seen(q, l.inputs@[input].var@).there,
+        Ctx::Above => seen(q, l.inputs@[input].var@).there || l.optional@.contains(input as usize),
+        _ => true,
+    }
+}
+
 /// What a column that holds a list is read as: a list of one value is that value, as in
 /// each term of a module.
 pub(super) open spec fn listing(items: Seq<Value>) -> Value {
@@ -300,7 +312,7 @@ pub(super) open spec fn path_fits(
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = read_name(steps, all);
-            here(ctx, i) && !(source is Stage) && !(names_itself(source) && own_name(
+            stands_here(l, ctx, q, i) && !(source is Stage) && !(names_itself(source) && own_name(
                 written_as(steps),
             ) is Some) && has(l.inputs@[i], name) ==> gives(
                 w,
@@ -327,11 +339,8 @@ pub(super) open spec fn stage_fits(
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = written_as(steps);
-            here(ctx, i) && source is Stage && has(l.inputs@[i], name) ==> if is_bound_of(
-                l,
-                source,
-                name,
-            ) {
+            stands_here(l, ctx, q, i) && source is Stage && has(l.inputs@[i], name)
+                ==> if is_bound_of(l, source, name) {
                 exists|time: int| #[trigger]
                     gives(w, read_term(l, i, name, ctx), at, Value::Time(time)) && field_value(
                         q,
@@ -360,8 +369,10 @@ pub(super) open spec fn fits_stages(l: Lowering, ctx: Ctx, q: Asked, w: World, a
 pub(super) open spec fn fits_tables(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|table: Text, name: Text|
         #![trigger column_value(q, table, name)]
-        input_of(l, "%"@ + table) matches Some(i) ==> here(ctx, i) ==> has(l.inputs@[i], name)
-            ==> gives(w, read_term(l, i, name, ctx), at, column_value(q, table, name))
+        input_of(l, "%"@ + table) matches Some(i) ==> stands_here(l, ctx, q, i) ==> has(
+            l.inputs@[i],
+            name,
+        ) ==> gives(w, read_term(l, i, name, ctx), at, column_value(q, table, name))
 }
 
 /// Whether a source's rows have the module's `$id` and `$time`.
@@ -374,8 +385,8 @@ pub(super) open spec fn has_own(source: Source) -> bool {
 pub(super) open spec fn fits_own(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|i: int, name: Text|
         #![trigger read_term(l, i, name, ctx)]
-        0 <= i < l.inputs@.len() && here(ctx, i) && has_own(l.inputs@[i].source) && (name == "$id"@
-            || name == "$time"@) ==> gives(
+        0 <= i < l.inputs@.len() && stands_here(l, ctx, q, i) && has_own(l.inputs@[i].source) && (
+        name == "$id"@ || name == "$time"@) ==> gives(
             w,
             read_term(l, i, name, ctx),
             at,
@@ -756,10 +767,12 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_tables(was, ctx, q, w, at)) by {
         assert forall|table: Text, name: Text|
             #![trigger column_value(q, table, name)]
-            input_of(was, "%"@ + table) is Some && here(ctx, input_of(was, "%"@ + table)->0) && has(
-                was.inputs@[input_of(was, "%"@ + table)->0],
-                name,
-            ) implies gives(
+            input_of(was, "%"@ + table) is Some && stands_here(
+                was,
+                ctx,
+                q,
+                input_of(was, "%"@ + table)->0,
+            ) && has(was.inputs@[input_of(was, "%"@ + table)->0], name) implies gives(
             w,
             read_term(was, input_of(was, "%"@ + table)->0, name, ctx),
             at,
@@ -774,8 +787,9 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_own(was, ctx, q, w, at)) by {
         assert forall|i: int, name: Text|
             #![trigger read_term(was, i, name, ctx)]
-            0 <= i < was.inputs@.len() && here(ctx, i) && has_own(was.inputs@[i].source) && (name
-                == "$id"@ || name == "$time"@) implies gives(
+            0 <= i < was.inputs@.len() && stands_here(was, ctx, q, i) && has_own(
+                was.inputs@[i].source,
+            ) && (name == "$id"@ || name == "$time"@) implies gives(
             w,
             read_term(was, i, name, ctx),
             at,
@@ -807,6 +821,9 @@ pub(super) proof fn lemma_fits_fewer(
         ) by {
             assert(placeholder_column(is, name, ctx));
             let i = placeholder_input(was.placeholders.at(name)->0, ctx);
+            if 0 <= i < was.inputs@.len() {
+                assert(input_grows(was.inputs@[i], is.inputs@[i]));
+            }
             assert(read_term(was, i, "$ph."@ + name, ctx) == read_term(is, i, "$ph."@ + name, ctx));
         }
     }

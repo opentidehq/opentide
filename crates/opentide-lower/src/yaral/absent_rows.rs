@@ -166,8 +166,6 @@ pub(super) proof fn lemma_left_rows(
             s,
             is_left,
             is_right,
-            var,
-            meets,
             a,
             b,
             ys,

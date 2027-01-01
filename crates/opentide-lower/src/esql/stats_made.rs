@@ -4,8 +4,9 @@
 //! Verus: proved in #5242
 //!
 //! [`Lower::aggregated`] is proved for `COUNT()`, `COUNT(*)`, `COUNT(x)`, `MIN(x)`,
-//! `MAX(x)`, `SUM(x)`, `AVG(x)` and `COUNT_DISTINCT(x)` of a column ([`is_ready`]): the aggregate it adds is read as the call's, with
-//! the argument and the condition of the query's. What it makes of any other is
+//! `MAX(x)`, `SUM(x)`, `AVG(x)`, `COUNT_DISTINCT(x)` and `VALUES(x)` of an expression that reads a
+//! column ([`is_ready`]): the
+//! aggregate it adds is read as the call's, with the argument and the condition of the query's. What it makes of any other is
 //! [`Lower::aggregated_so`]'s, of which nothing is claimed.
 #[cfg(verus_keep_ghost)]
 use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under, written_only};
@@ -17,6 +18,7 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Stats};
 use opentide_esql::reading::{Expr, Field, Says, Title};
+use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
@@ -38,10 +40,10 @@ use super::expr::Aggs;
 use super::expr::{Lower, Rank, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, column_in, const_of, extends, gives_expr, keeps, proved, truth_of, typed,
+    cols_of, column_in, const_of, extends, gives_expr, int_of, keeps, proved, truth_of, typed,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::{number_type, type_of};
+use super::meaning::type_of;
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, is_read, singles};
 #[cfg(verus_keep_ghost)]
@@ -50,8 +52,9 @@ use super::stages::{Told, asked, title};
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, given_type, name_of, only_of,
-    only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
+    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type,
+    is_precision, lemma_precision_typed, only_of, only_ok, ranks, reads_one, stats_ready,
+    stats_row_ok, type_added, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -110,7 +113,7 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
         &&& typed(cols, x)
         &&& !(type_of(cols, x) is Vector || type_of(cols, x) is Summary)
         &&& ranks(c) ==> type_ranked(type_of(cols, x))
-        &&& adds(c) ==> number_type(type_of(cols, x))
+        &&& adds(c) ==> type_added(type_of(cols, x))
     }
 }
 
@@ -151,7 +154,7 @@ pub(super) open spec fn adds_call(
     stands: Stands,
 ) -> bool {
     &&& aggs_grow(before, after, 1)
-    &&& r.one && const_of(r.term) is None
+    &&& r.one == !gathers(c) && const_of(r.term) is None
     &&& r.ty == given_type(cols_of(before.aggs->Some_0.env), c)
     &&& column_in(r.term) matches Some(name) && written_call(
         before,
@@ -167,6 +170,8 @@ pub(super) open spec fn adds_call(
 pub(super) open spec fn word_of(c: Call) -> Text {
     if differs(c) {
         "distinct"@
+    } else if gathers(c) {
+        "set"@
     } else {
         c.name@
     }
@@ -179,15 +184,19 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
     &&& get(of, "agg"@) == Some(Written::Str(word))
     &&& get(of, "of"@) == x
     &&& x is Some ==> get(of, "elements"@) is Some
-    &&& get(of, "skip_missing"@) is None && get(of, "empty"@) is None && get(of, "order"@) is None
-        && get(of, "max"@) is None && (word != "distinct"@ ==> get(of, "estimate"@) is None)
+    &&& get(of, "skip_missing"@) is None && get(of, "order"@) is None && get(of, "empty"@) == (
+    if word == "set"@ {
+        Some(Written::Str("missing"@))
+    } else {
+        None
+    }) && get(of, "max"@) is None && (word != "distinct"@ ==> get(of, "estimate"@) is None)
 }
 
 /// What an aggregate is written with, of those that are proved.
 proof fn lemma_written(name: Text, of: Agg)
     requires
         of is Rows || of is Count || of is Min || of is Max || of is Sum || of is Avg
-            || of is Distinct,
+            || of is Distinct || of is Set,
     ensures
         ({
             let j = aggregate_json(name, of);
@@ -197,7 +206,8 @@ proof fn lemma_written(name: Text, of: Agg)
                 | Agg::Max(x)
                 | Agg::Sum(x)
                 | Agg::Avg(x)
-                | Agg::Distinct(x) => Some(x.formal()),
+                | Agg::Distinct(x)
+                | Agg::Set(x) => Some(x.formal()),
                 _ => None,
             };
             &&& j is Object
@@ -217,6 +227,8 @@ proof fn lemma_written(name: Text, of: Agg)
                                 "avg"@
                             } else if of is Distinct {
                                 "distinct"@
+                            } else if of is Set {
+                                "set"@
                             } else {
                                 "count"@
                             },
@@ -244,15 +256,6 @@ proof fn lemma_written(name: Text, of: Agg)
         assert(all.len() == 3 && all[2].0 == "of"@);
         assert(all.drop_last() =~= two);
     }
-}
-
-/// A name does not wait.
-proof fn lemma_name_proved(of: Expr)
-    requires
-        name_of(of) is Some,
-    ensures
-        proved(of),
-{
 }
 
 /// Whether an aggregate is written as the one that a call stands for, under a name.
@@ -363,9 +366,10 @@ proof fn lemma_plain_reads(
     ensures
         reads_call(before, of, name, only, c, stands),
 {
-    letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct"];
+    letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct" "values" "set" "missing"];
     assert("count_distinct"@.len() == 14 && "count"@.len() == 5 && "min"@.len() == 3 && "max"@.len()
-        == 3 && "distinct"@.len() == 8);
+        == 3 && "distinct"@.len() == 8 && "set"@.len() == 3 && "set"@[1] == 'e' && "sum"@[1] == 'u'
+        && "values"@.len() == 6);
     assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "min"@[1]
         == 'i' && "max"@[1] == 'a');
     assert forall|a: means::Aggregate| #[trigger] says_aggregate(of, a) implies {
@@ -673,6 +677,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
 /// `STATS` reads of each row: it is one of those that a node of the `STATS`
 /// ([`super::stats_proof::is_stats_node`]) has.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub(super) proof fn lemma_call_reads(
     l: Lower<'_>,
     of: Written,
@@ -763,6 +768,24 @@ pub(super) struct Asked<'e> {
     pub(super) only: Option<&'e Expr>,
 }
 
+/// The whole number that a value is, where the query writes it: past a `long`, the most that
+/// Elasticsearch takes as a precision.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r is None ==> int_of(*of) is None,
+)]
+fn written_whole(of: &Val) -> Option<i64> {
+    match of.term.as_constant() {
+        Some((number, _)) => match &number.kind {
+            Is::Int(n) => Some(*n),
+            Is::Huge(..) => Some(40_000),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
 /// The name of an aggregate of the module's own, by `format!`: nothing is claimed of it.
 #[verus_verify(external_body)]
 #[verus_spec]
@@ -838,7 +861,6 @@ impl Lower<'_> {
             final(self).aggs->Some_0.made@ == old(self).aggs->Some_0.made@,
             exists|rows: Lower<'_>| #[trigger] of_rows(*old(self), rows)
                 && (proved(*of) ==> gives_expr(rows, r, *of, stands)),
-            of.says matches Says::Name(Some(_)) ==> const_of(r.term) is None,
     )]
     fn value_of_rows(&mut self, of: &Expr, stands: Stands) -> Val {
         proof_decl! { let ghost start = *self; }
@@ -911,6 +933,38 @@ impl Lower<'_> {
         agg_name(self.named)
     }
 
+    /// The precision of a `COUNT_DISTINCT`; none where the query writes no whole number.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            args@.len() > 0,
+        ensures
+            aggs_grow(*old(self), *final(self), 0),
+            final(self).aggs->Some_0.made@ == old(self).aggs->Some_0.made@,
+            args@.len() == 1 ==> r is Some,
+            args@.len() == 2 && is_precision(args@[1]) ==> r is Some,
+    )]
+    fn precision_of(&mut self, args: &[Expr], stands: Stands) -> Option<i64> {
+        if args.len() < 2 {
+            proof! {
+                let a = self.aggs->Some_0.made@;
+                assert(a.take(a.len() as int) =~= a);
+            }
+            return Some(3000);
+        }
+        proof_decl! { let ghost start = *self; }
+        let of = self.value_of_rows(&args[1], stands);
+        proof! {
+            if args@.len() == 2 && is_precision(args@[1]) {
+                let cols = cols_of(start.aggs->Some_0.env);
+                lemma_precision_typed(cols, args@[1]);
+                assert(int_of(of) is Some);
+            }
+        }
+        written_whole(&of)
+    }
+
     /// A call of an aggregate function, beside the aggregates of its `STATS`.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
@@ -934,9 +988,10 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("each");
             letters!["count" "min" "max" "sum" "avg" "distinct" "count_distinct" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing"
-                "empty" "order" "estimate"];
+                "empty" "order" "estimate" "values" "set" "missing" "max"];
             assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3);
             assert("min"@[1] == 'i' && "max"@[1] == 'a' && "sum"@[0] == 's' && "avg"@[0] == 'a');
+            assert("set"@.len() == 3 && "set"@[1] == 'e' && "sum"@[1] == 'u' && "values"@.len() == 6);
             assert("distinct"@.len() == 8 && "count_distinct"@.len() == 14);
             assert("sum"@.len() == 3 && "avg"@.len() == 3 && "min"@[0] == 'm' && "max"@[0] == 'm');
         }
@@ -976,17 +1031,24 @@ impl Lower<'_> {
             let ghost rows = choose|rows: Lower<'_>| #[trigger] of_rows(start, rows)
                 && (proved(args@[0]) ==> gives_expr(rows, of, args@[0], stands));
         }
-        // What an aggregate gives of a constant is not what it gives of a column.
-        let read = (!of.literal() || matches!(of.ty, Ty::Null))
+        // What an aggregate gives of a constant is not what it gives of a column, nor of an
+        // expression that reads one and always has one value.
+        let read = (args[0].has_name || !of.literal() || matches!(of.ty, Ty::Null))
             && !matches!(of.ty, Ty::Vector | Ty::Summary);
         let least = function == "min";
         let ranked = (least || function == "max") && matches!(self.rank(&of), Rank::Own);
         let sums = function == "sum";
         let means = function == "avg";
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
-        let added = (sums || means) && (whole || matches!(of.ty, Ty::Double));
-        let differ = function == "count_distinct" && args.len() == 1;
-        if !read || !(counts || ranked || added || differ) {
+        let added = (sums || means) && (whole || matches!(of.ty, Ty::Double | Ty::Unknown));
+        let limit = if function == "count_distinct" {
+            self.precision_of(args, stands)
+        } else {
+            None
+        };
+        let differ = limit.is_some();
+        let set = function == "values";
+        if !read || !(counts || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
         let ty = if counts || differ || sums && whole {
@@ -1001,6 +1063,8 @@ impl Lower<'_> {
             Agg::Count(term)
         } else if differ {
             Agg::Distinct(term)
+        } else if set {
+            Agg::Set(term)
         } else if sums {
             Agg::Sum(term)
         } else if means {
@@ -1015,14 +1079,23 @@ impl Lower<'_> {
         let of = Aggregate::new(&name, agg).with("elements", "each");
         let of = of.at(place, self.s.via());
         let of = if differ {
-            // `COUNT_DISTINCT` is an estimate past 3,000 values.
-            of.estimate(Some(("close_up_to", int(3000))))
+            // `COUNT_DISTINCT` is an estimate past its precision, or 3,000 values.
+            of.estimate(match limit {
+                Some(n) => Some(("close_up_to", int(n))),
+                None => None,
+            })
+        } else if set {
+            of.with("empty", "missing")
         } else {
             of
         };
         proof_decl! { let ghost x = read_as.term.formal(); }
         let term = self.add(&name, of);
-        let r = Val::one(term, ty);
+        let r = Val {
+            term,
+            ty,
+            one: !set,
+        };
         proof! {
             assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
                 c.name@ == function@ && c.args@ == args@ && start.aggs is Some
@@ -1030,7 +1103,7 @@ impl Lower<'_> {
                 let of = self.aggs->Some_0.made@.last().formal();
                 assert(!counts_rows(c));
                 assert(reads_one(c));
-                assert(proved(args@[0])) by { lemma_name_proved(args@[0]); }
+                assert(proved(args@[0]) && args@[0].has_name);
                 assert(is_plain(of, name@, word_of(c), Some(x)));
                 assert(of_rows(start, rows) && gives_expr(rows, read_as, args@[0], stands));
                 assert(middle.aggs->Some_0.made@ == start.aggs->Some_0.made@);
@@ -1066,10 +1139,11 @@ impl Lower<'_> {
     ensures
         function@ == "count"@ || function@ == "min"@ || function@ == "max"@
             || function@ == "sum"@  || function@ == "avg"@
-            || function@ == "count_distinct"@ ==> r >= 1,
+            || function@ == "count_distinct"@ || function@ == "values"@ ==> r >= 1,
+        function@ == "count_distinct"@ ==> r == 2,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"

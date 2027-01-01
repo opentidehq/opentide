@@ -1416,6 +1416,11 @@ pub(super) open spec fn unnests_nothing(self) -> bool {
     &&& forall|d: int| 0 < d < self.depths@.len() ==> (#[trigger] self.depths@[d]).0@.len() == 0
 }
 
+/// Whether some repeated field is.
+pub(super) open spec fn unnests_some(self) -> bool {
+    exists|d: int| 0 <= d < self.depths@.len() && (#[trigger] self.depths@[d]).1@.len() > 0
+}
+
 /// Whether each column that is set before anything is unnested has the value of the
 /// paths that are read from it ([`set_right`]).
 pub(super) open spec fn right(self) -> bool {
@@ -2543,8 +2548,25 @@ impl Input {
 
     /// Whether any repeated field is unnested, so that one event may give
     /// several rows.
+    #[verus_spec(r =>
+        ensures
+            r == self.unnests_some(),
+    )]
     pub(super) fn unnests(&self) -> bool {
-        self.depths.iter().any(|(_, lists)| !lists.is_empty())
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.depths@.len(),
+                forall|d: int| 0 <= d < i ==> (#[trigger] self.depths@[d]).1@.len() == 0,
+            decreases self.depths@.len() - i,
+        ))]
+        while i < self.depths.len() {
+            if !self.depths[i].1.is_empty() {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 }
 
