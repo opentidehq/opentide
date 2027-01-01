@@ -363,11 +363,19 @@ pub open spec fn filter_args(call: Call) -> Option<(Text, Text, Text, Arg)> {
     }
 }
 
+/// Whether two events are the same but for a field named `a[]`, which "Array Syntax"
+/// has as the name of the array as a whole (syntax-array), as [`parts_written`] says of it.
+pub open spec fn but_for_the_name(x: Event, y: Event, array: Text) -> bool {
+    forall|name: Text| name != array + seq!['[', ']'] ==> #[trigger] y(name) == x(name)
+}
+
 /// What `array:filter()` makes of one event: "Filters entries from the input array
 /// using the function provided. The order is maintained in the output array"; the new
 /// array "does not change the original array" (functions-array-filter). The function sees
 /// the element by the name `var` ([`bound`]), as `array:exists()` does. No page says
-/// whether elements past those written that the output array had stay.
+/// whether elements past those written that the output array had stay, nor what a field
+/// named as the output array holds behind it ([`but_for_the_name`]). As of `split()`,
+/// nothing is said of an array with more elements than a number names ([`unnumbered`]).
 pub open spec fn filter_does(
     query: Text,
     cols: Layout,
@@ -378,16 +386,20 @@ pub open spec fn filter_does(
     function: Arg,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
-        exists|q: meaning::Asked| #[trigger]
-            row_asked(g, query, cols, x, q) && rows::array_filter(
-                rows_asked(g),
-                x,
-                array,
-                var,
-                |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
-                to,
-                y,
-            )
+        {
+            ||| unnumbered(x, array)
+            ||| exists|q: meaning::Asked| #[trigger]
+                row_asked(g, query, cols, x, q) && exists|made: Event| #[trigger]
+                    but_for_the_name(made, y, to) && rows::array_filter(
+                        rows_asked(g),
+                        x,
+                        array,
+                        var,
+                        |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
+                        to,
+                        made,
+                    )
+        }
 }
 
 /// `array:filter()` as a stage.

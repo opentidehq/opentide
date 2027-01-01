@@ -4,6 +4,7 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod append_fields;
+mod array_filter;
 mod branches;
 mod collects;
 #[cfg(verus_keep_ghost)]
