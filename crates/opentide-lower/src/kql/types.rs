@@ -219,6 +219,7 @@ impl Table {
             r.columns == columns,
             r.open == open,
             r.order@.len() == 0,
+            r.split@.len() == 0,
             r.copies.keeps_none(),
     )]
     pub(super) fn new(plan: Plan, columns: Columns, open: bool) -> Self {

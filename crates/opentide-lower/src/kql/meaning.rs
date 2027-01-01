@@ -150,6 +150,8 @@ pub(super) ghost struct Asked {
     /// The names that the query, or who reads its rows, writes. What a column
     /// of another name holds nobody can tell.
     pub(super) names: vstd::set::Set<Text>,
+    /// The table that each `let` of one stands for, by where the query writes it.
+    pub(super) lets: Map<int, Tabular>,
 }
 
 /// One row of a side of a `join`, with what is known of its columns.

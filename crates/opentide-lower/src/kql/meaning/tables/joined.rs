@@ -13,15 +13,18 @@ use super::super::{Asked, Tabled, found, kept_as};
 #[cfg(verus_keep_ghost)]
 use super::finds::tag_first;
 #[cfg(verus_keep_ghost)]
+use super::named::same_but_nulls;
+#[cfg(verus_keep_ghost)]
 use super::rows::{
-    Rows, boxed, has_column, in_any_order, names_of, number_text, refused_table, set_value, then,
+    Rows, boxed, has_column, in_any_order, names_of, number_text, only_columns, refused_table,
+    set_value,
 };
 #[cfg(verus_keep_ghost)]
-use super::{after, source};
+use super::{Kept, after, as_kql_has, source};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Record, Text, Value, column, key, one, over, own};
+use opentide_semantics::value::{Key, Record, Text, Value, column, key, one, over, own, with};
 use vstd::prelude::*;
 
 verus! {
@@ -137,196 +140,410 @@ pub(in crate::kql) open spec fn source_legs(q: Asked, s: Source, n: nat) -> Seq<
     }
 }
 
+/// The known columns of some tables.
+pub(in crate::kql) open spec fn columns_in(all: Seq<Tabled>) -> Seq<Seq<(Text, Type)>> {
+    all.map_values(|t: Tabled| t.columns)
+}
+
+/// Whether one of the tables gives a column of this name this type.
+pub(in crate::kql) open spec fn has_typed(
+    of: Seq<Seq<(Text, Type)>>,
+    name: Text,
+    ty: Type,
+) -> bool {
+    exists|i: int, m: int|
+        0 <= i < of.len() && 0 <= m < of[i].len() && #[trigger] of[i][m] == (name, ty)
+}
+
 /// Whether the tables give a column of this name two types.
-pub(in crate::kql) open spec fn clashes(tables: Seq<Tabled>, name: Text) -> bool {
-    exists|i: int, j: int|
-        0 <= i < tables.len() && 0 <= j < tables.len() && found(
-            #[trigger] tables[i].columns,
-            name,
-        ) is Some && found(#[trigger] tables[j].columns, name) is Some && found(
-            tables[i].columns,
-            name,
-        ) != found(tables[j].columns, name)
+pub(in crate::kql) open spec fn clashes(of: Seq<Seq<(Text, Type)>>, name: Text) -> bool {
+    exists|a: Type, b: Type|
+        #![trigger has_typed(of, name, a), has_typed(of, name, b)]
+        a != b && has_typed(of, name, a) && has_typed(of, name, b)
 }
 
 /// Whether every table has a column of this name.
-pub(in crate::kql) open spec fn in_all(tables: Seq<Tabled>, name: Text) -> bool {
-    forall|i: int| 0 <= i < tables.len() ==> has_column(#[trigger] tables[i].columns, name)
+pub(in crate::kql) open spec fn in_all(of: Seq<Seq<(Text, Type)>>, name: Text) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> has_column(#[trigger] of[i], name)
 }
 
-/// The known columns of a `union` of the first `n` tables: each name once, in
-/// the order it first stands, of the type every table gives it. `inner` keeps
-/// those every table has.
-pub(in crate::kql) open spec fn union_columns(all: Seq<Tabled>, n: nat, inner: bool) -> Seq<
-    (Text, Type),
->
+/// Whether no table has a column of this name.
+pub(in crate::kql) open spec fn in_none(of: Seq<Seq<(Text, Type)>>, name: Text) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> !has_column(#[trigger] of[i], name)
+}
+
+/// The names of some columns, and after them those of the first `m` of others that are new.
+pub(in crate::kql) open spec fn more_names(
+    done: Seq<Text>,
+    columns: Seq<(Text, Type)>,
+    m: nat,
+) -> Seq<Text>
+    decreases m,
+{
+    if 0 < m <= columns.len() {
+        let before = more_names(done, columns, (m - 1) as nat);
+        if before.contains(columns[m - 1].0) {
+            before
+        } else {
+            before.push(columns[m - 1].0)
+        }
+    } else {
+        done
+    }
+}
+
+/// The names of the columns of the first `n` tables, each once, in the order they first stand.
+pub(in crate::kql) open spec fn names_in(of: Seq<Seq<(Text, Type)>>, n: nat) -> Seq<Text>
     decreases n,
 {
-    if 0 < n <= all.len() {
-        let done = union_columns(all, (n - 1) as nat, inner);
-        done + all[n - 1].columns.filter(
-            |c: (Text, Type)|
-                !has_column(done, c.0) && !clashes(all, c.0) && (!inner || in_all(all, c.0)),
-        )
+    if 0 < n <= of.len() {
+        more_names(names_in(of, (n - 1) as nat), of[n - 1], of[n - 1].len())
     } else {
         Seq::empty()
     }
 }
 
-/// The names of the columns `unioned` gives no name of its own to: those that
-/// the tables give two types.
-pub(in crate::kql) open spec fn renames_clashes(
-    all: Seq<Tabled>,
-    naming: spec_fn(int, Text) -> Text,
-    known: Seq<(Text, Type)>,
-) -> bool {
-    &&& forall|i: int, name: Text|
-        0 <= i < all.len() && clashes(all, name) ==> !has_column(known, #[trigger] naming(i, name))
-            && !own(naming(i, name))
-    &&& forall|i: int, a: Text, b: Text|
-        0 <= i < all.len() && clashes(all, a) && clashes(all, b) && a != b ==> #[trigger] naming(
-            i,
-            a,
-        ) != #[trigger] naming(i, b)
-}
-
-/// A row of the table with this number of a `union`: every column under its
-/// own name, of the known ones those alone where `inner`, a column of two
-/// types under its name of `naming`, and the leg's name in `tag`.
-pub(in crate::kql) open spec fn union_row(
-    all: Seq<Tabled>,
-    i: int,
-    row: Record,
-    known: Seq<(Text, Type)>,
-    inner: bool,
-    naming: spec_fn(int, Text) -> Text,
-    tag: Option<(Text, Text)>,
-    out: Record,
-) -> bool {
-    let t = all[i];
-    let tagged = |name: Text| tag matches Some((column_name, _)) && name == column_name;
-    &&& forall|name: Text|
-        #![trigger column(Value::Map(out), name)]
-        !own(name) && !tagged(name) ==> column(Value::Map(out), name) == if clashes(all, name) {
-            Value::Missing
-        } else if inner && !has_column(known, name) {
-            Value::Missing
+/// The types that some tables give a name, each once, in the order they first stand: those
+/// of `done`, and those of the first `m` of these columns.
+pub(in crate::kql) open spec fn more_types(
+    done: Seq<Type>,
+    columns: Seq<(Text, Type)>,
+    name: Text,
+    m: nat,
+) -> Seq<Type>
+    decreases m,
+{
+    if 0 < m <= columns.len() {
+        let before = more_types(done, columns, name, (m - 1) as nat);
+        if columns[m - 1].0 != name || before.contains(columns[m - 1].1) {
+            before
         } else {
-            column(Value::Map(row), kept_as(t.stored, name))
-        } || (exists|c: Text| #[trigger]
-            naming(i, c) == name && clashes(all, c) && column(Value::Map(out), name) == column(
-                Value::Map(row),
-                kept_as(t.stored, c),
-            ))
-    &&& forall|k: int| 0 <= k < out.len() ==> !own((#[trigger] out[k]).0)
-    &&& match tag {
-        Some((column_name, called)) => column(Value::Map(out), column_name) == Value::Str(called),
-        None => true,
+            before.push(columns[m - 1].1)
+        }
+    } else {
+        done
     }
 }
 
-/// Whether `f` is the rows of the tables in turn, each row as [`union_row`]
-/// says, of outcomes `fates` of each table.
+/// The same of the first `n` tables.
+pub(in crate::kql) open spec fn types_in(of: Seq<Seq<(Text, Type)>>, name: Text, n: nat) -> Seq<
+    Type,
+>
+    decreases n,
+{
+    if 0 < n <= of.len() {
+        more_types(types_in(of, name, (n - 1) as nat), of[n - 1], name, of[n - 1].len())
+    } else {
+        Seq::empty()
+    }
+}
+
+/// A name with a number after it, itself for 0.
+pub(in crate::kql) open spec fn with_number(name: Text, n: nat) -> Text {
+    if n == 0 {
+        name
+    } else {
+        name + number_text(n)
+    }
+}
+
+/// Whether this is the first of `a`, `a1`, `a2`, … that no table has.
+pub(in crate::kql) open spec fn is_first_free(
+    of: Seq<Seq<(Text, Type)>>,
+    name: Text,
+    free: Text,
+) -> bool {
+    exists|n: nat| #[trigger]
+        with_number(name, n) == free && in_none(of, free) && forall|k: nat|
+            k < n ==> !in_none(of, #[trigger] with_number(name, k))
+}
+
+/// The name that a column of a table has after the `union`: its own, or, where the tables
+/// give it two types, with its type ("`a_long`"), and a number where some table has that
+/// already, as measured.
+pub(in crate::kql) open spec fn union_name(
+    of: Seq<Seq<(Text, Type)>>,
+    name: Text,
+    ty: Type,
+) -> Text {
+    if clashes(of, name) {
+        choose|free: Text| #[trigger]
+            is_first_free(of, name + "_"@ + super::super::values::type_name(ty), free)
+    } else {
+        name
+    }
+}
+
+/// What a name of the tables' columns becomes: one column for each type, in the place of the
+/// first. `inner` keeps those that every table has, of one type.
+pub(in crate::kql) open spec fn columns_for(
+    of: Seq<Seq<(Text, Type)>>,
+    name: Text,
+    inner: bool,
+) -> Seq<(Text, Type)> {
+    if inner && (clashes(of, name) || !in_all(of, name)) {
+        Seq::empty()
+    } else {
+        types_in(of, name, of.len()).map_values(|ty: Type| (union_name(of, name, ty), ty))
+    }
+}
+
+/// The columns that the first `n` names become.
+pub(in crate::kql) open spec fn columns_until(
+    of: Seq<Seq<(Text, Type)>>,
+    inner: bool,
+    n: nat,
+) -> Seq<(Text, Type)>
+    decreases n,
+{
+    let names = names_in(of, of.len());
+    if 0 < n <= names.len() {
+        columns_until(of, inner, (n - 1) as nat) + columns_for(of, names[n - 1], inner)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The known columns of a `union` of tables with these.
+pub(in crate::kql) open spec fn union_columns(of: Seq<Seq<(Text, Type)>>, inner: bool) -> Seq<
+    (Text, Type),
+> {
+    columns_until(of, inner, names_in(of, of.len()).len())
+}
+
+/// The texts among the first `n` columns that the query names: "a `string` is never null",
+/// so where a table has no such column it is "".
+pub(in crate::kql) open spec fn texts_among(
+    names: vstd::set::Set<Text>,
+    columns: Seq<(Text, Type)>,
+    n: nat,
+) -> Seq<Kept>
+    decreases n,
+{
+    if 0 < n <= columns.len() {
+        let before = texts_among(names, columns, (n - 1) as nat);
+        let (name, ty) = columns[n - 1];
+        if ty == Type::Str && names.contains(name) {
+            before.push(Kept { name, of: name, is_text: true })
+        } else {
+            before
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// A row of a table of a `union`, with each column that has another name after it under that
+/// name alone.
+pub(in crate::kql) open spec fn with_types_named(
+    of: Seq<Seq<(Text, Type)>>,
+    columns: Seq<(Text, Type)>,
+    row: Record,
+) -> Record {
+    if exists|m: int| 0 <= m < columns.len() && clashes(of, (#[trigger] columns[m]).0) {
+        let moved = columns.filter(|c: (Text, Type)| clashes(of, c.0));
+        over(
+            row.filter(|c: (Text, Value)| !(has_column(columns, c.0) && clashes(of, c.0))),
+            moved.map_values(
+                |c: (Text, Type)| (union_name(of, c.0, c.1), column(Value::Map(row), c.0)),
+            ),
+        )
+    } else {
+        row
+    }
+}
+
+/// A row of a table with these columns as the `union` has it: of columns `known`, those alone
+/// where `inner`, the name of its table in `tag`, and each text there.
+pub(in crate::kql) open spec fn union_row(
+    names: vstd::set::Set<Text>,
+    of: Seq<Seq<(Text, Type)>>,
+    columns: Seq<(Text, Type)>,
+    known: Seq<(Text, Type)>,
+    inner: bool,
+    tag: Option<(Text, Text)>,
+    row: Record,
+) -> Record {
+    let named = with_types_named(of, columns, row);
+    let kept = if inner {
+        only_columns(Map::empty(), named, names_of(known))
+    } else {
+        named
+    };
+    let tagged = match tag {
+        Some((column_name, called)) => with(kept, column_name, Value::Str(called)),
+        None => kept,
+    };
+    as_kql_has(texts_among(names, known, known.len()), tagged)
+}
+
+/// Whether a row of a table is this one with each column under its own name.
+pub(in crate::kql) open spec fn is_named_row(
+    stored: Map<Text, Text>,
+    row: Record,
+    out: Record,
+) -> bool {
+    if stored == Map::<Text, Text>::empty() {
+        out == row
+    } else {
+        is_plain(stored, row, out)
+    }
+}
+
+/// Whether `out` is a row of a table as the `union` has it. As after a `project`, it may lack
+/// a column that is null, and a list of one may be read as its element
+/// ([`same_but_nulls`]).
+pub(in crate::kql) open spec fn is_union_row(
+    names: vstd::set::Set<Text>,
+    of: Seq<Seq<(Text, Type)>>,
+    table: Tabled,
+    known: Seq<(Text, Type)>,
+    inner: bool,
+    tag: Option<(Text, Text)>,
+    row: Record,
+    out: Record,
+) -> bool {
+    exists|plain: Record| #[trigger]
+        is_named_row(table.stored, row, plain) && same_but_nulls(
+            out,
+            union_row(names, of, table.columns, known, inner, tag, plain),
+        )
+}
+
+/// The name of a table with a number in the column of `withsource`.
+pub(in crate::kql) open spec fn tag_of(tags: Option<(Text, Seq<Text>)>, i: int) -> Option<
+    (Text, Text),
+> {
+    match tags {
+        Some((column_name, names)) => Some((column_name, names[i])),
+        None => None,
+    }
+}
+
+/// Whether `f` is the rows of the tables in turn, each as [`is_union_row`] says, of outcomes
+/// `fates` of the tables and with the rows `rows` of each; or where some table stops, its stop.
 pub(in crate::kql) open spec fn union_gives(
+    names: vstd::set::Set<Text>,
     all: Seq<Tabled>,
     known: Seq<(Text, Type)>,
     inner: bool,
-    naming: spec_fn(int, Text) -> Text,
     tags: Option<(Text, Seq<Text>)>,
     fates: Seq<Fate<Seq<Record>>>,
+    rows: Seq<Seq<Record>>,
     f: Fate<Seq<Record>>,
 ) -> bool {
     &&& fates.len() == all.len()
     &&& forall|i: int| 0 <= i < all.len() ==> (#[trigger] all[i].may)(fates[i])
-    &&& if exists|i: int| 0 <= i < fates.len() && (#[trigger] fates[i]) is Err {
-        exists|i: int|
-            0 <= i < fates.len() && (#[trigger] fates[i]) is Err && f == Err::<Seq<Record>, Stop>(
-                fates[i]->Err_0,
-            ) && forall|k: int| 0 <= k < i ==> (#[trigger] fates[k]) is Ok
+    &&& match f {
+        Err(stop) => exists|i: int|
+            0 <= i < fates.len() && #[trigger] fates[i] == Err::<Seq<Record>, Stop>(stop),
+        Ok(out) => {
+            &&& rows.len() == all.len()
+            &&& rows.flatten() == out
+            &&& forall|i: int|
+                0 <= i < all.len() ==> #[trigger] are_union_rows(
+                    names,
+                    all,
+                    known,
+                    inner,
+                    tags,
+                    fates[i],
+                    rows[i],
+                    i,
+                )
+        },
+    }
+}
+
+/// Whether these are the rows of the table with this number as the `union` has them.
+pub(in crate::kql) open spec fn are_union_rows(
+    names: vstd::set::Set<Text>,
+    all: Seq<Tabled>,
+    known: Seq<(Text, Type)>,
+    inner: bool,
+    tags: Option<(Text, Seq<Text>)>,
+    fate: Fate<Seq<Record>>,
+    rows: Seq<Record>,
+    i: int,
+) -> bool {
+    fate matches Ok(of) && of.len() == rows.len() && forall|j: int|
+        0 <= j < rows.len() ==> is_union_row(
+            names,
+            columns_in(all),
+            all[i],
+            known,
+            inner,
+            tag_of(tags, i),
+            of[j],
+            #[trigger] rows[j],
+        )
+}
+
+/// The rows that a `union` gives, one table after the other.
+pub(in crate::kql) open spec fn union_rows(
+    names: vstd::set::Set<Text>,
+    all: Seq<Tabled>,
+    known: Seq<(Text, Type)>,
+    inner: bool,
+    tags: Option<(Text, Seq<Text>)>,
+) -> Rows {
+    |f: Fate<Seq<Record>>|
+        exists|fates: Seq<Fate<Seq<Record>>>, rows: Seq<Seq<Record>>| #[trigger]
+            union_gives(names, all, known, inner, tags, fates, rows, f)
+}
+
+/// What the last of some tables gave names to.
+pub(in crate::kql) open spec fn last_given(q: Asked, all: Seq<Tabled>) -> Map<
+    nat,
+    super::super::Bound,
+> {
+    if all.len() > 0 {
+        all.last().given
     } else {
-        f matches Ok(out) && exists|rows: Seq<Seq<Record>>| #[trigger]
-            rows.flatten() == out && rows.len() == all.len() && forall|i: int|
-                0 <= i < all.len() ==> (#[trigger] rows[i]).len() == fates[i]->Ok_0.len() && forall|
-                    j: int,
-                |
-                    0 <= j < rows[i].len() ==> union_row(
-                        all,
-                        i,
-                        fates[i]->Ok_0[j],
-                        known,
-                        inner,
-                        naming,
-                        match tags {
-                            Some((column_name, names)) => Some((column_name, names[i])),
-                            None => None,
-                        },
-                        #[trigger] rows[i][j],
-                    )
+        q.given
     }
 }
 
 /// "`union`": the rows of every table, in every order. A column that not
-/// every table has is null where a table lacks it; `kind=inner` keeps the
+/// every table has is null where a table lacks it, a `string` ""; a name that the tables give
+/// two types is a column for each ([`union_name`]); `kind=inner` keeps the
 /// columns every table has; `withsource=T` names each row's table in `T`.
-/// Known difference: where the tables give a name two types, see the module.
 pub(in crate::kql) open spec fn unioned(
     q: Asked,
     all: Seq<Tabled>,
     inner: bool,
     tags: Option<(Text, Seq<Text>)>,
 ) -> Tabled {
-    let known = union_columns(all, all.len(), inner);
-    let open = (exists|i: int| 0 <= i < all.len() && (#[trigger] all[i]).open) || exists|name: Text|
-     #[trigger]
-        clashes(all, name);
-    if inner && open {
+    let columns = union_columns(columns_in(all), inner);
+    let known = match tags {
+        Some((column_name, _)) => tag_first(columns, column_name),
+        None => columns,
+    };
+    let open = exists|i: int| 0 <= i < all.len() && (#[trigger] all[i]).open;
+    let plain = Tabled {
+        columns: known,
+        open,
+        stored: Map::empty(),
+        may: in_any_order(union_rows(q.names, all, known, inner, tags)),
+        given: last_given(q, all),
+    };
+    if tags matches Some((column_name, _)) && (has_column(columns, column_name) || !in_none(
+        columns_in(all),
+        column_name,
+    )) {
+        // Kusto refuses the name of a column for the name of the table, as measured.
+        refused_table(plain)
+    } else if inner && open {
         // Which columns every table has, of tables whose columns are not all
         // known, no page here can say.
         Tabled {
             columns: Seq::empty(),
-            open: true,
-            stored: Map::empty(),
             may: boxed(q, "union"@, all.map_values(|t: Tabled| Seq::<Record>::empty())),
-            given: if all.len() > 0 {
-                all.last().given
-            } else {
-                q.given
-            },
+            ..plain
         }
     } else {
-        Tabled {
-            columns: match tags {
-                Some((column_name, _)) => tag_first(known, column_name),
-                None => known,
-            },
-            open: open && !inner,
-            stored: Map::empty(),
-            may: in_any_order(
-                |f: Fate<Seq<Record>>|
-                    exists|naming: spec_fn(int, Text) -> Text, fates: Seq<Fate<Seq<Record>>>|
-                     #[trigger]
-                        union_naming(all, known, inner, naming, tags, fates, f),
-            ),
-            given: if all.len() > 0 {
-                all.last().given
-            } else {
-                q.given
-            },
-        }
+        plain
     }
-}
-
-/// [`union_gives`] with names for the columns of two types.
-pub(in crate::kql) open spec fn union_naming(
-    all: Seq<Tabled>,
-    known: Seq<(Text, Type)>,
-    inner: bool,
-    naming: spec_fn(int, Text) -> Text,
-    tags: Option<(Text, Seq<Text>)>,
-    fates: Seq<Fate<Seq<Record>>>,
-    f: Fate<Seq<Record>>,
-) -> bool {
-    renames_clashes(all, naming, known) && union_gives(all, known, inner, naming, tags, fates, f)
 }
 
 /// The names of the tables of a `union` in `withsource`'s column.

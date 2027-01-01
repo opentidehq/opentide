@@ -17,8 +17,8 @@ use super::frame::{
     lemma_level, lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named,
     lemma_negated, lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of,
     lemma_placed, lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
-    lemma_untold_call, parts_of, signs_of, tells_compared, tells_listed, tells_searched, values_of,
-    walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
+    lemma_untold_call, parts_of, reads_alike, signs_of, tells_compared, tells_listed,
+    tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
@@ -1159,6 +1159,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     pub(super) fn takes_value(&mut self, made: &Expressed) {
         self.takes_all_of(match made {
@@ -1174,6 +1175,7 @@ impl Kql<'_> {
             final(self).s.large() == old(self).s.large(),
             final(self).s.named() == old(self).s.named(),
             final(self).work == old(self).work,
+            reads_alike(*old(self), *final(self)),
     )]
     pub(super) fn enter(&mut self, name: &str, at: ByteSpan) {
         self.s.enter(name, at, "query");

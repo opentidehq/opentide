@@ -155,3 +155,54 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(made.contains(keys), "{made}");
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
+
+/// A `union` is the rows of each of its tables, each text that the query names being "" where
+/// a table has none.
+#[test]
+fn a_union_is_the_rows_of_its_tables_with_every_text_there() {
+    for query in [
+        "SigninLogs | project AppId | union (SigninLogs | project UserId)",
+        "union (SigninLogs | project AppId), (SigninLogs | project UserId)",
+        "let a = SigninLogs | project AppId; let b = SigninLogs | project UserId; union a, b",
+    ] {
+        let made = module(query);
+        assert_eq!(made.matches("\"node\":\"union\"").count(), 1, "{made}");
+        let texts = "\"set\":[[\"AppId\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"AppId\"},{\"const\":\"\"}]}],[\"UserId\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"UserId\"},{\"const\":\"\"}]}]]";
+        assert!(made.contains(texts), "{made}");
+    }
+    assert!(!module("union (SigninLogs | project AppId)").contains("\"node\":\"union\""));
+}
+
+/// A column of two types is two, `kind=inner` keeps what every table has, and `withsource`
+/// says which table a row is of.
+#[test]
+fn a_union_of_other_columns_names_them_as_kusto_does() {
+    let made = module("SigninLogs | project a = 1 | union (SigninLogs | project a = 'x')");
+    assert!(
+        made.contains("[\"a_long\",{\"field\":\"a\"}]")
+            && made.contains("[\"a_string\",{\"field\":\"a\"}]"),
+        "{made}"
+    );
+    let made = module(
+        "SigninLogs | project AppId, a = 1 | union kind=inner withsource=t (SigninLogs | project AppId, b = 2)",
+    );
+    assert!(made.contains("\"keep\":[\"t\",\"AppId\"]"), "{made}");
+    assert!(
+        made.contains("[\"t\",{\"const\":\"union_arg0\"}]")
+            && made.contains("[\"t\",{\"const\":\"union_arg1\"}]"),
+        "{made}"
+    );
+}
+
+/// The table of a `let` is made once and read by its name wherever the query names it.
+#[test]
+fn a_let_that_is_read_twice_is_one_plan() {
+    let made = module("let a = SigninLogs | project AppId; a | where AppId == 'x' | union a");
+    assert_eq!(
+        made.matches("{\"node\":\"ref\",\"plan\":\"let::a\"")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+}

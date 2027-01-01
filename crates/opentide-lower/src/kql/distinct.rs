@@ -643,6 +643,7 @@ pub(in crate::kql) open spec fn is_distinct(
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& exists|keys: Seq<(String, Term)>| #[trigger]
         keys_are(keys, columns) && is_node(
             to.plan.formal(),
