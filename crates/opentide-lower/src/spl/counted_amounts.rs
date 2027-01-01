@@ -405,6 +405,7 @@ pub(in crate::spl) proof fn lemma_amounts(known: Column, v: Value)
             &&& are_bare(read)
             &&& are_unclocked(read)
             &&& numbers_in(read, false) == numbers_in(values_of(v), false)
+            &&& read.len() == values_of(v).len()
         }),
 {
     hide(amount);

@@ -1,6 +1,6 @@
 //! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev`, `var`, `earliest`,
-//! `latest`, `first`, `last` and `list` of the fields that it names, and of `count(eval(…))` of a
-//! condition, by the fields that it names.
+//! `latest`, `first`, `last`, `list`, `percN` and `pN` of the fields that it names, and of
+//! `count(eval(…))` of a condition, by the fields that it names.
 //!
 //! What is proved: the table has a row for each key, once, in the order of the keys' texts, and in
 //! it what the meaning's `stats` gives ([`counted`], through
@@ -8,12 +8,15 @@
 //! what `dc` and `values` read is one: 5 and `"5"` are one key, and 10 comes before 9.
 //!
 //! Left out of what is said, by name ([`told_stats`]):
-//! - every other function, a pattern, and an option;
+//! - `exactpercN`, `median`, `range`, `sumsq`, `estdc`, `earliest_time` and `latest_time`, a pattern,
+//!   and an option;
+//! - a percentile of a share that is no whole number from 1 to 99 (`perc99.9`, `p05`), and one
+//!   beside rows (`eventstats`);
 //! - `eval(…)` of what is no condition, or with another function than `count`;
 //! - a function that is not written in small letters;
 //! - one function of one text that is asked for twice;
 //! - a key that is a time, which stays one;
-//! - `sum`, `avg` and a spread of a time, and `min` and `max` of a field that may hold texts;
+//! - `sum`, `avg`, a spread and a percentile of a time, and `min` and `max` of a field that may hold texts;
 //! - `earliest` and `latest` of rows whose `_time` is not known to be a time;
 //! - `first`, `last` and `list` of a table whose order nobody says
 //!   ([`turns_known`](super::counted_turns::turns_known)), and beside rows (`eventstats`);
@@ -22,7 +25,8 @@
 //!   one without a field.
 //!
 //! Out of reach ([`stats_in_reach`]) is a row that a condition is not proved of, a table
-//! whose field has more texts than a list can be counted to, and a sum past 64 bits or a double. So
+//! whose field has more texts than a list can be counted to, a sum past 64 bits or a double, and a
+//! percentile of more than 100 values ([`few_enough`](super::counted_shares::few_enough)). So
 //! is a `list` of a table where two rows of different values tie in its order
 //! ([`lists_settled`](super::counted_lists::lists_settled)): a module puts them in any order, for
 //! each aggregate and group by itself, and Splunk has one order of the rows.
@@ -38,6 +42,8 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::real_value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
@@ -65,8 +71,13 @@ use super::counted_flow::{
     reads_last, reads_numbers, reads_plain, reads_texts, runs_by, texts_read,
 };
 use super::counted_listing::listing;
+use super::counted_percents::percents_of;
+#[cfg(verus_keep_ghost)]
+use super::counted_percents::{lemma_percents, percents};
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
+#[cfg(verus_keep_ghost)]
+use super::counted_shares::lemma_share_read;
 #[cfg(verus_keep_ghost)]
 use super::counted_spreads::{is_spread, lemma_spread_read};
 #[cfg(verus_keep_ghost)]
@@ -114,7 +125,7 @@ use super::stopped::{carries, has_no_element};
 use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Choice, Keys, Order, Predicate, Term};
+use crate::form::{Agg, Aggregate, Choice, Keys, Order, Predicate, Term, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
     aggregate_json, aggregates_under, is_node, lemma_agg_plain, lemma_aggregate_says,
@@ -130,7 +141,7 @@ use crate::told::plans::Ground;
 use crate::told::repeated::by_value;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::{Dir, ListKey, MissingKey, OfOne, OnEmpty, Over, Place};
+use crate::words::{Dir, ListKey, Method, MissingKey, OfOne, OnEmpty, Over, Place};
 
 /// The names, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -174,6 +185,8 @@ pub(super) enum Word {
     Last,
     /// `list`.
     List,
+    /// `perc95`, `p95`, and how many percent.
+    Share(u8),
 }
 
 #[verus_verify]
@@ -205,7 +218,7 @@ impl Word {
                 | (Self::First, Self::First)
                 | (Self::Last, Self::Last)
                 | (Self::List, Self::List)
-        )
+        ) || matches!((self, other), (Self::Share(a), Self::Share(b)) if a == b)
     }
 
     /// Whether it goes by the time of the rows.
@@ -230,7 +243,7 @@ impl Word {
     #[verus_spec(r =>
         ensures
             r == {
-                &&& self is Sum || self is Mean || self.spreads() ==> !(kind is Time)
+                &&& self is Sum || self is Mean || self is Share || self.spreads() ==> !(kind is Time)
                 &&& self is Least || self is Greatest ==> kind is Time || kind is Num
             },
     )]
@@ -241,7 +254,8 @@ impl Word {
             | Self::Deviation
             | Self::DeviationAll
             | Self::Variance
-            | Self::VarianceAll => !matches!(kind, Kind::Time),
+            | Self::VarianceAll
+            | Self::Share(_) => !matches!(kind, Kind::Time),
             Self::Least | Self::Greatest => matches!(kind, Kind::Time | Kind::Num),
             Self::Count
             | Self::Distinct
@@ -300,6 +314,7 @@ impl Word {
             Word::First => Function::First,
             Word::Last => Function::Last,
             Word::List => Function::List,
+            Word::Share(n) => Function::Percentile(real_value(n as int, 1)),
         }
     }
 
@@ -332,7 +347,8 @@ pub(in crate::spl) open spec fn are_fit(asks: Seq<Ask>) -> bool {
 
 /// Whether one does.
 pub(in crate::spl) open spec fn is_fit(ask: Ask) -> bool {
-    ask.of is If ==> ask.word is Count
+    &&& ask.of is If ==> ask.word is Count
+    &&& ask.word matches Word::Share(n) ==> 0 < n < 100
 }
 
 /// Some of them.
@@ -342,12 +358,13 @@ pub(in crate::spl) open spec fn asked_all(asks: Seq<Ask>) -> Seq<Asked> {
 
 // ---- What is said
 /// Whether a word is a function that is proved.
-pub open spec fn is_word(w: Text) -> bool {
+pub(in crate::spl) open spec fn is_word(w: Text) -> bool {
     ||| w == "count"@ || w == "c"@ || w == "dc"@ || w == "distinct_count"@ || w == "values"@
     ||| w == "sum"@ || w == "avg"@ || w == "mean"@ || w == "min"@ || w == "max"@
     ||| w == "stdev"@ || w == "stdevp"@ || w == "var"@ || w == "varp"@
     ||| w == "earliest"@ || w == "latest"@ || w == "first"@ || w == "last"@
     ||| w == "list"@
+    ||| percents(w) is Some
 }
 
 /// Whether a name is one of a field.
@@ -529,6 +546,7 @@ pub(in crate::spl) proof fn lemma_words()
         is_word(name@) ==> r is Some,
         r matches Some(w) ==> function(name@) == Some(w.function()),
         r matches Some(w) ==> (w is Count <==> name@ == "count"@ || name@ == "c"@),
+        r matches Some(Word::Share(n)) ==> 0 < n < 100,
 )]
 fn word(name: &str) -> Option<Word> {
     proof! {
@@ -570,7 +588,8 @@ fn word(name: &str) -> Option<Word> {
     } else if name == "list" {
         Some(Word::List)
     } else {
-        None
+        let n = percents_of(name)?;
+        Some(Word::Share(n))
     }
 }
 
@@ -783,7 +802,9 @@ pub(super) fn are_asks(asks: &[Ask], names: &[String], table: &Table, beside: bo
         if !read || (ask.word.timed() && !is_timely(table)) {
             return false;
         }
-        if (beside && (ask.word.turns() || listed)) || (listed && several) {
+        if (beside && (ask.word.turns() || listed || matches!(ask.word, Word::Share(_))))
+            || (listed && several)
+        {
             return false;
         }
         if among(names, &ask.name) {
@@ -1411,6 +1432,11 @@ fn aggregate(
             proof! { assert(reads_numbers(*me, *table, of@, term)); }
             spread(me, ask, name, term, table)
         }
+        Word::Share(n) => {
+            let term = amounts(field.term, field.kind);
+            proof! { assert(reads_numbers(*me, *table, of@, term)); }
+            share(me, ask, name, term, table, n)
+        }
         Word::Earliest | Word::Latest => at_a_time(me, ask, name, field, table),
         Word::First | Word::Last => in_its_turn(me, ask, name, field, table),
         Word::List => in_a_row(me, ask, name, &field, table),
@@ -1553,6 +1579,36 @@ fn spread(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Ag
     proof! {
         assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), name@, Source::Of(t), a) by {
             lemma_spread_read(cols_of(*table), ask.asked(), name@, made, t, r.formal(), a);
+        }
+        assert(is_made(*me, *table, ask.asked(), name@, Source::Of(t), r));
+    }
+    r
+}
+
+/// `perc95(f)`: the value below which so many percent of a field's lie, exact of at most 100
+/// values.
+#[verus_spec(r =>
+    requires
+        is_fit(*ask),
+        ask.word == Word::Share(n),
+        ask.of matches What::Field(_, of) && reads_numbers(*me, *table, of@, term),
+    ensures
+        exists|t: Source| #[trigger] is_made(*me, *table, ask.asked(), name@, t, r),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the proof names them")
+)]
+fn share(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table, n: u8) -> Aggregate {
+    proof_decl! { let ghost t = term; }
+    let agg = Agg::Percentile(term, int(i64::from(n)), Choice::of(Method::Linear));
+    proof_decl! { let ghost made = agg; }
+    let one = Aggregate::new(name, agg).with("elements", "each");
+    proof_decl! { let ghost first = one.formal(); }
+    let r = one.estimate(Some(("exact_up_to", int(100))));
+    proof! {
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), name@, Source::Of(t), a) by {
+            lemma_share_read(cols_of(*table), ask.asked(), name@, made, t, n as int, first, r.formal(), a);
         }
         assert(is_made(*me, *table, ask.asked(), name@, Source::Of(t), r));
     }
@@ -2244,6 +2300,11 @@ proof fn lemma_word_plain(w: Text)
         function(w)->0 is Count <==> w == "count"@ || w == "c"@,
 {
     hide(function);
+    hide(percents);
+    if percents(w) is Some {
+        lemma_percents(w);
+        return;
+    }
     lemma_words();
     letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest" "first" "last" "list"];
 }
