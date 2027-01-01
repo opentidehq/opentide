@@ -328,7 +328,6 @@ opentide-lower = [
     "esql::same",
     "esql::texts",
     "esql::texts_proof",
-    "esql::unsorted_proof",
     "esql::value",
   ],
   ["spl::expression"],
@@ -383,8 +382,11 @@ opentide-lower = [
     "spl::spread_told",
   ],
   [
+    "esql::looked",
+    "esql::looked_proof",
     "esql::metadata_proof",
     "esql::named_proof",
+    "esql::paired",
     "esql::several_proof",
     "esql::sources",
     "esql::sources_proof",
@@ -396,8 +398,10 @@ opentide-lower = [
     "esql::stats_values",
     "esql::stats_whole",
     "esql::steps",
+    "esql::tagged_proof",
     "esql::united",
     "esql::united_proof",
+    "esql::unsorted_proof",
     "esql::whole",
   ],
   [
@@ -437,7 +441,7 @@ enforce = false
 opentide-cli = 1
 opentide-connectors = 1
 opentide-cql = 34
-opentide-esql = 55
+opentide-esql = 80
 opentide-falco = 20
 opentide-kql = 13
 opentide-lower = 95

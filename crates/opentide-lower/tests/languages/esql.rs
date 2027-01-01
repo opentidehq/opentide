@@ -359,6 +359,43 @@ fn a_call_lowers_each_argument_once() {
     }
 }
 
+/// How many rows the end of a query keeps, with the limit that a rule gives it: 1,000 and at
+/// most 10,000, and ten times and a thousand times that after the `STATS` of a `TS`.
+#[test]
+fn a_series_that_is_aggregated_keeps_more_rows() {
+    let kept = |query: &str, limit: Option<u32>| {
+        let made = lower(query, Context { limit }).expect("it parses");
+        let module: serde_json::Value = serde_json::from_str(&made.module.write()).expect("JSON");
+        let main = &module["plans"]["main"];
+        let keep = if main["node"] == "keep" {
+            main
+        } else {
+            &main["input"]
+        };
+        keep["n"]["value"].as_u64()
+    };
+    for (query, limit, rows) in [
+        ("FROM m", None, 1_000),
+        ("FROM m", Some(100_000), 10_000),
+        ("FROM m | STATS c = COUNT(*) BY h", None, 1_000),
+        ("TS m", None, 1_000),
+        ("TS m | STATS c = COUNT(*) BY h", None, 10_000),
+        ("TS m | STATS c = COUNT(*) BY h", Some(100_000), 100_000),
+        (
+            "TS m | STATS c = COUNT(*) BY h",
+            Some(20_000_000),
+            10_000_000,
+        ),
+        (
+            "TS m | LIMIT 5000000 | STATS c = COUNT(*) BY h",
+            None,
+            10_000_000,
+        ),
+    ] {
+        assert_eq!(kept(query, limit), Some(rows), "{query} {limit:?}");
+    }
+}
+
 /// `null AND x` is null in the condition that chooses rows, and only there. A
 /// query after `IN` is read by itself: what it has changes nothing of the
 /// condition around it, and it takes nothing from there.

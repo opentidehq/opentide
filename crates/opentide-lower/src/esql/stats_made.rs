@@ -13,7 +13,7 @@
 #[cfg(verus_keep_ghost)]
 use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under, written_only};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Columns, kept};
+use super::meaning::Columns;
 #[cfg(verus_keep_ghost)]
 use super::stages::on;
 use opentide_core::ByteSpan;
@@ -55,7 +55,7 @@ use super::sorted::end;
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, is_read, singles};
 #[cfg(verus_keep_ghost)]
-use super::stages::{Told, asked, title};
+use super::stages::{Told, asked, reads_only, title};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
@@ -63,8 +63,8 @@ use super::stats_proof::ends::{end_ok, ends, gives_one, is_last, lemma_ends_apar
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type,
-    is_precision, lemma_precision_typed, only_of, only_ok, order_name, ranks, reads_one,
-    stats_ready, stats_row_ok, type_added, type_ranked, value_of,
+    is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name, ranks,
+    reads_one, stats_ready, stats_row_ok, type_added, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -781,6 +781,7 @@ proof fn lemma_tells_here(
     l: Lower<'_>,
     p: Predicate,
     of: Expr,
+    is_filter: bool,
     h: How,
     w: World,
     x: means::Predicate,
@@ -790,22 +791,18 @@ proof fn lemma_tells_here(
         is_read(h, w),
         l.aggs is None,
         h.t.text == l.text@,
-        truth_of(l, p, of, plain()),
+        truth_of(l, p, of, only_stands(is_filter)),
         !(of.says is Star || of.says is Options),
         says(p.formal(), x),
         singles_hold(asked(h.t, cols_of(l.env), here.row)),
-        covered(asked(h.t, cols_of(l.env), here.row), false, of),
-        steady_under(asked(h.t, cols_of(l.env), here.row), plain(), of),
-        said_of(asked(h.t, cols_of(l.env), here.row), of, plain()) is True <==> kept(
-            asked(h.t, cols_of(l.env), here.row),
-            of,
-        ),
+        covered(asked(h.t, cols_of(l.env), here.row), is_filter, of),
+        steady_under(asked(h.t, cols_of(l.env), here.row), only_stands(is_filter), of),
     ensures
-        tells(w, x, here, kept(asked(h.t, cols_of(l.env), here.row), of)),
+        tells(w, x, here, reads_only(asked(h.t, cols_of(l.env), here.row), is_filter, of)),
 {
     let q = asked(h.t, cols_of(l.env), here.row);
     assert(fits(l, q, w, here));
-    let truth = said_of(q, of, plain());
+    let truth = said_of(q, of, only_stands(is_filter));
     assert(stays_truth(w, p, here, truth));
     assert(elsewhere(here, here));
     assert(may_be(w, p, here, exact(truth)));
@@ -813,7 +810,7 @@ proof fn lemma_tells_here(
     reveal(tells);
     reveal(comes_to);
     assert forall|there: Scope| alike(there, here) implies (pred(w, x, there) matches Ok(u) && (
-    u is True <==> kept(q, of))) by {
+    u is True <==> reads_only(q, is_filter, of))) by {
         assert(exact(truth)(pred(w, x, there)));
     }
 }
@@ -880,6 +877,7 @@ proof fn lemma_reads_only(
     l: Lower<'_>,
     p: Predicate,
     of: Expr,
+    is_filter: bool,
     h: How,
     w: World,
     x: means::Predicate,
@@ -890,15 +888,14 @@ proof fn lemma_reads_only(
         is_read(h, w),
         l.aggs is None,
         h.t.text == l.text@,
-        truth_of(l, p, of, plain()),
+        truth_of(l, p, of, only_stands(is_filter)),
         !(of.says is Star || of.says is Options),
         says(p.formal(), x),
         singles(h.t, cols_of(l.env), rows),
         forall|k: int|
             0 <= k < rows.len() ==> {
                 let q = asked(h.t, cols_of(l.env), (#[trigger] rows[k]).row);
-                &&& covered(q, false, of) && steady_under(q, plain(), of)
-                &&& said_of(q, of, plain()) is True <==> kept(q, of)
+                &&& covered(q, is_filter, of) && steady_under(q, only_stands(is_filter), of)
             },
     ensures
         forall|here: Scope|
@@ -907,27 +904,26 @@ proof fn lemma_reads_only(
                 w,
                 x,
                 here,
-                kept(asked(h.t, cols_of(l.env), here.row), of),
+                reads_only(asked(h.t, cols_of(l.env), here.row), is_filter, of),
             ),
 {
     hide(covered);
     hide(steady_under);
     hide(is_read);
     hide(truth_of);
-    hide(said_of);
+    hide(reads_only);
     hide(singles_hold);
-    hide(kept);
     assert forall|here: Scope|
         #![trigger within(here, at)]
         within(here, at) && among(rows)(here.row) implies tells(
         w,
         x,
         here,
-        kept(asked(h.t, cols_of(l.env), here.row), of),
+        reads_only(asked(h.t, cols_of(l.env), here.row), is_filter, of),
     ) by {
         let k = choose|k: int| 0 <= k < rows.len() && (#[trigger] rows[k]).row == here.row;
         assert(singles_hold(asked(h.t, cols_of(l.env), rows[k].row)));
-        lemma_tells_here(l, p, of, h, w, x, here);
+        lemma_tells_here(l, p, of, is_filter, h, w, x, here);
     }
 }
 
@@ -958,8 +954,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
                 &&& forall|k: int|
                     0 <= k < rows.len() ==> {
                         let q = asked(t, cols, (#[trigger] rows[k]).row);
-                        &&& covered(q, false, of) && steady_under(q, plain(), of)
-                        &&& said_of(q, of, plain()) is True <==> kept(q, of)
+                        covered(q, f.is_filter, of) && steady_under(q, only_stands(f.is_filter), of)
                     }
             }
         }),
@@ -967,8 +962,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
     hide(covered);
     hide(steady);
     hide(steady_under);
-    hide(said_of);
-    hide(kept);
+    hide(reads_only);
     let f = stats.gives@[i];
     assert(field_ready(t, cols, stats, f));
     assert forall|k: int| 0 <= k < rows.len() implies {
@@ -980,7 +974,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
             call_in(f.value),
             (#[trigger] rows[k]).row,
         )
-        &&& f.only matches Some(c) ==> only_ok(t, cols, stats, rows, c, rows[k].row)
+        &&& f.only matches Some(c) ==> only_ok(t, cols, stats, rows, f.is_filter, c, rows[k].row)
     } by {
         assert(stats_row_ok(t, cols, stats, rows, rows[k].row));
     }
@@ -1123,7 +1117,12 @@ pub(super) proof fn lemma_call_reads(
         says_aggregate(of, a),
         only is None <==> stats.gives@[i].only is None,
         only matches Some(p) ==> exists|under: Lower<'_>| #[trigger]
-            of_rows(l, under) && truth_of(under, p, stats.gives@[i].only->Some_0, plain()),
+            of_rows(l, under) && truth_of(
+                under,
+                p,
+                stats.gives@[i].only->Some_0,
+                only_stands(stats.gives@[i].is_filter),
+            ),
         singles(h.t, cols_of(l.aggs->Some_0.env), rows),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(
@@ -1153,8 +1152,7 @@ pub(super) proof fn lemma_call_reads(
     hide(covered);
     hide(steady);
     hide(steady_under);
-    hide(said_of);
-    hide(kept);
+    hide(reads_only);
     hide(singles_hold);
     let cols = cols_of(l.aggs->Some_0.env);
     let f = stats.gives@[i];
@@ -1176,8 +1174,18 @@ pub(super) proof fn lemma_call_reads(
     }
     if let Some(p) = only {
         let under = choose|under: Lower<'_>| #[trigger]
-            of_rows(l, under) && truth_of(under, p, f.only->Some_0, plain());
-        lemma_reads_only(under, p, f.only->Some_0, h, w, a.condition->Some_0, at, rows);
+            of_rows(l, under) && truth_of(under, p, f.only->Some_0, only_stands(f.is_filter));
+        lemma_reads_only(
+            under,
+            p,
+            f.only->Some_0,
+            f.is_filter,
+            h,
+            w,
+            a.condition->Some_0,
+            at,
+            rows,
+        );
     }
 }
 
@@ -1230,7 +1238,12 @@ pub(super) proof fn lemma_list_reads(
         says_aggregate(of, a),
         only is None <==> stats.gives@[i].only is None,
         only matches Some(p) ==> exists|under: Lower<'_>| #[trigger]
-            of_rows(l, under) && truth_of(under, p, stats.gives@[i].only->Some_0, plain()),
+            of_rows(l, under) && truth_of(
+                under,
+                p,
+                stats.gives@[i].only->Some_0,
+                only_stands(stats.gives@[i].is_filter),
+            ),
         singles(h.t, cols_of(l.aggs->Some_0.env), rows),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(
@@ -1258,8 +1271,7 @@ pub(super) proof fn lemma_list_reads(
     hide(covered);
     hide(steady);
     hide(steady_under);
-    hide(said_of);
-    hide(kept);
+    hide(reads_only);
     hide(singles_hold);
     letters!["count" "min" "max"];
     assert("count"@[0] == 'c' && "min"@[0] == 'm' && "max"@[0] == 'm');
@@ -1281,8 +1293,18 @@ pub(super) proof fn lemma_list_reads(
     lemma_reads_value(under, v, c.args@[0], h, w, x, at, rows);
     if let Some(p) = only {
         let below = choose|below: Lower<'_>| #[trigger]
-            of_rows(l, below) && truth_of(below, p, f.only->Some_0, plain());
-        lemma_reads_only(below, p, f.only->Some_0, h, w, a.condition->Some_0, at, rows);
+            of_rows(l, below) && truth_of(below, p, f.only->Some_0, only_stands(f.is_filter));
+        lemma_reads_only(
+            below,
+            p,
+            f.only->Some_0,
+            f.is_filter,
+            h,
+            w,
+            a.condition->Some_0,
+            at,
+            rows,
+        );
     }
 }
 

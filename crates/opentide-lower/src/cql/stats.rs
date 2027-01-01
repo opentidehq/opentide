@@ -585,7 +585,7 @@ impl Lowerer<'_> {
         let number = if numeric {
             read
         } else {
-            self.at(Term::call("cast", vec![read]).with("to", "real"), call.at)
+            self.real_of_key(&read, call.at)
         };
         Some((number, numeric))
     }
@@ -798,7 +798,7 @@ impl Lowerer<'_> {
             if numeric {
                 read
             } else {
-                self.at(Term::call("cast", vec![read]).with("to", "real"), at)
+                self.real_of_key(&read, at)
             }
         } else {
             self.at(Term::field("$time", None), at)
@@ -848,7 +848,7 @@ impl Lowerer<'_> {
                     if numeric {
                         read
                     } else {
-                        of.at(Term::call("cast", vec![read]).with("to", "real"), call.at)
+                        of.real_of_key(&read, call.at)
                     }
                 }
             };
@@ -1038,7 +1038,7 @@ impl Lowerer<'_> {
                     return self.box_call(call, flow, at);
                 };
                 let (read, _) = self.read(&field, &flow.cols, at);
-                let number = self.at(Term::call("cast", vec![read]).with("to", "real"), at);
+                let number = self.real_of_key(&read, at);
                 let agg = if column == "_sum" {
                     Agg::Sum(number)
                 } else {

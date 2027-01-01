@@ -81,6 +81,10 @@ reason = "Two whole numbers divide to a whole number and any others do not, and 
 name = "lookup"
 reason = "The lookup index has a column of this name or it does not; where it has one, that column replaces the query's."
 
+[[open]]
+name = "union"
+reason = "One part of a FROM with subqueries gives this column a type, and another has it with the type of its index mapping or has no such field. Where the two types differ, Elasticsearch gives null in every row."
+
 # Commands -------------------------------------------------------------------
 
 [[row]]

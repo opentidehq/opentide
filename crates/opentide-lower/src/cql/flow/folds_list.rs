@@ -53,7 +53,7 @@ use super::folds_extreme::{a_number, extreme_kind, says_extreme};
 #[cfg(verus_keep_ghost)]
 use super::folds_mean::{mean_or_none, says_mean};
 #[cfg(verus_keep_ghost)]
-use super::folds_sum::{nothing_sum, says_sum, sum_of, summable};
+use super::folds_sum::{nothing_sum, says_sum, sum_of};
 #[cfg(verus_keep_ghost)]
 use super::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
@@ -451,7 +451,7 @@ pub proof fn lemma_column_gives(w: Worth, name: Text, q: Stated, read: Events, v
             }
         },
         Worth::Sum(f) => {
-            if summable(read, f) {
+            if plain_in(read, f) {
                 let xs = numbers_of(read, f);
                 if !none_rows(q.env, read) {
                     if v is Missing {
