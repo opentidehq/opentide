@@ -31,6 +31,9 @@ pub struct Pin {
     /// The modules that may hold no proof and no classification yet.
     #[serde(default)]
     pub modules: Modules,
+    /// The crates whose proofs still print warnings.
+    #[serde(default)]
+    pub warnings: Warnings,
     /// The formatter of what stays in `verus!`.
     pub verusfmt: Verusfmt,
     /// The documentation post-processor of the release.
@@ -132,6 +135,19 @@ pub struct Functions {
     /// For each crate, how many functions say `unproved(<cause>)`; a crate not listed has none.
     #[serde(default)]
     pub no: BTreeMap<String, usize>,
+}
+
+/// The `[warnings]` table ([`crate::warnings`]).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Warnings {
+    /// Whether a crate of `left` that is not at its number fails `cargo xtask verify`, or is only
+    /// printed.
+    pub enforce: bool,
+    /// For each crate, how many places have a warning; a crate not listed has none, which always
+    /// holds.
+    #[serde(default)]
+    pub left: BTreeMap<String, usize>,
 }
 
 /// The `[modules]` table.
