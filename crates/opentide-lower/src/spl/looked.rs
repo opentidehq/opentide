@@ -1669,6 +1669,7 @@ proof fn lemma_last_flow(
 }
 
 /// A column that the stage does not change stays.
+#[verifier::spinoff_prover]
 proof fn lemma_key_kept(
     me: Lowering,
     g: Ground,
