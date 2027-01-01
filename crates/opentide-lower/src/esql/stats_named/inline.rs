@@ -24,7 +24,25 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::super::columns_proof::flat_row;
 use super::super::expr::{Column, Columns, Env, Lower, Stands};
+#[cfg(verus_keep_ghost)]
+use super::super::fits::{cols_of, extends};
+#[cfg(verus_keep_ghost)]
+use super::super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::super::named_proof::{lemma_gives_once, only_table};
+#[cfg(verus_keep_ghost)]
+use super::super::staged::{How, gives, is_read, once_of, then};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::{Flow, Told, inline_command, title, titles};
+#[cfg(verus_keep_ghost)]
+use super::super::stats_over_proof::reads_alike;
+#[cfg(verus_keep_ghost)]
+use super::super::stats_proof::{stats_ready, stats_step};
+#[cfg(verus_keep_ghost)]
+use super::super::stats_whole::{covers_stats, quiet_keys, rows_ok};
 #[cfg(verus_keep_ghost)]
 use super::super::value::doubled;
 use super::super::value::{Val, stored};
@@ -37,7 +55,23 @@ use crate::made::lemma_dressed_plan;
 use crate::made::nodes::says_aggregate;
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::gives as term_gives;
 use crate::words::{OnEmpty, Truth};
+#[cfg(verus_keep_ghost)]
+use composed::{lemma_extends_split, lemma_extends_through, lemma_once_covers};
+#[cfg(verus_keep_ghost)]
+use given::rows_asked;
+#[cfg(verus_keep_ghost)]
+use looked::{key_values, stored_all, well_named};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::Json;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::value_at;
 
 /// A key of an `INLINE STATS`.
 #[verus_verify]
@@ -89,8 +123,40 @@ impl Lower<'_> {
         }
         Some(keys)
     }
+}
 
+#[verus_verify]
+impl Lower<'_> {
     /// An `INLINE STATS` of which a key may be a list.
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is None,
+            !old(self).env.series,
+        ensures
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
+                r is Some && lists_ready(
+                    h,
+                    *old(self),
+                    *final(self),
+                    plan.formal(),
+                    *stats,
+                    keys@,
+                    series,
+                    may,
+                ) ==> lists_give(
+                    r->0.formal(),
+                    How { t: h.t, named: final(self).s.named() },
+                    *old(self),
+                    *stats,
+                    keys@,
+                    series,
+                    may,
+                    rows_of(h.t, *old(self), *final(self)),
+                ),
+    )]
     fn inline_lists(
         &mut self,
         plan: Plan,
@@ -98,47 +164,266 @@ impl Lower<'_> {
         keys: Vec<KeyOf>,
         at: ByteSpan,
     ) -> Option<Plan> {
-        let env = same_env(&self.env);
-        self.named += 1;
-        let n = self.named;
-        let rows = self.s.plan(&once_name("rows", n), plan, true);
-        let groups = self.split_stats(rows.again(), stats, at)?;
-        let groups = self.s.plan(&once_name("groups", n), groups, true);
-        let found = std::mem::replace(&mut self.env, env);
-        let names = self.names_of(&stats.gives)?;
-        for name in &names {
-            let ty = found.column(name).ty;
-            let column = Column::made(name, ty, false);
-            self.env.columns.insert(name.clone(), column);
+        proof_decl! {
+            let ghost start = *self;
+            let ghost input = plan.formal();
         }
-        for key in &keys {
+        let mut env = same_env(&self.env);
+        self.named = self.named.wrapping_add(1);
+        let n = self.named;
+        let rows_name = once_name("rows", n);
+        proof_decl! { let ghost first_name = rows_name@; }
+        let rows = self.s.plan(&rows_name, plan, true);
+        proof_decl! {
+            let ghost pushed = *self;
+            let ghost read = rows.formal();
+        }
+        let again = rows.again();
+        proof! {
+            assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                #![trigger gives(input, h, cols_of(start.env), series, may)]
+                h.named == start.s.named() && gives(input, h, cols_of(start.env), series, may)
+                    && once_of(h.t, first_name) is Some implies gives(
+                read,
+                How { t: h.t, named: pushed.s.named() },
+                cols_of(start.env),
+                series,
+                only_table(cols_of(start.env), once_of(h.t, first_name)->Some_0, series, may),
+            ) by {
+                let more = How { t: h.t, named: pushed.s.named() };
+                assert(h.named.push((first_name, input)) =~= more.named);
+                lemma_gives_once(
+                    input,
+                    read,
+                    first_name,
+                    h,
+                    more,
+                    cols_of(start.env),
+                    series,
+                    may,
+                );
+            }
+            assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                #![trigger gives(input, h, cols_of(start.env), series, may)]
+                h.named == start.s.named() && gives(input, h, cols_of(start.env), series, may)
+                    && once_of(h.t, first_name) is Some && rows_ok(
+                    h.t,
+                    cols_of(start.env),
+                    *stats,
+                    once_of(h.t, first_name)->Some_0,
+                ) implies covers_stats(
+                read,
+                How { t: h.t, named: pushed.s.named() },
+                cols_of(start.env),
+                *stats,
+            ) by {
+                lemma_once_covers(
+                    read,
+                    How { t: h.t, named: pushed.s.named() },
+                    *stats,
+                    cols_of(start.env),
+                    once_of(h.t, first_name)->Some_0,
+                    series,
+                    may,
+                );
+            }
+        }
+        let groups = self.split_stats(again, stats, at);
+        proof! { lemma_extends_split(start, pushed, *self, first_name, input); }
+        let groups = groups?;
+        proof_decl! {
+            let ghost split = *self;
+            let ghost grouped = groups.formal();
+        }
+        let groups_name = once_name("groups", n);
+        proof_decl! { let ghost second_name = groups_name@; }
+        let groups = self.s.plan(&groups_name, groups, true);
+        proof_decl! {
+            let ghost named = *self;
+            let ghost found_ref = groups.formal();
+        }
+        proof! {
+            lemma_extends_through(start, pushed, split, *self, first_name, second_name, input, grouped);
+        }
+        std::mem::swap(&mut self.env, &mut env);
+        let found = env;
+        let names = self.names_of(&stats.gives)?;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                self.text@ == named.text@,
+                self.s.named() == named.s.named(),
+                self.names == named.names,
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            let ty = found.column(&names[i]).ty;
+            let column = Column::made(&names[i], ty, false);
+            self.env.columns.insert(names[i].clone(), column);
+            i += 1;
+        }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= keys@.len(),
+                self.text@ == named.text@,
+                self.s.named() == named.s.named(),
+                self.names == named.names,
+            decreases keys@.len() - k,
+        ))]
+        while k < keys.len() {
+            let key = &keys[k];
             let column = Column::made(&key.name, key.value.ty, key.value.one);
             self.env.columns.insert(key.name.clone(), column);
+            k += 1;
         }
         let place = self.s.place(at);
-        Some(joined(rows, groups, &keys, &names, place, self.s.via()))
+        let made = joined(rows, groups, &keys, &names, place, self.s.via());
+        proof! {
+            lemma_extends_through(start, pushed, split, *self, first_name, second_name, input, grouped);
+            assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                #![trigger gives(input, h, cols_of(start.env), series, may)]
+                lists_ready(h, start, *self, input, *stats, keys@, series, may) implies lists_give(
+                made.formal(),
+                How { t: h.t, named: self.s.named() },
+                start,
+                *stats,
+                keys@,
+                series,
+                may,
+                rows_of(h.t, start, *self),
+            ) by {
+                let cols = cols_of(start.env);
+                let n0 = start.s.named().len() as int;
+                assert(self.s.named()[n0] == (first_name, input));
+                assert(self.s.named().last() == (second_name, grouped));
+                let rows = rows_of(h.t, start, *self);
+                let mid = How { t: h.t, named: pushed.s.named() };
+                let after = How { t: h.t, named: split.s.named() };
+                let end = How { t: h.t, named: self.s.named() };
+                let only = only_table(cols, rows, series, may);
+                assert(gives(read, mid, cols, series, only));
+                assert(covers_stats(read, mid, cols, *stats));
+                let grouped_cols = cols_of(split.env);
+                let step = then(only, stats_step(h.t, *stats));
+                assert(h.t.text == pushed.text@);
+                assert(h.t.text == start.text@);
+                assert(after.named == split.s.named());
+                assert(pushed.aggs is None);
+                assert(!pushed.env.series);
+                assert(pushed.env == start.env);
+                assert(stats_ready(h.t, cols_of(pushed.env), *stats));
+                assert(quiet_keys(h.t, cols_of(pushed.env), *stats));
+                assert(gives(grouped, after, grouped_cols, false, step));
+                let table = once_of(h.t, second_name)->Some_0;
+                lemma_gives_once(
+                    grouped,
+                    found_ref,
+                    second_name,
+                    after,
+                    end,
+                    grouped_cols,
+                    false,
+                    step,
+                );
+                assert(h.named.push((first_name, input)).is_prefix_of(end.named));
+                lemma_gives_once(input, read, first_name, h, end, cols, series, may);
+                assert forall|p: means::Plan, w: World, at: Scope|
+                    says_plan(made.formal(), p) && is_read(end, w) && keys_say(
+                        h.t,
+                        cols,
+                        *stats,
+                        rows,
+                        owns(keys@),
+                        key_terms(keys@),
+                        w,
+                    ) implies #[trigger] rows_said(p, w, at, h.t, cols, *stats, rows, series, may) by {
+                    assert(module_names(names@) =~= stored_all(titles(h.t, stats.gives@))) by {
+                        assert forall|c: int| 0 <= c < names@.len() implies titles(
+                            h.t,
+                            stats.gives@,
+                        )[c] == (#[trigger] names@[c])@ by {
+                            assert(title(h.t, stats.gives@[c]) == Some(names@[c]@));
+                        }
+                    }
+                    assert(key_names(keys@) =~= stored_all(titles(h.t, stats.by@))) by {
+                        assert forall|c: int| 0 <= c < keys@.len() implies titles(h.t, stats.by@)[c]
+                            == (#[trigger] keys@[c]).name@ by {
+                            assert(title(h.t, stats.by@[c]) == Some(keys@[c].name@));
+                        }
+                    }
+                    composed::lemma_joined_rows(
+                        *stats,
+                        cols,
+                        series,
+                        may,
+                        rows,
+                        grouped_cols,
+                        table,
+                        end,
+                        w,
+                        p,
+                        at,
+                        read,
+                        found_ref,
+                        owns(keys@),
+                        key_terms(keys@),
+                    );
+                }
+            }
+        }
+        Some(made)
     }
 
     /// The names of some fields.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(names) ==> names@.len() == of@.len() && forall|t: Told, k: int|
+                t.text == self.text@ && 0 <= k < of@.len() ==> #[trigger] title(t, of@[k]) == Some(
+                    names@[k]@,
+                ),
+    )]
     fn names_of(&self, of: &[Field]) -> Option<Vec<String>> {
-        let mut names = Vec::new();
-        for field in of {
-            names.push(self.asked(field)?.name);
+        let mut names: Vec<String> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                names@.len() == i,
+                forall|t: Told, k: int|
+                    t.text == self.text@ && 0 <= k < i ==> #[trigger] title(t, of@[k]) == Some(
+                        names@[k]@,
+                    ),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            names.push(self.asked(&of[i])?.name);
+            i += 1;
         }
         Some(names)
     }
 }
 
 /// The same columns.
+#[verus_verify]
 fn same_env(of: &Env) -> Env {
-    let mut columns = Vec::new();
-    for (name, column) in &of.columns.0 {
+    let mut columns: Vec<(String, Column)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.columns.0@.len(),
+        decreases of.columns.0@.len() - i,
+    ))]
+    while i < of.columns.0.len() {
+        let (name, column) = &of.columns.0[i];
         let same = Column {
             stored: column.stored.clone(),
             ty: column.ty,
             one: column.one,
         };
         columns.push((name.clone(), same));
+        i += 1;
     }
     Env {
         columns: Columns(columns),
@@ -149,10 +434,139 @@ fn same_env(of: &Env) -> Env {
     }
 }
 
-/// The name of a plan that is evaluated once, by `format!`.
+/// The name of a plan that is evaluated once, by `format!`. Nothing is said of it: the proof
+/// holds whatever the name is.
+#[verus_verify(external_body)]
 fn once_name(what: &str, n: usize) -> String {
+    // unproved(library): `format!`.
     format!("{what}::{n}")
 }
+
+verus! {
+
+/// The table of the rows, which an `INLINE STATS` evaluates once: of the first plan that it
+/// names.
+spec fn rows_of(t: Told, before: Lower<'_>, after: Lower<'_>) -> Table {
+    once_of(t, after.s.named()[before.s.named().len() as int].0)->Some_0
+}
+
+/// What is asked of the query, of its rows and of the keys, for the rows of an `INLINE STATS`
+/// with a key that may be a list.
+spec fn lists_ready(
+    h: How,
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    of: Stats,
+    keys: Seq<KeyOf>,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+) -> bool {
+    let cols = cols_of(before.env);
+    let rows = rows_of(h.t, before, after);
+    &&& h.t.text == before.text@
+    &&& h.named == before.s.named()
+    &&& gives(
+        input,
+        h,
+        cols,
+        series,
+        may,
+    )
+    // The two plans that are evaluated once each have one table.
+    &&& once_of(h.t, after.s.named()[before.s.named().len() as int].0) is Some
+    &&& once_of(h.t, after.s.named().last().0) is Some
+    &&& of.by@.len() > 0
+    &&& stats_ready(h.t, cols, of)
+    &&& quiet_keys(h.t, cols, of)
+    &&& well_named(h.t, of)
+    &&& rows_ok(h.t, cols, of, rows)
+    &&& rows_asked(h.t, cols, rows, of)
+    &&& forall|i: int| 0 <= i < rows.len() ==> flat_row((#[trigger] rows[i]).row)
+    &&& keys.len() == of.by@.len()
+    &&& forall|k: int|
+        0 <= k < keys.len() ==> title(h.t, of.by@[k]) == Some((#[trigger] keys[k]).name@)
+}
+
+/// What is asked of the keys in a run: a term of a key that is set is worth on each row what
+/// the meaning says of the key, and a row has under a key that is its own column that.
+spec fn keys_say(
+    t: Told,
+    cols: meaning::Columns,
+    of: Stats,
+    rows: Table,
+    own: Seq<bool>,
+    terms: Seq<Json>,
+    w: World,
+) -> bool {
+    &&& forall|k: int, x: means::Term, here: Scope, i: int|
+        0 <= k < of.by@.len() && !own[k] && 0 <= i < rows.len() && here.row == (
+        #[trigger] rows[i]).row && #[trigger] says_term(terms[k], x) ==> #[trigger] term_gives(
+            w,
+            x,
+            here,
+            key_values(t, cols, of.by@, here.row)[k],
+        )
+    &&& forall|i: int, k: int|
+        0 <= i < rows.len() && 0 <= k < of.by@.len() && own[k] ==> value_at(
+            (#[trigger] rows[i]).row,
+            #[trigger] stored_all(titles(t, of.by@))[k],
+        ) == key_values(t, cols, of.by@, rows[i].row)[k]
+}
+
+/// The rows of a plan read as those that `inline_command` says of these, which may come in.
+spec fn rows_said(
+    p: means::Plan,
+    w: World,
+    at: Scope,
+    t: Told,
+    cols: meaning::Columns,
+    of: Stats,
+    rows: Table,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+) -> bool {
+    &&& may(Flow { cols, rows, series })
+    &&& table(w, p, at) matches Ok(out) && exists|bare: Flow|
+        {
+            &&& #[trigger] inline_command(t, of.by@, of.gives@, Flow { cols, rows, series }, bare)
+            &&& out.len() == bare.rows.len()
+            &&& forall|i: int|
+                0 <= i < out.len() ==> reads_alike(
+                    (#[trigger] out[i]).row,
+                    bare.rows[i].row,
+                    Seq::empty(),
+                ) && out[i].behind == bare.rows[i].behind
+        }
+}
+
+/// What the plan of an `INLINE STATS` with a key that may be a list gives: in every run where
+/// the keys are worth what they say, the rows are ones that may come in, and the plan gives
+/// what `inline_command` says of them.
+spec fn lists_give(
+    j: Json,
+    h: How,
+    before: Lower<'_>,
+    of: Stats,
+    keys: Seq<KeyOf>,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+    rows: Table,
+) -> bool {
+    let cols = cols_of(before.env);
+    &&& forall|p: means::Plan, w: World, at: Scope|
+        says_plan(j, p) && is_read(h, w) && keys_say(
+            h.t,
+            cols,
+            of,
+            rows,
+            owns(keys),
+            key_terms(keys),
+            w,
+        ) ==> #[trigger] rows_said(p, w, at, h.t, cols, of, rows, series, may)
+}
+
+} // verus!
 
 /// The names of the module for some columns.
 #[verus_spec(r =>

@@ -16,12 +16,15 @@ use opentide_semantics::value::{Record, Text, Value, over, value_at};
 use vstd::prelude::*;
 
 use super::super::super::columns_proof::{flat, flat_row, lemma_doubled_one, lemma_over_flat};
+use super::super::super::expr::Lower;
+use super::super::super::fits::extends;
 use super::super::super::meaning::Columns;
 use super::super::super::named_proof::only_table;
 use super::super::super::staged::{How, gives, gives_so, is_read, then};
 use super::super::super::stages::{Flow, Told, inline_command, titles};
 use super::super::super::stats_over_proof::reads_alike;
 use super::super::super::stats_proof::{named_in_order, stats_step};
+use super::super::super::stats_whole::{covers_stats, rows_ok};
 use super::found::is_finding;
 use super::given::{based, lemma_inline_rows, lemma_stats_those, reads_based, rows_asked};
 use super::looked::{are_those, key_values, lemma_based_at, lemma_titles, stored_all, well_named};
@@ -514,6 +517,9 @@ pub(super) proof fn lemma_joined_rows(
                 #[trigger] stored_all(titles(h.t, of.by@))[k],
             ) == key_values(h.t, cols, of.by@, rows[i].row)[k],
     ensures
+// The rows are rows that may come in.
+
+        may(Flow { cols, rows, series }),
         table(w, p, at) matches Ok(out) && exists|bare: Flow|
             {
                 &&& #[trigger] inline_command(
@@ -589,6 +595,7 @@ pub(super) proof fn lemma_joined_rows(
     let b = choose|b: Flow| #[trigger]
         only_table(cols, rows, series, may)(b) && stats_step(t, of)(b, after);
     assert(b == before);
+    assert(may(before));
     assert(named_in_order(grouped));
     assert forall|g: int| 0 <= g < grouped.len() implies flat_row((#[trigger] grouped[g]).row) by {
         assert(super::super::super::columns_proof::tidy_row(after.cols, after.rows[g].row));
@@ -733,6 +740,88 @@ pub(super) proof fn lemma_joined_rows(
         }
     }
     lemma_inline_rows(t, of, before, groups, said, grouped, w, p, at, full, drop, base);
+}
+
+// The two plans that are evaluated once ---------------------------------------------------
+/// The plan of a `ref` to the rows covers what the `STATS` asks, where the one table that it
+/// has does.
+pub(super) proof fn lemma_once_covers(
+    j: Json,
+    h: How,
+    of: Stats,
+    cols: Columns,
+    rows: Table,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(j, h, cols, series, only_table(cols, rows, series, may)),
+        rows_ok(h.t, cols, of, rows),
+    ensures
+        covers_stats(j, h, cols, of),
+{
+    reveal(gives);
+    reveal(covers_stats);
+    assert forall|p: means::Plan, w: World, at: Scope| says_plan(j, p) && is_read(h, w) implies (
+    #[trigger] table(w, p, at) matches Ok(found) ==> rows_ok(h.t, cols, of, found)) by {
+        assert(gives_so(p, h, w, at, cols, series, only_table(cols, rows, series, may)));
+    }
+}
+
+/// The plans that an `INLINE STATS` names stand after those that had names, the rows first
+/// and the groups last.
+pub(super) proof fn lemma_extends_through(
+    start: Lower<'_>,
+    pushed: Lower<'_>,
+    split: Lower<'_>,
+    end: Lower<'_>,
+    first: Text,
+    second: Text,
+    input: Json,
+    grouped: Json,
+)
+    requires
+        pushed.s.named() == start.s.named().push((first, input)),
+        pushed.names == start.names,
+        extends(pushed, split),
+        end.s.named() == split.s.named().push((second, grouped)),
+        end.names == split.names,
+    ensures
+        extends(start, end),
+        end.s.named()[start.s.named().len() as int] == (first, input),
+        end.s.named().last() == (second, grouped),
+{
+    let n = start.s.named().len() as int;
+    assert(split.s.named().subrange(0, pushed.s.named().len() as int) == pushed.s.named());
+    assert(split.s.named()[n] == split.s.named().subrange(0, n + 1)[n]);
+    assert forall|i: int| 0 <= i < n implies #[trigger] end.s.named()[i] == start.s.named()[i] by {
+        assert(split.s.named()[i] == split.s.named().subrange(0, n + 1)[i]);
+    }
+    assert(end.s.named().subrange(0, n) =~= start.s.named());
+}
+
+/// The same up to the groups.
+pub(super) proof fn lemma_extends_split(
+    start: Lower<'_>,
+    pushed: Lower<'_>,
+    split: Lower<'_>,
+    first: Text,
+    input: Json,
+)
+    requires
+        pushed.s.named() == start.s.named().push((first, input)),
+        pushed.names == start.names,
+        extends(pushed, split),
+    ensures
+        extends(start, split),
+{
+    let n = start.s.named().len() as int;
+    assert(split.s.named().subrange(0, pushed.s.named().len() as int) == pushed.s.named());
+    assert forall|i: int| 0 <= i < n implies #[trigger] split.s.named()[i]
+        == start.s.named()[i] by {
+        assert(split.s.named()[i] == split.s.named().subrange(0, n + 1)[i]);
+    }
+    assert(split.s.named().subrange(0, n) =~= start.s.named());
 }
 
 } // verus!
