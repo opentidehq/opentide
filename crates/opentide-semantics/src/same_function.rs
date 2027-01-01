@@ -16,14 +16,6 @@ use crate::kept::*;
 use crate::same::{lemma_parts, same};
 use crate::words::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
 same! {
     /// `lower`.
     lemma_lower(r, q, j) of [lower_form(r, j)] => [lower_form(q, canonical(j))],

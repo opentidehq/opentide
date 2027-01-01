@@ -23,14 +23,6 @@ use crate::same_term::{lemma_constant_kept, lemma_only_any};
 use crate::value::Text;
 use crate::words::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
 verus! {
 
 /// Readers that agree so deep do in what a value that nests so deep holds.
