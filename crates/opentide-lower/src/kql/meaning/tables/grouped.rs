@@ -926,6 +926,11 @@ pub(in crate::kql) open spec fn better(a: Value, b: Value, greatest: bool) -> bo
     }
 }
 
+/// Whether a place is that of a row of some, beside what an aggregate gives at it.
+pub(in crate::kql) open spec fn at_a_row(rows: Seq<Record>, i: int, ys: Seq<Fate<Value>>) -> bool {
+    0 <= i < rows.len()
+}
+
 /// Whether `f` is what an aggregate of several columns gives of a group:
 /// `arg_max(e, …)` the row with the greatest `e` (ties the engine picks; rows
 /// whose `e` is null count only where each is), `take_any(a, b)` one row's, `percentiles`
@@ -979,25 +984,19 @@ pub(in crate::kql) open spec fn several_of(
                             f == Ok::<Seq<Value>, Stop>(none_picked(q, t, e, gets))
                         } else if counted.len() == 0 {
                             // As measured: a row without one is taken where each is without.
-                            exists|i: int, ys: Seq<Fate<Value>>|
-                                0 <= i < rows.len() && #[trigger] picked_row(
-                                    q,
-                                    t,
-                                    e,
-                                    rows[i],
-                                    gets,
-                                    ys,
-                                    f,
-                                ) && ys.len() > 0 && ys[0] == xs[i]
+                            exists|i: int, ys: Seq<Fate<Value>>| #[trigger]
+                                at_a_row(rows, i, ys) && picked_row(q, t, e, rows[i], gets, ys, f)
+                                    && ys.len() > 0 && ys[0] == xs[i]
                         } else {
-                            exists|i: int, ys: Seq<Fate<Value>>|
-                                counted.contains(i) && (forall|j: int| #[trigger]
+                            exists|i: int, ys: Seq<Fate<Value>>| #[trigger]
+                                at_a_row(rows, i, ys) && counted.contains(i) && (forall|j: int|
+                                 #[trigger]
                                     counted.contains(j) ==> !better(
                                         xs[j]->Ok_0,
                                         xs[i]->Ok_0,
                                         greatest,
-                                    )) && #[trigger] picked_row(q, t, e, rows[i], gets, ys, f)
-                                    && ys.len() > 0 && ys[0] == xs[i]
+                                    )) && picked_row(q, t, e, rows[i], gets, ys, f) && ys.len() > 0
+                                    && ys[0] == xs[i]
                         }
                     },
                 }
@@ -1006,8 +1005,8 @@ pub(in crate::kql) open spec fn several_of(
                 // engine picks.
                 xs.len() == 0 && (rows.len() == 0 ==> f == Ok::<Seq<Value>, Stop>(
                     none_picked(q, t, e, gets),
-                )) && (rows.len() > 0 ==> exists|i: int, ys: Seq<Fate<Value>>|
-                    0 <= i < rows.len() && #[trigger] picked_row(q, t, e, rows[i], gets, ys, f))
+                )) && (rows.len() > 0 ==> exists|i: int, ys: Seq<Fate<Value>>| #[trigger]
+                    at_a_row(rows, i, ys) && picked_row(q, t, e, rows[i], gets, ys, f))
             }
         },
         _ => false,
@@ -1376,6 +1375,52 @@ pub(in crate::kql) open spec fn rows_of(
     )
 }
 
+/// Whether an aggregate takes a row whole: `arg_max(t, *)`.
+pub(in crate::kql) open spec fn takes_whole(aggs: Seq<Item>) -> bool {
+    exists|k: int| 0 <= k < aggs.len() && has_a_star(#[trigger] aggs[k])
+}
+
+/// The same of one.
+pub(in crate::kql) open spec fn has_a_star(it: Item) -> bool {
+    match super::item_expr(it) {
+        Some(e) => match e.says {
+            Says::Call(c) => gives_several(e) && has_star(c, c.args@.len() as int),
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// The columns by which the rows of a `summarize` are read.
+pub(in crate::kql) open spec fn shown_as(q: Asked, t: Tabled, s: Stage) -> Tabled
+    decreases s, 1nat, 2nat,
+{
+    Tabled { columns: summary_columns(q, t, s), open: false, stored: Map::empty(), ..t }
+}
+
+/// Whether rows show in each column what others do. A row that `*` takes whole is the row that
+/// the table had: a column that is null there may be absent, as it is in every row of a table, and
+/// what the table does not declare may be there, which no query can name.
+pub(in crate::kql) open spec fn shown_alike(
+    u: Tabled,
+    out: Seq<Record>,
+    made: Seq<Record>,
+) -> bool {
+    &&& out.len() == made.len()
+    &&& forall|g: int| 0 <= g < out.len() ==> shows_alike(u, #[trigger] out[g], made[g])
+}
+
+/// The same of one row.
+pub(in crate::kql) open spec fn shows_alike(u: Tabled, a: Record, b: Record) -> bool {
+    &&& opentide_semantics::value::in_order(a)
+    &&& forall|c: int|
+        0 <= c < u.columns.len() ==> super::cell(u, a, (#[trigger] u.columns[c]).0) == super::cell(
+            u,
+            b,
+            u.columns[c].0,
+        )
+}
+
 /// Whether `f` is what a `summarize` gives of these rows: one row of each
 /// group, with what each aggregate gives it.
 pub(in crate::kql) open spec fn summary_of(
@@ -1415,7 +1460,14 @@ pub(in crate::kql) open spec fn summary_of(
                     )
             &&& match stop_of(vs.flatten()) {
                 Some(stop) => f == Err::<Seq<Record>, Stop>(stop),
-                None => f == Ok::<Seq<Record>, Stop>(rows_of(names, keys.len(), ks, groups, vs)),
+                None => {
+                    let made = rows_of(names, keys.len(), ks, groups, vs);
+                    if takes_whole(aggs) {
+                        f matches Ok(out) && shown_alike(shown_as(q, t, s), out, made)
+                    } else {
+                        f == Ok::<Seq<Record>, Stop>(made)
+                    }
+                },
             }
         },
     }

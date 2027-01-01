@@ -45,12 +45,14 @@ use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
+use super::picked::{covers_picked, picked_by, picks_rows};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
 use super::spread::{are_lists, covers_expand};
+use super::tabular::picked::can_pick;
 use super::topped::covers_top;
 use super::tree::{Does, Expr, Item, Stage};
 use super::types::{Table, Type};
@@ -723,7 +725,12 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
     decreases of,
 {
     match of.is {
-        Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@),
+        Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@) || covers_picked(
+            q,
+            t,
+            keys@,
+            aggs@,
+        ),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
@@ -993,7 +1000,8 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             star,
             items@,
         ),
-        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@),
+        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
+            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@))),
         Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
             known(from.columns@),
             x,

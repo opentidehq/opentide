@@ -548,6 +548,25 @@ fn the_mean_of_no_number_is_a_box_that_says_so() {
     assert!(!times.contains("the mean of no value"), "{times}");
 }
 
+/// The row that `arg_max(t, *)` and `arg_min(t, *)` pick has the keys first, then the column it
+/// is picked by, then the others as the table has them: `distinct *` groups by them in turn.
+#[test]
+fn a_picked_row_has_its_keys_and_its_value_first() {
+    let table = "datatable(b:long,a:string,c:long,t:long)[1,'x',10,5]";
+    for agg in ["arg_max", "arg_min"] {
+        let made = module(&format!(
+            "{table} | summarize {agg}(t, *) by a | distinct *"
+        ));
+        let (_, keys) = made.split_once("\"node\":\"keep\"").expect("a keep");
+        let (_, keys) = keys.split_once("\"keys\":").expect("a group");
+        let at: Vec<usize> = ["a", "t", "b", "c"]
+            .iter()
+            .map(|name| keys.find(&format!("[\"{name}\",")).expect("a key"))
+            .collect();
+        assert!(at.is_sorted(), "{made}");
+    }
+}
+
 /// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
 /// so the text of a list is not that of a text.
 #[test]
