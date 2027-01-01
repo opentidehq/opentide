@@ -7,7 +7,8 @@
 //! the lowering that `read_first` gives (`is_made_of`), which reads the lines of `events` by
 //! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); `scan` makes one input of each
 //! variable that the query reads and `named_first` changes only the names beside it
-//! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. The rest of the file is pending #5246.
+//! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. Whether a `$e`, an `#e` or a
+//! count beside a literal asks for an event is what the meaning says (`lemma_leaf_forces`). The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
 use super::apart::stands_up;
@@ -23,6 +24,8 @@ use vstd::prelude::*;
 
 use super::clauses::written_of;
 use super::compare::Compare;
+#[cfg(verus_keep_ghost)]
+use super::compare::swapped;
 use super::fields::{self, Raw, Source};
 #[cfg(verus_keep_ghost)]
 use super::given::{gives_field, used_told};
@@ -33,6 +36,8 @@ use super::kinds::Typed;
 use super::lines::assigned;
 #[cfg(verus_keep_ghost)]
 use super::marked::{definitions_told, names_in};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::conditions::{forces, stands_for};
 use super::named::Named;
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
@@ -124,7 +129,14 @@ pub(super) struct Pair {
 }
 
 /// The variable an expression is about, and how.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        viewed(r) == (match part.is {
+            Kind::Variable(name) => Some((name@, false)),
+            Kind::Count(name) => Some((name@, true)),
+            _ => None,
+        }),
+)]
 pub(super) fn counted(part: &Part) -> Option<(String, bool)> {
     match &part.is {
         Kind::Variable(name) => Some((name.clone(), false)),
@@ -133,36 +145,69 @@ pub(super) fn counted(part: &Part) -> Option<(String, bool)> {
     }
 }
 
+/// The name of `#e`.
+#[verus_spec(r =>
+    ensures
+        name_viewed(r) == count_name(*part),
+)]
+fn count_named(part: &Part) -> Option<String> {
+    match counted(part) {
+        Some((name, true)) => Some(name),
+        _ => None,
+    }
+}
+
 /// Whether a condition also holds where its variable has no event, as `#e = 0`,
 /// `#e < 2` and `#e >= 0` do, and `$e` and `#e > 1` do not.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        viewed(r) == of_part(*part),
+)]
 pub(super) fn part_of(part: &Part) -> Option<(String, bool)> {
     match &part.is {
-        Kind::Variable(_) | Kind::Count(_) => Some((counted(part)?.0, false)),
-        Kind::Compare(left, sign, right, _) => compared_to_none(left, *sign, right, &|e| {
-            counted(e).filter(|(_, count)| *count).map(|(n, _)| n)
-        }),
+        Kind::Variable(name) | Kind::Count(name) => Some((name.clone(), false)),
+        Kind::Compare(left, sign, right, _) => compared_to_none(left, *sign, right, &count_named),
+        _ => None,
+    }
+}
+
+/// The number of a literal.
+#[verus_spec(r =>
+    ensures
+        r == int_of(*part),
+)]
+fn number(part: &Part) -> Option<i64> {
+    match part.is {
+        Kind::Int(n) => Some(n),
         _ => None,
     }
 }
 
 /// The number that `named` finds the name of, in a comparison with a literal,
 /// and whether the comparison holds of 0.
-// unproved(pending #5246)
-pub(super) fn compared_to_none(
+#[verus_spec(r =>
+    requires
+        forall|e: &Part| #[trigger] named.requires((e,)),
+    ensures
+        forall|f: spec_fn(Part) -> Option<Text>|
+            (forall|e: &Part, o: Option<String>| #[trigger]
+                named.ensures((e,), o) ==> name_viewed(o) == f(*e)) ==> viewed(r)
+                == #[trigger] compared(f, *left, sign, *right),
+)]
+pub(super) fn compared_to_none<N: Fn(&Part) -> Option<String>>(
     left: &Part,
     sign: Sign,
     right: &Part,
-    named: &dyn Fn(&Part) -> Option<String>,
+    named: &N,
 ) -> Option<(String, bool)> {
     let op = Compare::read(sign);
-    let number = |e: &Part| match e.is {
-        Kind::Int(n) => Some(n),
-        _ => None,
-    };
     let (name, op, n) = match (named(left), number(right)) {
         (Some(name), Some(n)) => (name, op, n),
-        _ => (named(right)?, op.swapped(), number(left)?),
+        _ => {
+            let name = named(right)?;
+            let n = number(left)?;
+            (name, op.swapped(), n)
+        }
     };
     let holds = match op {
         Compare::Eq => n == 0,
@@ -1408,3 +1453,106 @@ fn add_conjuncts<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
         proof! { assert(pointed(out@) =~= was + seq![*part]); }
     }
 }
+
+verus! {
+
+/// A name with what is said of it, as texts.
+pub(super) open spec fn viewed(r: Option<(String, bool)>) -> Option<(Text, bool)> {
+    match r {
+        Some(r) => Some((r.0@, r.1)),
+        None => None,
+    }
+}
+
+/// A name as a text.
+pub(super) open spec fn name_viewed(r: Option<String>) -> Option<Text> {
+    match r {
+        Some(name) => Some(name@),
+        None => None,
+    }
+}
+
+/// The name of `#e`.
+pub(super) open spec fn count_name(part: Part) -> Option<Text> {
+    match part.is {
+        Kind::Count(name) => Some(name@),
+        _ => None,
+    }
+}
+
+/// The number of a literal.
+pub(super) open spec fn int_of(part: Part) -> Option<i64> {
+    match part.is {
+        Kind::Int(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// Whether `0 <sign> n` holds.
+pub(super) open spec fn holds_of_zero(sign: Sign, n: i64) -> bool {
+    match sign {
+        Sign::Eq => n == 0,
+        Sign::Ne => n != 0,
+        Sign::Lt => 0 < n,
+        Sign::Le => 0 <= n,
+        Sign::Gt => 0 > n,
+        Sign::Ge => 0 >= n,
+    }
+}
+
+/// What [`compared_to_none`] gives where `f` names a side: the number on the left first.
+pub(super) open spec fn compared(
+    f: spec_fn(Part) -> Option<Text>,
+    left: Part,
+    sign: Sign,
+    right: Part,
+) -> Option<(Text, bool)> {
+    match (f(left), int_of(right)) {
+        (Some(name), Some(n)) => Some((name, holds_of_zero(sign, n))),
+        _ => match (f(right), int_of(left)) {
+            (Some(name), Some(n)) => Some((name, holds_of_zero(swapped(sign), n))),
+            _ => None,
+        },
+    }
+}
+
+/// What [`part_of`] gives.
+pub(super) open spec fn of_part(part: Part) -> Option<(Text, bool)> {
+    match part.is {
+        Kind::Variable(name) | Kind::Count(name) => Some((name@, false)),
+        Kind::Compare(left, sign, right, _) => compared(
+            |e: Part| count_name(e),
+            *left,
+            sign,
+            *right,
+        ),
+        _ => None,
+    }
+}
+
+/// Whether a part is `$e`, `#e`, or a comparison of which a literal is no negative number and
+/// that is not `#e < 0` (nor `0 > #e`), which never holds.
+pub(super) open spec fn plain_leaf(part: Part) -> bool {
+    match part.is {
+        Kind::Variable(_) | Kind::Count(_) => true,
+        Kind::Compare(left, sign, right, _) => {
+            &&& int_of(*left) matches Some(n) ==> n >= 0 && (n == 0 ==> sign != Sign::Gt)
+            &&& int_of(*right) matches Some(n) ==> n >= 0 && (n == 0 ==> sign != Sign::Lt)
+        },
+        _ => false,
+    }
+}
+
+/// A plain leaf forces a variable, as the meaning says it (`conditions::forces`), just where
+/// [`part_of`] gives a name that stands for the variable and says that the part does not hold
+/// without an event.
+pub(super) proof fn lemma_leaf_forces(query: Query, part: Part, var: Text)
+    requires
+        plain_leaf(part),
+    ensures
+        forces(query, part, var) <==> (of_part(part) matches Some((name, of_none)) && !of_none
+            && stands_for(query, name, var)),
+{
+}
+
+} // verus!
