@@ -96,7 +96,7 @@ use opentide_semantics::aggregate::{mean, percentile, total, variance};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, Tuple, behind, is_order};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{different, extreme, sorted};
+use opentide_semantics::function::{different, extreme, present, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{Group, as_keys, those};
 #[cfg(verus_keep_ghost)]
@@ -2526,16 +2526,35 @@ pub open spec fn stats_command(
 }
 
 /// What the aggregate `k` gives a row of an `INLINE STATS` with `BY`: the
-/// values of the groups that the row is in, each value of a list, no null
-/// (`InlineStats.java`, `RowInTableLookup`).
+/// values of the groups that the row is in, each value of a list, no null, also
+/// none that stands in a list (`InlineStats.java`, `RowInTableLookup`).
 pub open spec fn of_its_groups(groups: Seq<Group>, said: Seq<Seq<Value>>, row: int, k: int) -> Seq<
     Value,
 > {
-    read_values(
-        Seq::new(groups.len(), |g: int| g).filter(|g: int| groups[g].rows.contains(row)).map_values(
-            |g: int| said[g][k],
+    present(
+        read_values(
+            Seq::new(groups.len(), |g: int| g).filter(
+                |g: int| groups[g].rows.contains(row),
+            ).map_values(|g: int| said[g][k]),
         ),
     )
+}
+
+/// Whether these are the events behind a row of an `INLINE STATS`: those of the row, and of
+/// others only such as are behind a row of its groups. Elasticsearch names no events, so
+/// nothing says how many of those a row has.
+pub open spec fn behind_inline(
+    rows: Table,
+    groups: Seq<Group>,
+    row: int,
+    after: Set<Text>,
+) -> bool {
+    &&& rows[row].behind.subset_of(after)
+    &&& forall|e: Text| #[trigger]
+        after.contains(e) ==> rows[row].behind.contains(e) || exists|g: int|
+            0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(row) && behind(
+                those(rows, groups[g].rows),
+            ).contains(e)
 }
 
 /// The columns of the keys, set on a row's own.
@@ -2584,7 +2603,7 @@ pub open spec fn inline_command(
                 )
             &&& forall|i: int|
                 0 <= i < after.rows.len() ==> {
-                    &&& (#[trigger] after.rows[i]).behind == before.rows[i].behind
+                    &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
                     &&& exists|values: Seq<Value>|
                         {
                             &&& #[trigger] values.len() == gives.len()
@@ -4263,7 +4282,11 @@ proof fn case_inline_no_group(said: Seq<Seq<Value>>, row: int, k: int)
         of_its_groups(Seq::empty(), said, row, k).len() == 0,
 {
     reveal_with_fuel(Seq::filter, 2);
-    assert(Seq::new(0, |g: int| g) =~= Seq::<int>::empty());
+    let none = Seq::new(0, |g: int| g);
+    assert(none =~= Seq::<int>::empty());
+    let groups = Seq::<Group>::empty();
+    let values = none.filter(|g: int| groups[g].rows.contains(row)).map_values(|g: int| said[g][k]);
+    assert(values =~= Seq::<Value>::empty());
 }
 
 /// The first branch of a `FORK` is `fork1`.

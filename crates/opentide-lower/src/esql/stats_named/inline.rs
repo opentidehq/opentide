@@ -5,6 +5,8 @@
 //! are among its own.
 #[cfg(verus_keep_ghost)]
 mod found;
+#[cfg(verus_keep_ghost)]
+mod looked;
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Field, Says, Stats};
