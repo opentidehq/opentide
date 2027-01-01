@@ -213,6 +213,8 @@ mod windows;
 mod words;
 #[cfg(verus_keep_ghost)]
 mod zero;
+#[cfg(verus_keep_ghost)]
+mod zeroed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;

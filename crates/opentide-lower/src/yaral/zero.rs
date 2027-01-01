@@ -43,6 +43,7 @@ use super::Lowering;
 use super::carried::lemma_field_gives;
 use super::compare::{lemma_one_compared, single};
 use super::fields::Zero;
+use super::linked::agree;
 use super::meaning::asked::Typing;
 use super::meaning::equal;
 use super::meaning::fields::unspecified;
@@ -603,6 +604,34 @@ pub(super) proof fn lemma_zero_is_named(
             && is.filters@[k as int]@[g].formal() == filter.1.formal();
     lemma_zero_named(l, name, filter, is.filters@[k as int]@[g]);
     assert(zero_name(is.filters@[k as int]@[g]) == name);
+}
+
+/// Two values that are one key, neither a list, are zero values of a type or not alike.
+pub(super) proof fn lemma_agree_zero(a: Value, b: Value, of: Typing)
+    requires
+        agree(a, b),
+        !(a is List),
+        !(b is List),
+    ensures
+        is_zero(a, of) == is_zero(b, of),
+{
+    lemma_two_to(1074);
+    let unit = two_to(1074) as int;
+    assert forall|n: int| (#[trigger] (n * unit) == 0 <==> n == 0) by {
+        assert(n * unit == 0 <==> n == 0) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+    }
+    assert(0int * unit == 0) by (nonlinear_arith);
+    lemma_scaled_zero(0);
+    if let Value::Real(bits) = a {
+        lemma_scaled_zero(bits);
+    }
+    if let Value::Real(bits) = b {
+        lemma_scaled_zero(bits);
+    }
+    reveal_with_fuel(opentide_semantics::value::key, 2);
 }
 
 } // verus!
