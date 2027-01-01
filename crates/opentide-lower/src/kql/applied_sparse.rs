@@ -151,6 +151,11 @@ pub(in crate::kql) open spec fn agrees(
         ) && (as_map(made).contains_key(key) ==> as_map(made)[key] == as_map(row)[key])
 }
 
+/// Each of these rows is the expanded row but for the columns.
+spec fn all_agree(row: Record, rows: Seq<Record>, columns: Seq<(Text, Type)>) -> bool {
+    forall|i: int| 0 <= i < rows.len() ==> agrees(row, #[trigger] rows[i], columns)
+}
+
 /// A row with columns of another set on it.
 proof fn lemma_put(t: Tabled, sub: Tabled, into: Record, made: Record, n: nat)
     requires
@@ -523,8 +528,7 @@ proof fn lemma_stages_agree(
             (start.may)(g) ==> (g matches Ok(rows) ==> forall|i: int|
                 0 <= i < rows.len() ==> agrees(row, #[trigger] rows[i], columns)),
     ensures
-        f matches Ok(made) ==> forall|i: int|
-            0 <= i < made.len() ==> agrees(row, #[trigger] made[i], columns),
+        f matches Ok(made) ==> all_agree(row, made, columns),
         !after_stages(q, start, of, n).open,
         after_stages(q, start, of, n).stored == start.stored,
     decreases n,
@@ -604,60 +608,6 @@ proof fn lemma_stages_agree(
 }
 
 // ------------------------------------------------------------------ what `fits` asks
-/// Each row that the pipeline makes of what one row expands to agrees with that row.
-#[verifier::spinoff_prover]
-proof fn lemma_made_agrees(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    x: Expand,
-    of: Seq<Stage>,
-    row: Record,
-    r: Seq<Record>,
-    made: Seq<Record>,
-)
-    requires
-        s.is matches Does::Apply(one, stages, _) && one == x && stages@ == of,
-        adds_only(of),
-        plain_stages(q, t, x, of),
-        plain_columns(table_of(q, t, x, of, of.len()).columns),
-        t.stored == Map::<Text, Text>::empty(),
-        !t.open,
-        expands(q, t, s, row, Ok(r)),
-        run(q, t, x, of, of.len(), r)(Ok(made)),
-    ensures
-        forall|j: int|
-            0 <= j < made.len() ==> agrees(
-                row,
-                #[trigger] made[j],
-                table_of(q, t, x, of, of.len()).columns,
-            ),
-        !after_stages(q, sub_table(t, x, r), of, of.len()).open,
-        after_stages(q, sub_table(t, x, r), of, of.len()).stored == Map::<Text, Text>::empty(),
-{
-    hide(agrees);
-    let n = of.len();
-    let empty = sub_table(t, x, Seq::empty());
-    let columns = table_of(q, t, x, of, n).columns;
-    let start = sub_table(t, x, r);
-    assert(start == super::applied_rows::said_of(empty, exactly(Ok(r))));
-    lemma_same_shape_after(q, empty, start, of, n);
-    lemma_stages_within(q, empty, of, 0, n);
-    lemma_expanded(q, t, s, x, row, r, columns);
-    assert forall|k: int|
-        0 <= k < n && (
-        #[trigger] of[k]).is is Extend implies !super::meaning::tables::named::gives_many(of[k])
-        && !super::meaning::tables::named::refuses_items(
-        after_stages(q, start, of, k as nat).columns,
-        of[k],
-    ) by {
-        reveal(plain_stages);
-        assert(super::applied_rows::is_plain(table_of(q, t, x, of, k as nat), of[k]));
-        lemma_same_shape_after(q, empty, start, of, k as nat);
-    }
-    lemma_stages_agree(q, start, of, n, Ok(made), row, columns);
-}
-
 /// `mv-apply` of `where` and `extend` gives back each row that its pipeline made.
 pub(in crate::kql) proof fn lemma_gives_back(q: Asked, t: Tabled, s: Stage)
     requires
@@ -691,7 +641,21 @@ pub(in crate::kql) proof fn lemma_gives_back(q: Asked, t: Tabled, s: Stage)
             assert(start == super::applied_rows::said_of(empty, exactly(Ok(r))));
             lemma_same_shape_after(q, empty, start, of, n);
             lemma_stages_within(q, empty, of, 0, n);
-            lemma_made_agrees(q, t, s, x, of, row, r, made);
+            lemma_expanded(q, t, s, x, row, r, columns);
+            assert forall|k: int|
+                0 <= k < n && (
+                #[trigger] of[k]).is is Extend implies !super::meaning::tables::named::gives_many(
+                of[k],
+            ) && !super::meaning::tables::named::refuses_items(
+                after_stages(q, start, of, k as nat).columns,
+                of[k],
+            ) by {
+                reveal(plain_stages);
+                assert(super::applied_rows::is_plain(table_of(q, t, x, of, k as nat), of[k]));
+                lemma_same_shape_after(q, empty, start, of, k as nat);
+            }
+            lemma_stages_agree(q, start, of, n, Ok(made), row, columns);
+            assert(all_agree(row, made, columns));
             assert forall|k: int| 0 <= k < n implies !((#[trigger] of[k]).is is Sort) by {
                 assert(is_added(of[k]));
             }
