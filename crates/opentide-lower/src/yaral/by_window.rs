@@ -80,7 +80,7 @@ pub(super) open spec fn each_is(rows: Table, is: spec_fn(Tuple) -> bool) -> bool
 }
 
 /// Some rows that each stand for something do so together.
-proof fn lemma_some_along<B>(rows: Table, is: spec_fn(Tuple, B) -> bool) -> (ys: Seq<B>)
+pub(super) proof fn lemma_some_along<B>(rows: Table, is: spec_fn(Tuple, B) -> bool) -> (ys: Seq<B>)
     requires
         each_is(rows, |t: Tuple| exists|b: B| #[trigger] is(t, b)),
     ensures
@@ -124,8 +124,12 @@ proof fn lemma_met_spread(a: Table, b: Table, passes: spec_fn(Record, Record) ->
 }
 
 /// Each row of a join is one of the left with one of the right that it goes with.
-proof fn lemma_met_from(a: Table, b: Table, passes: spec_fn(Record, Record) -> bool, n: int) -> (at:
-    (int, int))
+pub(super) proof fn lemma_met_from(
+    a: Table,
+    b: Table,
+    passes: spec_fn(Record, Record) -> bool,
+    n: int,
+) -> (at: (int, int))
     requires
         0 <= n < met(a, b, passes, Clash::Left).len(),
     ensures
@@ -190,7 +194,7 @@ proof fn lemma_turned_filter(
 
 /// The rows of a join of which a test holds, where it holds of two rows as one if one test does
 /// of the left and one of the right, are the join of the rows of which those hold.
-proof fn lemma_met_filter(
+pub(super) proof fn lemma_met_filter(
     a: Table,
     b: Table,
     passes: spec_fn(Record, Record) -> bool,

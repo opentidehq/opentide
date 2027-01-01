@@ -19006,5 +19006,102 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "two events that may be absent, one of them only in another window",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($a.metadata.event_type)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events of the one and three of the other beside the event that has to be there are six rows. An event of another window is absent in this one, and leaves the rows of the others.",
+  "events": [
+   {
+    "time": "2026-01-01T00:01:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "time": "2026-01-01T00:03:00Z",
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "time": "2026-01-01T00:03:00Z",
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "time": "2026-01-01T00:03:00Z",
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "time": "2026-01-01T00:01:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "k"
+    }
+   },
+   {
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "k"
+    }
+   },
+   {
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "k"
+    }
+   },
+   {
+    "time": "2026-01-01T00:07:00Z",
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "n": 6,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "x": "k",
+    "n": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

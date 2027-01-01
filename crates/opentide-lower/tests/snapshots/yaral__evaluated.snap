@@ -1,5 +1,5 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-517 cases: 512 ran on both evaluators, 5 on the reference only
+518 cases: 513 ran on both evaluators, 5 on the reference only
      5  fit yaral:hop_step
