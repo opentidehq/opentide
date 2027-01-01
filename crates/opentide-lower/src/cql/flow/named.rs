@@ -29,7 +29,7 @@ use super::{May, Shape, all_alike, behind, each_by, flows};
 verus! {
 
 /// Each event given is the run of them.
-proof fn lemma_kept_all(events: Events)
+pub(in crate::cql) proof fn lemma_kept_all(events: Events)
     ensures
         kept_of(events.map_values(|e: Event| Some(e))) == events,
     decreases events.len(),

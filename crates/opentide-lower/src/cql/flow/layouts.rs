@@ -21,7 +21,9 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Layout, column_of, index_of, last_open, list_column, millis, read};
+use super::super::meaning::{
+    Layout, column_of, index_of, last_open, list_column, millis, numbered, read,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::Event;
 #[cfg(verus_keep_ghost)]
@@ -47,7 +49,7 @@ pub open spec fn array_of(cols: Layout, name: Text) -> Option<Text> {
 /// What a field holds, as `meaning::field` has it.
 pub open spec fn seen(cols: Layout, row: Record, name: Text) -> Value {
     let c = column_of(name);
-    if array_of(cols, name) is Some {
+    if array_of(cols, name) is Some && numbered(name) {
         match index_of(name) {
             Some(at) => one(
                 get(value_at(row, list_column(array_of(cols, name)->0)), Value::Int(at as int)),

@@ -5,6 +5,8 @@
 
 use opentide_core::ByteSpan;
 
+use crate::esql::value::stored;
+
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::Truth;
 
@@ -244,7 +246,7 @@ impl Lowerer<'_> {
                 } else {
                     vec![old, value]
                 };
-                (column.clone(), self.at(Term::call("coalesce", both), at))
+                (stored(column), self.at(Term::call("coalesce", both), at))
             })
             .collect::<Vec<_>>();
         if set.is_empty() {

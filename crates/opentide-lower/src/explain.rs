@@ -676,11 +676,36 @@ fn plain(of: &Json) -> String {
         };
         return format!("{}{down}{}", plain(by), rest(of, &["by", "dir"]));
     }
+    if let Some(it) = of_a_list(of) {
+        return it;
+    }
     let more = rest(of, &[]);
     format!(
         "{{{}}}",
         more.trim_start_matches(" (").trim_end_matches(')')
     )
+}
+
+/// A condition on the elements of a list, one of them, and the list of every column of the row.
+fn of_a_list(of: &Json) -> Option<String> {
+    for which in ["some", "every"] {
+        if let (Some(list), Some(each), Some(test)) =
+            (json_get(of, which), word(of, "as"), json_get(of, "where"))
+        {
+            let test = match plain(test) {
+                // Brackets say where the condition of one element ends.
+                several if listed(test, "all").len() + listed(test, "any").len() > 1 => {
+                    format!("({several})")
+                }
+                one => one,
+            };
+            return Some(format!("{which} {each} of {} where {test}", plain(list)));
+        }
+    }
+    if let Some(each) = word(of, "element") {
+        return Some(each.to_string());
+    }
+    (word(of, "row") == Some("columns")).then(|| "the row's columns".to_string())
 }
 
 /// A value that no document of the vendor gives.

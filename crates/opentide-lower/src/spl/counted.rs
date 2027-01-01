@@ -65,12 +65,12 @@ use super::columns::Columns;
 use super::columns::texts_of;
 use super::counted_amounts::{amounts, numbers_of};
 #[cfg(verus_keep_ghost)]
-use super::counted_flow::reads_numbered;
-#[cfg(verus_keep_ghost)]
 use super::counted_ends::{
     as_ended, by_time, first_of, has_time, lemma_first_of, lemma_words_ended,
 };
 use super::counted_ends::{at_an_end, first_value};
+#[cfg(verus_keep_ghost)]
+use super::counted_flow::reads_numbered;
 #[cfg(verus_keep_ghost)]
 use super::counted_flow::{
     all_few, asks_read, groups_of, is_ask, is_groups, lemma_groups_flow, reads_field, reads_first,

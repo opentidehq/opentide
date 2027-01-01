@@ -955,7 +955,8 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether one is called anywhere in an expression.
-    // unproved(pending #5246): it claims nothing; `walk` is an iterator.
+    // unproved(pending #5246): it claims nothing; `walk` is an iterator, and `AGGREGATES` differs from
+    // `outcomes::is_aggregate`, which has every `window.*`.
     #[verus_verify(external_body)]
     fn aggregates_among(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))

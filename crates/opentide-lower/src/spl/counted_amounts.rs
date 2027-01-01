@@ -11,18 +11,18 @@ use crate::told::doubles::lemma_small;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::nearest;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{is_number, leading, read_number, unsigned};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{present, trimmed_end, trimmed_start, type_name};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::nearest;
+#[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{is_number, leading, read_number, unsigned};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one, two_to};
 #[cfg(verus_keep_ghost)]
@@ -39,7 +39,9 @@ use super::expression::texted::without;
 #[cfg(verus_keep_ghost)]
 use super::expression::texted::{cut_at, per_each, text_at};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::{amount, is_blank, numbers_in, tidy, unblanked, values_of};
+use super::meaning::stages::statistics::{
+    amount, is_blank, numbers_in, tidy, unblanked, values_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, calls::texts::cut_ends};
 #[cfg(verus_keep_ghost)]
@@ -60,8 +62,8 @@ use crate::made::{each, says, says_term};
 use crate::told::repeated::pieces;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    gives, lemma_known, lemma_plain_gives, lemma_present_tells, lemma_tests_tell, lemma_text_worth, lemma_type_gives,
-    one_meets, plain, tells, true_when, type_said, worth,
+    gives, lemma_known, lemma_plain_gives, lemma_present_tells, lemma_tests_tell, lemma_text_worth,
+    lemma_type_gives, one_meets, plain, tells, true_when, type_said, worth,
 };
 use crate::worked::{first_there, only_where};
 #[cfg(verus_keep_ghost)]
