@@ -141,6 +141,7 @@ pub open spec fn free_3(name: Text) -> bool {
     ||| name == "group_by"@
     ||| name == "guardrails"@
     ||| name == "half"@
+    ||| name == "held"@
     ||| name == "holds"@
 }
 
@@ -159,7 +160,7 @@ proof fn lemma_free_3(j: Json, name: Text)
     special_letters!();
     letters![
         "element" "else" "emit" "end" "ends" "estimate" "every" "exact_up_to" "field" "first"
-        "for" "forbid" "format" "frame" "from" "group" "group_by" "guardrails" "half" "holds"
+        "for" "forbid" "format" "frame" "from" "group" "group_by" "guardrails" "half" "held" "holds"
     ];
 }
 

@@ -703,7 +703,7 @@ def not_given(module: dict) -> list[str]:
         if part.get("node") == "ref":
             return set() if part["plan"] in module.get("once", []) else of_plan(part["plan"])
         found = {(kind, part[kind]) for kind in ("param", "element") if isinstance(part.get(kind), str)}
-        if "field" in part and "of" in part:
+        if ("field" in part or "held" in part) and "of" in part:
             found.add(("of", part["of"]))
         steps = part.get("node") == "sequence"
         for key, child in part.items():
@@ -855,6 +855,8 @@ class Run:
             return read(chosen["value"]) if isinstance(chosen, dict) else self.term(self.option(term), scope)
         if "field" in term:
             return one_value(column(scope.of[term["of"]] if "of" in term else scope.row, term["field"]))
+        if "held" in term:
+            return column(scope.of[term["of"]] if "of" in term else scope.row, term["held"])
         if "const" in term:
             return typed(term["const"], term.get("type"))
         if "call" in term:
