@@ -50,6 +50,7 @@ pub(in crate::kql) open spec fn is_counted(from: Table, to: Table, name: Text) -
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& is_node(
         to.plan.formal(),
         "group"@,

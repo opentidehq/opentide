@@ -134,6 +134,9 @@ impl Lowering<'_, '_> {
             return self.boxed_truth(expr, ctx);
         };
         let (left, right): (&Part, &Part) = (left, right);
+        if self.is_grouped_word(left) {
+            return self.word_among(expr, ctx);
+        }
         // The type of a column of a data table is a setting of the table.
         let (name, column, settled) = match &right.is {
             Kind::List(name) => (name.clone(), "value".to_owned(), true),
@@ -214,6 +217,47 @@ impl Lowering<'_, '_> {
             }
         }
         r
+    }
+
+    /// Whether a value of a grouped field is in a list or in a column of a data table.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn among_rows(
+        &self,
+        value: Term,
+        within: Within,
+        rows: &Part,
+        nocase: bool,
+        at: ByteSpan,
+    ) -> Predicate {
+        let (name, column, settled) = match &rows.is {
+            Kind::Column(table, column) => (table.as_str(), column.as_str(), false),
+            Kind::List(name) => (name.as_str(), "value", true),
+            _ => ("", "value", true),
+        };
+        let how = Asks {
+            within,
+            settled,
+            nocase,
+            kept: false,
+        };
+        let meets = self.row_test(how, name, column, at);
+        let place = self.session.place(at);
+        let found = counted(
+            self.session,
+            name,
+            vec![column.to_owned()],
+            meets,
+            value,
+            at,
+        );
+        let found = found.at(place, self.session.via());
+        above_zero(
+            self.session,
+            found,
+            zero().at(place, self.session.via()),
+            at,
+        )
     }
 
     /// The test of one row: the value, which is passed in as `v`, with what the row

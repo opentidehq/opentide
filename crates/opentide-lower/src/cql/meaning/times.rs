@@ -955,10 +955,13 @@ pub open spec fn near_year(year: Text) -> bool {
 
 /// Whether a text that is read as no time may be a date of the format that does not
 /// fit: the format has its year at no fixed place, or the number there is a year
-/// outside 1678 to 2261.
+/// outside 1678 to 2261. A text of more characters than a value can count, whose
+/// year would be counted from its end, is no date of a pattern and is not one of these.
 pub open spec fn far_year(f: Text, s: Text) -> bool {
     match pieces(f) {
-        Some(ps) => match written_year(ps, s) {
+        Some(ps) => !(before_year(ps) is None && after_year(ps) is Some && !fits(
+            length(s, TextUnit::Char) as int,
+        )) && match written_year(ps, s) {
             Some(year) => held_number(Value::Str(year)) is Some && !near_year(year),
             None => true,
         },

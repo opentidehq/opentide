@@ -74,7 +74,7 @@ proof fn lemma_no_outcome_past_start(x: Tree, s: Text, st: State)
 }
 
 /// So there is no match from there on.
-proof fn lemma_matches_past(
+pub proof fn lemma_matches_past(
     dialect: Dialect,
     x: Tree,
     s: Text,

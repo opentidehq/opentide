@@ -24,7 +24,7 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
-use super::once::{bound, held};
+use super::once::{bound, held, held_one};
 use super::value::{DAY, Length, Ty, Val, java_format};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
@@ -98,6 +98,7 @@ impl Lower<'_> {
         }
         proof_decl! { let ghost before = *self; }
         let unit = lowered(&self.string(&args[0])?);
+        let counted = counted(&unit)?;
         let first = self.value(&args[1], stands);
         proof_decl! { let ghost second_state = *self; }
         let second = self.value(&args[2], stands);
@@ -107,7 +108,6 @@ impl Lower<'_> {
             let ghost read_from = from;
             let ghost read_to = to;
         }
-        let counted = counted(&unit)?;
         proof_decl! { let ghost way = counted; }
         // The range that a large count fits writes both times again.
         proof_decl! { let ghost mut placed: Seq<Val> = Seq::empty(); }
@@ -522,6 +522,8 @@ fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
     width.term.as_constant()?;
     let by = Term::call("cast", vec![width.term.again()]).with("to", "real");
     let by_again = by.again();
+    // The rest writes the quotient again.
+    let (of, held) = held_one(&of);
     let quotient = Term::call(
         "divide",
         vec![Term::call("cast", vec![of.term]).with("to", "real"), by],
@@ -531,10 +533,8 @@ fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
     let one = Term::constant(Constant::Int(1));
     let past = Term::call("modulo", vec![quotient.again(), one]).with("result", "floor");
     let whole = Term::call("subtract", vec![quotient, past]);
-    Some(Val::one(
-        Term::call("multiply", vec![whole, by_again]),
-        Ty::Double,
-    ))
+    let cut = Term::call("multiply", vec![whole, by_again]);
+    Some(Val::one(bound(cut, held), Ty::Double))
 }
 
 /// The first instant of the month or the year a time is in; none for a span of

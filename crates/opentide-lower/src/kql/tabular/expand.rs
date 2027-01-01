@@ -4,9 +4,9 @@
 
 use super::columns::{list_of, reads_all};
 use super::field_of;
+use super::lists::element_as;
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::kql::convert::{elements_of, is_exact, whole_list, whole_of};
-use crate::kql::rows::{given, made};
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Does, Expand, Gives, Name, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
@@ -82,7 +82,7 @@ impl Kql<'_> {
             if let Some(to) = to
                 && !to.is_loose()
             {
-                let term = self.element_as(&made.name, to);
+                let term = element_as(self.s.followed(), &made.name, to);
                 then.push((made.name.clone(), term));
                 table.set(&made.name, to);
             }
@@ -124,17 +124,6 @@ impl Kql<'_> {
             }
         });
         (table, Some(names))
-    }
-
-    /// An element as the type that `to typeof(…)` names. It is no conversion: a text
-    /// is no number, whatever it says.
-    pub(super) fn element_as(&mut self, name: &str, to: Type) -> Term {
-        let element = Term::field(name, None);
-        if to == Type::Str {
-            return self.converted(element, Type::Dyn, to);
-        }
-        let row = format!("typeof::{}", to.name());
-        made(self.s.profile, "conversion", &row, vec![given(element)])
     }
 
     /// Whether what `mv-apply` does with each element depends on that element and
@@ -239,7 +228,7 @@ impl Kql<'_> {
         &mut self,
         table: Table,
         of: &Expand,
-        stages: &[Stage],
+        stages: &Vec<Stage>,
         written: &[Name],
         at: ByteSpan,
     ) -> Table {
@@ -298,7 +287,7 @@ impl Kql<'_> {
             if let Some(to) = to
                 && !to.is_loose()
             {
-                let term = self.element_as(name, *to);
+                let term = element_as(self.s.followed(), name, *to);
                 then.push((name.clone(), term));
                 rows.set(name, *to);
             }

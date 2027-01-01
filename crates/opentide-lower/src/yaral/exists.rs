@@ -87,11 +87,12 @@ pub(super) open spec fn counted_input(l: Lowering, name: Seq<char>) -> Option<in
     }
 }
 
-/// Whether a part counts the rows of an input that have no id.
+/// Whether a part counts the rows of an input that have neither an id nor, as those of a data
+/// table, a number.
 pub(super) open spec fn counts_rows(l: Lowering, part: Part) -> bool {
     match part.is {
         Kind::Variable(name) | Kind::Count(name) => counted_input(l, name@) matches Some(i)
-            && !has_own(l.inputs@[i].source),
+            && !has_own(l.inputs@[i].source) && !(l.inputs@[i].source is Table),
         _ => false,
     }
 }
@@ -210,7 +211,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a side of a comparison is the count of an input whose rows have
-    /// no id: how many there are is known only as none or some.
+    /// no id and no number: how many there are is known only as none or some.
     #[verus_spec(r =>
         ensures
             r == counts_rows(*self, *side),
@@ -222,7 +223,7 @@ impl Lowering<'_, '_> {
         match self.input_counted(name.as_str()) {
             Some(input) => !matches!(
                 self.inputs[input].source,
-                Source::Events | Source::Detections
+                Source::Events | Source::Detections | Source::Table(_)
             ),
             None => false,
         }
@@ -297,7 +298,7 @@ impl Lowering<'_, '_> {
 
     /// Finds the inputs a detection may have no event of.
     // unproved(pending #5246)
-    pub(super) fn find_optional(&mut self, parts: &Query) {
+    pub(super) fn find_optional(&self, parts: &Query) -> BTreeSet<usize> {
         let mut named = BTreeSet::new();
         let mut needed = BTreeSet::new();
         for statement in &parts.condition {
@@ -317,7 +318,7 @@ impl Lowering<'_, '_> {
             }
         }
         // One the condition does not name has to be there.
-        self.optional = named.difference(&needed).copied().collect();
+        named.difference(&needed).copied().collect()
     }
 
     /// Whether a rule without `match` has to count, which makes its detections

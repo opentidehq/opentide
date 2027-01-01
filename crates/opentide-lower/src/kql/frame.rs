@@ -437,6 +437,15 @@ pub(in crate::kql) open spec fn holds(q: Asked, e: Expr) -> bool
 }
 
 // ------------------------------------------------------------------ what a step promises
+/// Whether what the tables of a query are read by stays as it was: its names, the catalogue
+/// and the tables of `let`s that are made.
+pub(in crate::kql) open spec fn reads_alike(before: Kql, after: Kql) -> bool {
+    &&& after.names == before.names
+    &&& after.ordered == before.ordered
+    &&& after.catalog == before.catalog
+    &&& after.made == before.made
+}
+
 /// Whether a walk goes on by what it went by, and has what it had of its limits' marks and
 /// of the plans with a name: no expression that is covered gives a plan one.
 pub(in crate::kql) open spec fn goes_on(before: Kql, after: Kql) -> bool {
@@ -444,6 +453,7 @@ pub(in crate::kql) open spec fn goes_on(before: Kql, after: Kql) -> bool {
     &&& after.s.named() == before.s.named()
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
+    &&& reads_alike(before, after)
 }
 
 /// Whether a walk met no limit from here to there: no part was too large for a module
@@ -1083,7 +1093,7 @@ pub(in crate::kql) proof fn lemma_level(
 )
     requires
         walks(deeper, row0, done, row1, of, read),
-        deeper.s == k.s && deeper.work == k.work,
+        deeper.s == k.s && deeper.work == k.work && reads_alike(k, deeper),
         goes_on(done, after),
         r == read && after.s == done.s && after.work == done.work || after.s.large().len()
             > done.s.large().len(),
@@ -1976,6 +1986,7 @@ pub(in crate::kql) proof fn lemma_let_value(
         entered.s.large() == k.s.large(),
         entered.s.named() == k.s.named(),
         entered.work == k.work,
+        reads_alike(k, entered),
         goes_on(done, after),
     ensures
         walks_let(k, after, of, r),

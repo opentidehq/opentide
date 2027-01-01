@@ -42,12 +42,14 @@ use super::windows::{hopped, tumbled};
 use super::windows::{hops_over, tumbles};
 use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_dressed_plan, says_plan};
+use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
+use crate::told::{lemma_literal_tells, second, tells, true_when, worth};
 use crate::words::{JoinKind, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -59,6 +61,8 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_open_pred;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, one};
 
@@ -306,6 +310,9 @@ impl Lowering<'_, '_> {
             return plan;
         }
         let at = self.session.place(window.at);
+        if matches!(self.inputs[input].source, Source::Detections) {
+            return super::overlapped::overlapped(plan, window, self.profile, at);
+        }
         // The rows of a stage are where its own windows start.
         let time = match self.inputs[input].source {
             Source::Stage(_) => "window_start",
@@ -355,6 +362,18 @@ impl Lowering<'_, '_> {
         false
     }
 
+    /// Whether the rows of an input without ids get a number each: where they are copied, and
+    /// those of a data table that the condition counts, `#table > 1`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn numbers(&self, input: usize) -> bool {
+        self.has_no_id(input)
+            && (self.copies()
+                || matches!(self.inputs[input].source, Source::Table(_))
+                    && (self.counts.iter())
+                        .any(|(name, _)| self.input_counted(name) == Some(input)))
+    }
+
     /// The rows of the source of an input, before anything is read of them.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
@@ -377,7 +396,7 @@ impl Lowering<'_, '_> {
         .at(at, &[]);
         // Two rows of a table may be alike, so each has a number before it is
         // copied. Whichever the engine gives it, no other row has it.
-        if self.copies() && self.has_no_id(input) {
+        if self.numbers(input) {
             let number = Aggregate::new(ROW, Agg::RowNumber).at(at, &[]);
             base.window(Keys::None, Order::default(), Frame::All, vec![number])
                 .at(at, &[])
@@ -478,7 +497,7 @@ impl Lowering<'_, '_> {
         }
         let one = &self.inputs[input];
         let marked = self.has_no_id(input);
-        let mark = if marked && self.copies() {
+        let mark = if marked && self.numbers(input) {
             Some((ROW.to_owned(), Term::field(ROW, None).at(at, &[])))
         } else if marked && self.optional.contains(&input) {
             Some((
@@ -865,6 +884,11 @@ impl Lowering<'_, '_> {
         }
         let after = matches!(window.kind, WindowKind::After(_));
         let why = self.profile.unknown("window_edges");
+        if other < self.inputs.len() && matches!(self.inputs[other].source, Source::Detections) {
+            let first = self.named(other, "$ws", ctx).at(at, &[]);
+            let last = self.named(other, "$we", ctx).at(at, &[]);
+            return super::overlapped::beside_pivot(&pivot_time, (&first, &last), window, &why, at);
+        }
         let r = slides(&pivot_time, &time, window.seconds, after, &why, at);
         proof! {
             assert(why.name() =~= open_name(*self, "window_edges"@));
@@ -887,18 +911,25 @@ impl Lowering<'_, '_> {
         let at = self.place_of_input(graph);
         let ctx = Ctx::Where { right };
         let time = self.named(event, "$time", ctx).at(at, &[]);
-        let start = self
-            .named(graph, "metadata.interval.start_time", ctx)
-            .at(at, &[]);
-        let end = self
-            .named(graph, "metadata.interval.end_time", ctx)
-            .at(at, &[]);
-        Predicate::open(
-            &self.profile.unknown("interval_edges"),
-            in_interval(&time, &start, &end, true, at),
-            in_interval(&time, &start, &end, false, at),
-        )
-        .at(at, &[])
+        let start = super::overlapped::instant_of(
+            self.named(graph, "metadata.interval.start_time", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.start_time.seconds", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.start_time.nanos", ctx)
+                .at(at, &[]),
+            at,
+        );
+        let end = super::overlapped::instant_of(
+            self.named(graph, "metadata.interval.end_time", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.end_time.seconds", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.end_time.nanos", ctx)
+                .at(at, &[]),
+            at,
+        );
+        in_interval(&time, &start, &end, at)
     }
 
     /// Where the query names an input.
@@ -985,18 +1016,28 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// Whether a time is between two others, the first of which it may be.
+/// Whether a time is in an interval: from its start and before its end. One that is not there
+/// bounds nothing.
 // unproved(pending #5246)
 #[verus_spec]
-fn in_interval(time: &Term, start: &Term, end: &Term, inclusive: bool, at: ByteSpan) -> Predicate {
+fn in_interval(time: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate {
     let low = Predicate::test(time.again(), Op::Ge, vec![start.again()], Truth::False)
         .converted(crate::words::As::Time)
         .at(at, &[]);
-    let op = if inclusive { Op::Le } else { Op::Lt };
-    let high = Predicate::test(time.again(), op, vec![end.again()], Truth::False)
+    let high = Predicate::test(time.again(), Op::Lt, vec![end.again()], Truth::False)
         .converted(crate::words::As::Time)
         .at(at, &[]);
+    let low = Predicate::some_of(vec![unset(start, at), low]).at(at, &[]);
+    let high = Predicate::some_of(vec![unset(end, at), high]).at(at, &[]);
     Predicate::all(vec![low, high]).at(at, &[])
+}
+
+/// Whether a value is not there.
+// unproved(pending #5246)
+#[verus_spec]
+fn unset(value: &Term, at: ByteSpan) -> Predicate {
+    let there = Predicate::present(value.again()).at(at, &[]);
+    Predicate::not(there).at(at, &[])
 }
 
 // ---- The joins
@@ -1157,8 +1198,76 @@ impl Lowering<'_, '_> {
         keys
     }
 
-    /// The tests of the join of an input with some others: those given, that of a sliding window
-    /// and the intervals of entities.
+    /// Whether two variables of the events, or of the detections, may have one. The entity graph
+    /// is not among them: its rows have no id.
+    // unproved(no-promise): it says which joins ask that their events are two
+    #[verus_spec]
+    pub(super) fn may_be_one(&self, one: usize, other: usize) -> bool {
+        if one >= self.inputs.len() || other >= self.inputs.len() {
+            return false;
+        }
+        matches!(
+            (&self.inputs[one].source, &self.inputs[other].source),
+            (Source::Events, Source::Events) | (Source::Detections, Source::Detections)
+        )
+    }
+
+    /// That the events of two variables are two, which no page says that they have to be. An
+    /// event that is absent is not the other.
+    #[verus_spec(r =>
+        ensures
+            lets_twice(*self, r),
+    )]
+    pub(super) fn not_one(&self, one: usize, right: usize) -> Predicate {
+        let at = self.place_of_input(right);
+        let ctx = Ctx::Where { right };
+        let (first, second) = (
+            self.named(one, "$id", ctx).at(at, &[]),
+            self.named(right, "$id", ctx).at(at, &[]),
+        );
+        let same = Predicate::test(first, Op::Eq(None), vec![second], Truth::False).at(at, &[]);
+        let yes = Predicate::literal(Truth::True);
+        let no = Predicate::not(same).at(at, &[]);
+        let why = self.profile.unknown("same_event");
+        proof_decl! { let ghost (bare, other) = (yes.formal(), no.formal()); }
+        let open = Predicate::open(&why, yes, no);
+        proof_decl! { let ghost node = open.formal(); }
+        let r = open.at(at, &[]);
+        proof! {
+            assert(why.name() =~= open_name(*self, "same_event"@));
+            lemma_lets_twice(*self, r, node, why, bare, other);
+        }
+        r
+    }
+
+    /// The tests that the event of an input is that of no other before it. Two that may both be
+    /// absent are tested with their group: see [`Self::chains`].
+    #[verus_spec(r =>
+        ensures
+            forall|k: int| 0 <= k < r@.len() ==> lets_twice(*self, #[trigger] r@[k]),
+    )]
+    fn not_twice(&self, input: usize, taken: &[usize]) -> Vec<Predicate> {
+        let mut out: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= taken@.len(),
+                forall|k: int| 0 <= k < out@.len() ==> lets_twice(*self, #[trigger] out@[k]),
+            decreases taken@.len() - i,
+        ))]
+        while i < taken.len() {
+            let other = taken[i];
+            let both_absent = self.optional.contains(&input) && self.optional.contains(&other);
+            if !both_absent && self.may_be_one(input, other) {
+                out.push(self.not_one(other, input));
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The tests of the join of an input with some others: those given, that of a sliding window,
+    /// the intervals of entities and that no event is taken twice.
     #[verus_spec(r =>
         ensures
             tests_said(*self, window_of(window), input, taken@, of@, r@),
@@ -1181,12 +1290,15 @@ impl Lowering<'_, '_> {
         let mut held = self.intervals(events, input, taken);
         proof_decl! { let ghost times = held@; }
         wheres.append(&mut held);
+        let mut twice = self.not_twice(input, taken);
+        proof_decl! { let ghost apart = twice@; }
+        wheres.append(&mut twice);
         proof! {
             assert(wheres@ =~= given + match slide {
                 Some(test) => seq![test],
                 None => Seq::empty(),
-            } + times);
-            lemma_tests_said(*self, window_of(window), input, taken@, of@, given, slide, times, wheres@);
+            } + times + apart);
+            lemma_tests_said(*self, window_of(window), input, taken@, of@, given, slide, times, apart, wheres@);
         }
         wheres
     }
@@ -1559,9 +1671,15 @@ pub(super) open spec fn open_name(l: Lowering, name: Text) -> Text {
     l.profile.says().language + seq![':'] + name
 }
 
+/// Whether the rows of an input are detections, of whose windows nothing is said.
+pub(super) open spec fn detections_at(l: Lowering, i: int) -> bool {
+    0 <= i < l.inputs@.len() && l.inputs@[i].source is Detections
+}
+
 /// Whether a plan has the windows of `match` on the rows of another, those of an input of events:
 /// a column with the start of the block, or a row for each hop. An entity and a data table have
-/// none, and a sliding window is a test of the join.
+/// none, and a sliding window is a test of the join. Of detections it says nothing
+/// ([`super::overlapped`]).
 pub(super) open spec fn in_windows(
     l: Lowering,
     input: int,
@@ -1569,7 +1687,9 @@ pub(super) open spec fn in_windows(
     j: formal::Json,
     from: formal::Json,
 ) -> bool {
-    if events_at(l, input) {
+    if detections_at(l, input) {
+        true
+    } else if events_at(l, input) {
         match window.kind {
             WindowKind::Tumbling => tumbles(
                 j,
@@ -1924,7 +2044,7 @@ pub(super) open spec fn slides_from(
     right: usize,
     test: Predicate,
 ) -> bool {
-    exists|p: Term, t: Term| #[trigger]
+    detections_at(l, other as int) || exists|p: Term, t: Term| #[trigger]
         super::sliding::slid(
             test,
             p,
@@ -1952,7 +2072,7 @@ pub(super) open spec fn slides_to(
 }
 
 /// Whether the tests of the join that adds an input are those that it was given, that of the
-/// sliding window and those of the intervals of entities.
+/// sliding window, those of the intervals of entities, and those that no event is taken twice.
 pub(super) open spec fn tests_said(
     l: Lowering,
     window: Option<Window>,
@@ -1967,11 +2087,74 @@ pub(super) open spec fn tests_said(
             window,
             input,
             tests[k],
-        ) || exists|m: int| 0 <= m < taken.len() && entity_with(l, input, #[trigger] taken[m])
+        ) || lets_twice(l, tests[k]) || exists|m: int|
+            0 <= m < taken.len() && entity_with(l, input, #[trigger] taken[m])
     &&& forall|g: int| 0 <= g < given.len() ==> among(tests, #[trigger] given[g])
     &&& (window matches Some(w) && pivot_of(w.kind) matches Some(pivot) && input != pivot)
         && events_at(l, input as int) ==> exists|k: int|
         0 <= k < tests.len() && slides_to(l, window, input, #[trigger] tests[k])
+}
+
+/// Whether a test holds of every row where one event may be that of two variables.
+pub(super) open spec fn lets_twice(l: Lowering, test: Predicate) -> bool {
+    forall|w: World, s: Scope|
+        !second(w.env, open_name(l, "same_event"@)) ==> #[trigger] true_when(w, test, s, true)
+}
+
+/// What is open between true and something else is true where the first is taken.
+proof fn lemma_open_first(w: World, of: means::Open<means::Predicate>, s: Scope)
+    requires
+        of.candidates matches Some(ps) && ps.len() == 2 && ps[0] == means::Predicate::Lit(
+            Truth::True,
+        ),
+        !second(w.env, of.id),
+    ensures
+        tells(w, means::Predicate::Open(of), s, true),
+{
+    broadcast use lemma_open_pred;
+
+    let first = of.candidates->0[0];
+    lemma_literal_tells(w, Truth::True, s);
+    reveal(tells);
+}
+
+/// A predicate that is open between true and something else is such a test.
+proof fn lemma_lets_twice(
+    l: Lowering,
+    test: Predicate,
+    node: formal::Json,
+    why: Unknown,
+    yes: formal::Json,
+    no: formal::Json,
+)
+    requires
+        dressed(test.formal(), node),
+        why.name() == open_name(l, "same_event"@),
+        forall|p: means::Predicate| #[trigger]
+            says(yes, p) ==> p == means::Predicate::Lit(Truth::True),
+        forall|p: means::Predicate| #[trigger]
+            says(node, p) ==> (p matches means::Predicate::Open(of) && opens(of, why, yes, no)),
+    ensures
+        lets_twice(l, test),
+{
+    assert forall|w: World, s: Scope|
+        !second(w.env, open_name(l, "same_event"@)) implies #[trigger] true_when(
+        w,
+        test,
+        s,
+        true,
+    ) by {
+        assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            true,
+        ) by {
+            lemma_dressed(test.formal(), node, p);
+            let of = p->Open_0;
+            lemma_open_first(w, of, s);
+        }
+    }
 }
 
 /// Whether a test is written as one of some.
@@ -1989,6 +2172,7 @@ proof fn lemma_tests_said(
     again: Seq<Predicate>,
     slide: Option<Predicate>,
     times: Seq<Predicate>,
+    apart: Seq<Predicate>,
     tests: Seq<Predicate>,
 )
     requires
@@ -2003,19 +2187,22 @@ proof fn lemma_tests_said(
         tests == again + match slide {
             Some(test) => seq![test],
             None => Seq::empty(),
-        } + times,
+        } + times + apart,
+        forall|k: int| 0 <= k < apart.len() ==> lets_twice(l, #[trigger] apart[k]),
     ensures
         tests_said(l, window, input, taken, given, tests),
 {
     let a = again.len() as int;
     assert forall|k: int| 0 <= k < tests.len() implies among(given, #[trigger] tests[k])
-        || slides_to(l, window, input, tests[k]) || exists|m: int|
+        || slides_to(l, window, input, tests[k]) || lets_twice(l, tests[k]) || exists|m: int|
         0 <= m < taken.len() && entity_with(l, input, #[trigger] taken[m]) by {
         if k < a {
             assert(tests[k] == again[k]);
             assert(given[k].formal() == tests[k].formal());
         } else if slide is Some && k == a {
             assert(tests[k] == slide->0);
+        } else if k >= tests.len() - apart.len() {
+            assert(tests[k] == apart[k - (tests.len() - apart.len())]);
         } else {
             assert(times.len() > 0);
         }

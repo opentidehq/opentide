@@ -36,7 +36,9 @@ use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::cased_proof::{agrees_cased, cased_said, casing_of, reads_proved, reads_under};
+use super::cased_proof::{
+    agrees_cased, cased_said, casing_of, casing_side, reads_proved, reads_under, takes_casing,
+};
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
     agrees_pair, asked, each_compared, equal_premise, equal_truth, held, held_each, lemma_any_one,
@@ -249,6 +251,28 @@ pub(super) open spec fn in_box(of: Expr) -> bool {
         Says::In(x, _, values) => meaning::text_literal(in_beside(*x, values@[0])) is None,
         _ => false,
     }
+}
+
+/// Whether a condition is one test of a casing for a text, `==`, `!=` or an `IN` or `NOT IN` of
+/// one value, and what stands under the casing is proved. Such a test waits as a part of another
+/// condition ([`super::fits::waits`]), since the engine joins it to what stands beside it. What
+/// it says where it is the whole condition of a `WHERE`, or all that a `NOT` stands over, is
+/// proved ([`tests_casing`]).
+pub(super) open spec fn one_casing(of: Expr) -> bool {
+    match of.says {
+        Says::Compare(op, left, right) => takes_casing(op, *left, *right) && reads_proved(
+            casing_side(*left, *right),
+        ),
+        Says::In(x, _, values) => in_casing_read(of) && casing_reads_proved(of)
+            && meaning::text_literal(in_beside(*x, values@[0])) is Some,
+        _ => false,
+    }
+}
+
+/// Whether a condition is a test of a casing ([`one_casing`]), or `NOT` of one:
+/// `WHERE TO_LOWER(s) == "a"`, `WHERE NOT TO_UPPER(s) IN ("A")`.
+pub(super) open spec fn tests_casing(of: Expr) -> bool {
+    one_casing(of) || (of.says matches Says::Not(x) && one_casing(*x))
 }
 
 /// What `one_of` needs of an `IN` for its predicate to be what `meaning` says: of

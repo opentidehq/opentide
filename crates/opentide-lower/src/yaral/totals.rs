@@ -8,21 +8,17 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{
-    self, aggregated, exact_variance, sort_of, squares, sum, summed,
-};
+use opentide_semantics::aggregate::{self, aggregated, sort_of, squares, sum, summed};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::algebra::seqs::lemma_filter_all;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, is_order, taken, taken_if};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::exact::{self, RealFunction, real_function};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{different, extreme, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{fraction, operand, real_value};
+use opentide_semantics::number::{fraction, operand};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::stood::lemma_keys;
 #[cfg(verus_keep_ghost)]
@@ -35,7 +31,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::{
-    cap, deviation, is_of, is_picked, of_nothing, of_one, smaller, to_microseconds, zeros_left_out,
+    cap, is_extreme, is_of, is_picked, of_nothing, of_one, smaller, to_microseconds, zeros_left_out,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::pending::order::lemma_map_multiset;
@@ -121,9 +117,8 @@ pub open spec fn is_agg_of(e: Env, search: bool, name: Text, a: means::Aggregate
 /// open (`empty_aggregate`) whether that is zero. The first and the last time need whole
 /// microseconds, to which the pages cut them and the lowering does not. A variance needs two
 /// values: that of one is open on both sides (`stdev_one`), each with the other way first.
-/// The deviations also need a variance that is a double as it is, as that of 1 and 3 is: the
-/// meaning has the root of the rounded variance and the module that of the exact one, and they
-/// may differ in the last digit, as for 0, 0 and 5. No page says which digit it is.
+/// The module has the root of the exact variance, which the meaning lets a deviation be beside
+/// that of the rounded one (`is_deviation`): they may differ in the last digit, as for 0, 0 and 5.
 pub open spec fn is_same(name: Text, xs: Seq<Value>) -> bool {
     if name == "count"@ || name == "count_distinct"@ || name == "array"@ {
         true
@@ -132,45 +127,26 @@ pub open spec fn is_same(name: Text, xs: Seq<Value>) -> bool {
     } else if name == "sum"@ || name == "avg"@ || name == "window.avg"@ {
         xs.len() > 0 && are_operands(xs)
     } else if name == "min"@ || name == "max"@ {
-        xs.len() > 0 && are_apart(xs)
+        xs.len() > 0
     } else if name == "earliest"@ || name == "latest"@ {
         xs.len() > 0 && are_apart(xs) && are_microseconds(xs)
     } else if name == "window.variance"@ {
         xs.len() > 1 && are_operands(xs)
     } else if name == "stddev"@ || name == "window.stddev"@ {
-        xs.len() > 1 && are_operands(xs) && has_exact_variance(xs, Over::Sample) && (name
-            == "stddev"@ ==> has_exact_variance(xs, Over::Population))
+        xs.len() > 1 && are_operands(xs)
     } else {
         false
     }
 }
 
-/// Whether the variance of some values is a double as it is, with nothing to round.
-pub open spec fn has_exact_variance(xs: Seq<Value>, over: Over) -> bool {
-    let (n, d) = exact_variance(xs, over);
-    real_value(n, d) matches Value::Real(r) && exact::over(
-        fraction(Value::Real(r)).0,
-        fraction(Value::Real(r)).1,
-    ) == exact::over(n, d)
-}
-
-/// Then the root of the variance is that of what it is rounded to.
-proof fn lemma_exact_root(xs: Seq<Value>, over: Over, one: OfOne, other: OfOne)
+/// The deviation of two values or more is the same whatever that of one is.
+proof fn lemma_of_several(xs: Seq<Value>, over: Over, one: OfOne, other: OfOne)
     requires
         xs.len() > 1,
-        has_exact_variance(xs, over),
     ensures
-        aggregate::deviation(xs, over, one) == deviation(xs, over, other),
+        aggregate::deviation(xs, over, one) == aggregate::deviation(xs, over, other),
 {
-    let (n, d) = exact_variance(xs, over);
-    let r = real_value(n, d)->Real_0;
-    let (a, b) = fraction(Value::Real(r));
-    reveal(real_function);
-    assert(real_function(RealFunction::Sqrt, (n, d), (n, d)) == real_function(
-        RealFunction::Sqrt,
-        (a, b),
-        (a, b),
-    ));
+    assert(aggregate::degrees(xs, over) > 0);
 }
 
 /// Values in another order.
@@ -389,6 +365,31 @@ pub(super) proof fn lemma_extreme_turned(xs: Seq<Value>, ys: Seq<Value>, greates
     lemma_key_turn(key(r), key(s));
     lemma_keys(key(r), key(s));
     assert(key(xs[i]) == key(xs[k]));
+}
+
+/// The least or the greatest that one order gives is one in any other.
+proof fn lemma_extreme_any(xs: Seq<Value>, ys: Seq<Value>, greatest: bool)
+    requires
+        ys.len() > 0,
+        forall|v: Value| ys.contains(v) <==> xs.contains(v),
+    ensures
+        is_extreme(extreme(ys, greatest), xs, greatest),
+{
+    lemma_extreme_stands(ys, greatest);
+    let r = extreme(ys, greatest);
+    assert forall|i: int| 0 <= i < xs.len() implies {
+        let stands = keys(key(#[trigger] xs[i]), key(r));
+        if greatest {
+            !(stands is After)
+        } else {
+            !(stands is Before)
+        }
+    } by {
+        assert(xs.contains(xs[i]));
+        assert(ys.contains(xs[i]));
+        let j = choose|j: int| 0 <= j < ys.len() && ys[j] == xs[i];
+        assert(ys[j] == xs[i]);
+    }
 }
 
 /// The keys of some values.
@@ -635,12 +636,14 @@ pub proof fn lemma_total(
         if name == "stddev"@ || name == "window.stddev"@ {
             let (over, one) = (taken(e, a.agg->Stdev_0), taken(e, a.agg->Stdev_1));
             assert(aggregate::deviation(xs, over, one) == aggregate::deviation(ys, over, one));
-            lemma_exact_root(xs, over, one, of_one(e));
+            lemma_of_several(xs, over, one, of_one(e));
         }
-    } else if name == "min"@ || name == "earliest"@ {
+    } else if name == "min"@ || name == "max"@ {
+        lemma_extreme_any(xs, ys, name == "max"@);
+    } else if name == "earliest"@ {
         lemma_extreme_turned(xs, ys, false);
         lemma_whole(e, xs, false);
-    } else if name == "max"@ || name == "latest"@ {
+    } else if name == "latest"@ {
         lemma_extreme_turned(xs, ys, true);
         lemma_whole(e, xs, true);
     } else if name == "array"@ {

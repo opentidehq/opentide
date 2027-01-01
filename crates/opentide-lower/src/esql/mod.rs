@@ -14,6 +14,8 @@ mod arithmetic;
 mod arithmetic_proof;
 #[cfg(verus_keep_ghost)]
 mod array_proof;
+#[cfg(verus_keep_ghost)]
+mod asked_proof;
 mod call;
 #[cfg(verus_keep_ghost)]
 mod call_proof;
@@ -107,26 +109,29 @@ mod stats_proof;
 #[cfg(verus_keep_ghost)]
 mod stats_values;
 mod stats_whole;
+mod steps;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
 #[cfg(verus_keep_ghost)]
 mod turned_proof;
+#[cfg(verus_keep_ghost)]
+mod unsorted_proof;
 pub(crate) mod value;
 mod widened;
 
 use std::sync::LazyLock;
 
-use opentide_esql::reading::{self, Does, Pipeline, Step};
+use opentide_esql::reading::{self, Does};
 use vstd::prelude::*;
 
 use self::expr::{Env, Lower};
 use self::sorted::Pipe;
 use self::value::stored;
-use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Term, Why, under};
+use crate::form::{Argument, Boxed, From, Limit, Plan, Term, Why, under};
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{BoxRows, MissingKey};
+use crate::words::BoxRows;
 
 /// How many rows a query gives that states no `LIMIT`.
 #[verus_verify]
@@ -233,102 +238,6 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         );
     }
     lower.s.finish_boxing(main)
-}
-
-impl Lower<'_> {
-    /// Commands one after another. The first is the source, where no plan is
-    /// given.
-    // unproved(pending #5242)
-    pub(super) fn pipeline(&mut self, of: &Pipeline, input: Option<Plan>, pipe: &mut Pipe) -> Plan {
-        let mut plan = input;
-        for (n, step) in of.steps.iter().enumerate() {
-            let rest = of.steps.get(n + 1..).unwrap_or_default();
-            let made = match plan.take() {
-                None => self.source(step, pipe),
-                Some(plan) => self.command(plan, step, rest, pipe),
-            };
-            let made = made.at(self.s.place(step.at), self.s.via());
-            plan = Some(self.s.eased(made));
-        }
-        plan.unwrap_or_else(|| Plan::values(Vec::new(), Vec::new()))
-    }
-
-    // unproved(pending #5242)
-    fn command(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
-        match &step.does {
-            Does::Where(condition) => self.where_stage(plan, condition),
-            Does::Eval(fields) => self.eval(plan, step.at, fields, "eval"),
-            Does::Keep(patterns) => self.keep_columns(plan, step.at, patterns),
-            Does::Drop(patterns) => self.drop_columns(plan, step.at, patterns),
-            Does::Rename(clauses) => self.rename(plan, step.at, clauses),
-            Does::Sort(keys) => self.sort(plan, step.at, keys, rest, pipe),
-            Does::Limit(count, keys) => self.limit(plan, count, keys, pipe),
-            Does::Stats(of) => {
-                self.carried.clear();
-                pipe.order.clear();
-                let again = plan.again();
-                let made = if of.is_inline {
-                    self.inline_stats(plan, of, step.at)
-                } else {
-                    self.stats(plan, of, step.at)
-                };
-                if !of.is_inline {
-                    let alone = of.by.is_empty();
-                    pipe.most = alone.then_some(1).or(pipe.most.filter(|_| false));
-                }
-                made.unwrap_or_else(|| {
-                    self.env = Env {
-                        open: true,
-                        ..Env::default()
-                    };
-                    let name = if of.is_inline {
-                        "inline stats"
-                    } else {
-                        "stats"
-                    };
-                    let fields = of.gives.iter().chain(&of.by);
-                    let args = self.texts(fields.map(|field| field.at));
-                    self.boxed_stage(step.at, name, args, BoxRows::Any, vec![again], None)
-                })
-            }
-            Does::Expand(of) => self.expand(plan, step.at, of, pipe),
-            Does::Grok(of) => self.grok(plan, step.at, of),
-            Does::Fork(branches) => self.fork(plan, branches, pipe),
-            Does::Join(of) => {
-                pipe.most = None;
-                self.lookup(plan, step.at, of, rest)
-            }
-            Does::Dedup if !self.env.open => {
-                let mut columns: Vec<_> = self.env.columns.list().iter().map(|(_, c)| c).collect();
-                columns.sort_unstable_by(|a, b| a.stored.cmp(&b.stored));
-                let keys = columns
-                    .iter()
-                    .map(|c| Term::field(&c.stored, None))
-                    .collect();
-                plan.keep(
-                    Limit::by(From::Engine, 1),
-                    Keys::by(keys, MissingKey::Same),
-                    Order::default(),
-                )
-            }
-            Does::Dedup => {
-                let set = Some(Vec::new());
-                self.boxed_stage(step.at, "dedup", Vec::new(), BoxRows::Some, vec![plan], set)
-            }
-            Does::Other(of) => self.other(plan, step.at, of, pipe),
-            // What is too deep to read; a source stands only first.
-            Does::Deep | Does::From(_) | Does::Row(_) => {
-                pipe.most = None;
-                pipe.order.clear();
-                self.carried.clear();
-                self.env = Env {
-                    open: true,
-                    ..Env::default()
-                };
-                self.unread(step.at, vec![plan])
-            }
-        }
-    }
 }
 
 // unproved(no-promise): what it says of the place decides only which of two plans that
