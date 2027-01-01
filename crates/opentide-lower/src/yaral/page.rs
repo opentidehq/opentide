@@ -797,6 +797,34 @@ pub(super) proof fn lemma_no_terms(first: Lowering, l: Lowering, ctx: Ctx, cased
 {
 }
 
+/// Terms that are worth their parts, where those are ready in a lowering that has grown, are where
+/// they are ready in the one before it.
+pub(super) proof fn lemma_worth_before(
+    before: Lowering,
+    first: Lowering,
+    l: Lowering,
+    terms: Seq<Term>,
+    parts: Seq<Part>,
+)
+    requires
+        grows(before, first),
+        terms_worth(first, l, Ctx::Above, terms, parts, true),
+    ensures
+        terms_worth(before, l, Ctx::Above, terms, parts, true),
+{
+    assert forall|k: int, q: Asked, w: World, s: Scope|
+        #![trigger worth(w, terms[k], s, value(q, parts[k], 0))]
+        0 <= k < terms.len() && fits(l, Ctx::Above, q, w, s) && ready(
+            before,
+            Ctx::Above,
+            q,
+            parts[k],
+            0,
+        ) && keeps_case(l, w) implies worth(w, terms[k], s, value(q, parts[k], 0)) by {
+        lemma_same_ready(before, first, Ctx::Above, q, parts[k], 0);
+    }
+}
+
 /// Terms that are worth their parts for a lowering that has grown are for the one before it.
 pub(super) proof fn lemma_worth_from(
     first: Lowering,

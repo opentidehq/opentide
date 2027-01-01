@@ -3,40 +3,51 @@
 //!
 //! What is covered is one word as the whole of what is looked for, where nobody reads
 //! `$table` ([`tags`]) and the rows have no field but their columns' ([`of_plain`]). The walk
-//! gives no column `$table`, so a query that writes that name is not covered.
+//! keeps `$table` under that name, which is the module's own and no part of a result, so what it
+//! holds is left open and a query that writes the name is not covered.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::{Fate, Scope, Stop};
+use opentide_semantics::env::{Fate, Scope, Stop, as_map};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means_as;
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::nodes::{self, staying};
+use opentide_semantics::value::{Record, Text, Value, column, one, over, with};
 use vstd::prelude::*;
 use vstd::utf8::is_ascii_chars;
 
 use super::Kql;
-use super::meaning::tables::finds::{alone_at, alone_by, alone_rows, tags, text_alone};
+use super::frame::known;
+use super::meaning::tables::finds::{
+    alone_at, alone_by, alone_rows, each_noted, noted_rows, tag_first, tags, text_alone,
+};
 use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{
-    alike_rows, as_read, picks, read_as, row_by_row, then, with_rows,
+    alike_rows, as_read, has_column, picks, read_as, row_by_row, then, with_rows,
 };
 use super::meaning::texts::{number_searched, star};
 use super::meaning::values::asks;
-use super::meaning::{Asked, Tabled};
+use super::meaning::{Asked, Tabled, found, kept_as};
+use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, fits_row, gives,
     gives_so, kept_of, lemma_sifted_rows, runs, sees, stands, walks_stage,
 };
-use super::starred::{has_texts, is_word, of_plain};
-use super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, Set, Stage};
+use super::starred::{has_texts, is_told, is_told_row, is_word, of_plain};
+use super::tagged::{is_map, lemma_tag_first};
+use super::tree::{Argument, Call, Called, Does, Expr, Gives, Item, Says, Set, Stage};
 use super::types::{Table, Type};
-use crate::form::{Plan, Predicate, Value as _};
-use crate::made::{dressed, says, says_plan};
+use crate::esql::value::doubled;
+use crate::form::{Plan, Predicate, Term, Value as _};
+use crate::made::{dressed, says, says_plan, says_term};
 use crate::profile::RowsSay;
+use crate::told::applied::{lemma_with_in_order, lemma_with_map};
 use crate::told::exact::{comes_to, heard, lemma_dressed_may, may_be, sifted};
 use crate::told::outcomes::just;
+use crate::told::rows::{lemma_map_on, set_on, within};
+use crate::told::{gives as told_gives, lemma_all_stay, lemma_plain_gives};
 
 verus! {
 
@@ -45,10 +56,19 @@ verus! {
 pub(in crate::kql) uninterp spec fn lone_word(s: Text) -> bool;
 
 /// Whether the proof covers a `search` for this, over the rows of a table: a word alone, a
-/// table with a column of texts, and each row that may come has no field but its columns'.
-pub(in crate::kql) open spec fn covers_searched(q: Asked, t: Tabled, exact: bool, e: Expr) -> bool {
+/// table whose row is tested whole ([`is_told_row`]), and each row that may come has no field but
+/// its columns'. Where the lowering doesn't know what to call the rows, `$table` is a box, which
+/// may stop a run: that is not covered.
+pub(in crate::kql) open spec fn covers_searched(
+    q: Asked,
+    t: Tabled,
+    exact: bool,
+    e: Expr,
+    called: Called,
+) -> bool {
     &&& !tags(q)
-    &&& has_texts(t.columns)
+    &&& is_told_row(t.columns, t.open)
+    &&& !(called is Unsaid)
     &&& text_alone(e) matches Some(s) && lone_word(s) && is_word(alone_by(exact), s)
     &&& forall|rows: Seq<Record>, i: int|
         (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len() ==> of_plain(
@@ -104,8 +124,8 @@ pub(in crate::kql) open spec fn items_name_all(items: Seq<Item>) -> bool {
         }
 }
 
-/// Whether a stage gives the same rows, but for that column, of a table whose `$table` is left
-/// out ([`Tabled::untold`]): it reads each column by its name.
+/// Whether a stage reads each column by its name, so that it gives the same whatever `$table` holds
+/// where that is left open ([`Tabled::untold`]).
 pub(in crate::kql) open spec fn looks_by_name(s: Stage) -> bool {
     match s.is {
         Does::Where(Some(e)) => names_all(e),
@@ -124,8 +144,8 @@ pub(in crate::kql) open spec fn looks_by_name(s: Stage) -> bool {
     }
 }
 
-/// Whether each stage has every column before it that Kusto looks in: where a `search` before it
-/// left `$table` out, it looks by name. Measured (Kusto emulator, 2027-01-01): `T | search "q" |
+/// Whether each stage has every column before it that Kusto looks in: where what `$table` holds
+/// is left open since a `search` before it, it looks by name. Measured (Kusto emulator, 2027-01-01): `T | search "q" |
 /// search "search_arg0"` gives the rows, and `union T, T | search "q" | distinct *` one for each table.
 pub(in crate::kql) open spec fn sees_all(q: Asked, from: Tabled, stages: Seq<Stage>) -> bool {
     forall|i: int|
@@ -134,12 +154,12 @@ pub(in crate::kql) open spec fn sees_all(q: Asked, from: Tabled, stages: Seq<Sta
         )
 }
 
-/// A second `search` is not covered after one that left `$table` out.
+/// A second `search` is not covered after one that added `$table` and left open what it holds.
 proof fn check_a_second_search_is_left_out(q: Asked, from: Tabled, stages: Seq<Stage>)
     requires
         stages.len() == 2,
         stages[0].is is Search && stages[1].is is Search,
-        !tags(q),
+        !tags(q) && !has_column(from.columns, "$table"@),
     ensures
         !sees_all(q, from, stages),
 {
@@ -155,8 +175,8 @@ pub(in crate::kql) open spec fn word_says(
     r: Predicate,
 ) -> bool {
     forall|q: Asked, w: World, at: Scope|
-        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && is_word(alone_by(exact), s)
-            ==> may_be(
+        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && has_texts(q.columns)
+            && is_word(alone_by(exact), s) ==> may_be(
             w,
             r,
             at,
@@ -179,10 +199,8 @@ pub(in crate::kql) proof fn lemma_word_says_dressed(
         word_says(rows, exact, s, of),
 {
     assert forall|q: Asked, w: World, at: Scope|
-        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && is_word(
-            alone_by(exact),
-            s,
-        ) implies may_be(
+        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && has_texts(q.columns)
+            && is_word(alone_by(exact), s) implies may_be(
         w,
         of,
         at,
@@ -219,6 +237,7 @@ proof fn lemma_kept_here(
     t: Tabled,
     exact: bool,
     e: Expr,
+    called: Called,
     s: Text,
     meets: Predicate,
     w: World,
@@ -226,7 +245,7 @@ proof fn lemma_kept_here(
     at: Scope,
 )
     requires
-        covers_searched(q, t, exact, e),
+        covers_searched(q, t, exact, e, called),
         text_alone(e) == Some(s),
         word_says(q.rows, exact, s, meets),
         sees(q, w),
@@ -239,16 +258,10 @@ proof fn lemma_kept_here(
             at.part(0),
         ) && says(meets.formal(), condition),
     ensures
-        gives_so(
-            q,
-            with_rows(t, as_read(t.stored, then(t.may, alone_rows(q, t, exact, s)))),
-            w,
-            p,
-            at,
-        ),
+        gives_so(q, with_rows(t, then(t.may, alone_rows(q, t, exact, s))), w, p, at),
 {
     let found = then(t.may, alone_rows(q, t, exact, s));
-    let after = with_rows(t, as_read(t.stored, found));
+    let after = with_rows(t, found);
     if let means_as::Plan::Filter { input, condition } = p {
         let before = table(w, *input, at.part(0));
         let may = |i: int|
@@ -271,6 +284,7 @@ proof fn lemma_kept_here(
                 let one = on_row(q, t, of[i]);
                 assert(of[i] == rows[i].row);
                 assert(of_plain(one));
+                assert(has_texts(one.columns));
                 assert(asks(one, w, here));
                 assert(may_be(w, meets, here, may(i)));
             }
@@ -281,7 +295,6 @@ proof fn lemma_kept_here(
                 let g = Err::<Seq<Record>, Stop>(stop);
                 assert((t.may)(g));
                 assert(found(g));
-                lemma_read_itself(t.stored, found, g);
             },
             Ok(rows) => {
                 let of = bare_rows(rows);
@@ -300,7 +313,6 @@ proof fn lemma_kept_here(
                 let g = Ok::<Seq<Record>, Stop>(of);
                 assert((t.may)(g));
                 assert(found(f));
-                lemma_read_itself(t.stored, found, f);
                 if let Ok(kept) = sifted(rows, said) {
                     assert forall|i: int| 0 <= i < bare_rows(kept).len() implies fits_row(
                         q,
@@ -315,6 +327,200 @@ proof fn lemma_kept_here(
     }
 }
 
+/// What the column `$table` of a row is set to.
+pub(in crate::kql) open spec fn note_of(called: Called, row: Record) -> Value {
+    match called {
+        Called::Table(name) | Called::Named(name) => Value::Str(name@),
+        _ => one(column(Value::Map(row), "$source"@)),
+    }
+}
+
+/// Whether a term is that.
+pub(in crate::kql) open spec fn notes(of: Term, called: Called) -> bool {
+    forall|x: means_as::Term| #[trigger]
+        says_term(of.formal(), x) ==> x == match called {
+            Called::Table(name) | Called::Named(name) => means_as::Term::Const(Value::Str(name@)),
+            _ => means_as::Term::Field("$source"@, None),
+        }
+}
+
+/// The name of the column has one `$`, and no other column of a table has one.
+proof fn lemma_no_tag(columns: Seq<(Text, Type)>, open: bool)
+    requires
+        is_told_row(columns, open),
+    ensures
+        !has_column(columns, "$table"@),
+        tag_first(columns, "$table"@) == seq![("$table"@, Type::Str)] + columns,
+{
+    reveal_strlit("$");
+    reveal_strlit("$table");
+    assert("$table"@.take(1) =~= "$"@);
+    if has_column(columns, "$table"@) {
+        let k = choose|k: int| 0 <= k < columns.len() && (#[trigger] columns[k]).0 == "$table"@;
+        assert(is_told(columns[k].0, columns[k].1));
+    }
+    lemma_tag_first(columns, "$table"@);
+}
+
+/// A row with the column fits the table that has it, where nobody writes its name.
+proof fn lemma_noted_fits(q: Asked, t: Tabled, u: Tabled, row: Record, v: Value)
+    requires
+        fits_row(q, t, row),
+        !tags(q),
+        t.stored == Map::<Text, Text>::empty(),
+        u.stored == t.stored,
+        u.columns == seq![("$table"@, Type::Str)] + t.columns,
+    ensures
+        fits_row(q, u, with(row, "$table"@, v)),
+{
+    let tag = "$table"@;
+    reveal_strlit("$table");
+    lemma_with_in_order(row, tag, v);
+    lemma_with_map(row, tag, v);
+    assert(u.columns.drop_first() =~= t.columns);
+    assert forall|name: Text| #[trigger]
+        found(u.columns, name) == Some(Type::Str) && q.names.contains(name) implies as_map(
+        with(row, tag, v),
+    ).contains_key(kept_as(u.stored, name)) && !(one(
+        as_map(with(row, tag, v))[kept_as(u.stored, name)],
+    ) is Missing) by {
+        assert(name != tag);
+        assert(found(t.columns, name) == Some(Type::Str));
+        assert(doubled(name) != tag) by {
+            if name.len() > 0 && name[0] == '$' {
+                assert(doubled(name)[1] == '$');
+                assert(tag[1] == 't');
+            }
+        }
+    }
+}
+
+/// Rows with the column set are what the meaning allows once the rows are found.
+proof fn lemma_noted_here(
+    q: Asked,
+    t: Tabled,
+    called: Called,
+    note: Term,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+)
+    requires
+        !tags(q),
+        is_told_row(t.columns, t.open),
+        t.stored == Map::<Text, Text>::empty(),
+        notes(note, called),
+        p matches means_as::Plan::Map { input, set, keep, drop } && gives_so(
+            q,
+            t,
+            w,
+            *input,
+            at.part(0),
+        ) && keep is None && drop.names.len() == 0 && drop.like.len() == 0 && set.len() == 1
+            && set[0].0 == "$table"@ && says_term(note.formal(), set[0].1),
+    ensures
+        gives_so(q, noted(t), w, p, at),
+{
+    let tag = "$table"@;
+    let u = noted(t);
+    let made = then(t.may, noted_rows(tag));
+    lemma_no_tag(t.columns, t.open);
+    if let means_as::Plan::Map { input, set, keep, drop } = p {
+        let values = |row: Record| seq![note_of(called, row)];
+        let good = |row: Record| true;
+        assert forall|here: Scope, k: int|
+            within(here, at) && good(here.row) && 0 <= k < set.len() implies #[trigger] told_gives(
+            w,
+            set[k].1,
+            here,
+            values(here.row)[k],
+        ) by {
+            lemma_plain_gives(w, set[0].1, here, note_of(called, here.row));
+        }
+        lemma_map_on(w, p, at, values, good);
+        match table(w, *input, at.part(0)) {
+            Err(stop) => {
+                let g = Err::<Seq<Record>, Stop>(stop);
+                assert((t.may)(g));
+                assert(made(g));
+                lemma_read_itself(t.stored, made, g);
+            },
+            Ok(before) => {
+                let had = bare_rows(before);
+                let after = bare_rows(table(w, p, at)->Ok_0);
+                let vs = had.map_values(|row: Record| note_of(called, row));
+                assert forall|i: int| 0 <= i < after.len() implies #[trigger] after[i] == with(
+                    had[i],
+                    tag,
+                    vs[i],
+                ) && fits_row(q, u, after[i]) by {
+                    let row = before[i].row;
+                    assert(had[i] == row);
+                    lemma_one_set(row, set, keep, drop, tag, vs[i]);
+                    assert(fits_row(q, t, had[i]));
+                    lemma_noted_fits(q, t, u, row, vs[i]);
+                }
+                let g = Ok::<Seq<Record>, Stop>(had);
+                let f = Ok::<Seq<Record>, Stop>(after);
+                assert(after =~= Seq::new(had.len(), |i: int| with(had[i], tag, vs[i])));
+                assert(each_noted(had, tag, vs, f));
+                assert((t.may)(g));
+                assert(noted_rows(tag)(had)(f));
+                assert(made(f));
+                lemma_read_itself(t.stored, made, f);
+            },
+        }
+    }
+}
+
+/// A row on which one column is set is that row with it.
+proof fn lemma_one_set(
+    row: Record,
+    set: Seq<(Text, means_as::Term)>,
+    keep: Option<means_as::Naming>,
+    drop: means_as::Naming,
+    name: Text,
+    v: Value,
+)
+    requires
+        keep is None,
+        drop.names.len() == 0,
+        drop.like.len() == 0,
+        set.len() == 1,
+        set[0].0 == name,
+    ensures
+        set_on(row, set, keep, drop, seq![v]) == with(row, name, v),
+{
+    assert(staying(row, keep, drop) == row) by {
+        let stays = |c: (Text, Value)|
+            !nodes::names_it(drop, c.0) && match keep {
+                Some(of) => nodes::names_it(of, c.0),
+                None => true,
+            };
+        assert forall|n: int| 0 <= n < row.len() implies stays(#[trigger] row[n]) by {
+            assert(!drop.names.contains(row[n].0));
+        }
+        lemma_all_stay(row, stays);
+    }
+    let one = seq![(name, v)];
+    assert(Seq::new(set.len(), |k: int| (set[k].0, seq![v][k])) =~= one);
+    assert(one.drop_last() =~= Seq::<(Text, Value)>::empty());
+    assert(over(row, one.drop_last()) == row);
+    assert(over(row, one) == with(row, name, v));
+}
+
+/// A table whose rows have the column, as a `search` gives it ([`searched`]).
+///
+/// [`searched`]: super::meaning::tables::finds::searched
+pub(in crate::kql) open spec fn noted(t: Tabled) -> Tabled {
+    Tabled {
+        columns: tag_first(t.columns, "$table"@),
+        may: as_read(t.stored, then(t.may, noted_rows("$table"@))),
+        untold: true,
+        ..t
+    }
+}
+
 /// What the walk makes of `search` for a word alone is what the stage promises.
 pub(in crate::kql) proof fn lemma_searched_stage(
     k: Kql,
@@ -323,15 +529,22 @@ pub(in crate::kql) proof fn lemma_searched_stage(
     of: Stage,
     exact: bool,
     e: Expr,
+    called: Called,
     meets: Predicate,
-    made: Plan,
+    kept: Plan,
+    set: Seq<(String, Term)>,
 )
     requires
-        of.is == Does::Search(exact, Some(e)),
-        to == (Table { plan: made, ..from }),
+        of.is == Does::Search(exact, Some(e), called),
+        to == (Table { plan: to.plan, columns: to.columns, ..from }),
+        known(to.columns@) == seq![("$table"@, Type::Str)] + known(from.columns@),
         forall|p: means_as::Plan| #[trigger]
-            says_plan(made.formal(), p) ==> (p matches means_as::Plan::Filter { input, condition }
+            says_plan(kept.formal(), p) ==> (p matches means_as::Plan::Filter { input, condition }
                 && says_plan(from.plan.formal(), *input) && says(meets.formal(), condition)),
+        is_map(to.plan.formal(), kept.formal(), set),
+        set.len() == 1,
+        set[0].0@ == "$table"@,
+        notes(set[0].1, called),
         text_alone(e) matches Some(s) ==> lone_word(s) ==> word_says(
             k.s.follows().says().rows,
             exact,
@@ -341,6 +554,7 @@ pub(in crate::kql) proof fn lemma_searched_stage(
     ensures
         walks_stage(k, from, k, to, of),
 {
+    let made = to.plan;
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
         at_work(k, from, q, t) && sees(q, w) && super::staged::covers_stage(
@@ -349,9 +563,10 @@ pub(in crate::kql) proof fn lemma_searched_stage(
             of,
         ) implies carries(k, from, k, to, q, t, after_stage(q, t, of)) by {
         let s = text_alone(e)->0;
-        let u = with_rows(t, as_read(t.stored, then(t.may, alone_rows(q, t, exact, s))));
-        let u = Tabled { untold: true, ..u };
-        assert(covers_searched(q, t, exact, e));
+        let found = with_rows(t, then(t.may, alone_rows(q, t, exact, s)));
+        let u = noted(found);
+        assert(covers_searched(q, t, exact, e, called));
+        lemma_no_tag(t.columns, t.open);
         assert(after_stage(q, t, of) == u);
         if stands(k, from, q, t) {
             reveal(gives);
@@ -359,9 +574,14 @@ pub(in crate::kql) proof fn lemma_searched_stage(
                 says_plan(made.formal(), p) && runs(q, v, k.s.named()) && bare(
                     at,
                 ) implies #[trigger] gives_so(q, u, v, p, at) by {
-                if let means_as::Plan::Filter { input, condition } = p {
-                    assert(gives_so(q, t, v, *input, at.part(0)));
-                    lemma_kept_here(q, t, exact, e, s, meets, v, p, at);
+                lemma_map_read(made.formal(), kept.formal(), set, p);
+                if let means_as::Plan::Map { input, .. } = p {
+                    let here = at.part(0);
+                    if let means_as::Plan::Filter { input: of, condition } = *input {
+                        assert(gives_so(q, t, v, *of, here.part(0)));
+                        lemma_kept_here(q, t, exact, e, called, s, meets, v, *input, here);
+                        lemma_noted_here(q, found, called, set[0].1, v, p, at);
+                    }
                 }
             }
         }
@@ -371,7 +591,7 @@ pub(in crate::kql) proof fn lemma_searched_stage(
 /// A plain example is covered: `search "word"` over a table of a `string` and a `long`.
 proof fn check_a_word_alone_is_covered(q: Asked, t: Tabled, of: Stage, e: Expr)
     requires
-        of.is == Does::Search(false, Some(e)),
+        of.is matches Does::Search(false, Some(one), called) && one == e && called is Table,
         e.says matches Says::Literal(lit) && (lit.value matches Some(
             (crate::form::Constant::Text(w), _),
         ) && w@ == "word"@),
@@ -381,8 +601,8 @@ proof fn check_a_word_alone_is_covered(q: Asked, t: Tabled, of: Stage, e: Expr)
         // The table has these columns, and its rows no other field.
         !t.open,
         t.columns.len() == 2,
-        t.columns[0].1 == Type::Str,
-        t.columns[1].1 == Type::Long,
+        t.columns[0] == ("name"@, Type::Str),
+        t.columns[1] == ("count"@, Type::Long),
         forall|rows: Seq<Record>, i: int|
             (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len() ==> of_plain(
                 #[trigger] on_row(q, t, rows[i]),
@@ -393,6 +613,10 @@ proof fn check_a_word_alone_is_covered(q: Asked, t: Tabled, of: Stage, e: Expr)
     reveal_strlit("has");
     reveal_strlit("word");
     reveal_strlit("==");
+    reveal_strlit("$");
+    reveal_strlit("name");
+    reveal_strlit("count");
+    assert("name"@.take(1)[0] == 'n' && "count"@.take(1)[0] == 'c' && "$"@[0] == '$');
     assert(is_ascii_chars("word"@));
     assert(!"word"@.contains(','));
     assert(is_word("has"@, "word"@));

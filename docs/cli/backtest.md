@@ -136,7 +136,7 @@ Fill in the `TODO`s and merge it through its own pull request, then run the chec
 |------|------|
 | `0` | No result at level `error` |
 | `1` | A result at level `error`: `backtest_over_budget`, or `backtest_unmeasured` when nothing is over budget |
-| `2` | A usage error, an invalid `backtest.toml`, a checkout `--changed` cannot read, or a report that cannot be written |
+| `2` | A usage error, an invalid `backtest.toml` or `deployment.toml`, a checkout `--changed` cannot read, or a report that cannot be written |
 | `130` | Interrupted with Ctrl-C. No report |
 
 With the default configuration no result is an error. `breach = "error"` turns the gate on. A tenant with unset or refused credentials is `unreachable`, not exit `2`.

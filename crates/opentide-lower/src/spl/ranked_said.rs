@@ -3,9 +3,8 @@
 //! What is proved: the groups of a table in the order of [`full_order`], all of them or the first
 //! so many where there is no `by`, are what the meaning's [`ranks`] asks for
 //! ([`lemma_first_ranks`]); that order is the one in which a module sorts the texts of `by`,
-//! the count and the texts of the fields ([`lemma_rank_stands`]); and how many rows a share is of
-//! is how many rows with every field have the row's key of `by`, where each of its fields has one
-//! value ([`lemma_share`]).
+//! the count and the texts of the fields ([`lemma_rank_stands`]). The shares are in
+//! [`super::ranked_share_said`].
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::is_order;
@@ -465,6 +464,85 @@ proof fn lemma_found_groups(
     }
 }
 
+/// The groups that are picked of a table of all are those that `top` or `rare` gives.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_ranked_rows(
+    rows: Seq<Record>,
+    cells: spec_fn(Record) -> Seq<Value>,
+    cols: Layout,
+    of: Ranked,
+    rare: bool,
+    had: Seq<Seq<Text>>,
+    mid: Seq<Record>,
+    found: Seq<int>,
+    some: Seq<Record>,
+) -> (ks: Seq<Seq<Text>>)
+    requires
+        all_groups(rows, cells, of.by.len() + of.fields.len(), false, had),
+        had.len() == mid.len(),
+        of.most > 0 ==> of.by.len() == 0,
+        forall|i: int|
+            0 <= i < mid.len() ==> {
+                &&& is_counted(cols, of, #[trigger] mid[i])
+                &&& has_keys(cols, of.by + of.fields, had[i], mid[i])
+                &&& is_number(
+                    at(mid[i], place_of(cols, of.count)),
+                    (members(rows, cells, had[i], false).len() as int, 1),
+                )
+            },
+        picks(cols, of, rare, mid, found, some),
+    ensures
+        ranks(rows, cells, of, rare, ks),
+        ks.len() == some.len() <= mid.len() == found.len(),
+        forall|i: int|
+            0 <= i < ks.len() ==> #[trigger] ks[i] == had[found[i]] && some[i] == mid[found[i]] && 0
+                <= found[i] < mid.len(),
+{
+    hide(members);
+    hide(stands);
+    hide(rank_keys);
+    hide(rank_values);
+    hide(rank_ways);
+    hide(full_order);
+    hide(has_keys);
+    hide(ranks);
+    let by = of.by + of.fields;
+    let (n, m) = (of.by.len(), of.fields.len());
+    let all = Seq::new(had.len(), |i: int| had[found[i]]);
+    lemma_found_groups(rows, cells, by.len(), had, found);
+    let count = |k: Seq<Text>| members(rows, cells, k, false).len();
+    assert forall|i: int| 0 <= i < all.len() implies as_keys(
+        rank_values(cols, of, mid[#[trigger] found[i]]),
+    ) == rank_keys(n as int, with_count(rows, cells, all[i])) && all[i].len() == n + m by {
+        let (k, row) = (had[found[i]], mid[found[i]]);
+        assert(had.contains(k));
+        assert(has_keys(cols, by, k, row));
+        lemma_row_keys(cols, of, row, k, count(k));
+    }
+    assert forall|i: int, j: int| 0 <= i < j < all.len() implies !(full_order(
+        n as int,
+        rare,
+        with_count(rows, cells, #[trigger] all[i]),
+        with_count(rows, cells, #[trigger] all[j]),
+    ) is After) by {
+        let (a, b) = (found[i], found[j]);
+        lemma_rank_stands(
+            n,
+            m,
+            rare,
+            with_count(rows, cells, all[i]),
+            with_count(rows, cells, all[j]),
+        );
+    }
+    lemma_first_ranks(rows, cells, of, rare, all, some.len() as int);
+    let ks = all.take(some.len() as int);
+    assert forall|i: int| 0 <= i < ks.len() implies #[trigger] ks[i] == had[found[i]] && some[i]
+        == mid[found[i]] && 0 <= found[i] < mid.len() by {
+        assert(ks[i] == all[i]);
+    }
+    ks
+}
+
 /// The table of the groups, sorted and cut, is what `top` or `rare` gives, where no share is
 /// asked and a cut has no `by`.
 #[verifier::spinoff_prover]
@@ -618,7 +696,7 @@ pub(in crate::spl) proof fn lemma_ranking(
 }
 
 /// What is known of the columns of some rows is so of those that are picked.
-proof fn lemma_fewer_honest(
+pub(in crate::spl) proof fn lemma_fewer_honest(
     of: Column,
     text: bool,
     evaluated: bool,

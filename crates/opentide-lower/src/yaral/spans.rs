@@ -237,6 +237,17 @@ proof fn lemma_on_grid(ctx: Ctx, window: Window, l: Lie, s: Span)
     }
 }
 
+/// So a window of the meaning is told by its start.
+pub(super) proof fn lemma_span_at(ctx: Ctx, window: Window, l: Lie, s: Span)
+    requires
+        lies(ctx.base.env, window, l),
+        spans_of(ctx, window).contains(s),
+    ensures
+        s == span_at(l, s.start),
+{
+    lemma_on_grid(ctx, window, l, s);
+}
+
 /// The windows that the lowering gives a time are those of the grid that hold it, each once.
 proof fn lemma_own_starts(l: Lie, t: int, start: int)
     requires

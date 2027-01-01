@@ -598,7 +598,12 @@ proof fn lemma_direct_given(
 /// A row with the aggregates in their own columns is one that an expression may be asked of.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-proof fn lemma_direct_fit(whole: Whole, cols: Layout, by: Seq<Text>, asks: Seq<Asked>)
+pub(in crate::spl) proof fn lemma_direct_fit(
+    whole: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+)
     requires
         cols.elements == Map::<Text, Text>::empty(),
         told_beside(cols, by, asks),

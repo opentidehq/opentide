@@ -10,11 +10,20 @@ use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
 use crate::seal::Connective;
 use crate::session::Session;
 
+use super::Told;
+
 /// Tells the session every connective the query writes, from the tree and
-/// before anything is made of it: a chain of one connective is one, whatever
-/// its parentheses. An `or` that chooses a value is no connective.
-// unproved(library): it reads a `rowan` tree
+/// before anything is made of it.
 pub(super) fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
+    super::tell(session, &connectives(root));
+}
+
+/// Every connective the query writes, in the order of its nodes: a chain of one
+/// connective is one, whatever its parentheses. An `or` that chooses a value is
+/// no connective.
+// unproved(library): it reads a `rowan` tree
+pub(super) fn connectives(root: &SyntaxNode) -> Vec<Told> {
+    let mut told = Vec::new();
     for node in root.descendants() {
         let Some(expr) = ast::Expr::cast(node.clone()) else {
             continue;
@@ -35,17 +44,18 @@ pub(super) fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
                 }
                 let parts: Vec<ByteSpan> =
                     parts.iter().map(|part| spanned(part.syntax())).collect();
-                session.connective(spanned(&node), what, &parts);
+                told.push((spanned(&node), what, parts));
             }
             ast::Expr::PrefixExpr(prefix) if negates(prefix) => {
                 if let Some(operand) = prefix.operand() {
                     let of = spanned(strip(operand).syntax());
-                    session.connective(spanned(&node), Connective::Not, &[of]);
+                    told.push((spanned(&node), Connective::Not, vec![of]));
                 }
             }
             _ => {}
         }
     }
+    told
 }
 
 /// Whether an expression stands where its value is asked, and not whether it holds:

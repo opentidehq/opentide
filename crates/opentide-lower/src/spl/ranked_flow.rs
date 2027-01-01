@@ -85,7 +85,7 @@ pub(in crate::spl) open spec fn is_cut(
 
 /// The rows of a table in an order are those of a flow of it in one.
 #[verifier::spinoff_prover]
-proof fn lemma_picks(
+pub(in crate::spl) proof fn lemma_picks(
     cols: Layout,
     asks: Ranked,
     rare: bool,

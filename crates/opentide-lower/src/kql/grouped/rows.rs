@@ -35,7 +35,7 @@ pub(in crate::kql) open spec fn as_fates(of: Seq<Value>) -> Seq<Fate<Value>> {
 }
 
 /// Whether an aggregate of one value may give this of a group of these rows.
-pub(super) open spec fn may_say(
+pub(in crate::kql) open spec fn may_say(
     q: Asked,
     t: Tabled,
     it: Item,
@@ -150,7 +150,7 @@ pub(super) proof fn lemma_keys_at(
 }
 
 /// What an aggregate of one value may give is what the stage reads of it.
-pub(super) proof fn lemma_aggregate_at(
+pub(in crate::kql) proof fn lemma_aggregate_at(
     q: Asked,
     t: Tabled,
     s: Stage,
