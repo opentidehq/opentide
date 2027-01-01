@@ -7,14 +7,20 @@
 //! which the meaning gives a value for each thing of `match` ([`lemma_match_there`]): where an
 //! input has an event in the row just if its variable has one, an event that has to be there is,
 //! and a placeholder holds a value just if an input that has it has an event. Those are the rows
-//! that stand below the `group` of such a query ([`lemma_matched_rows`]).
+//! that stand below the `group` of such a query ([`lemma_matched_rows`]), and where the joined rows
+//! are the members of the pages, those that the pages group ([`lemma_kept_members`]).
+//!
+//! An aggregate whose value needs an event that has to be there leaves out no row for one that is
+//! absent ([`reads_every`], [`Lowering::has_to_read`]).
 //!
 //! Verus: pending #5246
 
 use std::collections::BTreeSet;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Stop, Table};
+use opentide_semantics::algebra::seqs::lemma_filter_permuted;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Stop, Table, Tuple};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -30,7 +36,9 @@ use vstd::std_specs::btree::btree_set_inv;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
-use super::fits::{has_own, input_of};
+use super::aggs_read::leaves_none;
+#[cfg(verus_keep_ghost)]
+use super::fits::{grows, has_own, input_of};
 use super::given::listed;
 #[cfg(verus_keep_ghost)]
 use super::given::some_reads;
@@ -42,14 +50,18 @@ use super::having::{
 #[cfg(verus_keep_ghost)]
 use super::marked::names_in;
 #[cfg(verus_keep_ghost)]
+use super::matched::{along, lemma_along_filter, matched};
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::events::{Ctx, Member};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::groups::{match_value, match_values};
+use super::meaning::stages::groups::{Span, key_of, match_value, match_values};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::reads::match_by;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_preorder, preorder};
 use super::query::placeholder_names;
+#[cfg(verus_keep_ghost)]
+use super::sorting::lemma_reads_still;
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
@@ -84,6 +96,66 @@ pub(super) open spec fn needs_told(l: Lowering, part: Part, needs: Seq<BTreeSet<
     &&& forall|k: int|
         0 <= k < needs.len() ==> btree_set_inv(#[trigger] &needs[k]) && is_need(l, part, needs[k]@)
     &&& forall|of: Set<usize>| #[trigger] is_need(l, part, of) ==> has_need(needs, of)
+}
+
+/// Whether a part needs an event that has to be there.
+pub(super) open spec fn needs_one(l: Lowering, part: Part) -> bool {
+    btree_set_inv(&l.optional) && exists|of: Set<usize>, i: usize| #[trigger]
+        is_need(l, part, of) && #[trigger] of.contains(i) && !l.optional@.contains(i)
+}
+
+/// Whether an aggregate of a part reads every row: where the condition lets no event be absent,
+/// or the part needs one that has to be there.
+pub(super) open spec fn reads_every(l: Lowering, part: Part) -> bool {
+    leaves_none(l) || needs_one(l, part)
+}
+
+/// That is so of a part whatever more is read of the inputs.
+pub(super) proof fn lemma_every_grows(was: Lowering, is: Lowering, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        reads_every(was, part) == reads_every(is, part),
+{
+    let all = preorder(part);
+    lemma_reads_still(was, is, all);
+    let names = names_in(all);
+    assert forall|of: Set<usize>| is_need(was, part, of) implies #[trigger] is_need(
+        is,
+        part,
+        of,
+    ) by {
+        if exists|i: usize| #[trigger] some_reads(was, all, i) && of == set![i] {
+            let i = choose|i: usize| #[trigger] some_reads(was, all, i) && of == set![i];
+            assert(some_reads(is, all, i));
+        } else {
+            let n = choose|n: int| 0 <= n < names.len() && is_held(was, #[trigger] names[n], of);
+            assert(is_held(is, names[n], of));
+        }
+    }
+    assert forall|of: Set<usize>| is_need(is, part, of) implies #[trigger] is_need(
+        was,
+        part,
+        of,
+    ) by {
+        if exists|i: usize| #[trigger] some_reads(is, all, i) && of == set![i] {
+            let i = choose|i: usize| #[trigger] some_reads(is, all, i) && of == set![i];
+            assert(some_reads(was, all, i));
+        } else {
+            let n = choose|n: int| 0 <= n < names.len() && is_held(is, #[trigger] names[n], of);
+            assert(is_held(was, names[n], of));
+        }
+    }
+    if needs_one(was, part) {
+        let (of, i) = choose|of: Set<usize>, i: usize| #[trigger]
+            is_need(was, part, of) && #[trigger] of.contains(i) && !was.optional@.contains(i);
+        assert(is_need(is, part, of) && of.contains(i));
+    }
+    if needs_one(is, part) {
+        let (of, i) = choose|of: Set<usize>, i: usize| #[trigger]
+            is_need(is, part, of) && #[trigger] of.contains(i) && !(is.optional@.contains(i));
+        assert(is_need(was, part, of) && of.contains(i));
+    }
 }
 
 /// Whether there is a thing of `match` at a place, and it is a field or a variable.
@@ -350,6 +422,47 @@ pub(super) proof fn lemma_matched_rows(
     (needs, q, here, all)
 }
 
+/// Where the joined rows are the members of the pages, those that are kept for the `group` are the
+/// members that the pages group, one for each, as often: those with a value for each thing of
+/// `match` (`stages::groups::key_of`).
+pub(super) proof fn lemma_kept_members(
+    l: Lowering,
+    ctx: Ctx,
+    needs: Seq<BTreeSet<usize>>,
+    rows: Table,
+    members: Seq<Member>,
+    is: spec_fn(Tuple, Member) -> bool,
+)
+    requires
+        are_needs(l, ctx.query, needs),
+        ctx.query.matched@.len() <= 1,
+        forall|c: int, b: int| #[trigger]
+            is_matched(ctx.query, c, b) ==> finds_matched(l, matched_at(ctx.query, c, b)),
+        matched(rows, members, is),
+        forall|t: Tuple, m: Member| #[trigger] is(t, m) ==> same_there(l, ctx, t.row, m),
+    ensures
+        matched(
+            kept(rows, |row: Record| all_have(l, row, needs)),
+            members.filter(|m: Member| match_values(ctx, m) is Some),
+            is,
+        ),
+        forall|span: Option<Span>, m: Member|
+            match_by(ctx.query).len() > 0 ==> (#[trigger] key_of(ctx, span, m) is Some
+                <==> match_values(ctx, m) is Some),
+{
+    let has = |row: Record| all_have(l, row, needs);
+    let (f, g) = (|t: Tuple| has(t.row), |m: Member| match_values(ctx, m) is Some);
+    let ys = choose|ys: Seq<Member>| #[trigger]
+        along(rows, ys, is) && ys.to_multiset() == members.to_multiset();
+    assert forall|i: int| 0 <= i < rows.len() implies f(#[trigger] rows[i]) == g(ys[i]) by {
+        assert(is(rows[i], ys[i]));
+        lemma_match_there(l, ctx, needs, rows[i].row, ys[i]);
+    }
+    lemma_along_filter(rows, ys, is, f, g);
+    lemma_filter_permuted(ys, members, g);
+    assert(kept(rows, has) == rows.filter(f));
+}
+
 } // verus!
 
 /// The set of some inputs.
@@ -499,6 +612,50 @@ impl Lowering<'_, '_> {
             n += 1;
         }
         needs
+    }
+
+    /// Whether some needs of a part have one of an event that has to be there.
+    #[verus_spec(r =>
+        ensures
+            forall|part: Part| #[trigger] needs_told(*self, part, needs@) && needs_one(*self, part) ==> r,
+    )]
+    pub(super) fn has_to_read(&self, needs: &[BTreeSet<usize>]) -> bool {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= needs@.len(),
+                btree_set_inv(&self.optional) ==> forall|k: int, i: usize| 0 <= k < n && btree_set_inv(&needs@[k])
+                    && #[trigger] needs@[k]@.contains(i) ==> self.optional@.contains(i),
+            decreases needs@.len() - n,
+        ))]
+        while n < needs.len() {
+            let one = listed(&needs[n]);
+            if !self.may_lack(&one) {
+                return true;
+            }
+            proof! {
+                if btree_set_inv(&self.optional) && btree_set_inv(&needs@[n as int]) {
+                    assert forall|i: usize| #[trigger] needs@[n as int]@.contains(i) implies self.optional@.contains(i) by {
+                        assert(one@.contains(i));
+                        let k = one@.index_of(i);
+                        assert(self.optional@.contains(one@[k]));
+                    }
+                }
+            }
+            n += 1;
+        }
+        proof! {
+            assert forall|part: Part| #[trigger] needs_told(*self, part, needs@) implies !needs_one(*self, part) by {
+                if needs_one(*self, part) {
+                    let (of, i) = choose|of: Set<usize>, i: usize| #[trigger] is_need(*self, part, of)
+                        && #[trigger] of.contains(i) && !self.optional@.contains(i);
+                    assert(has_need(needs@, of));
+                    let k = choose|k: int| 0 <= k < needs@.len() && (#[trigger] needs@[k])@ == of;
+                    assert(needs@[k]@.contains(i));
+                }
+            }
+        }
+        false
     }
 
     /// The inputs that each thing of `match` needs an event of.
