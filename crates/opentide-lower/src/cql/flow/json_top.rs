@@ -25,7 +25,7 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
     element_path, element_runs, json_event, json_gives, json_leaves, json_put, json_written,
-    member_leaves, member_path, member_runs,
+    member_leaves, member_path, member_runs, unsaid_leaf,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{Nulls, assign_all, json_value};
@@ -62,7 +62,7 @@ pub open spec fn is_member(members: Seq<(Text, Json)>, name: Text, i: int) -> bo
 
 /// What a leaf writes under a plain name.
 pub open spec fn top_put(leaf: Json, v: Value, nulls: Nulls, exclude_empty: bool) -> Value {
-    if leaf is List || leaf is Object {
+    if leaf is List || leaf is Object || unsaid_leaf(leaf) {
         v
     } else {
         json_value(v, nulls, exclude_empty)
