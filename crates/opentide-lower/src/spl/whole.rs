@@ -580,7 +580,6 @@ proof fn lemma_first_tallied(
     hide(after);
     hide(tallies);
     hide(cols_of);
-    hide(goes_on);
     hide(all_asked);
     hide(super::laid::stats_layout);
     hide(super::counted_said::grouped_cols);

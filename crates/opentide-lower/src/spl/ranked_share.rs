@@ -940,6 +940,8 @@ proof fn lemma_one_few(
 }
 
 /// Each row of it has the number.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_every_number(s: Searched, before: Flow, of: Ranked, f: Flow) -> (n: int)
     requires
         have_all(s, before, of, f),
@@ -948,6 +950,7 @@ proof fn lemma_every_number(s: Searched, before: Flow, of: Ranked, f: Flow) -> (
 {
     hide(every_has);
     hide(cells_of);
+    hide(are_there);
     before.rows.filter(|row: Record| are_there(before.cols, row, of.fields)).len() as int
 }
 

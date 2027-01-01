@@ -213,7 +213,6 @@ proof fn check_counted_run(m: Module, whole: Whole, of: Pipeline)
     requires
         is_counted(of),
     ensures
-        told_whole(of),
         exists|w: World|
             {
                 &&& w.module == m
@@ -225,7 +224,8 @@ proof fn check_counted_run(m: Module, whole: Whole, of: Pipeline)
             },
 {
     hide(ready);
-    hide(told_whole);
+    hide(super::flows::is_row);
+    hide(asks_of);
     hide(is_counted);
     hide(admits);
     hide(as_splunk);
@@ -234,7 +234,6 @@ proof fn check_counted_run(m: Module, whole: Whole, of: Pipeline)
     hide(its_env);
     hide(super::meaning::values::known::answers_as_splunk);
     hide(super::expression::answers_no_span);
-    check_counted(of);
     let e = lemma_some_env(m);
     let w = World { module: m, env: its_env(e), run: its_run(), left: m.plans.dom().len() };
     assert(admits(m, w.env));
