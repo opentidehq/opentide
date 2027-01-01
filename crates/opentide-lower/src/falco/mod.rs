@@ -7,7 +7,7 @@
 //! the module is a filter over the event source. [`Definitions`] holds what the
 //! rule gives beside its condition.
 //!
-//! What is proved: `alerting` makes a module that gives an event of the rule's
+//! What is proved: `lower` makes a module that gives an event of the rule's
 //! source exactly when the rule may alert on it, as `meaning` defines that, for
 //! every condition, event and answer of the host. That holds for every rule
 //! within the limits of `limit.rs` whose module is as drafted
@@ -67,6 +67,8 @@ use opentide_semantics::module as means;
 use opentide_semantics::truth::Truth as Said;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text as Word, Value};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -178,6 +180,8 @@ impl Default for Definitions {
 /// # Errors
 ///
 /// What is wrong with its text.
+// unproved(library): std reads it when it is first asked for
+#[verus_verify(external_body)]
 pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
         Profile::read(&[opentide_dataset::text!(
@@ -193,21 +197,52 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 ///
 /// When the text is empty, when libsinsp would not read it, or when it is too
 /// long to say places in.
-// unproved(library): it hands the tree of a text to `alerting`
+#[verus_spec(r =>
+    ensures
+        // It refuses a text that is blank, does not parse or is too long, and
+        // any text where the profile is wrong.
+        r matches Err(why) ==> {
+            ||| why is Empty && trimmed(query@).len() == 0
+            ||| condition_in(*definitions, query@) is None
+            ||| why is Long
+            ||| why matches Refused::Syntax(None, _)
+        },
+        condition_in(*definitions, query@) is None ==> r is Err,
+        r matches Ok(it) ==> within_the_limits(*definitions, query@) && it.as_drafted && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& alerts_as(it.module@.plans["main"@], *definitions, query@)
+        },
+)]
 pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused> {
-    let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
+    let profile = match profile() {
+        Ok(profile) => profile,
+        Err(wrong) => return Err(Refused::Syntax(None, wrong.0.clone())),
+    };
     if query.trim().is_empty() {
         return Err(Refused::Empty);
     }
     let lists = listed(definitions);
-    let (ast, shift, read) =
-        opentide_falco::condition_and_lists(query, &lists.lists).map_err(|error| {
-            let at = query.floor_char_boundary(error.offset);
-            Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
-        })?;
+    let (ast, shift, read) = parsed(&lists, query)?;
     let session = Session::new(profile, query);
-    alerting(session, definitions, lists, query, (&ast, shift, read)).map(|(made, ..)| made)
+    match alerting(session, definitions, lists, query, (&ast, shift, read)) {
+        Ok((made, _)) => Ok(made),
+        Err(why) => Err(why),
+    }
 }
+
+verus! {
+
+/// Whether a rule is within every limit of this lowering (`limit.rs`).
+pub closed spec fn within_the_limits(d: Definitions, query: Word) -> bool {
+    within_limits(d, query)
+}
+
+/// Whether a plan gives the events of a rule's source that the rule may alert on.
+pub closed spec fn alerts_as(p: means::Plan, d: Definitions, query: Word) -> bool {
+    gives(p, d, query)
+}
+
+} // verus!
 
 /// The module of a rule whose condition is read, and whether a part of the rule
 /// is past a limit of this lowering.
@@ -217,6 +252,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         condition_in(*definitions, query@) == Some((*ast, shift as nat)),
         session.named().len() == 0,
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok((it, cut)) ==> within_limits(*definitions, query@) ==> !cut,
         r matches Ok((it, cut)) ==> within_limits(*definitions, query@) && it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
@@ -2121,10 +2157,26 @@ fn listed(d: &Definitions) -> Listed {
     }
 }
 
+/// The tree of a condition as Falco reads it with these lists, how far on its
+/// places are, and the names of the lists that were read for it.
+// unproved(library): `opentide-falco` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok((ast, shift, _)) => condition_in(lists_of(*lists), text@) == Some((ast, shift as nat)),
+            Err(_) => condition_in(lists_of(*lists), text@) is None,
+        },
+)]
+fn parsed(lists: &Listed, text: &str) -> Result<(Expr, usize, Vec<String>), Refused> {
+    opentide_falco::condition_and_lists(text, &lists.lists).map_err(|error| {
+        let at = text.floor_char_boundary(error.offset);
+        Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
+    })
+}
+
 /// The tree of a condition that is one by itself, no fragment of another, and
 /// the names of the lists that were read for it.
-// unproved(library): `opentide-falco` reads it
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         match condition_in(lists_of(*lists), text@) {
@@ -2133,7 +2185,7 @@ fn listed(d: &Definitions) -> Listed {
         },
 )]
 fn alone(lists: &Listed, text: &str) -> Option<(Expr, Vec<String>)> {
-    match opentide_falco::condition_and_lists(text, &lists.lists) {
+    match parsed(lists, text) {
         Ok((ast, 0, read)) => Some((ast, read)),
         _ => None,
     }
