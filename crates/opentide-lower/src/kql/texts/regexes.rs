@@ -536,7 +536,7 @@ pub(in crate::kql) proof fn lemma_replace_comes(
         crate::kql::texts::reads::texts(s),
         (case == Case::Simple && pattern == "(?i)"@ + rest) || (case == Case::Exact && rest
             == pattern),
-        forall|m: Match| filled(b, m) == filled(dollars(n), m),
+        forall|m: Match| #[trigger] filled(b, m) == filled(dollars(n), m),
         replaced_by(s, case, false, rest, b)(out),
     ensures
         replaced_pattern(s, pattern, n)(out),

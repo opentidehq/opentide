@@ -57,11 +57,6 @@ use crate::told::{
 };
 use crate::words::{Case, Kind, Truth};
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- what the columns are to read ----

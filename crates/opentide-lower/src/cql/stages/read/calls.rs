@@ -288,20 +288,36 @@ pub open spec fn field_function(name: Text) -> bool {
 
 /// Which family a call is of.
 pub ghost enum Kinds {
+    /// A function that gives rows for groups of events, such as `count()` or `groupBy()`.
     Aggregate,
+    /// `parseCsv()`, `kvParse()` or `parseJson()`, which make fields from a text.
     Parse,
+    /// A function that reads events in their order, such as `neighbor()` or `session()`.
     Sequence,
+    /// `head()`, `tail()`, `sort()` or `table()`.
     Sort,
+    /// `rename()`.
     Rename,
+    /// `drop()`.
     Drop,
+    /// `select()`.
     Select,
+    /// `default()`.
     Default,
+    /// `array:filter()`, `array:eval()`, `array:append()`, `array:sort()`,
+    /// `array:reduceColumn()`, `array:reduceAll()`, `split()`, or `splitString()` with no `index`.
     Array,
+    /// `correlate()`.
     Correlate,
+    /// `createEvents()`.
     CreateEvents,
+    /// `dropEvent()`.
     DropEvent,
+    /// `eval()`.
     Eval,
+    /// A join or a lookup, such as `join()`, `match()`, `defineTable()` or `readFile()`.
     Join,
+    /// Any other name: a function that writes fields, tests an event or gives a value.
     Other,
 }
 

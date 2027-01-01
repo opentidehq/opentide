@@ -67,12 +67,6 @@ use opentide_semantics::value::{Text, Value};
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
-/// The names of units, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// No name of more than one letter that snaps ends in an `s`.

@@ -37,11 +37,6 @@ use crate::fill::{Hole, breadth, count, count_to, hole_of, part, parts};
 use crate::made::{lemma_one, one, plainly};
 use crate::told::lemma_each;
 
-/// The names of keys and words, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 mod boxes;
 mod calls;
 mod predicates;

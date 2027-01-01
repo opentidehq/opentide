@@ -551,12 +551,6 @@ pub(super) open spec fn halts(w: World, of: Term) -> bool {
         says_term(of.formal(), x) ==> term(w, x, sc) == Err::<Held, Stop>(Stop::Run)
 }
 
-/// The names of what a proof tells apart.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The `coalesce` of a module.
 spec fn coalesce() -> means::Function {
     means::Function::Coalesce { empty: means::Choice::Set(false) }

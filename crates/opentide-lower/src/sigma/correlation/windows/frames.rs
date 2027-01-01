@@ -36,11 +36,6 @@ use crate::told::windowed::{
     Windowed, frame_of, frames, has_key, made_of, ones, row_with, values_of, windowed_row, windows,
 };
 
-/// The names of columns, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- the two windows ----

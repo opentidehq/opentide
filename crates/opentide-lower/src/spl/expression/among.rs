@@ -46,12 +46,6 @@ use opentide_semantics::truth::{Truth as Said, any};
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What a test with several values says

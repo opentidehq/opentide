@@ -1015,7 +1015,7 @@ impl Kql<'_> {
                 assert(known(table.columns@)[i as int] == (column.0@, column.1));
                 if set@ != before {
                     assert(set@.drop_last() =~= before);
-                    assert forall|k: int| 0 <= k < before.len() implies set@[k] == before[k] by {
+                    assert forall|k: int| 0 <= k < before.len() implies set@[k] == #[trigger] before[k] by {
                         assert(set@.drop_last()[k] == before[k]);
                     }
                 }

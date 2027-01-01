@@ -827,7 +827,8 @@ proof fn lemma_matches(
     ) by {
         let passes = |j: int| share(left_keys[i], right_keys[j]);
         lemma_share(missing, left_values(a[i].row), right_values(b[j].row));
-        all_rows(b).filter_lemma(passes);
+        broadcast use vstd::seq_lib::group_filter_ensures;
+
         assert(all_rows(b)[j] == j);
     }
     want
