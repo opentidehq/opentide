@@ -39,6 +39,7 @@ use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, sta
 use super::stood::{keeps_case, line_at, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
 use super::zero::zeros_listed;
+use super::zeroed::{zeros_plain, zeros_typed};
 use crate::told::second;
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
@@ -180,6 +181,9 @@ spec fn is_left_asked<'a, 's, 'p>(
         made.last,
         ctx.query,
     )
+    // What is asked of the filters of the zero values of `match`, of the query and of the events.
+    &&& zeros_plain(ctx)
+    &&& zeros_typed(ctx)
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
     &&& !second(ctx.base.env, "yaral:same_event"@)
