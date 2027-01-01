@@ -4917,6 +4917,30 @@ impl Lowering<'_, '_> {
 
 verus! {
 
+/// The meaning's [`coded_of`] of a value and a pattern: a name for a trigger, which takes no
+/// sequence literal.
+pub(super) open spec fn capture_coded(
+    q: Asked,
+    call: Call,
+    v: Has,
+    text: Seq<char>,
+    unknown: Has,
+) -> Has {
+    coded_of(q, call, seq![v, Has::Str(text)], unknown)
+}
+
+/// The same of a value, a pattern and a replacement.
+pub(super) open spec fn replace_coded(
+    q: Asked,
+    call: Call,
+    v: Has,
+    text: Seq<char>,
+    new: Seq<char>,
+    unknown: Has,
+) -> Has {
+    coded_of(q, call, seq![v, Has::Str(text), Has::Str(new)], unknown)
+}
+
 /// What the term of `re.capture` or `re.capture_all` of `of` by the pattern `text` is worth:
 /// the meaning's [`coded_of`], on every row that fits, where the value is a text.
 pub(super) open spec fn captures_as(
@@ -4932,15 +4956,10 @@ pub(super) open spec fn captures_as(
     &&& grows(was, is)
     &&& plainly(r.formal())
     &&& forall|q: Asked, w: World, s: Scope, unknown: Has|
-        #![trigger fits(is, ctx, q, w, s), coded_of(q, call, seq![meant(q, of, depth, None), Has::Str(text)], unknown)]
+        #![trigger fits(is, ctx, q, w, s), capture_coded(q, call, meant(q, of, depth, None), text, unknown)]
         fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str
             && (call.name@ == "re.capture_all"@ ==> each_holds(text, meant(q, of, depth, None)))
-            ==> worth(
-            w,
-            r,
-            s,
-            coded_of(q, call, seq![meant(q, of, depth, None), Has::Str(text)], unknown),
-        )
+            ==> worth(w, r, s, capture_coded(q, call, meant(q, of, depth, None), text, unknown))
 }
 
 /// The same of `re.replace` of `of`, with the replacement `new`.
@@ -4958,18 +4977,13 @@ pub(super) open spec fn swaps_as(
     &&& grows(was, is)
     &&& plainly(r.formal())
     &&& forall|q: Asked, w: World, s: Scope, unknown: Has|
-        #![trigger fits(is, ctx, q, w, s), coded_of(q, call, seq![meant(q, of, depth, None), Has::Str(text), Has::Str(new)], unknown)]
+        #![trigger fits(is, ctx, q, w, s), replace_coded(q, call, meant(q, of, depth, None), text, new, unknown)]
         fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str
             ==> worth(
             w,
             r,
             s,
-            coded_of(
-                q,
-                call,
-                seq![meant(q, of, depth, None), Has::Str(text), Has::Str(new)],
-                unknown,
-            ),
+            replace_coded(q, call, meant(q, of, depth, None), text, new, unknown),
         )
 }
 
@@ -5183,7 +5197,11 @@ impl Lowering<'_, '_> {
         let value = self.value(of, ctx, depth + 1);
         proof_decl! { let ghost read = value; }
         let open = self.case_of_letters(reading, call.nocase);
-        let group = u32::from(count == 1);
+        // Verus says nothing of `u32::from` of a `bool`.
+        let group = match count {
+            0 => 0,
+            _ => 1,
+        };
         let r = found_by(&value, reading, group, every, open, place);
         proof! {
             if value_covered(*of, depth as nat + 1) && proved_in(was) && !was.search && !call.nocase {
@@ -5193,13 +5211,13 @@ impl Lowering<'_, '_> {
                     assert(reading@ == text);
                     assert(gives_value(was, *self, read, *of, ctx, depth as nat + 1));
                     assert forall|q: Asked, w: World, s: Scope, unknown: Has|
-                        #![trigger fits(*self, ctx, q, w, s), coded_of(q, *call, seq![meant(q, *of, depth as nat + 1, None), Has::Str(text)], unknown)]
+                        #![trigger fits(*self, ctx, q, w, s), capture_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, unknown)]
                         fits(*self, ctx, q, w, s) && ready(was, ctx, q, *of, depth as nat + 1) && meant(q, *of, depth as nat + 1, None) is Str
                             && (every ==> each_holds(text, meant(q, *of, depth as nat + 1, None))) implies worth(
                         w,
                         r,
                         s,
-                        coded_of(q, *call, seq![meant(q, *of, depth as nat + 1, None), Has::Str(text)], unknown),
+                        capture_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, unknown),
                     ) by {
                         let v = meant(q, *of, depth as nat + 1, None);
                         lemma_capture_of(q, *call, v, text, unknown);
@@ -5280,13 +5298,13 @@ impl Lowering<'_, '_> {
                     assert(gives_value(was, *self, read, *of, ctx, depth as nat + 1));
                     assert(replaces(text, said));
                     assert forall|q: Asked, w: World, s: Scope, unknown: Has|
-                        #![trigger fits(*self, ctx, q, w, s), coded_of(q, *call, seq![meant(q, *of, depth as nat + 1, None), Has::Str(text), Has::Str(said)], unknown)]
+                        #![trigger fits(*self, ctx, q, w, s), replace_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, said, unknown)]
                         fits(*self, ctx, q, w, s) && ready(was, ctx, q, *of, depth as nat + 1) && meant(q, *of, depth as nat + 1, None) is Str
                             implies worth(
                         w,
                         r,
                         s,
-                        coded_of(q, *call, seq![meant(q, *of, depth as nat + 1, None), Has::Str(text), Has::Str(said)], unknown),
+                        replace_coded(q, *call, meant(q, *of, depth as nat + 1, None), text, said, unknown),
                     ) by {
                         let v = meant(q, *of, depth as nat + 1, None);
                         lemma_replace_of(q, *call, v, text, said, unknown);
