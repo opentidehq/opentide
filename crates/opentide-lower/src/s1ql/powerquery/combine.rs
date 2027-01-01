@@ -145,39 +145,136 @@ struct Taken {
 impl Making<'_, '_> {
     /// What gives the values that each subquery of a command found: the column of
     /// a plan of its own, which is evaluated once.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            read_within(within@),
+        ensures
+            grows(*final(self), *old(self)),
+            finds(r@, names_of(*final(self)), hunting(*final(self)), within@),
+        decreases within@, 5nat,
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn found(&mut self, within: &[Within]) -> Vec<Term> {
-        let mut found = Vec::with_capacity(within.len());
+        let mut found: Vec<Term> = Vec::with_capacity(within.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= within@.len(),
+                found@.len() == i,
+                read_within(within@),
+                grows(*self, *old(self)),
+                forall|k: int| 0 <= k < i ==> found_one(#[trigger] found@[k], names_of(*self),
+                    hunting(*self), within@[k]),
+            decreases within@.len() - i,
+        ))]
         while i < within.len() {
+            proof_decl! { let ghost (start, before) = (names_of(*self), found@); }
             let at = within[i].hunt.at;
             // Measured: the 1,000 rows of a query with no limit are not a
             // subquery's.
+            proof! { assert(read_hunt(within@[i as int].hunt)); }
             let (inner, known) = self.pipeline(&within[i].hunt, true);
             let column = known.column(&within[i].column);
-            let read = self.term_at(Term::field(&column, None), at);
+            let field = Term::field(&column, None);
+            proof_decl! { let ghost bare_field = field.formal(); }
+            let read = self.term_at(field, at);
+            proof! { lemma_field_read(read, bare_field, column@); }
+            proof_decl! { let ghost plain_read = read; }
             // A time is found as the number it is, which is what it is compared as.
             let read = if within[i].counted {
                 self.lower(&[]).computed(Some(Kind::Time), read, at)
             } else {
                 read
             };
+            proof_decl! {
+                let ghost (given, col, counted) = (read, column@, within@[i as int].counted);
+                let ghost of = hunting(*self);
+            }
+            proof! {
+                assert forall|w: World, here: Scope| #[trigger] worth(w, given, here,
+                    taken_read(hunted(ground(w), of), counted, here.row, col)) by {
+                    assert(worth(w, plain_read, here, one(cell(here.row, col))));
+                }
+            }
             let values = Aggregate::new("values", Agg::List(read))
                 .at(self.session.place(at), self.session.via());
-            let all = inner
-                .group(Per::None, vec![values], OnEmpty::Row)
-                .at(self.session.place(at), self.session.via());
+            proof_decl! { let ghost (count, from) = (values.formal(), inner.formal()); }
+            let aggs = vec![values];
+            proof! {
+                assert(each(aggs@)->List_0 =~= seq![count]);
+                assert(each(aggs@) == formal::Json::List(seq![count]));
+            }
+            let keys: Per<(String, Term)> = Per::None;
+            proof_decl! { let ghost (none, held) = (keys, aggs@); }
+            let node = inner.group(keys, aggs, OnEmpty::Row);
+            proof_decl! { let ghost bare = node.formal(); }
+            let all = node.at(self.session.place(at), self.session.via());
+            proof_decl! {
+                let ghost (listed, less) = (all.formal(), names_of(*self));
+                let ghost named = self.session.named();
+            }
             let all = self.shared("subquery", all);
-            found.push(self.term_at(Term::scalar(all, "values"), at));
+            proof_decl! {
+                let ghost reference = all.formal();
+                let ghost name = choose|name: Text| !is_named(named, name) && name != "main"@
+                    && self.session.named() == named.push((name, listed)) && self.session.alone()
+                    == less.once.push(name) && #[trigger] refers(reference, name);
+                let ghost more = names_of(*self);
+            }
+            let scalar = Term::scalar(all, "values");
+            proof_decl! { let ghost bare_scalar = scalar.formal(); }
+            let term = self.term_at(scalar, at);
+            proof! {
+                assert(has_all(more, less));
+                let on = OnEmpty::Row.formal();
+                assert(none.of() =~= Seq::empty());
+                assert(each_pair(none.of())->List_0 =~= Seq::empty());
+                assert(none.options() =~= Seq::empty());
+                assert(each(held) == formal::Json::List(seq![count]));
+                assert(seq![("input"@, from), ("keys"@, each_pair(none.of()))] + none.options()
+                    + seq![("aggs"@, each(held))] + seq![("on_empty"@, on)] =~= seq![
+                    ("input"@, from),
+                    ("keys"@, formal::Json::List(Seq::empty())),
+                    ("aggs"@, formal::Json::List(seq![count])),
+                    ("on_empty"@, on),
+                ]);
+                assert(is_node(bare, "group"@, seq![
+                    ("input"@, from),
+                    ("keys"@, formal::Json::List(Seq::empty())),
+                    ("aggs"@, formal::Json::List(seq![count])),
+                    ("on_empty"@, on),
+                ]));
+                assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies (
+                    x matches means::Term::Scalar(p, c, params) && says_plan(reference, *p)
+                    && c == "values"@ && params.len() == 0) by {
+                    lemma_dressed_term(term.formal(), bare_scalar, x);
+                }
+                lemma_one_found(from, count, bare, listed, reference, term, given, name, less, more,
+                    of, knows(known), within@[i as int], col, on);
+            }
+            found.push(term);
+            proof_decl! { let ghost made = names_of(*self); }
             self.session.bound(
                 "subquery values",
                 Limit::by(From::Engine, MOST_VALUES),
                 "SentinelOne tests more different values with a Bloom filter, which can match \
                  others",
             );
+            proof! {
+                assert(names_of(*self) == made);
+                assert(has_all(made, start));
+                assert forall|k: int| 0 <= k <= i implies found_one(#[trigger] found@[k],
+                    names_of(*self), hunting(*self), within@[k]) by {
+                    if k < i {
+                        assert(found@[k] == before[k]);
+                        lemma_found_more(before[k], start, made, of, within@[k]);
+                    }
+                }
+            }
             i += 1;
         }
+        proof! { lemma_finds(found@, names_of(*self), hunting(*self), within@); }
         found
     }
 

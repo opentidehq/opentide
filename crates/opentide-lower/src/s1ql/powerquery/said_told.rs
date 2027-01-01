@@ -9,20 +9,21 @@ use opentide_semantics::function::present;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Key, Order, Record, Value, key, one, value_at};
-use opentide_semantics::words::Dir;
+use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::super::meaning::{holds, kept, value};
 use super::agg_picked_told::{lemma_picked, picked_in, picks, turned_by};
 use super::agg_told::{lemma_gave, reads, rows_read, said_in, says_of, values_read};
-use super::flows::{Knows, Ordering, flow_of, plain, rank_of, ways_of};
+use super::flows::{Knows, flow_of, plain, rank_of, ways_of};
 use super::group_told::{always_gives, gave, gave_at, read_off, read_rows, says_agg};
 use super::meaning::groups::{
     allowed, computed_at, copied_at, counts, end_of, gives, in_this_turn, list_of, meets, precedes,
+    ranks_at, time_ways, times_at,
 };
-use super::meaning::{Flow, Hunted, keys_of, on, second};
+use super::meaning::{Flow, Hunted, cell, keys_of, on, second};
 use crate::form::Term;
-use crate::told::groups::{are_rows, rises};
+use crate::told::groups::are_rows;
 use crate::told::rows::{directions, lemma_stands_order, stands};
 use crate::told::worth;
 
@@ -427,7 +428,37 @@ proof fn lemma_last_of(of: Seq<Value>, f: spec_fn(Value) -> bool) -> (k: int)
     }
 }
 
-/// The value of the first, or of the last, row that has one in the order of the table.
+/// Whether an aggregate gives the value of one end: the `last` or the first, in the order of the
+/// table or in that of time.
+pub open spec fn takes_end(of: Gives, x: Part, last: bool, timed: bool) -> bool {
+    of == match (timed, last) {
+        (false, false) => Gives::First(x),
+        (false, true) => Gives::Last(x),
+        (true, false) => Gives::Oldest(x),
+        (true, true) => Gives::Newest(x),
+    }
+}
+
+/// How what a row stands by is ordered.
+pub open spec fn end_ways(s: Hunted, k: Knows, timed: bool) -> Seq<(Dir, Place)> {
+    if timed {
+        time_ways(s)
+    } else {
+        ways_of(s, k)
+    }
+}
+
+/// What a row stands by.
+pub open spec fn end_rank(s: Hunted, k: Knows, timed: bool) -> spec_fn(Record) -> Seq<Value> {
+    |row: Record|
+        if timed {
+            seq![one(cell(row, "$time"@))]
+        } else {
+            rank_of(s, k, row)
+        }
+}
+
+/// The value of the first, or of the last, row that has one in such an order.
 #[verifier::spinoff_prover]
 pub proof fn lemma_said_end(
     w: World,
@@ -439,21 +470,17 @@ pub proof fn lemma_said_end(
     keys: Seq<means::OrderKey>,
     x: Part,
     last: bool,
+    timed: bool,
 )
     requires
-        of.gives == (if last {
-            Gives::Last(x)
-        } else {
-            Gives::First(x)
-        }),
+        takes_end(of.gives, x, last, timed),
         m.name == of.column@,
         if last {
             m.agg is Last
         } else {
             m.agg is First
         },
-        k.keys matches Ordering::By(by) && by.len() == keys.len(),
-        directions(w.env, keys) == ways_of(s, k),
+        directions(w.env, keys) == end_ways(s, k, timed),
         taken(w.env, m.skip_missing) == !second(s, "null-as-end"@),
         picks(
             w,
@@ -461,7 +488,7 @@ pub proof fn lemma_said_end(
             keys,
             copied(s, found, x),
             met(s, of.when@, found),
-            |row: Record| rank_of(s, k, row),
+            end_rank(s, k, timed),
             any_row(),
         ),
     ensures
@@ -471,11 +498,7 @@ pub proof fn lemma_said_end(
     let set = Seq::<(String, Term)>::empty();
     let val = copied(s, found, x);
     let only = met(s, of.when@, found);
-    let spot = |row: Record| rank_of(s, k, row);
-    let at = Scope {
-        elements: Map::empty(),
-        ..arbitrary()
-    };
+    let spot = end_rank(s, k, timed);
     assert forall|rows: Tuples, i: int| 0 <= i < ms.len() implies #[trigger] always_gives(
         w,
         ms[i],
@@ -527,16 +550,24 @@ pub proof fn lemma_said_end(
         let read_at = rows_read(rows, members, only);
         let read = values_read(rows, read_at, val);
         assert(v == picked_in(w.env, m, read, order));
-        lemma_ended(s, k, rows, read_at, read, order, last, m, w, v);
+        let ranks = Seq::new(read_at.len(), |j: int| spot(rows[read_at[j]].row));
+        lemma_ended(s, end_ways(s, k, timed), rows, read_at, spot, read, order, last, m, w, v);
+        let f = flow_of(s, k, rows);
+        if timed {
+            assert(ranks =~= times_at(f, read_at));
+        } else {
+            assert(ranks =~= ranks_at(f, read_at));
+        }
         assert(super::group_told::becomes(w, None, of.column@, row, v));
     }
 }
 
 proof fn lemma_ended(
     s: Hunted,
-    k: Knows,
+    ways: Seq<(Dir, Place)>,
     rows: Tuples,
     read_at: Seq<int>,
+    spot: spec_fn(Record) -> Seq<Value>,
     read: Seq<Value>,
     order: Seq<int>,
     last: bool,
@@ -553,14 +584,19 @@ proof fn lemma_ended(
         taken(w.env, m.skip_missing) == !second(s, "null-as-end"@),
         forall|j: int| 0 <= j < read_at.len() ==> 0 <= #[trigger] read_at[j] < rows.len(),
         read.len() == read_at.len(),
-        turned_by(ways_of(s, k), rows, read_at, |row: Record| rank_of(s, k, row), order),
+        turned_by(ways, rows, read_at, spot, order),
         v == picked_in(w.env, m, read, order),
     ensures
-        end_of(s, flow_of(s, k, rows), read_at, read, last, v),
+        end_of(
+            s,
+            ways,
+            Seq::new(read_at.len(), |j: int| spot(rows[read_at[j]].row)),
+            read,
+            last,
+            v,
+        ),
 {
-    let f = flow_of(s, k, rows);
-    let ways = ways_of(s, k);
-    assert(f.ways == ways);
+    let ranks = Seq::new(read_at.len(), |j: int| spot(rows[read_at[j]].row));
     let every = in_this_turn(read, order);
     let count = |v: Value| counts(s, v);
     let there = |v: Value| !(v is Missing);
@@ -584,7 +620,7 @@ proof fn lemma_ended(
     } else {
         from.last()
     });
-    let rank = |i: int| keys_of(f.rows[read_at[i]].rank);
+    let rank = |i: int| keys_of(ranks[i]);
     let stood = |a: int, b: int| stands(ways, rank(a), rank(b), ways.len());
     assert forall|a: int, b: int| 0 <= a < b < order.len() implies !(#[trigger] stood(
         order[b],
@@ -597,9 +633,9 @@ proof fn lemma_ended(
     }
     assert forall|i: int, j: int|
         0 <= i < read_at.len() && 0 <= j < read_at.len() implies (#[trigger] precedes(
-        f,
-        read_at[j],
-        read_at[i],
+        ways,
+        ranks[j],
+        ranks[i],
     ) <==> stood(j, i) is Before) by {}
     if exists|i: int| 0 <= i < read.len() && counts(s, #[trigger] read[i]) {
         let some = choose|i: int| 0 <= i < read.len() && counts(s, #[trigger] read[i]);
@@ -649,9 +685,9 @@ proof fn lemma_ended(
         assert(0 <= i < read.len() && counts(s, read[i]) && v == read[i]);
         assert forall|j: int| 0 <= j < read.len() && counts(s, #[trigger] read[j]) implies !(
         if last {
-            precedes(f, read_at[i], read_at[j])
+            precedes(ways, ranks[i], ranks[j])
         } else {
-            precedes(f, read_at[j], read_at[i])
+            precedes(ways, ranks[j], ranks[i])
         }) by {
             if last {
                 assert(!(stood(i, j) is Before));

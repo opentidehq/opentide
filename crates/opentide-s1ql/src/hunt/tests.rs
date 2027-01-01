@@ -1409,3 +1409,46 @@ fn a_hunt_that_the_reader_does_not_make_is_not_seen_to() {
         });
     }
 }
+
+#[test]
+fn a_join_that_links_two_columns_of_a_query_is_refused() {
+    let joined = |on: &str| {
+        let query = format!("| join a = (| columns t, u), b = (| columns t, u) on {on}");
+        match hunt(&query).start {
+            Start::Join(_) => true,
+            Start::Unread(of, _) => {
+                assert_eq!((of.name, of.closed), ("join", true), "{query}");
+                false
+            }
+            start => panic!("{query}: {start:?}"),
+        }
+    };
+    assert!(!joined("a.t = b.u, a.t = b.t"));
+    assert!(!joined("a.t = b.u, b.u = a.u"));
+    assert!(!joined("t, a.t = b.u"));
+    assert!(joined("a.t = b.u, a.u = b.t"));
+    assert!(joined("t, u"));
+    assert!(joined("t, a.t = b.t"));
+}
+
+#[test]
+fn a_join_whose_columns_get_one_name_is_refused() {
+    let refused = |query: &str| match hunt(query).start {
+        Start::Join(_) => false,
+        Start::Unread(of, _) => {
+            assert_eq!((of.name, of.closed), ("join", true), "{query}");
+            true
+        }
+        start => panic!("{query}: {start:?}"),
+    };
+    // `x` of `a` becomes `a.x`, which `a` has, or the other query.
+    assert!(refused(
+        "| join a = (| columns k, x = 1, a.x = 2), b = (| columns k, x = 3) on k"
+    ));
+    assert!(refused(
+        "| join a = (| columns k, x = 1), b = (| columns k, x = 3, a.x = 2) on k"
+    ));
+    assert!(!refused(
+        "| join a = (| columns k, a.x = 1), b = (| columns k, x = 3) on k"
+    ));
+}

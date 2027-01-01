@@ -275,8 +275,11 @@ pub(super) fn join(
         queries.push(named_query(&inner, name, made.hunt, &names));
     }
     let on = join_keys(of, &queries).ok_or(unsupported("join"))?;
+    if links_twice(&on) {
+        return Err(closed("join"));
+    }
     key_times(&mut queries, &on);
-    if !prefix(&mut queries, &on) {
+    if !prefix(&mut queries, &on) || shares_a_name(&queries, &on) {
         return Err(closed("join"));
     }
     let names = all_columns(&queries);
@@ -356,6 +359,42 @@ fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, Str
         query.has(bare).then(|| bare.to_owned())
     };
     Some((column(a, first)?, column(b, second)?))
+}
+
+/// Whether two columns of one query are keys for the same column of another: "You cannot link two
+/// fields of the same query" (the reference), as `a.x = b.y, b.y = a.z` does.
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
+fn links_twice(keys: &[Vec<String>]) -> bool {
+    let count = keys.first().map_or(0, Vec::len);
+    (0..count).any(|later| {
+        (0..later).any(|earlier| {
+            let mut same = keys.iter().map(|keys| keys.get(earlier) == keys.get(later));
+            let first = same.next();
+            same.any(|same| Some(same) != first)
+        })
+    })
+}
+
+/// Whether a column that is no key has the name of another once [`prefix`] has named them: a query
+/// `a` with the columns `x` and `a.x`. SentinelOne refuses a name of a query that is one of a field.
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
+fn shares_a_name(queries: &[Query], keys: &[Vec<String>]) -> bool {
+    queries
+        .iter()
+        .zip(keys)
+        .enumerate()
+        .any(|(index, (query, keys))| {
+            query.columns.iter().enumerate().any(|(place, given)| {
+                let is_key = keys.contains(&given.name);
+                queries.iter().enumerate().any(|(other, query)| {
+                    query.columns.iter().enumerate().any(|(at, with)| {
+                        let itself = other == index && at == place;
+                        let keyed = other != index && is_key;
+                        !itself && !keyed && with.name == given.name
+                    })
+                })
+            })
+        })
 }
 
 /// A key that is a time in one query and not in another is the number it is.

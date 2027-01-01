@@ -22,7 +22,7 @@ use super::flows::{
 };
 use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
 use super::meaning::second;
-use super::said_told::{any_row, copied, lemma_said_end, met};
+use super::said_told::{any_row, copied, end_rank, lemma_said_end, met};
 use super::{Making, meaning};
 use crate::form::{Agg, Aggregate, Order, Predicate, Term, Unknown, Value as _};
 use crate::made::nodes::{
@@ -285,7 +285,7 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
         lemma_order(order, o);
         let keys = o->Set_0;
         let by = k.keys->By_0;
-        let spot = |row: Record| rank_of(s, k, row);
+        let spot = end_rank(s, k, false);
         let only = met(s, agg.when@, found);
         let val = copied(s, found, x);
         let hold = |i: int, row: Record|
@@ -363,7 +363,7 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
             assert(worth(w, order.0@[i].0, there, rank_of(s, k, there.row)[i]));
         }
         assert(picks(w, m, keys, val, only, spot, any_row()));
-        lemma_said_end(w, s, k, agg, found, m, keys, x, last);
+        lemma_said_end(w, s, k, agg, found, m, keys, x, last, false);
         assert(ms =~= seq![m]);
         assert(aggs_named(ms) =~= seq![agg.column@]);
         assert(aggs_named(ms)[0] == agg.column@);

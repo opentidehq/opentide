@@ -27,8 +27,8 @@ use super::flows::{
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
-    agg_read, conditions_are, drafted, fit_together, group_read, grouped_so, is_kept, pushes,
-    sets_values,
+    agg_read, conditions_are, drafted, fit_together, group_read, grouped_so, is_kept,
+    lemma_group_parts, pushes, sets_values,
 };
 #[cfg(verus_keep_ghost)]
 use super::grouped_told::{
@@ -93,6 +93,8 @@ use crate::form::{
 use crate::words::{Dir, ListKey, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Truth};
 
 use super::super::kind::{Kind, kind_of, maybe_nan};
+
+use crate::tested::there_if_empty;
 
 use super::order::numbered;
 use super::rows::named_once;
@@ -464,7 +466,10 @@ impl Making<'_, '_> {
             let ghost k0 = knows(*known);
             let ghost mut d = lemma_no_drafts(names, hunt, terms, k0, group);
         }
-        proof! { lemma_group_names(group); }
+        proof! {
+            lemma_group_names(group);
+            lemma_group_parts(group);
+        }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -576,8 +581,31 @@ impl Making<'_, '_> {
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            neat(knows(*old(known))),
+            read_stage(*stage),
+            stage.does == Does::Top(*of),
+        ensures
+            goes_on(*final(self), *old(self)),
+            match r {
+                Ok(made) => {
+                    &&& forall|before: Flow| !is_box(*stage, before)
+                    &&& neat(knows(*final(known)))
+                    &&& neat(after_knows(knows(*final(known)), stage.does))
+                    &&& makes(made.formal(), plan.formal(), names_of(*final(self)), found@,
+                        commands(hunting(*final(self)), *stage, knows(*old(known)),
+                            after_knows(knows(*final(known)), stage.does)))
+                },
+                Err((same, _, _)) => {
+                    &&& same == plan
+                    &&& knows(*final(known)) == knows(*old(known))
+                    &&& forall|before: Flow| is_box(*stage, before)
+                },
+            },
+    )]
     pub(super) fn top(
         &mut self,
         plan: Plan,
@@ -1140,9 +1168,10 @@ impl Making<'_, '_> {
         let at = of.at;
         let value = self.kept(x, found);
         let by = self.kept(y, found);
-        let present = Predicate::present(value.again());
+        // "Rows where x or y are null are ignored": an empty list is no null.
+        let present = there_if_empty(value.again());
         conditions.push(self.pred_at(present, at));
-        let present = Predicate::present(by.again());
+        let present = there_if_empty(by.again());
         conditions.push(self.pred_at(present, at));
         let dir = if least { Dir::Asc } else { Dir::Desc };
         let order = self.order_of(vec![(by, dir)]);
@@ -1268,7 +1297,7 @@ impl Making<'_, '_> {
         let value = self.computed(x, found);
         let column = numbered("$distinct", n);
         let absent = numbered("$null", n);
-        let present = self.pred_at(Predicate::present(value.again()), at);
+        let present = self.pred_at(there_if_empty(value.again()), at);
         let present = self.pred_at(Predicate::settle(present), at);
         let mut without = Vec::with_capacity(conditions.len() + 1);
         let mut i = 0;

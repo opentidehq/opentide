@@ -1,15 +1,7 @@
-//! What a `group` node with `max_groups` gives, for [`lemma_group_node`]: which groups stay, and
+//! What a `group` node with `max_groups` gives: [`lemma_group_node`] says which groups stay, and
 //! which of their rows it reads.
 //!
-//! Of a group that may lack rows the node reads some of them in an order that the engine picks, so
-//! they do not go up as [`rows_of`] asks. [`node_took`] is [`node_gave`] without that, and
-//! [`lemma_group_took`] proves it.
-//!
 //! Only ghost code: a normal build has none of it.
-//!
-//! [`lemma_group_node`]: super::group_told::lemma_group_node
-//! [`node_gave`]: super::group_told::node_gave
-//! [`rows_of`]: super::group_told::rows_of
 use opentide_s1ql::hunt::{Set, Window};
 use opentide_s1ql::reading::Part;
 use opentide_semantics::aggregate::{AggregateOf, aggregate, own_scope};
@@ -54,7 +46,7 @@ use super::flows::{
 use super::group_told::{
     aggs_named, aggs_say, all_groups, all_set, always_gives, fit_together, gave, gave_at,
     group_holds, grouped_at, grouped_so, has_group, has_set, is_computed, is_kept, keys_read,
-    lemma_group_node, node_gave, past_most, same_keys, says_written, sets_values,
+    node_gave, past_most, rows_of, same_keys, says_written, sets_values,
 };
 use super::meaning::rows::{set_names, widened};
 use super::meaning::{Flow, Hunted, cell, on};
@@ -66,72 +58,6 @@ use crate::told::groups::{
 use crate::told::{gives as term_gives, lemma_each, lemma_each_one};
 
 verus! {
-
-// ---- What the node reads
-/// [`super::group_told::rows_of`], but that the rows of a group that may lack some stand in
-/// the order that the engine picked.
-pub open spec fn rows_taken(
-    values: spec_fn(Record) -> Seq<Value>,
-    rows: Table,
-    lacks: bool,
-    rep: int,
-    members: Seq<int>,
-) -> bool {
-    &&& are_rows(members, rows.len())
-    &&& !lacks ==> rises(members)
-    &&& forall|k: int|
-        0 <= k < members.len() ==> same_keys(
-            values(rows[#[trigger] members[k]].row),
-            values(rows[rep].row),
-        )
-    &&& forall|i: int|
-        !lacks && 0 <= i < rows.len() && #[trigger] same_keys(
-            values(rows[i].row),
-            values(rows[rep].row),
-        ) ==> members.contains(i)
-}
-
-/// [`super::group_told::node_gave`] with [`rows_taken`] for the rows that each group reads.
-pub open spec fn node_took(
-    w: World,
-    names: Seq<Text>,
-    values: spec_fn(Record) -> Seq<Value>,
-    ms: Seq<means::Aggregate>,
-    most: Option<nat>,
-    rows: Table,
-    reps: Seq<int>,
-    subs: Seq<Seq<int>>,
-    out: Table,
-) -> bool {
-    &&& out.len() == reps.len()
-    &&& subs.len() == reps.len()
-    &&& most matches Some(most) ==> reps.len() <= most
-    &&& most is None || reps.len() < most->Some_0 ==> all_groups(values, rows, reps)
-    &&& forall|j: int| 0 <= j < reps.len() ==> 0 <= #[trigger] reps[j] < rows.len()
-    &&& forall|j: int, k: int|
-        0 <= j < k < reps.len() ==> !same_keys(
-            values(rows[#[trigger] reps[j]].row),
-            values(rows[#[trigger] reps[k]].row),
-        )
-    &&& forall|j: int|
-        0 <= j < reps.len() ==> rows_taken(
-            values,
-            rows,
-            past_most(values, rows, reps, most),
-            reps[j],
-            #[trigger] subs[j],
-        )
-    &&& forall|j: int|
-        0 <= j < out.len() ==> group_holds(
-            w,
-            names,
-            values(rows[reps[j]].row),
-            ms,
-            rows,
-            subs[j],
-            (#[trigger] out[j]).row,
-        )
-}
 
 // ---- The keys
 /// The values of a key, each as one value.
@@ -989,7 +915,7 @@ proof fn lemma_step(
 }
 
 /// What the node reads of a group: rows of it, and all of them unless it may lack some.
-proof fn lemma_rows_taken(
+proof fn lemma_rows_of(
     values: spec_fn(Record) -> Seq<Value>,
     rows: Table,
     groups: Seq<Group>,
@@ -1004,7 +930,7 @@ proof fn lemma_rows_taken(
         !lacks ==> members == groups[g].rows,
         forall|k: int| 0 <= k < members.len() ==> groups[g].rows.contains(#[trigger] members[k]),
     ensures
-        rows_taken(values, rows, lacks, groups[g].rows[0], members),
+        rows_of(values, rows, lacks, groups[g].rows[0], members),
 {
     let rep = groups[g].rows[0];
     assert(0 <= groups[g].rows[0] < rows.len());
@@ -1025,7 +951,7 @@ proof fn lemma_rows_taken(
     }
 }
 
-/// The rows of the groups that stay are what [`node_took`] says.
+/// The rows of the groups that stay are what [`node_gave`] says.
 #[verifier::spinoff_prover]
 proof fn lemma_node_rows(
     w: World,
@@ -1063,7 +989,7 @@ proof fn lemma_node_rows(
                 may_lack,
             ),
         ) == Ok::<Table, Stop>(made.2),
-        node_took(w, names, values, aggs, most, rows, made.0, made.1, made.2),
+        node_gave(w, names, values, aggs, most, rows, made.0, made.1, made.2),
 {
     hide(aggregate);
     hide(group_holds);
@@ -1105,7 +1031,7 @@ proof fn lemma_node_rows(
     lemma_kept(values, rows, groups, pick, reps, most);
     let lacks = past_most(values, rows, reps, most);
     assert(lacks == may_lack);
-    assert forall|j: int| 0 <= j < reps.len() implies rows_taken(
+    assert forall|j: int| 0 <= j < reps.len() implies rows_of(
         values,
         rows,
         lacks,
@@ -1116,7 +1042,7 @@ proof fn lemma_node_rows(
         assert(0 <= pick[j] < n);
         assert(kept[j] == groups[g]);
         assert(step(j) == Ok::<Table, Stop>(seq![out[j]]));
-        lemma_rows_taken(values, rows, groups, g, lacks, subs[j]);
+        lemma_rows_of(values, rows, groups, g, lacks, subs[j]);
     }
     assert forall|j: int| 0 <= j < out.len() implies group_holds(
         w,
@@ -1151,9 +1077,9 @@ proof fn lemma_one_part(
 }
 
 /// A `group` node gives a row for each of the groups that stay, and reads of each the rows that
-/// [`node_took`] says.
+/// [`node_gave`] says.
 #[verifier::spinoff_prover]
-pub proof fn lemma_group_took(
+pub proof fn lemma_group_node(
     w: World,
     p: means::Plan,
     at: Scope,
@@ -1193,7 +1119,7 @@ pub proof fn lemma_group_took(
         p matches means::Plan::Group { input, names, aggs, .. } && gives_table(w, p, at) matches Ok(
             out,
         ) && exists|reps: Seq<int>, subs: Seq<Seq<int>>| #[trigger]
-            node_took(
+            node_gave(
                 w,
                 names,
                 values,
@@ -1257,7 +1183,7 @@ pub proof fn lemma_group_took(
         may_lack,
     );
     assert(gives_table(w, p, at) == Ok::<Table, Stop>(out));
-    assert(node_took(w, names, values, aggs, most, rows, reps, subs, out));
+    assert(node_gave(w, names, values, aggs, most, rows, reps, subs, out));
     assert(gives_table(w, p, at) matches Ok(got) && got == out);
 }
 

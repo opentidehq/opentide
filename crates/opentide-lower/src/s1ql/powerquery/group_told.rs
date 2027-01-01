@@ -6,10 +6,13 @@
 //! of `mid`, as nothing that a query says reads a `$value`.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_s1ql::hunt::{self, Gives, Group, Set, Top, Window};
+pub use opentide_s1ql::hunt::seen_to::{
+    agg_reads_written as agg_read, group_read, is_named as has_named, top_read,
+};
+use opentide_s1ql::hunt::{self, Gives, Group, Set, Window};
 use opentide_s1ql::reading::Part;
 use opentide_semantics::aggregate::aggregate;
-use opentide_semantics::env::{Scope, Site, Table as Tuples, taken, taken_if};
+use opentide_semantics::env::{Scope, Site, Table as Tuples};
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::with_ints;
 use opentide_semantics::meaning::{World, table as gives_table};
@@ -28,79 +31,52 @@ use super::Making;
 use crate::form::{Aggregate, Predicate, Term, Value as _};
 use crate::made::nodes::says_aggregate;
 use crate::made::says_term;
-use crate::told::groups::{are_rows, rises};
+use crate::told::groups::are_rows;
 use crate::told::plans::{Names, ground};
 use crate::told::{gives as term_gives, worth};
 
 verus! {
 
 // ---- What the reader of a hunt sees to
-/// Whether the names of a `group` are those of its parts, each once: a field of `by`, a column of an
-/// aggregate or an assignment that reads them. An aggregate inside an assignment has a column
-/// of the hunt's own, `$agg0` and so on, which is no name of the command. No part reads a column of
-/// the lowering's own.
-pub open spec fn group_read(of: Group) -> bool {
-    &&& forall|i: int|
-        0 <= i < of.names@.len() ==> {
-            let name = (#[trigger] of.names@[i])@;
-            is_key(of.by@, name) || is_column(of.aggs@, name) || is_set_after(of.after@, name)
-        }
-    &&& forall|b: int| 0 <= b < of.by@.len() ==> has_named(of.names@, (#[trigger] of.by@[b]).name@)
-    &&& forall|k: int|
-        0 <= k < of.after@.len() ==> has_named(of.names@, (#[trigger] of.after@[k]).name@)
-    &&& forall|a: int|
-        0 <= a < of.aggs@.len() ==> has_named(of.names@, (#[trigger] of.aggs@[a]).column@)
-            || starts(of.aggs@[a].column@, "$agg"@)
-    &&& parts_of(of).no_duplicates()
-    &&& forall|b: int| 0 <= b < of.by@.len() ==> reads_written((#[trigger] of.by@[b]).value)
-    &&& forall|k: int| 0 <= k < of.after@.len() ==> reads_written((#[trigger] of.after@[k]).value)
-    &&& forall|a: int| 0 <= a < of.aggs@.len() ==> agg_read(#[trigger] of.aggs@[a])
-}
-
-/// Whether one of the names is this one.
-pub open spec fn has_named(names: Seq<String>, name: Text) -> bool {
-    super::meaning::groups::is_named(names, name)
-}
-
 /// The names of the parts of a `group`: its fields, its aggregates and its assignments.
 pub open spec fn parts_of(of: Group) -> Seq<Text> {
     of.by@.map_values(|x: Set| x.name@) + of.aggs@.map_values(|a: hunt::Agg| a.column@)
         + of.after@.map_values(|x: Set| x.name@)
 }
 
-/// Whether no part of an aggregate reads a column of the lowering's own.
-pub open spec fn agg_read(of: hunt::Agg) -> bool {
-    &&& each_reads_written(of.when@)
-    &&& match of.gives {
-        Gives::Count | Gives::Unread(_) => true,
-        Gives::Sum(x)
-        | Gives::Mean(x)
-        | Gives::Min(x)
-        | Gives::Max(x)
-        | Gives::Percentile(x, _)
-        | Gives::Deviation(x)
-        | Gives::Distinct(x)
-        | Gives::List(x, _)
-        | Gives::Set(x, _)
-        | Gives::Any(x)
-        | Gives::AnyTrue(x)
-        | Gives::AllTrue(x)
-        | Gives::First(x)
-        | Gives::Last(x)
-        | Gives::Oldest(x)
-        | Gives::Newest(x) => reads_written(x),
-        Gives::MinBy(x, y) | Gives::MaxBy(x, y) => reads_written(x) && reads_written(y),
+/// Each part of a `group` has a name of its own, and no aggregate reads a column of the lowering's
+/// own.
+pub proof fn lemma_group_parts(of: Group)
+    requires
+        group_read(of),
+    ensures
+        parts_of(of).no_duplicates(),
+        forall|a: int| 0 <= a < of.aggs@.len() ==> agg_read(#[trigger] of.aggs@[a]),
+{
+    let parts = parts_of(of);
+    let (b, a) = (of.by@.len() as int, of.aggs@.len() as int);
+    assert forall|i: int, j: int| 0 <= i < j < parts.len() implies parts[i] != parts[j] by {
+        if j < b {
+            assert(of.by@[i].name@ != of.by@[j].name@);
+        } else if j < b + a {
+            assert(!is_key(of.by@, of.aggs@[j - b].column@));
+            if i < b {
+                assert(of.by@[i].name@ == parts[i]);
+            } else {
+                assert(of.aggs@[i - b].column@ != of.aggs@[j - b].column@);
+            }
+        } else {
+            let k = j - b - a;
+            assert(!is_key(of.by@, of.after@[k].name@));
+            if i < b {
+                assert(of.by@[i].name@ == parts[i]);
+            } else if i < b + a {
+                assert(of.aggs@[i - b].column@ == parts[i]);
+            } else {
+                assert(of.after@[i - b - a].name@ != of.after@[k].name@);
+            }
+        }
     }
-}
-
-/// What the reader sees to of a `top`: its names, which scores are estimates, and that no part
-/// reads a column of the lowering's own.
-pub open spec fn top_read(of: Top) -> bool {
-    &&& of.score.gives is Count || of.score.gives is Sum || of.score.gives is Min
-        || of.score.gives is Max
-    &&& of.estimated <==> (of.score.gives is Count || of.score.gives is Sum)
-    &&& forall|b: int| 0 <= b < of.by@.len() ==> reads_written((#[trigger] of.by@[b]).value)
-    &&& agg_read(of.score)
 }
 
 // ---- What a node gives
@@ -186,7 +162,7 @@ pub open spec fn past_most(
     most matches Some(most) && reps.len() == most && !all_groups(values, rows, reps)
 }
 
-/// Whether these are rows of the group of `rep`, ascending: all of them, unless it may lack some.
+/// Whether these are rows of the group of `rep`, each once: all of them, unless it may lack some.
 pub open spec fn rows_of(
     values: spec_fn(Record) -> Seq<Value>,
     rows: Tuples,
@@ -195,7 +171,6 @@ pub open spec fn rows_of(
     members: Seq<int>,
 ) -> bool {
     &&& are_rows(members, rows.len())
-    &&& rises(members)
     &&& forall|k: int|
         0 <= k < members.len() ==> same_keys(
             values(rows[#[trigger] members[k]].row),
@@ -274,64 +249,6 @@ pub open spec fn node_gave(
             subs[j],
             (#[trigger] out[j]).row,
         )
-}
-
-/// A `group` node by these keys, each under its name, gives what [`node_gave`] says.
-// TEMP: not so past `max_groups`, where `some_of` gives the rows that stay in the engine's order,
-// which need not go up as `rows_of` asks. `node_told::lemma_group_took` proves the rest.
-#[verifier::external_body]  // TEMP
-pub proof fn lemma_group_node(
-    w: World,
-    p: means::Plan,
-    at: Scope,
-    values: spec_fn(Record) -> Seq<Value>,
-    most: Option<nat>,
-)
-    requires
-        plain(at),
-        p matches means::Plan::Group { input, names, keys, aggs, max_groups, past, on_empty } && {
-            &&& gives_table(w, *input, at.part(0)) is Ok
-            &&& names.len() == keys.terms.len()
-            &&& (names + aggs_named(aggs)).no_duplicates()
-            &&& names.len() > 0 ==> taken(w.env, keys.list) is Whole && (keys.missing matches Some(
-                missing,
-            ) && taken(w.env, missing) is Same)
-            &&& forall|here: Scope, c: int|
-                plain(here) && 0 <= c < names.len() ==> #[trigger] term_gives(
-                    w,
-                    keys.terms[c],
-                    here,
-                    values(here.row)[c],
-                )
-            &&& forall|row: Record| (#[trigger] values(row)).len() == names.len()
-            &&& forall|k: int|
-                0 <= k < aggs.len() ==> always_gives(
-                    w,
-                    #[trigger] aggs[k],
-                    gives_table(w, *input, at.part(0))->Ok_0,
-                )
-            &&& taken_if(w.env, max_groups) == most
-            &&& most is Some ==> most->Some_0 > 1 && taken_if(w.env, past) == Some(
-                opentide_semantics::words::PastGroups::Partial,
-            )
-            &&& !(taken_if(w.env, on_empty) == Some(opentide_semantics::words::OnEmpty::Row))
-        },
-    ensures
-        p matches means::Plan::Group { input, names, aggs, .. } && gives_table(w, p, at) matches Ok(
-            out,
-        ) && exists|reps: Seq<int>, subs: Seq<Seq<int>>| #[trigger]
-            node_gave(
-                w,
-                names,
-                values,
-                aggs,
-                most,
-                gives_table(w, *input, at.part(0))->Ok_0,
-                reps,
-                subs,
-                out,
-            ),
-{
 }
 
 // ---- The columns set before the node
@@ -430,7 +347,7 @@ pub open spec fn becomes(
 }
 
 /// Whether the module's aggregates give these of some rows of a table that has the columns set for
-/// them, ascending.
+/// them.
 pub open spec fn read_off(
     w: World,
     set: Seq<(String, Term)>,
@@ -441,7 +358,6 @@ pub open spec fn read_off(
 ) -> bool {
     &&& all_set(w, set, rows)
     &&& are_rows(members, rows.len())
-    &&& rises(members)
     &&& forall|k: int|
         0 <= k < ms.len() ==> gave(w, #[trigger] ms[k], rows, members, value_at(row, ms[k].name))
 }

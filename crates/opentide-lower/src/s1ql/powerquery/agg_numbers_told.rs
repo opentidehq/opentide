@@ -43,7 +43,7 @@ use crate::made::nodes::{
 };
 use crate::made::{each_says, lemma_absent, lemma_there, says, says_term};
 use crate::told::plans::{Names, ground};
-use crate::told::groups::{are_rows, rises};
+use crate::told::groups::are_rows;
 use crate::told::repeated::lemma_sorted_bag;
 use crate::told::rows::{lemma_key_chain, lemma_key_turn};
 use crate::told::{gives as term_gives, lemma_all_tells, tells, true_when, worth};

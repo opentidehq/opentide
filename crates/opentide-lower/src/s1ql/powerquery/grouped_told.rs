@@ -21,7 +21,7 @@ use super::flows::{
 use super::group_told::{
     agg_read, aggs_named, aggs_say, all_groups, all_set, always_gives, becomes, drafted,
     fit_together, gave, group_holds, group_read, grouped_at, grouped_so, has_group, has_named,
-    has_set, is_kept, keys_read, node_gave, own_column, parts_of, past_most, read_off, read_rows,
+    has_set, is_kept, keys_read, lemma_group_parts, node_gave, own_column, parts_of, past_most, read_off, read_rows,
     rows_of, same_keys, says_agg, says_written, sets_values,
 };
 use super::meaning::groups::{
@@ -36,7 +36,7 @@ use super::rows_told::{lemma_kept_alike, lemma_nth, lemma_record_value, reads_sa
 use crate::form::{Aggregate, Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{dressed, each_pair, lemma_dressed_plan, says_plan, says_term};
-use crate::told::groups::{are_rows, rises};
+use crate::told::groups::are_rows;
 use crate::told::plans::{Names, ground};
 use crate::told::rows::{lemma_map_on, set_on, within};
 use crate::told::{gives as term_gives, worth};
@@ -344,6 +344,7 @@ pub proof fn lemma_group_names(group: Group)
             0 <= k < group.after@.len() && 0 <= b < group.by@.len() ==> (
             #[trigger] group.after@[k]).name@ != (#[trigger] group.by@[b]).name@,
 {
+    lemma_group_parts(group);
     let all = group.names@.map_values(|n: String| n@);
     assert forall|name: Text| #[trigger] has_named(group.names@, name) implies is_plain(name) by {
         let i = choose|i: int| 0 <= i < group.names@.len() && (#[trigger] group.names@[i])@ == name;
@@ -1095,12 +1096,12 @@ proof fn lemma_filter_twice<A>(s: Seq<A>, first: spec_fn(A) -> bool, then: spec_
     }
 }
 
-/// What a filter leaves of rising numbers.
-pub proof fn lemma_rising_left(s: Seq<int>, keep: spec_fn(int) -> bool)
+/// What a filter leaves of some numbers, each there once.
+pub proof fn lemma_left(s: Seq<int>, keep: spec_fn(int) -> bool)
     requires
-        rises(s),
+        s.no_duplicates(),
     ensures
-        rises(s.filter(keep)),
+        s.filter(keep).no_duplicates(),
         forall|k: int|
             0 <= k < s.filter(keep).len() ==> keep(#[trigger] s.filter(keep)[k]) && s.contains(
                 s.filter(keep)[k],
@@ -1111,30 +1112,23 @@ pub proof fn lemma_rising_left(s: Seq<int>, keep: spec_fn(int) -> bool)
     reveal(Seq::filter);
     if s.len() > 0 {
         let rest = s.drop_last();
-        assert(rises(rest)) by {
-            assert forall|i: int, j: int| 0 <= i < j < rest.len() implies #[trigger] rest[i]
-                < #[trigger] rest[j] by {
-                assert(s[i] < s[j]);
-            }
-        }
-        lemma_rising_left(rest, keep);
+        lemma_left(rest, keep);
         let (left, less) = (s.filter(keep), rest.filter(keep));
         assert(left == if keep(s.last()) {
             less.push(s.last())
         } else {
             less
         });
-        assert forall|k: int| 0 <= k < less.len() implies #[trigger] less[k] < s.last()
+        assert forall|k: int| 0 <= k < less.len() implies #[trigger] less[k] != s.last()
             && s.contains(less[k]) by {
+            assert(rest.contains(less[k]));
             let i = choose|i: int| 0 <= i < rest.len() && rest[i] == less[k];
-            assert(s[i] < s[s.len() - 1]);
+            assert(s[i] != s[s.len() - 1]);
         }
         assert forall|k: int| 0 <= k < left.len() implies keep(#[trigger] left[k]) && s.contains(
             left[k],
         ) by {
-            if k == less.len() {
-                assert(s[s.len() - 1] == left[k]);
-            } else {
+            if k < less.len() {
                 assert(left[k] == less[k]);
             }
         }
@@ -1146,15 +1140,7 @@ pub proof fn lemma_rising_left(s: Seq<int>, keep: spec_fn(int) -> bool)
                 let k = choose|k: int| 0 <= k < less.len() && less[k] == x;
                 assert(left[k] == x);
             } else {
-                assert(left[less.len() as int] == x);
-            }
-        }
-        assert forall|i: int, j: int| 0 <= i < j < left.len() implies #[trigger] left[i]
-            < #[trigger] left[j] by {
-            if j == less.len() {
-                assert(left[i] == less[i]);
-            } else {
-                assert(less[i] < less[j]);
+                assert(left[left.len() - 1] == x);
             }
         }
     }
@@ -1513,7 +1499,7 @@ proof fn lemma_members(
     let keep = |i: int| meets(s, when, found, a.rows[i].cols);
     let rows = read_rows(s, when, found, a, sub);
     assert(rows == sub.filter(keep));
-    lemma_rising_left(sub, keep);
+    lemma_left(sub, keep);
     assert forall|x: int| 0 <= x < rows.len() implies 0 <= #[trigger] rows[x] < wide.rows.len()
         && reads_row(s, by, when, found, wide, rep, rows[x]) by {
         let i = rows[x];
