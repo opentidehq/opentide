@@ -7,7 +7,6 @@
 //! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::{text::ascii_lower, text::fold, words::Case};
