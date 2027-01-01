@@ -3204,8 +3204,8 @@ pub open spec fn mv_sort(q: Asked, c: Call, t: Ty, id: Text, args: Seq<Value>) -
         call_box(q, c, args)
     } else {
         match args[0] {
-            Value::List(items) => Value::List(
-                sorted(items, |a: Value, b: Value| keys(key(a), key(b))),
+            Value::List(items) => held(
+                Value::List(sorted(items, |a: Value, b: Value| keys(key(a), key(b)))),
             ),
             v => v,
         }

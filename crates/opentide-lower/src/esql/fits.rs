@@ -2916,23 +2916,22 @@ pub(super) open spec fn one_zero(items: Seq<Value>) -> bool {
         ) ==> items[a] == items[b]
 }
 
-/// The lowering sorts a list, and gives a list of one for a value alone, which
-/// `meaning` gives as it stands: `EVAL a = MV_SORT(x)` over `"x": "one"`. Where
-/// it asks the engine, for addresses, versions and a mapping that says so, it
-/// asks with the list alone and also where there is none, and `meaning` asks
-/// with the order too and only of a list that is there:
-/// `EVAL a = MV_SORT(source.ip, "ASC")`, and `EVAL a = MV_SORT(source.ip)` over
-/// an event without one.
-///
-/// A list of one value and that value are one in every test, key, aggregate
-/// and scalar function of a module (`opentide_semantics::value::one`), so the
-/// rows are the same: the case "MV_SORT and MV_SLICE give one value as it is"
-/// holds what Elasticsearch 9.5.6 gives. What is left out is that the two are
-/// two values of one term, which nothing reads.
+/// Values that are there and no lists, as a column holds them.
+pub(super) open spec fn plain_values(items: Seq<Value>) -> bool {
+    forall|i: int|
+        0 <= i < items.len() ==> !((#[trigger] items[i]) is List) && !(items[i] is Missing)
+}
+
+/// Where the lowering asks the engine to sort, for addresses, versions and a mapping that says
+/// so, it asks with the list alone and also where there is none, and `meaning` asks with the
+/// order too and only of a list that is there: `EVAL a = MV_SORT(source.ip, "ASC")`, and
+/// `EVAL a = MV_SORT(source.ip)` over an event without one. Further, a list is one of a column,
+/// with no `null` and no list in it, and no list is empty.
 pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     let v = meaning::value(q, c.args@[0]);
     let t = meaning::type_of(q.cols, c.args@[0]);
-    &&& v is Missing || (v is List && there(v))
+    &&& v is Missing || there(v)
+    &&& there(v) ==> plain_values(listed(v)) && fits_64(listed(v).len() as int)
     &&& one_zero(listed(v))
     &&& t is Ip || t is Version || (t is Unknown && second(
         q.env,
@@ -2940,11 +2939,7 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     )) ==> c.args@.len() == 1 && there(v)
 }
 
-/// An `MV_SLICE` of one value is a list of one in the module, and the value
-/// itself in `meaning`: `EVAL a = MV_SLICE(x, 0, 0)` over `"x": ["one", "two"]`
-/// is `["one"]` and `"one"`. Further, a list of more values than can be counted
-/// is left out. As for [`agrees_sort`], a list of one is that value to every
-/// reader, and the same case holds the rows.
+/// A list of more values than can be counted is left out, and one that no column holds.
 ///
 /// The lowering asks the engine for a negative place (`MV_SLICE(x, -1)`), where
 /// `meaning` and Elasticsearch 9.5.6 give the last value, and `MV_SLICE(x, 0,
@@ -2952,9 +2947,8 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
 /// signs"), which `meaning` boxes.
 pub(super) open spec fn agrees_slice(v: Value, start: Option<int>, end: Option<int>) -> bool {
     (start matches Some(s) && end matches Some(e) && there(v)) ==> {
-        let n = listed(v).len() as int;
-        &&& fits_64(n)
-        &&& meaning::between_ends(end->0 + 1, n) - meaning::between_ends(start->0, n) != 1
+        &&& fits_64(listed(v).len() as int)
+        &&& plain_values(listed(v))
     }
 }
 
@@ -2963,24 +2957,13 @@ pub(super) open spec fn deduplicated(v: Value) -> bool {
     v matches Value::List(items) && present(items) == items && different(items) == items
 }
 
-/// An `MV_UNION` that leaves one value is a list of one in the module, and the
-/// value itself in `meaning` (`held`): `EVAL a = MV_UNION(x, y)` over an event
-/// with `"x": [1, 1]` and no `y` is `[1]` in the module and `1` in `meaning`, as
-/// in `MV_SLICE` ([`agrees_slice`]); the cases "MV_UNION(x, y) where y is
-/// missing keeps no value twice" and "MV_UNION(null, [2, 2, 1])" hold what
-/// Elasticsearch gives.
-///
-/// The rows are the same (the cases of `MV_UNION(m,null)` and of
-/// `MV_UNION([1, 1], null)`).
-///
-/// Further, the two differ for a list that has a `null` in it, which no column
-/// has, and for more values than a list can be counted to. And both differ from
-/// Elasticsearch where a zero has a sign ([`one_zero`]).
+/// The two differ for a list that has a `null` or a list in it, which no column has, and for
+/// more values than a list can be counted to. And both differ from Elasticsearch where a zero
+/// has a sign ([`one_zero`]).
 pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
     &&& fits_64((listed(a).len() + listed(b).len()) as int)
-    &&& there(a) ==> present(listed(a)) == listed(a)
-    &&& there(b) ==> present(listed(b)) == listed(b)
-    &&& different(meaning::values_there(a) + meaning::values_there(b)).len() != 1
+    &&& there(a) ==> present(listed(a)) == listed(a) && plain_values(listed(a))
+    &&& there(b) ==> present(listed(b)) == listed(b) && plain_values(listed(b))
     &&& one_zero(meaning::values_there(a) + meaning::values_there(b))
 }
 

@@ -15,6 +15,7 @@ use super::lists_proof::{
     lemma_mv_union, lemma_no_count, lemma_ranks_more, nothing_if_empty, ranks, typed_together,
 };
 use super::once::{bound, held, held_one};
+use super::settled::settled;
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{lemma_choose_one, lemma_no_column};
 use super::value::{Ty, Val};
@@ -221,7 +222,7 @@ impl Lower<'_> {
             assert(by =~= seq![joined]);
         }
         proof_decl! { let ghost different = distinct; }
-        let body = some_here(distinct, ty).term;
+        let body = settled(distinct, false);
         proof_decl! {
             let ghost made = body;
             let ghost kept = held@;
@@ -306,10 +307,9 @@ impl Lower<'_> {
         let parts = vec![of.term.again()];
         proof_decl! { let ghost taken = parts@; }
         let sorted = Term::call("list_sort", parts);
-        proof! {
-            lemma_listing(sorted, "list_sort"@, taken);
-            lemma_no_column(sorted.formal(), "list_sort"@, each(taken));
-        }
+        proof! { lemma_listing(sorted, "list_sort"@, taken); }
+        proof_decl! { let ghost listed = sorted; }
+        let sorted = settled(sorted, of.one);
         let given = vec![of.term.again()];
         proof_decl! { let ghost asked = given@; }
         let boxed = crate::index::pure("MV_SORT", given);
@@ -341,7 +341,8 @@ impl Lower<'_> {
                 list,
                 now,
                 held: kept,
-                sorted: own,
+                sorted: listed,
+                own,
                 boxed: other,
                 why: why_open,
                 body: made,
@@ -395,7 +396,7 @@ impl Lower<'_> {
             assert(taken =~= seq![now.term, first, length]);
         }
         proof_decl! { let ghost sliced = slice; }
-        let body = some_here(slice, of.ty).term;
+        let body = settled(slice, false);
         proof_decl! {
             let ghost made = body;
             let ghost kept = held@;

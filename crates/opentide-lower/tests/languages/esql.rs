@@ -462,7 +462,7 @@ fn calls_inside_each_other_do_not_double() {
         ("LEAST(b, ", ")", 7),
         // The innermost column is written as a text, which is a level of its own.
         ("LOCATE(", ", \"a\")", 7),
-        ("MV_SORT(", ")", 12),
+        ("MV_SORT(", ")", 8),
         ("MV_UNION(", ", b)", 7),
         ("MV_SLICE(", ", 0, 1)", 9),
         ("SUBSTRING(", ", -2)", 8),
@@ -507,7 +507,8 @@ fn usual_nesting_is_no_box() {
         ("", " / b", 8),
         ("EXP(", ")", 9),
         ("MV_APPEND(", ", b)", 10),
-        ("MV_SORT(", ")", 13),
+        // What is sorted is given as a column holds it, one value and not a list of one.
+        ("MV_SORT(", ")", 8),
         ("MV_AVG(", ")", 13),
         ("SIGNUM(", ")", 13),
         ("CEIL(", ")", 8),
