@@ -14,7 +14,13 @@ use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
 #[cfg(verus_keep_ghost)]
+use super::meaning::On;
+#[cfg(verus_keep_ghost)]
 use super::meaning::terms;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::operators::holds;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{self, Made};
 use super::place::Places;
 use super::plain::{
     Aggregation, Among, Asked, Asks, Assigned, At, Called, Columns, Compare, Counts, Cut, Dedup,
@@ -28,6 +34,237 @@ use crate::seal::Connective;
 /// Bytes of the text that was read.
 type Range = (usize, usize);
 
+verus! {
+
+/// Whether a token is a `NOT`.
+spec fn negates(k: K) -> bool {
+    k is NOT_KW || k is NOT_LOWER_KW || k is BANG
+}
+
+/// Whether a token is an `AND`.
+spec fn conjoins(k: K) -> bool {
+    k is AND_KW || k is AND_LOWER_KW
+}
+
+/// Whether a token is an `OR` or an `XOR`.
+spec fn disjoins(k: K) -> bool {
+    k is OR_KW || k is OR_LOWER_KW || k is XOR_KW
+}
+
+/// The join of an operator of arithmetic: every other token is `%`.
+spec fn joined_by_sign(k: K) -> Join {
+    match k {
+        K::PLUS => Join::Plus,
+        K::MINUS => Join::Minus,
+        K::DOT => Join::Point,
+        K::STAR => Join::Times,
+        K::SLASH => Join::Over,
+        _ => Join::Modulo,
+    }
+}
+
+/// From the start of the first part to the end of the last.
+spec fn spanned(parts: Seq<(Expr, Range)>) -> Range {
+    if parts.len() == 0 {
+        (0, 0)
+    } else {
+        (parts[0].1.0, parts.last().1.1)
+    }
+}
+
+/// What a part adds to an `AND`, or to an `OR`: the members of one of the same
+/// connective, and any other expression itself.
+spec fn members(of: Expr, and: bool) -> Seq<Expr> {
+    match of.says {
+        Says::All(more) if and => more@,
+        Says::Any(more) if !and => more@,
+        _ => seq![of],
+    }
+}
+
+/// The members of all the parts, in order.
+spec fn flat(parts: Seq<(Expr, Range)>, and: bool) -> Seq<Expr>
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        Seq::empty()
+    } else {
+        flat(parts.drop_last(), and) + members(parts.last().0, and)
+    }
+}
+
+/// The meaning of an expression.
+#[verifier::opaque]
+spec fn made_of(on: On, of: Expr) -> Made {
+    values::made(on, of)
+}
+
+/// Whether all expressions hold, or any of them.
+spec fn some_hold(on: On, of: Seq<Expr>, and: bool) -> bool {
+    if and {
+        forall|i: int| 0 <= i < of.len() ==> holds(made_of(on, #[trigger] of[i]))
+    } else {
+        exists|i: int| 0 <= i < of.len() && holds(made_of(on, #[trigger] of[i]))
+    }
+}
+
+/// Whether all parts hold, or any of them.
+spec fn together(on: On, parts: Seq<(Expr, Range)>, and: bool) -> bool {
+    if and {
+        forall|i: int| 0 <= i < parts.len() ==> holds(made_of(on, (#[trigger] parts[i]).0))
+    } else {
+        exists|i: int| 0 <= i < parts.len() && holds(made_of(on, (#[trigger] parts[i]).0))
+    }
+}
+
+/// The parts read from the left, as far as the part `n`: `XOR` takes all that
+/// stands before it, and every other join is `OR`.
+spec fn read_left(on: On, joins: Seq<K>, parts: Seq<(Expr, Range)>, n: int) -> bool
+    decreases n,
+{
+    if n <= 0 {
+        holds(made_of(on, parts[0].0))
+    } else if joins[n - 1] is XOR_KW {
+        read_left(on, joins, parts, n - 1) != holds(made_of(on, parts[n].0))
+    } else {
+        read_left(on, joins, parts, n - 1) || holds(made_of(on, parts[n].0))
+    }
+}
+
+/// Whether every part adds a member, as every expression that is read does: an
+/// `AND` and an `OR` are never empty.
+spec fn full(parts: Seq<(Expr, Range)>, and: bool) -> bool {
+    forall|i: int| 0 <= i < parts.len() ==> members((#[trigger] parts[i]).0, and).len() > 0
+}
+
+/// What the meaning says of a connective.
+#[verifier::spinoff_prover]
+proof fn lemma_connective(on: On, of: Expr)
+    ensures
+        of.says matches Says::All(p) ==> holds(made_of(on, of)) == some_hold(on, p@, true),
+        of.says matches Says::Any(p) ==> holds(made_of(on, of)) == some_hold(on, p@, false),
+        of.says matches Says::Xor(a, b) ==> holds(made_of(on, of)) == (holds(made_of(on, *a))
+            != holds(made_of(on, *b))),
+{
+    reveal(made_of);
+}
+
+proof fn lemma_flat_full(parts: Seq<(Expr, Range)>, and: bool)
+    requires
+        full(parts, and),
+    ensures
+        flat(parts, and).len() >= parts.len(),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let before = parts.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies members(
+            (#[trigger] before[i]).0,
+            and,
+        ).len() > 0 by {
+            assert(before[i] == parts[i]);
+        }
+        lemma_flat_full(before, and);
+        assert(parts.last() == parts[parts.len() - 1]);
+    }
+}
+
+proof fn lemma_one_more(on: On, parts: Seq<(Expr, Range)>, one: (Expr, Range))
+    ensures
+        together(on, parts.push(one), false) == (together(on, parts, false) || holds(
+            made_of(on, one.0),
+        )),
+{
+    let all = parts.push(one);
+    if together(on, parts, false) {
+        let i = choose|i: int| 0 <= i < parts.len() && holds(made_of(on, (#[trigger] parts[i]).0));
+        assert(all[i] == parts[i]);
+    }
+    if holds(made_of(on, one.0)) {
+        assert(all[parts.len() as int] == one);
+    }
+    if together(on, all, false) {
+        let i = choose|i: int| 0 <= i < all.len() && holds(made_of(on, (#[trigger] all[i]).0));
+        if i < parts.len() {
+            assert(all[i] == parts[i]);
+        }
+    }
+}
+
+proof fn lemma_flat_holds(on: On, parts: Seq<(Expr, Range)>, and: bool)
+    ensures
+        some_hold(on, flat(parts, and), and) == together(on, parts, and),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let (before, one) = (parts.drop_last(), parts.last().0);
+        lemma_flat_holds(on, before, and);
+        let (a, b) = (flat(before, and), members(one, and));
+        assert(flat(parts, and) == a + b);
+        assert(some_hold(on, b, and) == holds(made_of(on, one))) by {
+            lemma_connective(on, one);
+            if b == seq![one] {
+                assert(b[0] == one);
+            }
+        }
+        assert(some_hold(on, a + b, and) == if and {
+            some_hold(on, a, and) && some_hold(on, b, and)
+        } else {
+            some_hold(on, a, and) || some_hold(on, b, and)
+        }) by {
+            assert forall|i: int| 0 <= i < a.len() implies (a + b)[i] == #[trigger] a[i] by {}
+            assert forall|i: int| 0 <= i < b.len() implies (a + b)[a.len() + i]
+                == #[trigger] b[i] by {}
+            assert forall|i: int| 0 <= i < (a + b).len() implies #[trigger] (a + b)[i] == if i
+                < a.len() {
+                a[i]
+            } else {
+                b[i - a.len()]
+            } by {}
+        }
+        assert(together(on, parts, and) == if and {
+            together(on, before, and) && holds(made_of(on, one))
+        } else {
+            together(on, before, and) || holds(made_of(on, one))
+        }) by {
+            assert(parts =~= before.push(parts.last()));
+            if and {
+                lemma_one_more_and(on, before, parts.last());
+            } else {
+                lemma_one_more(on, before, parts.last());
+            }
+        }
+    }
+}
+
+proof fn lemma_one_more_and(on: On, parts: Seq<(Expr, Range)>, one: (Expr, Range))
+    ensures
+        together(on, parts.push(one), true) == (together(on, parts, true) && holds(
+            made_of(on, one.0),
+        )),
+{
+    let all = parts.push(one);
+    if together(on, all, true) {
+        assert(all[parts.len() as int] == one);
+        assert forall|i: int| 0 <= i < parts.len() implies holds(
+            made_of(on, (#[trigger] parts[i]).0),
+        ) by {
+            assert(all[i] == parts[i]);
+        }
+    }
+    if together(on, parts, true) && holds(made_of(on, one.0)) {
+        assert forall|i: int| 0 <= i < all.len() implies holds(
+            made_of(on, (#[trigger] all[i]).0),
+        ) by {
+            if i < parts.len() {
+                assert(all[i] == parts[i]);
+            }
+        }
+    }
+}
+
+} // verus!
+
 /// The plain tree of a parsed search; none where it has no stage. `expanded`
 /// is what its macros gave, where the tree is of that text.
 // unproved(library): it walks the parser's tree
@@ -36,6 +273,7 @@ pub(super) fn query(tree: &Node, expanded: Option<&Expanded>) -> Option<Pipeline
     Some(pipeline(&first, &Places(expanded)))
 }
 
+#[verus_spec]
 fn at_of(places: &Places<'_>, range: Range) -> At {
     At {
         span: places.span(range),
@@ -605,28 +843,73 @@ fn compared(of: &Node, sign: K, sides: &[Node], places: &Places<'_>) -> Says {
 
 /// The parts of an `AND`, or of an `OR`, with those of the same connective in
 /// parentheses among them. One part alone is itself.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r.1 == spanned(parts@),
+        flat(parts@, and).len() == 1 ==> r.0 == flat(parts@, and)[0].says,
+        flat(parts@, and).len() != 1 && and ==> (r.0 matches Says::All(v)
+            && v@ == flat(parts@, and)),
+        flat(parts@, and).len() != 1 && !and ==> (r.0 matches Says::Any(v)
+            && v@ == flat(parts@, and)),
+        flat(parts@, and).len() != 1 ==> forall|on: On, e: Expr|
+            e.says == r.0 ==> holds(#[trigger] made_of(on, e)) == together(on, parts@, and),
+)]
 fn chain(parts: Vec<(Expr, Range)>, and: bool) -> (Says, Range) {
-    let from = parts.first().map_or(0, |(_, r)| r.0);
-    let to = parts.last().map_or(0, |(_, r)| r.1);
-    let mut flat = Vec::with_capacity(parts.len());
+    let n = parts.len();
+    let from = if n == 0 { 0 } else { parts[0].1.0 };
+    let to = if n == 0 { 0 } else { parts[n - 1].1.1 };
+    let mut flat = Vec::new();
+    proof_decl! { let ghost all = parts@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == all,
+            flat@ == self::flat(all.take(it.index() as int), and),
+    ))]
     for (one, _) in parts {
-        match one.says {
-            Says::All(more) if and => flat.extend(more),
-            Says::Any(more) if !and => flat.extend(more),
-            says => flat.push(Expr { says, ..one }),
+        proof! {
+            assert(all.take(it.index() + 1).drop_last() =~= all.take(it.index() as int));
+        }
+        let Expr {
+            at,
+            outer,
+            read,
+            says,
+        } = one;
+        match says {
+            Says::All(mut more) if and => flat.append(&mut more),
+            Says::Any(mut more) if !and => flat.append(&mut more),
+            says => flat.push(Expr {
+                at,
+                outer,
+                read,
+                says,
+            }),
         }
     }
-    if flat.len() == 1
-        && let Some(one) = flat.pop()
-    {
-        return (one.says, (from, to));
+    proof! {
+        assert(all.take(all.len() as int) =~= all);
+        assert forall|on: On| #[trigger] some_hold(on, self::flat(all, and), and) == together(on, all, and) by {
+            lemma_flat_holds(on, all, and);
+        }
+    }
+    proof_decl! { let ghost flatten = flat@; }
+    #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+    if flat.len() == 1 {
+        if let Some(one) = flat.pop() {
+            return (one.says, (from, to));
+        }
     }
     let says = if and {
         Says::All(flat)
     } else {
         Says::Any(flat)
     };
+    proof! {
+        assert forall|on: On, e: Expr| e.says == says implies holds(#[trigger] made_of(on, e)) == together(on, all, and) by {
+            lemma_connective(on, e);
+            assert(some_hold(on, flatten, and) == together(on, all, and));
+        }
+    }
     (says, (from, to))
 }
 
@@ -641,37 +924,135 @@ fn each(sides: &[Node], places: &Places<'_>) -> Vec<(Expr, Range)> {
 }
 
 /// `a or b xor c`: each `XOR` takes all that stands before it.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    requires
+        joins@.len() + 1 == parts@.len(),
+        full(parts@, false),
+    ensures
+        r.1 == spanned(parts@),
+        parts@.len() > 1 ==> forall|on: On, e: Expr|
+            e.says == r.0 ==> holds(#[trigger] made_of(on, e)) == read_left(
+                on,
+                joins@,
+                parts@,
+                joins@.len() as int,
+            ),
+        parts@.len() == 1 ==> r.0 == parts@[0].0.says,
+)]
 fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says, Range) {
-    let mut parts = parts.into_iter();
-    let mut held: Vec<(Expr, Range)> = parts.next().into_iter().collect();
-    for (join, part) in joins.iter().zip(parts) {
-        if *join == K::XOR_KW {
-            let before = any_of(std::mem::take(&mut held), places);
+    let mut held: Vec<(Expr, Range)> = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! { let ghost all = parts@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == all,
+            joins@.len() + 1 == all.len(),
+            i == it.index(),
+            i > 0 ==> held@.len() > 0 && spanned(held@) == spanned(all.take(i as int))
+                && forall|on: On| #[trigger]
+                    together(on, held@, false) == read_left(on, joins@, all, i - 1),
+            i == 0 ==> held@.len() == 0,
+            full(all, false),
+            full(held@, false),
+            i == 1 ==> held@ == seq![all[0]],
+            i > 1 ==> held@.len() > 1 || held@[0].0.says is Xor,
+    ))]
+    for part in parts {
+        proof_decl! { let ghost (was, now) = (held@, part); }
+        proof! {
+            assert(now == all[i as int]);
+            assert(members(now.0, false).len() > 0);
+        }
+        if i > 0 && matches!(joins[i - 1], K::XOR_KW) {
+            let mut taken = Vec::new();
+            std::mem::swap(&mut taken, &mut held);
+            let before = any_of(taken, places);
             let range = (before.1.0, part.1.1);
+            proof_decl! { let ghost left = before.0; }
             let says = Says::Xor(Box::new(before.0), Box::new(part.0));
-            held.push((made(says, range, places), range));
+            let next = made(says, range, places);
+            held.push((next, range));
+            proof! {
+                assert forall|on: On| #[trigger] together(on, held@, false) == read_left(on, joins@, all, i as int) by {
+                    lemma_connective(on, held@[0].0);
+                    assert(holds(made_of(on, left)) == together(on, was, false));
+                    assert(holds(made_of(on, held@[0].0)) == (holds(made_of(on, left)) != holds(made_of(on, now.0))));
+                    assert(together(on, held@, false) == holds(made_of(on, held@[0].0)));
+                }
+            }
         } else {
             held.push(part);
+            proof! {
+                assert forall|on: On| #[trigger] together(on, held@, false) == read_left(on, joins@, all, i as int) by {
+                    lemma_one_more(on, was, now);
+                    if i == 0 {
+                        assert(held@ =~= seq![now]);
+                        assert(together(on, held@, false) == holds(made_of(on, held@[0].0)));
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    proof! { assert(all.take(all.len() as int) =~= all); }
+    proof_decl! { let ghost last = held@; }
+    let (one, range) = any_of(held, places);
+    proof! {
+        if all.len() > 1 {
+            assert forall|on: On, e: Expr| e.says == one.says implies holds(#[trigger] made_of(on, e)) == read_left(on, joins@, all, joins@.len() as int) by {
+                assert(together(on, last, false) == read_left(on, joins@, all, i - 1));
+                if last.len() == 1 {
+                    assert(one == last[0].0);
+                    assert(e.says is Xor);
+                    lemma_connective(on, e);
+                    lemma_connective(on, one);
+                    assert(together(on, last, false) == holds(made_of(on, one)));
+                } else {
+                    assert(holds(made_of(on, e)) == together(on, last, false));
+                }
+            }
         }
     }
-    let (one, range) = any_of(held, places);
     (one.says, range)
 }
 
 /// Parts with `OR` between them as one expression.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    requires
+        full(parts@, false),
+    ensures
+        r.1 == spanned(parts@),
+        parts@.len() == 1 ==> r == parts@[0],
+        parts@.len() != 1 ==> forall|on: On, e: Expr|
+            e.says == r.0.says ==> holds(#[trigger] made_of(on, e)) == together(on, parts@, false),
+        forall|on: On| holds(#[trigger] made_of(on, r.0)) == together(on, parts@, false),
+)]
 fn any_of(mut parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Expr, Range) {
-    if parts.len() == 1
-        && let Some(one) = parts.pop()
-    {
-        return one;
+    proof_decl! { let ghost all = parts@; }
+    #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+    if parts.len() == 1 {
+        if let Some(one) = parts.pop() {
+            proof! {
+                assert forall|on: On| holds(#[trigger] made_of(on, one.0)) == together(on, all, false) by {
+                    assert(together(on, all, false) == holds(made_of(on, all[0].0)));
+                }
+            }
+            return one;
+        }
+    }
+    proof! {
+        lemma_flat_full(all, false);
+        if all.len() == 0 {
+            assert(flat(all, false).len() == 0);
+        }
     }
     let (says, range) = chain(parts, false);
-    (made(says, range, places), range)
+    let one = made(says, range, places);
+    (one, range)
 }
 
 /// An expression that is no node of its own.
+#[verus_spec(r => ensures r.says == says && r.read == range)]
 fn made(says: Says, range: Range, places: &Places<'_>) -> Expr {
     Expr {
         at: at_of(places, range),
@@ -681,7 +1062,7 @@ fn made(says: Says, range: Range, places: &Places<'_>) -> Expr {
     }
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == joined_by_sign(of))]
 fn join(of: K) -> Join {
     match of {
         K::PLUS => Join::Plus,
@@ -1563,17 +1944,17 @@ fn condition(of: &Node) -> Cond {
     }
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == negates(k))]
 fn is_not(k: K) -> bool {
     matches!(k, K::NOT_KW | K::NOT_LOWER_KW | K::BANG)
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == conjoins(k))]
 fn is_and(k: K) -> bool {
     matches!(k, K::AND_KW | K::AND_LOWER_KW)
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == disjoins(k))]
 fn is_or(k: K) -> bool {
     matches!(k, K::OR_KW | K::OR_LOWER_KW | K::XOR_KW)
 }
