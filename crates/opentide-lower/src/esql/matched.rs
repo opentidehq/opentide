@@ -1,7 +1,7 @@
 //! The operator `:`, `MATCH` and `MATCH_PHRASE`, and `KQL` and `QSTR`, whose
 //! query a string holds.
 //!
-//! Verus: pending #5242
+//! Verus: proved in #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Says};
@@ -11,20 +11,21 @@ use super::compared::{boolean_written, converted, readings};
 use super::compared_proof::{held, lemma_ordered_boxed};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_bare, gives_call, keeps, proved};
+use super::fits::{column_in, gives_bare, gives_call, keeps, mapping_of, proved, text_of};
 #[cfg(verus_keep_ghost)]
 use super::matched_proof::{
-    ecs_text, lemma_branch_address, lemma_branch_box, lemma_branch_cidr, lemma_branch_left,
+    direct_made, ecs_text, either_made, lemma_branch_address, lemma_branch_box, lemma_branch_cidr,
     lemma_branch_number, lemma_branch_plain, lemma_branch_text, lemma_branch_time,
-    lemma_branch_words, lemma_fraction_push, lemma_kql_gives, lemma_qstr_gives, match_box,
-    match_name, reads_text, truth_matched,
+    lemma_branch_unknown, lemma_branch_words, lemma_either, lemma_fraction_push, lemma_kql_gives,
+    lemma_name_proved, lemma_qstr_gives, match_box, match_name, network_text, reads_text,
+    truth_matched,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::once::{bound, held_one};
 use super::value::{Ty, Val, address, network, number};
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
+use crate::form::{Constant, Value as _};
 use crate::form::{Op, Predicate, Term};
 use crate::index::test as index_test;
 #[cfg(verus_keep_ghost)]
@@ -200,10 +201,15 @@ impl Lower<'_> {
                         }
                     }
                     Ty::Unknown => {
-                        let r = self.direct(&of, &asked, says, phrase);
+                        let r = if let Says::Name(Some(_)) = &field.says {
+                            proof! { lemma_name_proved(*field); }
+                            self.direct(&of, &asked, says, phrase)
+                        } else {
+                            self.computed_match(&of, &asked, says, phrase)
+                        };
                         proof! {
                             if proved(*field) && proved(*query) {
-                                lemma_branch_left(before, between, r, of, asked, *field, *query, stands, phrase);
+                                lemma_branch_unknown(before, between, r, of, asked, *field, *query, stands, phrase, says@);
                             }
                         }
                         r
@@ -233,43 +239,85 @@ impl Lower<'_> {
         r
     }
 
-    /// A match of a field whose type only the mapping says. Not proved yet
-    /// (#5242): `agrees_matched` leaves these out.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// A match of a column whose type only the mapping says.
+    #[verus_spec(r =>
+        requires
+            plainly(of.term.formal()),
+            text_of(*query) == Some(says@),
+        ensures
+            direct_made(r, *of, *query, says@, phrase),
+    )]
     fn direct(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
-        if !network(says) && instant(says).is_none() {
-            // The value is written once where it is large: a match writes it four times.
-            let (of, kept) = held_one(of);
-            let r = self.either(&of, query, says, phrase);
-            if kept.is_empty() {
-                r
-            } else {
-                Predicate::truth(bound(Term::bool(r), kept))
-            }
-        } else {
+        if is_network(says) || instant(says).is_some() {
             boxed_match(of, query, phrase)
+        } else {
+            self.either(of, query, says, phrase)
+        }
+    }
+
+    /// The same of what is no column. Elasticsearch takes a field of the index alone there, and
+    /// matches the value of anything else as an expression gives it.
+    // unproved(no-promise): `agrees_matched` leaves a match of what is no column out, and the
+    // meaning has no rule of one.
+    #[verus_verify(external_body)]
+    fn computed_match(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
+        if is_network(says) || instant(says).is_some() {
+            return boxed_match(of, query, phrase);
+        }
+        // The value is written once where it is large: a match writes it four times.
+        let (of, kept) = held_one(of);
+        let r = self.either(&of, query, says, phrase);
+        if kept.is_empty() {
+            r
+        } else {
+            Predicate::truth(bound(Term::bool(r), kept))
         }
     }
 
     /// A match of a field whose mapping nobody gave: any of the values the text
     /// may stand for, or its words.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        requires
+            plainly(of.term.formal()),
+            text_of(*query) == Some(says@),
+        ensures
+            either_made(r, mapping_of(*of), of.term, *query, says@, phrase),
+    )]
     fn either(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         let mut values = readings(query);
+        proof_decl! {
+            let ghost read = values@;
+            let ghost mut kept: Seq<Term> = read;
+            let ghost mut written: Option<Constant> = None;
+        }
         // A boolean field takes `true` and `false` alone, in lower case
         // (`indexedValueForSearch`), and a match is lenient: any other word for
         // a boolean, the last reading, finds nothing.
-        if boolean_written(says).is_some() && !matches!(says, "true" | "false") {
+        let exact = says == "true" || says == "false";
+        if boolean_written(says).is_some() && !exact {
             values.pop();
+            proof! { kept = values@; }
         }
         if let Some((n, _)) = number(says) {
+            proof! { written = Some(n); }
             values.push(Term::constant(n));
+        }
+        proof_decl! { let ghost given = values@; }
+        proof! {
+            if written is Some {
+                assert(given.drop_last() =~= kept);
+            }
         }
         let why = self.unknown("mapping", of.column());
         let equal = any(of, Op::Eq(None), values);
-        Predicate::open(&why, equal, words(of, says, phrase))
+        proof_decl! { let ghost first = equal; }
+        let other = words(of, says, phrase);
+        proof_decl! { let ghost second = other; }
+        let r = Predicate::open(&why, equal, other);
+        proof! {
+            lemma_either(r, why, first, second, *of, *query, says@, phrase, read, kept, written, given);
+        }
+        r
     }
 
     /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
@@ -414,9 +462,14 @@ fn words(of: &Val, text: &str, phrase: bool) -> Predicate {
 }
 
 /// Whether a text is a network, `10.0.0.0/8`. Both tests of an address by a text give the
-/// same answer where it is not one, and the proof does not rest on this one.
-// unproved(no-promise): it claims nothing.
+/// same answer where it is not one. Beside a column whose type only the mapping says,
+/// `agrees_matched` takes that the meaning reads no network that this does not. `std` reads the
+/// address.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == network_text(says@),
+)]
 fn is_network(says: &str) -> bool {
     network(says)
 }
