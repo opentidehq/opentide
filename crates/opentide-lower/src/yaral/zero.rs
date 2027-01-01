@@ -10,7 +10,7 @@
 //! - Of an enum whose first listed value is a real one the lowering leaves only a missing value
 //!   out and the meaning that first value too. `EntityMetadata.EntityType` is one, which starts
 //!   with `ASSET`: with `$g.graph.metadata.entity_type = $t` and `match: $t over 5m`, an entity of
-//!   the type `ASSET` is in a group of the plan and in none of the meaning.
+//!   the type `ASSET` is in none of the meaning. The module refuses the stage there (#6023).
 //! - Of a whole message the lowering writes no filter, and where the catalogue has no type both ask
 //!   something else.
 //!

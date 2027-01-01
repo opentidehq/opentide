@@ -71,6 +71,7 @@ use super::tied::lemma_query_made;
 use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
 use super::zero::zeros_listed;
 use crate::made::says_plan;
+use crate::told::rows::within;
 
 verus! {
 
@@ -122,8 +123,10 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
         is_step(j, "map"@, #[trigger] map_members(from, Seq::empty(), "drop"@, names))
 }
 
-/// The one premise of the source: whatever `assemble` may say that the plan was made of, the events
-/// give its joins their rows and its `group` what the pages read (`ruled::is_fed_so`).
+/// The one premise of the plan's own parts and of the source: whatever `assemble` may say that the
+/// plan was made of, the events give its joins their rows and its `group` what the pages read
+/// (`ruled::is_fed_so`). It is false of a plan that groups by another key, that has lost a filter of a
+/// zero value or that reads other events, which `assembled` does not exclude yet (pending #5246).
 pub(super) open spec fn source_feeds<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     end: Lowering<'a, 's>,
@@ -236,6 +239,33 @@ proof fn lemma_counts_none(of: Whole, made: Made, j: formal::Json)
     }
 }
 
+/// Whether the joined rows that a plan is made of have no table.
+pub(super) open spec fn below_fails(
+    of: Whole,
+    w: World,
+    at: Scope,
+    q: means::Plan,
+    s: Scope,
+) -> bool {
+    &&& says_plan(of.from, q)
+    &&& within(s, at)
+    &&& table(w, q, s) is Err
+}
+
+/// Whether that is so of some that `assemble` may have made the plan of.
+pub(super) open spec fn fails_below<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    w: World,
+    at: Scope,
+) -> bool {
+    exists|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>, q: means::Plan, s: Scope|
+        #![trigger assembled_by(before, end, of, made, j, query, read), below_fails(of, w, at, q, s)]
+        assembled_by(before, end, of, made, j, query, read) && below_fails(of, w, at, q, s)
+}
+
 /// The plan that `assemble` returns for an ordinary rule with a window, where it is no box, gives
 /// rows that the meaning allows (`allowed::rows_allowed`), if it has a table.
 #[verifier::spinoff_prover]
@@ -267,6 +297,8 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
     ensures
         table(w, p, at) matches Ok(out) ==> exists|l: Lowering<'a, 's>| #[trigger]
             reads_as(l, end) && rows_allowed(l, ctx, w, at, out),
+        // The plan fails only where the rows that it reads do.
+        table(w, p, at) is Err ==> fails_below(before, end, j, ctx.query, w, at),
 {
     let (of, made, read) = choose|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
         assembled_by(before, end, of, made, j, ctx.query, read);
@@ -280,6 +312,8 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
         assert(table(w, q, s) is Ok);
         assert(reads_as(made.last, end));
         assert(rows_allowed(made.last, ctx, w, at, out));
+    } else {
+        assert(below_fails(of, w, at, q, s));
     }
 }
 
