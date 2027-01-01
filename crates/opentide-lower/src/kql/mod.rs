@@ -23,6 +23,7 @@
 mod abreast;
 mod aggregate;
 mod arithmetic;
+mod as_list;
 #[cfg(verus_keep_ghost)]
 mod beside;
 #[cfg(verus_keep_ghost)]
