@@ -11,11 +11,12 @@ use opentide_esql::reading::{Compare, Expr};
 use super::among_proof::one_casing;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
-    agrees_pair, all_tested_as, asked, boolean_word, compared_any, equal_premise, equal_truth, held, held_each,
-    is_finer, lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
-    lemma_ip_worth, lemma_mapped_dropped, lemma_ordered_boxed, lemma_outright, outright, lemma_read_beside, lemma_read_constant,
-    lemma_readings_worth, lemma_same_held, lemma_same_worth, lemma_tests_say, ordered_box,
-    readings_of, single_test, terms_of, tests_these, texts_read, usual_op,
+    agrees_pair, all_tested_as, asked, boolean_word, compared_any, equal_premise, equal_truth,
+    held, held_each, is_finer, lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one,
+    lemma_held_read, lemma_ip_worth, lemma_mapped_dropped, lemma_ordered_boxed, lemma_outright,
+    lemma_read_beside, lemma_read_constant, lemma_readings_worth, lemma_same_held,
+    lemma_same_worth, lemma_tests_say, ordered_box, outright, readings_of, single_test, terms_of,
+    tests_these, texts_read, usual_op,
 };
 #[cfg(verus_keep_ghost)]
 use super::compared_said::{
