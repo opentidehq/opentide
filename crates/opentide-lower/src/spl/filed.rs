@@ -148,7 +148,21 @@ pub(in crate::spl) open spec fn file_reached(
         )
 }
 
-/// Whether the terms after `where` are comparisons and lists of values, put together: what the
+/// Whether an order (`<`, `<=`, `>` or `>=`) is among some terms.
+pub(in crate::spl) open spec fn has_order(of: Asked) -> bool
+    decreases of,
+{
+    match of.asks {
+        Asks::All(items) => exists|i: int| 0 <= i < items@.len() && has_order(#[trigger] items@[i]),
+        Asks::Any(items) => exists|i: int| 0 <= i < items@.len() && has_order(#[trigger] items@[i]),
+        Asks::Not(inner) => has_order(*inner),
+        Asks::Compare(c) => c.sign matches Some(sign) && !(sign is Eq || sign is Ne),
+        _ => false,
+    }
+}
+
+/// Whether the terms after `where` are comparisons and lists of values, put together, with no `NOT`
+/// over an order, of which a row without the field is not known (Splunk keeps it): what the
 /// meaning says of them (`terms_said`, [`lemma_terms_said`]).
 pub(in crate::spl) open spec fn are_said(of: Asked) -> bool
     decreases of,
@@ -156,7 +170,7 @@ pub(in crate::spl) open spec fn are_said(of: Asked) -> bool
     match of.asks {
         Asks::All(items) => forall|i: int| 0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
         Asks::Any(items) => forall|i: int| 0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
-        Asks::Not(inner) => are_said(*inner),
+        Asks::Not(inner) => are_said(*inner) && !has_order(*inner),
         Asks::Compare(c) => !c.is_time && c.field is Some && c.sign is Some && c.value matches Some(
             Given::Written(_),
         ),
@@ -252,6 +266,41 @@ pub(in crate::spl) open spec fn fills(
 } // verus!
 
 // ---- The code
+/// Whether an order is among some terms.
+#[verus_spec(r =>
+    ensures
+        r == has_order(*of),
+    decreases *of,
+)]
+fn asks_order(of: &Asked) -> bool {
+    match &of.asks {
+        Asks::All(items) | Asks::Any(items) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= items@.len(),
+                    of.asks == Asks::All(*items) || of.asks == Asks::Any(*items),
+                    forall|k: int| 0 <= k < i ==> !has_order(#[trigger] items@[k]),
+                decreases items@.len() - i,
+            ))]
+            while i < items.len() {
+                proof! { super::asked::lemma_smaller(*of, i as int); }
+                if asks_order(&items[i]) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+        Asks::Not(inner) => asks_order(inner),
+        Asks::Compare(c) => match &c.sign {
+            Some(sign) => !matches!(sign, super::plain::Sign::Eq | super::plain::Sign::Ne),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// Whether the terms after `where` are comparisons and lists of values, put together.
 #[verus_spec(r =>
     ensures
@@ -279,7 +328,7 @@ fn are_tests(of: &Asked) -> bool {
             }
             true
         }
-        Asks::Not(inner) => are_tests(inner),
+        Asks::Not(inner) => are_tests(inner) && !asks_order(inner),
         Asks::Compare(c) => {
             !c.is_time
                 && c.field.is_some()
