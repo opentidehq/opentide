@@ -9,8 +9,11 @@
 //! (`steps_behind`, `behind`). `materialize` gives a box, or a plan that is made of these
 //! (`whole::is_whole`) by the lowering that it leaves, with the box for the windows without
 //! events just where `windows_of_none` gives one (`whole::is_beside`), of which `whole` says what
-//! the rows are; that its zero value filters, the steps of `tail`, its boxes and its joined rows
-//! are the right ones is not said. The rest of the file is pending #5246.
+//! the rows are. Where the joins are plain (`whole::joins_plainly`), its joined rows are the joins
+//! of all inputs by the lines that it is given (`whole::is_joined_up`), and a rule that says nothing
+//! behind its `condition` has no steps of its own there (`steps_said`). That its zero value
+//! filters, the steps of a query that says some and its boxes are the right ones is not said. The
+//! rest of the file is pending #5246.
 
 use std::collections::HashSet;
 
@@ -31,6 +34,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::carried::above;
 use super::carried::under;
+#[cfg(verus_keep_ghost)]
+use super::chained::{all_covered, all_put, is_chain, lines_of};
 use super::coded::or_else;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, none_optional, reads};
@@ -43,16 +48,18 @@ use super::expr::lemma_placed_worth;
 use super::fields::Input;
 use super::fields::{self, Source};
 #[cfg(verus_keep_ghost)]
-use super::fits::{count_column, read_term};
+use super::fits::{count_column, grows, proved_in, read_term};
 #[cfg(verus_keep_ghost)]
 use super::found::{lemma_sifted_alike, sets_of, stands_over};
 use super::funcs::duration;
 #[cfg(verus_keep_ghost)]
 use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
 #[cfg(verus_keep_ghost)]
-use super::joins::{events_at, may_time};
+use super::joins::{events_at, is_order, joined_as, may_time};
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
+#[cfg(verus_keep_ghost)]
+use super::paired::{Link, spine};
 use super::query::{
     Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
@@ -65,9 +72,14 @@ use super::sliding::far_end;
 use super::sorting::filtered_on;
 #[cfg(verus_keep_ghost)]
 use super::steps::{is_over, is_step, same_keys, set_members};
+#[cfg(verus_keep_ghost)]
+use super::stood::is_joined;
 use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
-use super::whole::{Whole, is_beside, is_whole, says_none, taken_by};
+use super::whole::{
+    Joining, Whole, is_beside, is_joined_up, is_whole, joins_plainly, says_none, says_values,
+    taken_by,
+};
 use super::{Ctx, Lowering};
 use crate::form::{
     Aggregate, Boxed, Choice, Constant, From, Keys, Op, Order, Plan, Predicate, Term,
@@ -81,6 +93,17 @@ use crate::told::{gives, worth};
 use crate::words::{BoxRows, MissingKey, OnEmpty, Truth};
 
 verus! {
+
+/// Whether a query says nothing after its `condition`, and has no option.
+pub(super) open spec fn ends_there(query: Query) -> bool {
+    &&& query.dedup@.len() == 0
+    &&& query.order@.len() == 0
+    &&& query.limit@.len() == 0
+    &&& query.select@.len() == 0
+    &&& query.unselect@.len() == 0
+    &&& query.export@.len() == 0
+    &&& query.options@.len() == 0
+}
 
 /// Whether each input has the filters that it had, at their places, and maybe more behind them,
 /// and nothing else of the lines has changed.
@@ -101,10 +124,9 @@ impl Lowering<'_, '_> {
     #[verus_spec(
         ensures
             only_filters(*old(events), *final(events)),
-            parts.matched@.len() == 0 ==> *final(events) == *old(events) && *final(self)
-                == *old(self),
+            parts.matched@.len() == 0 ==> *final(events) == *old(events),
     )]
-    pub(super) fn zero_filters(&mut self, parts: &Query, events: &mut Events) {
+    pub(super) fn zero_filters(&self, parts: &Query, events: &mut Events) {
         let tests = self.zero_tests(parts);
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -135,9 +157,9 @@ impl Lowering<'_, '_> {
     /// that it is a filter of.
     #[verus_spec(r =>
         ensures
-            parts.matched@.len() == 0 ==> r@.len() == 0 && *final(self) == *old(self),
+            parts.matched@.len() == 0 ==> r@.len() == 0,
     )]
-    fn zero_tests(&mut self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
+    fn zero_tests(&self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
         if parts.matched.is_empty() {
             return Vec::new();
         }
@@ -147,7 +169,7 @@ impl Lowering<'_, '_> {
     /// The same where there is a `match`.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    fn match_tests(&mut self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
+    fn match_tests(&self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
         let mut tests = Vec::new();
         if self.search {
             return tests;
@@ -194,8 +216,12 @@ impl Lowering<'_, '_> {
     /// The tests of a rule that each match variable has a value, of those that
     /// [`Self::zero_tests`] has none for: a field whose zero is no value, as a whole time, and the
     /// column of a data table, which may also be an empty text or 0.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing, and `says_values` is just a name for its answer
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            says_values(*self, *parts, r@.len() > 0),
+    )]
     fn value_tests(&self, parts: &Query, at: ByteSpan) -> Vec<Predicate> {
         let mut tests = Vec::new();
         if self.search || self.option(parts, "allow_zero_values").is_some_and(is_true) {
@@ -305,15 +331,43 @@ impl Lowering<'_, '_> {
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The name of the box that a whole query is and what it says, where a part of the query says
-    /// what nothing here has.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// what nothing here has. Only a `select` is read for that.
+    #[verus_spec(
+        ensures
+            parts.select@.len() == 0 ==> *final(self) == *old(self),
+    )]
     fn refused(
         &mut self,
         parts: &Query,
         events: &Events,
         window: Option<&Window>,
         grouped: bool,
+    ) -> Option<(&'static str, &'static str)> {
+        let first = self.refused_events(parts, events, window);
+        if first.is_some() {
+            return first;
+        }
+        if !self.staged && !parts.select.is_empty() && self.shows_twice(parts, grouped) {
+            return Some(("yaral.select", "a column selected twice"));
+        }
+        self.refused_outcome(parts, window)
+    }
+
+    /// Whether a `select` has a column twice.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn shows_twice(&mut self, parts: &Query, grouped: bool) -> bool {
+        (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
+    }
+
+    /// The same of the events and the sections after them.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn refused_events(
+        &self,
+        parts: &Query,
+        events: &Events,
+        window: Option<&Window>,
     ) -> Option<(&'static str, &'static str)> {
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
@@ -349,11 +403,21 @@ impl Lowering<'_, '_> {
             ("yaral.limit", "several `limit` sections")
         } else if parts.dedup.len() > 1 {
             ("yaral.dedup", "several `dedup` sections")
-        } else if !self.staged
-            && (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
-        {
-            ("yaral.select", "a column selected twice")
-        } else if parts.outcome.iter().any(|line| assignment(line).is_none()) {
+        } else {
+            return None;
+        };
+        Some(found)
+    }
+
+    /// The same of `outcome`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn refused_outcome(
+        &self,
+        parts: &Query,
+        window: Option<&Window>,
+    ) -> Option<(&'static str, &'static str)> {
+        let found = if parts.outcome.iter().any(|line| assignment(line).is_none()) {
             // Such as one in parentheses, which the page's form does not have.
             ("yaral.outcome", "a line that assigns no outcome variable")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
@@ -379,17 +443,36 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             only_filters(events, r),
-            parts.matched@.len() == 0 ==> r == events && *final(self) == *old(self),
+            parts.matched@.len() == 0 ==> r == events,
     )]
-    fn with_zeros<'p>(&mut self, parts: &Query, mut events: Events<'p>) -> Events<'p> {
+    fn with_zeros<'p>(&self, parts: &Query, mut events: Events<'p>) -> Events<'p> {
         self.zero_filters(parts, &mut events);
         events
     }
 
-    /// The steps that the query says after its `condition`.
+    /// The steps that the query says after its `condition`: none of a rule that says nothing there.
+    #[verus_spec(r =>
+        ensures
+            !old(self).search && ends_there(*parts) ==> r@.len() == 0 && *final(self) == *old(self),
+    )]
+    fn steps_said(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
+        let ends = parts.dedup.is_empty()
+            && parts.order.is_empty()
+            && parts.limit.is_empty()
+            && parts.select.is_empty()
+            && parts.unselect.is_empty()
+            && parts.export.is_empty()
+            && parts.options.is_empty();
+        if ends && !self.search {
+            return Vec::new();
+        }
+        self.sections_said(parts, grouped)
+    }
+
+    /// The same of a query that says something there, and of a search.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    fn steps_said(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
+    fn sections_said(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
         self.tail(parts, grouped)
     }
 
@@ -433,7 +516,10 @@ impl Lowering<'_, '_> {
 
     /// The joined rows that are in a group of `match`: those with an event for each thing of it,
     /// and in a rule with a value of each.
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            self.optional@.is_empty() ==> r == plan || says_values(*self, *parts, true),
+    )]
     fn grouped_rows(&self, parts: &Query, plan: Plan, at: ByteSpan) -> Plan {
         let plan = if self.optional.is_empty() {
             plan
@@ -463,13 +549,16 @@ impl Lowering<'_, '_> {
                 rest.window,
                 outcomes,
                 condition.filters@,
-            ) && of.then == *final(self) && is_beside(of, rest.window, *parts),
+            ) && of.then == *final(self) && is_beside(of, rest.window, *parts) && (joins_plainly(
+                *old(self), events, *parts, rest.window) ==> exists|join: Joining| #[trigger]
+                is_joined_up(of, join, *old(self), events, *parts, rest.window, grouped)),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
         expect(
             clippy::manual_map,
-            reason = "Verus does not read what a closure gives"
+            clippy::too_many_lines,
+            reason = "Verus does not read what a closure gives, and most of the lines are the proof"
         )
     )]
     pub(super) fn materialize(
@@ -484,6 +573,8 @@ impl Lowering<'_, '_> {
         proof_decl! {
             let ghost (said, made, tests) = (rest, outcomes, condition.filters@);
             let ghost mut of: Whole = arbitrary();
+            let ghost (was, given) = (*self, events);
+            let ghost plain = joins_plainly(was, given, *parts, said.window);
         }
         let at = self.session.place(parts.at);
         let Rest {
@@ -501,13 +592,40 @@ impl Lowering<'_, '_> {
         // All that the query reads is read before the plan of an input is made,
         // which has the columns that were read and no other.
         let order = self.join_order(&events, window.as_ref());
+        proof! { if plain { lemma_no_wheres(was, events, order@); } }
         let joins = self.chains(&events, order.as_slice());
+        proof_decl! { let ghost at_joins = *self; }
         let tail = self.steps_said(parts, grouped);
+        proof_decl! { let ghost chain = joins@[0]@[0]@; }
+        proof! {
+            if plain {
+                assert(is_order(order@, was.inputs@.len() as int));
+                assert(is_chain(was, at_joins, events, order@, chain));
+                assert(grows(was, at_joins) && *self == at_joins && tail@.len() == 0);
+                assert forall|k: usize| k < was.inputs@.len() implies #[trigger] is_joined(chain, k) by {
+                    assert(order@.contains(k));
+                    let n = order@.index_of(k);
+                    assert(chain[n].0 == order@[n]);
+                }
+                assert(chain[0].0 == order@[0]);
+            }
+        }
         let plan = if self.inputs.len() == 1 {
             self.input_plan(0, &events, window.as_ref())
         } else {
             self.joined(&events, window.as_ref(), order.as_slice(), joins)
         };
+        proof_decl! { let ghost mut join: Joining = arbitrary(); }
+        proof! {
+            join.j = plan.formal();
+            join.l = at_joins;
+            join.last = events;
+            join.chain = chain;
+            if plain {
+                join.links = choose|links: Seq<Link>| #[trigger] joined_as(at_joins, events, said.window, chain, links)
+                    && spine(plan.formal(), links, links.len() as int);
+            }
+        }
         let (counted, counts) = self.taken_counts();
         let group_at = self.session.place(match group_at {
             Some(at) => at,
@@ -571,11 +689,29 @@ impl Lowering<'_, '_> {
                 said.window, made, tests));
             assert(of.then == *self);
             assert(is_beside(of, said.window, *parts));
+            if plain {
+                assert(is_joined_up(of, join, was, given, *parts, said.window, grouped));
+            }
         }
         plan
     }
 }
 
+verus! {
+
+/// Without a condition on several inputs each join has none.
+proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
+    requires
+        events.wheres@.len() == 0,
+        proved_in(l),
+    ensures
+        all_put(events),
+        all_covered(l, events),
+        forall|k: int| #[trigger] lines_of(events, order, k).len() == 0,
+{
+}
+
+} // verus!
 /// Whether a line of `events` has a variable equal to such a part.
 #[verus_verify(external)]
 fn is_assigned(parts: &Query, name: &str, such: &dyn Fn(&Kind) -> bool) -> bool {

@@ -46,6 +46,8 @@ mod each;
 #[cfg(verus_keep_ghost)]
 mod ended;
 #[cfg(verus_keep_ghost)]
+mod entire;
+#[cfg(verus_keep_ghost)]
 mod event_row;
 #[cfg(verus_keep_ghost)]
 mod event_rows;
@@ -127,7 +129,11 @@ mod query;
 mod read_rows;
 mod readings;
 #[cfg(verus_keep_ghost)]
+mod rule_asked;
+#[cfg(verus_keep_ghost)]
 mod rule_met;
+#[cfg(verus_keep_ghost)]
+mod ruled;
 mod setup;
 mod several;
 mod shape;
@@ -149,6 +155,8 @@ mod steps;
 #[cfg(verus_keep_ghost)]
 mod stood;
 mod tail;
+#[cfg(verus_keep_ghost)]
+mod tied;
 mod times;
 #[cfg(verus_keep_ghost)]
 mod totals;

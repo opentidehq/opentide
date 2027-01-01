@@ -4,7 +4,8 @@
 //!
 //! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
 //! and `condition` make of the lines of the query, in their order, by the keys, the window and
-//! the lowering that `read_first` gives (`is_made_of`); and what `match_names`, `assignment` and
+//! the lowering that `read_first` gives (`is_made_of`), which reads the lines of `events` by
+//! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); and what `match_names`, `assignment` and
 //! `bare_variable` read. The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
@@ -38,7 +39,10 @@ use super::shape::is_a_box;
 #[cfg(verus_keep_ghost)]
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
-use super::whole::{Made, Whole, is_beside, is_plan_of, is_whole, lemma_made, taken_by};
+use super::whole::{
+    Joining, Made, Whole, is_beside, is_joined_up, is_plan_of, is_whole, joins_plainly, lemma_made,
+    taken_by,
+};
 use super::{Lowering, Matched, walk};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -351,20 +355,55 @@ impl Blocks {
 
 /// What a query makes of its joined rows, and what it reads them by.
 #[verus_verify]
-struct Read<'p> {
+pub(super) struct Read<'p> {
     /// The things that `match` lists.
-    names: Vec<(String, Option<&'p Part>)>,
-    events: Events<'p>,
-    rest: Rest,
+    pub(super) names: Vec<(String, Option<&'p Part>)>,
+    pub(super) events: Events<'p>,
+    pub(super) rest: Rest,
     /// Whether the query groups its joined rows.
-    grouped: bool,
+    pub(super) grouped: bool,
 }
 
 verus! {
 
-/// What `Lowering::read_first` gives of a query, and the lowering that it leaves: its name alone.
-/// Nothing is known of it, so a theorem that needs more of it asks that.
-uninterp spec fn is_read(before: Lowering, query: Query, after: Lowering, read: Read) -> bool;
+/// What `Lowering::named_first` leaves of a lowering: its name alone. Nothing is known of it, so a
+/// theorem that needs more of it asks that.
+pub(super) uninterp spec fn names_first(before: Lowering, query: Query, after: Lowering) -> bool;
+
+/// What `Lowering::grouped_first` makes of `match`: its name alone, the same.
+pub(super) uninterp spec fn groups_first(
+    before: Lowering,
+    query: Query,
+    after: Lowering,
+    rest: Rest,
+    grouped: bool,
+) -> bool;
+
+/// Whether the lines of `events` are read by `Lowering::events`, between the lowering that
+/// `named_first` leaves and the one that `grouped_first` is given.
+pub(super) open spec fn read_by(
+    before: Lowering,
+    first: Lowering,
+    then: Lowering,
+    query: Query,
+    after: Lowering,
+    read: Read,
+) -> bool {
+    &&& names_first(before, query, first)
+    &&& are_sorted(first, then, query.events@, read.events)
+    &&& groups_first(then, query, after, read.rest, read.grouped)
+}
+
+/// What `Lowering::read_first` gives of a query, and the lowering that it leaves.
+pub(super) open spec fn is_read(
+    before: Lowering,
+    query: Query,
+    after: Lowering,
+    read: Read,
+) -> bool {
+    exists|first: Lowering, then: Lowering| #[trigger]
+        read_by(before, first, then, query, after, read)
+}
 
 /// Whether the lowering before `outcome`, the keys, the window and whether the query groups are
 /// those that `Lowering::read_first` gave of the query.
@@ -378,18 +417,58 @@ pub(super) closed spec fn is_made_of(before: Lowering, made: Made, query: Query)
         }
 }
 
+/// The same, and the joined rows of the plan are those of the lines of `events` that it gave,
+/// where they are joined plainly.
+pub(super) open spec fn has_joins(
+    before: Lowering,
+    of: Whole,
+    made: Made,
+    query: Query,
+    read: Read,
+) -> bool {
+    &&& is_read(before, query, made.first, read)
+    &&& made.grouped == read.grouped
+    &&& made.keys == read.rest.keys@
+    &&& made.window == read.rest.window
+    &&& joins_plainly(made.last, read.events, query, made.window) ==> exists|join: Joining|
+     #[trigger]
+        is_joined_up(of, join, made.last, read.events, query, made.window, made.grouped)
+}
+
 } // verus!
 
 #[verus_verify]
 impl<'a> Lowering<'a, '_> {
     /// Reads all of a query before its `outcome`.
-    // unproved(pending #5246): it claims nothing, and `is_read` is just a name for what it gives
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             is_read(*old(self), *parts, *final(self), r),
     )]
     fn read_first(&mut self, parts: &'a Query) -> Read<'a> {
+        proof_decl! { let ghost before = *self; }
+        let names = self.named_first(parts);
+        proof_decl! { let ghost first = *self; }
+        let events = self.events(parts);
+        proof_decl! { let ghost then = *self; }
+        let (rest, grouped) = self.grouped_first(parts, names.as_slice());
+        let read = Read {
+            names,
+            events,
+            rest,
+            grouped,
+        };
+        proof! { assert(read_by(before, first, then, *parts, *self, read)); }
+        read
+    }
+
+    /// Finds the inputs of a query and names what it says, before its lines are read.
+    // unproved(pending #5246): it claims nothing, and `names_first` is just a name for it
+    #[verus_verify(external_body)]
+    #[verus_spec(
+        ensures
+            names_first(*old(self), *parts, *final(self)),
+    )]
+    fn named_first(&mut self, parts: &'a Query) -> Vec<(String, Option<&'a Part>)> {
         self.scan(parts);
         self.read_setup(parts);
         let names = self.match_names(parts);
@@ -401,29 +480,72 @@ impl<'a> Lowering<'a, '_> {
         for (name, _) in &names {
             self.keys.insert(name.clone());
         }
-        let events = self.events(parts);
+        names
+    }
+
+    /// Reads `match`, and says whether the query groups.
+    // unproved(pending #5246): it claims nothing, and `groups_first` is just a name for it
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            groups_first(*old(self), *parts, *final(self), r.0, r.1),
+    )]
+    fn grouped_first(
+        &mut self,
+        parts: &'a Query,
+        names: &[(String, Option<&'a Part>)],
+    ) -> (Rest, bool) {
         let mut rest = Rest::default();
-        self.group_keys(parts, &names, &mut rest);
+        self.group_keys(parts, names, &mut rest);
         let grouped = !rest.keys.is_empty() || self.aggregates(parts);
         self.rows = !grouped;
-        Read {
-            names,
-            events,
-            rest,
-            grouped,
-        }
+        (rest, grouped)
     }
 
     /// What a later stage has to know of a query that is read.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(
+        ensures
+            *final(self) == *old(self),
+    )]
     fn stage_of(
         &mut self,
         parts: &Query,
         names: &[(String, Option<&Part>)],
         window: Option<&Window>,
     ) -> Stage {
-        let window = window
+        let window = Self::blocks_of(parts, window);
+        let mut columns = self.defined_so_far();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                *self == *old(self),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            let (name, expr) = &names[n];
+            let typed = match expr {
+                Some(expr) => self.typed(expr),
+                None => self.typed_placeholder(name.as_str()),
+            };
+            columns.insert(name.clone(), typed);
+            n += 1;
+        }
+        Stage { columns, window }
+    }
+
+    /// The types of the variables of `outcome`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn defined_so_far(&self) -> Named<Typed> {
+        self.defined.clone()
+    }
+
+    /// What the window of a stage leaves of time.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn blocks_of(parts: &Query, window: Option<&Window>) -> Option<Blocks> {
+        window
             .map(|w| {
                 if w.kind == WindowKind::Tumbling {
                     Blocks::Apart(w.seconds)
@@ -437,16 +559,7 @@ impl<'a> Lowering<'a, '_> {
                     .iter()
                     .any(|m| m.window.is_some())
                     .then_some(Blocks::Over)
-            });
-        let mut columns = self.defined.clone();
-        for (name, expr) in names {
-            let typed = match expr {
-                Some(expr) => self.typed(expr),
-                None => self.typed_placeholder(name),
-            };
-            columns.insert(name.clone(), typed);
-        }
-        Stage { columns, window }
+            })
     }
 }
 
@@ -456,7 +569,7 @@ impl<'a> Lowering<'a, '_> {
     ensures
         is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
             is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts)
-                && of.then == *final(l),
+                && of.then == *final(l) && exists|read: Read| #[trigger] has_joins(*old(l), of, made, *parts, read),
 )]
 pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
     let read = l.read_first(parts);
@@ -498,8 +611,11 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
                 made.window,
                 made.outcomes,
                 made.filters,
-            ) && of.then == *l && is_beside(of, made.window, *parts);
+            ) && of.then == *l && is_beside(of, made.window, *parts) && (joins_plainly(
+                made.last, given.events, *parts, made.window) ==> exists|join: Joining| #[trigger]
+                is_joined_up(of, join, made.last, given.events, *parts, made.window, grouped));
             assert(is_plan_of(of, made, plan.formal(), *parts));
+            assert(has_joins(*old(l), of, made, *parts, given));
         }
     }
     (plan, stage)

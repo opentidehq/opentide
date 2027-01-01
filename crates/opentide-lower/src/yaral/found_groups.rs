@@ -245,7 +245,7 @@ pub(super) open spec fn are_kept(
 }
 
 /// Two tests that say the same of what is there keep the same.
-proof fn lemma_same_kept<A>(s: Seq<A>, f: spec_fn(A) -> bool, g: spec_fn(A) -> bool)
+pub(super) proof fn lemma_same_kept<A>(s: Seq<A>, f: spec_fn(A) -> bool, g: spec_fn(A) -> bool)
     requires
         forall|i: int| 0 <= i < s.len() ==> f(#[trigger] s[i]) == g(s[i]),
     ensures

@@ -11,10 +11,13 @@
 //! `query::assemble` gives such a plan of the query's own sections ([`is_plan_of`]): the columns
 //! are what `outcome` makes of its lines and the filters what `condition` makes of its own.
 //!
+//! Where the joins of a query are plain ([`joins_plainly`]), the plan also says what its joined rows
+//! are made of ([`is_joined_up`]), from which `yaral::tied` has what the lemmas here take as a
+//! premise of the lowering (`comes_before`, `are_conditions`).
+//!
 //! Left out: a query with the box for windows without events beside it (`Whole::beside`), and
-//! what is taken as a premise: that the lowering which gathers the rows has grown from the one
-//! that made the lines (`comes_before`, `are_conditions`), and what the joined rows are
-//! (`are_joined`, `events_ask`).
+//! what is taken as a premise: what the joined rows are (`are_joined`, `events_ask`), which
+//! `yaral::entire` has of an ordinary query.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
@@ -36,19 +39,25 @@ use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_g
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, is_by_events};
 use super::grouping::{are_keys, names_of};
+use super::joins::{all_there, events_sized, joined_as, pivot_of};
 use super::kept_once::{
     are_kept_ids, events_stand, is_once, lemma_events_once, lemma_first_behind, lemma_ids_kept,
     reads_ids, those_met,
 };
 use super::keyed::are_ids;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
+use super::linked::Chained;
 use super::meaning::stages::after::Found;
 use super::meaning::stages::events::{Ctx as Pages, Member};
 use super::meaning::stages::groups::{Group, Span};
 use super::page::{rows_fit, same_picked};
-use super::plans::{are_behind, are_gathered, are_steps, has_copies, keeps_once};
-use super::query::{Outcomes, Window, WindowKind};
+use super::paired::{Link, spine};
+use super::plans::{
+    are_behind, are_gathered, are_steps, ends_there, has_copies, keeps_once, only_filters,
+};
+use super::query::{Events, Outcomes, Window, WindowKind};
 use super::steps::is_over;
+use super::stood::is_joined;
 use super::tail::After;
 use super::{Ctx, Lowering};
 use crate::form::{Aggregate, Predicate, Term};
@@ -139,6 +148,70 @@ pub(super) open spec fn is_beside(of: Whole, window: Option<Window>, query: Quer
         says_none(of.l, query, of.beside)
     } else {
         !of.beside
+    }
+}
+
+/// Whether `Lowering::value_tests` keeps the joined rows by a value of each thing of `match`: the
+/// name of its answer alone. Nothing is known of it, as of [`says_none`].
+pub(super) uninterp spec fn says_values(l: Lowering, query: Query, has: bool) -> bool;
+
+/// What the joined rows of a query are made of.
+pub(super) ghost struct Joining<'a, 's, 'p> {
+    /// The lowering when they are joined.
+    pub l: Lowering<'a, 's>,
+    /// The lines of `events`, with the filters of the zero values.
+    pub last: Events<'p>,
+    /// The inputs in the order of the joins, and the joins with their plan.
+    pub chain: Chained,
+    pub links: Seq<Link>,
+    pub j: formal::Json,
+}
+
+/// Whether the joins of a query are plain: a rule of several inputs that all have to be there,
+/// with no condition on several of them but keys, no window before or after an event, and nothing
+/// behind its `condition`.
+pub(super) open spec fn joins_plainly(
+    l: Lowering,
+    events: Events,
+    query: Query,
+    window: Option<Window>,
+) -> bool {
+    &&& !l.search
+    &&& ends_there(query)
+    &&& proved_in(l)
+    &&& all_there(l)
+    &&& l.inputs@.len() > 1
+    &&& events_sized(l, events)
+    &&& events.wheres@.len() == 0
+    &&& window matches Some(w) ==> pivot_of(w.kind) is None
+}
+
+/// Whether the rows below the `group` or the columns of a query are the joins of all its inputs,
+/// by the lines of `events` and the filters of the zero values, where its joins are plain.
+pub(super) open spec fn is_joined_up(
+    of: Whole,
+    join: Joining,
+    l: Lowering,
+    events: Events,
+    query: Query,
+    window: Option<Window>,
+    grouped: bool,
+) -> bool {
+    &&& only_filters(events, join.last)
+    &&& grows(l, join.l)
+    &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
+    &&& of.tail.len() == 0
+    &&& join.chain.len() == l.inputs@.len()
+    &&& forall|a: int|
+        0 <= a < join.chain.len() ==> (#[trigger] join.chain[a]).0 < l.inputs@.len()
+            && join.chain[a].1@.len() == 0
+    &&& forall|k: usize| k < l.inputs@.len() ==> #[trigger] is_joined(join.chain, k)
+    &&& joined_as(join.l, join.last, window, join.chain, join.links)
+    &&& spine(join.j, join.links, join.links.len() as int)
+    &&& if grouped {
+        of.from == join.j || says_values(of.l, query, true)
+    } else {
+        of.from == join.j
     }
 }
 
