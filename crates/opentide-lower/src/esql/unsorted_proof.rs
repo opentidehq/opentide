@@ -28,7 +28,7 @@ use super::columns_proof::{
 use super::condition_proof::{lemma_no_lone, lemma_proved_kind};
 use super::fits::{everywhere, parts_of, proved};
 use super::meaning::{self, Asked, Columns, Fact, filtered, stored, value};
-use super::sorted_proof::{sort_column, unsorted};
+use super::sorted_proof::{is_own, sort_column, unsorted};
 use super::stages::{Told, asked};
 use super::value::Ty;
 
@@ -36,18 +36,18 @@ verus! {
 
 // Two rows that no column tells apart ---------------------------------------------------
 /// Whether two questions differ in the row alone, and in the row in nothing but columns
-/// that a sort put its keys in.
+/// of the module's own that no event has ([`is_own`]).
 #[verifier::opaque]
 pub(super) open spec fn alike_rows(q: Asked, r: Asked) -> bool {
     &&& r == Asked { row: r.row, ..q }
     &&& visible(r.row) == visible(q.row)
     &&& forall|s: Text|
-        !sort_column(s) ==> column(Value::Map(r.row), s) == #[trigger] column(Value::Map(q.row), s)
-    &&& forall|name: Text| !sort_column(#[trigger] stored(q.cols, name))
+        !is_own(s) ==> column(Value::Map(r.row), s) == #[trigger] column(Value::Map(q.row), s)
+    &&& forall|name: Text| !is_own(#[trigger] stored(q.cols, name))
 }
 
 /// Whether the event meets the text of a `KQL` and of a `QSTR` in both rows or in none, and
-/// a key that `FIELD_EXTRACT` reads is no column of a sort.
+/// a key that `FIELD_EXTRACT` reads is none that [`is_own`].
 pub(super) open spec fn event_alike(q: Asked, r: Asked, of: Expr) -> bool {
     match of.says {
         Says::Call(c) => {
@@ -61,7 +61,7 @@ pub(super) open spec fn event_alike(q: Asked, r: Asked, of: Expr) -> bool {
                 None => true,
             }
             &&& c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at)
-                ==> !sort_column(at))
+                ==> !is_own(at))
         },
         _ => true,
     }
@@ -159,14 +159,14 @@ proof fn lemma_reads(q: Asked, r: Asked)
 {
     reveal(alike_rows);
     assert forall|name: Text| #[trigger] meaning::read(r, name) == meaning::read(q, name) by {
-        assert(!sort_column(stored(q.cols, name)));
+        assert(!is_own(stored(q.cols, name)));
     }
     assert forall|name: Text|
         column(Value::Map(r.row), #[trigger] stored(q.cols, name)) == column(
             Value::Map(q.row),
             stored(q.cols, name),
         ) by {
-        assert(!sort_column(stored(q.cols, name)));
+        assert(!is_own(stored(q.cols, name)));
     }
 }
 
@@ -175,7 +175,7 @@ proof fn lemma_reads(q: Asked, r: Asked)
 proof fn lemma_extract_alike(q: Asked, r: Asked, c: Call, args: Seq<Value>)
     requires
         alike_rows(q, r),
-        extracted(q.cols, c) matches Some(at) ==> !sort_column(at),
+        extracted(q.cols, c) matches Some(at) ==> !is_own(at),
     ensures
         meaning::field_extract(q, c, args) == meaning::field_extract(r, c, args),
 {
@@ -205,7 +205,7 @@ proof fn lemma_called_alike(
 )
     requires
         alike_rows(q, r),
-        c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !sort_column(
+        c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !is_own(
             at,
         )),
     ensures
@@ -3215,7 +3215,7 @@ proof fn lemma_unsorted_alike(t: Told, cols: Columns, row: Record)
     assert(super::columns_proof::flat_row(less)) by {
         super::columns_proof::lemma_filter_names(row, |c: (Text, Value)| !sort_column(c.0));
     }
-    assert forall|s: Text| !sort_column(s) implies column(Value::Map(less), s) == #[trigger] column(
+    assert forall|s: Text| !is_own(s) implies column(Value::Map(less), s) == #[trigger] column(
         Value::Map(row),
         s,
     ) by {
@@ -3223,7 +3223,7 @@ proof fn lemma_unsorted_alike(t: Told, cols: Columns, row: Record)
         lemma_flat_reads(less, s);
         lemma_unsorted_at(row, s);
     }
-    assert forall|name: Text| !sort_column(#[trigger] stored(cols, name)) by {
+    assert forall|name: Text| !is_own(#[trigger] stored(cols, name)) by {
         lemma_stored_kinds(cols, name);
     }
     lemma_visible_alike(row);
