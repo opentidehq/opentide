@@ -112,6 +112,7 @@ impl Conjunct<'_> {
                     r@,
                     self.needs@[n],
                 )
+                &&& r@.map_values(|set: &BTreeSet<usize>| *set) == open_of(self.needs@, optional@)
             },
     )]
     pub(super) fn open<'c>(&'c self, optional: &'c BTreeSet<usize>) -> Vec<&'c BTreeSet<usize>> {
@@ -131,6 +132,10 @@ impl Conjunct<'_> {
                         out@,
                         self.needs@[n],
                     )
+                    &&& out@.map_values(|set: &BTreeSet<usize>| *set) == open_of(
+                        self.needs@.take(i as int),
+                        optional@,
+                    )
                 },
             decreases self.needs@.len() - i,
         ))]
@@ -146,6 +151,13 @@ impl Conjunct<'_> {
             }
             proof! {
                 if sets_kept(self.needs@) && btree_set_inv(optional) {
+                    let taken = self.needs@.take(i as int);
+                    assert(self.needs@.take(i + 1) =~= taken.push(self.needs@[i as int]));
+                    lemma_open_push(taken, self.needs@[i as int], optional@);
+                    assert(out@.map_values(|set: &BTreeSet<usize>| *set) =~= open_of(
+                        self.needs@.take(i + 1),
+                        optional@,
+                    ));
                     assert forall|k: int| 0 <= k < out@.len() implies open_need(
                         self.needs@,
                         optional@,
@@ -174,11 +186,31 @@ impl Conjunct<'_> {
             }
             i += 1;
         }
+        proof! { assert(self.needs@.take(i as int) =~= self.needs@); }
         out
     }
 }
 
 verus! {
+
+/// The sets of which every member may be absent, in their order.
+pub(super) open spec fn open_of(needs: Seq<BTreeSet<usize>>, optional: Set<usize>) -> Seq<
+    BTreeSet<usize>,
+> {
+    needs.filter(|set: BTreeSet<usize>| set@.subset_of(optional))
+}
+
+proof fn lemma_open_push(needs: Seq<BTreeSet<usize>>, one: BTreeSet<usize>, optional: Set<usize>)
+    ensures
+        open_of(needs.push(one), optional) == if one@.subset_of(optional) {
+            open_of(needs, optional).push(one)
+        } else {
+            open_of(needs, optional)
+        },
+{
+    reveal(Seq::filter);
+    assert(needs.push(one).drop_last() =~= needs);
+}
 
 /// Whether a set is one of some, of which every member may be absent.
 pub(super) open spec fn open_need(
@@ -794,7 +826,7 @@ pub(super) open spec fn inputs_of(chain: Seq<(usize, Vec<Predicate>)>) -> Seq<us
     ensures
         btree_set_inv(a) && btree_set_inv(b) ==> r == a@.subset_of(b@),
 )]
-fn within(a: &BTreeSet<usize>, b: &BTreeSet<usize>) -> bool {
+pub(super) fn within(a: &BTreeSet<usize>, b: &BTreeSet<usize>) -> bool {
     proof! {
         broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
     }

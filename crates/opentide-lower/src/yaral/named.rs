@@ -163,15 +163,59 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
     }
 
     /// The value of a name, to change: the type's default where it has none.
-    // unproved(pending #5246)
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            match old(self).at(name@) {
+                Some(v) => *r == v,
+                None => call_ensures(V::default, (), *r),
+            },
+            final(self).at(name@) == Some(*final(r)),
+            forall|other: Seq<char>| other != name@ ==> #[trigger]
+                final(self).at(other) == old(self).at(other),
+    )]
     pub(super) fn or_default(&mut self, name: String) -> &mut V
     where
         V: Default,
     {
         let (i, found) = self.place(name.as_str());
+        proof_decl! { let ghost before = self.all@; }
+        proof_decl! { let ghost added = name; }
         if !found {
             self.all.insert(i, (name, V::default()));
+        }
+        proof_decl! { let ghost kept = self.all@; }
+        proof! {
+            let key = kept[i as int].0;
+            assert forall|k: int| 0 <= k < i implies (#[trigger] kept[k]).0@ != added@ by {
+                assert(kept[k] == before[k]);
+            }
+            lemma_first_at(kept, added@, i as int);
+            if found {
+                lemma_first_at(before, added@, i as int);
+            } else {
+                assert(kept =~= before.insert(i as int, kept[i as int]));
+                assert forall|other: Seq<char>| other != added@ implies #[trigger]
+                    first(kept, other) == first(before, other) by {
+                    lemma_first_insert(before, i as int, kept[i as int], other);
+                }
+            }
+            assert forall|value: V|
+                #![trigger kept.update(i as int, (key, value))]
+                first(kept.update(i as int, (key, value)), added@) == Some(value) && forall|
+                    other: Seq<char>,
+                |
+                    other != added@ ==> #[trigger] first(
+                        kept.update(i as int, (key, value)),
+                        other,
+                    ) == first(before, other) by {
+                lemma_first_update(kept, i as int, (key, value), added@);
+                assert forall|other: Seq<char>| other != added@ implies #[trigger] first(
+                    kept.update(i as int, (key, value)),
+                    other,
+                ) == first(before, other) by {
+                    lemma_first_update(kept, i as int, (key, value), other);
+                }
+            }
         }
         &mut self.all[i].1
     }
@@ -209,6 +253,32 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
             self.all.insert(i, (name, value));
         }
         i
+    }
+
+    /// The same names with the same values.
+    #[verus_spec(r =>
+        ensures
+            r.entries() == self.entries(),
+    )]
+    pub(super) fn copied(&self) -> Self
+    where
+        V: Copy,
+    {
+        let mut all: Vec<(String, V)> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all@.len() <= self.all@.len(),
+                all@ == self.all@.take(all@.len() as int),
+            decreases self.all@.len() - all@.len(),
+        ))]
+        while all.len() < self.all.len() {
+            let n = all.len();
+            let (name, value) = &self.all[n];
+            all.push((name.clone(), *value));
+            proof! { assert(all@ =~= self.all@.take(n + 1)); }
+        }
+        proof! { assert(self.all@.take(all@.len() as int) =~= self.all@); }
+        Self { all }
     }
 
     /// The value at a place, to change.

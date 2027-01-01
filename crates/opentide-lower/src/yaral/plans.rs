@@ -15,8 +15,11 @@
 //! but for events that may be absent, the left joins of those over the joins of the others
 //! (`apart::is_up_apart`), and a rule that says nothing
 //! behind its `condition` has no steps of its own there (`steps_said`); the steps of one that
-//! says some are `tail`'s (`tail::tail_gives`). That its zero value filters and its boxes are the
-//! right ones is not said. The rest of the file is pending #5246.
+//! says some are `tail`'s (`tail::tail_gives`). Events that may all be missing are joined only
+//! where they share what [`joined_on_either`] says (`joins_either`), and a placeholder that
+//! `from_function` of the meaning takes for a function's is one here (`is_function`). That its
+//! zero value filters and its boxes are the right ones is not said. The rest of the file is
+//! pending #5246.
 
 use std::collections::BTreeSet;
 
@@ -34,7 +37,6 @@ use opentide_semantics::{
 use opentide_yaral::reading::{Kind, Line, Part, Query, Says, Setting, Sign};
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
 use super::Placeholder;
 #[cfg(verus_keep_ghost)]
 use super::apart::{UpApart, is_up_apart, joins_apart, lemma_up_stands, stands_up};
@@ -65,11 +67,15 @@ use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
 #[cfg(verus_keep_ghost)]
 use super::having::keeps_matched;
 #[cfg(verus_keep_ghost)]
+use super::joins::is_timed;
+#[cfg(verus_keep_ghost)]
 use super::joins::{Apart, events_at, input_over, is_order, joined_apart_as, joined_as, may_time};
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::groups::allows_zero;
+use super::meaning::stages::groups::{allows_zero, from_function};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::parts_of as stage_parts;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::reads::sides;
 #[cfg(verus_keep_ghost)]
@@ -1054,29 +1060,158 @@ impl Lowering<'_, '_> {
 impl Lowering<'_, '_> {
     /// Whether events of which each may be missing are joined by what they
     /// share alone, so that a row of either side has its keys and its window.
-    // unproved(pending #5246): it claims nothing; it reads the things of `match` by closures.
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == joined_on_either(*self, *events, window),
+    )]
     fn joins_either(&self, events: &Events, window: Option<&Window>) -> bool {
-        let every = 0..self.inputs.len();
-        let shared = |name: &String| {
-            self.placeholders
-                .get(name)
-                .is_some_and(|p| every.clone().all(|i| p.inputs.contains(&i)))
-        };
-        events.pairs.is_empty()
-            && events.wheres.is_empty()
-            && !self.keys.is_empty()
-            && self.keys.iter().all(shared)
-            && self
-                .placeholders
-                .iter()
-                .all(|(name, p)| p.inputs.len() == 1 || shared(name))
-            && every.clone().all(|i| self.has_time(i))
-            && !matches!(
-                window.map(|w| &w.kind),
-                Some(WindowKind::After(_) | WindowKind::Before(_))
-            )
+        let inputs = self.inputs.len();
+        if !events.pairs.is_empty() || !events.wheres.is_empty() {
+            return false;
+        }
+        let keys = self.keys.listed();
+        if keys.is_empty() {
+            proof! {
+                assert forall|name: Text| !#[trigger] self.keys.has(name) by {}
+            }
+            return false;
+        }
+        proof! { assert(self.keys.has(keys@[0]@)); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= keys@.len(),
+                inputs == self.inputs@.len(),
+                forall|name: Text| #[trigger]
+                    self.keys.has(name) == exists|k: int| 0 <= k < keys@.len() && (#[trigger] keys@[k])@ == name,
+                forall|k: int| 0 <= k < n ==> shared_by_all(*self, (#[trigger] keys@[k])@),
+            decreases keys@.len() - n,
+        ))]
+        while n < keys.len() {
+            proof! { assert(self.keys.has(keys@[n as int]@)); }
+            if !self.is_shared_by_all(keys[n].as_str()) {
+                return false;
+            }
+            n += 1;
+        }
+        let held = self.placeholders.all();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= held@.len(),
+                held@ == self.placeholders.entries(),
+                inputs == self.inputs@.len(),
+                forall|k: int| 0 <= k < n ==> (#[trigger] held@[k]).1.inputs@.len() == 1
+                    || shared_by_all(*self, held@[k].0@),
+            decreases held@.len() - n,
+        ))]
+        while n < held.len() {
+            if held[n].1.inputs.len() != 1 && !self.is_shared_by_all(held[n].0.as_str()) {
+                return false;
+            }
+            n += 1;
+        }
+        let mut input = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                input <= inputs,
+                inputs == self.inputs@.len(),
+                forall|i: int| 0 <= i < input ==> #[trigger] is_timed(*self, i),
+            decreases inputs - input,
+        ))]
+        while input < inputs {
+            if !self.has_time(input) {
+                return false;
+            }
+            input += 1;
+        }
+        proof! {
+            assert forall|name: Text| #[trigger] self.keys.has(name) implies shared_by_all(*self, name) by {
+                let k = choose|k: int| 0 <= k < keys@.len() && (#[trigger] keys@[k])@ == name;
+                assert(shared_by_all(*self, keys@[k]@));
+            }
+        }
+        match window {
+            Some(window) => !matches!(window.kind, WindowKind::After(_) | WindowKind::Before(_)),
+            None => true,
+        }
     }
+
+    /// Whether every input has a placeholder of this name.
+    #[verus_spec(r =>
+        ensures
+            r == shared_by_all(*self, name@),
+    )]
+    fn is_shared_by_all(&self, name: &str) -> bool {
+        let Some(found) = self.placeholders.get(name) else {
+            return false;
+        };
+        let mut input = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                input <= self.inputs@.len(),
+                self.placeholders.at(name@) == Some(*found),
+                forall|i: usize| i < input ==> #[trigger] found.inputs@.contains(i),
+            decreases self.inputs@.len() - input,
+        ))]
+        while input < self.inputs.len() {
+            if !has_input(found, input) {
+                return false;
+            }
+            input += 1;
+        }
+        true
+    }
+}
+
+verus! {
+
+/// Whether every input has the placeholder of a name.
+pub(super) open spec fn shared_by_all(l: Lowering, name: Text) -> bool {
+    l.placeholders.at(name) matches Some(found) && forall|i: usize|
+        i < l.inputs@.len() ==> #[trigger] found.inputs@.contains(i)
+}
+
+/// Whether events of which each may be missing are joined by what they share alone: no two sides
+/// are a key by a condition of their own and no condition waits for a join, `match` has a key,
+/// every input has each key, a placeholder is one input's or every input's, every input has a
+/// time, and no window is a sliding one.
+pub(super) open spec fn joined_on_either(l: Lowering, events: Events, window: Option<&Window>) -> bool {
+    &&& events.pairs@.len() == 0
+    &&& events.wheres@.len() == 0
+    &&& exists|name: Text| #[trigger] l.keys.has(name)
+    &&& forall|name: Text| #[trigger] l.keys.has(name) ==> shared_by_all(l, name)
+    &&& forall|k: int|
+        0 <= k < l.placeholders.entries().len() ==> {
+            ||| (#[trigger] l.placeholders.entries()[k]).1.inputs@.len() == 1
+            ||| shared_by_all(l, l.placeholders.entries()[k].0@)
+        }
+    &&& forall|i: int| 0 <= i < l.inputs@.len() ==> #[trigger] is_timed(l, i)
+    &&& !(window matches Some(window) && (window.kind is After || window.kind is Before))
+}
+
+} // verus!
+
+/// Whether a placeholder is on an input.
+#[verus_spec(r =>
+    ensures
+        r == found.inputs@.contains(input),
+)]
+fn has_input(found: &Placeholder, input: usize) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= found.inputs@.len(),
+            forall|k: int| 0 <= k < n ==> #[trigger] found.inputs@[k] != input,
+        decreases found.inputs@.len() - n,
+    ))]
+    while n < found.inputs.len() {
+        if found.inputs[n] == input {
+            return true;
+        }
+        n += 1;
+    }
+    false
 }
 
 #[verus_verify]
@@ -1800,13 +1935,66 @@ proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
 }
 
 } // verus!
-/// Whether a line of `events` has a variable equal to a call.
-// unproved(pending #5246): it differs from `groups::from_function`, which reads only the equalities
-// that are a whole line, while this reads those inside `and`, `or` and `not` too.
-#[verus_verify(external_body)]
+/// Whether a line of `events` has, anywhere in it, a variable equal to a call. That is more than
+/// the meaning's `from_function`, which reads only an equality that is a whole line.
+#[verus_spec(r =>
+    ensures
+        r == equals_in_events(*parts, name@, true),
+        from_function(*parts, name@) ==> r,
+)]
 fn is_function(parts: &Query, name: &str) -> bool {
+    proof! {
+        if from_function(*parts, name@) {
+            lemma_from_a_line(*parts, name@);
+        }
+    }
     is_assigned(parts, name, true)
 }
+
+verus! {
+
+/// A part of some lines is what one of them says.
+proof fn lemma_part_of_a_line(lines: Seq<Line>, i: int)
+    requires
+        0 <= i < stage_parts(lines).len(),
+    ensures
+        exists|k: int| 0 <= k < lines.len() && (#[trigger] lines[k]).says == Says::Part(stage_parts(lines)[i]),
+    decreases lines.len(),
+{
+    if lines.len() > 0 {
+        let before = stage_parts(lines.drop_last());
+        if i < before.len() {
+            lemma_part_of_a_line(lines.drop_last(), i);
+            let k = choose|k: int|
+                0 <= k < lines.drop_last().len() && (#[trigger] lines.drop_last()[k]).says
+                    == Says::Part(before[i]);
+            assert(lines[k] == lines.drop_last()[k]);
+        } else {
+            assert(lines[lines.len() - 1] == lines.last());
+        }
+    }
+}
+
+/// What the meaning finds a function to give is found among the lines.
+proof fn lemma_from_a_line(query: Query, name: Seq<char>)
+    requires
+        from_function(query, name),
+    ensures
+        equals_in_events(query, name, true),
+{
+    let parts = stage_parts(query.events@);
+    let (i, j) = choose|i: int, j: int|
+        0 <= i < parts.len() && 0 <= j < sides(parts[i]).len() && (#[trigger] sides(parts[i])[j]).0
+            == name && sides(parts[i])[j].1.is is Call;
+    lemma_part_of_a_line(query.events@, i);
+    let k = choose|k: int|
+        0 <= k < query.events@.len() && (#[trigger] query.events@[k]).says == Says::Part(parts[i]);
+    assert(preorder(parts[i])[0] == parts[i]);
+    assert(equals_one(preorder(parts[i])[0], name, true));
+    assert(equals_in_line(query.events@[k], name, true));
+}
+
+} // verus!
 
 /// Whether a line of `events` has a variable equal to a column of a data table.
 #[verus_spec(r =>
