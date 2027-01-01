@@ -239,23 +239,62 @@ impl Lowerer<'_> {
             false => (!before.changed).then_some("$id"),
         };
         if before.lists.contains(&field) {
-            let elements = self.all_elements(&field, &before, at);
-            self.expanded(flow, at, &field, elements, empty);
-            // Its elements are the rows now.
-            let gone = vec![listed(&field)];
-            self.node(flow, at, |plan| plan.without(gone));
-            flow.cols.no_list(&field);
-            if let Some(id) = id {
-                let place = self.at(Term::field("_index", None), at);
-                let id = self.id_of_piece(id, place, at);
-                self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
-            }
+            self.split_column(flow, at, empty, (&field, id));
         } else {
             self.split_fields(flow, at, empty, (&field, id));
         }
         if id.is_some() {
             flow.cols.set("@id", false);
         }
+    }
+
+    /// `split()` of an array that is one column. Where the list is empty, the event may be
+    /// kept, and then as it is: the expand gives such a row a place, so the place and the
+    /// elements are in columns of the module's own until the row is known to have one.
+    /// No field of an element that the event had beside the column stays.
+    fn split_column(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        empty: Choice<DropKeep>,
+        (field, id): (&str, Option<&str>),
+    ) {
+        let elements = self.all_elements(field, &flow.cols, at);
+        self.node(flow, at, |plan| {
+            plan.map(vec![(PIECES.to_owned(), elements)])
+        });
+        let pair = vec![(PIECES.to_owned(), PIECE.to_owned())];
+        self.node(flow, at, |plan| {
+            plan.expand(pair, DropKeep::Drop, empty, Maps::One)
+                .with("index", PLACE)
+        });
+        let of = |name: &str| self.at(Term::field(name, None), at);
+        let if_split = |made: Term, old: Term| {
+            let size = self.at(Term::call("size", vec![of(PIECES)]), at);
+            let some = self.holds(size, Op::Gt, self.whole(0, at), at);
+            self.at(Term::choose(vec![(some, made)], Some(old)), at)
+        };
+        let name = stored(field);
+        let mut set = Vec::new();
+        // The place and the identity of an element win over its value.
+        if field != "_index" && !(field == "@id" && id.is_some()) {
+            set.push((name.clone(), if_split(of(PIECE), of(&name))));
+        }
+        set.push(("_index".to_owned(), if_split(of(PLACE), of("_index"))));
+        if let Some(id) = id {
+            let made = self.id_of_piece(id, of(PLACE), at);
+            set.push(("@id".to_owned(), if_split(made, of(id))));
+        }
+        let gone = [PIECES, PIECE, PLACE].map(str::to_owned).into_iter();
+        let gone = gone.chain([listed(field)]).collect();
+        let like = format!("{name}[*");
+        self.node(flow, at, |plan| losing(plan.replace(set, gone), &like));
+        flow.cols.set(field, false);
+        // An event that is kept as it is has the `_index` that it had.
+        let number = flow.cols.numbers.contains("_index");
+        flow.cols.set("_index", number);
+        flow.cols.changed = true;
+        flow.cols.no_list(field);
     }
 
     /// The identity of an event of `split()`: "the @id field is split ... with the string

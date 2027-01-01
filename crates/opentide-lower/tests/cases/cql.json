@@ -3238,6 +3238,43 @@
   ]
  },
  {
+  "name": "split of an array that a function wrote over fields leaves none of them",
+  "query": "array:append(\"a[]\", values=[\"z\"]) | split(a) | \"a[0]\"=*",
+  "covers": [
+   "function::split",
+   "function::array:append"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "x",
+     "a[1]": "y"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "split of an empty list gives the event that is kept no place",
+  "query": "parts := splitString(field=a, by=\",\") | array:filter(\"parts[]\", var=p, function={p=nothing}) | split(parts) | _index=*",
+  "covers": [
+   "function::split",
+   "function::array:filter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x,y"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
   "name": "getField",
   "query": "y := getField(\"a\") | y=1",
   "covers": [
