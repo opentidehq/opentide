@@ -390,11 +390,11 @@ pub(crate) struct Printed {
     pub(crate) all: String,
 }
 
-/// Runs `command` and returns what it prints, echoing it as it comes: its standard output only
-/// if `echo_stdout`.
+/// Runs `command` and returns what it prints, each line given to `echo` as it comes, with whether
+/// it is of its standard output.
 pub(crate) fn tee(
     mut command: Command,
-    echo_stdout: bool,
+    mut echo: impl FnMut(bool, &str),
 ) -> Result<(std::process::ExitStatus, Printed)> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().context("spawn the command")?;
@@ -421,9 +421,7 @@ pub(crate) fn tee(
         all: String::new(),
     };
     for (is_stdout, line) in receiver {
-        if echo_stdout || !is_stdout {
-            eprintln!("{line}");
-        }
+        echo(is_stdout, &line);
         if is_stdout {
             printed.stdout.push_str(&line);
             printed.stdout.push('\n');
@@ -450,7 +448,7 @@ fn prove(tree: &Path, target: &Path, pin: &Pin, krate: &str) -> Result<Counts> {
         .args(["verus", "focus", "--locked", "-p", krate])
         .arg("--target-dir")
         .arg(target);
-    let (status, output) = tee(command, true)?;
+    let (status, output) = tee(command, |_, line| eprintln!("{line}"))?;
     if !status.success() {
         bail!("{krate}: Verus failed in {} ({status})", tree.display());
     }

@@ -19,7 +19,8 @@
 //!
 //! Cargo's timing report then gives each crate's proving time ([`timings`]) and
 //! Verus's own the solver's work for it ([`work`]), printed slowest first and,
-//! with `--budget`, the work held to its budget ([`budgets`]).
+//! with `--budget`, the work held to its budget ([`budgets`]). What the run warns of is
+//! printed once for each place, and a crate with a warning fails the run ([`warnings`]).
 
 pub mod asked;
 pub mod budgets;
@@ -34,6 +35,7 @@ pub mod reasons;
 pub mod scope;
 pub mod timings;
 pub mod unsafe_gate;
+pub mod warnings;
 pub mod work;
 
 pub use doc::DocArgs;
@@ -73,6 +75,11 @@ pub struct VerifyArgs {
     /// keeping the crates this run did not prove
     #[arg(long, value_name = "FILE", conflicts_with = "check")]
     pub record: Option<PathBuf>,
+    /// Print the warnings of the crates and pass all the same. For a changed copy whose proof is
+    /// the question (the nightly's mutants: one may leave an argument unused), never for CI's
+    /// proofs
+    #[arg(long, conflicts_with_all = ["check", "compare"])]
+    pub allow_warnings: bool,
     /// Prove the crates at this git revision too, in a copy of its tree, and
     /// fail unless each crate's `verification results:: N verified` line is
     /// the same there and in the working tree: a refactor of verified code
@@ -96,6 +103,7 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     let lock = read(&root.join("Cargo.lock"))?;
     let mut problems = check(&pin, &manifest, &lock, &opted_in(&metadata)?)?;
     problems.extend(parts::check(&pin, &root)?);
+    problems.extend(warnings::check(&pin));
     for problem in &problems {
         println!("verify: {problem}");
     }
@@ -150,7 +158,7 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     let started = std::time::Instant::now();
     let since = std::time::SystemTime::now();
     let extra = chosen.as_ref().map_or(&[][..], |part| part.args.as_slice());
-    let (status, output) = cargo_verus(&root, &target, &pin, &crates, extra)?;
+    let (status, output, places) = cargo_verus(&root, &target, &pin, &crates, extra)?;
     let printed = work::split(&output.stdout);
     eprint!("{}", printed.rest);
     let seconds = started.elapsed().as_secs_f64();
@@ -178,7 +186,11 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     if let Some(part) = &chosen {
         measured.rename(crates[0], &part.unit);
     }
-    show(args, &measured, &unit_names, budgets.as_ref())
+    let within = show(args, &measured, &unit_names, budgets.as_ref())?;
+    let whole = if chosen.is_some() { &[][..] } else { &crates };
+    let (said, clean) = warnings::judge(&places, &pin.warnings, whole);
+    print!("{said}");
+    Ok(within && (clean || args.allow_warnings))
 }
 
 /// Prints the proved crates' (or parts') time and work against their budgets, records the work
@@ -234,14 +246,15 @@ fn refuses(output: &str, crates: &[&str]) -> bool {
 }
 
 /// One `cargo verus focus` over `crates`: its status and what it printed, which is echoed but for
-/// its standard output, the crates' reports ([`work::split`]).
+/// its standard output, the crates' reports ([`work::split`]), and for what it says again; and the
+/// places it warned of.
 fn cargo_verus(
     root: &Path,
     target: &Path,
     pin: &Pin,
     crates: &[&str],
     verus_args: &[String],
-) -> Result<(std::process::ExitStatus, compare::Printed)> {
+) -> Result<(std::process::ExitStatus, compare::Printed, warnings::Places)> {
     let mut command = Command::new("cargo");
     // rustup's `cargo`, not $CARGO (the workspace toolchain's own cargo, which
     // `cargo xtask` and `cargo run` run under): `cargo verus` must run on the
@@ -272,12 +285,25 @@ fn cargo_verus(
     if std::io::stderr().is_terminal() {
         command.env("CARGO_TERM_COLOR", "always");
     }
-    compare::tee(command, false).with_context(|| {
+    let mut reader = warnings::Reader::default();
+    let (status, printed) = compare::tee(command, |is_stdout, line| {
+        if !is_stdout {
+            for line in reader.line(line) {
+                eprintln!("{line}");
+            }
+        }
+    })
+    .with_context(|| {
         format!(
             "run cargo verus (is Verus {} on PATH? scripts/verus-install.sh)",
             pin.verus.release
         )
-    })
+    })?;
+    let (rest, places) = reader.finish();
+    for line in rest {
+        eprintln!("{line}");
+    }
+    Ok((status, printed, places))
 }
 
 /// The `workspace_root` of `cargo metadata`'s document.

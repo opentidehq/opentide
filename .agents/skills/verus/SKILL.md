@@ -399,6 +399,13 @@ xtask verify -p <crate>` shows locally what CI will say. Make the costly proof c
 `assert` that names the step, a lemma of its own). If the growth is wanted, record it (`--record`) and
 say why in the pull request. Record every crate when the Verus pin moves: a new release counts anew.
 
+**A crate with a warning fails the run** (#6103), in CI and locally: rustc's, and Verus's note
+"automatically chose triggers", which `-D warnings` lets by. Change the code: write the doc line of a
+public specification (a normal build erases it, so clippy never asks), and the trigger that the note
+names, as `#[trigger]` on that expression, so that the proof stays as it was. Allow a warning only
+where it is wrong, on the smallest item, with a reason. The crates of `[warnings.left]` in
+`xtask/verus.toml` still have some: add none.
+
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
 true`, and is listed in `xtask/verus.toml`: `cargo xtask verify` refuses the three out of step.
 The first proof in a crate does all three.
