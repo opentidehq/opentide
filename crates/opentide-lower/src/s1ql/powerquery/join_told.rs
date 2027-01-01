@@ -5,17 +5,26 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_s1ql::hunt::{Branch, Join, Keeps};
-use opentide_semantics::env::{Table as Tuples, Tuple};
-use opentide_semantics::keys::as_keys;
+use opentide_semantics::env::{Table as Tuples, Tuple, is_order};
+use opentide_semantics::keys::{Group, as_keys, those};
 use opentide_semantics::nodes::paired;
-use opentide_semantics::value::{Record, Text, Value, column, holds, key, one, value_at};
-use opentide_semantics::words::{Clash, MissingKey};
+use opentide_semantics::value::{Key, Record, Text, Value, column, holds, key, one, value_at};
+use opentide_semantics::words::{Clash, Dir, MissingKey, Place};
 use vstd::prelude::*;
 
+use super::flows::{Knows, flow_of, new_table};
 use super::meaning::combine::{
-    first_match, given_value, gives_row, is_pair, matched, pair_row, step_at, step_of, stepped,
+    first_match, given_names, given_value, gives_at, gives_row, has_keys, is_pair, join_is_box,
+    matched, pair_row, step_at, step_of, stepped,
 };
 use super::meaning::{Flow, Hunted, cell, in_turn, pipeline, seen};
+use super::picked_told::lemma_picks_first;
+use super::rows_told::texts_of;
+use super::union_told::gives_rows;
+use crate::told::best::is_best_of_each;
+use crate::told::groups::{has_key, in_a_group};
+use crate::told::rows::is_sorted;
+use crate::told::windowed::ones;
 use crate::told::joined::{
     has_pair, is_out, is_pair as is_pair_of, lemma_one_is_key, lemma_pair_columns, pairs_for,
     pairs_of, without_pair,
@@ -843,6 +852,538 @@ proof fn lemma_alone_row(
         r,
         name,
     ) by {}
+}
+
+
+// ---- Which rows of a query's table the rows so far take
+/// The keys of the row of this number.
+pub open spec fn key_at(rows: Tuples, keys: Seq<String>, r: int) -> Seq<Key> {
+    as_keys(key_values(keys)(rows[r].row))
+}
+
+/// Whether `src` numbers the first row of each key in the order `turn`: of each key one, and
+/// no row before it in that order has its key.
+pub open spec fn firsts(rows: Tuples, keys: Seq<String>, turn: Seq<int>, src: Seq<int>) -> bool {
+    &&& forall|j: int| 0 <= j < src.len() ==> 0 <= #[trigger] src[j] < rows.len()
+    &&& forall|r: int| 0 <= r < rows.len() ==> #[trigger] has_first(rows, keys, src, r)
+    &&& forall|j: int, k: int|
+        0 <= j < k < src.len() ==> key_at(rows, keys, #[trigger] src[j]) != key_at(
+            rows,
+            keys,
+            #[trigger] src[k],
+        )
+    &&& forall|j: int, a: int, b: int|
+        #![trigger src[j], turn[a], turn[b]]
+        0 <= j < src.len() && 0 <= a < b < turn.len() && turn[b] == src[j] ==> key_at(
+            rows,
+            keys,
+            turn[a],
+        ) != key_at(rows, keys, src[j])
+}
+
+/// Whether one that `src` numbers has the key of the row `r`.
+pub open spec fn has_first(rows: Tuples, keys: Seq<String>, src: Seq<int>, r: int) -> bool {
+    exists|j: int| 0 <= j < src.len() && key_at(rows, keys, #[trigger] src[j]) == key_at(
+        rows,
+        keys,
+        r,
+    )
+}
+
+/// An order of as many rows has each of them.
+proof fn lemma_order_has(turn: Seq<int>, n: nat, r: int)
+    requires
+        is_order(turn, n),
+        0 <= r < n,
+    ensures
+        turn.contains(r),
+{
+    assert(turn.no_duplicates());
+    turn.unique_seq_to_set();
+    let all = vstd::set_lib::set_int_range(0, n as int);
+    vstd::set_lib::lemma_int_range(0, n as int);
+    assert forall|x: int| turn.to_set().contains(x) implies all.contains(x) by {
+        let i = choose|i: int| 0 <= i < turn.len() && turn[i] == x;
+        assert(0 <= turn[i] < n);
+    }
+    vstd::set_lib::lemma_subset_equality(turn.to_set(), all);
+    assert(all.contains(r));
+    assert(turn.to_set().contains(r));
+}
+
+/// Every match: the rows of the plan are those of the table.
+proof fn lemma_every_partners(
+    s: Hunted,
+    of: Join,
+    i: int,
+    left: Seq<Record>,
+    sub: Flow,
+    turn: Seq<int>,
+)
+    requires
+        of.every,
+    ensures
+        partners(s, of, i, left, sub, turn, Seq::new(sub.rows.len(), |j: int| j)),
+{
+    let src = Seq::new(sub.rows.len(), |j: int| j);
+    let branch = of.queries@[i];
+    let (first, keys) = (of.on@[0]@, of.on@[i]@);
+    assert forall|l: int, r: int|
+        0 <= l < left.len() && 0 <= r < sub.rows.len() && #[trigger] matched(
+            s,
+            branch,
+            first,
+            keys,
+            left[l],
+            sub,
+            r,
+        ) implies {
+        &&& (of.every || first_match(s, branch, first, keys, left[l], sub, turn, r))
+            == src.contains(r)
+        &&& exists|j: int|
+            0 <= j < src.len() && matched(
+                s,
+                branch,
+                first,
+                keys,
+                left[l],
+                sub,
+                #[trigger] src[j],
+            )
+    } by {
+        assert(src[r] == r);
+        assert(src.contains(r));
+    }
+}
+
+/// Where `meets` are the rows of one key, the first of them in the order is the one that `src`
+/// numbers.
+proof fn lemma_first_of_key(
+    rows: Tuples,
+    keys: Seq<String>,
+    turn: Seq<int>,
+    src: Seq<int>,
+    mine: Seq<Key>,
+    meets: spec_fn(int) -> bool,
+    r: int,
+) -> (j: int)
+    requires
+        is_order(turn, rows.len()),
+        firsts(rows, keys, turn, src),
+        0 <= r < rows.len(),
+        meets(r),
+        forall|x: int|
+            0 <= x < rows.len() ==> #[trigger] meets(x) == (key_at(rows, keys, x) == mine),
+    ensures
+        0 <= j < src.len(),
+        meets(src[j]),
+        src.contains(r) == exists|a: int|
+            0 <= a < turn.len() && #[trigger] turn[a] == r && forall|c: int|
+                0 <= c < a ==> !meets(#[trigger] turn[c]),
+{
+    let m = rows.len();
+    assert(has_first(rows, keys, src, r));
+    let j = choose|j: int|
+        0 <= j < src.len() && key_at(rows, keys, #[trigger] src[j]) == key_at(rows, keys, r);
+    assert(0 <= src[j] < m);
+    assert(meets(src[j]));
+    lemma_order_has(turn, m, src[j]);
+    let b = choose|b: int| 0 <= b < turn.len() && turn[b] == src[j];
+    if src.contains(r) {
+        let h = choose|h: int| 0 <= h < src.len() && src[h] == r;
+        assert(h == j) by {
+            if h < j {
+                assert(key_at(rows, keys, src[h]) != key_at(rows, keys, src[j]));
+            } else if j < h {
+                assert(key_at(rows, keys, src[j]) != key_at(rows, keys, src[h]));
+            }
+        }
+        assert(turn[b] == r);
+        assert forall|c: int| 0 <= c < b implies !meets(#[trigger] turn[c]) by {
+            assert(0 <= turn[c] < m);
+            assert(key_at(rows, keys, turn[c]) != key_at(rows, keys, src[j]));
+        }
+    }
+    if exists|a: int|
+        0 <= a < turn.len() && #[trigger] turn[a] == r && forall|c: int|
+            0 <= c < a ==> !meets(#[trigger] turn[c]) {
+        let a = choose|a: int|
+            0 <= a < turn.len() && #[trigger] turn[a] == r && forall|c: int|
+                0 <= c < a ==> !meets(#[trigger] turn[c]);
+        if src[j] != r {
+            if b < a {
+                assert(!meets(turn[b]));
+            } else {
+                assert(a < b);
+                assert(key_at(rows, keys, turn[a]) != key_at(rows, keys, src[j]));
+            }
+        }
+        assert(src[j] == r);
+    }
+    j
+}
+
+/// The first match: the rows of the plan are the first of each key.
+#[verifier::spinoff_prover]
+proof fn lemma_first_partners(
+    s: Hunted,
+    of: Join,
+    i: int,
+    left: Seq<Record>,
+    sub: Flow,
+    turn: Seq<int>,
+    src: Seq<int>,
+    rows: Tuples,
+)
+    requires
+        !of.every,
+        of.on@[0]@.len() == of.on@[i]@.len(),
+        is_order(turn, sub.rows.len()),
+        rows.len() == sub.rows.len(),
+        firsts(rows, of.on@[i]@, turn, src),
+        forall|r: int|
+            0 <= r < rows.len() ==> keyed_as(
+                s,
+                of.queries@[i],
+                of.on@[i]@,
+                sub,
+                r,
+                (#[trigger] rows[r]).row,
+            ),
+    ensures
+        partners(s, of, i, left, sub, turn, src),
+{
+    let branch = of.queries@[i];
+    let (first, keys) = (of.on@[0]@, of.on@[i]@);
+    let m = sub.rows.len();
+    assert forall|j: int, k: int| 0 <= j < k < src.len() implies #[trigger] src[j]
+        != #[trigger] src[k] by {
+        assert(key_at(rows, keys, src[j]) != key_at(rows, keys, src[k]));
+    }
+    assert forall|l: int, r: int|
+        0 <= l < left.len() && 0 <= r < m && #[trigger] matched(
+            s,
+            branch,
+            first,
+            keys,
+            left[l],
+            sub,
+            r,
+        ) implies {
+        &&& (of.every || first_match(s, branch, first, keys, left[l], sub, turn, r))
+            == src.contains(r)
+        &&& exists|j: int|
+            0 <= j < src.len() && matched(
+                s,
+                branch,
+                first,
+                keys,
+                left[l],
+                sub,
+                #[trigger] src[j],
+            )
+    } by {
+        let mine = as_keys(key_values(first)(left[l]));
+        let meets = |x: int| matched(s, branch, first, keys, left[l], sub, x);
+        // A row matches where it has the key of the left one.
+        assert forall|x: int| 0 <= x < m implies #[trigger] meets(x) == (key_at(rows, keys, x)
+            == mine) by {
+            assert(keyed_as(s, branch, keys, sub, x, rows[x].row));
+            lemma_matched(s, branch, first, keys, left[l], sub, x, rows[x].row);
+        }
+        assert(meets(r));
+        let j = lemma_first_of_key(rows, keys, turn, src, mine, meets, r);
+        assert(matched(s, branch, first, keys, left[l], sub, src[j]));
+        assert(first_match(s, branch, first, keys, left[l], sub, turn, r) == exists|a: int|
+            0 <= a < turn.len() && #[trigger] turn[a] == r && forall|c: int|
+                0 <= c < a ==> !meets(#[trigger] turn[c])) by {
+            if first_match(s, branch, first, keys, left[l], sub, turn, r) {
+                let a = choose|a: int|
+                    0 <= a < turn.len() && #[trigger] turn[a] == r && matched(
+                        s,
+                        branch,
+                        first,
+                        keys,
+                        left[l],
+                        sub,
+                        r,
+                    ) && forall|c: int|
+                        0 <= c < a ==> !matched(
+                            s,
+                            branch,
+                            first,
+                            keys,
+                            left[l],
+                            sub,
+                            #[trigger] turn[c],
+                        );
+                assert forall|c: int| 0 <= c < a implies !meets(#[trigger] turn[c]) by {}
+                assert(turn[a] == r);
+            }
+            if exists|a: int|
+                0 <= a < turn.len() && #[trigger] turn[a] == r && forall|c: int|
+                    0 <= c < a ==> !meets(#[trigger] turn[c]) {
+                let a = choose|a: int|
+                    0 <= a < turn.len() && #[trigger] turn[a] == r && forall|c: int|
+                        0 <= c < a ==> !meets(#[trigger] turn[c]);
+                assert forall|c: int| 0 <= c < a implies !matched(
+                    s,
+                    branch,
+                    first,
+                    keys,
+                    left[l],
+                    sub,
+                    #[trigger] turn[c],
+                ) by {
+                    assert(!meets(turn[c]));
+                }
+                assert(turn[a] == r);
+            }
+        }
+    }
+}
+
+/// The picks of a `keep` of one row of each key are the first of each key in one order.
+proof fn lemma_best_firsts(
+    rows: Tuples,
+    keys: Seq<String>,
+    by: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    of_key: spec_fn(Record) -> Seq<Seq<Value>>,
+    groups: Seq<Group>,
+    picks: Seq<int>,
+    out: Tuples,
+) -> (turn: Seq<int>)
+    requires
+        is_best_of_each(rows, of_key, by, values, groups, picks, out),
+        forall|row: Record| #[trigger] of_key(row) == seq![ones(key_values(keys)(row))],
+        forall|row: Record| (#[trigger] values(row)).len() == by.len(),
+    ensures
+        is_order(turn, rows.len()),
+        is_sorted(rows, turn, by, values),
+        firsts(rows, keys, turn, picks),
+        out == those(rows, picks),
+{
+    assert forall|row: Record| (#[trigger] of_key(row)).len() == 1 by {}
+    let turn = lemma_picks_first(rows, of_key, by, values, groups, picks, out);
+    assert forall|row: Record| as_keys(#[trigger] ones(key_values(keys)(row))) == as_keys(
+        key_values(keys)(row),
+    ) by {
+        let values = key_values(keys)(row);
+        assert(as_keys(ones(values)) =~= as_keys(values)) by {
+            assert forall|k: int| 0 <= k < values.len() implies key(one(#[trigger] values[k]))
+                == key(values[k]) by {
+                lemma_one_is_key(values[k]);
+            }
+        }
+    }
+    // A row is in a group where it has its key.
+    assert forall|g: int, r: int| 0 <= g < groups.len() && 0 <= r < rows.len() implies (
+    #[trigger] groups[g].rows.contains(r) <==> key_at(rows, keys, r) == as_keys(
+        groups[g].values,
+    )) by {
+        let mine = of_key(rows[r].row);
+        assert(mine == seq![ones(key_values(keys)(rows[r].row))]);
+        assert(has_key(mine, groups[g].values) == (key_at(rows, keys, r) == as_keys(
+            groups[g].values,
+        ))) by {
+            if key_at(rows, keys, r) == as_keys(groups[g].values) {
+                assert(as_keys(mine[0]) == as_keys(groups[g].values));
+            }
+        }
+    }
+    assert forall|g: int| 0 <= g < groups.len() implies 0 <= #[trigger] picks[g] < rows.len()
+        && key_at(rows, keys, picks[g]) == as_keys(groups[g].values) by {
+        assert(groups[g].rows.contains(picks[g]));
+    }
+    assert forall|r: int| 0 <= r < rows.len() implies #[trigger] has_first(rows, keys, picks, r) by {
+        let mine = of_key(rows[r].row);
+        assert(mine.len() == 1);
+        assert(in_a_group(groups, mine[0]));
+        let g = choose|g: int|
+            0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(mine[0]);
+        assert(key_at(rows, keys, picks[g]) == key_at(rows, keys, r));
+    }
+    assert forall|j: int, k: int| 0 <= j < k < picks.len() implies key_at(
+        rows,
+        keys,
+        #[trigger] picks[j],
+    ) != key_at(rows, keys, #[trigger] picks[k]) by {
+        assert(as_keys(groups[j].values) != as_keys(groups[k].values));
+    }
+    assert forall|j: int, a: int, b: int|
+        #![trigger picks[j], turn[a], turn[b]]
+        0 <= j < picks.len() && 0 <= a < b < turn.len() && turn[b] == picks[j] implies key_at(
+        rows,
+        keys,
+        turn[a],
+    ) != key_at(rows, keys, picks[j]) by {
+        assert(!groups[j].rows.contains(turn[a]));
+        assert(0 <= turn[a] < rows.len());
+    }
+    turn
+}
+
+// ---- The rows of a query's table
+/// What stays of a row of a query whose columns of its order are left out.
+pub open spec fn projected(names: Option<Seq<String>>, row: Record, out: Record) -> bool {
+    match names {
+        None => out == row,
+        Some(names) => forall|name: Text|
+            {
+                &&& #[trigger] holds(out, name) == (holds(row, name) && texts_of(names).contains(
+                    name,
+                ))
+                &&& value_at(out, name) == if texts_of(names).contains(name) {
+                    value_at(row, name)
+                } else {
+                    Value::Missing
+                }
+            },
+    }
+}
+
+/// The rows of a query's table stand for themselves, and have their keys.
+proof fn lemma_right_rows(s: Hunted, of: Join, i: int, sub: Flow, known: Knows, rows: Tuples)
+    requires
+        1 <= i < of.queries@.len(),
+        !join_is_box(of),
+        gives_rows(s, of.queries@[i], sub, flow_of(s, known, rows)),
+    ensures
+        rows.len() == sub.rows.len(),
+        forall|r: int|
+            0 <= r < rows.len() ==> stands_for(
+                s,
+                of.queries@[i],
+                of.on@[i]@,
+                sub,
+                r,
+                (#[trigger] rows[r]).row,
+            ),
+{
+    let branch = of.queries@[i];
+    let keys = of.on@[i]@;
+    let f = flow_of(s, known, rows);
+    assert(has_keys(of, i));
+    assert forall|r: int| 0 <= r < rows.len() implies stands_for(
+        s,
+        branch,
+        keys,
+        sub,
+        r,
+        (#[trigger] rows[r]).row,
+    ) by {
+        assert(f.rows[r].cols == rows[r].row);
+        assert(gives_row(s, branch, sub, r, f.rows[r].cols));
+        assert forall|k: int| 0 <= k < keys.len() implies holds(rows[r].row, (#[trigger] keys[k])@)
+            && value_at(rows[r].row, keys[k]@) == given_value(s, branch, sub, r, keys[k]@) by {
+            assert(given_names(branch).contains(keys[k]@));
+            let j = choose|j: int|
+                0 <= j < given_names(branch).len() && given_names(branch)[j] == keys[k]@;
+            assert(holds(f.rows[r].cols, given_names(branch)[j]));
+            assert(given_names(branch)[j].len() > 0 && given_names(branch)[j][0] != '$');
+            assert(seen(keys[k]@));
+        }
+    }
+}
+
+/// Without the columns of its order a row stands for the same one.
+proof fn lemma_projected_stands(
+    s: Hunted,
+    of: Join,
+    i: int,
+    sub: Flow,
+    r: int,
+    names: Option<Seq<String>>,
+    row: Record,
+    out: Record,
+)
+    requires
+        1 <= i < of.queries@.len(),
+        !join_is_box(of),
+        stands_for(s, of.queries@[i], of.on@[i]@, sub, r, row),
+        projected(names, row, out),
+        names matches Some(names) ==> texts_of(names) == given_names(of.queries@[i]),
+    ensures
+        stands_for(s, of.queries@[i], of.on@[i]@, sub, r, out),
+{
+    let branch = of.queries@[i];
+    let keys = of.on@[i]@;
+    assert(has_keys(of, i));
+    if let Some(names) = names {
+        assert forall|k: int| 0 <= k < keys.len() implies holds(out, (#[trigger] keys[k])@)
+            && value_at(out, keys[k]@) == given_value(s, branch, sub, r, keys[k]@) by {
+            assert(given_names(branch).contains(keys[k]@));
+            assert(holds(row, keys[k]@));
+            assert(holds(out, keys[k]@));
+        }
+        assert forall|name: Text| seen(name) implies #[trigger] value_at(out, name) == given_value(
+            s,
+            branch,
+            sub,
+            r,
+            name,
+        ) by {
+            assert(holds(out, name) == (holds(row, name) && texts_of(names).contains(name)));
+            if !texts_of(names).contains(name) {
+                assert forall|j: int| !#[trigger] gives_at(branch, name, j) by {
+                    if gives_at(branch, name, j) {
+                        assert(given_names(branch)[j] == name);
+                    }
+                }
+            } else {
+                assert(value_at(row, name) == given_value(s, branch, sub, r, name));
+            }
+        }
+    }
+}
+
+// ---- The rows after one query more
+/// The rows of a step after what the queries before it may give are what those and it may.
+proof fn lemma_one_more(
+    s: Hunted,
+    of: Join,
+    i: int,
+    left: Tuples,
+    sub: Flow,
+    out: Tuples,
+)
+    requires
+        1 <= i < of.queries@.len(),
+        joined_by(of, i)(s, flow_of(s, new_table(true), left)),
+        pipeline(s, of.queries@[i].hunt, false, sub),
+        stepped(s, of, i, cols(left), sub, cols(out)),
+    ensures
+        joined_by(of, i + 1)(s, flow_of(s, new_table(true), out)),
+{
+    let before = flow_of(s, new_table(true), left);
+    let (subs, steps) = choose|subs: Seq<Flow>, steps: Seq<Seq<Record>>| #[trigger]
+        first_steps(s, of, i, subs, steps) && steps[i - 1] == records(before);
+    assert(records(before) =~= cols(left));
+    let after = flow_of(s, new_table(true), out);
+    assert(records(after) =~= cols(out));
+    let (more, rows) = (subs.push(sub), steps.push(cols(out)));
+    assert forall|j: int| 0 <= j < i + 1 implies pipeline(
+        s,
+        of.queries@[j].hunt,
+        false,
+        #[trigger] more[j],
+    ) by {
+        if j < i {
+            assert(more[j] == subs[j]);
+        }
+    }
+    assert(rows[0] == steps[0] && more[0] == subs[0]);
+    assert forall|j: int| 1 <= j < i + 1 implies #[trigger] step_at(s, of, more, rows, j) by {
+        if j < i {
+            assert(step_at(s, of, subs, steps, j));
+            assert(rows[j - 1] == steps[j - 1] && rows[j] == steps[j] && more[j] == subs[j]);
+        } else {
+            assert(rows[j - 1] == cols(left) && rows[j] == cols(out) && more[j] == sub);
+        }
+    }
+    assert(first_steps(s, of, i + 1, more, rows));
+    assert(rows[i] == records(after));
 }
 
 } // verus!
