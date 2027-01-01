@@ -20,7 +20,7 @@ use super::applied_project::{
     lemma_projected_allows, lemma_projected_columns, lemma_projected_premises, lemma_same_start,
     projects, stays_of, touched,
 };
-use super::applied_rows::{lemma_applied_stages, lemma_parts, said_of};
+use super::applied_rows::{lemma_applied_stages, lemma_parts, lemma_types, said_of};
 use super::applied_where::{adds_only, covers_pipeline, is_added};
 use super::computed::covers_computed;
 use super::extended::{
@@ -29,14 +29,14 @@ use super::extended::{
 };
 use super::frame::{had_room, known};
 use super::meaning::tables::expanded::{
-    applied, applied_stages, expanded, stages_of, sub_table, well_listed,
+    applied, applied_columns, applied_stages, expanded, stages_of, sub_table, well_listed,
 };
 use super::meaning::tables::shapes::{shape_applied, shape_step};
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::spread::covers_expand;
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
-    gives, gives_so, runs, sees, stands, walks_stage,
+    gives, gives_so, lemma_eased_at, moves_on, runs, sees, stands, walks_stage, works,
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
@@ -269,7 +269,7 @@ pub(in crate::kql) open spec fn is_dropped(from: Table, to: Table, gone: Seq<Str
     &&& to.open == from.open
     &&& to.order == from.order
     &&& to.split == from.split
-    &&& to.copies == from.copies
+    &&& from.copies.keeps_none() ==> to.copies.keeps_none()
 }
 
 /// Whether a name is among these.
@@ -712,16 +712,15 @@ proof fn lemma_shape_is(
         shape_step(q, was, s).stored == t.stored,
         shape_step(q, was, s).given == t.given,
 {
+    hide(after_stages);
+    hide(after_stage);
+    hide(applied_columns);
     let stages = adds.push(p);
     let k = adds.len();
     let n = stages.len();
     lemma_same_lists(was, t, x);
     let start = sub_table(t, x, Seq::empty());
     let other = sub_table(was, x, Seq::empty());
-    assert(adds_only(adds)) by {
-        assert forall|j: int| 0 <= j < adds.len() implies is_added(#[trigger] adds[j]) by {}
-    }
-    assert forall|j: int| 0 <= j < adds.len() implies #[trigger] adds[j] == stages[j] by {}
     assert forall|j: int| 0 <= j < stages.len() implies !((#[trigger] stages[j]).is is Sort) by {
         if j < k {
             assert(stages[j] == adds[j]);
@@ -730,21 +729,79 @@ proof fn lemma_shape_is(
     assert(stages[k as int] == p);
     lemma_applied_stages(q, start, s, n);
     lemma_same_start(q, start, stages, adds, k);
+    lemma_shape_prefix(q, start, other, s, adds, p);
+    let a = shape_applied(q, other, s, k);
+    let b = after_stages(q, start, adds, k);
+    assert(shape_applied(q, other, s, n) == shape_step(q, a, p));
+    assert(stages_of(s) == n);
+    assert(applied_stages(q, start, s, n) == after_stage(q, b, p)) by {
+        reveal_with_fuel(after_stages, 2);
+    }
+    lemma_shape_last(q, a, b, p, items);
+    let (left, right) = (shape_step(q, a, p), after_stage(q, b, p));
+    lemma_columns_alike(t, x, left, right);
+    let whole = shape_applied(q, other, s, n);
+    assert(shape_step(q, was, s).columns == applied_columns(was, x, whole) && shape_step(
+        q,
+        was,
+        s,
+    ).open == (was.open || whole.open) && shape_step(q, was, s).stored == was.stored && shape_step(
+        q,
+        was,
+        s,
+    ).given == was.given);
+}
+
+/// The shape after the stages before the `project`, from a table of the same columns, is the
+/// table that they make.
+proof fn lemma_shape_prefix(
+    q: Asked,
+    start: Tabled,
+    other: Tabled,
+    s: Stage,
+    adds: Seq<Stage>,
+    p: Stage,
+)
+    requires
+        s.is matches Does::Apply(_, stages, _) && stages@ == adds.push(p),
+        adds_new(adds),
+        other.columns == start.columns,
+        other.open == start.open,
+        other.stored == start.stored,
+        other.given == start.given,
+    ensures
+        ({
+            let a = shape_applied(q, other, s, adds.len());
+            let b = after_stages(q, start, adds, adds.len());
+            a.columns == b.columns && a.open == b.open && a.stored == b.stored && a.given == b.given
+        }),
+{
+    let k = adds.len();
+    assert(adds_only(adds)) by {
+        assert forall|j: int| 0 <= j < adds.len() implies is_added(#[trigger] adds[j]) by {}
+    }
+    assert forall|j: int| 0 <= j < adds.len() implies #[trigger] adds[j] == adds.push(p)[j] by {}
     lemma_shape_alike(q, start, other, s, adds, k);
     lemma_shape_walked(q, start, s, adds, k);
     lemma_shape_stays(q, start, adds, k);
-    let a = shape_applied(q, other, s, k);
     let c = shape_applied(q, start, s, k);
     let b = after_stages(q, start, adds, k);
     assert(c == said_of(b, c.may));
-    assert(shape_applied(q, other, s, n) == shape_step(q, a, p));
-    assert(stages_of(s) == n);
-    assert(applied_stages(q, start, s, n) == after_stage(q, b, p));
+}
+
+/// A `project` of tables of the same columns makes the same shape.
+proof fn lemma_shape_last(q: Asked, a: Tabled, b: Tabled, p: Stage, items: Seq<Item>)
+    requires
+        p.is matches Does::Project(l) && l@ == items,
+        a.columns == b.columns,
+        a.open == b.open,
+        a.stored == b.stored,
+        a.given == b.given,
+    ensures
+        shape_step(q, a, p).columns == after_stage(q, b, p).columns,
+        shape_step(q, a, p).open == after_stage(q, b, p).open,
+{
     lemma_types(q, b, a, p, items.len());
-    let (left, right) = (shape_step(q, a, p), after_stage(q, b, p));
-    assert(left.columns == right.columns);
-    assert(left.open == right.open);
-    lemma_columns_alike(t, x, left, right);
 }
 
 // ------------------------------------------------------------------ the walk after the expansion

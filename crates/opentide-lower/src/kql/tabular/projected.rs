@@ -13,9 +13,23 @@ use super::added::are_new;
 use super::applied::only_adds;
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
+use crate::kql::MOST_WORK;
+#[cfg(verus_keep_ghost)]
+use crate::kql::frame::reads_alike;
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::{after_stages, walks_stages};
+#[cfg(verus_keep_ghost)]
+use crate::kql::extended::{walks_beside, walks_extend};
+#[cfg(verus_keep_ghost)]
+use crate::made::dressed;
+#[cfg(verus_keep_ghost)]
+use crate::session::{is_named, refers};
+#[cfg(verus_keep_ghost)]
+use crate::kql::topped::has_no_order;
+#[cfg(verus_keep_ghost)]
 use crate::kql::applied_project::{
     lemma_projected_premises, stays_of,
-    added, adds_new, adds_of, covers_applied_projected, dropped, given, touched,
+    added, adds_new, adds_of, covers_applied_projected, dropped as goes, given, touched,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::applied_project_plan::{
@@ -126,17 +140,19 @@ pub(in crate::kql) open spec fn walks_projected(
         r == given(items@, name@),
 )]
 pub(super) fn gives_name(items: &[Item], name: &str) -> bool {
-    let name = name.to_owned();
+    let wanted = name.to_owned();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= items@.len(),
+            all_new(items@),
+            wanted@ == name@,
             forall|j: int| 0 <= j < i ==> item_name(#[trigger] items@[j]) != name@,
         decreases items@.len() - i,
     ))]
     while i < items.len() {
         if let Gives::Named(new, _) = &items[i].gives {
-            if *new == name {
+            if *new == wanted {
                 proof! { assert(item_name(items@[i as int]) == name@); }
                 return true;
             }
@@ -276,11 +292,11 @@ pub(in crate::kql) proof fn lemma_covered_shape(q: Asked, t: Tabled, s: Stage)
         }))),
 {
     hide(covers_list);
+    hide(covers_adds);
+    hide(covers_extend);
+    hide(covers_expand);
+    hide(covers_computed);
     if covers_applied_projected(q, t, s) {
-        hide(covers_adds);
-        hide(covers_extend);
-        hide(covers_expand);
-        hide(covers_computed);
         lemma_projected_premises(q, t, s);
         if let Does::Apply(x, stages, _) = s.is {
             if let Does::Project(items) = stages@.last().is {
@@ -340,6 +356,172 @@ proof fn lemma_all_columns_stay(
     crate::told::lemma_all_stay(columns, keep);
 }
 
+/// The walk after the expansion, from what each part of it promises.
+#[verifier::spinoff_prover]
+proof fn lemma_projected_walk(
+    mid: Kql,
+    between: Table,
+    k2: Kql,
+    walked_adds: Table,
+    clean: Kql,
+    done0: Kql,
+    widened: Table,
+    bare: Table,
+    gone: Seq<String>,
+    set: Plan,
+    done: Kql,
+    eased: Table,
+    after: Kql,
+    r: Table,
+    adds: Seq<Stage>,
+    of: Seq<Item>,
+    new: Text,
+    ordered: bool,
+)
+    requires
+        walks_stages(ordered, mid, between, k2, walked_adds, adds),
+        k2.s.large().len() >= mid.s.large().len(),
+        k2.work < MOST_WORK,
+        clean.work == k2.work,
+        clean.s.follows() == k2.s.follows(),
+        clean.s.named() == k2.s.named(),
+        clean.s.large().len() == 0,
+        reads_alike(k2, clean),
+        walks_extend(clean, walked_adds, done0, widened, of),
+        walks_beside(clean, walked_adds, done0, widened, of),
+        is_dropped(widened, bare, gone),
+        forall|n: Text| #[trigger]
+            names_gone(gone)(n) == ((n == new || added(adds, n)) && !given(of, n)),
+        dressed(set.formal(), bare.plan.formal()),
+        eased.columns == bare.columns,
+        eased.open == bare.open,
+        eased.copies == bare.copies,
+        eased.order == bare.order,
+        eased.split == bare.split,
+        done0.s.follows() == done.s.follows(),
+        done.s.large() == done0.s.large(),
+        done.work == done0.work,
+        reads_alike(done0, done),
+        eased.plan == set && done.s.named() == done0.s.named() || exists|name: Text|
+            !is_named(done0.s.named(), name) && name != "main"@ && done.s.named()
+                == done0.s.named().push((name, set.formal())) && #[trigger] refers(
+                eased.plan.formal(),
+                name,
+            ),
+        after.work == done.work,
+        after.s.follows() == done.s.follows(),
+        after.s.named() == done.s.named(),
+        after.s.large() == k2.s.large() + done.s.large(),
+        reads_alike(done, after),
+        eased.order@.len() == 0 ==> r == eased,
+        eased.order@.len() > 0 ==> has_no_order(eased, r),
+    ensures
+        walks_projected(mid, between, after, r, adds, of, new, ordered),
+{
+    assert forall|k: Kql, from: Table, q: Asked, w: World, t: Tabled, s: Stage|
+        #![trigger projected_asked(k, from, mid, between, q, w, t, s, adds, of, new, ordered)]
+        projected_asked(k, from, mid, between, q, w, t, s, adds, of, new, ordered) implies carries(
+        k,
+        from,
+        after,
+        r,
+        q,
+        t,
+        applied(q, t, s),
+    ) by {
+        lemma_projected_asked(
+            k, from, mid, between, k2, walked_adds, clean, done0, widened, bare, gone, set, done,
+            eased, after, q, w, t, s, adds, of, new, ordered,
+        );
+        lemma_unordered_carries(k, from, after, eased, r, q, t, applied(q, t, s));
+    }
+}
+
+/// The same at one table.
+#[verifier::spinoff_prover]
+proof fn lemma_projected_asked(
+    k: Kql,
+    from: Table,
+    mid: Kql,
+    between: Table,
+    k2: Kql,
+    walked_adds: Table,
+    clean: Kql,
+    done0: Kql,
+    widened: Table,
+    bare: Table,
+    gone: Seq<String>,
+    set: Plan,
+    done: Kql,
+    eased: Table,
+    after: Kql,
+    q: Asked,
+    w: World,
+    t: Tabled,
+    s: Stage,
+    adds: Seq<Stage>,
+    of: Seq<Item>,
+    new: Text,
+    ordered: bool,
+)
+    requires
+        projected_asked(k, from, mid, between, q, w, t, s, adds, of, new, ordered),
+        walks_stages(ordered, mid, between, k2, walked_adds, adds),
+        k2.s.large().len() >= mid.s.large().len(),
+        k2.work < MOST_WORK,
+        clean.work == k2.work,
+        clean.s.follows() == k2.s.follows(),
+        clean.s.named() == k2.s.named(),
+        clean.s.large().len() == 0,
+        reads_alike(k2, clean),
+        walks_extend(clean, walked_adds, done0, widened, of),
+        walks_beside(clean, walked_adds, done0, widened, of),
+        is_dropped(widened, bare, gone),
+        forall|n: Text| #[trigger]
+            names_gone(gone)(n) == ((n == new || added(adds, n)) && !given(of, n)),
+        dressed(set.formal(), bare.plan.formal()),
+        eased.columns == bare.columns,
+        eased.open == bare.open,
+        eased.copies == bare.copies,
+        eased.order == bare.order,
+        eased.split == bare.split,
+        done0.s.follows() == done.s.follows(),
+        done.s.large() == done0.s.large(),
+        done.work == done0.work,
+        reads_alike(done0, done),
+        eased.plan == set && done.s.named() == done0.s.named() || exists|name: Text|
+            !is_named(done0.s.named(), name) && name != "main"@ && done.s.named()
+                == done0.s.named().push((name, set.formal())) && #[trigger] refers(
+                eased.plan.formal(),
+                name,
+            ),
+        after.work == done.work,
+        after.s.follows() == done.s.follows(),
+        after.s.named() == done.s.named(),
+        after.s.large() == k2.s.large() + done.s.large(),
+        reads_alike(done, after),
+    ensures
+        carries(k, from, after, eased, q, t, applied(q, t, s)),
+{
+    hide(covers_applied_projected);
+    lemma_projected_adds(q, t, s);
+    let u = expanded(q, t, s);
+    lemma_walk_adds(ordered, k, from, mid, between, k2, walked_adds, adds, q, w, t, u);
+    let c = after_stages(q, u, adds, adds.len());
+    if let Does::Apply(x, all, _) = s.is {
+        if let Does::Project(items) = all@.last().is {
+            let e = Stage { is: Does::Extend(items), at: all@.last().at };
+            assert forall|n: Text| #[trigger] names_gone(gone)(n) == goes(t, x, adds, of)(n) by {
+                lemma_one_listed(t, x, n, new);
+            }
+            lemma_projected_at(
+                k, from, k2, walked_adds, clean, done0, widened, bare, gone, set, done, eased,
+                after, q, w, t, s, c, e,
+            );
+        }
+    }
+}
+
 /// A table without its order carries what the table does, where that has none or the walk had
 /// no room.
 proof fn lemma_unordered_carries(
@@ -355,7 +537,7 @@ proof fn lemma_unordered_carries(
     requires
         carries(k, from, after, to, q, t, u),
         to.order@.len() == 0 ==> r == to,
-        to.order@.len() > 0 ==> r.plan == to.plan,
+        to.order@.len() > 0 ==> has_no_order(to, r),
     ensures
         carries(k, from, after, r, q, t, u),
 {
@@ -754,30 +936,10 @@ impl Kql<'_> {
         proof_decl! { let ghost eased = to; }
         let r = Self::without_order(to);
         proof! {
-            assert forall|k: Kql, from: Table, q: Asked, w: World, t: Tabled, s: Stage|
-                #![trigger projected_asked(k, from, mid, between, q, w, t, s, adds@, of@, new@, ordered)]
-                projected_asked(k, from, mid, between, q, w, t, s, adds@, of@, new@, ordered)
-                    implies carries(k, from, *self, r, q, t, applied(q, t, s)) by {
-                lemma_projected_adds(q, t, s);
-                let u = expanded(q, t, s);
-                lemma_walk_adds(
-                    ordered, k, from, mid, between, k2, walked_adds, adds@, q, w, t, u,
-                );
-                let c = crate::kql::staged::after_stages(q, u, adds@, adds@.len());
-                if let Does::Apply(x, all, _) = s.is {
-                    let items = all@.last().is->Project_0;
-                    let e = Stage { is: Does::Extend(items), at: all@.last().at };
-                    assert forall|n: Text| #[trigger]
-                        names_gone(gone@)(n) == dropped(t, x, adds@, of@)(n) by {
-                        lemma_one_listed(t, x, n, new@);
-                    }
-                    lemma_projected_at(
-                        k, from, k2, walked_adds, clean, done0, widened, bare, gone@, set, done,
-                        eased, *self, q, w, t, s, c, e,
-                    );
-                }
-                lemma_unordered_carries(k, from, *self, eased, r, q, t, applied(q, t, s));
-            }
+            lemma_projected_walk(
+                mid, between, k2, walked_adds, clean, done0, widened, bare, gone@, set, done,
+                eased, *self, r, adds@, of@, new@, ordered,
+            );
         }
         r
     }
