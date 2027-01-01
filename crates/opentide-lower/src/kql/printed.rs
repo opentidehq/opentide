@@ -89,6 +89,7 @@ pub(in crate::kql) open spec fn covers_print(q: Asked, of: Seq<Item>) -> bool {
     &&& forall|i: int|
         0 <= i < of.len() ==> {
             let e = printed_value(#[trigger] of[i]);
+            &&& print_name(of, i).len() > 0
             &&& doubled(print_name(of, i)) == print_name(of, i)
             &&& covers_anywhere(q, e)
             &&& cell_fits(type_of(outside(q), e), value(outside(q), e))

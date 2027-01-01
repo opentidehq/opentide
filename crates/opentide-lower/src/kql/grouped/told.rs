@@ -899,6 +899,57 @@ proof fn lemma_last_rows(
     }
 }
 
+/// What each group's aggregates end with is what their calls may say.
+proof fn lemma_ends_say(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    own: Seq<means_as::Aggregate>,
+    rows: Tuples,
+    groups: Seq<Group>,
+    told: Seq<Seq<Value>>,
+    after: Seq<Seq<Value>>,
+)
+    requires
+        own.len() == aggregates_of(s).len(),
+        told.len() == groups.len(),
+        after == Seq::new(groups.len(), |g: int| ended(q, t, s, told[g])),
+        forall|g: int| 0 <= g < groups.len() ==> (#[trigger] told[g]).len() == own.len(),
+        forall|g: int, n: int|
+            0 <= g < groups.len() && 0 <= n < own.len() ==> says_well(
+                q,
+                t,
+                s,
+                n,
+                rows_at(bare_rows(rows), groups[g].rows),
+                #[trigger] told[g][n],
+            ),
+    ensures
+        forall|g: int, n: int|
+            0 <= g < groups.len() && 0 <= n < own.len() ==> may_say(
+                q,
+                t,
+                aggregates_of(s)[n],
+                rows_at(bare_rows(rows), groups[g].rows),
+                #[trigger] after[g][n],
+            ) && (item_type(on_row(q, t, Seq::empty()), aggregates_of(s)[n]) == Type::Str ==> !(one(
+                after[g][n],
+            ) is Missing)),
+{
+    let items = aggregates_of(s);
+    assert forall|g: int, n: int| 0 <= g < groups.len() && 0 <= n < own.len() implies may_say(
+        q,
+        t,
+        items[n],
+        rows_at(bare_rows(rows), groups[g].rows),
+        #[trigger] after[g][n],
+    ) && (item_type(on_row(q, t, Seq::empty()), items[n]) == Type::Str ==> !(one(
+        after[g][n],
+    ) is Missing)) by {
+        assert(says_well(q, t, s, n, rows_at(bare_rows(rows), groups[g].rows), told[g][n]));
+    }
+}
+
 /// The same of some rows.
 proof fn lemma_last_row(
     q: Asked,
@@ -979,17 +1030,7 @@ proof fn lemma_last_row(
     ) by {
         assert(out[g].row == out[g].row);
     }
-    assert forall|g: int, n: int| 0 <= g < groups.len() && 0 <= n < own.len() implies may_say(
-        q,
-        t,
-        items[n],
-        rows_at(bare_rows(rows), groups[g].rows),
-        #[trigger] after[g][n],
-    ) && (item_type(on_row(q, t, Seq::empty()), items[n]) == Type::Str ==> !(one(
-        after[g][n],
-    ) is Missing)) by {
-        assert(says_well(q, t, s, n, rows_at(bare_rows(rows), groups[g].rows), told[g][n]));
-    }
+    lemma_ends_say(q, t, s, own, rows, groups, told, after);
     lemma_told_rows(q, t, s, after_stage(q, t, s), w, by, own, rows, groups, after, last);
 }
 

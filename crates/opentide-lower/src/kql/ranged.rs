@@ -3,7 +3,8 @@
 //!
 //! What is covered ([`covers_points`]): the two ends and the step are whole numbers that the
 //! query writes, of the column's type; the step is above 0; there are at most 10,000 points;
-//! and the end plus the step still fits the type. Past that, Kusto's count wraps around.
+//! and the end plus four steps still fits the type. With fewer, Kusto's count wraps around and
+//! goes on without end, as measured.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -88,7 +89,8 @@ pub(in crate::kql) open spec fn covers_points(
         || third == Type::Int) || ty == Type::Int && second == Type::Int && third == Type::Int
     &&& c > 0
     &&& b - a < 10_000 * c
-    &&& b + c <= most(ty)
+    &&& name.len() > 0
+    &&& b + 4 * c <= most(ty)
 }
 
 /// The shape of a `range` and what it stands for have the same columns.

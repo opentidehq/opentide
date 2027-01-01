@@ -1412,7 +1412,7 @@ impl Kql<'_> {
         }
         let given = match &of.stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Value(term, ty)) => Some((term.again(), *ty)),
+                Some(Held::Value(term, ty)) => Some((term.held_again(), *ty)),
                 _ => None,
             },
             _ => None,

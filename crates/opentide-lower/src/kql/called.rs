@@ -10,8 +10,9 @@ use vstd::prelude::*;
 
 use super::frame::{
     asked, covered, covers_own, declares_tables, entered, given_holds, given_values, goes_on,
-    had_room, has_default, holds_value, inside, is_a_value, is_converted, is_nothing, is_part,
-    is_then, known, last_held, moment, reads_no_row, ready, takes, walks, walks_let, walks_term,
+    had_room, has_default, holds_value, inside, is_a_value, is_apart, is_converted, is_nothing,
+    is_part, is_then, known, last_held, moment, reads_no_row, ready, takes, walks, walks_let,
+    walks_term,
 };
 use super::meaning::values::asks;
 use super::meaning::{
@@ -88,6 +89,7 @@ pub(in crate::kql) open spec fn fits_call(q: Asked, c: Call) -> bool {
     own_function(c) matches Some(f) && {
         &&& c.args@.len() <= f.takes@.len()
         &&& !declares_tables(f.lets@)
+        &&& is_apart(f)
         &&& forall|i: int|
             0 <= i < c.args@.len() ==> (#[trigger] c.args@[i] matches Argument::Of(a) && covered(
                 q,
@@ -799,6 +801,9 @@ proof fn check_a_call_is_covered(q: Asked, e: Expr, c: Call, f: Function, a: Exp
     assert(!meaning::is_test(a));
     reveal_with_fuel(meaning::positional, 2);
     reveal_with_fuel(bound_call, 2);
+    assert(is_apart(f)) by {
+        reveal(is_apart);
+    }
     lemma_parameter(q, c, 0, a);
     assert(there.given[n] == Bound::Value(meaning::value(q, a), Type::Long, constant(q, a)));
     assert(constant(q, a) is None);

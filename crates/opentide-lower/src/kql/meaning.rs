@@ -1573,7 +1573,11 @@ pub(super) open spec fn bound_call(q: Asked, c: Call, n: nat, shift: nat) -> Map
                     Some(i) => if i < c.args@.len() {
                         match c.args@[i as int] {
                             Argument::Of(a) => (value(q, a), type_of(q, a), constant(q, a)),
-                            Argument::Named(_, Some(a), _) => (value(q, a), type_of(q, a), constant(q, a)),
+                            Argument::Named(_, Some(a), _) => (
+                                value(q, a),
+                                type_of(q, a),
+                                constant(q, a),
+                            ),
                             _ => (anything(), Type::Unknown, None),
                         }
                     } else {

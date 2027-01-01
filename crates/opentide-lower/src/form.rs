@@ -236,9 +236,8 @@ proof fn lemma_last_copied(of: Seq<(String, Json)>, r: Seq<(String, Json)>)
     if r.len() > 0 {
         lemma_last_copied(of.drop_last(), r.drop_last());
         assert(r.last().0@ == of.last().0@);
-        assert forall|key: Seq<char>| is_int(#[trigger] last_in(r, key)) == is_int(
-            last_in(of, key),
-        ) by {
+        assert forall|key: Seq<char>|
+            is_int(#[trigger] last_in(r, key)) == is_int(last_in(of, key)) by {
             assert(is_int(last_in(r.drop_last(), key)) == is_int(last_in(of.drop_last(), key)));
         }
     }
@@ -943,7 +942,6 @@ macro_rules! parts {
                 #[verus_spec(r =>
                     ensures
                         r.formal() == self.formal(),
-                        is_int(r.const_member()) == is_int(self.const_member()),
                 )]
                 pub fn again(&self) -> Self { Self(copy(&self.0)) }
 
@@ -1734,6 +1732,18 @@ impl Term {
 
 #[verus_verify]
 impl Term {
+    /// The same term once more, as [`Self::again`], with the promise that a whole number stays
+    /// one.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == self.formal(),
+            is_int(r.const_member()) == is_int(self.const_member()),
+    )]
+    pub(crate) fn held_again(&self) -> Self {
+        Self(copy(&self.0))
+    }
+
     /// The constant it is, where it is one.
     #[must_use]
     #[verus_spec(r =>

@@ -74,7 +74,8 @@ use super::told_times::{
     times_type,
 };
 use super::tree::{
-    Argument, Body, Call, Expr, Let, Name, Of, Parameter, Primary, Says, Set, Sign, Stands,
+    Argument, Body, Call, Expr, Function, Let, Name, Of, Parameter, Primary, Says, Set, Sign,
+    Stands,
 };
 use super::types::Type;
 use super::worded::{
@@ -219,8 +220,9 @@ pub(in crate::kql) proof fn lemma_given_values(
 {
     reveal(given_holds);
     reveal(given_values);
-    assert forall|n: nat| #[trigger]
-        of.dom().contains(n) && of[n] is Value implies is_a_value(last_held(given, n)) by {
+    assert forall|n: nat| #[trigger] of.dom().contains(n) && of[n] is Value implies is_a_value(
+        last_held(given, n),
+    ) by {
         assert(holds_value(last_held(given, n)->0, of[n], m));
     }
 }
@@ -515,6 +517,24 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
     }
 }
 
+/// Whether the parameters and the `let`s of a function have a name each: Kusto refuses two of
+/// one name.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn is_apart(f: Function) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < f.takes@.len() + f.lets@.len() ==> #[trigger] name_in(f, i)
+            != #[trigger] name_in(f, j)
+}
+
+/// The names of a function's parameters, and after them those of its `let`s.
+pub(in crate::kql) open spec fn name_in(f: Function, i: int) -> Text {
+    if i < f.takes@.len() {
+        f.takes@[i].name@
+    } else {
+        f.lets@[i - f.takes@.len()].name@
+    }
+}
+
 /// The calls of a function of the query's own that are covered.
 pub(in crate::kql) open spec fn covers_own(q: Asked, e: Expr) -> bool
     decreases e, 0nat,
@@ -522,24 +542,23 @@ pub(in crate::kql) open spec fn covers_own(q: Asked, e: Expr) -> bool
     match e.says {
         Says::Call(c) => match meaning::own_function(c) {
             Some(f) => {
-            &&& c.args@.len() <= f.takes@.len()
-            &&& !declares_tables(f.lets@)
-            &&& forall|i: int|
-                0 <= i < c.args@.len() ==> (#[trigger] c.args@[i] matches Argument::Of(a) && covered(
-                    q,
-                    a,
-                ) && takes(f.takes@[i], type_of(q, a)))
-            &&& forall|i: int|
-                c.args@.len() <= i < f.takes@.len() ==> has_default(#[trigger] f.takes@[i])
-            &&& f.body matches Body::Value(v) && {
-                let there = entered(q, e);
-                &&& covered(there, v)
-                &&& !is_test(v)
-                &&& reads_no_row(there, v)
-                &&& type_of(outside(there), v) == type_of(q, e)
-                &&& constant(there, v) is None
-            }
-        },
+                &&& c.args@.len() <= f.takes@.len()
+                &&& !declares_tables(f.lets@)
+                &&& is_apart(f)
+                &&& forall|i: int|
+                    0 <= i < c.args@.len() ==> (#[trigger] c.args@[i] matches Argument::Of(a)
+                        && covered(q, a) && takes(f.takes@[i], type_of(q, a)))
+                &&& forall|i: int|
+                    c.args@.len() <= i < f.takes@.len() ==> has_default(#[trigger] f.takes@[i])
+                &&& f.body matches Body::Value(v) && {
+                    let there = entered(q, e);
+                    &&& covered(there, v)
+                    &&& !is_test(v)
+                    &&& reads_no_row(there, v)
+                    &&& type_of(outside(there), v) == type_of(q, e)
+                    &&& constant(there, v) is None
+                }
+            },
             None => false,
         },
         _ => false,
@@ -769,10 +788,13 @@ pub(in crate::kql) open spec fn walks_let(before: Kql, after: Kql, of: Expr, r: 
         #![trigger asks(q, w, at), covered(q, of)]
         q.rows == before.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored
             == Map::<Text, Text>::empty() && given_values(before.given@, q.given) && asks(q, w, at)
-            && covered(q, of) ==> goes_on(
-            before,
-            after,
-        ) && (ready(q, before, after) ==> means(r, q, w, at, of))
+            && covered(q, of) ==> goes_on(before, after) && (ready(q, before, after) ==> means(
+            r,
+            q,
+            w,
+            at,
+            of,
+        ))
 }
 
 /// Whether a term is one that no other step takes for the whole row.
@@ -1079,7 +1101,8 @@ pub(in crate::kql) proof fn lemma_as_term(
     if let Expressed::Test(p) = was {
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger asked(k, row0, q), asks(q, w, at)]
-            asked(k, row0, q) && asks(q, w, at) && covered(q, of) && ready(q,
+            asked(k, row0, q) && asks(q, w, at) && covered(q, of) && ready(
+                q,
                 k,
                 after,
             ) implies means(Expressed::Value(r.0, r.1), q, w, at, of) by {
@@ -2220,10 +2243,10 @@ pub(in crate::kql) proof fn lemma_let_value(
         q.rows == k.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored == Map::<
             Text,
             Text,
-        >::empty() && given_values(k.given@, q.given) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(q,
-        k,
-        after,
-    ) ==> means(r, q, w, at, of)) by {
+        >::empty() && given_values(k.given@, q.given) && asks(q, w, at) && covered(
+            q,
+            of,
+        ) implies goes_on(k, after) && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
         assert(q.columns =~= known(row0.columns@));
         assert(asked(entered, row0, q));
     }
@@ -2247,7 +2270,8 @@ pub(in crate::kql) proof fn lemma_a_let(
 {
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(q,
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(
+        q,
         k,
         after,
     ) ==> means(r, q, w, at, of)) by {
@@ -2289,11 +2313,12 @@ pub(in crate::kql) proof fn lemma_a_parameter(
 )
     requires
         of.says matches Says::Name(name) && found(known(row.columns@), name.text@) is None && (
-        name.stands matches Stands::Given(number) && (last_held(k.given@, number as nat) matches Some(
-            Held::Value(held, got),
-        ) && held.formal() == t.formal() && crate::form::is_int(held.const_member()) == crate::form::is_int(
-            t.const_member(),
-        ) && got == ty)),
+        name.stands matches Stands::Given(number) && (last_held(
+            k.given@,
+            number as nat,
+        ) matches Some(Held::Value(held, got)) && held.formal() == t.formal()
+            && crate::form::is_int(held.const_member()) == crate::form::is_int(t.const_member())
+            && got == ty)),
         goes_on(k, after),
         plainly(t.formal()) ==> r == Expressed::Value(t, ty),
     ensures
@@ -2302,7 +2327,8 @@ pub(in crate::kql) proof fn lemma_a_parameter(
     hide(covered);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row, q), asks(q, w, at)]
-        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(q,
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (ready(
+        q,
         k,
         after,
     ) ==> means(r, q, w, at, of)) by {
@@ -3047,14 +3073,13 @@ pub(in crate::kql) proof fn lemma_untold_call(
     requires
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
-        row0.aggregates is Some || !all_values(c.args@) || (
-        is_way(None, k.s.follows().says().rows, c.name@, c.args@.len()) && choice_named(
+        row0.aggregates is Some || !all_values(c.args@) || (is_way(
+            None,
+            k.s.follows().says().rows,
             c.name@,
             c.args@.len(),
-        ) is None && timed_by(c.name@, c.args@) is None && word_named(
-            c.name@,
-            c.args@.len(),
-        ) is None && !reads_one(c)),
+        ) && choice_named(c.name@, c.args@.len()) is None && timed_by(c.name@, c.args@) is None
+            && word_named(c.name@, c.args@.len()) is None && !reads_one(c)),
     ensures
         walks(k, row0, after, row1, of, r),
 {

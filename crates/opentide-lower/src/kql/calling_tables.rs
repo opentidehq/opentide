@@ -81,6 +81,25 @@ pub(in crate::kql) open spec fn is_own_table(e: Expr) -> bool {
     e.says matches Says::Call(c) && own_function(c) matches Some(f) && f.body is Table
 }
 
+/// What is covered has the columns of its shape.
+proof fn lemma_call_columns(q: Asked, e: Expr)
+    requires
+        covers_table_call(q, e),
+    ensures
+        same_columns(shape_called(q, e), tables::called_table(q, e)),
+{
+}
+
+/// What such a beginning stands for.
+proof fn lemma_call_is(q: Asked, of: Source, e: Expr)
+    requires
+        of.is matches Primary::Call(x) && *x == e,
+    ensures
+        shape_source(q, of) == shape_called(q, e),
+        source(q, of) == tables::called_table(q, e),
+{
+}
+
 /// The columns of such a call are those of its shape.
 pub(in crate::kql) proof fn lemma_call_shape(q: Asked, of: Source, e: Expr)
     requires
@@ -89,8 +108,12 @@ pub(in crate::kql) proof fn lemma_call_shape(q: Asked, of: Source, e: Expr)
     ensures
         same_columns(shape_source(q, of), source(q, of)),
 {
-    assert(shape_source(q, of) == shape_called(q, e));
-    assert(source(q, of) == tables::called_table(q, e));
+    hide(covers_table_call);
+    hide(same_columns);
+    hide(shape_source);
+    hide(source);
+    lemma_call_columns(q, e);
+    lemma_call_is(q, of, e);
 }
 
 /// Where too much is made nothing is said but that the walk goes on.
@@ -614,6 +637,9 @@ proof fn check_its_arguments_fit(q: Asked, c: Call, f: Function, a: Expr)
     let o = outside(q);
     assert(covered(o, a));
     assert(type_of(o, a) == Type::Long);
+    assert(super::frame::is_apart(f)) by {
+        reveal(super::frame::is_apart);
+    }
     assert(c.args@[0] == Argument::Of(a));
     assert forall|row: Record| #[trigger] fits_at(q, c, row) by {
         let there = Asked { row, ..o };
