@@ -6,10 +6,12 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_s1ql::hunt::{Branch, Start};
-use opentide_semantics::env::{Scope, Table as Tuples};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Scope, Stop, Table as Tuples};
 use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
-use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{World, table as gives_table};
+use opentide_semantics::module as means;
 use opentide_semantics::nodes::staying;
 use opentide_semantics::value::{
     Record, Text, Value, holds, lemma_one_is_settled, one, place, value_at,
@@ -18,12 +20,16 @@ use vstd::prelude::*;
 
 use super::flows::{
     Hunting, Knows, Ordering, carried, carries, flow_of, flows, found_at, hunted, is_ours,
-    is_plain, lemma_made, lemma_placed, mapped_by, neat, neat_key, nth_name, orders, plain,
-    rank_of, starts, ways_of,
+    is_plain, lemma_flows_at, lemma_made, lemma_placed, mapped_by, neat, neat_key, new_table,
+    nth_name, orders, plain, rank_of, starts, ways_of,
 };
 use super::found_told::taken_read;
-use super::meaning::combine::{given_names, given_value, gives_at, gives_row};
-use super::meaning::{Flow, Hunted, cell, pipeline, place_of, seen};
+use super::meaning::combine::{
+    given_names, given_value, gives_at, gives_row, is_row, union_of, united,
+};
+use super::meaning::{
+    Flow, Hunted, all_given, cell, is_new, pipeline, place_of, seen, some_tables,
+};
 use super::order_told::{copies_key, holds_key, keeps_key, key_seen, lemma_rank_settled, stays};
 use super::rows_told::commands::{is_copy, keep_index, key_value};
 use super::rows_told::{
@@ -32,11 +38,12 @@ use super::rows_told::{
     lemma_nth, lemma_nth_key, lemma_rows_map, made_of, names_set, none, set_record, terms_worth,
     texts_of,
 };
-use super::whole::from_query;
+use super::whole::{from_query, from_start};
 use crate::form::{Order, Plan, Term, Value as _};
-use crate::made::nodes::is_node;
-use crate::made::{dressed, each, each_pair};
-use crate::told::plans::{Names, ground};
+use crate::made::nodes::{is_node, lemma_union_says, plans_say};
+use crate::made::{Reads as _, dressed, each, each_pair, lemma_dressed_plan, says_plan};
+use crate::told::plans::{Names, ground, lemma_node};
+use crate::told::windowed::{input_at, lemma_union_rows};
 use crate::told::worth;
 
 verus! {
@@ -522,6 +529,202 @@ pub proof fn lemma_renamed(
         }
     }
     lemma_made(to, from, names, of, Seq::empty(), does, k, after, may, more, any);
+}
+
+// ---- The rows of each query
+/// Which table and which of its rows each row of all of them is, one table after the other.
+pub open spec fn places(of: Seq<Tuples>) -> Seq<(int, int)>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        places(of.drop_last()) + Seq::new(of.last().len(), |r: int| (of.len() - 1, r))
+    }
+}
+
+/// [`places`] says of each row of the flattened tables where it is from, no two of one place, and
+/// every row of every table.
+proof fn lemma_places(of: Seq<Tuples>)
+    ensures
+        places(of).len() == of.flatten().len(),
+        forall|k: int|
+            0 <= k < places(of).len() ==> {
+                let (q, r) = #[trigger] places(of)[k];
+                &&& 0 <= q < of.len()
+                &&& 0 <= r < of[q].len()
+                &&& of.flatten()[k] == of[q][r]
+            },
+        forall|k: int, l: int|
+            0 <= k < l < places(of).len() ==> #[trigger] places(of)[k] != #[trigger] places(of)[l],
+        forall|q: int, r: int|
+            0 <= q < of.len() && 0 <= r < of[q].len() ==> #[trigger] places(of).contains((q, r)),
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        assert(of.flatten() =~= Seq::empty());
+    } else {
+        let rest = of.drop_last();
+        let n = of.len() - 1;
+        lemma_places(rest);
+        rest.lemma_flatten_push(of.last());
+        assert(rest.push(of.last()) =~= of);
+        let (before, all) = (places(rest), places(of));
+        assert forall|k: int| 0 <= k < all.len() implies {
+            let (q, r) = #[trigger] all[k];
+            &&& 0 <= q < of.len()
+            &&& 0 <= r < of[q].len()
+            &&& of.flatten()[k] == of[q][r]
+        } by {
+            if k < before.len() {
+                assert(all[k] == before[k]);
+                let (q, r) = before[k];
+                assert(rest[q] == of[q]);
+            }
+        }
+        assert forall|k: int, l: int| 0 <= k < l < all.len() implies #[trigger] all[k]
+            != #[trigger] all[l] by {
+            if l < before.len() {
+                assert(all[k] == before[k] && all[l] == before[l]);
+            } else if k < before.len() {
+                assert(all[k] == before[k]);
+            }
+        }
+        assert forall|q: int, r: int| 0 <= q < of.len() && 0 <= r < of[q].len() implies
+            #[trigger] all.contains((q, r)) by {
+            if q < n {
+                assert(rest[q] == of[q]);
+                assert(before.contains((q, r)));
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == (q, r);
+                assert(all[k] == (q, r));
+            } else {
+                assert(all[before.len() + r] == (q, r));
+            }
+        }
+    }
+}
+
+/// A `union` of the plans of its queries gives what the meaning says.
+#[verifier::spinoff_prover]
+pub proof fn lemma_union(
+    to: formal::Json,
+    bare: formal::Json,
+    plans: Seq<Plan>,
+    names: Names,
+    of: Hunting,
+    queries: Seq<Branch>,
+    from: Start,
+)
+    requires
+        dressed(to, bare),
+        is_node(bare, "union"@, seq![("inputs"@, each(plans))]),
+        plans.len() == queries.len() > 0,
+        forall|k: int|
+            0 <= k < plans.len() ==> flows(
+                (#[trigger] plans[k]).formal(),
+                names,
+                of,
+                new_table(true),
+                given_by(queries[k], false),
+            ),
+        from matches Start::Union(_, q) && q@ == queries,
+    ensures
+        flows(to, names, of, new_table(true), from_start(from)),
+{
+    let known = new_table(true);
+    assert forall|w: World, p: means::Plan, at: Scope|
+        carries(w, names) && plain(at) && #[trigger] says_plan(to, p) implies (
+    #[trigger] gives_table(w, p, at) matches Ok(rows) && from_start(from)(
+        hunted(ground(w), of),
+        flow_of(hunted(ground(w), of), known, rows),
+    )) by {
+        let s = hunted(ground(w), of);
+        lemma_dressed_plan(to, bare, p);
+        let members = seq![("inputs"@, each(plans))];
+        reveal_strlit("node");
+        reveal_strlit("inputs");
+        reveal_strlit("tag");
+        assert("inputs"@.len() == 6 && "node"@.len() == 4 && "tag"@.len() == 3);
+        lemma_node(bare, "union"@, members);
+        assert(members[0].0 == "inputs"@);
+        assert(get(bare, "inputs"@) == Some(each(plans)));
+        assert(get(bare, "tag"@) is None);
+        lemma_union_says(bare, p);
+        let inputs = p->Union_inputs;
+        assert(plans_say(each(plans), inputs));
+        let n = plans.len();
+        let tables = Seq::new(n, |k: int| gives_table(w, inputs[k], input_at(at, k as nat))->Ok_0);
+        assert forall|k: int| 0 <= k < n implies {
+            &&& #[trigger] gives_table(w, inputs[k], input_at(at, k as nat)) == Ok::<Tuples, Stop>(
+                tables[k],
+            )
+            &&& given_by(queries[k], false)(s, flow_of(s, known, tables[k]))
+        } by {
+            assert(each(plans)->List_0[k] == plans[k].formal());
+            assert(says_plan(plans[k].formal(), inputs[k]));
+            assert(plain(input_at(at, k as nat)));
+            lemma_flows_at(
+                w,
+                inputs[k],
+                input_at(at, k as nat),
+                plans[k].formal(),
+                names,
+                of,
+                known,
+                given_by(queries[k], false),
+            );
+        }
+        lemma_union_rows(w, p, at, tables);
+        let all = tables.flatten();
+        let after = flow_of(s, known, all);
+        let which = places(tables);
+        lemma_places(tables);
+        let subs = Seq::new(
+            n,
+            |q: int|
+                choose|sub: Flow| #[trigger]
+                    pipeline(s, queries[q].hunt, false, sub) && gives_rows(
+                        s,
+                        queries[q],
+                        sub,
+                        flow_of(s, known, tables[q]),
+                    ),
+        );
+        assert forall|q: int| 0 <= q < n implies pipeline(s, queries[q].hunt, false, #[trigger] subs[q])
+            && gives_rows(s, queries[q], subs[q], flow_of(s, known, tables[q])) by {
+            assert(gives_table(w, inputs[q], input_at(at, q as nat)) is Ok);
+            let f = flow_of(s, known, tables[q]);
+            assert(given_by(queries[q], false)(s, f));
+        }
+        assert(union_of(s, queries, subs, after, which)) by {
+            assert forall|k: int| 0 <= k < which.len() implies is_row(
+                subs,
+                (#[trigger] which[k]).0,
+                which[k].1,
+            ) && gives_row(
+                s,
+                queries[which[k].0],
+                subs[which[k].0],
+                which[k].1,
+                after.rows[k].cols,
+            ) by {
+                let (q, r) = which[k];
+                let f = flow_of(s, known, tables[q]);
+                assert(gives_rows(s, queries[q], subs[q], f));
+                assert(f.rows[r].cols == after.rows[k].cols);
+            }
+            assert forall|q: int, r: int| #[trigger] is_row(subs, q, r) implies which.contains(
+                (q, r),
+            ) by {
+                assert(gives_rows(s, queries[q], subs[q], flow_of(s, known, tables[q])));
+            }
+        }
+        assert(is_new(after));
+        assert(united(s, queries, subs, after));
+        assert(all_given(s, queries, subs));
+        assert(some_tables(subs));
+    }
+    reveal(flows);
 }
 
 // ---- The keys that `carried` adds

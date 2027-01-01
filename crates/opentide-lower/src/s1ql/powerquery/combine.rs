@@ -9,7 +9,7 @@ use super::super::meaning::case_of;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, flows, gives_value, goes_on, has_all, hunting, is_plain, knows,
-    lemma_placed_flows, makes, names_of, neat, neat_key, new_table,
+    lemma_more_flows, lemma_placed_flows, makes, names_of, neat, neat_key, new_table,
 };
 #[cfg(verus_keep_ghost)]
 use super::flows::{carries, hunted, lemma_asked, plain};
@@ -58,14 +58,14 @@ use super::order_told::{lemma_count_set, lemma_field_read, reads_column};
 use super::rows::named_once;
 #[cfg(verus_keep_ghost)]
 use super::union_told::{
-    all_plain, column_read, given_by, is_ranked, lemma_renamed, read_at, with_carried,
+    all_plain, column_read, given_by, is_ranked, lemma_renamed, lemma_union, read_at, with_carried,
 };
 #[cfg(verus_keep_ghost)]
 use super::rows_told::{key_count, texts_of};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    finds, from_box, from_events, from_query, from_start, grows, lemma_less, read_branches, read_hunt,
-    read_stage, read_within,
+    box_after, finds, from_box, from_events, from_query, from_start, grows, lemma_less,
+    read_branches, read_hunt, read_stage, read_within,
 };
 use super::{Keys, Known, Making, Refused};
 #[cfg(verus_keep_ghost)]
@@ -503,8 +503,7 @@ impl Making<'_, '_> {
     }
 
     /// `union (…), (…)`: the rows of every query.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             read_branches(queries@),
@@ -525,18 +524,68 @@ impl Making<'_, '_> {
         queries: &[Branch],
         at: ByteSpan,
     ) -> Plan {
-        if queries.is_empty() {
-            return self.boxed_stage(source, known, "union", Why::Unsupported, at);
+        proof_decl! {
+            let ghost (before, names, hunt, k) =
+                (source.formal(), names_of(*self), hunting(*self), knows(*known));
         }
-        let mut plans = Vec::with_capacity(queries.len());
+        if queries.is_empty() {
+            let r = self.boxed_stage(source, known, "union", Why::Unsupported, at);
+            proof! {
+                assert(flows(before, names, hunt, k, from_events()));
+                assert forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
+                    implies #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
+                    knows(*known), from_start(start)) by {
+                    lemma_less(r.formal(), names_of(*self), hunting(*self), new_table(true),
+                        box_after(from_events()), from_start(start));
+                }
+            }
+            return r;
+        }
+        let mut plans: Vec<Plan> = Vec::with_capacity(queries.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= queries@.len(),
+                plans@.len() == i,
+                read_branches(queries@),
+                grows(*self, *old(self)),
+                forall|j: int| 0 <= j < i ==> flows((#[trigger] plans@[j]).formal(),
+                    names_of(*self), hunting(*self), new_table(true), given_by(queries@[j], false)),
+            decreases queries@.len() - i,
+        ))]
         while i < queries.len() {
+            proof_decl! { let ghost (start, made) = (names_of(*self), plans@); }
+            proof! { assert(read_hunt(queries@[i as int].hunt)); }
             plans.push(self.branch(&queries[i], at));
+            proof! {
+                assert forall|j: int| 0 <= j < i + 1 implies flows((#[trigger] plans@[j]).formal(),
+                    names_of(*self), hunting(*self), new_table(true),
+                    given_by(queries@[j], false)) by {
+                    if j < i {
+                        assert(plans@[j] == made[j]);
+                        lemma_more_flows(made[j].formal(), start, names_of(*self), hunting(*self),
+                            new_table(true), given_by(queries@[j], false));
+                    }
+                }
+            }
             i += 1;
         }
         known.new_table();
         known.capped = true;
-        Plan::union(plans).at(self.session.place(at), self.session.via())
+        proof_decl! { let ghost listed = plans@; }
+        let node = Plan::union(plans);
+        proof_decl! { let ghost bare = node.formal(); }
+        let r = node.at(self.session.place(at), self.session.via());
+        proof! {
+            assert(knows(*known) == new_table(true));
+            assert forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
+                implies #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
+                knows(*known), from_start(start)) by {
+                lemma_union(r.formal(), bare, listed, names_of(*self), hunting(*self), queries@,
+                    start);
+            }
+        }
+        r
     }
 
     /// `join (…), (…) on x`.
