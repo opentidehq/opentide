@@ -321,6 +321,54 @@ proof fn check_a_plain_list_is_covered(q: Asked, t: Tabled, x: Expand, rows: Seq
     }
 }
 
+/// So does the same list under a new name, `mv-apply x = l on (…)`.
+proof fn check_a_renamed_list_is_covered(q: Asked, t: Tabled, x: Expand, rows: Seq<Record>)
+    requires
+        x.lists@.len() == 1 && x.lists@[0].1 is None,
+        x.lists@[0].0.gives matches Gives::Named(name, Some(_)) && name@ == "x"@,
+        x.index is None && x.limit is None && !x.copied && !x.as_arrays,
+        list_of(x.lists@[0].0) == Some("l"@),
+        t.columns == seq![("l"@, Type::Dyn)],
+        t.stored == Map::<Text, Text>::empty(),
+        t.may == (|f: Fate<Seq<Record>>| f == Ok::<Seq<Record>, Stop>(rows)),
+        forall|i: int|
+            0 <= i < rows.len() ==> #[trigger] rows[i] == seq![
+                ("l"@, Value::List(seq![Value::Map(seq![("a"@, Value::Int(1))])])),
+            ],
+    ensures
+        covers_applied_list(q, t, x),
+{
+    reveal_strlit("l");
+    reveal_strlit("x");
+    reveal_strlit("list::");
+    let name = "l"@;
+    assert(doubled(name) == name);
+    assert(name_of(x.lists@[0].0) == "x"@);
+    assert(doubled("x"@) == "x"@);
+    assert(as_list("x"@).len() == 7);
+    assert(found(t.columns, name) == Some(Type::Dyn)) by {
+        reveal_with_fuel(found, 2);
+    }
+    assert forall|got: Seq<Record>, i: int|
+        (t.may)(Ok::<Seq<Record>, Stop>(got)) && all_fit(q, t, got) && 0 <= i
+            < got.len() implies lists_or_null(column(Value::Map(#[trigger] got[i]), name))
+        && !holds(got[i], as_list("x"@)) by {
+        assert(got == rows);
+        let row = rows[i];
+        let v = Value::List(seq![Value::Map(seq![("a"@, Value::Int(1))])]);
+        assert(row == seq![(name, v)]);
+        assert(row.drop_last() =~= Seq::empty());
+        assert(place(row, name) == 0);
+        assert(place(row, as_list("x"@)) == -1) by {
+            reveal_with_fuel(place, 2);
+        }
+        assert(holds(row, name) && value_at(row, name) == v);
+        assert(column(Value::Map(row), name) == v) by {
+            reveal_with_fuel(column, 2);
+        }
+    }
+}
+
 /// The loop over the stages may end for want of room, and the order goes after it.
 pub(in crate::kql) proof fn lemma_stages_ended(
     ordered: bool,
