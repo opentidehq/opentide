@@ -41,7 +41,7 @@ use super::marked::names_in;
 #[cfg(verus_keep_ghost)]
 use super::needs::{lemma_every_grows, reads_every};
 #[cfg(verus_keep_ghost)]
-use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
+use super::page::{lemma_grows_aside, lemma_one_more, lemma_worth_before, terms_worth};
 #[cfg(verus_keep_ghost)]
 use super::parts::preorder;
 #[cfg(verus_keep_ghost)]
@@ -55,7 +55,7 @@ use super::shows::terms_of;
 #[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
 #[cfg(verus_keep_ghost)]
-use super::started::same_kind;
+use super::started::{keys_told, same_kind, window_kept};
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -249,6 +249,20 @@ impl Lowering<'_, '_> {
                 *final(self),
             ),
             lowers_window(*parts) && timed_unsplit(*final(self)) ==> final(rest).window is Some,
+            parts.matched@.len() == 0 ==> final(rest).keys@ == old(rest).keys@,
+            window_kept(*parts, *final(rest)) ==> keys_told(
+                *old(self),
+                *final(self),
+                names@,
+                final(rest).keys@,
+            ),
+            parts.matched@.len() > 0 && !window_kept(*parts, *final(rest)) ==>
+                final(rest).keys@.len() == names@.len() + 1 && keys_told(
+                *old(self),
+                *final(self),
+                names@,
+                final(rest).keys@.drop_last(),
+            ),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -278,8 +292,14 @@ impl Lowering<'_, '_> {
             if proved_in(*old(self)) && !old(self).rows && keys_covered(*old(self), names@) {
                 assert(grows(*old(self), staged));
                 lemma_grows_on(*old(self), staged, *self);
+                assert forall|by: Seq<Part>| #[trigger] names_parts(names@, by) implies terms_worth(
+                    *old(self), *self, Ctx::Above, terms_of(rest.keys@), by, true) by {
+                    lemma_worth_before(*old(self), staged, *self, terms_of(rest.keys@), by);
+                }
             }
+            assert(keys_told(*old(self), *self, names@, rest.keys@));
         }
+        proof_decl! { let ghost told = rest.keys@; }
         if let Some(window) = &clause.window {
             let kind = match &window.kind {
                 Windows::Tumbling => Some(WindowKind::Tumbling),
@@ -307,6 +327,7 @@ impl Lowering<'_, '_> {
                     let term = self.boxed_window(window.at);
                     // No variable of a query has a name with a `$` in it.
                     rest.keys.push(("$window".to_owned(), term));
+                    proof! { assert(rest.keys@.drop_last() =~= told); }
                 }
             }
         }

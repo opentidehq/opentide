@@ -7,20 +7,29 @@
 //! of which the lines about it alone hold. So the rows of the joins are the members of the
 //! meaning with no premise about the rows of the inputs ([`lemma_fed_rows`]).
 //!
+//! The plan of the source of an input of events or detections gives the rows that the world has in
+//! that table ([`lemma_source_stored`]), so of such a source only those rows are asked about
+//! ([`source_stored`]).
+//!
 //! Ghost only.
 
-use opentide_semantics::env::{Scope, Tuple};
+use opentide_semantics::env::{Scope, Stop, Table, Tuple};
 use opentide_semantics::json as formal;
-use opentide_semantics::meaning::{World, table};
+use opentide_semantics::meaning::{World, reached, table, time_or_missing};
 use opentide_semantics::module as means;
+use opentide_semantics::nodes;
 use opentide_semantics::value::{Text, one};
+use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
+use super::Lowering;
 use super::beside::gives_some;
 use super::carried::{carries, is_carried, lemma_carried_rows};
 use super::chosen::{all_picks, lemma_filter_same, passes_upto};
 use super::event_rows::{event_shaped, has_no_element};
+use super::fields::Source as From;
 use super::fits::own_root;
+use super::joins::{is_source_of, reads_table};
 use super::joint::own_rows;
 use super::laid::{copies_none, copying, laid_out, layout_of, message_at, opens_for, unders};
 use super::matched::{along, matched};
@@ -44,7 +53,8 @@ use super::read_rows::{
 };
 use super::spelled::unique::reader_steps;
 use crate::form::{Predicate, Term};
-use crate::made::says_plan;
+use crate::made::nodes::{is_node, lemma_source_plain};
+use crate::made::{dressed, lemma_dressed_plan, says_plan};
 use crate::told::rows::within;
 
 verus! {
@@ -83,6 +93,16 @@ pub(super) open spec fn source_right(
     r: Reads,
     base: formal::Json,
 ) -> bool {
+    source_told(ctx, keep, var, r) && base_gives(r, base)
+}
+
+/// What of that is of the rows alone, whatever plan gives them.
+pub(super) open spec fn source_told(
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    var: Text,
+    r: Reads,
+) -> bool {
     &&& r.came == source_of(ctx, var)
     &&& rows_of(ctx, var).len() == r.events.len()
     &&& forall|i: int|
@@ -93,10 +113,129 @@ pub(super) open spec fn source_right(
     &&& forall|i: int|
         0 <= i < r.events.len() ==> event_shaped(layout_of(r.input), (#[trigger] r.events[i]).row)
             && has_no_element(r.events[i].row)
-    &&& forall|p: means::Plan, at: Scope|
+}
+
+/// Whether the plan of a source gives those rows, if it has a table.
+pub(super) open spec fn base_gives(r: Reads, base: formal::Json) -> bool {
+    forall|p: means::Plan, at: Scope|
         says_plan(base, p) && within(at, r.at) ==> (#[trigger] table(r.world, p, at) matches Ok(
             rows,
         ) ==> rows == r.events)
+}
+
+/// The rows that a world has under the name of a table, over the window of the run by the time of
+/// the events: nothing of a plan is in it.
+pub(super) open spec fn stored_rows(w: World, name: Text) -> Table {
+    nodes::source(
+        w.run.events,
+        seq![name],
+        Clock::Time,
+        time_or_missing(w.run.start),
+        time_or_missing(w.run.end),
+        w.run.edges,
+    )
+}
+
+/// Whether the source of an input is right: of events and of detections by the rows that the world
+/// has in their table, with nothing said of a plan but that it is the one that the lowering makes
+/// for that input (`joins::is_source_of`, which `assemble` says of the plan that it returns).
+pub(super) open spec fn source_stored(
+    l: Lowering,
+    input: int,
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    var: Text,
+    f: Fed,
+) -> bool {
+    &&& is_source_of(l, input, f.base)
+    &&& source_told(ctx, keep, var, f.reads)
+    &&& match l.inputs@[input].source {
+        From::Events => f.reads.events == stored_rows(f.reads.world, "events"@),
+        From::Detections => f.reads.events == stored_rows(f.reads.world, "detection"@),
+        _ => base_gives(f.reads, f.base),
+    }
+}
+
+/// What a source reaches over the window of the run.
+proof fn lemma_run_stored(w: World, name: Text, at: Scope)
+    ensures
+        reached(w, seq![name], means::Choice::Set(Clock::Time), means::Reach::Run, at) == Ok::<
+            Table,
+            Stop,
+        >(stored_rows(w, name)),
+{
+    reveal(reached);
+}
+
+/// The table of a source is what it reaches.
+proof fn lemma_table_reached(
+    w: World,
+    names: Seq<Text>,
+    clock: means::Choice<Clock>,
+    window: means::Reach,
+    at: Scope,
+)
+    ensures
+        table(w, means::Plan::Source { names, clock, window }, at) == reached(
+            w,
+            names,
+            clock,
+            window,
+            at.part(9),
+        ),
+{
+    reveal_with_fuel(table, 2);
+    reveal_with_fuel(reached, 2);
+}
+
+/// The plan of a table of the world gives the rows that the world has in it.
+proof fn lemma_table_stored(w: World, name: Text, base: formal::Json, p: means::Plan, at: Scope)
+    requires
+        reads_table(base, name),
+        says_plan(base, p),
+        0 < name.len(),
+    ensures
+        table(w, p, at) == Ok::<Table, Stop>(stored_rows(w, name)),
+{
+    let bare = choose|bare: formal::Json| #[trigger]
+        dressed(base, bare) && is_node(bare, "source"@, seq![("name"@, formal::Json::Str(name))]);
+    lemma_dressed_plan(base, bare, p);
+    lemma_source_plain(bare, formal::Json::Str(name), p);
+    assert(opentide_semantics::form::a_name(formal::Json::Str(name)) == Some(name));
+    if let means::Plan::Source { names, clock, window } = p {
+        assert(names == seq![name]);
+        let own = at.part(9);
+        lemma_table_reached(w, names, clock, window, at);
+        lemma_run_stored(w, name, own);
+        assert(table(w, p, at) == reached(w, names, clock, window, own));
+    }
+}
+
+/// So the source of such an input is right.
+pub(super) proof fn lemma_source_stored(
+    l: Lowering,
+    input: int,
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    var: Text,
+    f: Fed,
+)
+    requires
+        source_stored(l, input, ctx, keep, var, f),
+    ensures
+        source_right(ctx, keep, var, f.reads, f.base),
+{
+    let (r, base) = (f.reads, f.base);
+    reveal_strlit("events");
+    reveal_strlit("detection");
+    assert forall|p: means::Plan, at: Scope| says_plan(base, p) && within(at, r.at) implies (
+    #[trigger] table(r.world, p, at) matches Ok(rows) ==> rows == r.events) by {
+        match l.inputs@[input].source {
+            From::Events => lemma_table_stored(r.world, "events"@, base, p, at),
+            From::Detections => lemma_table_stored(r.world, "detection"@, base, p, at),
+            _ => {},
+        }
+    }
 }
 
 /// Whether an input sets and unnests what the paths that the query reads of its variable ask.

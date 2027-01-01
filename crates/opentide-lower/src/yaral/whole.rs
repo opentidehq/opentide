@@ -41,8 +41,8 @@ use super::found_events::{events_ask, events_found, lemma_events_found};
 use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_groups};
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, is_by_events};
-use super::grouping::{are_keys, names_of};
-use super::joins::{all_there, events_sized, input_over, joined_as, pivot_of};
+use super::grouping::{are_keys, are_said, names_of};
+use super::joins::{all_there, events_at, events_sized, input_over, joined_as, may_time, pivot_of};
 use super::kept_once::{
     are_kept_ids, events_stand, is_once, lemma_events_once, lemma_first_behind, lemma_ids_kept,
     reads_ids, those_met,
@@ -52,11 +52,12 @@ use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::linked::Chained;
 use super::meaning::stages::after::Found;
 use super::meaning::stages::events::{Ctx as Pages, Member};
-use super::meaning::stages::groups::{Group, Span};
+use super::meaning::stages::groups::{Group, Span, window_of};
 use super::page::{rows_fit, same_picked};
 use super::paired::{Link, spine};
 use super::plans::{
     are_behind, are_gathered, are_steps, ends_there, has_copies, keeps_once, only_filters,
+    zeros_put,
 };
 use super::query::{Events, Outcomes, Window, WindowKind};
 use super::steps::is_over;
@@ -117,6 +118,7 @@ pub(super) open spec fn is_whole(
             == w.seconds,
         None => of.bounds is None,
     }
+    &&& of.bounds matches Some((first, _, _)) ==> reads_time(of.l, first)
     &&& of.beside ==> (window matches Some(w) && w.kind is Tumbling)
     &&& of.beside || are_gathered(
         of.l,
@@ -140,6 +142,11 @@ pub(super) open spec fn is_whole(
     &&& of.l.counts@.len() == 0
     &&& forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@)
     &&& are_behind(j, of.mid, of.steps)
+}
+
+/// Whether an input is one with a time, where some input is of events (`Lowering::timed_first`).
+pub(super) open spec fn reads_time(l: Lowering, first: int) -> bool {
+    forall|i: int| 0 <= i < l.inputs@.len() && #[trigger] events_at(l, i) ==> may_time(l, first)
 }
 
 /// Whether a column is that of the count of a `#` variable, by the `$` before its name.
@@ -248,6 +255,7 @@ pub(super) open spec fn is_joined_up(
     grouped: bool,
 ) -> bool {
     &&& only_filters(events, join.last)
+    &&& zeros_put(l, query, events, join.last)
     &&& grows(l, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.tail.len() == 0
@@ -500,10 +508,12 @@ pub(super) proof fn lemma_whole_groups(
         says_plan(whole.mid, p),
         w.env == ctx.base.env,
         !is_by_events(ctx),
+        window_of(ctx.query) is Some ==> window is Some,
     ensures
         are_behind(j, whole.mid, whole.steps),
         are_steps(whole.then, whole.steps, false, whole.tail, whole.counted),
         are_keys(whole.l, keys, whole.bounds, r.0),
+        are_said(r.0),
         says_plan(whole.from, r.1),
         within(r.2, at),
         table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,
@@ -550,6 +560,9 @@ pub(super) proof fn lemma_whole_groups(
     hide(are_steps);
     hide(are_behind);
     hide(is_whole);
+    assert(window is Some ==> whole.bounds is Some) by {
+        reveal(is_whole);
+    }
     lemma_parts(whole, j, keys, window, outcomes, filters);
     lemma_gathered_groups(
         steps,

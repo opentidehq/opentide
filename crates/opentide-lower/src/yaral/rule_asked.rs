@@ -775,7 +775,7 @@ pub(super) proof fn lemma_rule_asked(
 {
     lemma_rule_denies(query, a, b, login, id, ip);
     super::stood::lemma_ordinary(l, query, a, b, line_at(query, 2), ip);
-    assert(compared(line_at(query, 2)) == Some(login));
+    super::ordinary::lemma_literal_own(line_at(query, 2), login);
     assert forall|i: int| #[trigger] is_test(query, i) implies compared(line_at(query, i)) == Some(
         login,
     ) by {
