@@ -2583,13 +2583,30 @@ impl Input {
     /// The column of a map or a repeated field in the event itself, before
     /// anything is unnested: of a field below a repeated one, all its values.
     /// A map that is not there is left as it is.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            input_grows(*old(self), *final(self)),
+            final(self).sets(r@),
+            r@ == "$whole."@ + written_as(all_said(path.steps@)),
+    )]
     pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
-        let name = format!("$whole.{}", written(&path.steps));
+        let mut name = String::from_str("$whole.");
+        name.push_str(written(path.steps.as_slice()).as_str());
         let mut value = of_event(path, at);
         if path.repeats() {
             value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
         }
-        self.set(0, &name, value);
+        proof_decl! { let ghost before = *self; }
+        self.set(0, name.as_str(), value);
+        proof! {
+            assert forall|other: Seq<char>| #[trigger] has(before, other) implies has(*self, other) by {
+                if !(self.source is Stage) {
+                    assert(before.sets(other));
+                    assert(self.keeps(before));
+                }
+            }
+        }
         name
     }
 
