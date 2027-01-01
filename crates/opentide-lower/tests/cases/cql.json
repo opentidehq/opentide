@@ -17542,6 +17542,54 @@
   ]
  },
  {
+  "name": "parseTimestamp reads a fraction of a second, and a date past 64 bits is the vendor's",
+  "query": "parseTimestamp(\"dd/MM/yyyy HH:mm:ss.SSS\", field=t, timezone=\"UTC\", as=ms) | select([ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "t": "01/01/2026 00:00:00.250"
+    }
+   },
+   {
+    "fields": {
+     "t": "01/01/1000 00:00:00.250"
+    }
+   },
+   {
+    "fields": {
+     "t": "31/02/1000 00:00:00.250"
+    }
+   },
+   {
+    "fields": {
+     "t": "01/01/2026 00:00:00"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ms": 1767225600250
+   },
+   {
+    "ms": "?"
+   },
+   {},
+   {}
+  ],
+  "environment": {
+   "boxes": {
+    "parseTimestamp": {
+     "else": "?"
+    }
+   }
+  }
+ },
+ {
   "name": "parseTimestamp in a zone with a short name",
   "query": "parseTimestamp(\"yyyy-MM-dd HH:mm:ss\", field=t, timezone=EST, as=ms) | select([ms])",
   "covers": [
