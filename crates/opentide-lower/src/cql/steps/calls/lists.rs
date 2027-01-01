@@ -55,8 +55,8 @@ use super::super::super::flow::folds_count::says_all;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{
     Worth, all_read_as, columns_named, headed, lemma_in_list_row, lemma_list_columns,
-    lemma_list_flows, lemma_list_layout, lemma_typed_numbered, numbered, numeric, own_names,
-    reads_as_column, said_by, shown_all, stands, typed,
+    lemma_list_flows, lemma_list_layout, own_names, reads_as_column, said_by, shown_all, stands,
+    typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::{
@@ -88,6 +88,7 @@ use super::super::chain::staged;
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
 use super::super::written::{each_once, given, items_in, names_written};
+use super::latest::events_by_time;
 
 /// What a function of a list is.
 #[verus_verify]
@@ -154,23 +155,6 @@ pub(super) open spec fn all_written(items: Seq<Arg>, columns: Seq<Column>) -> bo
     &&& columns.len() == items.len()
     &&& own_names(names_of(columns))
     &&& forall|i: int| 0 <= i < columns.len() ==> written_as(items[i], #[trigger] columns[i])
-}
-
-/// Every function here gives a number, so every column of a list is declared to hold one.
-proof fn lemma_numbered_columns(columns: Seq<Column>)
-    requires
-        forall|k: int| 0 <= k < columns.len() ==> !((#[trigger] columns[k]).of is Latest),
-    ensures
-        typed(names_of(columns), worths_of(columns)) == numbered(names_of(columns)),
-        headed(numbered(names_of(columns)), names_of(columns)),
-{
-    assert forall|i: int| 0 <= i < worths_of(columns).len() implies numeric(
-        #[trigger] worths_of(columns)[i],
-    ) by {
-        assert(worths_of(columns)[i] == worth_of(columns[i]));
-        assert(!(columns[i].of is Latest));
-    }
-    lemma_typed_numbered(names_of(columns), worths_of(columns));
 }
 
 /// The readings of the items of a list.
@@ -771,8 +755,7 @@ impl Lowerer<'_> {
         let Some(columns) = columns_asked(items) else {
             return false;
         };
-        // The rows of a list declare each column a number.
-        if latest_among(columns.as_slice()) {
+        if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
             return false;
         }
         let counts = counts_among(columns.as_slice());
@@ -798,6 +781,19 @@ impl Lowerer<'_> {
             assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
                 && named(columns@[k].of) by {
                 assert(written_as(items@[k], columns@[k]));
+            }
+        }
+        proof! {
+            lemma_read_items(cols_g, items@, self.depth as nat, columns@);
+            assert forall|k: int|
+                #![trigger columns@[k]]
+                0 <= k < columns@.len() implies (columns@[k].of matches Function::Latest(f)
+                    ==> columns@[k].name@ == f@) by {
+                assert(reads_as_column(
+                    readings(cols_g, items@, self.depth as nat)[k],
+                    names_of(columns@)[k],
+                    worths_of(columns@)[k],
+                ));
             }
         }
         proof_with! { Ghost(s) }
@@ -909,21 +905,27 @@ impl Lowerer<'_> {
         self.closes(&flow.cols);
         let mut cols = grouped_columns();
         let mut i = 0;
-        proof! { assert(numbered(names.take(0)) =~= Seq::empty()); }
+        proof_decl! { let ghost to = typed(names, worths); }
+        proof! { assert(to.take(0) =~= Seq::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= columns@.len(),
                 names == names_of(columns@),
-                cols.layout() == sets_in(gathered(), numbered(names.take(i as int))),
+                to == typed(names, worths),
+                worths == worths_of(columns@),
+                cols.layout() == sets_in(gathered(), to.take(i as int)),
                 cols.kept().0 == Set::<Text>::empty(),
                 cols.kept().1.len() == 0,
             decreases columns@.len() - i,
         ))]
         while i < columns.len() {
-            cols.set(columns[i].name.as_str(), true);
+            // The value that `selectLast()` takes may be any value.
+            let number = !matches!(&columns[i].of, Function::Latest(_));
+            cols.set(columns[i].name.as_str(), number);
             proof! {
-                assert(numbered(names.take(i + 1)).drop_last() =~= numbered(names.take(i as int)));
-                assert(numbered(names.take(i + 1)).last() == (names[i as int], true));
+                assert(to.take(i + 1).drop_last() =~= to.take(i as int));
+                assert(worths_of(columns@)[i as int] == worth_of(columns@[i as int]));
+                assert(to.take(i + 1).last() == (names[i as int], number));
                 reveal_with_fuel(sets_in, 2);
                 assert(cols.kept().0 =~= Set::<Text>::empty());
             }
@@ -932,13 +934,12 @@ impl Lowerer<'_> {
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
-            assert(names.take(columns@.len() as int) =~= names);
+            assert(to.take(columns@.len() as int) =~= to);
             let cols = columns_named(names);
             let said: Seq<Said> = worths.map_values(|w: Worth| said_by(w));
             let of_none = |e: Env| true;
             lemma_read_items(cols_g, items@, self.depth as nat, columns@);
             lemma_read_list(cols_g, items@, self.depth as nat);
-            lemma_numbered_columns(columns@);
             lemma_list_columns(
                 readings(cols_g, items@, self.depth as nat),
                 names,
@@ -951,7 +952,7 @@ impl Lowerer<'_> {
                 assert(picks::<OnEmpty>(on, e, OnEmpty::Row));
             }
             let t = flow.shape(query);
-            assert(t.cols == sets_in(gathered(), numbered(names)));
+            assert(t.cols == sets_in(gathered(), typed(names, worths)));
             assert(flow.cols.kept().1 =~= Seq::empty());
             assert forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record|
                 #[trigger] (t.also)(g, row) by {
@@ -1023,7 +1024,7 @@ impl Lowerer<'_> {
             flow.said@ = behind;
             lemma_behind_closed(was.said@, alone(reading));
             assert(flow.told(query, plans));
-            lemma_list_layout(names, numbered(names));
+            lemma_list_layout(names, typed(names, worths));
             assert(staged(*flow));
         }
         true
@@ -1181,8 +1182,7 @@ proof fn lemma_extreme_list_flows(
         own_names(names),
         all_read_as(of, names, worths),
         forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
-        t.cols == sets_in(gathered(), numbered(names)),
-        typed(names, worths) == numbered(names),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
@@ -1271,8 +1271,7 @@ proof fn lemma_extreme_list_node(
         own_names(names),
         all_read_as(of, names, worths),
         forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
-        t.cols == sets_in(gathered(), numbered(names)),
-        typed(names, worths) == numbered(names),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
@@ -1364,8 +1363,7 @@ proof fn lemma_counted_list_node(
         forall|k: int|
             0 <= k < at.len() ==> (#[trigger] set[k]).0@ == column_of(names[at[k]])
                 && takes_noughts(set[k].1, column_of(names[at[k]]), column_of(rows)),
-        t.cols == sets_in(gathered(), numbered(names)),
-        typed(names, worths) == numbered(names),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
