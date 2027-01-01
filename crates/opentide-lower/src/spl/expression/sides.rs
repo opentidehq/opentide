@@ -1613,6 +1613,12 @@ impl Val {
     pub(super) fn only_text(&self) -> bool {
         self.textual() && !self.types.field && !self.numeric()
     }
+
+    /// Whether only a row says if it is a number or a text, and no field is it: `a+s`.
+    #[verus_spec(r => ensures r == (may_be_text(*self) && !self.types.field && may_be_number(*self)))]
+    pub(super) fn adds_fields(&self) -> bool {
+        self.textual() && !self.types.field && self.numeric()
+    }
 }
 
 /// What two sides ask by what each may be.

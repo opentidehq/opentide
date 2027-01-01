@@ -515,6 +515,19 @@ fn an_expand_makes_its_elements_the_types_that_are_asked() {
     assert!(!after.contains("[\"DeviceDetail\""), "{made}");
 }
 
+/// A `range` of a few points is written out; one of more than 10,000 is a box.
+#[test]
+fn a_range_of_few_points_is_written_out() {
+    let boxed = |range: &str| module(range).contains("\"box\":\"range\"");
+    assert!(!boxed("range x from 1 to 10000 step 1"));
+    assert!(boxed("range x from 1 to 10001 step 1"));
+    assert!(boxed(
+        "range x from -9223372036854775807 to 9223372036854775807 step 1"
+    ));
+    assert!(boxed("range x from 1 to 5 step 0"));
+    assert!(!boxed("range x from 5 to -9223372036854775807 step 1"));
+}
+
 /// An aggregate that no name is given has Kusto's: its own and its argument's, as measured.
 #[test]
 fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
