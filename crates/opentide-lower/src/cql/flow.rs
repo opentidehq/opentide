@@ -203,6 +203,8 @@ pub mod ways;
 #[cfg(verus_keep_ghost)]
 pub mod widths;
 #[cfg(verus_keep_ghost)]
+pub mod windows;
+#[cfg(verus_keep_ghost)]
 use columns::settled;
 #[cfg(verus_keep_ghost)]
 use orders::*;
