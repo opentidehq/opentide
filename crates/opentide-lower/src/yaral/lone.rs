@@ -1,13 +1,14 @@
 //! The lines that say something of the event of one variable alone.
 //!
 //! Such a line compares a field of one event variable with a literal or a regular expression by
-//! `=` or `!=`, is a call of a function that the profile defines by a row, or is `or` or `not` of such ([`reads_only`], [`own_line`]). What it says is the
+//! `=` or `!=`, looks for a field in a list or a column by `in`, is a call of a function that the profile defines by a row, or is `and`, `or` or `not` of such ([`reads_only`], [`own_line`]). What it says is the
 //! same whatever the other events are ([`lemma_own_holds`]).
 //!
 //! Ghost only.
 
 use opentide_semantics::value::{Text, Value, one};
-use opentide_yaral::reading::{Argument, Call, Kind, Part, Path, Sign};
+use opentide_semantics::words::Case;
+use opentide_yaral::reading::{Argument, Call, Kind, Part, Path, Sign, Within};
 use vstd::prelude::*;
 
 use super::boxed::told_each;
@@ -40,8 +41,14 @@ pub(super) open spec fn has_row(name: Text) -> bool {
 pub(super) open spec fn node_reads(part: Part, v: Text) -> bool {
     match part.is {
         Kind::Field(path) => of_event(path) && path.of@ == v,
-        Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
-        Kind::Or(_) | Kind::Not(_) => true,
+        Kind::Text(_)
+        | Kind::Regex(_)
+        | Kind::Int(_)
+        | Kind::Real(_)
+        | Kind::Bool(_)
+        | Kind::List(_) => true,
+        Kind::And(_) | Kind::Or(_) | Kind::Not(_) => true,
+        Kind::In(a, _, _, _) => a.is is Field,
         Kind::Compare(a, sign, b, _) => a.is is Field && plain_literal(*b) && (sign is Eq
             || sign is Ne),
         Kind::Call(call) => call.name@ != "group"@ && !"arrays."@.is_prefix_of(call.name@)
@@ -125,7 +132,8 @@ proof fn lemma_under_read(part: Part, v: Text, n: nat)
 
 /// Whether a line is a test of the event of a field's variable alone, of a kind that is proved.
 pub(super) open spec fn own_line(part: Part, path: Path) -> bool {
-    &&& part.is is Compare || part.is is Or || part.is is Not || part.is is Call
+    &&& part.is is Compare || part.is is Or || part.is is Not || part.is is Call || part.is is And
+        || part.is is In
     &&& reads_only(part, path.of@)
     &&& uses(part, false).len() > 0
     &&& exists|k: int|
@@ -189,7 +197,8 @@ proof fn lemma_values_have(args: Seq<Argument>, i: int)
 pub(super) proof fn lemma_own_uses(part: Part, v: Text)
     requires
         reads_only(part, v),
-        part.is is Compare || part.is is Or || part.is is Not || part.is is Call,
+        part.is is Compare || part.is is Or || part.is is Not || part.is is Call || part.is is And
+            || part.is is In,
     ensures
         forall|k: int|
             0 <= k < uses(part, false).len() ==> (#[trigger] uses(part, false)[k]).var == v,
@@ -223,7 +232,11 @@ proof fn lemma_reads_uses(part: Part, v: Text, listed: bool)
             lemma_child_reads(part, v, 0);
             lemma_reads_uses(*of, v, listed);
         },
-        Kind::Or(parts) => {
+        Kind::In(a, _, _, _) => {
+            lemma_left_reads(part, v);
+            lemma_reads_uses(*a, v, listed);
+        },
+        Kind::And(parts) | Kind::Or(parts) => {
             assert forall|i: int| 0 <= i < parts@.len() implies all_of(
                 uses(#[trigger] parts@[i], listed),
                 v,
@@ -372,7 +385,11 @@ proof fn lemma_own_told(q: Asked, u: Asked, part: Part, v: Text)
                 reveal(field_value);
             }
         },
-        Kind::Or(parts) => {
+        Kind::In(a, _, _, _) => {
+            lemma_left_reads(part, v);
+            lemma_own_told(q, u, *a, v);
+        },
+        Kind::And(parts) | Kind::Or(parts) => {
             lemma_list_told(q, u, part, v, parts@.len() as int);
             assert(parts@.take(parts@.len() as int) =~= parts@);
             lemma_listed(q, parts@);
@@ -475,7 +492,17 @@ proof fn lemma_same_value(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
                 lemma_past(u, part, depth);
             }
         },
-        Kind::Or(parts) => {
+        Kind::In(_, _, _, _) => {
+            lemma_boolean_value(q, part, depth);
+            lemma_boolean_value(u, part, depth);
+            if depth < super::meaning::depth_limit() {
+                lemma_own_in(q, u, part, v, depth);
+            } else {
+                lemma_past(q, part, depth);
+                lemma_past(u, part, depth);
+            }
+        },
+        Kind::And(parts) | Kind::Or(parts) => {
             lemma_boolean_value(q, part, depth);
             lemma_boolean_value(u, part, depth);
             if depth < super::meaning::depth_limit() {
@@ -760,7 +787,7 @@ spec fn verdict(q: Asked, a: Part, sign: Sign, b: Part, nocase: bool, depth: nat
 #[verifier::spinoff_prover]
 proof fn lemma_holds_tested(q: Asked, part: Part, depth: nat)
     requires
-        part.is is Compare || part.is is Call,
+        part.is is Compare || part.is is Call || part.is is In,
         depth < super::meaning::depth_limit(),
     ensures
         holds(q, part, depth) == tested(q, part, depth),
@@ -855,6 +882,112 @@ proof fn lemma_own_compare(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
         lemma_same_value(q, u, *a, v, depth + 1);
         lemma_same_value(q, u, *b, v, depth + 1);
     }
+}
+
+/// The left side of `in` is a field, and is read.
+proof fn lemma_left_reads(part: Part, v: Text)
+    requires
+        reads_only(part, v),
+        part.is is In,
+    ensures
+        part.is matches Kind::In(a, _, _, _) && a.is is Field && reads_only(*a, v)
+            && is_smaller_than(*a, part),
+{
+    if let Kind::In(a, _, _, _) = part.is {
+        assert(children(part)[0] == *a);
+        lemma_child_reads(part, v, 0);
+    }
+}
+
+/// What `in` of a field is.
+spec fn found_so(q: Asked, part: Part, depth: nat) -> bool {
+    match part.is {
+        Kind::In(a, within, b, nocase) => match super::meaning::found_among(
+            q,
+            within,
+            one(value_in(q, *a, depth + 1, None)),
+            b.is,
+            case_of_sides(q, nocase, typing(q, *a), Typing::Unknown),
+        ) {
+            Some(found) => found,
+            None => super::meaning::box_holds_at(q, part, None),
+        },
+        _ => false,
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_atom_in(q: Asked, part: Part, depth: nat)
+    requires
+        part.is matches Kind::In(a, _, _, _) && a.is is Field,
+    ensures
+        atom(q, part, depth, None) == found_so(q, part, depth),
+{
+    hide(typing);
+    hide(leaf);
+    hide(case_of_sides);
+    hide(super::meaning::found_among);
+    hide(super::meaning::grouped_holds);
+    hide(super::meaning::box_holds_at);
+}
+
+/// An `in` of such a field holds of both or of neither.
+#[verifier::spinoff_prover]
+proof fn lemma_own_in(q: Asked, u: Asked, part: Part, v: Text, depth: nat)
+    requires
+        alike(q, u, v),
+        reads_only(part, v),
+        part.is is In,
+        depth < super::meaning::depth_limit(),
+        told(q, part) == told(u, part),
+    ensures
+        holds(q, part, depth) == holds(u, part, depth),
+    decreases part, 1nat,
+{
+    hide(holds);
+    hide(value_in);
+    hide(typing);
+    hide(atom);
+    hide(told);
+    lemma_left_reads(part, v);
+    if let Kind::In(a, within, b, nocase) = part.is {
+        assert(eaches(*a) =~= Seq::empty());
+        assert(eaches_of(part) =~= Seq::empty());
+        lemma_holds_tested(q, part, depth);
+        lemma_holds_tested(u, part, depth);
+        lemma_tested_atom(q, part, depth);
+        lemma_tested_atom(u, part, depth);
+        lemma_atom_in(q, part, depth);
+        lemma_atom_in(u, part, depth);
+        lemma_same_value(q, u, *a, v, depth + 1);
+        let x = one(value_in(q, *a, depth + 1, None));
+        let case = case_of_sides(q, nocase, typing(q, *a), Typing::Unknown);
+        assert(case == case_of_sides(u, nocase, typing(u, *a), Typing::Unknown));
+        lemma_among_same(q, u, within, x, b.is, case);
+        assert(super::meaning::box_holds_at(q, part, None) == super::meaning::box_holds_at(
+            u,
+            part,
+            None,
+        ));
+    }
+}
+
+/// A list or a column is the same to both.
+#[verifier::spinoff_prover]
+proof fn lemma_among_same(q: Asked, u: Asked, within: Within, x: Value, among: Kind, case: Case)
+    requires
+        q.env == u.env,
+    ensures
+        super::meaning::found_among(q, within, x, among, case) == super::meaning::found_among(
+            u,
+            within,
+            x,
+            among,
+            case,
+        ),
+{
+    hide(super::meaning::member);
+    hide(super::meaning::cell);
 }
 
 /// So a line says of the choice what it says of the event of its variable.
