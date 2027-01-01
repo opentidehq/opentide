@@ -29,12 +29,11 @@ use crate::told::{true_when, worth};
 use crate::told::plans::ground;
 use crate::words::{DropKeep, Maps};
 use super::{Known, Making, Refused};
-use super::flows::{does_so, lemma_placed};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    Knows, after_knows, carries, commands, flow_of, found_at, gives_kept, gives_value, goes_on,
+    Knows, after_knows, carries, commands, does_so, flow_of, found_at, gives_kept, gives_value, goes_on,
     hunted, hunting, is_plain, keeps_order, knows, lemma_asked, lemma_commands, lemma_filtered,
-    lemma_itself, lemma_made_less, lemma_then, makes, may_be_put, meets, names_of, neat, nth_name,
+    lemma_itself, lemma_made_less, lemma_placed, lemma_then, makes, may_be_put, meets, names_of, neat, nth_name,
     plain, put_in_order, puts_beside, reads_written, starts, widens, windows_read,
 };
 #[cfg(verus_keep_ghost)]
@@ -66,6 +65,7 @@ use super::super::{aside, inside};
 use super::super::{meaning, parts_of};
 use super::super::kind::kind_of;
 use super::super::lists::groups;
+#[cfg(verus_keep_ghost)]
 use super::windows_told::*;
 
 /// The most rows a query gives, whatever its `limit`.
@@ -372,7 +372,7 @@ fn unsaid(of: &[Piece]) -> bool {
 fn levels(windows: &[Window]) -> Vec<usize> {
     let mut levels: Vec<usize> = Vec::with_capacity(windows.len());
     let mut k = 0;
-    #[verus_spec(
+    #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             windows_read(windows@),
             k <= windows@.len(),
@@ -382,7 +382,7 @@ fn levels(windows: &[Window]) -> Vec<usize> {
                 0 <= a < k && 0 <= j < windows@.len() && #[trigger] reads_window(windows@, a, j)
                     ==> levels@[j] < levels@[a],
         decreases windows@.len() - k,
-    )]
+    ))]
     while k < windows.len() {
         let mut level = 0;
         let mut open: Vec<&Part> = Vec::new();
@@ -403,7 +403,7 @@ fn levels(windows: &[Window]) -> Vec<usize> {
                 }
             }
         }
-        #[verus_spec(
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 windows_read(windows@),
                 k < windows@.len(),
@@ -421,7 +421,7 @@ fn levels(windows: &[Window]) -> Vec<usize> {
                             windows@[j].column@,
                         ),
             decreases load(open@),
-        )]
+        ))]
         while open.len() > 0 {
             proof_decl! { let ghost before = open@; }
             if let Some(next) = open.pop() {
@@ -429,7 +429,7 @@ fn levels(windows: &[Window]) -> Vec<usize> {
                 if let Says::Column(name, _) = &next.says {
                     let mut j = 0;
                     proof_decl! { let ghost level_before = level; }
-                    #[verus_spec(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(
                         invariant
                             k < windows@.len(),
                             levels@.len() == k,
@@ -440,7 +440,7 @@ fn levels(windows: &[Window]) -> Vec<usize> {
                                 0 <= a < j && (#[trigger] windows@[a]).column@ == name@ ==> level
                                     > levels@[a],
                         decreases k - j,
-                    )]
+                    ))]
                     while j < levels.len() {
                         if windows[j].column == *name && level <= levels[j] {
                             level = levels[j] + 1;
@@ -665,7 +665,7 @@ impl Making<'_, '_> {
             lemma_none_made(of, windows, steps, k0);
             lemma_itself(from, names, terms, done(of, windows, steps, 0, k0, k0));
         }
-        #[verus_spec(
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 goes_on(*self, *old(self)),
                 names == names_of(*self),
@@ -696,7 +696,7 @@ impl Making<'_, '_> {
                     done(of, windows, steps, (4 * level) as nat, k0, knows(*known)),
                 ),
             decreases windows.len() + 1 - level,
-        )]
+        ))]
         while left > 0 {
             proof! {
                 lemma_waiting_some(levels@, level as int, levels@.len());
@@ -713,7 +713,7 @@ impl Making<'_, '_> {
                 let ghost mut run_ids = Seq::<int>::empty();
             }
             let mut i = 0;
-            #[verus_spec(
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     goes_on(*self, *old(self)),
                     names == names_of(*self),
@@ -747,7 +747,7 @@ impl Making<'_, '_> {
                             run_batch[a],
                         ),
                 decreases windows.len() - i,
-            )]
+            ))]
             while i < stage.windows.len() {
                 let window = &stage.windows[i];
                 proof! { lemma_waiting_step(levels@, level as int, i as int, levels@.len()); }
@@ -1059,7 +1059,6 @@ impl Making<'_, '_> {
     }
 
     /// `filter x`: the rows that meet it.
-    // unproved(pending #5731): a hunt's stages come next
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -1096,7 +1095,7 @@ impl Making<'_, '_> {
     }
 
     /// `columns a, b = x`: these columns and no others.
-    #[verifier::spinoff_prover]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -1175,7 +1174,7 @@ impl Making<'_, '_> {
     }
 
     /// `let a = x`: new columns beside the row's own.
-    #[verifier::spinoff_prover]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -1480,7 +1479,7 @@ impl Making<'_, '_> {
     }
 
     /// `parse "format" from x`: the columns that the format takes of a text.
-    #[verifier::spinoff_prover]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),

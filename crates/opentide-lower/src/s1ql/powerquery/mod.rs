@@ -6,6 +6,7 @@ mod combine;
 #[cfg(verus_keep_ghost)]
 mod flows;
 mod groups;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod order;
 #[cfg(verus_keep_ghost)]
@@ -27,7 +28,7 @@ use crate::session::{Lowered, Refused as NotLowered, Session};
 use crate::words::{BoxRows, Dir};
 
 use super::kind::{Kind, kind_of};
-use super::{SOURCE, aside, place};
+use super::{SOURCE, place};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -333,27 +334,27 @@ pub(super) fn after(known: Known, stage: &Stage) -> Known {
 /// The module of a hunt that is read: in every run its plan gives a table that the meaning
 /// allows the query to give.
 // unproved(pending #5731): what a whole hunt gives comes next
-#[verifier::external]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
 pub(super) fn module<'q>(
     mut session: Session<'q>,
     query: &'q str,
     hunt: &Hunt,
 ) -> Result<Lowered, NotLowered> {
-    let (main, known) = plan(&mut session, query, hunt);
+    let main = plan(&mut session, query, hunt);
     let r = session.finish_boxing(main);
     r
 }
 
 /// The plan of a hunt, in a session that has the plans it refers to.
 // unproved(pending #5731): what a whole hunt gives comes next
-#[verifier::external]
-fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -> (Plan, Known) {
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -> Plan {
     let mut making = Making {
         session,
         query,
         nolimit: hunt.unlimited,
     };
-    making.pipeline(hunt, false)
+    making.pipeline(hunt, false).0
 }
 
 /// Whether the rows of a query are few without the default limit: it says a
@@ -439,7 +440,7 @@ impl<'q> Making<'_, 'q> {
 
     /// The text at a place, as the argument of a box.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn argument(&self, at: ByteSpan) -> Argument {
         let text = Term::text(self.text_of(at));
         let of = self.term_at(text, at);
@@ -456,7 +457,7 @@ impl<'q> Making<'_, 'q> {
 
     /// A command that is not lowered: any rows, made from the table before it.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn boxed_stage(
         &mut self,
         plan: Plan,
@@ -476,7 +477,7 @@ impl<'q> Making<'_, 'q> {
 
     /// Rows that no table gives: any rows.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn boxed_source(&self, name: &str, why: Why, at: ByteSpan) -> Plan {
         let arg = self.argument(at);
         let boxed = Boxed::new(name, why, vec![arg]);
@@ -490,7 +491,7 @@ impl<'q> Making<'_, 'q> {
     // It ends: each turn tries another name, and the session has finitely many, far fewer than
     // `usize::MAX`. That bound on a `Vec` is not in vstd.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn shared(&mut self, what: &str, plan: Plan) -> Plan {
         let mut index: usize = 1;
         let mut name = part(what, index);
@@ -504,7 +505,7 @@ impl<'q> Making<'_, 'q> {
     /// One query: where its rows come from, and its commands in turn. `whole` is a
     /// query whose rows SentinelOne gives all of.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
         // One that is inside of too many gives any rows, all of them.
         if let Start::Unread(of, _) = &hunt.start {
@@ -538,7 +539,7 @@ impl<'q> Making<'_, 'q> {
 
     /// Where the rows of a query come from.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn start(&mut self, start: &Start) -> (Plan, Known) {
         let mut known = Known::events();
         let source = Plan::source(&[SOURCE.to_owned()]);
@@ -577,7 +578,7 @@ impl<'q> Making<'_, 'q> {
 
     /// One command.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn stage(&mut self, plan: Plan, mut known: Known, stage: &Stage) -> (Plan, Known) {
         let at = stage.at;
         let found = self.found(&stage.within);
@@ -626,7 +627,7 @@ impl<'q> Making<'_, 'q> {
 
 /// The name of a plan that a hunt shares: what it is of, and a number.
 // unproved(pending #5731): what a whole hunt gives comes next
-#[verifier::external]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
 fn part(what: &str, index: usize) -> String {
     format!("{what}::{index}")
 }

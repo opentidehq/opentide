@@ -172,7 +172,7 @@ impl Making<'_, '_> {
 impl Making<'_, '_> {
     /// `group a = count() by b`.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn group(
         &mut self,
         plan: Plan,
@@ -223,7 +223,7 @@ impl Making<'_, '_> {
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
     // unproved(pending #5731): what a whole hunt gives comes next
-    #[verifier::external]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn top(
         &mut self,
         plan: Plan,
@@ -287,7 +287,7 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via()))
     }
 
-    #[verifier::external] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn push(&self, aggs: &mut Vec<Aggregate>, agg: Aggregate, of: &hunt::Agg) {
         aggs.push(agg.at(self.session.place(of.at), self.session.via()));
     }
@@ -295,9 +295,9 @@ impl Making<'_, '_> {
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
     #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
-    #[verifier::external] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn aggregate(
         &mut self,
         of: &hunt::Agg,
@@ -419,8 +419,8 @@ impl Making<'_, '_> {
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has
     /// a text. `None` where the column is that as it is.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verifier::external] // TEMP
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn numeric(
         &mut self,
         of: &hunt::Agg,
@@ -453,7 +453,7 @@ impl Making<'_, '_> {
 
     /// Whether a count of rows is not 0.
     // unproved(no-decision): it writes one test of a count
-    #[verifier::external] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn some(&self, column: &str, of: &hunt::Agg) -> Predicate {
         let zero = self.term_at(Term::constant(Constant::Int(0)), of.at);
         let count = self.term_at(Term::field(column, None), of.at);
@@ -463,7 +463,7 @@ impl Making<'_, '_> {
 
     /// `array_agg` and `array_agg_distinct`, with the most values they give.
     // unproved(no-decision): it writes one aggregate with its option
-    #[verifier::external] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn listed(
         &mut self,
         of: &hunt::Agg,
@@ -481,8 +481,8 @@ impl Making<'_, '_> {
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verifier::external] // TEMP
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn counted(
         &mut self,
         of: &hunt::Agg,
@@ -505,8 +505,8 @@ impl Making<'_, '_> {
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verifier::external] // TEMP
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn distinct(
         &mut self,
         of: &hunt::Agg,
@@ -548,9 +548,9 @@ impl Making<'_, '_> {
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
     /// by the events' time.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
-    #[verifier::external] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn ends(
         &mut self,
         of: &hunt::Agg,
@@ -588,7 +588,7 @@ impl Making<'_, '_> {
     }
 
     // unproved(no-decision): it picks the aggregate of one end of an order
-    #[verifier::external] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn end(&self, value: Term, order: Order, first: bool) -> Agg {
         if first {
             Agg::First(value, Choice::of(order))

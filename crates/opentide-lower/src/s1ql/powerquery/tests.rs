@@ -77,7 +77,7 @@ fn events(query: &str, stages: Vec<Stage>) -> Hunt {
 
 fn made(query: &str, hunt: &Hunt) -> Lowered {
     let mut session = Session::new(search_profile().unwrap(), query);
-    let plan = super::plan(&mut session, query, hunt).0;
+    let plan = super::plan(&mut session, query, hunt);
     let lowered = session.finish_boxing(plan).unwrap();
     assert_eq!(lowered.gave_up, None, "{query}");
     assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
@@ -530,7 +530,8 @@ fn an_aggregate_that_is_not_read_is_a_box_under_its_name() {
 }
 
 /// A value too large to be written twice is a column of its own before the command: no
-/// box, and the value once.
+/// box, and the value once. The key of a `sort` is a column already, and what it reads
+/// stays in place: a list of one text is not ordered as that text.
 #[test]
 fn a_large_value_is_a_column_that_a_command_reads() {
     let large = "a + b + c";
@@ -538,7 +539,7 @@ fn a_large_value_is_a_column_that_a_command_reads() {
         (format!("| group n = average({large}) by y"), 1),
         (format!("| group n = sum({large}), m = max({large})"), 2),
         (format!("| top 3 max({large}) by y"), 1),
-        (format!("| sort {large}"), 1),
+        (format!("| sort {large}"), 0),
         (format!("| let n = overall_mean({large})"), 0),
         ("| group n = sum(a), m = max(b) by y".to_owned(), 0),
         ("| sort a, -b".to_owned(), 0),
@@ -566,6 +567,28 @@ fn a_large_value_is_a_column_that_a_command_reads() {
 #[test]
 fn a_name_of_the_modules_own_is_a_box() {
     assert_eq!(boxes("| sort a | let \"$sort0\" = b | limit 5"), ["let"]);
+}
+
+/// So is a `top` whose columns are not told apart, also from the `rank` that it gives.
+#[test]
+fn a_top_with_two_columns_of_one_name_is_a_box() {
+    for query in [
+        "| top 3 count() by rank = a",
+        "| top 3 count() by k = a, k = b",
+        "| top 3 count() by \"$k\" = a",
+    ] {
+        assert_eq!(boxes(query), ["top"], "{query}");
+    }
+    assert!(boxes("| top 3 count() by k = a").is_empty());
+}
+
+/// Of a `top`, only the score is an estimate: whether there is a text among its values
+/// is counted exactly.
+#[test]
+fn only_the_score_of_a_top_is_an_estimate() {
+    let made = lowered("| top 3 sum(x) by y");
+    assert!(made.contains("\"call\":\"type_of\""), "{made}");
+    assert_eq!(made.matches("\"estimate\"").count(), 1, "{made}");
 }
 
 /// `nolimit` raises the default limits also from inside a command that is a box.
