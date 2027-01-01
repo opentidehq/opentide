@@ -1709,6 +1709,7 @@ pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -
                     stored: Map::empty(),
                     may: in_any_order(then(before.may, summaries(q, before, s, names))),
                     given: before.given,
+                    untold: before.untold,
                 }
             }
         },

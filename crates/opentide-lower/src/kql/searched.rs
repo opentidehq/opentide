@@ -1224,7 +1224,6 @@ fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
 }
 
 /// A test of any column of the row.
-// unproved(pending #5243): part of a search of the row.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -1258,7 +1257,7 @@ fn has_star(text: &str) -> bool {
 
 /// A text a `search` looks for in every column: a whole word, or with `*` at an
 /// end the start or the end of one.
-// unproved(pending #5243): a search of the row is said of nothing yet.
+// unproved(pending #5243): only a word alone is proved, as [`word_anywhere`] makes it.
 pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate {
     let (from, to) = (begins(text, "*"), ends(text, "*") && text.len() > 1);
     let inner = unstarred(text);

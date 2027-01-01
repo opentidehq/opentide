@@ -770,6 +770,9 @@ pub(in crate::kql) open spec fn star_column(
 
 /// `* has b` and its like, of every column; of a row that may have columns
 /// nobody knows, anything.
+///
+/// Known difference (#6083): `* !has b` is true of no row where no column can be searched, and here
+/// of each. The proof doesn't cover it (`has_texts`).
 pub(in crate::kql) open spec fn star(
     q: Asked,
     op: Text,

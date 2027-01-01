@@ -206,7 +206,7 @@ pub(in crate::kql) open spec fn searched(q: Asked, before: Tabled, s: Stage, cal
                     ..before
                 }
             } else {
-                before
+                Tabled { untold: true, ..before }
             };
             let found = match asks {
                 Some(e) => match text_alone(e) {
@@ -472,6 +472,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
                         joined::both_rows(before.may, leg.may, a, b, f, tagging),
                 given: q.given,
+                untold: before.untold || leg.untold,
             }
         } else {
             Tabled {
@@ -480,6 +481,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 stored: Map::empty(),
                 may: exactly(Ok(Seq::empty())),
                 given: q.given,
+                untold: false,
             }
         },
         _ => boxed_table(q, "search"@, Seq::empty()),
@@ -518,6 +520,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                         ),
                     ),
                     given: q.given,
+                    untold: !sr.tagged,
                 }
             } else {
                 searched_tables(q, s, sr.tables@.len())
@@ -555,6 +558,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                                 ),
                         ),
                         given: q.given,
+                        untold: !sr.tagged,
                     }
                 },
                 None => found,
@@ -570,6 +574,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                             as_read(Map::empty(), smart_rows(q, s, sr.tables@.len())),
                         ),
                         given: q.given,
+                        untold: !sr.tagged,
                     }
                 } else {
                     Tabled {
@@ -580,6 +585,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                             loosely(shown.may, shown.stored, tag_first(common(legs), tag)),
                         ),
                         given: q.given,
+                        untold: !sr.tagged,
                     }
                 }
             } else {

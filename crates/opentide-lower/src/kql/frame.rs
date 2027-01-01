@@ -64,7 +64,7 @@ use super::searched::{
     TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
 };
 use super::searched::{lemma_row_says, needle, row_says};
-use super::starred::{is_row, is_word, of_plain};
+use super::starred::{has_texts, is_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
     consts_in, is_the_call, is_told_so, is_way, lemma_no_way, lemma_told, lemma_told_name, told,
@@ -330,11 +330,12 @@ pub(in crate::kql) open spec fn searches(q: Asked, op: Text, left: Expr, right: 
     &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
 }
 
-/// Whether a search of every column is covered: `* has "x"`, of a table whose columns are all
-/// texts and a row that has no field but theirs ([`of_plain`]).
+/// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts
+/// ([`has_texts`]) and a row that has no field but its columns' ([`of_plain`]).
 #[verifier::opaque]
 pub(in crate::kql) open spec fn searches_row(q: Asked, op: Text, right: Expr) -> bool {
     &&& of_plain(q)
+    &&& has_texts(q.columns)
     &&& type_of(q, right) == Type::Str
     &&& constant(q, right) matches Some(Value::Str(s)) && is_word(op, s) && meaning::value(q, right)
         == just(Value::Str(s))

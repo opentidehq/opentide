@@ -81,6 +81,9 @@ pub(in crate::kql) open spec fn is_searched_type(ty: Type) -> bool {
 
 /// Whether the row of a table has no field but its columns', each what the column holds.
 /// A field whose name starts with one `$` is the module's own, which no search sees.
+///
+/// The proof doesn't need the first: of an open row the meaning says nothing, which is not to
+/// count as covered.
 pub(in crate::kql) open spec fn of_plain(q: Asked) -> bool {
     &&& !q.open
     &&& in_order(q.row)
@@ -119,12 +122,21 @@ pub(in crate::kql) open spec fn is_plain_look(looked: Looked) -> bool {
     }
 }
 
+/// Whether a table has a column of texts. Kusto finds no row of one that has none by
+/// `* !has "word"`, though `not(* has "word")` is true of each, and refuses a `search` of it
+/// (measured: Kusto emulator, 2027-01-01).
+pub(in crate::kql) open spec fn has_texts(columns: Seq<(Text, Type)>) -> bool {
+    exists|k: int| 0 <= k < columns.len() && (#[trigger] columns[k]).1 is Str
+}
+
 /// Whether a search of the row for this is covered: by a string operator, of a text of ASCII
-/// that is not empty and reads as no number.
+/// that is not empty and that the module reads as no number. One with a `,` is out: Kusto finds
+/// a `real` 100000 by "100,000".
 pub(in crate::kql) open spec fn is_word(op: Text, s: Text) -> bool {
     &&& text_operator(op) matches Some((looked, cs, negated)) && is_plain_look(looked)
     &&& s.len() > 0
     &&& is_ascii_chars(s)
+    &&& !s.contains(',')
     &&& number_searched(s) is None
 }
 
@@ -1262,10 +1274,15 @@ proof fn check_a_search_of_a_row_is_covered(
     reveal_strlit("word");
     reveal_strlit("==");
     assert(is_ascii_chars("word"@));
-    assert forall|one: Asked| of_plain(one) implies #[trigger] holds(one, e) by {
+    assert(t.columns[0].1 is Str);
+    assert forall|one: Asked| of_plain(one) && has_texts(one.columns) implies #[trigger] holds(
+        one,
+        e,
+    ) by {
         assert(type_of(one, right) == Type::Str);
         assert(constant(one, right) == Some(Value::Str("word"@)));
         assert(value(one, right) == just(Value::Str("word"@)));
+        assert(!"word"@.contains(','));
         assert(is_word(op@, "word"@));
         assert(covered(one, right));
         reveal(searches_row);
@@ -1274,6 +1291,17 @@ proof fn check_a_search_of_a_row_is_covered(
         assert(type_of(one, e) == Type::Bool);
     }
     assert(holds(at_row(q, t, rows, 0), e));
+}
+
+/// What a search of the row is not covered for, whatever else holds: an open row, a table with no column of texts, and a word with a `,`.
+proof fn check_searches_left_out(q: Asked, op: Text, right: Expr, s: Text)
+    requires
+        constant(q, right) == Some(Value::Str(s)),
+        q.open || !has_texts(q.columns) || s.contains(','),
+    ensures
+        !searches_row(q, op, right),
+{
+    reveal(searches_row);
 }
 
 } // verus!

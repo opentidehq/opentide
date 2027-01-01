@@ -30,6 +30,7 @@ use vstd::prelude::*;
 use super::calling_tables::{covers_table_call, is_own_table, lemma_call_shape};
 use super::datatable::covers_written;
 use super::extended::all_own;
+use super::found_alone::sees_all;
 use super::frame::{
     given_always, given_everywhere, given_holds, goes_on, had_room, known, reads_alike,
 };
@@ -338,6 +339,7 @@ pub(in crate::kql) open spec fn covers_tabular(q: Asked, of: Tabular) -> bool
             after_stages(q, source(q, *of.source), of.stages@, i as nat),
             #[trigger] of.stages@[i],
         )
+    &&& sees_all(q, source(q, *of.source), of.stages@)
     &&& settles(q, source(q, *of.source), of.stages@)
 }
 
@@ -2309,6 +2311,93 @@ spec fn of_shape(shape: Tabled, t: Tabled) -> Tabled {
     Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..t }
 }
 
+/// One stage more, a `sort` or one after it.
+proof fn lemma_stage_sorted(
+    q: Asked,
+    was: Tabled,
+    before: Tabled,
+    allowed: Tabled,
+    stage: Stage,
+    sorted: bool,
+)
+    requires
+        is_right(q, before, stage, sorted),
+        before == (Tabled { may: before.may, ..allowed }),
+        keeps_to(before.may, allowed.may),
+        same_columns(was, allowed),
+        !sorted ==> allowed == before,
+        sorted || stage.is is Sort,
+    ensures
+        ({
+            let is = shape_of_step(q, was, stage);
+            let made = has_step(q, before, stage);
+            let next = of_shape(is, may_step(q, allowed, stage));
+            &&& made == (Tabled { may: made.may, ..next })
+            &&& keeps_to(made.may, next.may)
+            &&& !sorted && !(stage.is is Sort) ==> next == made
+            &&& is.given == next.given
+        }),
+    decreases stage, 2nat, 0nat,
+{
+    reveal(keeps_to);
+    reveal(is_right);
+    reveal(may_step);
+    reveal(shape_of_step);
+    reveal(has_step);
+    let made = after_stage(q, before, stage);
+    lemma_same_shape(q, was, before, stage);
+    lemma_along(q, before, allowed, stage);
+}
+
+/// One stage more, where none is a `sort`.
+proof fn lemma_stage_plain(
+    q: Asked,
+    was: Tabled,
+    before: Tabled,
+    allowed: Tabled,
+    stage: Stage,
+    sorted: bool,
+)
+    requires
+        is_right(q, before, stage, sorted),
+        before == (Tabled { may: before.may, ..allowed }),
+        keeps_to(before.may, allowed.may),
+        same_columns(was, allowed),
+        !sorted ==> allowed == before,
+        !sorted && !(stage.is is Sort),
+    ensures
+        ({
+            let is = shape_of_step(q, was, stage);
+            let made = has_step(q, before, stage);
+            let next = of_shape(is, may_step(q, allowed, stage));
+            &&& made == (Tabled { may: made.may, ..next })
+            &&& keeps_to(made.may, next.may)
+            &&& !sorted && !(stage.is is Sort) ==> next == made
+            &&& is.given == next.given
+        }),
+    decreases stage, 2nat, 0nat,
+{
+    reveal(keeps_to);
+    reveal(is_right);
+    reveal(may_step);
+    reveal(shape_of_step);
+    reveal(has_step);
+    let made = after_stage(q, before, stage);
+    lemma_same_shape(q, was, before, stage);
+    lemma_blends_itself(made.may);
+}
+
+/// A `search` is covered only where nobody writes `$table`.
+proof fn lemma_search_untagged(q: Asked, t: Tabled, stage: Stage, sorted: bool)
+    requires
+        is_right(q, t, stage, sorted),
+        stage.is is Search,
+    ensures
+        !tags(q),
+{
+    reveal(is_right);
+}
+
 /// One stage more, after ones of which some are a `sort` or none is.
 proof fn lemma_stage_more(
     q: Asked,
@@ -2335,19 +2424,15 @@ proof fn lemma_stage_more(
             &&& is.given == next.given
         }),
         stage.is is Search ==> !tags(q),
-    decreases stage, 2nat,
+    decreases stage, 2nat, 1nat,
 {
-    reveal(keeps_to);
-    reveal(is_right);
-    reveal(may_step);
-    reveal(shape_of_step);
-    reveal(has_step);
-    let made = after_stage(q, before, stage);
-    lemma_same_shape(q, was, before, stage);
     if sorted || stage.is is Sort {
-        lemma_along(q, before, allowed, stage);
+        lemma_stage_sorted(q, was, before, allowed, stage, sorted);
     } else {
-        lemma_blends_itself(made.may);
+        lemma_stage_plain(q, was, before, allowed, stage, sorted);
+    }
+    if stage.is is Search {
+        lemma_search_untagged(q, before, stage, sorted);
     }
 }
 

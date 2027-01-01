@@ -640,7 +640,6 @@ proof fn lemma_null_beside_members(q: Asked, lc: Option<Value>)
 /// a null, and the row is dropped.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
-#[verifier::spinoff_prover]
 proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: Expr)
     requires
         e.says matches Says::Among(op, a, Set::Listed(of)) && op@ == "in"@ && *a == x && of@.len()
@@ -1130,7 +1129,6 @@ proof fn lemma_min_in_admin(q: Asked)
 /// `x=s contains_cs "MIN"` false.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
-#[verifier::spinoff_prover]
 proof fn lemma_contains_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
     requires
         compares(e, "contains"@, x, y) || compares(e, "contains_cs"@, x, y),
@@ -1166,7 +1164,6 @@ proof fn lemma_contains_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
 /// `D | project i, x=s startswith "ad"`: true of "ADMIN-x y", in any case.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
-#[verifier::spinoff_prover]
 proof fn lemma_starts_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
     requires
         compares(e, "startswith"@, x, y),
