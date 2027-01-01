@@ -124,10 +124,11 @@ use vstd::prelude::*;
 use crate::esql::fits::everywhere;
 #[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
-    Asked, Column, Columns, argument_ids, as_truth, as_value, call_type, called, cast_type,
-    cast_value, column_name, comparison, ecs_type, holds, joined_type, kept, mapped, mapping_id,
-    meet, minus_value, one_column, opaque, operand_name, operate, row_free, single, source_at,
-    stored, type_of, uncased, upper, value, whole_type,
+    Asked, Column, Columns, argument_ids, as_truth, as_value, call_of, called, case_value, cast_of,
+    cast_type, column_name, compared, comparison, ecs_type, holds, is_casing, joined_type, kept,
+    mapped, mapping_id, meet, negate_if, negated, one_column, opaque, operand_name, operate,
+    order_id, row_free, single, source_at, stored, text_literal, type_of, uncased, upper, value,
+    whole_type,
 };
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
@@ -2021,8 +2022,7 @@ pub open spec fn over_type(cols: Columns, of: Expr) -> Ty
         Says::Call(c) => if c.kind is Aggregate {
             aggregate_type(cols, c)
         } else {
-            let types = over_types(cols, of, c.args@.len());
-            call_type(c.name@, types, first_typed(types))
+            call_of(c.name@, over_types(cols, of, c.args@.len()))
         },
         Says::Chain(first, rest) => over_chain_type(cols, of, rest@.len()),
         Says::Cast(x, name) => cast_type(name@, over_type(cols, *x)),
@@ -2056,19 +2056,6 @@ pub open spec fn over_chain_type(cols: Columns, of: Expr, n: nat) -> Ty
             joined_type(over_chain_type(cols, of, (n - 1) as nat), over_type(cols, rest@[n - 1].1))
         },
         _ => Ty::Unknown,
-    }
-}
-
-/// The first type that is not that of a null.
-pub open spec fn first_typed(types: Seq<Ty>) -> Ty
-    decreases types.len(),
-{
-    if types.len() == 0 {
-        Ty::Null
-    } else if types[0] is Null {
-        first_typed(types.skip(1))
-    } else {
-        types[0]
     }
 }
 
@@ -2108,8 +2095,18 @@ pub open spec fn over_value(
             value(q, of)
         } else {
             match of.says {
-                Says::Minus(x) => minus_value(q, *x, over_value(t, cols, row, keys_of, said, *x)),
-                Says::Cast(x, _) => cast_value(q, of, over_value(t, cols, row, keys_of, said, *x)),
+                Says::Minus(x) => negated(
+                    q,
+                    over_type(cols, *x),
+                    over_value(t, cols, row, keys_of, said, *x),
+                ),
+                Says::Cast(x, name) => cast_of(
+                    q,
+                    of,
+                    name@,
+                    over_type(cols, *x),
+                    over_value(t, cols, row, keys_of, said, *x),
+                ),
                 Says::Chain(first, rest) => over_chain(
                     t,
                     cols,
@@ -2145,16 +2142,33 @@ pub open spec fn over_value(
                     ),
                 ),
                 Says::Compare(op, left, right) => as_value(
-                    comparison(
-                        q,
-                        op,
-                        *left,
-                        *right,
-                        over_value(t, cols, row, keys_of, said, *left),
-                        over_value(t, cols, row, keys_of, said, *right),
-                        uncased(q, *left),
-                        uncased(q, *right),
-                    ),
+                    if is_casing(*left) || is_casing(*right) {
+                        comparison(
+                            q,
+                            op,
+                            *left,
+                            *right,
+                            over_value(t, cols, row, keys_of, said, *left),
+                            over_value(t, cols, row, keys_of, said, *right),
+                            uncased(q, *left),
+                            uncased(q, *right),
+                        )
+                    } else {
+                        negate_if(
+                            op is Ne,
+                            compared(
+                                q,
+                                op,
+                                over_value(t, cols, row, keys_of, said, *left),
+                                over_type(cols, *left),
+                                text_literal(*left),
+                                over_value(t, cols, row, keys_of, said, *right),
+                                over_type(cols, *right),
+                                text_literal(*right),
+                                order_id(q, *left, *right),
+                            ),
+                        )
+                    },
                 ),
                 Says::Not(x) => as_value(
                     not(as_truth(over_value(t, cols, row, keys_of, said, *x))),
@@ -2262,9 +2276,15 @@ pub open spec fn over_case(
         Says::Call(c) => if i >= c.args@.len() {
             Value::Missing
         } else if i == c.args@.len() - 1 {
-            over_value(t, cols, row, keys_of, said, c.args@[i as int])
+            case_value(
+                over_type(cols, of),
+                over_value(t, cols, row, keys_of, said, c.args@[i as int]),
+            )
         } else if as_truth(over_value(t, cols, row, keys_of, said, c.args@[i as int])) is True {
-            over_value(t, cols, row, keys_of, said, c.args@[i as int + 1])
+            case_value(
+                over_type(cols, of),
+                over_value(t, cols, row, keys_of, said, c.args@[i as int + 1]),
+            )
         } else {
             over_case(t, cols, row, keys_of, said, of, i + 2)
         },

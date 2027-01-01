@@ -21,11 +21,11 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{
-    Moves, apart, drops, is_moved, keeps_say, kept_as, kept_row, known_to, lemma_doubled_one,
-    lemma_gives_drop, lemma_gives_keep, lemma_keep_made, lemma_like_stored, lemma_map_read,
-    lemma_map_remakes, lemma_same_remakes, lemma_sort_own, map_read, named_turns, no_names,
-    own_column, project_step, remakes, row_maker, same_row, sayable, sets_say, standing, starred,
-    texts_in, tidy, tidy_row,
+    Moves, apart, dropped_step, drops, is_moved, keeps_say, kept_as, kept_row, known_to,
+    lemma_doubled_one, lemma_gives_drop, lemma_gives_dropped, lemma_gives_keep, lemma_keep_made,
+    lemma_like_stored, lemma_map_read, lemma_map_remakes, lemma_same_remakes, lemma_sort_own,
+    map_read, named_turns, no_names, own_column, project_step, remakes, row_maker, same_row,
+    sayable, sets_say, standing, starred, texts_in, tidy, tidy_row,
 };
 use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
@@ -840,6 +840,11 @@ impl Lower<'_> {
                             series,
                             turned(by, then(may, standing(project_step(of@, false)))),
                         ) && tidy(r.formal(), h, cols_of(final(self).env))
+                &&& forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
+                    gives(plan.formal(), h, cols_of(old(self).env), series, may)
+                        && tidy(plan.formal(), h, cols_of(old(self).env))
+                        ==> gives(r.formal(), h, cols_of(final(self).env), series, then(may, dropped_step(of@)))
             },
     )]
     pub(super) fn drop_columns(&mut self, plan: Plan, at: ByteSpan, of: &[Pattern]) -> Plan {
@@ -1874,6 +1879,15 @@ proof fn lemma_drop_node(
                 series,
                 turned(by, then(may, standing(project_step(of, false)))),
             ) && tidy(node, h, projected_columns(cols, piece_texts(of), false)),
+        forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols, series, may)]
+            gives(input, h, cols, series, may) && tidy(input, h, cols) ==> gives(
+                node,
+                h,
+                projected_columns(cols, piece_texts(of), false),
+                series,
+                then(may, dropped_step(of)),
+            ),
 {
     let naming = means::Naming { names: texts_in(drop), like: texts_in(likes) };
     let set: Moves = Seq::empty();
@@ -1919,6 +1933,17 @@ proof fn lemma_drop_node(
         turned(by, then(may, standing(project_step(of, false)))),
     ) && tidy(node, h, projected_columns(cols, piece_texts(of), false)) by {
         lemma_gives_drop(input, node, of, naming, h, cols, series, by, may);
+    }
+    assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols, series, may)]
+        gives(input, h, cols, series, may) && tidy(input, h, cols) implies gives(
+        node,
+        h,
+        projected_columns(cols, piece_texts(of), false),
+        series,
+        then(may, dropped_step(of)),
+    ) by {
+        lemma_gives_dropped(input, node, of, naming, h, cols, series, may);
     }
 }
 

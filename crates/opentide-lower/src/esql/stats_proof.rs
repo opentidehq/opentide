@@ -1169,7 +1169,7 @@ proof fn lemma_folded_parts(a: Expr, of: Expr)
 
 /// The parts of an aggregate that is proved: itself, and those of what it reads, of which
 /// none is an aggregate.
-proof fn lemma_parts_of(a: Expr, e: Expr)
+pub(super) proof fn lemma_parts_of(a: Expr, e: Expr)
     requires
         agg_proved(e),
         part_of(a, e),

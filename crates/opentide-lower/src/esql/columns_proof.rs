@@ -1682,8 +1682,109 @@ pub(super) proof fn lemma_gives_drop(
     lemma_tidy_remade(input, node, made, h, cols, after);
 }
 
+/// `DROP`, of the rows as they are: each without the columns that the `map` drops.
+pub(super) open spec fn dropped_step(of: Seq<Pattern>) -> spec_fn(Flow, Flow) -> bool {
+    |before: Flow, after: Flow|
+        exists|drop: means::Naming|
+            {
+                &&& #[trigger] drops(before.cols, piece_texts(of), drop)
+                &&& after.cols == projected_columns(before.cols, piece_texts(of), false)
+                &&& after.series == before.series
+                &&& after.rows == before.rows.map_values(
+                    remade_tuple(row_maker(Seq::empty(), None, drop)),
+                )
+            }
+}
+
+/// The same of a table that no `SORT` left its keys in.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_gives_dropped(
+    input: Json,
+    node: Json,
+    of: Seq<Pattern>,
+    drop: means::Naming,
+    h: How,
+    cols: Columns,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(input, h, cols, series, may),
+        tidy(input, h, cols),
+        drops(cols, piece_texts(of), drop),
+        forall|p: means::Plan| #[trigger]
+            says_plan(node, p) ==> map_read(p, input, Seq::empty(), None, drop),
+    ensures
+        gives(
+            node,
+            h,
+            projected_columns(cols, piece_texts(of), false),
+            series,
+            then(may, dropped_step(of)),
+        ),
+{
+    hide(row_maker);
+    let made = row_maker(Seq::empty(), None, drop);
+    let pieces = piece_texts(of);
+    let after = projected_columns(cols, pieces, false);
+    lemma_map_remakes(input, node, h, Seq::empty(), None, drop);
+    reveal(gives);
+    reveal(tidy);
+    reveal(remakes);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(node, p) && is_read(h, w) implies #[trigger] gives_so(
+        p,
+        h,
+        w,
+        at,
+        after,
+        series,
+        then(may, dropped_step(of)),
+    ) by {
+        assert(is_remade(p, w, at, input, made));
+        let (q, there) = choose|q: means::Plan, there: Scope|
+            says_plan(input, q) && table(w, p, at) == match #[trigger] table(w, q, there) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok(rows.map_values(remade_tuple(made))),
+            };
+        assert(gives_so(q, h, w, there, cols, series, may));
+        let rows = table(w, q, there)->Ok_0;
+        let out = rows.map_values(remade_tuple(made));
+        assert forall|k: int| 0 <= k < out.len() implies singles_hold(
+            asked(h.t, after, (#[trigger] out[k]).row),
+        ) by {
+            assert(tidy_row(cols, rows[k].row));
+            lemma_drop_row(h.t, Seq::empty(), cols, pieces, drop, rows[k].row);
+            assert(singles_hold(asked(h.t, cols, rows[k].row)));
+        }
+        let (before, now) = (Flow { cols, rows, series }, Flow { cols: after, rows: out, series });
+        assert(drops(before.cols, piece_texts(of), drop));
+        assert(now.rows == before.rows.map_values(
+            remade_tuple(row_maker(Seq::empty(), None, drop)),
+        ));
+        assert(dropped_step(of)(before, now));
+        assert(may(before));
+        assert(then(may, dropped_step(of))(now));
+    }
+}
+
+/// A plan whose rows are tidy gives tidy rows in a module of more plans.
+pub(super) proof fn lemma_tidy_more(j: Json, h: How, more: How, cols: Columns)
+    requires
+        more.t == h.t,
+        h.named.is_prefix_of(more.named),
+        tidy(j, h, cols),
+    ensures
+        tidy(j, more, cols),
+{
+    reveal(tidy);
+    assert forall|w: World| #[trigger] super::staged::is_read(more, w) implies is_read(h, w) by {
+        super::staged::lemma_read_less(h, more, w);
+    }
+}
+
 /// The columns that a `DROP` leaves are apart.
-proof fn lemma_dropped_apart(cols: Columns, of: Seq<Seq<Text>>)
+pub(super) proof fn lemma_dropped_apart(cols: Columns, of: Seq<Seq<Text>>)
     requires
         apart(cols),
     ensures

@@ -1465,7 +1465,7 @@ fn no_columns() -> Env {
     ensures
         r == exists|k: int| 0 <= k < names@.len() && (#[trigger] names@[k])@ == name@,
 )]
-fn has(names: &[String], name: &str) -> bool {
+pub(super) fn has(names: &[String], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

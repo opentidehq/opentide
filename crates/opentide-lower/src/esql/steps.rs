@@ -159,7 +159,8 @@ use super::stats_named;
 use super::stats_named::inline::{inline_lowered, knows_lists};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{
-    alike_cols, covers_over, over_ready, over_step, singles_bounded, split_so,
+    alike_cols, covers_over, covers_split, over_ready, over_step, singles_bounded, split_so,
+    widened,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{stats_cols, stats_ready, stats_step};
@@ -173,9 +174,9 @@ use super::turned_proof::sort_step;
 use super::unsorted_proof::events_mind_no_sort;
 #[cfg(verus_keep_ghost)]
 use super::windowed_proof::inline_cols;
+use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, says_plan};
 use crate::words::BoxRows;
@@ -1574,14 +1575,21 @@ proof fn lemma_over_fewer(
     ensures
         covers_over(j, h, cols, of, less),
 {
-    assert forall|inner: Stats, after: Seq<Field>, places: Seq<int>, mid: Flow|
-        #![trigger split_so(h.t.text, of, inner, after, places), then(less, stats_step(h.t, inner))(mid)]
-        split_so(h.t.text, of, inner, after, places) && then(less, stats_step(h.t, inner))(
-            mid,
-        ) implies then(may, stats_step(h.t, inner))(mid) by {
+    assert forall|wide: Stats, inner: Stats, after: Seq<Field>, places: Seq<int>|
+        #![trigger widened(h.t.text, of, wide), split_so(h.t.text, wide, inner, after, places)]
+        widened(h.t.text, of, wide) && split_so(
+            h.t.text,
+            wide,
+            inner,
+            after,
+            places,
+        ) implies covers_split(j, h, cols, inner, after, less) by {
+        assert(covers_split(j, h, cols, inner, after, may));
         let step = stats_step(h.t, inner);
-        let before = choose|before: Flow| #[trigger] less(before) && step(before, mid);
-        assert(may(before));
+        assert forall|mid: Flow| #[trigger] then(less, step)(mid) implies then(may, step)(mid) by {
+            let before = choose|before: Flow| #[trigger] less(before) && step(before, mid);
+            assert(may(before));
+        }
     }
 }
 
