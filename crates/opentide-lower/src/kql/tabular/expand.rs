@@ -118,7 +118,7 @@ fn each_kept(
     } else {
         let lists = kept
             .iter()
-            .map(|(list, name)| (list.clone(), Term::held(name)));
+            .map(|(list, name)| (list.clone(), Term::held(name, None)));
         plan.map(lists.collect())
     };
     let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
@@ -219,6 +219,7 @@ impl Kql<'_> {
     fn read_lists(
         &mut self,
         table: &Table,
+        copies: &Copies,
         of: &Expand,
         rewrites: bool,
     ) -> Vec<(Option<Item>, Option<Type>)> {
@@ -230,7 +231,9 @@ impl Kql<'_> {
                 Gives::Unnamed(of) => self.title(of, &Row::of(table)),
                 Gives::Several(..) => None,
             });
-            read.push((self.items([item], &mut Row::of(table)).pop(), *to));
+            let mut row = Row::of(table);
+            row.copies = Some(copies);
+            read.push((self.items([item], &mut row).pop(), *to));
         }
         let columns = self.with_told(table, of, own.iter().flatten());
         let names = list_names(&columns, &own, of.index.as_ref(), rewrites);
@@ -274,7 +277,7 @@ impl Kql<'_> {
         let mut copies = std::mem::take(&mut table.copies);
         // And each is read of the row as it came: the type that one is given is that
         // of its elements, not of the list that another names.
-        let read = self.read_lists(&table, of, stage == "mv-expand");
+        let read = self.read_lists(&table, &copies, of, stage == "mv-expand");
         // One plain column of lists of a closed table: the expansion that is proved.
         if stage == "mv-apply"
             && let Some((Some(made), _)) = read.first()
@@ -492,7 +495,7 @@ impl Kql<'_> {
         // elements that tell a list of one.
         let mut read = Vec::new();
         let mut exact = Vec::new();
-        for (made, to) in self.read_lists(&table, of, false) {
+        for (made, to) in self.read_lists(&table, &table.copies, of, false) {
             let Some(made) = made else { continue };
             if table.find(&made.name).is_some() || made.plain {
                 gone.push(made.name.clone());
@@ -597,7 +600,7 @@ impl Kql<'_> {
                 let term = if exact.contains(param) {
                     held::elements_back(&column)
                 } else if read.contains(param) {
-                    Term::held(&column)
+                    Term::held(&column, None)
                 } else {
                     Term::field(&column, None)
                 };
