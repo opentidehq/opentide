@@ -392,6 +392,7 @@ pub open spec fn opening(c: Text) -> Opening {
         missing: DropKeep::Keep,
         empty: DropKeep::Drop,
         maps: Maps::One,
+        most: None,
     }
 }
 
