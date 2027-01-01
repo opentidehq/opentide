@@ -1191,8 +1191,9 @@ pub(in crate::kql) open spec fn list_or(kind: Unlisted, v: Value) -> Value {
 /// What such an argument comes to, of this type, where the query writes this constant or
 /// none. A value of no loose type is never a list, and KQL refuses the call.
 ///
-/// Of what is no constant both the value and [`list_or`] of it are allowed: a column does not
-/// tell a list of one from its value, which a module can't, so a column's value stays.
+/// Of what is no constant both the value and [`list_or`] of it are allowed: a column whose
+/// lists are not known gives a list of one as its element, and the meaning does not know which
+/// column that is.
 pub(in crate::kql) open spec fn as_listed(
     kind: Unlisted,
     a: Comes,

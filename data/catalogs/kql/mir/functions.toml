@@ -810,7 +810,7 @@ takes = ["dynamic"]
 gives = "dynamic"
 term = '{"call": "list_concat", "args": [{"args": 0}]}'
 status = "measured"
-source = "Asked: what is no list counts as `[]`. Not so: the nulls of the lists are left out, and it is `[]`, not null, where no argument is a list. https://learn.microsoft.com/kusto/query/array-concat-function"
+source = "What is no list counts as `[]`. Unlike Kusto, nulls within lists are left out, and no list gives `[]`. https://learn.microsoft.com/kusto/query/array-concat-function"
 
 [[row]]
 of = "function"

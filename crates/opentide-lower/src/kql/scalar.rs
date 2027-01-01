@@ -2050,3 +2050,31 @@ fn lists_known(row: &Row<'_>, name: &str, within: bool) -> bool {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{looks, reads_stored};
+
+    /// A function that only looks at a list asks nothing of the lists within it; one that
+    /// passes its elements on does.
+    #[test]
+    fn what_looks_at_a_list_asks_for_its_own_alone() {
+        for name in [
+            "array_length",
+            "bag_keys",
+            "strcat_array",
+            "set_has_element",
+        ] {
+            assert!(reads_stored(name, 0) && looks(name, 0) && !looks(name, 1));
+        }
+        for name in [
+            "array_concat",
+            "set_union",
+            "bag_pack",
+            "pack_array",
+            "tostring",
+        ] {
+            assert!(reads_stored(name, 0) && !looks(name, 0));
+        }
+    }
+}
