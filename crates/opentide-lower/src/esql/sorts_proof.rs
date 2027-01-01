@@ -60,6 +60,7 @@ verus! {
 /// or none of them and the end cuts none of the rows. An `INLINE STATS` keeps the order, as an
 /// `EVAL` does. Each branch of a `FORK` has its rows in that order, and where a branch has none
 /// of these commands, so has what comes behind it.
+#[verifier::opaque]
 pub(super) open spec fn sort_left(rest: Seq<Step>, most: Option<u32>, last_cut: u32) -> bool
     decreases rest.len(),
 {

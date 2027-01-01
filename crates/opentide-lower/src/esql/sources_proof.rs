@@ -233,16 +233,25 @@ pub(super) open spec fn from_may(t: Told, of: Source) -> spec_fn(Flow) -> bool {
 proof fn lemma_own_names()
     ensures
         own("$time"@) && own("$arrived"@) && own("$id"@) && own("$source"@),
-        !sort_column("$time"@) && !sort_column("$id"@) && !sort_column("$source"@),
+        !super::sorted_proof::is_own("$time"@) && !super::sorted_proof::is_own("$id"@)
+            && !super::sorted_proof::is_own("$source"@),
         "$time"@ != "$arrived"@ && "$time"@ != "$id"@ && "$time"@ != "$source"@,
         "$id"@ != "$arrived"@ && "$id"@ != "$source"@ && "$source"@ != "$arrived"@,
         "@timestamp"@ != "_id"@ && "@timestamp"@ != "_index"@ && "_id"@ != "_index"@,
 {
-    letters!["$time" "$arrived" "$id" "$source" "$sort." "@timestamp" "_id" "_index"];
+    letters!["$time" "$arrived" "$id" "$source" "$sort." "$agg." "@timestamp" "_id" "_index"];
     assert("$time"@[1] == 't' && "$arrived"@[1] == 'a' && "$id"@[1] == 'i' && "$source"@[1] == 's');
     assert("$sort."@[1] == 's' && "$sort."@[3] == 'r' && "$source"@[3] == 'u');
     assert("@timestamp"@[0] == '@' && "_id"@[0] == '_' && "_index"@[0] == '_');
     assert("_id"@.len() == 3 && "_index"@.len() == 6);
+    assert("$agg."@[1] == 'a' && "$agg."@.len() == 5);
+    assert forall|s: Text| s.len() > 1 && s[1] != 'a' implies !#[trigger] "$agg."@.is_prefix_of(
+        s,
+    ) by {
+        if "$agg."@.is_prefix_of(s) {
+            assert(s[1] == "$agg."@[1]);
+        }
+    }
     if sort_column("$time"@) {
         assert("$time"@[1] == "$sort."@[1]);
     }
@@ -299,6 +308,15 @@ proof fn lemma_from_columns(of: Source, ecs: bool)
         lemma_doubled_one(a, b);
         lemma_sort_own(doubled(a));
         lemma_sort_own(doubled(b));
+    }
+    assert(apart(after)) by {
+        assert forall|name: Text| after.known.contains_key(name) implies (
+        #[trigger] after.known[name]).stored == doubled(name) || own(after.known[name].stored)
+            && !super::sorted_proof::is_own(after.known[name].stored) by {
+            if !asked.contains(name) {
+                assert(name == "@timestamp"@);
+            }
+        }
     }
 }
 

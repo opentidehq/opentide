@@ -319,7 +319,10 @@ fn ends_in_order(of: &[Pipeline]) -> Option<bool> {
 pub(super) fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Option<&'static str> {
     let mut now = most;
     let mut i = 0;
-    proof! { assert(rest@.skip(0) =~= rest@); }
+    proof! {
+        reveal(sort_left);
+        assert(rest@.skip(0) =~= rest@);
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= rest@.len(),
@@ -327,7 +330,10 @@ pub(super) fn left_out(rest: &[Step], most: Option<u32>, last_cut: u32) -> Optio
         decreases rest@.len() - i,
     ))]
     while i < rest.len() {
-        proof! { assert(rest@.skip(i as int).skip(1) =~= rest@.skip(i + 1)); }
+        proof! {
+            reveal(sort_left);
+            assert(rest@.skip(i as int).skip(1) =~= rest@.skip(i + 1));
+        }
         match &rest[i].does {
             Does::Limit(..) | Does::Expand(_) => return None,
             Does::Sort(_) => {

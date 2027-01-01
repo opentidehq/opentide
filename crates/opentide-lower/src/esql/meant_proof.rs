@@ -787,13 +787,24 @@ proof fn lemma_left_more(rest: Seq<Step>, most: Option<u32>, a: u32, b: u32)
         super::sorts_proof::sort_left(rest, most, b),
     decreases rest.len(),
 {
-    let read = rest.len() > 0 && match rest[0].does {
-        Does::Limit(..) | Does::Expand(_) | Does::Sort(_) | Does::Fork(_) | Does::Join(_) => true,
-        Does::Stats(of) => !of.is_inline,
-        _ => false,
-    };
-    if rest.len() > 0 && !read {
-        lemma_left_more(rest.skip(1), most, a, b);
+    hide(super::sorts_proof::branch_reads);
+    hide(super::sorts_proof::times);
+    hide(super::sorts_proof::some_reach_end);
+    reveal(super::sorts_proof::sort_left);
+    if rest.len() > 0 {
+        match rest[0].does {
+            Does::Limit(..) | Does::Expand(_) | Does::Sort(_) | Does::Join(_) => {},
+            Does::Stats(of) if !of.is_inline => {},
+            Does::Fork(branches) => if super::sorts_proof::some_reach_end(branches@) {
+                lemma_left_more(
+                    rest.skip(1),
+                    super::sorts_proof::times(most, branches@.len()),
+                    a,
+                    b,
+                );
+            },
+            _ => lemma_left_more(rest.skip(1), most, a, b),
+        }
     }
 }
 
