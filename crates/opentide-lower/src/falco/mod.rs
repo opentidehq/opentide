@@ -35,6 +35,8 @@ mod field;
 #[cfg(verus_keep_ghost)]
 mod fnmatch;
 #[cfg(verus_keep_ghost)]
+pub mod found;
+#[cfg(verus_keep_ghost)]
 mod globbed;
 mod host;
 #[cfg(verus_keep_ghost)]

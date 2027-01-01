@@ -328,6 +328,7 @@ fn class_end(all: &[char], from: usize) -> Option<usize> {
     ensures
         brackets(all@, from as int, r),
 )]
+#[cfg_attr(verus_keep_ghost, verifier::rlimit(60), verifier::spinoff_prover)]
 #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
 fn bracket(all: &[char], from: usize) -> Bracket {
     let mut at = from + 1;

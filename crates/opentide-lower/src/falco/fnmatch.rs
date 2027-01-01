@@ -226,6 +226,11 @@ pub open spec fn has(of: Member, b: u8, folds: bool) -> bool {
     }
 }
 
+/// Whether one of some members has a byte.
+pub open spec fn some_has(of: Seq<Member>, b: u8, folds: bool) -> bool {
+    exists|i: int| 0 <= i < of.len() && has(#[trigger] of[i], b, folds)
+}
+
 /// Whether the parts of a glob are the whole of some bytes.
 pub open spec fn finds(of: Seq<Part>, b: Seq<u8>, folds: bool) -> bool
     decreases of.len(),
@@ -242,18 +247,17 @@ pub open spec fn finds(of: Seq<Part>, b: Seq<u8>, folds: bool) -> bool
                 &&& finds(of.skip(1), b.skip(own.len() as int), folds)
             },
             Part::Run => exists|n: int|
-                0 <= n <= b.len() && #[trigger] finds(of.skip(1), b.skip(n), folds),
+                0 <= n <= b.len() && finds(of.skip(1), #[trigger] b.skip(n), folds),
             Part::One => b.len() > 0 && finds(of.skip(1), b.skip(1), folds),
             Part::Of(negated, members) => {
                 &&& b.len() > 0
-                &&& (exists|i: int|
-                    0 <= i < members.len() && has(#[trigger] members[i], b[0], folds)) != negated
+                &&& some_has(members, b[0], folds) != negated
                 &&& finds(of.skip(1), b.skip(1), folds)
             },
             Part::Dangling(members) => {
                 &&& b.len() > 0
                 &&& b[0] == 0x5b
-                &&& exists|i: int| 0 <= i < members.len() && has(#[trigger] members[i], b[0], folds)
+                &&& some_has(members, b[0], folds)
                 &&& finds(of.skip(1), b.skip(1), folds)
             },
         }
