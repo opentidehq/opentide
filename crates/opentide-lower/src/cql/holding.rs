@@ -351,7 +351,6 @@ impl Lowerer<'_> {
 
     /// `text:contains()` and the like: "tests if a specific substring is present within a
     /// given string", both "plain text, field values, or results of an expression".
-    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
