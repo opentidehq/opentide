@@ -342,7 +342,15 @@ proof fn lemma_found_pushed(columns: Seq<(Text, Type)>, name: Text, ty: Type, c:
 // ------------------------------------------------------------------ the rows
 /// A row that has its texts has them once one more column is set, to a text where it is a
 /// `string`.
-proof fn lemma_set_fits(q: Asked, t: Tabled, u: Tabled, row: Record, name: Text, ty: Type, v: Value)
+pub(in crate::kql) proof fn lemma_set_fits(
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    row: Record,
+    name: Text,
+    ty: Type,
+    v: Value,
+)
     requires
         fits_row(q, t, row),
         t.stored == Map::<Text, Text>::empty(),
@@ -560,7 +568,11 @@ proof fn lemma_items_at(
 }
 
 /// A `map` that names no column to keep or to drop leaves the row as it is.
-proof fn lemma_stays(row: Record, keep: Option<means_as::Naming>, drop: means_as::Naming)
+pub(in crate::kql) proof fn lemma_stays(
+    row: Record,
+    keep: Option<means_as::Naming>,
+    drop: means_as::Naming,
+)
     requires
         keep is None,
         drop.names.len() == 0,

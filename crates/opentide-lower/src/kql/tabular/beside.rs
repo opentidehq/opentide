@@ -75,7 +75,7 @@ fn add(names: &mut BTreeSet<String>, name: &str) {
     ensures
         r@ == name@ + number_text(n as nat),
 )]
-fn with_number(name: &str, n: u128) -> String {
+pub(super) fn with_number(name: &str, n: u128) -> String {
     format!("{name}{n}")
 }
 

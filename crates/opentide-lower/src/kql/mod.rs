@@ -27,6 +27,8 @@ mod arithmetic;
 mod beside;
 mod calling;
 mod calls;
+#[cfg(verus_keep_ghost)]
+mod cast;
 mod choosing;
 #[cfg(verus_keep_ghost)]
 mod chosen_values;
@@ -87,8 +89,12 @@ mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sourced;
 #[cfg(verus_keep_ghost)]
+mod spread;
+#[cfg(verus_keep_ghost)]
 mod staged;
 mod tabular;
+#[cfg(verus_keep_ghost)]
+mod tagged;
 mod texts;
 mod told_calls;
 mod told_times;
