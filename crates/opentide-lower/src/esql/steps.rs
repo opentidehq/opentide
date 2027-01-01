@@ -25,8 +25,8 @@ use super::asked_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::chained_proof::{
-    fields_mind_no_sort, lemma_eval_turned, lemma_gives_tidied, lemma_tidy_given,
-    lemma_where_turned, minds_no_sort, stood, tidied, tidy_flow,
+    fields_flat, lemma_eval_turned, lemma_gives_tidied, lemma_tidy_given, lemma_where_turned,
+    stood, tidied, tidy_flow,
 };
 #[cfg(verus_keep_ghost)]
 use super::columns::{carries, says_all, stages_clauses};
@@ -68,6 +68,8 @@ use super::stages::{Flow, Told, all_named, all_read};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
+use super::unsorted_proof::events_mind_no_sort;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{From, Keys, Limit, Order, Plan, Term};
 #[cfg(verus_keep_ghost)]
@@ -106,12 +108,12 @@ pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
 pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, way: Way) -> bool {
     let cols = cols_of(l.env);
     match step.does {
-        Does::Where(c) => covers(input, h, cols, c) && minds_no_sort(h.t, cols, c),
+        Does::Where(c) => covers(input, h, cols, c) && events_mind_no_sort(h.t, cols, c),
         Does::Eval(of) => {
             &&& eval_given(h, l, of@)
             &&& eval_static(h.t, cols, of@, way.flags)
             &&& covers_eval(input, h, cols, of@, way.flags)
-            &&& fields_mind_no_sort(h.t, cols, of@, way.flags)
+            &&& fields_flat(h.t, cols, of@, way.flags)
         },
         Does::Sort(keys) => way.left || keys_static(h.t, cols, keys@, way.flags) && covers_sort(
             input,
