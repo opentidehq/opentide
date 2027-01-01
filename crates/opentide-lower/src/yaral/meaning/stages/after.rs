@@ -9,7 +9,8 @@
 //!   each distinct combination of values" (deduplication); which row of each is kept the engine
 //!   picks.
 //! - `order` sorts the rows and `limit` cuts them (profile, "order"); a rule states no order, and
-//!   rows that tie stand as the engine picks.
+//!   rows that tie stand as the engine picks. Where a value that is missing stands in an
+//!   ascending order no page says (open `missing_order`).
 //! - "These keywords only alter how data is displayed; they don't change the underlying search
 //!   logic" (select and unselect): a stage's rows are not cut by them.
 //! - "Stage fields correspond with the stage's `match` and `outcome` variables"; "The
@@ -25,7 +26,8 @@
 //! `graph_append` and `graph_override` (profile, "section" and "setup"), `suppression_window`
 //! (profile, "option"), a window that no page has, a window over the rows of a stage, whose
 //! time no page gives, a search that windows the entity graph (the tree does not keep `first`),
-//! and a window anchored to a detection.
+//! a window anchored to a detection, and a `limit`, a `dedup` or an option written more than
+//! once, of which no page says which counts.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -354,8 +356,8 @@ pub open spec fn whole_field(q: Asked, path: Path) -> Value {
     }
 }
 
-/// The value of a thing that `dedup`, `order` or `select` names on a row: of a field of an
-/// event, what [`whole_field`] says; of anything else what it is there.
+/// The value of a thing that `select` shows on a row: of a field of an event, what
+/// [`whole_field`] says; of anything else what it is there.
 pub open spec fn listed_value(f: Found, part: Part) -> Value {
     match part.is {
         Kind::Field(path) => if !f.asked.grouped && f.asked.of.contains_key(path.of@) {
@@ -367,9 +369,11 @@ pub open spec fn listed_value(f: Found, part: Part) -> Value {
     }
 }
 
-/// The key of the values of some parts on a row.
+/// The key of the values of some parts on a row, by which `order` sorts: each is the value of
+/// the expression, also of one key of a map. That the whole of a map or of a repeated field is
+/// taken ([`whole_field`]) the page says of what `select` and `unselect` show.
 pub open spec fn key_on(f: Found, parts: Seq<Part>) -> Seq<Key> {
-    as_keys(parts.map_values(|p: Part| listed_value(f, p)))
+    as_keys(parts.map_values(|p: Part| value(f.asked, p, 0)))
 }
 
 /// Whether a part is a repeated field of an event on a row.
@@ -387,9 +391,9 @@ pub open spec fn unique_value(f: Found, part: Part) -> Value {
     if is_list_of_event(f, part) {
         boxed(f.asked, part)
     } else if search_ignores(f.asked) && typing(f.asked, part) is Text {
-        folded(listed_value(f, part))
+        folded(value(f.asked, part, 0))
     } else {
-        listed_value(f, part)
+        value(f.asked, part, 0)
     }
 }
 
@@ -430,7 +434,10 @@ pub open spec fn sorts(query: Query) -> Seq<(Part, bool)> {
 }
 
 /// Which of two rows comes first by the values they are sorted by: the first that differ decide.
-pub open spec fn stands(a: Seq<Key>, b: Seq<Key>, down: Seq<bool>) -> Order
+/// A value that is missing is less than each other, so it is last where the greatest comes
+/// first. In an ascending order no page says where it stands: before the others, or behind
+/// them (open `missing_order`).
+pub open spec fn stands(env: Env, a: Seq<Key>, b: Seq<Key>, down: Seq<bool>) -> Order
     decreases down.len(),
 {
     if down.len() == 0 || a.len() == 0 || b.len() == 0 {
@@ -438,8 +445,11 @@ pub open spec fn stands(a: Seq<Key>, b: Seq<Key>, down: Seq<bool>) -> Order
     } else {
         let here = keys(a[0], b[0]);
         if here is Tied {
-            stands(a.skip(1), b.skip(1), down.skip(1))
-        } else if down[0] {
+            stands(env, a.skip(1), b.skip(1), down.skip(1))
+        } else if down[0] || ((a[0] is Missing || b[0] is Missing) && second(
+            env,
+            "yaral:missing_order"@,
+        )) {
             opentide_semantics::value::turned(here)
         } else {
             here
@@ -448,9 +458,15 @@ pub open spec fn stands(a: Seq<Key>, b: Seq<Key>, down: Seq<bool>) -> Order
 }
 
 /// Whether rows with these sort values are in order when taken as `at` says.
-pub open spec fn is_sorted_by(found: Seq<Seq<Key>>, down: Seq<bool>, at: Seq<int>) -> bool {
+pub open spec fn is_sorted_by(
+    env: Env,
+    found: Seq<Seq<Key>>,
+    down: Seq<bool>,
+    at: Seq<int>,
+) -> bool {
     forall|i: int, j: int|
         0 <= i < j < at.len() ==> !(stands(
+            env,
             found[#[trigger] at[i]],
             found[#[trigger] at[j]],
             down,
@@ -464,9 +480,8 @@ pub open spec fn is_in_order(ctx: Ctx, before: Seq<Found>, after: Seq<Found>) ->
     let down = by.map_values(|s: (Part, bool)| s.1);
     let found = before.map_values(|f: Found| key_on(f, parts));
     exists|at: Seq<int>| #[trigger]
-        is_order(at, before.len()) && is_sorted_by(found, down, at) && after == at.map_values(
-            |i: int| before[i],
-        )
+        is_order(at, before.len()) && is_sorted_by(ctx.base.env, found, down, at) && after
+            == at.map_values(|i: int| before[i])
 }
 
 /// The first rows that each `limit` leaves.
@@ -521,7 +536,8 @@ pub open spec fn pivots_on_a_detection(ctx: Ctx) -> bool {
 /// Whether a query has what is not translated, whose rows are the vendor's: a `left join` or
 /// `right join`, `graph_append` or `graph_override`, `suppression_window`, a window that no page
 /// has, a window over the rows of a stage, which have no time a page gives, a search that windows
-/// the entity graph, and a window anchored to a detection.
+/// the entity graph, and a window anchored to a detection. So are the rows of a query that
+/// writes `limit`, `dedup` or one option twice: no page says which of them counts.
 pub open spec fn is_vendors(ctx: Ctx) -> bool {
     let query = ctx.query;
     ||| exists|i: int| 0 <= i < query.events@.len() && (#[trigger] query.events@[i]).says is Outer
@@ -535,6 +551,15 @@ pub open spec fn is_vendors(ctx: Ctx) -> bool {
         && w.seconds is None) || reads_a_stage(ctx))
     ||| windows_the_graph(ctx)
     ||| pivots_on_a_detection(ctx)
+    ||| query.limit@.len() + (if query.limit_unsaid {
+        1int
+    } else {
+        0int
+    }) > 1
+    ||| query.dedup@.len() > 1
+    ||| exists|i: int, j: int|
+        0 <= i < j < query.options@.len() && (#[trigger] query.options@[i]).name@ == (
+        #[trigger] query.options@[j]).name@
 }
 
 /// Whether these may be the rows of a rule, search or stage before `select` and `unselect`.

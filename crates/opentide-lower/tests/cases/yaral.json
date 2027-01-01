@@ -19619,5 +19619,134 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a missing value may sort first in an ascending order",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $r = max(100 / network.sent_bytes)\norder:\n  $r asc\nlimit:\n  1\n",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "No page says where a missing value stands in an ascending order; here before the others, as GoogleSQL has it.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 4
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:missing_order": 0
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "y"
+   }
+  ]
+ },
+ {
+  "name": "a missing value may sort last in an ascending order",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $r = max(100 / network.sent_bytes)\norder:\n  $r asc\nlimit:\n  1\n",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "No page says where a missing value stands in an ascending order; here behind the others.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 4
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:missing_order": 1
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "x",
+    "r": 25.0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an option given twice makes the query a box",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n  condition:\n    $e\n  options:\n    allow_zero_values = true\n    allow_zero_values = false\n}",
+  "covers": [
+   "section::options",
+   "option::allow_zero_values"
+  ],
+  "says": "hand",
+  "source": "The page does not say which of two settings of one option counts.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral.options": {
+     "else": []
+    }
+   }
+  },
+  "ids": [],
+  "quiet": true
+ },
+ {
+  "name": "a search that groups may ignore letter case in its condition",
+  "query": "$h = principal.hostname\nmatch:\n  $h\noutcome:\n  $n = count(metadata.id)\ncondition:\n  $h = \"ABC\"\n",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "abc"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  },
+  "rows": [
+   {
+    "h": "abc",
+    "n": 1
+   }
+  ],
+  "quiet": true
  }
 ]

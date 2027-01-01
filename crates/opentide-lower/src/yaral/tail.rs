@@ -32,9 +32,9 @@ use super::fits::{grows, proved_in};
 use super::meaning::stages::after::{is_kept_field, sorts};
 #[cfg(verus_keep_ghost)]
 use super::page::{
-    dedup_step, is_the_order, lemma_grows_aside, lemma_limits_on, lemma_one_key_more,
-    lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered, no_repeated_key,
-    order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
+    dedup_step, is_missing_place, is_the_order, lemma_grows_aside, lemma_limits_on,
+    lemma_one_key_more, lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered,
+    no_repeated_key, order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::{
@@ -947,10 +947,10 @@ impl Lowering<'_, '_> {
                 proof_decl! { let ghost made = term; }
                 let dir = if *down { Dir::Desc } else { Dir::Asc };
                 cut.0
-                    .push((term.again(), Choice::of(dir), Choice::of(Place::Last)));
+                    .push((term.again(), Choice::of(dir), self.missing_place(*down)));
                 order
                     .0
-                    .push((term, Choice::of(dir), Choice::of(Place::Last)));
+                    .push((term, Choice::of(dir), self.missing_place(*down)));
                 proof! {
                     if proved {
                         let one = section.by@[i as int];
@@ -1014,6 +1014,21 @@ impl Lowering<'_, '_> {
             n += 1;
         }
         cut
+    }
+
+    /// Where a value that is missing stands in a key of `order`: last where the greatest
+    /// comes first. In an ascending order no page says it (open `missing_order`): first, as
+    /// GoogleSQL has it, or last.
+    #[verus_spec(r =>
+        ensures
+            is_missing_place(self.profile.says().language, r.formal(), down),
+    )]
+    fn missing_place(&self, down: bool) -> Choice<Place> {
+        if down {
+            return Choice::of(Place::Last);
+        }
+        let why = self.profile.unknown("missing_order");
+        Choice::open(&why, Place::First, Place::Last)
     }
 
     /// `select` and `unselect`.

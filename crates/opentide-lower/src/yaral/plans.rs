@@ -122,7 +122,8 @@ verus! {
 
 /// Whether `options` keeps what has a zero value: the last value that it gives
 /// `allow_zero_values` is `true`, in any case of its letters. The meaning's `allows_zero` holds
-/// then; it takes any `true`, and no page says what two settings do (opentide#6025).
+/// then. It takes any `true`: two settings are a box ([`Lowering::refused_events`]), whose rows
+/// are the vendor's.
 pub(super) open spec fn zeros_kept(query: Query) -> bool {
     option_said(query.options@, "allow_zero_values"@) matches Some(v) && fold(Case::Ascii, v.1@)
         == "true"@
@@ -987,6 +988,9 @@ impl Lowering<'_, '_> {
             ("yaral.limit", "several `limit` sections")
         } else if parts.dedup.len() > 1 {
             ("yaral.dedup", "several `dedup` sections")
+        } else if twice(parts.options.iter().map(|option| option.name.clone())) {
+            // No page says which of them counts.
+            ("yaral.options", "an option given twice")
         } else {
             return None;
         };

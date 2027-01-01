@@ -1006,8 +1006,12 @@ proof fn a_group_is_known_by_its_fields(a: Call, b: Call)
 proof fn a_search_folds_all_of_unicode(q: Asked)
     ensures
         !q.search ==> case_of_sides(q, false, Typing::Text, Typing::Text) == Case::Exact,
-        q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@)
-            ==> case_of_sides(q, false, Typing::Text, Typing::Text) == Case::Simple,
+        q.search && crate::told::second(q.env, "yaral:search_case"@) ==> case_of_sides(
+            q,
+            false,
+            Typing::Text,
+            Typing::Text,
+        ) == Case::Simple,
         case_of_sides(q, true, Typing::Text, Typing::Text) == folding(q),
 {
 }

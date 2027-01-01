@@ -205,6 +205,10 @@ name = "trimmed_space"
 reason = "The page says that the trim functions remove white space and the characters of the second argument, and no example has white space that the argument does not name."
 
 [[open]]
+name = "missing_order"
+reason = "No page says where a value that is missing stands in an ascending order: before the others, as GoogleSQL has it, or behind them."
+
+[[open]]
 name = "bad_time"
 reason = "No page says what `timestamp.as_unix_seconds` gives for a text that is not a time."
 

@@ -349,6 +349,13 @@ pub(super) proof fn lemma_selected_rows(
             let f = found[i];
             let vs = values(rows[i].row);
             assert(vs == listed(f, parts));
+            assert(listed_ready(first, ctx, f, parts));
+            assert forall|k: int| 0 <= k < parts.len() implies #[trigger] vs[k] == listed_value(
+                f,
+                parts[k],
+            ) by {
+                assert(ready(first, ctx, f.asked, parts[k], 0));
+            }
             let made = out[i].row;
             assert(made == set_on(rows[i].row, xs, Some(just(names)), nothing(), vs));
             assert forall|c: Text|

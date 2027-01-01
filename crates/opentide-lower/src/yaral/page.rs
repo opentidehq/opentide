@@ -29,9 +29,10 @@ use super::spelled::Said;
 use super::steps::{is_over, keys_read, lemma_keep_read, same_keys};
 use super::tail::After;
 use super::{Ctx, Lowering};
-use crate::form::{Choice, Keys, Order, Term, Value as _};
+use crate::form::{Choice, Keys, Order, Term, Unknown, Value as _, open_json};
 use crate::made::nodes::{lemma_order_key, lemma_set};
-use crate::made::{says_plan, says_term};
+use crate::made::{Reads as _, says_plan, says_term};
+use crate::told::fields::lemma_open_option;
 use crate::told::groups::one::lemma_ones;
 use crate::told::groups::{
     in_a_group, is_grouped, is_some_of, keys_by, lemma_keep_each_on, lemma_one_key_in,
@@ -144,9 +145,14 @@ pub(super) open spec fn terms_worth(
             ==> keeps_case(l, w)) ==> worth(w, terms[k], s, value(q, parts[k], 0))
 }
 
-/// Whether the lowering reads each part on a row as the page lists it: it is ready, and what
-/// is listed is its value, which it is but for a map or a repeated field, whose whole is
-/// listed where a copy has one element.
+/// Whether the lowering can read each part on a row.
+pub(super) open spec fn parts_ready(l: Lowering, ctx: Ctx, f: Found, parts: Seq<Part>) -> bool {
+    forall|k: int| 0 <= k < parts.len() ==> ready(l, ctx, f.asked, #[trigger] parts[k], 0)
+}
+
+/// Whether the lowering reads each part on a row as `select` shows it: it is ready, and what
+/// is shown is its value, which it is but for a map or a repeated field, whose whole is
+/// shown where a copy has one element.
 pub(super) open spec fn listed_ready(l: Lowering, ctx: Ctx, f: Found, parts: Seq<Part>) -> bool {
     forall|k: int|
         0 <= k < parts.len() ==> ready(l, ctx, f.asked, #[trigger] parts[k], 0) && listed_value(
@@ -160,9 +166,9 @@ pub(super) open spec fn no_list_listed(f: Found, parts: Seq<Part>) -> bool {
     forall|k: int| 0 <= k < parts.len() ==> !is_list_of_event(f, #[trigger] parts[k])
 }
 
-/// The values that are listed of a row.
+/// The values of some parts on a row.
 pub(super) open spec fn listed(f: Found, parts: Seq<Part>) -> Seq<Value> {
-    parts.map_values(|p: Part| listed_value(f, p))
+    parts.map_values(|p: Part| value(f.asked, p, 0))
 }
 
 /// Whether a record is that of one of some rows.
@@ -213,8 +219,7 @@ pub(super) proof fn lemma_terms_give(
         terms_worth(first, l, ctx, terms, parts, cased),
         cased ==> keeps_case(l, w),
         keys_read(terms, xs),
-        forall|i: int|
-            0 <= i < found.len() ==> listed_ready(first, ctx, #[trigger] found[i], parts),
+        forall|i: int| 0 <= i < found.len() ==> parts_ready(first, ctx, #[trigger] found[i], parts),
     ensures
         forall|here: Scope, k: int|
             within(here, at) && is_a_row(rows, here.row) && 0 <= k < xs.len() ==> #[trigger] gives(
@@ -234,8 +239,7 @@ pub(super) proof fn lemma_terms_give(
             < xs.len() implies gives(w, xs[k], here, listed(found[i], parts)[k]) by {
         let f = found[i];
         assert(fits(l, ctx, f.asked, w, here));
-        assert(listed_ready(first, ctx, f, parts));
-        assert(listed_value(f, parts[k]) == value(f.asked, parts[k], 0));
+        assert(parts_ready(first, ctx, f, parts));
         assert(worth(w, terms[k], here, value(f.asked, parts[k], 0)));
         assert(says_term(terms[k].formal(), xs[k]));
     }
@@ -268,8 +272,8 @@ pub(super) proof fn lemma_terms_give(
 
 // ---- `order` and `limit`
 /// How two keys stand in one part of an `order`.
-pub(super) open spec fn one_stands(a: Key, b: Key, down: bool) -> Way {
-    if down {
+pub(super) open spec fn one_stands(env: Env, a: Key, b: Key, down: bool) -> Way {
+    if down || ((a is Missing || b is Missing) && second(env, "yaral:missing_order"@)) {
         turned(keys(a, b))
     } else {
         keys(a, b)
@@ -277,17 +281,28 @@ pub(super) open spec fn one_stands(a: Key, b: Key, down: bool) -> Way {
 }
 
 /// The last part of an `order` decides where the others do not.
-proof fn lemma_stands_push(a: Seq<Key>, b: Seq<Key>, down: Seq<bool>, x: Key, y: Key, d: bool)
+proof fn lemma_stands_push(
+    env: Env,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    down: Seq<bool>,
+    x: Key,
+    y: Key,
+    d: bool,
+)
     requires
         a.len() == down.len(),
         b.len() == down.len(),
     ensures
-        stands(a.push(x), b.push(y), down.push(d)) == then(stands(a, b, down), one_stands(x, y, d)),
+        stands(env, a.push(x), b.push(y), down.push(d)) == then(
+            stands(env, a, b, down),
+            one_stands(env, x, y, d),
+        ),
     decreases down.len(),
 {
     reveal_with_fuel(stands, 2);
     if down.len() > 0 {
-        lemma_stands_push(a.skip(1), b.skip(1), down.skip(1), x, y, d);
+        lemma_stands_push(env, a.skip(1), b.skip(1), down.skip(1), x, y, d);
         assert(a.push(x).skip(1) =~= a.skip(1).push(x));
         assert(b.push(y).skip(1) =~= b.skip(1).push(y));
         assert(down.push(d).skip(1) =~= down.skip(1).push(d));
@@ -298,8 +313,9 @@ proof fn lemma_stands_push(a: Seq<Key>, b: Seq<Key>, down: Seq<bool>, x: Key, y:
 }
 
 /// The direction of each part of an `order`, and the place of what is missing: behind the
-/// others either way.
-pub(super) open spec fn ways(down: Seq<bool>) -> Seq<(Dir, Place)> {
+/// others where the greatest comes first, and else before them, or behind them where the
+/// environment takes that (`later`).
+pub(super) open spec fn ways(down: Seq<bool>, later: bool) -> Seq<(Dir, Place)> {
     down.map_values(
         |d: bool|
             (
@@ -308,41 +324,33 @@ pub(super) open spec fn ways(down: Seq<bool>) -> Seq<(Dir, Place)> {
                 } else {
                     Dir::Asc
                 },
-                Place::Last,
+                if d || later {
+                    Place::Last
+                } else {
+                    Place::First
+                },
             ),
     )
 }
 
-/// Whether nothing is missing of what sorts from the least on: a missing value is less than
-/// each other to the meaning, and the module has it last.
-pub(super) open spec fn none_missing(of: Seq<Key>, down: Seq<bool>) -> bool {
-    forall|k: int| 0 <= k < down.len() && !down[k] ==> !((#[trigger] of[k]) is Missing)
-}
-
 /// Two rows stand in the node's order as in the meaning's.
-proof fn lemma_same_stand(a: Seq<Key>, b: Seq<Key>, down: Seq<bool>, n: nat)
+proof fn lemma_same_stand(env: Env, a: Seq<Key>, b: Seq<Key>, down: Seq<bool>, n: nat)
     requires
         n <= down.len(),
         a.len() == down.len(),
         b.len() == down.len(),
-        none_missing(a, down),
-        none_missing(b, down),
     ensures
-        crate::told::rows::stands(ways(down), a, b, n) == stands(
-            a.take(n as int),
-            b.take(n as int),
-            down.take(n as int),
-        ),
+        crate::told::rows::stands(ways(down, second(env, "yaral:missing_order"@)), a, b, n)
+            == stands(env, a.take(n as int), b.take(n as int), down.take(n as int)),
     decreases n,
 {
     if n > 0 {
         let i = n - 1;
-        lemma_same_stand(a, b, down, i as nat);
-        lemma_stands_push(a.take(i), b.take(i), down.take(i), a[i], b[i], down[i]);
+        lemma_same_stand(env, a, b, down, i as nat);
+        lemma_stands_push(env, a.take(i), b.take(i), down.take(i), a[i], b[i], down[i]);
         assert(a.take(i).push(a[i]) =~= a.take(n as int));
         assert(b.take(i).push(b[i]) =~= b.take(n as int));
         assert(down.take(i).push(down[i]) =~= down.take(n as int));
-        assert(ways(down)[i].1 is Last);
     }
 }
 
@@ -361,12 +369,29 @@ pub(super) open spec fn order_terms(order: Order) -> Seq<Term> {
     order.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| k.0)
 }
 
-/// Whether each key of an order goes the way that the query says, with what is missing last.
-pub(super) open spec fn goes(order: Order, down: Seq<bool>) -> bool {
+/// Whether a place of what is missing is that of a key: last where the greatest comes first,
+/// and else open between first and last (`missing_order` of the profile's language).
+pub(super) open spec fn is_missing_place(language: Text, j: formal::Json, down: bool) -> bool {
+    if down {
+        j == Place::Last.formal()
+    } else {
+        exists|why: Unknown|
+            why.name() == language + seq![':'] + "missing_order"@ && #[trigger] open_json(
+                why,
+                formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
+            ) == j
+    }
+}
+
+/// Whether each key of an order goes the way that the query says, with what is missing where
+/// [`is_missing_place`] says.
+pub(super) open spec fn goes(language: Text, order: Order, down: Seq<bool>) -> bool {
     &&& order.0@.len() == down.len()
     &&& forall|k: int|
-        0 <= k < down.len() ==> (#[trigger] order.0@[k]).1.formal() == ways(down)[k].0.formal()
-            && order.0@[k].2.formal() == Place::Last.formal()
+        0 <= k < down.len() ==> (#[trigger] order.0@[k]).1.formal() == ways(
+            down,
+            false,
+        )[k].0.formal() && is_missing_place(language, order.0@[k].2.formal(), down[k])
 }
 
 /// Whether an order is that of a query: each key is worth its part and goes its way.
@@ -378,7 +403,7 @@ pub(super) open spec fn is_the_order(
     by: Seq<(Part, bool)>,
 ) -> bool {
     &&& terms_worth(first, l, ctx, order_terms(order), sorted_parts(by), false)
-    &&& goes(order, sorted_down(by))
+    &&& goes(l.profile.says().language, order, sorted_down(by))
 }
 
 /// The first rows of a table and of the meaning, in one order of them.
@@ -447,15 +472,14 @@ pub(super) proof fn lemma_limited_rows(
         is_the_order(first, l, ctx, order, sorts(meant.query)),
         meant.query.limit@.len() == 1,
         meant.query.limit@[0].most == n,
+        meant.base.env == w.env,
+        l.profile.says().language == "yaral"@,
         forall|i: int|
-            0 <= i < found.len() ==> listed_ready(
+            0 <= i < found.len() ==> parts_ready(
                 first,
                 ctx,
                 #[trigger] found[i],
                 sorted_parts(sorts(meant.query)),
-            ) && none_missing(
-                key_on(found[i], sorted_parts(sorts(meant.query))),
-                sorted_down(sorts(meant.query)),
             ),
         table(w, *p->Keep_input, at.part(0)) matches Ok(rows) ==> rows_fit(
             l,
@@ -483,18 +507,38 @@ pub(super) proof fn lemma_limited_rows(
 {
     let by = sorts(meant.query);
     let (parts, down) = (sorted_parts(by), sorted_down(by));
+    let later = second(w.env, "yaral:missing_order"@);
     lemma_keep_read(j, from, n, per, order, p);
     let input = *p->Keep_input;
     let of = p->Keep_order->Set_0;
     let xs = of.map_values(|k: means::OrderKey| k.by);
     let terms = order_terms(order);
+    proof {
+        reveal_strlit("yaral");
+        reveal_strlit("missing_order");
+        reveal_strlit("yaral:missing_order");
+    }
+    assert("yaral"@ + seq![':'] + "missing_order"@ =~= "yaral:missing_order"@);
     assert forall|k: int| 0 <= k < of.len() implies says_term((#[trigger] terms[k]).formal(), xs[k])
-        && of[k].dir == means::Choice::Set(ways(down)[k].0) && of[k].missing == means::Choice::Set(
-        Place::Last,
-    ) by {
+        && taken(w.env, of[k].dir) == ways(down, later)[k].0 && taken(w.env, of[k].missing) == ways(
+        down,
+        later,
+    )[k].1 by {
         lemma_order_key(order.0@[k], of[k]);
-        lemma_set(ways(down)[k].0, of[k].dir);
-        lemma_set(Place::Last, of[k].missing);
+        lemma_set(ways(down, false)[k].0, of[k].dir);
+        assert(is_missing_place(l.profile.says().language, order.0@[k].2.formal(), down[k]));
+        if down[k] {
+            lemma_set(Place::Last, of[k].missing);
+        } else {
+            let why = choose|why: Unknown|
+                why.name() == "yaral"@ + seq![':'] + "missing_order"@ && #[trigger] open_json(
+                    why,
+                    formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
+                ) == order.0@[k].2.formal();
+            Place::First.lemma_reads();
+            Place::Last.lemma_reads();
+            lemma_open_option(why, Place::First, Place::Last, of[k].missing);
+        }
     }
     assert(keys_read(terms, xs));
     keep_is(w, p, at);
@@ -520,10 +564,11 @@ pub(super) proof fn lemma_limited_rows(
                 && out == first_in(rows, picked, n as nat);
         assert forall|k: int| 0 <= k < of.len() implies #[trigger] directions(w.env, of)[k] == ways(
             down,
+            later,
         )[k] by {
             assert(says_term(terms[k].formal(), xs[k]));
         }
-        assert(directions(w.env, of) =~= ways(down));
+        assert(directions(w.env, of) =~= ways(down, later));
         lemma_in_order(meant, rows, found, picked, values);
         lemma_first_picked(rows, found, picked, n, meant.query.limit@);
     }
@@ -540,16 +585,16 @@ proof fn lemma_in_order(
     requires
         rows.len() == found.len(),
         is_order(picked, rows.len()),
-        is_sorted(rows, picked, ways(sorted_down(sorts(meant.query))), values),
+        is_sorted(
+            rows,
+            picked,
+            ways(sorted_down(sorts(meant.query)), second(meant.base.env, "yaral:missing_order"@)),
+            values,
+        ),
         forall|i: int|
             0 <= i < rows.len() ==> values((#[trigger] rows[i]).row) == listed(
                 found[i],
                 sorted_parts(sorts(meant.query)),
-            ),
-        forall|i: int|
-            0 <= i < found.len() ==> none_missing(
-                key_on(#[trigger] found[i], sorted_parts(sorts(meant.query))),
-                sorted_down(sorts(meant.query)),
             ),
     ensures
         is_in_order(meant, found, picked.map_values(|i: int| found[i])),
@@ -559,8 +604,9 @@ proof fn lemma_in_order(
     let down = by.map_values(|s: (Part, bool)| s.1);
     assert(parts == sorted_parts(by) && down == sorted_down(by));
     let of = found.map_values(|f: Found| key_on(f, parts));
-    assert(is_sorted_by(of, down, picked)) by {
+    assert(is_sorted_by(meant.base.env, of, down, picked)) by {
         assert forall|i: int, k: int| 0 <= i < k < picked.len() implies !(stands(
+            meant.base.env,
             of[#[trigger] picked[i]],
             of[#[trigger] picked[k]],
             down,
@@ -570,7 +616,7 @@ proof fn lemma_in_order(
             assert(x == key_on(found[a], parts) && y == key_on(found[b], parts));
             assert(x == as_keys(values(rows[a].row)));
             assert(y == as_keys(values(rows[b].row)));
-            lemma_same_stand(x, y, down, down.len());
+            lemma_same_stand(meant.base.env, x, y, down, down.len());
             assert(x.take(down.len() as int) =~= x);
             assert(y.take(down.len() as int) =~= y);
             assert(down.take(down.len() as int) =~= down);
@@ -687,7 +733,7 @@ pub(super) proof fn lemma_deduped_rows(
         terms_worth(first, l, ctx, per.of(), listed_of(meant.query.dedup@), true),
         keeps_case(l, w),
         forall|i: int|
-            0 <= i < found.len() ==> listed_ready(
+            0 <= i < found.len() ==> parts_ready(
                 first,
                 ctx,
                 #[trigger] found[i],
@@ -753,7 +799,7 @@ pub(super) proof fn lemma_deduped_rows(
             assert(fits(l, ctx, f.asked, w, here));
             assert(no_list_listed(f, parts));
             assert forall|k: int| 0 <= k < parts.len() implies unique_value(f, #[trigger] parts[k])
-                == listed_value(f, parts[k]) by {
+                == value(f.asked, parts[k], 0) by {
                 assert(!is_list_of_event(f, parts[k]));
             }
             assert(parts.map_values(|p: Part| unique_value(found[i], p)) =~= listed(
@@ -952,7 +998,7 @@ pub(super) proof fn lemma_one_key_more(
         } else {
             Dir::Asc.formal()
         },
-        missing.formal() == Place::Last.formal(),
+        is_missing_place(is.profile.says().language, missing.formal(), one.1),
     ensures
         grows(first, is),
         proved_in(is),
@@ -977,7 +1023,12 @@ pub(super) proof fn lemma_one_key_more(
     assert(down =~= sorted_down(by).push(one.1));
     assert forall|k: int| 0 <= k < down.len() implies (#[trigger] after.0@[k]).1.formal() == ways(
         down,
-    )[k].0.formal() && after.0@[k].2.formal() == Place::Last.formal() by {
+        false,
+    )[k].0.formal() && is_missing_place(
+        is.profile.says().language,
+        after.0@[k].2.formal(),
+        down[k],
+    ) by {
         if k < before.0@.len() {
             assert(after.0@[k] == before.0@[k]);
             assert(down[k] == sorted_down(by)[k]);

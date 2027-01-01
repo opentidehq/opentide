@@ -2799,3 +2799,16 @@ $e.principal.hostname = %t.host
 unselect:
   $e.principal.port
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[32,61],"drop":["%t.host","e.$id","e.$time","e.$we","e.$ws","e.principal.hostname","principal.port"],"input":{"at":[0,61],"kind":"inner","left":{"at":[0,61],"input":{"at":[0,61],"input":{"at":[0,61],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[0,21],"field":"principal.hostname"},{"const":""}],"at":[0,21],"call":"coalesce"}]]},"node":"map","set":[["e.$id",{"at":[0,61],"field":"$id"}],["e.$time",{"at":[0,61],"field":"$time"}],["e.$we",{"at":[0,61],"field":"$we"}],["e.$ws",{"at":[0,61],"field":"$ws"}],["e.principal.hostname",{"at":[0,61],"field":"principal.hostname"}]]},"node":"join","on":[],"right":{"at":[0,61],"input":{"at":[0,61],"input":{"at":[0,61],"columns":["host"],"name":"t","node":"reference"},"node":"map","set":[["host",{"at":[24,31],"field":"host"}]]},"keep":[],"node":"map","set":[["%t.host",{"at":[0,61],"field":"host"}]]},"where":{"at":[0,31],"case":{"id":"yaral:search_case","open":["exact","simple"],"reason":"Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."},"missing":false,"op":"eq","test":{"at":[0,21],"field":"e.principal.hostname","of":"left"},"values":[{"at":[24,31],"field":"%t.host","of":"right"}]}},"node":"map","set":[]}},"profile":"yaral/1"}
+
+## a missing value may sort first in an ascending order
+metadata.event_type = "A"
+match:
+  principal.hostname
+outcome:
+  $r = max(100 / network.sent_bytes)
+order:
+  $r asc
+limit:
+  1
+
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[116,126],"input":{"aggs":[{"agg":"max","at":[70,99],"name":"r","of":{"args":[{"at":[74,77],"const":100},{"at":[80,98],"field":"network.sent_bytes"}],"at":[74,98],"call":"divide","result":"real"}}],"at":[26,53],"input":{"at":[0,25],"input":{"at":[0,126],"input":{"at":[0,126],"name":"events","node":"source"},"node":"map","set":[["metadata.event_type",{"args":[{"at":[0,19],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[0,19],"call":"coalesce"}],["principal.hostname",{"args":[{"at":[35,53],"field":"principal.hostname"},{"const":""}],"at":[35,53],"call":"coalesce"}],["network.sent_bytes",{"args":[{"at":[80,98],"field":"network.sent_bytes"},{"const":0}],"at":[80,98],"call":"coalesce"}]]},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"at":[0,19],"field":"metadata.event_type"},"values":[{"at":[22,25],"const":"A"}]}},"keys":[["principal.hostname",{"at":[26,53],"id":"yaral:search_case","open":[{"at":[35,53],"field":"principal.hostname"},{"args":[{"at":[35,53],"field":"principal.hostname"}],"at":[26,53],"call":"lower","case":"simple"}],"reason":"Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."}]],"missing_key":"same","node":"group"},"n":1,"node":"keep","order":[{"by":{"at":[109,111],"field":"r"},"dir":"asc","missing":{"id":"yaral:missing_order","open":["first","last"],"reason":"No page says where a value that is missing stands in an ascending order: before the others, as GoogleSQL has it, or behind them."}}],"per":[]}},"profile":"yaral/1"}
