@@ -1464,13 +1464,13 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
 
 /// Its name is no other's.
 #[verifier::spinoff_prover]
-proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
+pub(in crate::kql) proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
     requires
         !x.copied && !x.as_arrays && x.limit is None && x.index is None,
         x.lists@.len() == 1 && x.lists@[0].1 is None,
         x.lists@[0].0.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@)
             == name@,
-        e.says matches Says::Dynamic(c),
+        !may_keep(t.columns, e),
         !has_column(t.columns, hides_as(x, 0)),
     ensures
         are_computed(t.columns, x),
@@ -1526,7 +1526,7 @@ proof fn check_a_written_list(q: Asked, e: Expr)
 
 /// And so is the stage over its column.
 #[verifier::spinoff_prover]
-proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
+pub(in crate::kql) proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
     requires
         x.copied == false && x.as_arrays == false && x.limit is None && x.index is None,
         x.lists@.len() == 1 && x.lists@[0].1 is None,

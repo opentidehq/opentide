@@ -21,13 +21,14 @@ use super::applied_where::{
     lemma_covered_apply, lemma_given_stays,
 };
 use super::computed::{
-    covers_computed,
+    check_its_column_is_covered, check_its_names, covers_computed, holds_none, values_covered,
     as_list, hidden_columns, hides_as, lemma_as_list, list_value, listed_table, reads_hidden,
 };
 use super::computed_plan::{is_listed, lemma_listed_here};
 use super::extended::covers_extend;
 use super::extended::lemma_found_set;
-use super::frame::{had_room, holds as asks_a_bool};
+use super::frame::{covered as asks, had_room, holds as asks_a_bool};
+use super::meaning::{constant, type_of, written_here};
 use super::meaning::tables::at_row;
 use super::meaning::tables::expanded::{
     applied, expand_at, expand_of, expand_rows, expanded, expands, expansion, list_values,
@@ -1179,6 +1180,174 @@ proof fn check_a_plain_apply_is_covered(q: Asked, t: Tabled, s: Stage, b: Text, 
         assert(covers_applied_list(q, t, x));
         assert(is_list(t.columns, x.lists@[0]));
         assert(are_lists(t.columns, x));
+    }
+}
+
+/// `a[0].b`, of the name `a`.
+spec fn is_a_member_of_an_element(e: Expr, a: Text) -> bool {
+    e.says matches Says::Member(of, _) && (of.says matches Says::Index(list, i) && ({
+        &&& list.says matches Says::Name(n) && n.text@ == a && n.stands is Nothing
+        &&& i.says matches Says::Literal(l) && (l.value matches Some((c, ty)) && c is Int && ty
+            == Type::Long)
+    }))
+}
+
+/// `mv-apply x = a[0].b on (where c)` meets what is asked of it, where `a` is a `dynamic`
+/// column, over a table that has no column of the lowering's own. What is asked of the
+/// `where` over the elements is a premise here, as it is of [`covers_apply`].
+#[verifier::spinoff_prover]
+proof fn check_a_member_of_an_element_is_covered(
+    q: Asked,
+    t: Tabled,
+    x: Expand,
+    s: Stage,
+    e: Expr,
+    a: Text,
+)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        s.is matches Does::Apply(_, stages, _) && covers_adds(q, expanded(q, t, s), stages@),
+        covers_apply(q, t, s),
+        !x.copied && !x.as_arrays && x.limit is None && x.index is None,
+        x.lists@.len() == 1 && x.lists@[0].1 is None,
+        x.lists@[0].0.gives matches Gives::Named(new, Some(value)) && value == e && doubled(new@)
+            == new@,
+        is_a_member_of_an_element(e, a),
+        found(t.columns, a) == Some(Type::Dyn) && doubled(a) == a,
+        !has_column(t.columns, hides_as(x, 0)),
+        exists|row: Record| #[trigger] fits_row(q, t, row),
+        forall|rows: Seq<Record>, i: int|
+            (t.may)(Ok::<Seq<Record>, Stop>(rows)) && 0 <= i < rows.len() ==> holds_none(
+                x,
+                #[trigger] rows[i],
+            ),
+    ensures
+        covers_applied(q, t, s),
+{
+    assert forall|row: Record| #[trigger] values_covered(q, t, x, row) by {
+        check_a_member_of_an_element(on_row(q, t, row), e, a);
+    }
+    check_its_names(q, t, x, e);
+    assert(exists|row: Record| #[trigger] fits_row(q, t, row) && values_covered(q, t, x, row)) by {
+        let row = choose|row: Record| #[trigger] fits_row(q, t, row);
+        assert(values_covered(q, t, x, row));
+    }
+    assert forall|y: Expand| #[trigger] reads_hidden(x, y) implies covers_expand(
+        q,
+        listed_table(q, t, x),
+        y,
+    ) by {
+        check_its_column_is_covered(q, t, x, y);
+    }
+    assert(covers_computed(q, t, x));
+    assert(!are_lists(t.columns, x)) by {
+        assert(!is_list(t.columns, x.lists@[0]));
+    }
+    assert(is_whole_value(t.columns, x));
+    reveal(covers_applied_in_place);
+}
+
+/// Such a value is covered on any row.
+proof fn check_a_member_of_an_element(q: Asked, e: Expr, a: Text)
+    requires
+        is_a_member_of_an_element(e, a),
+        found(q.columns, a) == Some(Type::Dyn) && doubled(a) == a,
+    ensures
+        asks(q, e),
+        type_of(q, e) == Type::Dyn,
+{
+    if let Says::Member(of, _) = e.says {
+        if let Says::Index(list, i) = of.says {
+            check_a_dynamic_name(q, *list, a);
+            check_a_whole_number(q, *i);
+            check_an_element_of_one(q, *of, *list, *i);
+        }
+        assert(asks(q, e)) by {
+            reveal_with_fuel(asks, 2);
+        }
+        assert(type_of(q, e) == Type::Dyn) by {
+            reveal_with_fuel(type_of, 2);
+        }
+    }
+}
+
+/// The element of that column.
+#[verifier::spinoff_prover]
+proof fn check_an_element_of_one(q: Asked, of: Expr, list: Expr, i: Expr)
+    requires
+        of.says matches Says::Index(x, y) && *x == list && *y == i,
+        asks(q, list),
+        type_of(q, list) == Type::Dyn,
+        constant(q, list) is None,
+        !written_here(q, list),
+        asks(q, i),
+        type_of(q, i) == Type::Long,
+        constant(q, i) matches Some(Value::Int(_)),
+    ensures
+        asks(q, of),
+        type_of(q, of) == Type::Dyn,
+        constant(q, of) is None,
+        !written_here(q, of),
+{
+    assert(asks(q, of)) by {
+        reveal_with_fuel(asks, 2);
+    }
+    assert(type_of(q, of) == Type::Dyn) by {
+        reveal_with_fuel(type_of, 2);
+    }
+    assert(constant(q, of) is None) by {
+        reveal_with_fuel(constant, 2);
+    }
+    assert(!written_here(q, of)) by {
+        reveal_with_fuel(written_here, 2);
+    }
+}
+
+/// The column's name.
+#[verifier::spinoff_prover]
+proof fn check_a_dynamic_name(q: Asked, list: Expr, a: Text)
+    requires
+        list.says matches Says::Name(n) && n.text@ == a && n.stands is Nothing,
+        found(q.columns, a) == Some(Type::Dyn) && doubled(a) == a,
+    ensures
+        asks(q, list),
+        type_of(q, list) == Type::Dyn,
+        constant(q, list) is None,
+        !written_here(q, list),
+{
+    assert(asks(q, list)) by {
+        reveal_with_fuel(asks, 2);
+    }
+    assert(type_of(q, list) == Type::Dyn) by {
+        reveal_with_fuel(type_of, 2);
+    }
+    assert(constant(q, list) is None) by {
+        reveal_with_fuel(constant, 2);
+    }
+    assert(!written_here(q, list)) by {
+        reveal_with_fuel(written_here, 2);
+    }
+}
+
+/// A whole number that the query writes.
+#[verifier::spinoff_prover]
+proof fn check_a_whole_number(q: Asked, i: Expr)
+    requires
+        i.says matches Says::Literal(l) && (l.value matches Some((c, ty)) && c is Int && ty
+            == Type::Long),
+    ensures
+        asks(q, i),
+        type_of(q, i) == Type::Long,
+        constant(q, i) matches Some(Value::Int(_)),
+{
+    assert(asks(q, i)) by {
+        reveal_with_fuel(asks, 2);
+    }
+    assert(type_of(q, i) == Type::Long) by {
+        reveal_with_fuel(type_of, 2);
+    }
+    assert(constant(q, i) matches Some(Value::Int(_))) by {
+        reveal_with_fuel(constant, 2);
     }
 }
 
