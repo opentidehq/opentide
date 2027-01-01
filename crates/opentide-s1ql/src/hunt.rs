@@ -14,6 +14,10 @@ use crate::reading::Part;
 mod calls;
 mod combine;
 mod context;
+#[cfg(verus_keep_ghost)]
+mod kinds;
+#[cfg(verus_keep_ghost)]
+pub(crate) use kinds::around_of;
 mod read;
 #[doc(hidden)]
 pub mod seen_to;
