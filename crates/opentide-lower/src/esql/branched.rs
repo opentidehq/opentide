@@ -75,15 +75,23 @@ impl Lower<'_> {
     /// before or behind it. So each of them can be the first.
     #[verus_spec]
     fn place_of(&self, of: &str, n: usize) -> Term {
-        let place = if n < 1_000 { n as i64 } else { 1_000 };
-        let behind = Term::constant(Constant::Int(place));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a place is less than 1,000 here"
+        )]
+        let place: u32 = if n < 1_000 { n as u32 } else { 1_000 };
+        let behind = Term::constant(Constant::Int(i64::from(place)));
         if place == 0 {
             return behind;
         }
         let mut number = String::new();
-        decimal(place as u64 + 1, &mut number);
+        decimal(u64::from(place) + 1, &mut number);
         let why = self.unknown(of, Some(&number));
-        Term::open(&why, behind, Term::constant(Constant::Int(-place)))
+        Term::open(
+            &why,
+            behind,
+            Term::constant(Constant::Int(-i64::from(place))),
+        )
     }
 
     /// The branches of a `FORK` or the parts of a `FROM`, as `of` says, with the columns that

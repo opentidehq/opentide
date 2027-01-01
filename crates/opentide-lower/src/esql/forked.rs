@@ -792,7 +792,13 @@ impl Lower<'_> {
         while n < of.len() {
             proof_decl! { let ghost head = *self; }
             self.env = env_again(&env);
-            self.carried = carried.clone();
+            #[expect(
+                clippy::assigning_clones,
+                reason = "Verus has no specification of `clone_from`"
+            )]
+            {
+                self.carried = carried.clone();
+            }
             // What a branch gives is not what a result shows: no `SORT` is left out for that.
             self.last_cut = 0;
             proof_decl! {

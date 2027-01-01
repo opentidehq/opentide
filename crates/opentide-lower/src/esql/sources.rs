@@ -282,6 +282,10 @@ impl Lower<'_> {
             starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
                 #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     fn many_sources(&mut self, of: &Source, at: ByteSpan, rest: &[Step], pipe: &mut Pipe) -> Plan {
         proof_decl! {
             let ghost first = *self;

@@ -925,12 +925,7 @@ pub(super) ghost struct Parts<'q> {
 
 /// What the `FORK` was lowered from.
 pub(super) open spec fn forked_from<'q>(parts: Parts<'q>) -> Before<'q> {
-    Before {
-        first: parts.mid,
-        name: parts.name,
-        input: parts.input,
-        turns: parts.pipe.turns(),
-    }
+    Before { first: parts.mid, name: parts.name, input: parts.input, turns: parts.pipe.turns() }
 }
 
 /// Where the walk behind the `FORK` at command `k` starts: at what the union of the branches
