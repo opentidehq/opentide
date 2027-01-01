@@ -21,13 +21,16 @@ use super::aggs_read::has_function;
 use super::allowed::aggregates_alone;
 use super::clauses::timed_unsplit;
 use super::conditions::lines_covered;
+use super::depths::shallow;
 use super::exists::denies_none;
 use super::fits::input_of;
-use super::lines::are_lines;
+use super::headed::{is_own_name, names_stand_apart};
+use super::lines::{are_lines, is_bare};
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::events::{Ctx as Pages, source_of};
 use super::meaning::stages::groups::{spans_of, window_of};
+use super::meaning::stages::outcomes::argument;
 use super::meaning::stages::reads::{match_by, variables};
 use super::ordinary::ordinary_lines;
 use super::parts::{children, values_of};
@@ -35,8 +38,12 @@ use super::query::{Read, has_joins};
 use super::read_vars::{all_plain, lists_plain};
 use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told, said};
 use super::ruled::{is_asked, is_fed_so};
-use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, starts_plainly};
+use super::shown::{name_in, part_in};
+use super::started::{
+    asks_each, is_new, joins_two, may_name, names_apart, names_plain, starts_plainly,
+};
 use super::stood::{keeps_case, line_at, plain_lines};
+use super::totalled::totals_alone;
 use super::whole::{Made, Whole, is_plan_of, says_values};
 use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use crate::told::second;
@@ -151,6 +158,40 @@ fn example(at: ByteSpan) -> (r: Query)
     r
 }
 
+/// The names of the rule stand apart, and its one aggregate stands alone.
+#[verifier::spinoff_prover]
+proof fn lemma_rule_named(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        names_told(a, b, ip),
+        is_own_name(ip),
+    ensures
+        names_stand_apart(query),
+        totals_alone(query),
+{
+    let line = query.outcome@[0];
+    reveal_strlit("n");
+    reveal_strlit("window_start");
+    reveal_strlit("window_end");
+    assert("n"@.len() == 1 && "n"@[0] == 'n');
+    assert(said(line).is matches Kind::Compare(..));
+    assert(name_in(line) == "n"@);
+    assert(is_own_name("n"@));
+    assert forall|c: int, v: Text|
+        0 <= c < match_by(query).len() && #[trigger] may_name(match_by(query)[c], v) implies v
+        == ip by {
+        assert(c == 0);
+    }
+    let of = part_in(line);
+    if let Kind::Call(call) = of.is {
+        let arg = call.args@[0].value->0;
+        assert(argument(call, 0) == Some(arg));
+        assert(children(arg).len() == 0);
+        assert(shallow(arg, 1));
+    }
+    assert(is_bare(of));
+}
+
 /// What [`is_asked`] still asks of the rule where the code has lowered it: of the lowering what is
 /// no theorem yet, and of the world all.
 spec fn is_left_asked<'a, 's, 'p>(
@@ -175,9 +216,12 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& !made.first.outcomes.has(ip)
     &&& has_function(made.first, "count"@)
     &&& timed_unsplit(made.first)
-    &&& !says_values(
-        of.l,
-        ctx.query,
+    &&& !says_values(of.l, ctx.query)
+    &&& of.counted.len()
+        == 0
+    // The name of the placeholder is no bound's and has no dot.
+    &&& is_own_name(
+        ip,
     )
     // What is asked of the filters of the zero values of `match`, of the query and of the events.
     &&& zeros_plain(ctx)
@@ -188,11 +232,14 @@ spec fn is_left_asked<'a, 's, 'p>(
     )
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
+    &&& !ctx.base.search
     &&& !second(ctx.base.env, "yaral:same_event"@)
     &&& forall|v: Text| #[trigger]
         variables(ctx.query).contains(v) ==> !(source_of(ctx, v) is Graph)
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
+    // The lowering that is left.
+    &&& of.then.session.large().len() == 0
     &&& is_fed_so(of, made, ctx, asked, w, at)
 }
 
@@ -332,6 +379,7 @@ proof fn lemma_mostly_asked<'a, 's, 'p>(
         is_asked(before, of, made, j, ctx, read, asked, w, at),
         aggregates_alone(ctx.query),
 {
+    lemma_rule_named(ctx.query, a, b, login, id, ip);
     lemma_lines_asked(made.first, ctx.query, a, b, login, id, ip);
 }
 

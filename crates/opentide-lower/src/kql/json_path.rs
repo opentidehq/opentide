@@ -4,10 +4,6 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::grammar::read_json;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json::parses;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
@@ -34,8 +30,6 @@ use super::own::{constant_in, constant_text};
 use super::rows::no_constant;
 #[cfg(verus_keep_ghost)]
 use super::texts::mapped_text;
-#[cfg(verus_keep_ghost)]
-use super::texts::reads::texts as texts_come;
 use super::texts::{self, or_empty};
 use super::types::Type;
 #[cfg(verus_keep_ghost)]
