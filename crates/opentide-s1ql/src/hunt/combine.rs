@@ -1,7 +1,5 @@
 //! What puts rows together: `join`, `union`, and the tables of `lookup` and
 //! `dataset`.
-//!
-//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
 
 use std::collections::HashSet;
 
@@ -36,6 +34,7 @@ pub(super) fn source_text(of: &ast::SourceName) -> String {
 }
 
 /// The names that the commands read, up to the first that sets the columns.
+// unproved(library): it reads a `rowan` tree or the catalogue
 pub(super) fn read_columns(stages: &[ast::Stage]) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();

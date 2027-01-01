@@ -1,7 +1,6 @@
 //! What reading an expression of a hunt knows of its names, and the forms that only a
 //! hunt has. A rule body is read with a context that knows nothing.
-//!
-//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
+
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use vstd::prelude::*;
@@ -867,8 +866,8 @@ impl Cx {
 }
 
 /// A part once more: its derived `clone`, of which a proof says only that it is one.
-// unproved(library): a derived `clone`, which Verus does not read; this crate forbids `unsafe`,
-// so no `assume_specification` can stand for it
+// Trusted: Verus does not read a derived `clone`, and this crate forbids `unsafe`, so no
+// `assume_specification` can stand for it.
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures cloned(*of, r))]
 pub(super) fn copy_of(of: &Part) -> Part {

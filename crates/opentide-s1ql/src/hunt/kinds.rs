@@ -171,7 +171,7 @@ pub(super) open spec fn same_what(a: Option<What>, b: Option<What>) -> Option<Wh
 /// - a call: by the function; a field: as the catalogue says; a column: as the commands say;
 /// - a literal: its own kind, and nothing of `null`.
 pub(super) open spec fn kind_of_part(of: Part) -> Option<What>
-    decreases of,
+    decreases of, 0nat,
 {
     match of.says {
         Says::All(_) | Says::Not(_) | Says::Compare(_, _, _) | Says::Pattern(_) => Some(What::Bool),
@@ -221,7 +221,7 @@ pub(super) open spec fn kind_of_part(of: Part) -> Option<What>
 /// What a call of a function gives: `min` and `max` of two what both are, `timebucket` a time
 /// where its width is read.
 pub(super) open spec fn kind_of_function(f: Function, args: Seq<Part>) -> Option<What>
-    decreases args,
+    decreases args, 1nat,
 {
     match f {
         Function::Abs | Function::Ceiling | Function::Floor | Function::Sqrt => Some(What::Number),
@@ -254,7 +254,7 @@ pub(super) open spec fn kind_of_function(f: Function, args: Seq<Part>) -> Option
 /// Whether a `timebucket` has a width that is read: `timebucket(unit)`, and
 /// `timebucket(time, unit)` of a time.
 pub(super) open spec fn bucket_read(args: Seq<Part>) -> bool
-    decreases args,
+    decreases args, 0nat,
 {
     if args.len() == 1 {
         width_of(args[0].says)

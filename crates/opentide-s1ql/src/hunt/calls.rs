@@ -1,7 +1,5 @@
 //! The calls of a hunt: its aggregates, what is of the whole table, the functions of
 //! an array and of its elements.
-//!
-//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;

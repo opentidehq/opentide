@@ -1,7 +1,5 @@
 //! A hunt read into plain data: its source, and its commands in turn with what each
 //! says of the names after it.
-//!
-//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
