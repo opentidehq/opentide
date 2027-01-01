@@ -48,7 +48,7 @@ pub(in crate::kql) open spec fn may_say(
 }
 
 /// The values of a group's row: its key's, which its first row has, and its aggregates'.
-pub(super) open spec fn row_values(
+pub(in crate::kql) open spec fn row_values(
     keyed: Seq<Seq<Value>>,
     members: Seq<int>,
     said: Seq<Value>,

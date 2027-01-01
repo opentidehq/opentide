@@ -68,6 +68,7 @@ mod asked;
 mod ended;
 mod given;
 mod rows;
+mod summed;
 mod told;
 
 pub(in crate::kql) use asked::*;
@@ -851,7 +852,7 @@ pub(in crate::kql) proof fn lemma_after_is(q: Asked, t: Tabled, s: Stage)
 }
 
 /// The rows that such a stage leaves, and its columns.
-proof fn lemma_after(q: Asked, t: Tabled, s: Stage)
+pub(super) proof fn lemma_after(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
         tells_groups(keys_of(s), aggregates_of(s)),

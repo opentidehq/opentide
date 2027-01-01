@@ -31,6 +31,7 @@ use super::super::tree::{Argument, Call, Expr, Item, Says};
 use super::super::types::Type;
 use super::asked::*;
 use super::rows::may_say;
+use super::summed::{ask_kept, ask_ps, ask_says, ask_xs};
 use super::*;
 use crate::told::groups::{counted, is_given, is_said};
 use crate::told::outcomes::{Comes, just};
@@ -119,7 +120,7 @@ spec fn spread_of(which: Which, values: Seq<Value>) -> Value {
 }
 
 /// What such an aggregate gives of some values that are not null, of the rows it reads.
-spec fn gives_of(
+pub(in crate::kql) closed spec fn gives_of(
     q: Asked,
     which: Which,
     ty: Type,
@@ -1427,6 +1428,50 @@ proof fn lemma_reads_at(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq
         lemma_all_stay(places(n), stays);
         assert(places(n).map_values(|i: int| members[i]) =~= members);
     }
+}
+
+// ------------------------------------------------------------------ what is said of it as asked
+/// What may be said of what an aggregate asks is what KQL may give of it.
+pub(super) proof fn lemma_asked_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, v: Value)
+    requires
+        said(e) is Some,
+        ask_says(q, t, rows, said(e)->0, v),
+    ensures
+        in_some_order(q, t, rows, e)(Ok(v)),
+{
+    let of = said(e)->0;
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && {
+            let turned = in_order_of(rows, order);
+            &&& forall|i: int|
+                0 <= i < turned.len() ==> super::summed::ask_own(q, t, of, #[trigger] turned[i])
+            &&& gives_of(
+                q,
+                of.which,
+                super::summed::ask_ty(q, t, of),
+                ask_kept(q, t, of, turned).len(),
+                present_at(ask_xs(q, t, of, turned), ask_kept(q, t, of, turned)),
+                of.most,
+                v,
+            )
+        };
+    let turned = in_order_of(rows, order);
+    assert(reads_ty(q, t, e) == super::summed::ask_ty(q, t, of));
+    assert(xs_of(q, t, e, turned) =~= ask_xs(q, t, of, turned));
+    assert(told_ps(q, t, e, turned) == ask_ps(q, t, of, turned)) by {
+        if of.test is Some {
+            assert(ps_of(q, t, e, turned) =~= ask_ps(q, t, of, turned)->0);
+        }
+    }
+    assert forall|i: int| 0 <= i < turned.len() implies has_its_own(
+        q,
+        t,
+        e,
+        #[trigger] turned[i],
+    ) by {
+        assert(super::summed::ask_own(q, t, of, turned[i]));
+    }
+    lemma_aggregate_gives(q, t, e, turned, v);
 }
 
 } // verus!
