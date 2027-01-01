@@ -70,6 +70,7 @@ pub open spec fn a_time(v: Value) -> bool {
 /// may only answer what meets that, and what meets it may be a map alone. Asking for
 /// both at once would leave no environment, and nothing seen.
 pub open spec fn vendors(e: Env) -> bool {
+    &&& estimates_counts(e)
     &&& forall|ask: Ask| #[trigger] (e.boxes)(ask) is Gives
     &&& forall|ask: Ask| #[trigger]
         (e.boxes)(ask) matches Reply::Gives(v) ==> (ask.inputs.len() == 0 && ask.call.holds is None
@@ -79,6 +80,13 @@ pub open spec fn vendors(e: Env) -> bool {
         let given = (e.opened)(super::meaning::open_name("parameter_value"@)).value;
         given is Str || given is Missing
     }
+}
+
+/// What an engine estimates for a count is a number. No page says how far off an estimate of
+/// the different values of a field may be (functions-count), so nothing else is taken of it.
+pub open spec fn estimates_counts(e: Env) -> bool {
+    forall|site: Site, n: int| #[trigger]
+        (e.estimates)(site, Value::Int(n)) is Int || (e.estimates)(site, Value::Int(n)) is Real
 }
 
 /// What is known of the row: its columns hold what the layout says, a field one string
@@ -132,6 +140,7 @@ pub open spec fn answering(m: Module) -> Env {
                     an_answer(m, a.call.holds)
                 },
             ),
+        estimates: |site: Site, v: Value| v,
         ..blank()
     }
 }

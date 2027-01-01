@@ -24,7 +24,7 @@ use super::super::meaning::{Layout, column_of, field, last_open, list_of};
 use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates::{
-    self, averaged, bare, counted, gives_one, numbers_of, shows,
+    self, averaged, bare, counted, estimated, gives_one, held_in, listing, numbers_of, shows,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
@@ -41,6 +41,8 @@ use super::columns::{lemma_columns_apart, lemma_own_columns, lemma_reads, settle
 use super::folds::{Said, folded, lemma_folds_flows, read_from, row_event, row_of};
 #[cfg(verus_keep_ghost)]
 use super::folds_count::count_said;
+#[cfg(verus_keep_ghost)]
+use super::folds_distinct::says_distinct;
 #[cfg(verus_keep_ghost)]
 use super::folds_extreme::{a_number, extreme_kind, says_extreme};
 #[cfg(verus_keep_ghost)]
@@ -60,14 +62,22 @@ verus! {
 
 /// What the column of an aggregate function of a list is worth.
 pub ghost enum Worth {
-    /// `count()`, of all events or of those with a field.
-    Count(Option<Text>),
+    /// `count()`, of all events or of those with a field; where the flag holds, of the
+    /// different values of the field.
+    Count(Option<Text>, bool),
     /// `min()` or `max()` of a field: the greatest where the flag holds.
     Furthest(Text, bool),
     /// `avg()` of a field.
     Mean(Text),
     /// `selectLast()` of one field, whose column has the name of the field.
     Latest(Text),
+}
+
+/// Whether a column of this name can be what is said of a function: that of `selectLast()`
+/// has the name of its field, and only a field has different values.
+pub open spec fn sayable(w: Worth, name: Text) -> bool {
+    &&& w matches Worth::Latest(f) ==> name == f
+    &&& w matches Worth::Count(of, distinct) ==> (distinct ==> of is Some)
 }
 
 /// Whether the column of a function is declared to hold a number. A value that is a field
@@ -91,7 +101,11 @@ pub open spec fn says_latest(f: Text) -> Said {
 /// What the module's aggregate may say of the rows it reads.
 pub open spec fn said_by(w: Worth) -> Said {
     match w {
-        Worth::Count(of) => count_said(of),
+        Worth::Count(of, distinct) => if distinct && of is Some {
+            says_distinct(of->0)
+        } else {
+            count_said(of)
+        },
         Worth::Furthest(f, greatest) => says_extreme(f, greatest),
         Worth::Mean(f) => says_mean(f),
         Worth::Latest(f) => says_latest(f),
@@ -101,7 +115,7 @@ pub open spec fn said_by(w: Worth) -> Said {
 /// What the function gives for the events of a group.
 pub open spec fn gives_by(w: Worth, q: Stated, before: Events, name: Text, after: Events) -> bool {
     match w {
-        Worth::Count(of) => aggregates::count(q, before, of, false, name, after),
+        Worth::Count(of, distinct) => aggregates::count(q, before, of, distinct, name, after),
         Worth::Furthest(f, greatest) => one_field_gives(
             extreme_kind(greatest),
             q,
@@ -118,7 +132,7 @@ pub open spec fn gives_by(w: Worth, q: Stated, before: Events, name: Text, after
 /// Whether a reading is that function, writing that column.
 pub open spec fn reads_as_column(reading: Reading, name: Text, w: Worth) -> bool {
     &&& reading.columns == seq![(name, numeric(w))]
-    &&& w matches Worth::Latest(f) ==> name == f
+    &&& sayable(w, name)
     &&& forall|q: Stated, before: Events, after: Events| #[trigger]
         (reading.gives)(q, before, after) == gives_by(w, q, before, name, after)
 }
@@ -249,19 +263,15 @@ pub open spec fn all_read_as(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Wor
     &&& exists|cuts: Seq<int>| #[trigger] read_in(of, names, worths, cuts)
 }
 
-/// The column of `selectLast()` in a list has the name of its field.
+/// Every column of a list is sayable under its name.
 pub proof fn lemma_read_names(of: Seq<Reading>, names: Seq<Text>, worths: Seq<Worth>)
     requires
         all_read_as(of, names, worths),
     ensures
-        forall|k: int|
-            0 <= k < names.len() ==> (#[trigger] worths[k] matches Worth::Latest(f) ==> names[k]
-                == f),
+        forall|k: int| 0 <= k < names.len() ==> sayable(#[trigger] worths[k], names[k]),
 {
     let cuts = choose|cuts: Seq<int>| #[trigger] read_in(of, names, worths, cuts);
-    assert forall|k: int| 0 <= k < names.len() implies (#[trigger] worths[k] matches Worth::Latest(
-        f,
-    ) ==> names[k] == f) by {
+    assert forall|k: int| 0 <= k < names.len() implies sayable(#[trigger] worths[k], names[k]) by {
         let i = lemma_cut_of(cuts, of.len(), names.len(), k);
         lemma_run(cuts, of.len(), names.len(), i);
         let (some, what) = (
@@ -342,7 +352,7 @@ pub open spec fn part(e: Env, read: Events, name: Text, v: Value) -> Events {
 pub proof fn lemma_column_gives(w: Worth, name: Text, q: Stated, read: Events, v: Value)
     requires
         name.len() > 0,
-        w matches Worth::Latest(f) ==> name == f,
+        sayable(w, name),
         said_by(w)(q.env, read, v),
     ensures
         gives_by(w, q, read, name, part(q.env, read, name, v)),
@@ -356,13 +366,23 @@ pub proof fn lemma_column_gives(w: Worth, name: Text, q: Stated, read: Events, v
         assert(out[0] == only_field(name, v));
     }
     match w {
-        Worth::Count(of) => {
-            assert(counted(q, read, of, false, v));
+        Worth::Count(of, distinct) => {
+            if distinct {
+                assert(says_distinct(of->0)(q.env, read, v));
+                let d = choose|d: Seq<Text>| #[trigger]
+                    listing(d, held_in(read, of->0)) && (v == Value::Int(d.len() as int) || exists|
+                        site: opentide_semantics::env::Site,
+                    | #[trigger]
+                        (q.env.estimates)(site, Value::Int(d.len() as int)) == v);
+                assert(estimated(q, d.len(), v));
+                assert(listing(d, held_in(read, of->0)) && estimated(q, d.len(), v));
+            }
+            assert(counted(q, read, of, distinct, v));
             if !none_rows(q.env, read) {
                 assert(shows(out[0], name, v));
             }
             assert(gives_one(q, read, name, v, out));
-            assert(aggregates::count(q, read, of, false, name, out));
+            assert(aggregates::count(q, read, of, distinct, name, out));
         },
         Worth::Furthest(f, greatest) => {
             if plain_in(read, f) {
@@ -1135,6 +1155,7 @@ pub(in crate::cql) proof fn lemma_list_flows(
         ) && (to[i].1 ==> a_number(made[i])) by {
             assert(said_by(worths[i])(q.env, read, values[i]));
             assert(names[i].len() > 0);
+            assert(sayable(worths[i], names[i]));
             lemma_column_gives(worths[i], names[i], q, read, values[i]);
             reveal_with_fuel(one, 2);
         }

@@ -1082,6 +1082,22 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
     }
 }
 
+#[test]
+fn count_of_different_values_in_a_list_is_a_distinct_aggregate_of_the_texts() {
+    for query in [
+        "groupBy(u, function=count(n, distinct=true))",
+        "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
+        "[count(), count(n, distinct=true, as=d)]",
+    ] {
+        let written = module(query);
+        assert!(
+            written.contains(r#""agg":"distinct""#)
+                && written.contains(r#""estimate":{"typical":2}"#),
+            "{query}: {written}"
+        );
+    }
+}
+
 /// A count, a number or an array under the name of a key would take the key's place, so the
 /// call is asked of the vendor. A text collected from the key's own field is the key.
 #[test]

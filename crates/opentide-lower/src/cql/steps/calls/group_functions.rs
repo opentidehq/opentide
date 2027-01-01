@@ -40,7 +40,9 @@ use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_list::{Worth, numeric, own_names, reads_as_column, said_by};
+use super::super::super::flow::folds_list::{
+    Worth, lemma_read_names, numeric, own_names, reads_as_column, said_by, sayable,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{lemma_more_run, lemma_no_run};
 #[cfg(verus_keep_ghost)]
@@ -221,11 +223,10 @@ proof fn lemma_functions_answer(
     let of = readings(cols, items, depth);
     lemma_read_items(cols, items, depth, columns);
     lemma_latest_names(cols, items, depth, columns);
-    assert forall|j: int| 0 <= j < names.len() implies (#[trigger] worths[j] matches Worth::Latest(
-        f,
-    ) ==> names[j] == f) by {
+    assert forall|j: int| 0 <= j < names.len() implies sayable(#[trigger] worths[j], names[j]) by {
         assert(worths[j] == worth_of(columns[j]));
         assert(names[j] == columns[j].name@);
+        lemma_read_names(of, names, worths);
     }
     let both = fields + names;
     assert(own_names(both)) by {
@@ -331,7 +332,7 @@ fn count_names(columns: &[Column]) -> Vec<String> {
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Count(_) = &columns[i].of {
+        if let Function::Count(..) = &columns[i].of {
             let name = columns[i].name.clone();
             proof_decl! { let ghost was = counted@; }
             counted.push(name);
@@ -483,6 +484,9 @@ impl Lowerer<'_> {
             return false;
         }
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
+            return false;
+        }
+        if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
             return false;
         }
         let Some(names) = names_written(call, "field") else {
