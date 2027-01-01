@@ -598,7 +598,8 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         Does::Where(Some(_)) => before,
         Does::Where(None) => refused_table(before),
         Does::Extend(_) => shape_extended(q, before, s),
-        Does::Serialize => before,
+        // It changes no row: it only says who reads the table.
+        Does::Serialize | Does::Listed(_) => before,
         Does::Project(_) => shape_projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
         Does::Reorder(of, _) => reordered(before, of@),

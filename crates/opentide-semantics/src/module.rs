@@ -561,6 +561,9 @@ pub ghost enum Argument {
 pub ghost enum Term {
     /// "The row's value", of another side where `of` names one.
     Field(Text, Option<Text>),
+    /// "The value of the same column as the row has it: a list of one is a
+    /// list, and what reads it treats it as a list that a function made."
+    Held(Text, Option<Text>),
     /// The constant.
     Const(Value),
     /// A function of its arguments, and whether it takes a list's elements

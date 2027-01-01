@@ -1856,7 +1856,8 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Where(None) => refused_table(before),
         Does::Extend(_) => extended(q, before, s),
         // "`serialize`": the rows as they are, now in an order.
-        Does::Serialize => before,
+        // It changes no row: it only says who reads the table.
+        Does::Serialize | Does::Listed(_) => before,
         Does::Project(_) => projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
         Does::Reorder(of, _) => reordered(before, of@),
