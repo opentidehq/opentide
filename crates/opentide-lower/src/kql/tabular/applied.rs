@@ -20,7 +20,9 @@ use super::added::are_new;
 use super::lists::{casts_of, lists_by_name, spread};
 use super::projected::{beside_fits, ending_project, only_new};
 #[cfg(verus_keep_ghost)]
-use super::projected::{lemma_covered_shape, lemma_new_adds, projected_asked};
+use super::projected::{
+    fits_beside, lemma_covered_shape, lemma_new_adds, lemma_one_listed, projected_asked,
+};
 use crate::esql::value::stored;
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -504,7 +506,10 @@ impl Kql<'_> {
                 },
                 None => None,
             },
-            _ => found.map(|(_, new, _)| new),
+            _ => match found {
+                Some((_, new, _)) => Some(new),
+                None => None,
+            },
         };
         let beside = match (last, name) {
             (None, _) => name.is_some(),
@@ -527,8 +532,20 @@ impl Kql<'_> {
                         s,
                     ) by {
                         if covers_applied(q, t, s) {
-                            if covers_applied(q, t, s) {
-                                lemma_covered_shape(q, t, s);
+                            lemma_covered_shape(q, t, s);
+                            let x = *of;
+                            assert(name is Some && list_name(t, x.lists@[0].0) == Some(name->0@)) by {
+                                if !whole {
+                                    assert(is_list(t.columns, x.lists@[0]) || covers_applied_list(q, t, x));
+                                }
+                            }
+                            if last is Some {
+                                let (items, new) = (last->0, name->0@);
+                                assert(!adds_only(stages@)) by {
+                                    assert(!is_added(stages@[stages@.len() - 1]));
+                                }
+                                lemma_one_listed(t, x, new, new);
+                                assert(fits_beside(known(from.columns@), front@, items@, new));
                             }
                         }
                     }

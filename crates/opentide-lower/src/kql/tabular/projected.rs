@@ -278,6 +278,7 @@ pub(in crate::kql) proof fn lemma_covered_shape(q: Asked, t: Tabled, s: Stage)
     ensures
         !t.open,
         covers_list(q, t, s),
+        s.is matches Does::Apply(_, all, _) && !adds_only(all@) ==> covers_applied_projected(q, t, s),
         s.is matches Does::Apply(x, stages, _) && !x.as_arrays && (covers_expand(q, t, x)
             || covers_computed(q, t, x)) && (adds_only(stages@) || (stages@.len() > 0 && (
         stages@.last().is matches Does::Project(items) && {
@@ -321,7 +322,7 @@ pub(in crate::kql) proof fn lemma_covered_shape(q: Asked, t: Tabled, s: Stage)
 }
 
 /// Of one list under a name, what is listed is that name.
-proof fn lemma_one_listed(t: Tabled, x: Expand, n: Text, new: Text)
+pub(super) proof fn lemma_one_listed(t: Tabled, x: Expand, n: Text, new: Text)
     requires
         x.lists@.len() == 1,
         list_name(t, x.lists@[0].0) == Some(new),
