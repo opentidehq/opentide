@@ -96,6 +96,7 @@ pub(in crate::spl) open spec fn refusals(whole: Whole, of: Search) -> Runs {
 }
 
 /// Whether a later stage of this kind is one whose plan stops where the one before it does.
+/// Each that `told_stage` names is one but `inputlookup`, which only begins a search.
 pub(in crate::spl) open spec fn stops_on(of: Stage) -> bool {
     match of.does {
         Does::Search(_) | Does::Where(_) | Does::Regex(_) => true,

@@ -68,7 +68,7 @@ verus! {
 
 // ---- The search
 /// Whether a term is this `field=value`.
-spec fn compares(of: Asked, name: Text, value: Text) -> bool {
+pub(in crate::spl) open spec fn compares(of: Asked, name: Text, value: Text) -> bool {
     of.asks matches Asks::Compare(c) && {
         &&& !c.is_time
         &&& c.field matches Some(field) && field@ == name
@@ -79,7 +79,12 @@ spec fn compares(of: Asked, name: Text, value: Text) -> bool {
 /// Whether the terms are `index=main a=b`.
 spec fn is_first(of: Search) -> bool {
     &&& of.times@.len() == 0
-    &&& of.terms matches Some(terms) && {
+    &&& has_its_terms(of)
+}
+
+/// Whether the terms of a search, beside those of its window, are `index=main a=b`.
+pub(in crate::spl) open spec fn has_its_terms(of: Search) -> bool {
+    of.terms matches Some(terms) && {
         terms.asks matches Asks::All(parts) && {
             &&& parts@.len() == 2
             &&& compares(parts@[0], "index"@, "main"@)
@@ -89,11 +94,18 @@ spec fn is_first(of: Search) -> bool {
 }
 
 /// Whether a condition is `x=1`.
-spec fn is_second(of: Expr) -> bool {
+pub(in crate::spl) open spec fn is_second(of: Expr) -> bool {
     of.says matches Says::Compare(_, _, a, b) && {
         &&& a.says matches Says::Name(name) && name@ == "x"@
         &&& b.says matches Says::Number(number) && number@ == "1"@
     }
+}
+
+/// Whether a search is that one, whatever the window of its first stage.
+pub(in crate::spl) open spec fn is_it_within(of: Pipeline) -> bool {
+    &&& of.stages@.len() == 2
+    &&& of.stages@[0].does matches Does::Search(Some(search)) && has_its_terms(search)
+    &&& of.stages@[1].does matches Does::Where(Some(condition)) && is_second(condition)
 }
 
 /// Whether a search is `index=main a=b | where x=1`.
@@ -105,7 +117,7 @@ spec fn is_it(of: Pipeline) -> bool {
 
 // ---- The run
 /// The fields of the event.
-spec fn its_fields() -> Record {
+pub(in crate::spl) open spec fn its_fields() -> Record {
     with(
         with(with(Seq::empty(), "index"@, Value::Str("main"@)), "a"@, Value::Str("b"@)),
         "x"@,
@@ -114,12 +126,12 @@ spec fn its_fields() -> Record {
 }
 
 /// When the search runs: a whole second.
-spec fn its_now() -> int {
+pub(in crate::spl) open spec fn its_now() -> int {
     1_700_000_000 * terms::nanos()
 }
 
 /// The event, a minute old.
-spec fn its_event() -> Event {
+pub(in crate::spl) open spec fn its_event() -> Event {
     Event {
         id: "1"@,
         source: "events"@,
@@ -130,7 +142,7 @@ spec fn its_event() -> Event {
 }
 
 /// The run: the last hour.
-spec fn its_run() -> Run {
+pub(in crate::spl) open spec fn its_run() -> Run {
     Run {
         id: RunId::Nth(0),
         now: its_now(),
@@ -143,7 +155,7 @@ spec fn its_run() -> Run {
 }
 
 /// What Splunk does by itself: what some environment does, in the zone UTC and with no file.
-spec fn its_env(of: Env) -> Env {
+pub(in crate::spl) open spec fn its_env(of: Env) -> Env {
     Env {
         opened: |name: Text| Pick { nth: 0, value: Value::Str("UTC"@) },
         references: |name: Text| Seq::empty(),
@@ -388,6 +400,37 @@ proof fn lemma_no_window()
     reveal_strlit("searchtimespanmonths");
 }
 
+/// Something is said of the first stage, whatever its window, and only the words of a window
+/// that stand beside its terms set one.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_its_terms(of: Search)
+    requires
+        has_its_terms(of),
+    ensures
+        told_first(of),
+        (forall|i: int|
+            0 <= i < of.times@.len() ==> terms::known_word((#[trigger] of.times@[i]).word@))
+            ==> !terms::window_replaced(of),
+{
+    lemma_no_window();
+    let asked = of.terms->0;
+    let parts = match asked.asks {
+        Asks::All(parts) => parts,
+        _ => arbitrary(),
+    };
+    assert forall|i: int| 0 <= i < parts@.len() implies no_rows(#[trigger] parts@[i])
+        && reader_marks(parts@[i]) by {
+        assert(i == 0 || i == 1);
+    }
+    assert forall|i: int| 0 <= i < parts@.len() implies !terms::somewhere(
+        #[trigger] parts@[i],
+        |part: Asked| terms::sets_window(part),
+    ) by {
+        assert(i == 0 || i == 1);
+    }
+    assert(!terms::sets_window(asked));
+}
+
 /// The first stage sets no window, and its terms are heard of every row.
 #[verifier::spinoff_prover]
 proof fn lemma_first_heard(on: On, of: Search)
@@ -408,18 +451,7 @@ proof fn lemma_first_heard(on: On, of: Search)
         Asks::All(parts) => parts,
         _ => arbitrary(),
     };
-    assert forall|i: int| 0 <= i < parts@.len() implies no_rows(#[trigger] parts@[i])
-        && reader_marks(parts@[i]) by {
-        assert(i == 0 || i == 1);
-    }
-    assert forall|i: int| 0 <= i < parts@.len() implies !terms::somewhere(
-        #[trigger] parts@[i],
-        |part: Asked| terms::sets_window(part),
-    ) by {
-        assert(i == 0 || i == 1);
-    }
-    assert(!terms::sets_window(asked));
-    assert(!terms::window_replaced(of));
+    lemma_its_terms(of);
     reveal_with_fuel(terms::counting, 1);
     assert(terms::window_from(on, of, false) is None);
     assert(terms::window_to(on, of, false) is None);
@@ -467,7 +499,7 @@ proof fn lemma_second_reached(of: Expr)
 /// Something is said of each stage, whatever the lowering and its tables are.
 proof fn check_told(was: Lowering, of: Pipeline)
     requires
-        is_it(of),
+        is_it_within(of),
     ensures
         told_whole(was, of),
 {
@@ -484,11 +516,7 @@ proof fn check_told(was: Lowering, of: Pipeline)
         ) by {
             if i == 0 {
                 if let Does::Search(Some(search)) = of.stages@[0].does {
-                    let on = On {
-                        now: its_now(),
-                        ..on_row(arbitrary(), of_events(), Seq::empty())
-                    };
-                    lemma_first_heard(on, search);
+                    lemma_its_terms(search);
                 }
             } else {
                 assert(i == 1);
@@ -501,9 +529,9 @@ proof fn check_told(was: Lowering, of: Pipeline)
 }
 
 /// So it is whatever it begins with.
-proof fn check_told_any(of: Pipeline)
+pub(in crate::spl) proof fn check_told_any(of: Pipeline)
     requires
-        is_it(of),
+        is_it_within(of),
     ensures
         told_any(of),
 {
@@ -670,7 +698,7 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
 
 /// Some environment answers as Splunk does, in the zone UTC and with no file.
 #[verifier::spinoff_prover]
-proof fn lemma_some_env(m: Module) -> (e: Env)
+pub(in crate::spl) proof fn lemma_some_env(m: Module) -> (e: Env)
     ensures
         admits(m, its_env(e)),
         super::meaning::values::known::answers_as_splunk(its_env(e)),
@@ -684,7 +712,7 @@ proof fn lemma_some_env(m: Module) -> (e: Env)
 
 /// The run is one of Splunk's.
 #[verifier::spinoff_prover]
-proof fn lemma_its_splunk(w: World, e: Env)
+pub(in crate::spl) proof fn lemma_its_splunk(w: World, e: Env)
     requires
         w.run == its_run(),
         w.env == its_env(e),

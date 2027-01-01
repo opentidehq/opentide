@@ -63,6 +63,8 @@ mod covers_order;
 #[cfg(verus_keep_ghost)]
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
+mod covers_refused;
+#[cfg(verus_keep_ghost)]
 mod covers_stats;
 #[cfg(verus_keep_ghost)]
 mod covers_whole;
