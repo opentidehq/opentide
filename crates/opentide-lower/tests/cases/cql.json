@@ -25259,5 +25259,28 @@
   "events": [{"fields": {"k": "1", "j": "a"}}, {"fields": {"k": "1", "j": "b"}}, {"fields": {"k": "2", "j": "a"}}],
   "environment": {"references": {"n.csv": [{"$k": "1", "j": "a", "x": "one"}, {"$k": "3", "j": "b", "x": "three"}]}},
   "rows": [{"k": "1", "j": "a", "x": "one"}]
+ },
+ {
+  "name": "splitString leaves a field that is no element of its array",
+  "query": "splitString(field=s, by=\",\", as=a) | w := a[01] | y := a[1] | select([w, y])",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html",
+  "events": [
+   {
+    "fields": {
+     "s": "x,y",
+     "a[01]": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "w": "z",
+    "y": "y"
+   }
+  ]
  }
 ]

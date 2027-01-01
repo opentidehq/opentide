@@ -1,0 +1,1 @@
+- **A field such as `a[01]` or `a[x]` is no element of the array `a`.** Where `a` is the list that `splitString()` made, the CQL lowering read such a field as empty. It now reads the field of that name.
