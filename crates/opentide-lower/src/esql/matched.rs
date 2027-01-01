@@ -269,8 +269,18 @@ impl Lower<'_> {
         }
         let why = self.unknown("mapping", of.column());
         let mut equal = vec![any(of, Op::Eq(None), values)];
-        if let Some((from, to)) = milliseconds(says) {
-            equal.push(during(&of.term, from, to));
+        match milliseconds(says) {
+            Some((from, None)) => {
+                let to = from.saturating_add(1_000_000);
+                equal.push(during(&of.term, from, to));
+            }
+            // A `date` holds no part of a millisecond, so the engine cuts the fraction. A
+            // `date_nanos` is found by that part alone.
+            Some((from, Some(part))) => {
+                let times = [from, part].map(|at| Term::constant(Constant::Time(at)));
+                equal.push(any(of, Op::Eq(None), times.into()));
+            }
+            None => {}
         }
         let equal = any_of(equal);
         Predicate::open(&why, equal, words(of, says, phrase))
@@ -338,8 +348,8 @@ impl Lower<'_> {
     }
 }
 
-/// Whether a text is a day that no module can write a time of, `1600-01-01`: only the
-/// index knows whether a date is on it. A year alone is far more often a number.
+/// Whether a text is a day or a month that no module can write a time of, `1600-01-01`:
+/// only the index knows whether a date is on it. A year alone is far more often a number.
 // unproved(pending #5242)
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn is_far(says: &str) -> bool {
@@ -348,7 +358,7 @@ fn is_far(says: &str) -> bool {
 
 /// The number that digits write which no `long` holds, as the nearest double: what an
 /// event has of a `double`, and of an `unsigned_long` above 2^63, where no module has a
-/// whole number so large.
+/// whole number so large. Two numbers that are one double are found by each other there.
 // unproved(pending #5242)
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn large(says: &str) -> Option<Constant> {
@@ -360,20 +370,22 @@ fn large(says: &str) -> Option<Constant> {
     Some(Constant::Real(of))
 }
 
-/// The millisecond that a text is beside a date, whose format takes the milliseconds of
-/// the epoch too (`strict_date_optional_time||epoch_millis`): digits, with a fraction or
-/// not. A `date` holds no part of a millisecond, so a fraction finds all of it; a
-/// `date_nanos` that does is found by that fraction alone, which this leaves out. A number
-/// before 1973 is far more often a number, which `Literal::beside` says of Lucene's.
+/// The millisecond of the epoch that a text is beside a date, whose format takes those too
+/// (`strict_date_optional_time||epoch_millis`), and the part of it that a fraction names,
+/// both in nanoseconds: 19 digits at most, and 6 behind a point. A number before 1973 is
+/// far more often a number, which `Literal::beside` says of Lucene's. One after 2262 is a
+/// number too: no module can write a time of it.
 // unproved(pending #5242)
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn milliseconds(says: &str) -> Option<(i64, i64)> {
-    let (whole, fraction) = says.split_once('.').unwrap_or((says, ""));
-    if !whole
-        .bytes()
-        .chain(fraction.bytes())
-        .all(|c| c.is_ascii_digit())
-    {
+fn milliseconds(says: &str) -> Option<(i64, Option<i64>)> {
+    let (whole, fraction) = match says.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (says, None),
+    };
+    let is = |digits: &str, most: usize| {
+        digits.len() <= most && digits.bytes().all(|c| c.is_ascii_digit())
+    };
+    if !is(whole, 19) || !is(fraction.unwrap_or(""), 6) {
         return None;
     }
     let ms = whole
@@ -381,7 +393,11 @@ fn milliseconds(says: &str) -> Option<(i64, i64)> {
         .ok()
         .filter(|ms| *ms >= 100_000_000_000)?;
     let from = ms.checked_mul(1_000_000)?;
-    Some((from, from.checked_add(1_000_000)?))
+    let Some(fraction) = fraction else {
+        return Some((from, None));
+    };
+    let part = format!("{fraction:0<6}").parse::<i64>().ok()?;
+    Some((from, Some(from.checked_add(part)?)))
 }
 
 /// Whether any value of a field passes a test: false where it has none.
@@ -564,18 +580,23 @@ mod tests {
     /// and the texts it does not.
     #[test]
     fn digits_are_a_millisecond_of_the_epoch() {
-        let first = (1_700_000_000_000_000_000, 1_700_000_000_001_000_000);
-        for says in [
-            "1700000000000",
-            "001700000000000",
-            "1700000000000.",
-            "1700000000000.5",
+        let at = 1_700_000_000_000_000_000;
+        for (says, part) in [
+            ("1700000000000", None),
+            ("001700000000000", None),
+            ("1700000000000.", Some(at)),
+            ("1700000000000.5", Some(at + 500_000)),
+            ("1700000000000.000001", Some(at + 1)),
         ] {
-            assert_eq!(milliseconds(says), Some(first), "{says}");
+            assert_eq!(milliseconds(says), Some((at, part)), "{says}");
         }
         assert_eq!(
-            milliseconds("100000000000").map(|(from, _)| from),
-            Some(100_000_000_000_000_000)
+            milliseconds("100000000000"),
+            Some((100_000_000_000_000_000, None))
+        );
+        assert_eq!(
+            milliseconds("9223372036854"),
+            Some((9_223_372_036_854_000_000, None))
         );
         for says in [
             "",
@@ -585,8 +606,11 @@ mod tests {
             "-1700000000000",
             "1700000000000,5",
             "1700000000000.5.5",
+            "1700000000000.1234567",
+            "00000001700000000000",
             "1.7e12",
             // Past every time of a module.
+            "9223372036854.9",
             "9223372036855",
             "9223372036854775808",
         ] {
