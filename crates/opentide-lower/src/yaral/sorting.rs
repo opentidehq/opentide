@@ -847,8 +847,7 @@ impl Lowering<'_, '_> {
             if used[i] {
                 proof! {
                     by = Sorting { places: old_by.places.push(Place::Used), ..old_by };
-                    lemma_kept_filters(old_by, by, i as int);
-                    lemma_kept_rest(old_by, by, i as int);
+                    lemma_used_sorts(lines, used@, i as int, had, *out, old_by, by);
                     if all {
                         lemma_reads_more(was, before, lines, had, so_far, *out, old_by, by, i as int);
                     }
@@ -1086,7 +1085,7 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
     fn may_key(&self, one: &Conjunct<'_>) -> bool {
-        let absent: Vec<_> = one.open(&self.optional).collect();
+        let absent = one.open(&self.optional);
         absent.is_empty() || matches!(absent[..], [set] if set.len() == 1)
     }
 
@@ -1244,6 +1243,29 @@ proof fn lemma_kept_rest(a: Sorting, b: Sorting, n: int)
     } else {
         lemma_none_more(a.wheres, n, wa, wb);
     }
+}
+
+/// A line that is a definition is sorted nowhere else.
+#[verifier::spinoff_prover]
+proof fn lemma_used_sorts(
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    n: int,
+    had: Events,
+    now: Events,
+    a: Sorting,
+    b: Sorting,
+)
+    requires
+        0 <= n < used.len(),
+        used[n],
+        sorts(lines, used, n, had, now, a),
+        b == (Sorting { places: a.places.push(Place::Used), ..a }),
+    ensures
+        sorts(lines, used, n + 1, had, now, b),
+{
+    lemma_kept_filters(a, b, n);
+    lemma_kept_rest(a, b, n);
 }
 
 /// The terms of a key say the same when they were made of a state after another.

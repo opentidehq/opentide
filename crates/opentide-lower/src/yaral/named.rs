@@ -415,7 +415,8 @@ pub open spec fn first<V>(all: Seq<(String, V)>, name: Seq<char>) -> Option<V>
 pub(super) proof fn lemma_at_there<V>(of: Named<V>, name: Seq<char>)
     ensures
         of.at(name) matches Some(v) ==> exists|k: int|
-            0 <= k < of.entries().len() && (#[trigger] of.entries()[k]).1 == v,
+            0 <= k < of.entries().len() && (#[trigger] of.entries()[k]).1 == v && of.entries()[k].0@
+                == name,
 {
     lemma_first_there(of.all@, name);
     if let Some(v) = of.at(name) {
@@ -506,7 +507,7 @@ proof fn lemma_first_some<V>(all: Seq<(String, V)>, n: int)
 proof fn lemma_first_there<V>(all: Seq<(String, V)>, name: Seq<char>)
     ensures
         first(all, name) matches Some(v) ==> exists|k: int|
-            0 <= k < all.len() && (#[trigger] all[k]).1 == v,
+            0 <= k < all.len() && (#[trigger] all[k]).1 == v && all[k].0@ == name,
     decreases all.len(),
 {
     if all.len() > 0 && all[0].0@ != name {
