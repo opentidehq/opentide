@@ -13,7 +13,9 @@ use super::super::folds::grouped_columns;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::lemma_group_node;
 #[cfg(verus_keep_ghost)]
-use super::collects_all::{lemma_collected_folded, lemma_of_from_in, row_has, said_hold};
+use super::collects_all::{
+    counted_said, lemma_collected_folded, lemma_of_from_in, row_has, said_hold,
+};
 use super::lists::{Column, Function, sum_asked};
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow;
@@ -46,7 +48,7 @@ use crate::cql::flow::folds::{Holds, folded, lemma_folds_flows, read_from, row_e
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds::{grouped_row, lemma_group_folds, on_none, row_of};
 #[cfg(verus_keep_ghost)]
-use crate::cql::flow::folds_count::a_row_of_none;
+use crate::cql::flow::folds_count::{a_row_of_none, says_all};
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds_extreme::lemma_settled_field;
 #[cfg(verus_keep_ghost)]
@@ -137,6 +139,80 @@ verus! {
 /// Whether a value is one that the scratch column of a sum may hold.
 pub(super) open spec fn fine(v: Value) -> bool {
     v is Real || v is Missing || v == Value::Str("nothing"@)
+}
+
+/// In a list of functions with a count or a sum, the maps of `sum()` leave the row that the
+/// columns of no events are taken out of.
+pub(super) proof fn lemma_summed_for_counted(
+    names: Seq<Text>,
+    under: Seq<Text>,
+    said: Seq<Said>,
+    rows: Text,
+    worths: Seq<Worth>,
+    c: int,
+    scratch: Text,
+    summed: Text,
+)
+    requires
+        0 <= c < names.len(),
+        under == names.update(c, scratch).push(rows),
+        worths.len() == names.len(),
+        worths[c] == Worth::Sum(summed),
+        said.len() == names.len() + 1,
+        said[c] == says_summed(summed),
+        said[names.len() as int] == says_all(),
+        forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
+    ensures
+        forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+            #![trigger said_hold(said, g.env, read, values), counted_said(names, rows, worths)(g, read, row)]
+            said_hold(said, g.env, read, values) && row_has(
+                under.update(c, names[c]),
+                values.update(c, summed_shown(g.env, values[c])),
+                row,
+            ) ==> counted_said(names, rows, worths)(g, read, row),
+{
+    let n = names.len() as int;
+    let finals = under.update(c, names[c]);
+    assert(finals =~= names.push(rows));
+    assert forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+        #![trigger said_hold(said, g.env, read, values), counted_said(names, rows, worths)(g, read, row)]
+        said_hold(said, g.env, read, values) && row_has(
+            under.update(c, names[c]),
+            values.update(c, summed_shown(g.env, values[c])),
+            row,
+        ) implies counted_said(names, rows, worths)(g, read, row) by {
+        let full = values.update(c, summed_shown(g.env, values[c]));
+        let mine = full.take(n);
+        assert(said[c](g.env, read, values[c]));
+        lemma_sum_shown(summed, g.env, read, values[c]);
+        assert forall|i: int| 0 <= i < n implies value_at(row, column_of(#[trigger] names[i]))
+            == mine[i] && holds(row, column_of(names[i])) by {
+            assert(finals[i] == names[i]);
+        }
+        assert forall|i: int| 0 <= i < n implies said_by(#[trigger] worths[i])(
+            g.env,
+            read,
+            mine[i],
+        ) by {
+            if i != c {
+                assert(said[i](g.env, read, values[i]));
+                assert(said[i] == said_by(worths[i]));
+            }
+        }
+        assert(finals[n] == rows);
+        assert(said[n](g.env, read, values[n]));
+        assert(holds(row, column_of(rows)) && value_at(row, column_of(rows)) == full[n]);
+        assert forall|x: Text| #[trigger]
+            value_at(row, x) is Missing || x == column_of(rows) || exists|i: int|
+                0 <= i < names.len() && x == column_of(#[trigger] names[i]) by {
+            if !(value_at(row, x) is Missing) && x != column_of(rows) {
+                let i = choose|i: int|
+                    0 <= i < finals.len() && x == column_of(#[trigger] finals[i]);
+                assert(finals[i] == names[i]);
+            }
+        }
+        assert(flow::folds_noughts::of_grouped(names, rows, worths, g, read, row, mine));
+    }
 }
 
 /// A `group` with a scratch column for `sum()`, and the two `map`s over it, are a flow

@@ -69,7 +69,7 @@ use super::super::super::flow::folds_list::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::{
-    lemma_counted_list_flows, lemma_shown_of_none, no_sum, nought_of, takes_noughts,
+    lemma_counted_list_flows, lemma_shown_of_none, nought_of, noughted, takes_noughts,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_sum::says_summed;
@@ -111,6 +111,8 @@ use super::super::written::{
 };
 use super::collects::{collected_at, one_collected};
 use super::latest::events_by_time;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_sum::summed_shown;
 #[cfg(verus_keep_ghost)]
 use crate::cql::lemma_plans_vendors;
 
@@ -913,56 +915,23 @@ pub(super) fn latest_among(columns: &[Column]) -> bool {
     false
 }
 
-/// Whether there is a sum among the columns of a list.
-#[verus_verify]
-#[verus_spec(r =>
-    ensures
-        !r ==> no_sum(worths_of(columns@)),
-)]
-fn sums_among(columns: &[Column]) -> bool {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= columns@.len(),
-            forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Sum),
-        decreases columns@.len() - i,
-    ))]
-    while i < columns.len() {
-        if let Function::Sum(..) = &columns[i].of {
-            proof! { assert(columns@[i as int].of is Sum); }
-            return true;
-        }
-        i += 1;
-    }
-    proof! {
-        reveal(no_sum);
-        assert forall|k: int| 0 <= k < worths_of(columns@).len() implies !((#[trigger] worths_of(
-            columns@,
-        )[k]) is Sum) by {
-            assert(!(columns@[k].of is Sum));
-            assert(worths_of(columns@)[k] == worth_of(columns@[k]));
-        }
-    }
-    false
-}
-
 /// Whether there is a count among the columns of a list.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r == exists|i: int| 0 <= i < columns@.len() && (#[trigger] columns@[i]).of is Count,
+        r == exists|i: int| 0 <= i < columns@.len() && noughted(#[trigger] worth_of(columns@[i])),
 )]
-pub(super) fn counts_among(columns: &[Column]) -> bool {
+pub(super) fn noughts_among(columns: &[Column]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= columns@.len(),
-            forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Count),
+            forall|k: int| 0 <= k < i ==> !noughted(#[trigger] worth_of(columns@[k])),
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Count(..) = &columns[i].of {
-            proof! { assert(columns@[i as int].of is Count); }
+        if let Function::Count(..) | Function::Sum(_) = &columns[i].of {
+            proof! { assert(noughted(worth_of(columns@[i as int]))); }
             return true;
         }
         i += 1;
@@ -1339,7 +1308,6 @@ impl Lowerer<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
-    #[expect(clippy::collapsible_if, reason = "Verus reads no chain of `let`s")]
     fn list_step(&mut self, items: &[Arg], flow: &mut Flow, at: ByteSpan) -> bool {
         if self.depth >= DEPTH {
             return false;
@@ -1350,15 +1318,14 @@ impl Lowerer<'_> {
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
             return false;
         }
-        // A sum of no event is not no value, which the rows of a list without keys need.
-        if sums_among(columns.as_slice()) || !one_collected(columns.as_slice()) {
+        if !one_collected(columns.as_slice()) {
             return false;
         }
         let collected = collected_at(columns.as_slice());
         if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
             return false;
         }
-        let counts = counts_among(columns.as_slice());
+        let counts = noughts_among(columns.as_slice());
         // The texts of `collect()` are listed under a name that no query writes.
         let scratch = if collected.is_some() {
             let scratch = self.name("values");
@@ -1434,9 +1401,9 @@ impl Lowerer<'_> {
                 counted_at.no_duplicates(),
                 forall|k: int|
                     0 <= k < counted_at.len() ==> 0 <= #[trigger] counted_at[k] < i
-                        && columns@[counted_at[k]].of is Count,
+                        && noughted(worth_of(columns@[counted_at[k]])),
                 forall|j: int|
-                    0 <= j < i && (#[trigger] columns@[j]).of is Count ==> counted_at.contains(j),
+                    0 <= j < i && noughted(#[trigger] worth_of(columns@[j])) ==> counted_at.contains(j),
                 forall|k: int|
                     0 <= k < counted_at.len() ==> (#[trigger] set@[k]).0@ == column_of(
                         columns@[counted_at[k]].name@,
@@ -1448,7 +1415,7 @@ impl Lowerer<'_> {
             decreases columns@.len() - i,
         ))]
         while i < columns.len() {
-            if let Function::Count(..) = &columns[i].of {
+            if let Function::Count(..) | Function::Sum(_) = &columns[i].of {
                 let value = self.nought(columns[i].name.as_str(), rows.as_str(), at);
                 proof_decl! {
                     let ghost (was_at, was_set) = (counted_at, set@);
@@ -1458,7 +1425,7 @@ impl Lowerer<'_> {
                     counted_at = was_at.push(i as int);
                     assert(counted_at[was_at.len() as int] == i);
                     assert forall|j: int|
-                        0 <= j < i + 1 && (#[trigger] columns@[j]).of is Count implies counted_at.contains(j) by {
+                        0 <= j < i + 1 && noughted(#[trigger] worth_of(columns@[j])) implies counted_at.contains(j) by {
                         if j < i {
                             let k = was_at.index_of(j);
                             assert(counted_at[k] == j);
@@ -1492,22 +1459,25 @@ impl Lowerer<'_> {
             let ghost mut gone_c: Seq<String> = Seq::empty();
         }
         if let Some(c) = collected {
-            if let Function::Collected(_, separator) = &columns[c].of {
-                let term = self.together_term(scratch.as_str(), separator.as_str(), at);
-                let column = stored(columns[c].name.as_str());
-                let made = vec![(column, term)];
-                proof! { set_c = made@; }
-                let input = std::mem::replace(&mut flow.plan, Plan::named(""));
-                let mapped = input.map(made);
-                proof! { mapped_c = mapped.formal(); }
-                let again = placed::plan(&self.s, mapped, at);
-                proof! { again_c = again.formal(); }
-                let gone = vec![stored(scratch.as_str())];
-                proof! { gone_c = gone@; }
-                let dropped = again.without(gone);
-                proof! { dropped_c = dropped.formal(); }
-                flow.plan = placed::plan(&self.s, dropped, at);
-            }
+            // The texts of `collect()` are put together, and a sum of no number is said.
+            let term = if let Function::Collected(_, separator) = &columns[c].of {
+                self.together_term(scratch.as_str(), separator.as_str(), at)
+            } else {
+                self.sum_shown(scratch.as_str(), at)
+            };
+            let column = stored(columns[c].name.as_str());
+            let made = vec![(column, term)];
+            proof! { set_c = made@; }
+            let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+            let mapped = input.map(made);
+            proof! { mapped_c = mapped.formal(); }
+            let again = placed::plan(&self.s, mapped, at);
+            proof! { again_c = again.formal(); }
+            let gone = vec![stored(scratch.as_str())];
+            proof! { gone_c = gone@; }
+            let dropped = again.without(gone);
+            proof! { dropped_c = dropped.formal(); }
+            flow.plan = placed::plan(&self.s, dropped, at);
         }
         proof_decl! {
             let ghost placed_g = flow.plan.formal();
@@ -1592,12 +1562,12 @@ impl Lowerer<'_> {
             let behind = flow::behind(was.said@, alone(reading));
             if counts && collected is None {
                 assert(!names.contains(rows@));
-                assert forall|j: int| 0 <= j < names.len() && (#[trigger] worths[j]) is Count implies counted_at.contains(j) by {
-                    assert(columns@[j].of is Count);
+                assert forall|j: int| 0 <= j < names.len() && noughted(#[trigger] worths[j]) implies counted_at.contains(j) by {
+                    assert(noughted(worth_of(columns@[j])));
                 }
                 assert forall|k: int| 0 <= k < counted_at.len() implies 0 <= #[trigger] counted_at[k] < names.len()
-                    && worths[counted_at[k]] is Count by {
-                    assert(columns@[counted_at[k]].of is Count);
+                    && noughted(worths[counted_at[k]]) by {
+                    assert(noughted(worth_of(columns@[counted_at[k]])));
                 }
                 assert forall|k: int| 0 <= k < set_g.len() implies (#[trigger] set_g[k]).0@ == column_of(names[counted_at[k]])
                     && takes_noughts(set_g[k].1, column_of(names[counted_at[k]]), column_of(rows@)) by {
@@ -1640,14 +1610,10 @@ impl Lowerer<'_> {
                 let under_names = names.update(c, scratch@);
                 let under_said = said.update(c, grouped_said(columns@[c]));
                 let under_cols = columns_named(under_names);
-                let (field, separator) = super::collects::collected_parts(columns@[c].of);
-                assert(columns@[c].of is Collected) by {
-                    reveal(no_sum);
-                    assert(worths[c] == worth_of(columns@[c]));
-                }
+                let (_, separator) = super::collects::collected_parts(columns@[c].of);
+                let field = names[c];
                 assert(worths[c] == worth_of(columns@[c]));
                 assert(names[c] == columns@[c].name@);
-                assert(names[c] == field);
                 assert(!names.contains(scratch@));
                 assert(under_names.no_duplicates()) by {
                     assert forall|i: int, j: int|
@@ -1684,7 +1650,7 @@ impl Lowerer<'_> {
                             under_said[k],
                         );
                     } else {
-                        assert(!(columns@[k].of is Collected));
+                        assert(!scratched(columns@[k].of));
                         assert(under_said[k] == said_by(worth_of(columns@[k])));
                     }
                 }
@@ -1743,6 +1709,42 @@ impl Lowerer<'_> {
                     }
                     lemma_list_node_folded(node, under, listed, on, plans, s, was.said@, under_all, said_all);
                     let first = super::collects_all::counted_said(names, rows@, worths);
+                    assert(gone_c.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+                    if columns@[c].of is Sum {
+                        super::sums::lemma_summed_for_counted(
+                            names,
+                            under_all,
+                            said_all,
+                            rows@,
+                            worths,
+                            c,
+                            scratch@,
+                            worths[c]->Sum_0,
+                        );
+                        super::collects_all::lemma_collected_folded(
+                            node,
+                            grouped_g,
+                            mapped_c,
+                            again_c,
+                            dropped_c,
+                            set_c,
+                            gone_c,
+                            plans,
+                            s,
+                            was.said@,
+                            |e: Env| true,
+                            first,
+                            under_all,
+                            said_all,
+                            c,
+                            scratch@,
+                            field,
+                            |e: Env, v: Value| summed_shown(e, v),
+                            |v: Value| super::sums::fine(v),
+                        );
+                    } else {
+                        assert(columns@[c].of is Collected);
+                        assert(names[c] == super::collects::collected_parts(columns@[c].of).0);
                     super::collects_all::lemma_joined_for_counted(
                         names,
                         under_all,
@@ -1755,7 +1757,6 @@ impl Lowerer<'_> {
                         separator,
                         COLLECTED_MOST as nat,
                     );
-                    assert(gone_c.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
                     super::collects_all::lemma_collected_folded(
                         node,
                         grouped_g,
@@ -1777,12 +1778,13 @@ impl Lowerer<'_> {
                         |e: Env, v: Value| put_together(v, separator),
                         |v: Value| true,
                     );
-                    assert forall|j: int| 0 <= j < names.len() && (#[trigger] worths[j]) is Count implies counted_at.contains(j) by {
-                        assert(columns@[j].of is Count);
+                    }
+                    assert forall|j: int| 0 <= j < names.len() && noughted(#[trigger] worths[j]) implies counted_at.contains(j) by {
+                        assert(noughted(worth_of(columns@[j])));
                     }
                     assert forall|k: int| 0 <= k < counted_at.len() implies 0 <= #[trigger] counted_at[k] < names.len()
-                        && worths[counted_at[k]] is Count by {
-                        assert(columns@[counted_at[k]].of is Count);
+                        && noughted(worths[counted_at[k]]) by {
+                        assert(noughted(worth_of(columns@[counted_at[k]])));
                     }
                     assert forall|k: int| 0 <= k < set_g.len() implies (#[trigger] set_g[k]).0@ == column_of(names[counted_at[k]])
                         && takes_noughts(set_g[k].1, column_of(names[counted_at[k]]), column_of(rows@)) by {
@@ -1810,6 +1812,10 @@ impl Lowerer<'_> {
                     );
                     lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
                 } else {
+                assert(columns@[c].of is Collected) by {
+                    assert(!noughted(worth_of(columns@[c])));
+                }
+                assert(field == super::collects::collected_parts(columns@[c].of).0);
                 lemma_list_node_folded(node, under, listed, on, plans, s, was.said@, under_names, under_said);
                 assert forall|i: int| 0 <= i < names.len() && i != c implies !((#[trigger] worths[i]) is Count) by {
                     assert(!(columns@[i].of is Count));
@@ -1853,8 +1859,8 @@ impl Lowerer<'_> {
                 ) by {
                     assert(listed[k] == functions[k].formal());
                 }
-                assert forall|i: int| 0 <= i < worths.len() implies !((#[trigger] worths[i]) is Count) by {
-                    assert(!(columns@[i].of is Count));
+                assert forall|i: int| 0 <= i < worths.len() implies !noughted(#[trigger] worths[i]) by {
+                    assert(!noughted(worth_of(columns@[i])));
                 }
                 lemma_extreme_list_node(node, under, listed, on, plans, s, was.said@, t, of, names, worths);
                 lemma_as_flows(flow.plan.formal(), node, plans, t, behind);
@@ -1963,8 +1969,7 @@ proof fn lemma_extremes_shown(
 )
     requires
         worths.len() == columns.len(),
-        forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
-        no_sum(worths),
+        forall|i: int| 0 <= i < worths.len() ==> !noughted(#[trigger] worths[i]),
         exists|values: Seq<opentide_semantics::value::Value>|
             #![trigger flow::folds::row_of(columns, values)]
             values.len() == columns.len() && row == flow::folds::row_of(columns, values) && forall|
@@ -1980,7 +1985,6 @@ proof fn lemma_extremes_shown(
             ) && forall|i: int|
                 0 <= i < columns.len() ==> said_by(#[trigger] worths[i])(e, read, values[i]),
 {
-    reveal(no_sum);
     let values = choose|values: Seq<opentide_semantics::value::Value>|
         #![trigger flow::folds::row_of(columns, values)]
         values.len() == columns.len() && row == flow::folds::row_of(columns, values) && forall|
@@ -2070,7 +2074,6 @@ proof fn lemma_extreme_list_flows(
     worths: Seq<Worth>,
 )
     requires
-        no_sum(worths),
         flow::folds::folded(
             node,
             plans,
@@ -2081,7 +2084,7 @@ proof fn lemma_extreme_list_flows(
         ),
         own_names(names),
         all_read_as(of, names, worths),
-        forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
+        forall|i: int| 0 <= i < worths.len() ==> !noughted(#[trigger] worths[i]),
         t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
@@ -2146,7 +2149,6 @@ proof fn lemma_extreme_list_node(
     worths: Seq<Worth>,
 )
     requires
-        no_sum(worths),
         crate::made::nodes::is_node(
             node,
             "group"@,
@@ -2171,7 +2173,7 @@ proof fn lemma_extreme_list_node(
         forall|e: Env| #[trigger] picks::<OnEmpty>(on, e, on_none(true)),
         own_names(names),
         all_read_as(of, names, worths),
-        forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
+        forall|i: int| 0 <= i < worths.len() ==> !noughted(#[trigger] worths[i]),
         t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
@@ -2210,7 +2212,6 @@ proof fn lemma_counted_list_node(
     at: Seq<int>,
 )
     requires
-        no_sum(worths),
         crate::made::nodes::is_node(
             node,
             "group"@,
@@ -2260,8 +2261,8 @@ proof fn lemma_counted_list_node(
         set.len() == at.len(),
         at.no_duplicates(),
         forall|k: int|
-            0 <= k < at.len() ==> 0 <= #[trigger] at[k] < names.len() && worths[at[k]] is Count,
-        forall|i: int| 0 <= i < names.len() && (#[trigger] worths[i]) is Count ==> at.contains(i),
+            0 <= k < at.len() ==> 0 <= #[trigger] at[k] < names.len() && noughted(worths[at[k]]),
+        forall|i: int| 0 <= i < names.len() && noughted(#[trigger] worths[i]) ==> at.contains(i),
         forall|k: int|
             0 <= k < at.len() ==> (#[trigger] set[k]).0@ == column_of(names[at[k]])
                 && takes_noughts(set[k].1, column_of(names[at[k]]), column_of(rows)),

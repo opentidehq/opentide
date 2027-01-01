@@ -1,0 +1,1 @@
+- **CrowdStrike `min()`, `max()` and `avg()` beside `sum()` in a list read numbers as they do alone.** In `[sum(x), max(x)]`, also as `stats([…])`, `min()` and `max()` read the nearest double, and a bool was a number to all three.
