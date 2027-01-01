@@ -9,6 +9,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use opentide_semantics::env::{Fate, Scope, Site, Stop, Table as Tuples, Tuple, as_map, each_row};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table, term};
@@ -1912,7 +1913,7 @@ pub(in crate::kql) open spec fn is_parsed(
     &&& to.open == from.open
     &&& to.order == from.order
     &&& to.copies.keeps_none()
-    &&& from.split@.len() == 0 ==> to.split@.len() == 0
+    &&& typed_split(from.split@) ==> typed_split(to.split@)
 }
 
 /// The columns of a pattern, one after the other, are those of its pieces.

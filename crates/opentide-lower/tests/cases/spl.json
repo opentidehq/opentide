@@ -2658,6 +2658,7 @@
       {"fields": {"index": "main", "id": "7", "u": "bob"}},
       {"fields": {"index": "main", "id": "8", "u": "Bob"}}
     ],
+    "six_digits": ["percent"],
     "rows": [
       {"count": 1, "percent": 14.285714, "u": ""},
       {"count": 1, "percent": 14.285714, "u": "010"},
@@ -2683,6 +2684,7 @@
       {"fields": {"index": "main", "id": "7", "h": "web1", "st": "500"}},
       {"fields": {"index": "main", "id": "8", "h": "web2", "st": "200"}}
     ],
+    "six_digits": ["percent"],
     "rows": [
       {"count": 1, "h": "db1", "percent": 33.333333, "st": "ok"},
       {"count": 1, "h": "web1", "percent": 33.333333, "st": "500"},
@@ -4215,14 +4217,14 @@
       {"fields": {"index": "main", "id": "8", "st": "200"}}
     ],
     "rows": [
-      {"id": "1", "index": "main", "s": 404.0, "st": "404"},
-      {"id": "2", "index": "main", "s": 200.0, "st": "200"},
+      {"id": "1", "index": "main", "s": "404", "st": "404"},
+      {"id": "2", "index": "main", "s": "200", "st": "200"},
       {"id": "3", "index": "main", "st": "ok"},
-      {"id": "4", "index": "main", "s": 500.0, "st": "500"},
-      {"id": "5", "index": "main", "s": 200.0, "st": "200"},
-      {"id": "6", "index": "main", "s": 404.0, "st": "404"},
-      {"id": "7", "index": "main", "s": 500.0, "st": "500"},
-      {"id": "8", "index": "main", "s": 200.0, "st": "200"}
+      {"id": "4", "index": "main", "s": "500", "st": "500"},
+      {"id": "5", "index": "main", "s": "200", "st": "200"},
+      {"id": "6", "index": "main", "s": "404", "st": "404"},
+      {"id": "7", "index": "main", "s": "500", "st": "500"},
+      {"id": "8", "index": "main", "s": "200", "st": "200"}
     ]
   },
   {
@@ -4360,6 +4362,7 @@
       {"fields": {"index": "main", "id": "7", "u": "bob", "h": "web1", "p": "C:\\Tools\\a%b.exe"}},
       {"fields": {"index": "main", "id": "8", "u": "Bob", "h": "web2", "p": "cmd.exe /c dir"}}
     ],
+    "six_digits": ["p"],
     "rows": [
       {"c": 1, "h": "db1", "p": 50.0, "u": ""},
       {"c": 1, "h": "db1", "p": 50.0, "u": "010"},
@@ -9334,5 +9337,448 @@
       {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
     ],
     "rows": []
+  },
+  {
+    "name": "makemv: of several values, with line feeds between them",
+    "query": "| makeresults | eval a=split(\"x,y;z\", \";\") | makemv delim=\",\" a | eval c=mvcount(a) | table a c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::makemv", "option::makemv:delim", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": ["x", "y\nz"], "c": 2}
+    ]
+  },
+  {
+    "name": "makemv: without delim, by blanks",
+    "query": "| makeresults | eval a=\"x y  z\" | makemv a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": ["x", "y", "z"]}
+    ]
+  },
+  {
+    "name": "sort: a sign apart holds for the keys after",
+    "query": "| makeresults | eval r=split(\"1:a:x,1:b:y,2:a:y,2:b:x,1:a:y,2:b:y\", \",\") | mvexpand r | streamstats count as i | eval k=mvindex(split(r,\":\"),0), u=mvindex(split(r,\":\"),1), w=mvindex(split(r,\":\"),2) | sort 0 - k +u w | head 2 | table i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::streamstats", "aggregate::count", "eval::mvindex", "command::sort", "option::sort:limit", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"i": 3},
+      {"i": 6}
+    ]
+  },
+  {
+    "name": "convert: num keeps the number a text starts with",
+    "query": "| makeresults | eval x=\"5 a\", z=\" 7\" | convert num(x) as y num(z) as w | table y w",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::convert", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"y": "5", "w": " 7"}
+    ]
+  },
+  {
+    "name": "convert: num of a list",
+    "query": "| makeresults | eval x=split(\"1,a,3\",\",\") | convert num(x) as y | table y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::convert", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"y": ["1", "3"]}
+    ]
+  },
+  {
+    "name": "sort: addresses by their four numbers",
+    "query": "| makeresults | eval a=split(\"10.10.0.1,10.2.0.1,10.0.0.9,10.0.0.10\",\",\") | mvexpand a | sort 0 a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `sort_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"a": "10.0.0.9"},
+      {"a": "10.0.0.10"},
+      {"a": "10.2.0.1"},
+      {"a": "10.10.0.1"}
+    ]
+  },
+  {
+    "name": "sort: an address among numbers, up",
+    "query": "| makeresults | eval a=split(\"500,192.168.1.1,7,192.168.1.1:443\",\",\") | mvexpand a | sort 0 a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `text_order` of the meaning says",
+    "events": [],
+    "rows": [{"a": "7"}, {"a": "192.168.1.1"}, {"a": "192.168.1.1:443"}, {"a": "500"}]
+  },
+  {
+    "name": "sort: an address among numbers, down",
+    "query": "| makeresults | eval a=split(\"7,192.168.1.1,500,192.168.1.1:443\",\",\") | mvexpand a | sort 0 - a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `text_order` of the meaning says",
+    "events": [],
+    "rows": [{"a": "500"}, {"a": "192.168.1.1:443"}, {"a": "192.168.1.1"}, {"a": "7"}]
+  },
+  {
+    "name": "nomv: of one number",
+    "query": "| makeresults | eval a=5 | nomv a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::nomv", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `nomv_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"a": 5}
+    ]
+  },
+  {
+    "name": "convert: a time that a time was written to",
+    "query": "| makeresults | eval x=86400, y=0 | convert timeformat=\"%Y-%m-%d\" ctime(x) ctime(y) as z | table x y z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::convert", "option::convert:timeformat", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `convert_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"x": "1970-01-02", "y": 0, "z": "1970-01-01"}
+    ]
+  },
+  {
+    "name": "mvexpand: _indextime stays",
+    "query": "index=main | mvexpand _indextime | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::mvexpand", "command::eval", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "mvexpand: its limit",
+    "query": "| makeresults | eval a=split(\"p,q,r\",\",\") | mvexpand a limit=2 | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "p"},
+      {"a": "q"}
+    ]
+  },
+  {
+    "name": "reverse: a row without the key is first",
+    "query": "index=main | eval n=tonumber(v) | sort 0 n | reverse | head 1 | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::tonumber", "command::sort", "command::reverse", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `reverse_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "1"}},
+      {"fields": {"index": "main", "id": "2", "v": "2"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"}
+    ]
+  },
+  {
+    "name": "tail: a row without the key is first",
+    "query": "index=main | eval n=tonumber(v) | sort 0 - n | tail limit=2 | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::tonumber", "command::sort", "command::tail", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `tail_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "1"}},
+      {"fields": {"index": "main", "id": "2", "v": "2"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "mvexpand: a limit keeps a row without the field",
+    "query": "index=main | makemv delim=\",\" v | mvexpand v limit=1 | table id v",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `mvexpand_command` of the meaning says",
+    "environment": {"open": {"spl:mvexpand": 1}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "a,b"}},
+      {"fields": {"index": "main", "id": "2", "v": "c"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "1", "v": "a"},
+      {"id": "2", "v": "c"},
+      {"id": "3", "v": ""}
+    ]
+  },
+  {
+    "name": "makemv: a field that leaves no value is there",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval k=if(isnull(a),\"null\",\"not\"), c=mvcount(a) | table k c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "eval::if", "eval::isnull", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "not", "c": 0}
+    ]
+  },
+  {
+    "name": "makemv: where != keeps a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | where a!=\"q\" | eval k=\"kept\" | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "kept"}
+    ]
+  },
+  {
+    "name": "makemv: search != keeps a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | search a!=q | eval k=\"kept\" | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "kept"}
+    ]
+  },
+  {
+    "name": "stats: a number and its text are one key",
+    "query": "index=main | eval k=if(i=1,5,n) | stats count by k",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: a key and a distinct value are texts",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "n": "7"}},
+      {"fields": {"index": "main", "i": "2", "n": "5"}},
+      {"fields": {"index": "main", "i": "3", "n": "10"}},
+      {"fields": {"index": "main", "i": "4"}}
+    ],
+    "rows": [
+      {"k": "10", "count": 1},
+      {"k": "5", "count": 2}
+    ]
+  },
+  {
+    "name": "stats: a number and its text are one value",
+    "query": "index=main | eval k=if(i=1,5,n) | stats count dc(k) as d values(k) as v by h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::count", "option::stats:by", "aggregate::dc", "aggregate::values"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: a key and a distinct value are texts",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "n": "5"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "n": "10"}},
+      {"fields": {"index": "main", "i": "4", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "count": 3, "d": 2, "v": ["10", "5"]},
+      {"h": "b", "count": 1, "d": 0}
+    ]
+  },
+  {
+    "name": "stats: keys of several values, one of them twice",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" m | stats count dc(m) as d values(m) as v by l",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::stats", "aggregate::count", "aggregate::dc", "aggregate::values", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: an event is in the group of each value, as often as it has it",
+    "events": [
+      {"fields": {"index": "main", "l": "a,b,a", "m": "x,y"}},
+      {"fields": {"index": "main", "l": "b", "m": "y,z"}}
+    ],
+    "rows": [
+      {"l": "a", "count": 2, "d": 2, "v": ["x", "y"]},
+      {"l": "b", "count": 2, "d": 3, "v": ["x", "y", "z"]}
+    ]
+  },
+  {
+    "name": "stats: no event, and no by",
+    "query": "index=main x=1 | stats count dc(u) as d",
+    "covers": ["command::search", "command::stats", "aggregate::count", "aggregate::dc"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: without `by` there is one row, also of no event",
+    "events": [
+      {"fields": {"index": "main", "u": "a"}}
+    ],
+    "rows": [
+      {"count": 0, "d": 0}
+    ]
+  },
+  {
+    "name": "stats: a sum and a mean of texts, the least and the greatest number",
+    "query": "index=main | eval n=if(i<3,i*10,null()) | stats sum(b) as s avg(b) as a min(n) as l max(n) as g count by h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "eval::null", "command::stats", "aggregate::sum", "aggregate::avg", "aggregate::min", "aggregate::max", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `gives` of the meaning says of `sum`, `avg`, `min` and `max`",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a", "b": "010"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "b": "x"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "b": "2.5"}},
+      {"fields": {"index": "main", "i": "4", "h": "b", "b": "x"}}
+    ],
+    "rows": [
+      {"h": "a", "s": 12.5, "a": 6.25, "l": 10, "g": 20, "count": 3},
+      {"h": "b", "count": 1}
+    ]
+  },
+  {
+    "name": "bin: the start of an hour in another field",
+    "query": "index=main | bin _time span=h as a | table i _time a",
+    "covers": ["command::search", "command::bin", "option::bin:span", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `bin_command` and `span_of` of the meaning say: a unit alone is one of it, and the field stays beside the other",
+    "events": [
+      {"fields": {"index": "main", "i": "1"}, "time": "2001-01-02T16:35:01Z"},
+      {"fields": {"index": "main", "i": "2"}, "time": "2001-01-02T15:59:59Z"}
+    ],
+    "rows": [
+      {"i": "1", "_time": "2001-01-02T16:35:01Z", "a": "2001-01-02T16:00:00Z"},
+      {"i": "2", "_time": "2001-01-02T15:59:59Z", "a": "2001-01-02T15:00:00Z"}
+    ]
+  },
+  {
+    "name": "eventstats: a row without the key keeps what the field had",
+    "query": "index=main | eval c=\"x\" | eventstats count as c by u | table i c",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::eventstats", "aggregate::count", "option::eventstats:by", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `beside` of the meaning says: a row without a key stays as it was",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "u": "a"}},
+      {"fields": {"index": "main", "i": "2"}},
+      {"fields": {"index": "main", "i": "3", "u": "a"}}
+    ],
+    "rows": [
+      {"i": "1", "c": 2},
+      {"i": "2", "c": "x"},
+      {"i": "3", "c": 2}
+    ]
+  },
+  {
+    "name": "streamstats: perc50 of the last two rows",
+    "query": "index=main | sort 0 i | streamstats window=2 perc50(n) as p | table i p",
+    "covers": ["command::search", "command::sort", "command::streamstats", "option::streamstats:window", "aggregate::perc", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `windowed` of the meaning says: the value at a place, and no mean of two",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "n": "1"}},
+      {"fields": {"index": "main", "i": "2", "n": "4"}},
+      {"fields": {"index": "main", "i": "3", "n": "9"}},
+      {"fields": {"index": "main", "i": "4", "n": "16"}}
+    ],
+    "rows": [
+      {"i": "1", "p": 1.0},
+      {"i": "2", "p": 4.0},
+      {"i": "3", "p": 9.0},
+      {"i": "4", "p": 16.0}
+    ]
+  },
+  {
+    "name": "top: percent is compared as it is, not as it is shown",
+    "query": "index=main | top a | where percent>33.333333 AND percent!=33.333333 | table a",
+    "covers": ["command::search", "command::top", "command::where", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `share_of` of the meaning says: Splunk 10.6.1 keeps a share of 1 in 3 for `percent>33.333333` and not for `percent=33.333333` (#5756)",
+    "events": [
+      {"fields": {"index": "main", "a": "x"}},
+      {"fields": {"index": "main", "a": "y"}},
+      {"fields": {"index": "main", "a": "z"}}
+    ],
+    "rows": [
+      {"a": "x"},
+      {"a": "y"},
+      {"a": "z"}
+    ]
+  },
+  {
+    "name": "lookup: an empty key, an empty cell and no key",
+    "query": "index=main | lookup users.csv user AS account OUTPUT dept | table id dept",
+    "covers": ["command::search", "command::lookup", "option::lookup:output", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "ann", "dept": "old"}},
+      {"fields": {"index": "main", "id": "2", "account": "", "dept": "old"}},
+      {"fields": {"index": "main", "id": "3", "account": "bob", "dept": "old"}},
+      {"fields": {"index": "main", "id": "4", "account": "eve", "dept": "old"}},
+      {"fields": {"index": "main", "id": "5", "dept": "old"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "1", "dept": "it"},
+      {"id": "2"},
+      {"id": "3"},
+      {"id": "4"},
+      {"id": "5", "dept": "old"}
+    ]
+  },
+  {
+    "name": "lookup: two outputs, each only where there is none",
+    "query": "index=main | lookup users.csv user AS account OUTPUTNEW dept tier AS level | table id dept level",
+    "covers": ["command::search", "command::lookup", "option::lookup:outputnew", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "ann", "dept": "old"}},
+      {"fields": {"index": "main", "id": "2", "account": "", "dept": "old"}},
+      {"fields": {"index": "main", "id": "3", "account": "bob", "dept": "old"}},
+      {"fields": {"index": "main", "id": "4", "account": "eve", "dept": "old"}},
+      {"fields": {"index": "main", "id": "5", "dept": "old"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "1", "dept": "old", "level": "1"},
+      {"id": "2", "dept": "old"},
+      {"id": "3", "dept": "old", "level": "2"},
+      {"id": "4", "dept": "old"},
+      {"id": "5", "dept": "old"}
+    ]
+  },
+  {
+    "name": "lookup: the field that the rows are sorted by",
+    "query": "index=main | sort 0 account | lookup users.csv user AS account OUTPUT dept AS account | head 2 | table id account",
+    "covers": ["command::search", "command::sort", "command::lookup", "option::lookup:output", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "bob"}},
+      {"fields": {"index": "main", "id": "2", "account": "ann"}},
+      {"fields": {"index": "main", "id": "3", "account": "eve"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "2", "account": "it"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "inputlookup: a file with an empty cell",
+    "query": "| inputlookup users.csv where dept!=it | table user dept tier",
+    "covers": ["command::inputlookup", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `inputlookup_command` of the meaning says",
+    "events": [],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"dept": "none"}
+    ]
   }
 ]

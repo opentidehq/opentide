@@ -7,6 +7,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use opentide_semantics::aggregate::aggregate;
 use opentide_semantics::env::{Fate, Scope, Stop, Table as Tuples};
 use opentide_semantics::json as formal;
@@ -50,7 +51,7 @@ pub(in crate::kql) open spec fn is_counted(from: Table, to: Table, name: Text) -
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
-    &&& from.split@.len() == 0 ==> to.split@.len() == 0
+    &&& typed_split(from.split@) ==> typed_split(to.split@)
     &&& is_node(
         to.plan.formal(),
         "group"@,

@@ -68,6 +68,38 @@ pub(in crate::spl) fn tested(of: &Val, pattern: &str, not: bool) -> Predicate {
     r
 }
 
+/// A field as one text, which is the one that `regex` tests.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, a: Meant| #[trigger]
+            told_val(*of, w, at, a) && as_splunk_holds(a.v) ==> worth(w, r, at, one_line(*of, a.v))
+                && as_text(one_line(*of, a.v)) == tested_text(a.v),
+)]
+pub(in crate::spl) fn as_one_text(of: &Val) -> Term {
+    let plain = of.plain();
+    let r = if of.list { in_lines(plain) } else { plain };
+    proof! {
+        assert forall|w: World, at: Scope, a: Meant| #[trigger]
+            told_val(*of, w, at, a) && as_splunk_holds(a.v) implies worth(w, r, at, one_line(*of, a.v))
+                && as_text(one_line(*of, a.v)) == tested_text(a.v) by {
+            lemma_side(*of, w, at, a);
+            assert(worth(w, of.term, at, a.v));
+            if a.v is Missing {
+                assert(tested_text(a.v) is None);
+            } else {
+                lemma_one_text(*of, w, at, a);
+                let items = listed(one(side(a)));
+                if !of.list {
+                    assert(items[0] == side(a)) by {
+                        lemma_no_list(*of, w, at, a);
+                    }
+                }
+            }
+        }
+    }
+    r
+}
+
 /// The values of a field with a line feed between them.
 #[verus_spec(r =>
     ensures
@@ -126,8 +158,17 @@ fn unless(of: Predicate) -> Predicate {
 
 verus! {
 
+/// What the term of a field as one text is worth.
+pub(in crate::spl) open spec fn one_line(of: Val, v: Value) -> Value {
+    if of.list {
+        lines(super::as_tested(of.kind, v))
+    } else {
+        super::as_tested(of.kind, v)
+    }
+}
+
 /// The texts of some values with a line feed between them; none where one has no text.
-spec fn lines(v: Value) -> Value {
+pub(in crate::spl) open spec fn lines(v: Value) -> Value {
     if v is Missing {
         Value::Missing
     } else {

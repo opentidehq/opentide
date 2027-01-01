@@ -1008,16 +1008,17 @@ fn dedup(of: &Node) -> Dedup {
 // unproved(library): it walks the parser's tree
 fn makemv(of: &Node) -> Makemv {
     let by = value_after(of, K::DELIM_KW);
-    let field = words_of(of)
-        .iter()
-        .rfind(|w| is_name(w) && w.first() != by.as_ref())
-        .and_then(|w| field(w));
-    let by = by.filter(|n| {
+    let is_read = by.as_ref().is_none_or(|n| {
         matches!(
             n.kind(),
             K::STR | K::IDENTIFIER | K::NUMBER | K::SEARCH_WORD | K::GLOB
         )
     });
+    let field = words_of(of)
+        .iter()
+        .rfind(|w| is_name(w) && w.first() != by.as_ref())
+        .and_then(|w| field(w))
+        .filter(|_| is_read);
     Makemv {
         by: by.map(|n| argument_name(&text(&n))),
         field,

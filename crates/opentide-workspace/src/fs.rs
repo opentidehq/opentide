@@ -165,6 +165,29 @@ pub trait FileSystem: Send + Sync {
         }
     }
 
+    /// The entries of the folder at `path`, or `None` when nothing is there
+    /// ([`kind_if_present`](Self::kind_if_present)). What lists a folder that
+    /// may be absent uses this: one that is there and cannot be listed is never
+    /// taken for absent, and one that appears meanwhile (a deploy to several
+    /// tenants creates the state folders as it goes, #6018) is listed again
+    /// rather than taken for one that cannot be.
+    ///
+    /// # Errors
+    ///
+    /// Something is there and cannot be listed.
+    // unproved(pending #5279): `None` only where nothing is there; a folder that cannot be listed is an error
+    fn read_dir_if_present(&self, path: &Path) -> io::Result<Option<Vec<DirEntry>>> {
+        let error = match self.read_dir(path) {
+            Ok(entries) => return Ok(Some(entries)),
+            Err(error) => error,
+        };
+        match self.kind_if_present(path)? {
+            None => Ok(None),
+            Some(_) if error.kind() == io::ErrorKind::NotFound => self.read_dir(path).map(Some),
+            Some(_) => Err(error),
+        }
+    }
+
     /// Whether `path` is a directory.
     fn is_dir(&self, path: &Path) -> bool {
         matches!(self.kind(path), Ok(EntryKind::Dir))

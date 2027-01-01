@@ -535,6 +535,9 @@ pub(in crate::kql) open spec fn unioned(
     )) {
         // Kusto refuses the name of a column for the name of the table, as measured.
         refused_table(plain)
+    } else if inner && !open && columns.len() == 0 {
+        // Kusto refuses `kind=inner` of tables with no column in common, as measured.
+        refused_table(plain)
     } else if inner && open {
         // Which columns every table has, of tables whose columns are not all
         // known, no page here can say.

@@ -210,7 +210,7 @@ proof fn lemma_leading(s: Text)
 }
 
 /// So a text that is cut at a point starts with as many.
-proof fn lemma_leading_cut(s: Text, at: int)
+pub(in crate::spl) proof fn lemma_leading_cut(s: Text, at: int)
     requires
         0 <= at < s.len(),
         s[at] == '.',
