@@ -18,6 +18,17 @@ mod alike_reach;
 mod appended;
 mod asked;
 mod assigned;
+mod beside;
+#[cfg(verus_keep_ghost)]
+mod beside_alike;
+#[cfg(verus_keep_ghost)]
+mod beside_flow;
+#[cfg(verus_keep_ghost)]
+mod beside_key;
+#[cfg(verus_keep_ghost)]
+mod beside_rows;
+#[cfg(verus_keep_ghost)]
+mod beside_table;
 mod binned;
 #[cfg(verus_keep_ghost)]
 mod cells;

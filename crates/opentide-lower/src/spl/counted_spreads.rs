@@ -13,7 +13,7 @@ use opentide_semantics::function::present;
 use opentide_semantics::json as formal;
 use opentide_semantics::module as means;
 use opentide_semantics::number::{fraction, operand};
-use opentide_semantics::value::{Value, one};
+use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::{OfOne, Over};
 use vstd::prelude::*;
 
@@ -185,6 +185,7 @@ pub(in crate::spl) proof fn lemma_spread(
 pub(in crate::spl) proof fn lemma_spread_read(
     cols: Layout,
     ask: Asked,
+    name: Text,
     agg: Agg,
     t: Term,
     j: formal::Json,
@@ -199,25 +200,20 @@ pub(in crate::spl) proof fn lemma_spread_read(
                 && one is Zero,
             _ => false,
         },
-        put_in(
-            aggregate_json(column_of(ask.name), agg),
-            "elements"@,
-            formal::Json::Str("each"@),
-            j,
-        ),
+        put_in(aggregate_json(name, agg), "elements"@, formal::Json::Str("each"@), j),
         says_aggregate(j, a),
     ensures
-        is_ask(cols, ask, Source::Of(t), a),
+        is_ask(cols, ask, name, Source::Of(t), a),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "over" "one" "estimate"];
-    let one = aggregate_json(column_of(ask.name), agg);
+    let one = aggregate_json(name, agg);
     let all = one->Object_0;
     lemma_absent(all);
     lemma_there(all, 0);
     lemma_there(all, 2);
     assert(all[2] == ("of"@, t.formal()));
     lemma_aggregate_says(j, a);
-    lemma_agg(column_of(ask.name), agg, j, a.agg);
+    lemma_agg(name, agg, j, a.agg);
     assert(get(one, "where"@) is None);
     assert(get(one, "order"@) is None);
     assert(get(one, "estimate"@) is None);

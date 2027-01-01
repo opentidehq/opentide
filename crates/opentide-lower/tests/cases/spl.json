@@ -10156,5 +10156,72 @@
     "rows": [
       {"count": 2, "s": 7}
     ]
+  },
+  {
+    "name": "eventstats: over fields that the events have",
+    "query": "index=main | eventstats sum(n) as n, count as c by u",
+    "covers": ["command::search", "command::eventstats", "aggregate::sum", "aggregate::count", "option::eventstats:by"],
+    "says": "hand",
+    "source": "the rows by hand, from what `eventstats_command` of the meaning says: an aggregate that gives nothing, and each of a row without the key, leaves the field as it was",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "u": "bob", "n": "3", "c": "old"}},
+      {"fields": {"index": "main", "id": "2", "u": "bob", "n": "4"}},
+      {"fields": {"index": "main", "id": "3", "u": "eve", "n": "x", "c": "old"}},
+      {"fields": {"index": "main", "id": "4", "n": "9", "c": "old"}}
+    ],
+    "rows": [
+      {"index": "main", "id": "1", "u": "bob", "n": 7, "c": 2},
+      {"index": "main", "id": "2", "u": "bob", "n": 7, "c": 2},
+      {"index": "main", "id": "3", "u": "eve", "n": "x", "c": 1},
+      {"index": "main", "id": "4", "n": "9", "c": "old"}
+    ]
+  },
+  {
+    "name": "eventstats: over the field that the rows stand by",
+    "query": "index=main | sort 0 - num(n) | eventstats min(n) as n | head 1 | table id n",
+    "covers": ["command::search", "command::sort", "command::eventstats", "aggregate::min", "command::head", "command::table"],
+    "says": "hand",
+    "source": "one row by hand, from what `eventstats_command` of the meaning says: each row stays where it was, also where the field that it was sorted by is written",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "n": "9"}},
+      {"fields": {"index": "main", "id": "3", "n": "4"}}
+    ],
+    "rows": [
+      {"id": "2", "n": 3.0}
+    ]
+  },
+  {
+    "name": "streamstats: over the field that the rows stand by",
+    "query": "index=main | sort 0 - num(n) | streamstats min(n) as n | head 2 | table id n",
+    "covers": ["command::search", "command::sort", "command::streamstats", "aggregate::min", "command::head", "command::table"],
+    "says": "hand",
+    "source": "two rows by hand, from what `streamstats_command` of the meaning says: each row stays where it was, also where the field that it was sorted by is written",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "n": "9"}},
+      {"fields": {"index": "main", "id": "3", "n": "4"}}
+    ],
+    "rows": [
+      {"id": "2", "n": 9.0},
+      {"id": "3", "n": 4.0}
+    ]
+  },
+  {
+    "name": "streamstats: over fields that the events have",
+    "query": "index=main | sort 0 id | streamstats sum(n) as s, count as c by u",
+    "covers": ["command::search", "command::sort", "command::streamstats", "aggregate::sum", "aggregate::count", "option::streamstats:by"],
+    "says": "hand",
+    "source": "the rows by hand, from what `streamstats_command` of the meaning says: an aggregate that gives nothing, and each of a row without the key, leaves the field as it was",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "u": "bob", "n": "x", "s": "old"}},
+      {"fields": {"index": "main", "id": "2", "u": "bob", "n": "4", "s": "old"}},
+      {"fields": {"index": "main", "id": "3", "n": "9", "c": "old"}}
+    ],
+    "rows": [
+      {"index": "main", "id": "1", "u": "bob", "n": "x", "s": "old", "c": 1},
+      {"index": "main", "id": "2", "u": "bob", "n": "4", "s": 4, "c": 2},
+      {"index": "main", "id": "3", "n": "9", "c": "old"}
+    ]
   }
 ]

@@ -85,6 +85,8 @@ pub mod asked;
 #[cfg(verus_keep_ghost)]
 pub mod deduped;
 #[cfg(verus_keep_ghost)]
+pub mod besides;
+#[cfg(verus_keep_ghost)]
 pub mod doubles;
 #[cfg(verus_keep_ghost)]
 pub mod either;

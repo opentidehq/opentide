@@ -397,7 +397,7 @@ pub(in crate::spl) open spec fn all_ready(
 }
 
 /// Some of the rows have no more texts than all.
-proof fn lemma_fewer_texts(
+pub(in crate::spl) proof fn lemma_fewer_texts(
     s: Searched,
     cols: Layout,
     asks: Seq<Asked>,

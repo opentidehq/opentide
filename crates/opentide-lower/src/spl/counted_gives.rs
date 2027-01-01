@@ -528,7 +528,7 @@ pub(in crate::spl) open spec fn is_unordered(f: Function) -> bool {
 }
 
 /// The values and the texts of the rows in another order.
-proof fn lemma_held_bag(s: Searched, cols: Layout, a: Seq<Record>, b: Seq<Record>, of: Of)
+pub(in crate::spl) proof fn lemma_held_bag(s: Searched, cols: Layout, a: Seq<Record>, b: Seq<Record>, of: Of)
     requires
         a.to_multiset() == b.to_multiset(),
     ensures
