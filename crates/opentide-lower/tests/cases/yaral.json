@@ -18936,5 +18936,75 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "arithmetic that gives 0 is no value of match",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $p = $e.principal.port - $e.target.port\n  match:\n    $p by 5m\n  condition:\n    $e\n}",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; only a variable that is assigned to a function keeps its zero values, and arithmetic and `if` are no functions of the functions page",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "principal.port": 1,
+     "target.port": 1
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "principal.port": 3,
+     "target.port": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "p": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an if that gives an empty text is no value of match",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $p = if($e.principal.port = 1, \"\", \"other\")\n  match:\n    $p by 5m\n  condition:\n    $e\n}",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; only a variable that is assigned to a function keeps its zero values, and arithmetic and `if` are no functions of the functions page",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "principal.port": 1,
+     "target.port": 1
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "principal.port": 3,
+     "target.port": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "p": "other",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

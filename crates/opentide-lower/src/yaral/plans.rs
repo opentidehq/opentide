@@ -193,7 +193,7 @@ impl Lowering<'_, '_> {
 
     /// The tests of a rule that each match variable has a value, of those that
     /// [`Self::zero_tests`] has none for: a field whose zero is no value, as a whole time, and the
-    /// column of a data table, which may also be an empty text or 0.
+    /// column of a data table, or what arithmetic or an `if` gives, which may also be a zero value.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
     fn value_tests(&self, parts: &Query, at: ByteSpan) -> Vec<Predicate> {
@@ -216,7 +216,7 @@ impl Lowering<'_, '_> {
                 continue;
             }
             let value = self.placeholder_key(&name, at);
-            if untyped {
+            if untyped || found.made {
                 for zero in [Term::text(""), Term::constant(Constant::Int(0))] {
                     let same = Predicate::test(
                         value.again(),
