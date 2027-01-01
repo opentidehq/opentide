@@ -21,9 +21,9 @@
 //! - Of a whole message the lowering writes no filter, and where the catalogue has no type both ask
 //!   something else.
 //!
-//! What is not proved: that the placeholder's zero value is the one of the type that the meaning
-//! gives it, which `zero_is` asks for. `variables::zeros_from` says that `kinds_of` takes it from
-//! a field assigned to the placeholder; the meaning takes the type of one line.
+//! That the placeholder's zero value is the one of the type that the meaning gives it, which
+//! `zero_is` asks for, is proved in `yaral::zeroed`, where the query and its events are as
+//! `zeroed::zeros_plain` and `zeroed::zeros_typed` say.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::get;
