@@ -33,8 +33,9 @@
 //! none is a stage's rows (`clauses::timed_unsplit`: a query of one stage that reads events), that
 //! a query without `match` does not group (`!made.grouped`, by `Lowering::aggregates`), neither of
 //! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
-//! for which the joined rows are tested (`whole::says_values`), that the filters of the zero values are the right ones
-//! (`ordinary::zeros_right`), and that the columns of the placeholders have a value on each row
+//! for which the joined rows are tested (`whole::says_values`), that of the query and of its events
+//! `zeroed::zeros_plain` and `zeros_typed` hold, by which the filters of the zero values are the
+//! right ones (`zeroed::lemma_zeros_right`), and that the columns of the placeholders have a value on each row
 //! (`handing::has_values`). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
 //! how large it is, the types of the fields, and that the end of each window is a time that fits
 //! ([`ends_fit`]).
@@ -99,8 +100,8 @@ use super::meaning::stages::groups::{Group, Span, keeps, spans, spans_of, window
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{options_of, row_of_member};
 use super::ordinary::{
-    Made as Lines, inputs_right, joins_all, lines_ready, var_of, made_right, ordinary_lines, paned_else, rows_fit,
-    zeros_right,
+    Made as Lines, inputs_right, joins_all, lines_ready, made_right, ordinary_lines, paned_else,
+    rows_fit, var_of, zeros_right,
 };
 use super::own_ends::{lemma_joined_ends, lemma_lone_ends};
 use super::paired::{spine, vars_of};

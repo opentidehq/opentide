@@ -40,10 +40,10 @@ use super::started::{
     lemma_none_absent, lemma_starts, nothing_later, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
-use super::zeroed::zero_hold;
 use super::whole::{
     Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, linked_as, says_values,
 };
+use super::zeroed::zero_hold;
 use super::{Ctx, Lowering};
 use crate::told::true_when;
 use opentide_semantics::env::Scope;

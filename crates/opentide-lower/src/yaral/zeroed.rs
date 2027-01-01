@@ -1,18 +1,15 @@
-//! Steps towards the filters of the zero values of `match` saying what they should
-//! (`ordinary::zeros_right`, still a premise of the theorems of whole rules).
+//! The filters of the zero values of `match` say what they should (`ordinary::zeros_right`,
+//! [`lemma_zeros_right`]), with [`zero_hold`] for what a filter holds for: where what the line of
+//! its placeholder gives of the event is no zero value.
 //!
-//! What is proved: in a query whose lines are plain, each side that a line has is a field
+//! In a query whose lines are plain, each side that a line has is a field
 //! ([`lemma_sides_fields`]), so the zero values that the lowering finds are those of fields
-//! (`variables::zeros_known`). And what an event's own line gives of a placeholder is a zero value
-//! just where what the placeholder holds for the choice of events is ([`lemma_zero_one_event`]),
-//! where the fields have one type and neither value is a list.
-//!
-//! Also the two clauses of `ordinary::zero_told`, with [`zero_hold`] for what a filter holds for:
-//! the filter that is put is true on a row just where that holds (`lemma_zero_row`), and that
-//! holds for a choice of events where what the placeholder holds there is no zero value
-//! (`lemma_zero_meant`). Asked for them are the query ([`zeros_plain`]) and the events
-//! ([`zeros_typed`]), of the choices that a rule has ([`is_choice`]) only; `match` lists no field.
-//! Not proved: that each placeholder of `match` has a filter.
+//! (`variables::zeros_known`). The filter that is put is true on a row just where it holds
+//! (`lemma_zero_row`), and that holds for a choice of events where what the placeholder holds there
+//! is no zero value (`lemma_zero_meant`). Each placeholder that `match` asks a zero value of, and
+//! that a line assigns, has a filter ([`lemma_asked_filtered`]). Asked for them are the query
+//! ([`zeros_plain`]) and the events ([`zeros_typed`]), of the choices that a rule has
+//! ([`is_choice`]) only.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Tuple};
@@ -29,12 +26,12 @@ use super::given::{Side, gives_field, says_side, side_right};
 use super::handing::{lemma_given_own, lemma_side_defines, own_value};
 use super::laid::{layout_of, lemma_input_meant, message_at};
 use super::linked::Chained;
+use super::marked::lemma_line_marked;
 use super::meaning::asked::Typing;
 use super::meaning::fields::path_type;
 use super::meaning::stages::copies::{Copy, copies_of, unnested};
 use super::meaning::stages::data::{Source, is_zero};
 use super::meaning::stages::events::Bound;
-use super::marked::lemma_line_marked;
 use super::meaning::stages::events::{Ctx, Picks, events_of, source_of};
 use super::meaning::stages::groups::{filters_zero, from_function};
 use super::meaning::stages::reads::{match_by, parts_of, sides, variables};
@@ -42,9 +39,9 @@ use super::members::member_of;
 use super::members::options_of;
 use super::node_rows::{copies_by, made_as};
 use super::ordinary::{
-    Made, cols_of, fed_of, is_choice, lemma_col_named, lemma_in_flat, lemma_options_wider,
-    lemma_own_held, lemma_step_line, made_right, only, own_ask, own_held, rows_fit, var_of,
-    zero_told, zeros_right, inputs_right, joins_all, lemma_same_sizes, lemma_sorted_sizes,
+    Made, cols_of, fed_of, inputs_right, is_choice, joins_all, lemma_col_named, lemma_in_flat,
+    lemma_options_wider, lemma_own_held, lemma_same_sizes, lemma_sorted_sizes, lemma_step_line,
+    made_right, only, own_ask, own_held, rows_fit, var_of, zero_told, zeros_right,
 };
 use super::own::names_only;
 use super::own::zero_is;
@@ -56,11 +53,9 @@ use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
 use super::started::{in_match, keys_said, names_field};
 use super::stood::{
-    is_joined,
-    all_given, asks_zero, assigns, bare_ask, defined, defines, holds_of, is_line, is_test,
-    keeps_case, lemma_defined, lemma_lines_hold, line_at, one_each, one_value, plain_lines,
-    sorts_query,
-    type_by, zero_held,
+    all_given, asks_zero, assigns, bare_ask, defined, defines, holds_of, is_joined, is_line,
+    is_test, keeps_case, lemma_defined, lemma_lines_hold, line_at, one_each, one_value,
+    plain_lines, sorts_query, type_by, zero_held,
 };
 use super::variables::{all_fields, from_side, read_below, zeros_known};
 use super::windowed::any_row;
@@ -184,12 +179,7 @@ proof fn lemma_line_typed(m: Made, ctx: Ctx, e: int, y: Text, p: Picks)
 
 /// Each placeholder that `match` asks a zero value of, and that a line assigns, has a filter.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_asked_filtered(
-    m: Made,
-    ctx: Ctx,
-    l: Lowering,
-    y: Text,
-) -> (r: (int, int))
+pub(super) proof fn lemma_asked_filtered(m: Made, ctx: Ctx, l: Lowering, y: Text) -> (r: (int, int))
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
@@ -296,8 +286,8 @@ pub(super) proof fn lemma_asked_filtered(
     lemma_line_typed(m, ctx, e, y, p);
     assert(zero_is(zero, type_by(ctx, p, e)));
     assert(has_zero_filter(l, y));
-    assert forall|h: usize| #[trigger]
-        l.placeholders.at(y)->Some_0.inputs@.contains(h) implies h < m.now.filters@.len() by {
+    assert forall|h: usize| #[trigger] l.placeholders.at(y)->Some_0.inputs@.contains(h) implies h
+        < m.now.filters@.len() by {
         assert(found.inputs@.contains(h));
     }
     assert(l.placeholders.at(y)->Some_0.inputs@.len() > 0);
@@ -308,6 +298,7 @@ pub(super) proof fn lemma_asked_filtered(
             && zero_name(m.last.filters@[k]@[g]) == y;
     (k, g)
 }
+
 /// Each side of a query whose lines are plain is a field: a line that is no definition has none.
 pub(super) proof fn lemma_sides_fields(
     l: Lowering,
@@ -404,8 +395,7 @@ pub(super) open spec fn plain_path(path: opentide_yaral::reading::Path) -> bool 
 pub(super) open spec fn zeros_plain(ctx: Ctx) -> bool {
     &&& super::meaning::stages::groups::allows_zero(ctx.query) == zeros_kept(ctx.query)
     &&& !ctx.base.search
-    &&& forall|y: Text, a: int| #[trigger]
-        defines(ctx.query, a, y) ==> !names_field(ctx.query, y)
+    &&& forall|y: Text, a: int| #[trigger] defines(ctx.query, a, y) ==> !names_field(ctx.query, y)
     &&& forall|y: Text, a: int| #[trigger]
         defines(ctx.query, a, y) && in_match(ctx.query, y) ==> path_of(ctx.query, a).known
             && plain_path(path_of(ctx.query, a))
@@ -963,8 +953,9 @@ proof fn lemma_filter_meant(
     let c0 = choose|c: int| 0 <= c < cols.len() && #[trigger] defines(query, cols[c], y);
     assert(!names_field(query, y));
     assert(in_match(query, y));
-    assert forall|k: int| 0 <= k < cols.len() implies defined(line_at(query, #[trigger] cols[k]))
-        is Some && is_line(query, cols[k]) && path_of(query, cols[k]).of@ == v by {
+    assert forall|k: int| 0 <= k < cols.len() implies defined(
+        line_at(query, #[trigger] cols[k]),
+    ) is Some && is_line(query, cols[k]) && path_of(query, cols[k]).of@ == v by {
         lemma_col_named(m, ctx, i, f, k);
         let wrote = m.by.bound[i];
         assert(super::sorting::just_those(

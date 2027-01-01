@@ -5,7 +5,8 @@
 //! So [`lemma_returned`] asks only of the query ([`is_ordinary_rule`]), of the lowering before, a new
 //! one, of the lowering that `assemble` leaves ([`leaves_right`]), which is no choice of anyone, and
 //! of the plan ([`drops_last`]). Each of those of the lowering that it leaves is what the code is
-//! not proved to do.
+//! not proved to do. Of the events it asks that the fields of the placeholders of `match` have values
+//! of their types (`zeroed::zeros_typed`), for the filters of the zero values.
 //!
 //! One premise is left that speaks of what the plan was made of, by name: [`source_feeds`]. It is
 //! asked of whatever `assemble` may say that the plan was made of, so no choice makes it false. It is
