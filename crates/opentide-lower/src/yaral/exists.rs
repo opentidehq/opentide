@@ -1018,6 +1018,10 @@ impl Lowering<'_, '_> {
                 r,
                 read_term(*self, input as int, "$id"@, ctx),
             ),
+            input < self.inputs@.len() && !has_own(self.inputs@[input as int].source) ==> reads(
+                r,
+                read_term(*self, input as int, ROW@, ctx),
+            ),
     )]
     pub(super) fn there(&self, input: usize, ctx: Ctx) -> Term {
         let own = input < self.inputs.len()
