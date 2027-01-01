@@ -18322,6 +18322,37 @@
   ]
  },
  {
+  "name": "head takes each event by the first of its two times once the query sets one",
+  "query": "drop([@timestamp]) | @timestamp := x | head(1) | select([n])",
+  "covers": [
+   "function::head"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "arrived": "2026-01-01T00:00:09Z",
+    "fields": {
+     "n": "set",
+     "x": "4102444800000"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "arrived": "2026-01-01T00:00:04Z",
+    "fields": {
+     "n": "arrived"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "arrived"
+   }
+  ]
+ },
+ {
   "name": "rows keep the order of a field that is then written over",
   "query": "sort(n, order=asc) | n := 0 | accumulate(sum(a))",
   "covers": [

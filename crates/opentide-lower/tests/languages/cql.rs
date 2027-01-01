@@ -328,11 +328,6 @@ fn what_would_be_ignored_is_a_box() {
             after(r#"splitString(field=m, by=",", as=b)"#),
             "splitString",
         ),
-        // An event may go by either of two times.
-        (
-            "drop([@timestamp]) | @timestamp := x | head(1)".to_owned(),
-            "head",
-        ),
         (
             "correlate(a: {x=1}, b: {x=2 | u <=> a.u}, within=1h, \
              aggregation=[v: {x=3 | u <=> a.u | count(foo=1)}])"

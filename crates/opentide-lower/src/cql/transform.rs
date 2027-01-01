@@ -107,7 +107,7 @@ fn because(profile: &Profile, name: &str) -> String {
     ensures
         r@ == sort_names::order_name(n as nat),
 )]
-fn order_column(n: usize) -> String {
+pub(super) fn order_column(n: usize) -> String {
     let mut name = "$order".to_owned();
     push_digits(&mut name, n);
     name
@@ -196,6 +196,13 @@ impl SortKey {
             self.says().0 == self.column@,
     {
     }
+}
+
+/// All that a key says.
+pub(super) proof fn lemma_says_of_key(key: SortKey)
+    ensures
+        key.says() == (key.column@, key.descending, key.compared, key.present),
+{
 }
 
 /// What a key says of its column.
@@ -718,7 +725,7 @@ impl Lowerer<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[cfg_attr(verus_keep_ghost, verifier::rlimit(60))]
-    fn sort_key(
+    pub(super) fn sort_key(
         &self,
         key: &SortKey,
         read: Term,
