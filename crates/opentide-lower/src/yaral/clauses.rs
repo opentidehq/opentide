@@ -43,6 +43,8 @@ use super::query::{
 use super::shows::terms_of;
 #[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
+#[cfg(verus_keep_ghost)]
+use super::started::same_kind;
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -178,50 +180,69 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The keys of `match`, and what its window puts on each input.
-    // unproved(pending #5246)
+    #[verus_spec(
+        requires
+            old(rest).window is None,
+        ensures
+            names@.len() > 0 && parts.matched@.len() > 0 ==> final(rest).keys@.len() > 0,
+            final(rest).window matches Some(w) ==> parts.matched@.len() > 0 && (
+            parts.matched@[0].window matches Some(asked) && asked.seconds == Some(w.seconds)
+                && w.seconds > 0 && same_kind(w.kind, asked.kind)),
+            proved_in(*old(self)) && !old(self).rows && keys_covered(*old(self), names@) ==> grows(
+                *old(self),
+                *final(self),
+            ),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::manual_map,
+            reason = "a closure would have no contract for Verus"
+        )
+    )]
     pub(super) fn group_keys(
         &mut self,
         parts: &Query,
         names: &[(String, Option<&Part>)],
         rest: &mut Rest,
     ) {
-        let Some(clause) = parts.matched.first() else {
+        proof! { lemma_still(*self); }
+        if parts.matched.is_empty() {
             return;
-        };
-        let at = &clause.at;
-        rest.at = Some(*at);
-        self.session.stage(*at);
-        rest.keys = self.match_keys(names, *at);
+        }
+        let clause = &parts.matched[0];
+        let at = clause.at;
+        rest.at = Some(at);
+        self.session.stage(at);
+        proof_decl! { let ghost staged = *self; }
+        proof! { assert(keys_covered(*old(self), names@) ==> keys_covered(staged, names@)); }
+        rest.keys = self.match_keys(names, at);
+        proof! {
+            if proved_in(*old(self)) && !old(self).rows && keys_covered(*old(self), names@) {
+                assert(grows(*old(self), staged));
+                lemma_grows_on(*old(self), staged, *self);
+            }
+        }
         if let Some(window) = &clause.window {
-            let number = window.seconds;
             let kind = match &window.kind {
                 Windows::Tumbling => Some(WindowKind::Tumbling),
                 Windows::Hop => Some(WindowKind::Hop),
-                Windows::After(pivot) => self.input_named(pivot).map(WindowKind::After),
-                Windows::Before(pivot) => self.input_named(pivot).map(WindowKind::Before),
+                Windows::After(pivot) => match self.input_named(pivot.as_str()) {
+                    Some(input) => Some(WindowKind::After(input)),
+                    None => None,
+                },
+                Windows::Before(pivot) => match self.input_named(pivot.as_str()) {
+                    Some(input) => Some(WindowKind::Before(input)),
+                    None => None,
+                },
                 Windows::Other => None,
             };
-            // A window over rows that hold for an interval puts them in
-            // several blocks, which is not lowered: the entity graph's, and a
-            // stage's own windows unless each is inside one block.
-            let timed = (0..self.inputs.len()).any(|i| self.has_time(i));
-            let split = self
-                .inputs
-                .iter()
-                .any(|input| match self.stage_window(input) {
-                    None => false,
-                    Some(blocks) => {
-                        let inside = blocks
-                            .seconds()
-                            .zip(number)
-                            .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
-                        !(inside && kind == Some(WindowKind::Tumbling))
-                    }
-                });
-            match (number.filter(|n| *n > 0 && timed && !split), kind) {
-                (Some(seconds), Some(kind)) => {
+            let whole = self.keeps_windows(window.seconds, kind.as_ref());
+            match (window.seconds, kind) {
+                (Some(seconds), Some(kind)) if seconds > 0 && whole => {
                     rest.window = Some(Window {
                         seconds,
                         kind,
@@ -229,13 +250,7 @@ impl Lowering<'_, '_> {
                     });
                 }
                 _ => {
-                    let at = window.at;
-                    let of = Boxed::new(
-                        "yaral.window",
-                        Why::Unsupported,
-                        vec![Argument::Of(Term::text(self.session.written(at)))],
-                    );
-                    let term = Term::boxed(of).at(self.session.place(at), self.session.via());
+                    let term = self.boxed_window(window.at);
                     // No variable of a query has a name with a `$` in it.
                     rest.keys.push(("$window".to_owned(), term));
                 }
@@ -243,9 +258,46 @@ impl Lowering<'_, '_> {
         }
     }
 
+    /// Whether some input has a time, and a window keeps the rows of each in one block.
+    ///
+    /// A window over rows that hold for an interval puts them in several blocks, which is not
+    /// lowered: the entity graph's, and a stage's own windows unless each is inside one block.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn keeps_windows(&self, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
+        let timed = (0..self.inputs.len()).any(|i| self.has_time(i));
+        let split = self
+            .inputs
+            .iter()
+            .any(|input| match self.stage_window(input) {
+                None => false,
+                Some(blocks) => {
+                    let inside = blocks
+                        .seconds()
+                        .zip(number)
+                        .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
+                    !(inside && kind == Some(&WindowKind::Tumbling))
+                }
+            });
+        timed && !split
+    }
+
+    /// The box that a window is which is not lowered.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn boxed_window(&self, at: ByteSpan) -> Term {
+        let of = Boxed::new(
+            "yaral.window",
+            Why::Unsupported,
+            vec![Argument::Of(Term::text(self.session.written(at)))],
+        );
+        Term::boxed(of).at(self.session.place(at), self.session.via())
+    }
+
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
     pub(super) fn aggregates(&self, parts: &Query) -> bool {
         let aggregates = parts
             .outcome

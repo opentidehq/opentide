@@ -1,7 +1,7 @@
 //! What `assemble` gives of an ordinary query is what the theorems of `yaral::entire` ask of it.
 //!
-//! What is proved ([`lemma_query_made`]): where the joins of a query are plain
-//! (`whole::joins_plainly`), one lowering reads `outcome` and `condition` and gathers what the joins
+//! What is proved ([`lemma_query_made`]): where no event may be absent and the query is such that
+//! its joins are plain (`started::lemma_joins_plainly`), one lowering reads `outcome` and `condition` and gathers what the joins
 //! give. The lines that the joins are made of are those of `events` (`ordinary::made_right`), with
 //! the filters of the zero values behind them; each input is joined once, by its keys alone; the
 //! joins stand below the `group` or the columns; the columns and the filters of `condition` are
@@ -9,9 +9,8 @@
 //! [`lemma_feds_made`]: what the joins are given of an input is what the lowering wrote for it,
 //! where the rest of it is as `placed` says.
 //!
-//! What it asks of the lowering before `events` and behind `match` is [`starts_right`], for the
-//! functions that are named and not proved (`query::names_first`, `query::groups_first`), and that
-//! no test asks for a value of the things of `match` (`whole::says_values`).
+//! It asks that the lowering starts as a new one (`started::is_new`), from which
+//! `started::lemma_starts` gives what `events` is read with ([`starts_right`]), and that no test asks for a value of the things of `match` (`whole::says_values`).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::json as formal;
@@ -24,7 +23,7 @@ use super::fed::Fed;
 use super::fits::{fits, grows, input_grows, lemma_fits_fewer, proved_in, widens};
 use super::group_row::{comes_before, lemma_before_on, lemma_steps_before};
 use super::handing::own_value;
-use super::joins::joined_as;
+use super::joins::{all_there, joined_as};
 use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::linked::{Chained, placed};
 use super::meaning::asked::Asked;
@@ -37,6 +36,9 @@ use super::ordinary::{
 use super::paired::{spine, vars_of};
 use super::query::{Read, has_joins, is_read, read_by};
 use super::read_rows::Reads;
+use super::started::{
+    are_found, is_new, joins_two, lemma_joins_plainly, lemma_starts, nothing_later, starts_plainly,
+};
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
     Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, says_values,
@@ -51,7 +53,7 @@ verus! {
 /// What is asked of the lowering that `events` is read with, for the query's names: its inputs are
 /// found, and no name of the query is taken; and that what reads `match` leaves
 /// the placeholders, and the inputs but for the paths that they are read by, as
-/// `match: $e1.target.ip over 5m` reads one more. (`btree_set_inv` is so of every set of numbers.)
+/// `match: $e1.target.ip over 5m` reads one more.
 pub(super) open spec fn starts_right(
     first: Lowering,
     then: Lowering,
@@ -68,7 +70,6 @@ pub(super) open spec fn starts_right(
         0 <= i < then.inputs@.len() ==> input_grows(then.inputs@[i], #[trigger] after.inputs@[i])
     &&& after.placeholders == then.placeholders
     &&& proved_in(after)
-    &&& btree_set_inv(&after.optional)
 }
 
 /// Whether the joins are of the inputs of the lines, each once and by its keys alone.
@@ -83,6 +84,17 @@ pub(super) open spec fn are_chained(lines: Lines, join: Joining) -> bool {
             lines,
             join.chain[a].0 as int,
         )
+}
+
+/// Whether the inputs of the joins are those that the query reads, by their names.
+pub(super) open spec fn are_named(lines: Lines, join: Joining, query: Query) -> bool {
+    &&& are_found(lines.was.inputs@, query)
+    &&& join.l.inputs@.len() == lines.was.inputs@.len()
+    &&& lines.was.inputs@.len() <= usize::MAX
+    &&& join.chain.len() == lines.was.inputs@.len()
+    &&& forall|i: int|
+        0 <= i < lines.was.inputs@.len() ==> (#[trigger] join.l.inputs@[i]).var
+            == lines.was.inputs@[i].var && join.l.inputs@[i].shown == lines.was.inputs@[i].shown
 }
 
 /// What a query is made of: the theorems' premises that are about the lowering alone. `steps` are
@@ -117,6 +129,7 @@ pub(super) open spec fn are_tied(
     &&& joined_as(join.l, lines.last, made.window, join.chain, join.links)
     &&& spine(of.from, join.links, join.links.len() as int)
     &&& are_chained(lines, join)
+    &&& are_named(lines, join, query)
     &&& of.tail.len() == 0
     &&& grows(made.last, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
@@ -136,14 +149,12 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     requires
         is_plan_of(of, made, j, query),
         has_joins(before, of, made, query, read),
-        joins_plainly(made.last, read.events, query, made.window),
-        forall|first: Lowering, then: Lowering| #[trigger]
-            read_by(before, first, then, query, made.first, read) ==> starts_right(
-                first,
-                then,
-                made.first,
-                query,
-            ),
+        joins_two(query),
+        all_there(made.last),
+        // Of every set of the standard library.
+        btree_set_inv(&made.first.optional),
+        is_new(before),
+        starts_plainly(query),
         made.grouped ==> !says_values(of.l, query),
         plain_lines(query),
         ordinary_lines(query),
@@ -151,7 +162,11 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         lines_covered(query.condition@),
     ensures
         are_tied(of, made, query, r.0, r.1, r.2, r.3),
+        joins_plainly(made.last, read.events, query, made.window),
 {
+    hide(starts_plainly);
+    hide(joins_two);
+    hide(all_there);
     hide(proved_in);
     hide(are_lines);
     hide(are_conditions);
@@ -168,12 +183,20 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     let n = query.outcome@.len() as int;
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
-    assert(starts_right(first, then, made.first, query));
+    lemma_starts(before, first, then, query, made.first, read);
+    assert(proved_in(made.first));
     let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
     assert(steps.at[0] == made.first);
     lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
     assert(steps.at[n].optional == made.first.optional);
-    assert(btree_set_inv(&steps.at[n].optional));
+    assert(made.last.optional == steps.at[n].optional);
+    lemma_before_on(made.first, steps.at[n], made.last);
+    assert(grows(steps.at[n], made.last));
+    assert(proved_in(made.last)) by {
+        assert(proved_in(steps.at[n]));
+        reveal(proved_in);
+    }
+    lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
     let parts = choose|parts: Seq<Part>| #[trigger]
         are_conditions(
             steps.at[n],
@@ -190,7 +213,6 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         made_right(m, query) && m.l == then && m.now == read.events && m.last == join.last
             && m.was.inputs == first.inputs && finds_inputs(m.was, query);
     lemma_same_inputs(lines, query);
-    lemma_before_on(made.first, steps.at[n], made.last);
     assert(widens(made.last, join.l));
     assert forall|a: int| 0 <= a < join.chain.len() implies (#[trigger] join.chain[a]).0
         < lines.was.inputs@.len() && join.chain[a].1@.len() == 0 && vars_of(join.links)[a]
@@ -201,6 +223,19 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(join.l.inputs@[i].var == made.last.inputs@[i].var);
         assert(made.last.inputs@[i].var == made.first.inputs@[i].var);
         assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
+    }
+    assert(are_named(lines, join, query)) by {
+        assert(nothing_later(query) && query.setup@.len() == 0) by {
+            reveal(starts_plainly);
+        }
+        assert(lines.was.inputs@.len() == lines.was.inputs.len());
+        assert forall|i: int| 0 <= i < lines.was.inputs@.len() implies (
+        #[trigger] join.l.inputs@[i]).var == lines.was.inputs@[i].var && join.l.inputs@[i].shown
+            == lines.was.inputs@[i].shown by {
+            assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
+            assert(made.last.inputs@[i].shown == made.first.inputs@[i].shown);
+            assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
+        }
     }
     (steps, parts, lines, join)
 }
@@ -213,8 +248,8 @@ proof fn lemma_same_inputs(m: Lines, query: Query)
         m.l.placeholders == m.mid.placeholders,
         m.l.inputs@.len() == m.was.inputs@.len(),
         forall|i: int|
-            0 <= i < m.was.inputs@.len() ==> (#[trigger] m.l.inputs@[i]).var
-                == m.was.inputs@[i].var,
+            0 <= i < m.was.inputs@.len() ==> (#[trigger] m.l.inputs@[i]).var == m.was.inputs@[i].var
+                && m.l.inputs@[i].shown == m.was.inputs@[i].shown,
 {
     hide(super::stood::defined);
     assert(m.mid.inputs == m.was.inputs);

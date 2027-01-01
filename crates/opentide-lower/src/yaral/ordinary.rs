@@ -2270,7 +2270,10 @@ pub(super) proof fn lemma_events_made(
     ensures
         exists|m: Made| #[trigger]
             made_right(m, query) && m.l == is && m.now == r && m.last == last && m.was.inputs
-                == l.inputs && finds_inputs(m.was, query),
+                == l.inputs && m.was.rows == l.rows && m.was.search == l.search && finds_inputs(
+                m.was,
+                query,
+            ),
 {
     hide(covered_truth);
     hide(line_covered);

@@ -42,7 +42,11 @@ use super::ordinary::{compared, ordinary_lines};
 use super::parts::children;
 use super::plans::ends_there;
 use super::shown::{is_variable, part_in};
-use super::stood::{defined, is_test, line_at, of_event, one_each, plain_lines};
+use super::started::{
+    is_of, joins_two, lemma_read_under, lemma_side_read, lines_assign, lines_name, match_names_one,
+    names_input, names_plain, reads_name, said_by, starts_plainly,
+};
+use super::stood::{assigns, defined, defines, is_test, line_at, of_event, one_each, plain_lines};
 use opentide_semantics::value::Text;
 
 verus! {
@@ -93,6 +97,159 @@ pub(super) open spec fn is_rule_of_two(
         && of@.len() == 3 && is_variable(of@[0], a.of@) && is_variable(of@[1], b.of@)
         && super::rule_met::is_over(of@[2], 3)
     &&& ends_there(query)
+    &&& query.setup@.len() == 0
+    &&& query.matched@.len() == 1
+}
+
+/// Whether the names of the rule are as its writer gives them: no two are one, and no event
+/// variable is empty, starts with a `$` or has a dot in it.
+pub(super) open spec fn names_told(a: Path, b: Path, ip: Text) -> bool {
+    &&& a.of@ != "n"@ && b.of@ != "n"@ && ip != "n"@
+    &&& ip != a.of@ && ip != b.of@
+    &&& is_plain_name(a.of@) && is_plain_name(b.of@)
+}
+
+pub(super) open spec fn is_plain_name(v: Text) -> bool {
+    v.len() > 0 && v[0] != '$' && forall|k: int| 0 <= k < v.len() ==> #[trigger] v[k] != '.'
+}
+
+/// Whether a part reads no variable but two.
+spec fn names_two(part: Part, x: Text, y: Text) -> bool {
+    forall|v: Text| #[trigger] reads_name(part, v) ==> v == x || v == y
+}
+
+/// What the parts right under a part read it reads, and nothing else where it is no field.
+proof fn lemma_names_two(part: Part, x: Text, y: Text)
+    requires
+        match part.is {
+            Kind::Field(path) => path.of@ == x || path.of@ == y,
+            Kind::Column(..) => false,
+            _ => true,
+        },
+        forall|i: int|
+            0 <= i < children(part).len() ==> names_two(#[trigger] children(part)[i], x, y),
+    ensures
+        names_two(part, x, y),
+{
+    assert forall|v: Text| #[trigger] reads_name(part, v) implies v == x || v == y by {
+        lemma_read_under(part, v);
+        if !is_of(part, v) {
+            let i = choose|i: int|
+                0 <= i < children(part).len() && reads_name(#[trigger] children(part)[i], v);
+            assert(names_two(children(part)[i], x, y));
+        }
+    }
+}
+
+/// The same of a comparison of two parts with nothing under them.
+proof fn lemma_sides_two(part: Part, x: Text, y: Text)
+    requires
+        part.is matches Kind::Compare(a, _, b, _) && names_two(*a, x, y) && names_two(*b, x, y),
+    ensures
+        names_two(part, x, y),
+{
+    if let Kind::Compare(a, _, b, _) = part.is {
+        assert(children(part) =~= seq![*a, *b]);
+        lemma_names_two(part, x, y);
+    }
+}
+
+/// The lines of the rule read its two events and no other variable.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_rule_names(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+    ensures
+        forall|v: Text| #[trigger] names_input(query, v) ==> v == a.of@ || v == b.of@,
+        names_input(query, a.of@),
+        names_input(query, b.of@),
+{
+    hide(names_two);
+    let (x, y) = (a.of@, b.of@);
+    assert forall|i: int| 0 <= i < 3 implies names_two(#[trigger] line_at(query, i), x, y) by {
+        let part = line_at(query, i);
+        assert(i == 0 || i == 1 || i == 2);
+        if let Kind::Compare(l, _, r, _) = part.is {
+            assert(children(*l).len() == 0 && children(*r).len() == 0);
+            lemma_names_two(*l, x, y);
+            lemma_names_two(*r, x, y);
+            lemma_sides_two(part, x, y);
+        }
+    }
+    let by = match_by(query)[0];
+    lemma_names_two(by, x, y);
+    let line = said(query.outcome@[0]);
+    if let Kind::Compare(l, _, r, _) = line.is {
+        lemma_names_two(*l, x, y);
+        if let Kind::Call(call) = r.is {
+            let arg = call.args@[0].value->Some_0;
+            lemma_names_two(arg, x, y);
+            assert(children(*r) =~= seq![arg]) by {
+                reveal_with_fuel(super::parts::values_of, 2);
+            }
+            lemma_names_two(*r, x, y);
+        }
+        lemma_sides_two(line, x, y);
+    }
+    let all = said(query.condition@[0]);
+    if let Kind::And(of) = all.is {
+        lemma_names_two(of@[0], x, y);
+        lemma_names_two(of@[1], x, y);
+        if let Kind::Compare(l, _, r, _) = of@[2].is {
+            lemma_names_two(*l, x, y);
+            lemma_names_two(*r, x, y);
+        }
+        lemma_sides_two(of@[2], x, y);
+        assert forall|i: int| 0 <= i < children(all).len() implies names_two(
+            #[trigger] children(all)[i],
+            x,
+            y,
+        ) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+        lemma_names_two(all, x, y);
+    }
+    assert forall|v: Text| #[trigger] names_input(query, v) implies v == x || v == y by {
+        reveal(names_two);
+        if lines_name(query.events@, 3, v) {
+            let k = choose|k: int|
+                0 <= k < 3 && (said_by(#[trigger] query.events@[k]) matches Some(part)
+                    && reads_name(part, v));
+            assert(names_two(line_at(query, k), x, y));
+        } else if match_names_one(query, 1, v) {
+            let parts = query.matched@[0].by@;
+            let k = choose|k: int| 0 <= k < parts.len() && reads_name(#[trigger] parts[k], v);
+            assert(parts[k] == by);
+        }
+    }
+    lemma_side_read(line_at(query, 0), a);
+    lemma_side_read(line_at(query, 1), b);
+    assert(said_by(query.events@[0]) == Some(line_at(query, 0)));
+    assert(said_by(query.events@[1]) == Some(line_at(query, 1)));
+}
+
+/// The rule meets what is asked of the names of a query and of its joins.
+proof fn lemma_rule_starts(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        names_told(a, b, ip),
+        plain_lines(query),
+    ensures
+        starts_plainly(query),
+        joins_two(query),
+        names_plain(query),
+{
+    lemma_rule_names(query, a, b, login, id, ip);
+    assert(defines(query, 0, ip));
+    assert(assigns(query, ip));
+    assert forall|i: int, x: Text| #[trigger] defines(query, i, x) implies !names_input(query, x)
+        && !lines_assign(query.outcome@, x) by {
+        assert(i == 0 || i == 1 || i == 2);
+        assert(defined(line_at(query, 2)) is None);
+        assert(x == ip);
+    }
+    assert(names_input(query, a.of@) && names_input(query, b.of@) && a.of@ != b.of@);
 }
 
 /// Whether a part has no call of `group`, and reads no variable but two.
@@ -511,7 +668,14 @@ proof fn lemma_rule_covered(
 
 /// It holds of no window without events, and its one aggregate is the whole of a line.
 #[verifier::spinoff_prover]
-proof fn lemma_rule_denies(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+pub(super) proof fn lemma_rule_denies(
+    query: Query,
+    a: Path,
+    b: Path,
+    login: Path,
+    id: Path,
+    ip: Text,
+)
     requires
         is_rule_of_two(query, a, b, login, id, ip),
         // `$e1` is not the name of the line of `outcome`.
@@ -520,6 +684,9 @@ proof fn lemma_rule_denies(query: Query, a: Path, b: Path, login: Path, id: Path
         denies_none(query),
         aggregates_alone(query),
         in_turn(query.outcome@, 1),
+        part_in(query.outcome@[0]).is matches Kind::Call(call) && calls_of(query) == seq![
+            (part_in(query.outcome@[0]).at, call),
+        ],
 {
     let all = said(query.condition@[0]);
     if let Kind::And(of) = all.is {
@@ -565,7 +732,7 @@ pub(super) proof fn lemma_rule_asked(
         input_of(l, b.of@) matches Some(n) && 0 <= n <= usize::MAX,
         input_of(l, ip) is None,
         !l.outcomes.has(ip),
-        a.of@ != "n"@,
+        names_told(a, b, ip),
         has_function(l, "count"@),
     ensures
         may_lack(query) == Set::<Text>::empty(),
@@ -581,6 +748,10 @@ pub(super) proof fn lemma_rule_asked(
         denies_none(query),
         aggregates_alone(query),
         in_turn(query.outcome@, 1),
+        starts_plainly(query),
+        joins_two(query),
+        names_plain(query),
+        match_by(query)[0].is is Variable,
 {
     lemma_rule_denies(query, a, b, login, id, ip);
     super::stood::lemma_ordinary(l, query, a, b, line_at(query, 2), ip);
@@ -592,6 +763,7 @@ pub(super) proof fn lemma_rule_asked(
     }
     lemma_rule_requires(query, a, b, login, id, ip);
     lemma_rule_covered(l, query, a, b, login, id, ip);
+    lemma_rule_starts(query, a, b, login, id, ip);
 }
 
 } // verus!

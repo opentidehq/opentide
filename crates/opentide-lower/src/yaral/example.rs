@@ -11,7 +11,7 @@ use opentide_yaral::reading::{
 };
 use vstd::prelude::*;
 
-use super::rule_asked::is_rule_of_two;
+use super::rule_asked::{is_rule_of_two, names_told};
 
 verus! {
 
@@ -64,7 +64,7 @@ spec fn path_of(part: Part) -> Path {
 fn example(at: ByteSpan) -> (r: Query)
     ensures
         exists|a: Path, b: Path, login: Path, id: Path| #[trigger]
-            is_rule_of_two(r, a, b, login, id, "ip"@),
+            is_rule_of_two(r, a, b, login, id, "ip"@) && names_told(a, b, "ip"@),
 {
     let first = field("e1", "principal", "ip", at);
     let second = field("e2", "principal", "ip", at);
@@ -108,7 +108,12 @@ fn example(at: ByteSpan) -> (r: Query)
         reveal_strlit("e1");
         reveal_strlit("e2");
         assert("e1"@[1] != "e2"@[1]);
+        reveal_strlit("n");
+        reveal_strlit("ip");
         assert(a.of@ != b.of@);
+        assert("ip"@[0] != "e1"@[0] && "ip"@[0] != "e2"@[0]);
+        assert("n"@.len() == 1 && "ip"@.len() == 2);
+        assert(names_told(a, b, "ip"@));
         assert(is_rule_of_two(r, a, b, login, of, "ip"@));
     }
     r

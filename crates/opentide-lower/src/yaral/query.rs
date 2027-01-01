@@ -5,8 +5,9 @@
 //! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
 //! and `condition` make of the lines of the query, in their order, by the keys, the window and
 //! the lowering that `read_first` gives (`is_made_of`), which reads the lines of `events` by
-//! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); and what `match_names`, `assignment` and
-//! `bare_variable` read. The rest of the file is pending #5246.
+//! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); `scan` makes one input of each
+//! variable that the query reads and `named_first` changes only the names beside it
+//! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
 use super::apart::stands_up;
@@ -41,11 +42,19 @@ use super::shape::is_a_box;
 #[cfg(verus_keep_ghost)]
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
+use super::started::{
+    all_differ, are_added, are_found, groups_first, has_part, is_found, is_sourced,
+    lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found, lemma_one_named,
+    lemma_one_sourced, lemma_same_sourced, line_assigns, lines_assign, lines_cross, lines_name,
+    match_names_one, names_first, names_input, names_one, nothing_later, one_names, parts_name,
+    reads_name, said_by,
+};
+#[cfg(verus_keep_ghost)]
 use super::whole::{
     Joining, Made, Whole, is_beside, is_joined_up, is_plan_of, is_whole, joins_plainly, lemma_made,
     taken_by,
 };
-use super::{Lowering, Matched, walk};
+use super::{Lowering, Matched};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Aggregate, Plan, Predicate, Term};
@@ -64,7 +73,13 @@ pub(super) fn is_empty(parts: &Query) -> bool {
 }
 
 /// The expression a line says: of a `left join`, what it joins on.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(part) => said_by(*line) == Some(*part),
+            None => said_by(*line) is None,
+        },
+)]
 pub(super) fn said(line: &Line) -> Option<&Part> {
     match &line.says {
         Says::Part(part) | Says::Outer(Some(part)) => Some(part),
@@ -161,22 +176,155 @@ pub(super) fn compared_to_none(
 }
 
 /// The event variables, tables and bare fields a part reads, in order.
-// unproved(pending #5246)
-pub(super) fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
-    for found in walk(part) {
-        match &found.is {
+#[verus_spec(
+    ensures
+        forall|v: Text| #[trigger]
+            is_found(final(out)@, v) == (is_found(old(out)@, v) || reads_name(*part, v)),
+)]
+fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
+    let mut parts = Vec::new();
+    parts_of(part, &mut parts);
+    let mut n = 0;
+    proof! {
+        assert(pointed(parts@) =~= preorder(*part));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            pointed(parts@) == preorder(*part),
+            forall|v: Text| #[trigger]
+                is_found(out@, v) == (is_found(old(out)@, v) || one_names(
+                    preorder(*part),
+                    n as int,
+                    v,
+                )),
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        proof_decl! { let ghost had = out@; }
+        proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
+        match &parts[n].is {
             Kind::Field(Path { of, steps, .. }) => {
-                out.push((of.clone(), root0(steps.first())));
+                let root = root0(steps.first());
+                out.push((of.clone(), root));
+                proof! { assert(out@.drop_last() =~= had); lemma_one_found(had, out@); }
             }
             Kind::Column(table, _) => {
-                out.push((format!("%{table}"), Some(Root0::Table)));
+                let mut name = "%".to_owned();
+                name.push_str(table.as_str());
+                out.push((name, Some(Root0::Table)));
+                proof! { assert(out@.drop_last() =~= had); lemma_one_found(had, out@); }
             }
             _ => {}
         }
+        proof! {
+            lemma_one_named(preorder(*part), n as int);
+        }
+        n += 1;
+    }
+}
+
+/// The same of some lines.
+#[verus_spec(
+    ensures
+        forall|v: Text| #[trigger]
+            is_found(final(out)@, v) == (is_found(old(out)@, v) || lines_name(
+                lines@,
+                lines@.len() as int,
+                v,
+            )),
+)]
+fn variables_in(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= lines@.len(),
+            forall|v: Text| #[trigger]
+                is_found(out@, v) == (is_found(old(out)@, v) || lines_name(lines@, n as int, v)),
+        decreases lines@.len() - n,
+    ))]
+    while n < lines.len() {
+        if let Some(part) = said(&lines[n]) {
+            variables_of(part, out);
+        }
+        n += 1;
+    }
+}
+
+/// The same of some parts.
+#[verus_spec(
+    ensures
+        forall|v: Text| #[trigger]
+            is_found(final(out)@, v) == (is_found(old(out)@, v) || parts_name(
+                parts@,
+                parts@.len() as int,
+                v,
+            )),
+)]
+fn variables_among(parts: &[Part], out: &mut Vec<(String, Option<Root0>)>) {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            forall|v: Text| #[trigger]
+                is_found(out@, v) == (is_found(old(out)@, v) || parts_name(parts@, n as int, v)),
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        variables_of(&parts[n], out);
+        n += 1;
+    }
+}
+
+/// The variables of the lines that are a `cross join`.
+#[verus_spec(
+    ensures
+        forall|v: Text| #[trigger]
+            is_found(final(out)@, v) == (is_found(old(out)@, v) || lines_cross(
+                lines@,
+                lines@.len() as int,
+                v,
+            )),
+)]
+fn variables_crossed(lines: &[Line], out: &mut Vec<(String, Option<Root0>)>) {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= lines@.len(),
+            forall|v: Text| #[trigger]
+                is_found(out@, v) == (is_found(old(out)@, v) || lines_cross(lines@, n as int, v)),
+        decreases lines@.len() - n,
+    ))]
+    while n < lines.len() {
+        if let Says::Cross(variables) = &lines[n].says {
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n < lines@.len(),
+                    lines@[n as int].says == Says::Cross(*variables),
+                    k <= variables@.len(),
+                    forall|v: Text| #[trigger]
+                        is_found(out@, v) == (is_found(old(out)@, v) || lines_cross(
+                            lines@,
+                            n as int,
+                            v,
+                        ) || names_one(variables@, k as int, v)),
+                decreases variables@.len() - k,
+            ))]
+            while k < variables.len() {
+                proof_decl! { let ghost had = out@; }
+                out.push((variables[k].clone(), None));
+                proof! { assert(out@.drop_last() =~= had); lemma_one_found(had, out@); }
+                k += 1;
+            }
+        }
+        n += 1;
     }
 }
 
 /// The data source a path starts with.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root0 {
     Graph,
@@ -184,6 +332,8 @@ pub(super) enum Root0 {
     Table,
 }
 
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
 pub(super) fn root0(first: Option<&Raw>) -> Option<Root0> {
     match first {
         Some(Raw::Name(n)) if n == "graph" => Some(Root0::Graph),
@@ -192,78 +342,233 @@ pub(super) fn root0(first: Option<&Raw>) -> Option<Root0> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// Finds every event variable, table and bare field, and makes its input.
-    // unproved(pending #5246)
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { inputs: final(self).inputs, ..*old(self) }),
+            old(self).inputs@.len() == 0 && nothing_later(*parts) ==> are_found(
+                final(self).inputs@,
+                *parts,
+            ),
+    )]
     pub(super) fn scan(&mut self, parts: &Query) {
         let mut found: Vec<(String, Option<Root0>)> = Vec::new();
-        for part in parts.events.iter().filter_map(said) {
-            variables_of(part, &mut found);
+        variables_in(&parts.events, &mut found);
+        variables_in(&parts.outcome, &mut found);
+        variables_in(&parts.condition, &mut found);
+        let mut n = 0;
+        proof_decl! { let ghost had = found@; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.matched@.len(),
+                forall|v: Text| #[trigger]
+                    is_found(found@, v) == (is_found(had, v) || match_names_one(*parts, n as int, v)),
+            decreases parts.matched@.len() - n,
+        ))]
+        while n < parts.matched.len() {
+            variables_among(&parts.matched[n].by, &mut found);
+            n += 1;
         }
-        for part in parts
-            .outcome
-            .iter()
-            .chain(&parts.condition)
-            .filter_map(said)
-        {
-            variables_of(part, &mut found);
+        self.variables_later(parts, &mut found);
+        variables_crossed(&parts.events, &mut found);
+        proof! {
+            if nothing_later(*parts) {
+                assert forall|v: Text| #[trigger] is_found(found@, v) == names_input(*parts, v) by {}
+            }
         }
-        for part in parts.matched.iter().flat_map(|clause| &clause.by) {
-            variables_of(part, &mut found);
+        let names = self.sources_of(found.as_slice());
+        proof! {
+            if self.inputs@.len() == 0 {
+                assert(are_added(self.inputs@, names@, true, 0));
+            }
         }
+        // Events come first, then what they are joined with.
+        self.add_inputs(names.as_slice(), true, parts.at);
+        proof! {
+            if old(self).inputs@.len() == 0 {
+                lemma_all_events(self.inputs@, names@);
+            }
+        }
+        self.add_inputs(names.as_slice(), false, parts.at);
+        proof_decl! { let ghost had = self.inputs@; }
+        if self.inputs.is_empty() {
+            self.inputs
+                .push(fields::Input::new("", Source::Events, parts.at));
+        }
+        proof! {
+            if old(self).inputs@.len() == 0 && nothing_later(*parts) {
+                assert forall|v: Text| #[trigger] names_input(*parts, v) == is_sourced(names@, v) by {
+                    assert(is_sourced(names@, v) == is_found(found@, v));
+                }
+                lemma_are_found(had, self.inputs@, names@, *parts);
+            }
+        }
+    }
+
+    /// The variables of the sections behind `condition`.
+    #[verus_spec(
+        ensures
+            nothing_later(*parts) ==> final(found)@ == old(found)@,
+    )]
+    fn variables_later(&self, parts: &Query, found: &mut Vec<(String, Option<Root0>)>) {
+        if parts.dedup.is_empty() && parts.select.is_empty() && parts.order.is_empty() {
+            return;
+        }
+        self.variables_shown(parts, found);
+    }
+
+    /// The same where there is such a section.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn variables_shown(&self, parts: &Query, found: &mut Vec<(String, Option<Root0>)>) {
         for part in parts.dedup.iter().flat_map(|section| &section.of) {
-            variables_of(part, &mut found);
+            variables_of(part, found);
         }
         // What a stage shows is left out, and `unselect` reads nothing: an event
         // that is named only there is none that the query reads.
         if !self.staged {
             for part in parts.select.iter().flat_map(|section| &section.of) {
-                variables_of(part, &mut found);
+                variables_of(part, found);
             }
         }
         for (part, _) in parts.order.iter().flat_map(|order| &order.by) {
-            variables_of(part, &mut found);
-        }
-        for line in &parts.events {
-            if let Says::Cross(variables) = &line.says {
-                for v in variables {
-                    found.push((v.clone(), None));
-                }
-            }
-        }
-        let mut names: Vec<(String, Source)> = Vec::new();
-        for (name, root) in found {
-            let source = if self.stages.contains_key(&name) {
-                Source::Stage(name.clone())
-            } else {
-                match root {
-                    Some(Root0::Graph) => Source::Graph,
-                    Some(Root0::Detection) => Source::Detections,
-                    Some(Root0::Table) => Source::Table(name.trim_start_matches('%').to_owned()),
-                    None => Source::Events,
-                }
-            };
-            match names.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, held)) if *held == Source::Events && source != Source::Events => {
-                    *held = source;
-                }
-                Some(_) => {}
-                None => names.push((name, source)),
-            }
-        }
-        // Events come first, then what they are joined with.
-        names.sort_by_key(|(_, s)| {
-            !matches!(s, Source::Events | Source::Detections | Source::Stage(_))
-        });
-        for (name, source) in names {
-            let at = parts.at;
-            self.inputs.push(fields::Input::new(&name, source, at));
-        }
-        if self.inputs.is_empty() {
-            self.inputs
-                .push(fields::Input::new("", Source::Events, parts.at));
+            variables_of(part, found);
         }
     }
+
+    /// Each name that was found once, with where its rows come from.
+    #[verus_spec(r =>
+        ensures
+            all_differ(r@),
+            forall|v: Text| #[trigger] is_sourced(r@, v) == is_found(found@, v),
+    )]
+    fn sources_of(&self, found: &[(String, Option<Root0>)]) -> Vec<(String, Source)> {
+        let mut names: Vec<(String, Source)> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= found@.len(),
+                all_differ(names@),
+                forall|v: Text| #[trigger]
+                    is_sourced(names@, v) == is_found(found@.take(n as int), v),
+            decreases found@.len() - n,
+        ))]
+        while n < found.len() {
+            proof_decl! { let ghost had = names@; }
+            let name = &found[n].0;
+            let source = self.source_of(name.as_str(), found[n].1);
+            match place_named(names.as_slice(), name.as_str()) {
+                Some(at) => {
+                    if matches!(names[at].1, Source::Events) && !matches!(source, Source::Events) {
+                        names[at] = (name.clone(), source);
+                    }
+                    proof! { lemma_same_sourced(had, names@); }
+                }
+                None => {
+                    names.push((name.clone(), source));
+                    proof! {
+                        lemma_one_sourced(had, names@.last());
+                        assert(names@ =~= had.push(names@.last()));
+                    }
+                }
+            }
+            proof! {
+                assert(found@.take(n + 1).drop_last() =~= found@.take(n as int));
+                lemma_one_found(found@.take(n as int), found@.take(n + 1));
+            }
+            n += 1;
+        }
+        proof! { assert(found@.take(n as int) =~= found@); }
+        names
+    }
+
+    /// Where the rows of a variable come from, by how a path of it starts.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn source_of(&self, name: &str, root: Option<Root0>) -> Source {
+        if self.stages.contains_key(name) {
+            return Source::Stage(name.to_owned());
+        }
+        match root {
+            Some(Root0::Graph) => Source::Graph,
+            Some(Root0::Detection) => Source::Detections,
+            Some(Root0::Table) => Source::Table(name.trim_start_matches('%').to_owned()),
+            None => Source::Events,
+        }
+    }
+
+    /// Makes the inputs of the names that are events, or of those that are not.
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { inputs: final(self).inputs, ..*old(self) }),
+            all_differ(names@) && are_added(old(self).inputs@, names@, events, 0) ==> are_added(
+                final(self).inputs@,
+                names@,
+                events,
+                names@.len() as int,
+            ),
+    )]
+    fn add_inputs(&mut self, names: &[(String, Source)], events: bool, at: ByteSpan) {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                *self == (Lowering { inputs: self.inputs, ..*old(self) }),
+                all_differ(names@) && are_added(old(self).inputs@, names@, events, 0) ==> are_added(
+                    self.inputs@,
+                    names@,
+                    events,
+                    n as int,
+                ),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            proof_decl! { let ghost had = self.inputs@; }
+            let (name, source) = &names[n];
+            let first = matches!(
+                source,
+                Source::Events | Source::Detections | Source::Stage(_)
+            );
+            if first == events {
+                self.inputs
+                    .push(fields::Input::new(name.as_str(), source.clone(), at));
+            }
+            proof! {
+                if all_differ(names@) && are_added(old(self).inputs@, names@, events, 0) {
+                    assert(first == events ==> self.inputs@.drop_last() =~= had);
+                    lemma_one_added(had, self.inputs@, names@, events, n as int);
+                }
+            }
+            n += 1;
+        }
+    }
+}
+
+/// The place of a name.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(i) => i < names@.len() && names@[i as int].0@ == name@,
+            None => !is_sourced(names@, name@),
+        },
+)]
+fn place_named(names: &[(String, Source)], name: &str) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k]).0@ != name@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].0.as_str() == name {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The variables an expression names that are not fields.
@@ -368,19 +673,6 @@ pub(super) struct Read<'p> {
 
 verus! {
 
-/// What `Lowering::named_first` leaves of a lowering: its name alone. Nothing is known of it, so a
-/// theorem that needs more of it asks that.
-pub(super) uninterp spec fn names_first(before: Lowering, query: Query, after: Lowering) -> bool;
-
-/// What `Lowering::grouped_first` makes of `match`: its name alone, the same.
-pub(super) uninterp spec fn groups_first(
-    before: Lowering,
-    query: Query,
-    after: Lowering,
-    rest: Rest,
-    grouped: bool,
-) -> bool;
-
 /// Whether the lines of `events` are read by `Lowering::events`, between the lowering that
 /// `named_first` leaves and the one that `grouped_first` is given.
 pub(super) open spec fn read_by(
@@ -391,9 +683,9 @@ pub(super) open spec fn read_by(
     after: Lowering,
     read: Read,
 ) -> bool {
-    &&& names_first(before, query, first)
+    &&& names_first(before, query, first, read.names@)
     &&& are_sorted(first, then, query.events@, read.events)
-    &&& groups_first(then, query, after, read.rest, read.grouped)
+    &&& groups_first(then, query, after, read.names@, read.rest, read.grouped)
 }
 
 /// What `Lowering::read_first` gives of a query, and the lowering that it leaves.
@@ -466,40 +758,77 @@ impl<'a> Lowering<'a, '_> {
     }
 
     /// Finds the inputs of a query and names what it says, before its lines are read.
-    // unproved(pending #5246): it claims nothing, and `names_first` is just a name for it
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         ensures
-            names_first(*old(self), *parts, *final(self)),
+            names_first(*old(self), *parts, *final(self), r@),
     )]
     fn named_first(&mut self, parts: &'a Query) -> Vec<(String, Option<&'a Part>)> {
         self.scan(parts);
         self.read_setup(parts);
         let names = self.match_names(parts);
-        for statement in &parts.outcome {
-            if let Some(name) = assignment(statement).and_then(|(left, ..)| bare_variable(left)) {
-                self.outcomes.insert(name);
-            }
-        }
-        for (name, _) in &names {
-            self.keys.insert(name.clone());
+        self.outcome_named(parts.outcome.as_slice());
+        proof_decl! { let ghost named = *self; }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                *self == (Lowering { keys: self.keys, ..named }),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            self.keys.insert(names[n].0.clone());
+            n += 1;
         }
         names
     }
 
+    /// Keeps the names of the variables that lines of `outcome` assign.
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { outcomes: final(self).outcomes, ..*old(self) }),
+            forall|v: Text| #[trigger]
+                final(self).outcomes.has(v) ==> old(self).outcomes.has(v) || lines_assign(lines@, v),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus reads no let chains")
+    )]
+    fn outcome_named(&mut self, lines: &[Line]) {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= lines@.len(),
+                *self == (Lowering { outcomes: self.outcomes, ..*old(self) }),
+                forall|v: Text| #[trigger]
+                    self.outcomes.has(v) ==> old(self).outcomes.has(v) || lines_assign(lines@, v),
+            decreases lines@.len() - n,
+        ))]
+        while n < lines.len() {
+            if let Some((left, _, _)) = assignment(&lines[n]) {
+                if let Some(name) = bare_variable(left) {
+                    proof! { assert(line_assigns(lines@[n as int], name@)); }
+                    self.outcomes.insert(name);
+                }
+            }
+            n += 1;
+        }
+    }
+
     /// Reads `match`, and says whether the query groups.
-    // unproved(pending #5246): it claims nothing, and `groups_first` is just a name for it
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            groups_first(*old(self), *parts, *final(self), r.0, r.1),
+            groups_first(*old(self), *parts, *final(self), names@, r.0, r.1),
     )]
     fn grouped_first(
         &mut self,
         parts: &'a Query,
         names: &[(String, Option<&'a Part>)],
     ) -> (Rest, bool) {
-        let mut rest = Rest::default();
+        let mut rest = Rest {
+            keys: Vec::new(),
+            window: None,
+            at: None,
+        };
         self.group_keys(parts, names, &mut rest);
         let grouped = !rest.keys.is_empty() || self.aggregates(parts);
         self.rows = !grouped;
@@ -699,6 +1028,10 @@ impl Lowering<'_, '_> {
             ),
             forall|i: int, j: int|
                 0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
+            *final(self) == (Lowering { matched: final(self).matched, ..*old(self) }),
+            forall|i: int| 0 <= i < r@.len() ==> has_part(*parts, #[trigger] r@[i]),
+            parts.matched@.len() > 0 && parts.matched@[0].by@.len() > 0
+                && parts.matched@[0].by@[0].is is Variable ==> r@.len() > 0,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -709,12 +1042,17 @@ impl Lowering<'_, '_> {
         )
     )]
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
-        self.match_fields(parts);
+        let mut fields = Self::match_fields(parts);
+        self.matched.append(&mut fields);
         let mut out: Vec<(String, Option<&Part>)> = Vec::new();
         let mut c = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 c <= parts.matched@.len(),
+                *self == (Lowering { matched: self.matched, ..*old(self) }),
+                forall|i: int| 0 <= i < out@.len() ==> has_part(*parts, #[trigger] out@[i]),
+                c > 0 && parts.matched@[0].by@.len() > 0 && parts.matched@[0].by@[0].is is Variable
+                    ==> out@.len() > 0,
                 c == 0 ==> out@.len() == 0,
                 c == 1 ==> out@.len() <= parts.matched@[0].by@.len() && (out@.len()
                     == parts.matched@[0].by@.len() ==> names_parts(out@, parts.matched@[0].by@)),
@@ -729,6 +1067,11 @@ impl Lowering<'_, '_> {
                 invariant
                     c < parts.matched@.len(),
                     *by == parts.matched@[c as int].by,
+                    *self == (Lowering { matched: self.matched, ..*old(self) }),
+                    forall|i: int| 0 <= i < out@.len() ==> has_part(*parts, #[trigger] out@[i]),
+                    c > 0 && parts.matched@[0].by@.len() > 0 && parts.matched@[0].by@[0].is is Variable
+                        ==> out@.len() > 0,
+                    c == 0 && i > 0 && by@[0].is is Variable ==> out@.len() > 0,
                     i <= by@.len(),
                     c == 0 ==> out@.len() <= i && (out@.len() == i ==> forall|k: int|
                         0 <= k < i ==> names_part(#[trigger] out@[k], by@[k])),
@@ -746,6 +1089,13 @@ impl Lowering<'_, '_> {
                     },
                     _ => None,
                 };
+                proof! {
+                    if let Some(one) = &found {
+                        let one = *one;
+                        assert(names_part(one, parts.matched@[c as int].by@[i as int]));
+                        assert(has_part(*parts, one));
+                    }
+                }
                 if let Some(one) = found {
                     if !is_named(&out, one.0.as_str()) {
                         out.push(one);
@@ -761,7 +1111,8 @@ impl Lowering<'_, '_> {
     /// The fields that `match` groups by, each with the column of the groups that has it.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    fn match_fields(&mut self, parts: &Query) {
+    fn match_fields(parts: &Query) -> Vec<Matched> {
+        let mut out = Vec::new();
         let fields: BTreeSet<(&str, String)> = (parts.matched.iter())
             .flat_map(|clause| &clause.by)
             .filter_map(|field| match &field.is {
@@ -771,7 +1122,7 @@ impl Lowering<'_, '_> {
             .collect();
         for (of, path) in &fields {
             let shared = fields.iter().filter(|(_, other)| other == path).count() > 1;
-            self.matched.push(Matched {
+            out.push(Matched {
                 of: (*of).to_owned(),
                 path: path.clone(),
                 column: if shared && !of.is_empty() {
@@ -781,6 +1132,7 @@ impl Lowering<'_, '_> {
                 },
             });
         }
+        out
     }
 }
 
@@ -887,6 +1239,8 @@ impl Lowering<'_, '_> {
                 self.placeholders == old(self).placeholders,
                 self.profile == old(self).profile,
                 self.quantified == old(self).quantified,
+                self.rows == old(self).rows,
+                self.search == old(self).search,
                 pointed(conjuncts@) == all_conjuncts(parts.events@, n as int),
             decreases parts.events@.len() - n,
         ))]
@@ -917,6 +1271,8 @@ impl Lowering<'_, '_> {
                 self.placeholders == old(self).placeholders,
                 self.profile == old(self).profile,
                 self.quantified == old(self).quantified,
+                self.rows == old(self).rows,
+                self.search == old(self).search,
             decreases conjuncts@.len() - n,
         ))]
         while n < conjuncts.len() {
@@ -1004,7 +1360,8 @@ pub(super) open spec fn defined_from(
 ) -> bool {
     &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.placeholders
         == l.placeholders
-    &&& from.profile == l.profile && from.quantified == l.quantified
+    &&& from.profile == l.profile && from.quantified == l.quantified && from.rows == l.rows
+        && from.search == l.search
     &&& is_bare(l, none)
     &&& definitions_told(from, mid, lines, none, had)
 }

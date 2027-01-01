@@ -162,6 +162,8 @@ mod spans;
 mod spelled;
 mod stamps;
 #[cfg(verus_keep_ghost)]
+mod started;
+#[cfg(verus_keep_ghost)]
 mod steps;
 #[cfg(verus_keep_ghost)]
 mod stood;
