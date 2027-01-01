@@ -160,6 +160,8 @@ mod types;
 #[cfg(verus_keep_ghost)]
 mod united;
 #[cfg(verus_keep_ghost)]
+mod unseen;
+#[cfg(verus_keep_ghost)]
 mod unordered;
 #[cfg(verus_keep_ghost)]
 mod worded;
