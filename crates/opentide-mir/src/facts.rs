@@ -106,7 +106,7 @@ fn is_repeated(d: Dialect, x: &Facts, least: u32, most: Option<u32>, how: How) -
                 && !(again && (x.held > 1 || x.repeats))
                 && !(empty && held && is_just(x.most, 0))
         }
-        Dialect::Re2 | Dialect::Rust => !(empty && x.lazy),
+        Dialect::Re2 | Dialect::Kusto | Dialect::Rust => !(empty && x.lazy),
         Dialect::Oniguruma => !(empty && held),
         _ => true,
     }

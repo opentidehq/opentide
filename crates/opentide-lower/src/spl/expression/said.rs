@@ -210,7 +210,7 @@ pub(in crate::spl) proof fn lemma_number_said(
 
 /// A text the search writes: what it gives.
 #[verifier::spinoff_prover]
-proof fn lemma_text_made(on: On, of: Expr, text: Seq<char>)
+pub(super) proof fn lemma_text_made(on: On, of: Expr, text: Seq<char>)
     requires
         of.says matches Says::Text(t) && t@ == text,
     ensures

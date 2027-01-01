@@ -459,6 +459,7 @@ pub(super) proof fn lemma_side_itself(x: Val, w: World, at: Scope, a: Meant)
         !x.list,
         !x.types.field,
         !(may_be_text(x) && may_be_number(x)),
+        may_be_text(x) ==> x.kind is Str,
     ensures
         alike(present(listed(side(a))), these_of(a)),
 {
@@ -475,6 +476,34 @@ pub(super) proof fn lemma_side_itself(x: Val, w: World, at: Scope, a: Meant)
         assert(listed(v) =~= seq![v]);
         lemma_has_text(v);
         assert(present(listed(v))[0] == v);
+    }
+}
+
+/// One of a list of numbers is a text to Splunk, and counts as that.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_side_text(x: Val, w: World, at: Scope, a: Meant)
+    requires
+        told_val(x, w, at, a),
+        !x.list,
+        !x.types.field,
+        !may_be_number(x),
+    ensures
+        alike(present(listed(as_kind(side(a), crate::words::Kind::Str, None))), these_of(a)),
+{
+    lemma_side(x, w, at, a);
+    lemma_no_list(x, w, at, a);
+    let v = side(a);
+    lemma_has_text(v);
+    let text = as_kind(v, crate::words::Kind::Str, None);
+    if a.v is Missing {
+        lemma_present_none();
+        assert(listed(text) =~= seq![Value::Missing]);
+    } else {
+        lemma_types(x, w, at, a);
+        assert(text == Value::Str(text_in(a.v)));
+        lemma_all_present(seq![text]);
+        assert(listed(text) =~= seq![text]);
+        assert(present(listed(text))[0] == text);
     }
 }
 

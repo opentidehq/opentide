@@ -11,7 +11,8 @@ use super::extremes::{best_of, one_list};
 #[cfg(verus_keep_ghost)]
 use super::extremes_said::{
     are_held, by_row, counted, is_extreme, lemma_all_ranks, lemma_all_values, lemma_extreme,
-    lemma_extreme_said, lemma_side_counted, lemma_side_itself, lemma_side_values, picks_one,
+    lemma_extreme_said, lemma_side_counted, lemma_side_itself, lemma_side_text, lemma_side_values,
+    picks_one,
 };
 #[cfg(verus_keep_ghost)]
 use super::said::lemma_value_said_stays;
@@ -134,10 +135,12 @@ fn each_counted(of: Term) -> Term {
 fn rank_term(x: &Val) -> Term {
     let own = x.plain();
     proof_decl! { let ghost given = own; }
-    let r = if is_its_rank(x) {
-        own
-    } else {
+    let r = if !is_its_rank(x) {
         each_counted(own)
+    } else if x.textual() && !matches!(x.kind, Kind::Str) {
+        as_a(own, crate::words::Kind::Str, None)
+    } else {
+        own
     };
     proof! {
         assert forall|w: World, at: Scope, a: Seq<Meant>, i: int| #![trigger told_val(*x, w, at, a[i]), are_held(a)]
@@ -152,14 +155,17 @@ fn rank_term(x: &Val) -> Term {
 
 verus! {
 
-/// Whether a value counts as it is: one number that is computed, or one text that is made.
+/// Whether a value counts as it is, or as its text: one number that is computed, or one text
+/// that is made, which may be one of a list of numbers.
 spec fn itself(x: Val) -> bool {
     !x.list && !x.types.field && !(may_be_text(x) && super::sides::may_be_number(x))
 }
 
 /// What the term of an argument's ranks is worth.
 spec fn ranks_of(x: Val, a: Meant) -> Value {
-    if itself(x) {
+    if itself(x) && may_be_text(x) && !(x.kind is Str) {
+        as_kind(side(a), crate::words::Kind::Str, None)
+    } else if itself(x) {
         side(a)
     } else {
         over_each(side(a), |v: Value| counted(v))
@@ -304,7 +310,11 @@ proof fn lemma_two_lists(
         reveal(ranks_of);
         reveal(by_row);
         if itself(vals[i]) {
-            lemma_side_itself(vals[i], w, at, a[i]);
+            if may_be_text(vals[i]) && !(vals[i].kind is Str) {
+                lemma_side_text(vals[i], w, at, a[i]);
+            } else {
+                lemma_side_itself(vals[i], w, at, a[i]);
+            }
         } else {
             lemma_side_counted(vals[i], w, at, a[i], a, i);
         }

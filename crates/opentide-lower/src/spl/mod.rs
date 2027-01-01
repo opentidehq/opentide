@@ -348,6 +348,7 @@ impl Lowering<'_> {
             self.guesses() == of.guesses(),
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 self.fits(table, on, w, at) == of.fits(table, on, w, at),
+            forall|on: meaning::On, w: World| #[trigger] self.timely(on, w) == of.timely(on, w),
     {
     }
 
@@ -388,6 +389,17 @@ impl Lowering<'_> {
             self.guesses().len() >= of.guesses().len(),
             forall|i: int|
                 0 <= i < of.guesses().len() ==> self.guesses()[i] == #[trigger] of.guesses()[i],
+    {
+    }
+
+    /// What stays has left out nothing, cut nothing and guessed nothing.
+    pub(in crate::spl) proof fn lemma_stays_aside(self, of: Self)
+        requires
+            self.stays(of),
+        ensures
+            self.stays_but_aside(of),
+            self.cut_parts() == of.cut_parts(),
+            self.guesses() == of.guesses(),
     {
     }
 

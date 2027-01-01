@@ -1,4 +1,4 @@
-//! Two spellings that RE2's reader reads as one (specs/mir.md, "Regular
+//! Two spellings that the reader of patterns reads as one (specs/mir.md, "Regular
 //! expressions", "What is read").
 //!
 //! - `(?i)p` under `exact` is `p` under `simple`: RE2's `(?i)` is simple case
@@ -124,7 +124,7 @@ pub proof fn lemma_flag_group(d: Dialect, pq: Quoted, q: Quoted, f: Flags, met: 
 pub proof fn lemma_read_flag(d: Dialect, p: Text, f: Flags, seen: bool)
     requires
         !(d is Java),
-        d is Re2 || d is Pcre || d is Rust,
+        d is Re2 || d is Kusto || d is Pcre || d is Rust,
     ensures
         read_perl(d, "(?i)"@ + p, f, seen) == read_perl(
             d,
@@ -248,7 +248,7 @@ pub proof fn lemma_read_escape_a(r: Text, f: Flags, seen: bool)
 /// alike, in every dialect but `java`.
 pub proof fn lemma_regex_flag_in(d: Dialect, p: Text, flags: Text, asks: Asks, s: Text)
     requires
-        d is Re2 || d is Pcre || d is Rust,
+        d is Re2 || d is Kusto || d is Pcre || d is Rust,
     ensures
         regex_matches(d, "(?i)"@ + p, flags, Case::Exact, asks, s) == regex_matches(
             d,

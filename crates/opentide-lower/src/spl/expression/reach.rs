@@ -6,21 +6,31 @@
 #[cfg(verus_keep_ghost)]
 use super::addresses::writes_plainly;
 #[cfg(verus_keep_ghost)]
+use super::listed_said::{all_texts, values_of};
+#[cfg(verus_keep_ghost)]
+use super::looked_said::{at_value, goes_through, looks_alone};
+#[cfg(verus_keep_ghost)]
+use super::moved_said::times_held;
+#[cfg(verus_keep_ghost)]
 use super::numbers_said::numbers_reached;
+#[cfg(verus_keep_ghost)]
+use super::timed_said::time_held;
+#[cfg(verus_keep_ghost)]
+use super::zipped_said::pairs_of;
 #[cfg(verus_keep_ghost)]
 use super::{Meant, told_made};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::On;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::calls::lists::beyond_ascii_case;
+use crate::spl::meaning::calls::lists::{all_values, beyond_ascii_case};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::{items, text_in};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::plain as as_splunk_has;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::as_number;
-#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{chained, is_single, joined_by, span};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::{as_number, values_of as values_in};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Join, Says};
 #[cfg(verus_keep_ghost)]
@@ -146,6 +156,21 @@ pub(in crate::spl) open spec fn case_held(a: Meant, second: Expr) -> bool {
     second.says matches Says::Text(p) ==> within_ascii_case(a, p@)
 }
 
+/// Whether what a call looks at within its first argument is what a module has as Splunk has
+/// it: `mvsort` and `mvdedup` go by the texts of values, and a module's order and equality of
+/// numbers are others. What `strftime` is given is the time that a module reads of it.
+pub(in crate::spl) open spec fn call_held(name: Text, a: Meant) -> bool {
+    &&& name == "mvsort"@ || name == "mvdedup"@ ==> all_texts(a)
+    &&& name == "strftime"@ ==> time_held(a)
+}
+
+/// Whether what a call makes of several lists is one that a module has: `mvappend` no more
+/// values than 64 bits count, and `mvzip` not one pair alone, which is still several to Splunk.
+pub(in crate::spl) open spec fn lists_held(name: Text, args: Seq<Meant>) -> bool {
+    &&& name == "mvappend"@ ==> all_values(args).len() <= i64::MAX
+    &&& name == "mvzip"@ && args.len() >= 2 ==> pairs_of(args[0], args[1]) != 1
+}
+
 /// Whether every number that an expression computes at a row is one that the module holds.
 pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
     decreases of,
@@ -156,6 +181,13 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
         Says::Any(parts) => forall|i: int|
             0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
         Says::Call(name, parts) => {
+            &&& forall|list: Text| #[trigger]
+                goes_through(name@, parts@, list) ==> looks_alone(on, name@, parts@, list)
+                    && forall|i: int|
+                    0 <= i < values_in(on, list).len() ==> in_reach(
+                        at_value(on, list, #[trigger] values_in(on, list)[i]),
+                        parts@[parts@.len() - 1],
+                    )
             &&& forall|i: int|
                 0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]) && in_64(
                     told_made(on, parts@[i]),
@@ -167,7 +199,9 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
                 )) && (name@ == "in"@ && i > 0 ==> are_as_many(
                     told_made(on, parts@[0]),
                     told_made(on, parts@[i]),
-                ))
+                )) && call_held(name@, told_made(on, parts@[0]))
+            &&& lists_held(name@, values_of(on, parts@))
+            &&& times_held(on, name@, parts@)
             &&& numbers_reached(name@, parts@.map_values(|e: Expr| told_made(on, e)), parts@)
         },
         Says::Not(a) => in_reach(on, *a),
@@ -292,6 +326,64 @@ pub(in crate::spl) proof fn lemma_reach_numbers(on: On, of: Expr)
     hide(numbers_reached);
     reveal(told_reach);
     assert(in_reach(on, of));
+}
+
+/// And its first argument is one that a module looks into as Splunk does; what `mvappend` puts
+/// together is no more than 64 bits count.
+pub(in crate::spl) proof fn lemma_reach_list(on: On, of: Expr)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> {
+            &&& args@.len() > 0 ==> call_held(name@, told_made(on, args@[0]))
+            &&& lists_held(name@, values_of(on, args@))
+        },
+{
+    reveal(told_reach);
+    assert(in_reach(on, of));
+    if let Says::Call(_, args) = of.says {
+        if args@.len() > 0 {
+            assert(in_reach(on, args@[0]));
+        }
+    }
+}
+
+/// And what is asked of a row by a call that goes through a list: that its body is reached for
+/// each value.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_reach_looked(on: On, of: Expr, list: Text)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> goes_through(name@, args@, list) ==> {
+            &&& looks_alone(on, name@, args@, list)
+            &&& forall|i: int|
+                0 <= i < values_in(on, list).len() ==> told_reach(
+                    at_value(on, list, #[trigger] values_in(on, list)[i]),
+                    args@[args@.len() - 1],
+                )
+        },
+{
+    hide(goes_through);
+    hide(looks_alone);
+    hide(at_value);
+    hide(values_in);
+    hide(times_held);
+    hide(call_held);
+    hide(case_held);
+    hide(in_64);
+    reveal(told_reach);
+    assert(in_reach(on, of));
+}
+
+/// And what is asked of a row by a call that gives a time.
+pub(in crate::spl) proof fn lemma_reach_times(on: On, of: Expr)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> times_held(on, name@, args@),
+{
+    reveal(told_reach);
 }
 
 /// The same of the operands of `AND`, `OR`, `IN` and a chain, and of the arguments of a call.

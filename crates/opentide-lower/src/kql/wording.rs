@@ -1258,6 +1258,22 @@ mod tests {
     }
 
     #[test]
+    fn every_match_of_a_pattern_that_can_match_nothing_is_a_box() {
+        let query = "datatable(s:string)['a'] | project x=CALL";
+        for (call, boxed) in [
+            (r#"replace_regex(s, @"\s*", "")"#, true),
+            (r#"extract_all(@"(\b)", s)"#, true),
+            (r#"extract(@"[^]]+", 0, s)"#, true),
+            (r#"replace_regex(s, @"\s+", "")"#, false),
+            (r#"extract(@"\s*", 0, s)"#, false),
+        ] {
+            let lowered = lower(&query.replace("CALL", call), Dialect::Sentinel).unwrap();
+            let module = lowered.module.write();
+            assert_eq!(module.contains("\"box\":"), boxed, "{call}: {module}");
+        }
+    }
+
+    #[test]
     fn a_box_has_the_values_as_they_were_written() {
         let query = "datatable(s:string,t:string)['a','b'] | project x=CALL";
         for (call, is) in [

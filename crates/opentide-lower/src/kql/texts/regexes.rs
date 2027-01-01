@@ -8,7 +8,7 @@ use opentide_semantics::env::{Fate, Scope, Stop};
 use opentide_semantics::function::{filled, rewritten};
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::same_case::lemma_regex_flag;
+use opentide_semantics::same_case::lemma_regex_flag_in;
 use opentide_semantics::text::{Asks, Match, regex_matches};
 use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::{Case, Dialect};
@@ -56,7 +56,7 @@ pub(in crate::kql) open spec fn stepped(
             just(Value::Missing)
         } else {
             match regex_matches(
-                Dialect::Re2,
+                Dialect::Kusto,
                 pattern,
                 Seq::empty(),
                 case,
@@ -97,7 +97,7 @@ pub(in crate::kql) proof fn lemma_regex_step(
         made_call(
             x,
             means::Function::Replace {
-                dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())),
+                dialect: Some((means::Choice::Set(Dialect::Kusto), Seq::empty())),
                 case: means::Choice::Set(case),
                 first: means::Choice::Set(first),
             },
@@ -112,7 +112,7 @@ pub(in crate::kql) proof fn lemma_regex_step(
         worth_any(w, x, at, replaced_by(s, case, first, pattern, new)),
 {
     let fun = means::Function::Replace {
-        dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())),
+        dialect: Some((means::Choice::Set(Dialect::Kusto), Seq::empty())),
         case: means::Choice::Set(case),
         first: means::Choice::Set(first),
     };
@@ -255,7 +255,14 @@ pub(in crate::kql) proof fn lemma_start_text(p: Text, t: Text)
     requires
         plain_pattern(p),
     ensures
-        match regex_matches(Dialect::Re2, at_start(p), Seq::empty(), Case::Exact, Asks::First, t) {
+        match regex_matches(
+            Dialect::Kusto,
+            at_start(p),
+            Seq::empty(),
+            Case::Exact,
+            Asks::First,
+            t,
+        ) {
             Some(found) => without_start(p, t) == Some(rewritten(t, found, ""@, 0, true)),
             None => without_start(p, t) is None,
         },
@@ -264,7 +271,7 @@ pub(in crate::kql) proof fn lemma_start_text(p: Text, t: Text)
     assert(!Seq::<char>::empty().contains('m'));
     lemma_anchored_start_plain(at_start(p), Seq::empty(), Case::Exact, Asks::First, t);
     if let Some(found) = regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         at_start(p),
         Seq::empty(),
         Case::Exact,
@@ -292,7 +299,7 @@ pub(in crate::kql) proof fn lemma_end_text(p: Text, t: Text)
     requires
         plain_pattern(p),
     ensures
-        match regex_matches(Dialect::Re2, at_end(p), Seq::empty(), Case::Exact, Asks::First, t) {
+        match regex_matches(Dialect::Kusto, at_end(p), Seq::empty(), Case::Exact, Asks::First, t) {
             Some(found) => without_end(p, t) == Some(rewritten(t, found, ""@, 0, true)),
             None => without_end(p, t) is None,
         },
@@ -301,7 +308,7 @@ pub(in crate::kql) proof fn lemma_end_text(p: Text, t: Text)
     assert(!Seq::<char>::empty().contains('m'));
     lemma_anchored_end_plain(at_end(p), Seq::empty(), Case::Exact, Asks::First, t);
     if let Some(found) = regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         at_end(p),
         Seq::empty(),
         Case::Exact,
@@ -346,7 +353,7 @@ pub(in crate::kql) proof fn lemma_replaced_strs(
         if let Ok(v0) = f0 {
             if !(one(v0) is Missing) {
                 if let Some(found) = regex_matches(
-                    Dialect::Re2,
+                    Dialect::Kusto,
                     pattern,
                     Seq::empty(),
                     case,
@@ -431,7 +438,7 @@ pub(in crate::kql) proof fn lemma_trim_comes(
             lemma_start_text(p, t0);
             if let Ok(v1) = f1 {
                 if let Some(found) = regex_matches(
-                    Dialect::Re2,
+                    Dialect::Kusto,
                     at_start(p),
                     Seq::empty(),
                     Case::Exact,
@@ -510,7 +517,7 @@ pub(in crate::kql) proof fn lemma_flag_alike(s: Comes, rest: Text, new: Text)
     let g1 = stepped(Case::Simple, false, rest, new);
     let g2 = stepped(Case::Exact, false, "(?i)"@ + rest, new);
     assert forall|v: Value| #[trigger] g1(v) == g2(v) by {
-        lemma_regex_flag(rest, Seq::empty(), Asks::Groups, meant(v));
+        lemma_regex_flag_in(Dialect::Kusto, rest, Seq::empty(), Asks::Groups, meant(v));
     }
     assert(g1 =~= g2);
 }
@@ -547,7 +554,7 @@ pub(in crate::kql) proof fn lemma_replace_comes(
     if let Ok(v0) = f0 {
         assert(one(v0) is Str);
         if let Some(found) = regex_matches(
-            Dialect::Re2,
+            Dialect::Kusto,
             pattern,
             Seq::empty(),
             Case::Exact,

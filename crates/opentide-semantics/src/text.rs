@@ -12,7 +12,7 @@ use crate::lucene::read_lucene;
 #[cfg(verus_keep_ghost)]
 use crate::number::is_finite;
 #[cfg(verus_keep_ghost)]
-use crate::pattern::{Found, all_matches};
+use crate::pattern::{Found, all_matches, narrowest};
 #[cfg(verus_keep_ghost)]
 use crate::perl::{Flags, Pattern, read_perl};
 #[cfg(verus_keep_ghost)]
@@ -209,7 +209,8 @@ pub open spec fn are_flags(dialect: Dialect, flags: Text) -> bool {
     forall|i: int|
         0 <= i < flags.len() ==> {
             let c = #[trigger] flags[i];
-            c == 's' || (!(dialect is Lucene) && (c == 'm' || (c == 'x' && !(dialect is Re2))))
+            c == 's' || (!(dialect is Lucene) && (c == 'm' || (c == 'x' && !(dialect is Re2
+                || dialect is Kusto))))
         }
 }
 
@@ -241,7 +242,13 @@ pub open spec fn read_pattern(
             spaced: flags.contains('x'),
             swapped: false,
         };
-        read_perl(dialect, pattern, f, asks is First || asks is Groups)
+        match read_perl(dialect, pattern, f, asks is First || asks is Groups) {
+            // "More than the first match, in `kusto`, of a pattern that can match
+            // nothing."
+            Some(of) if dialect is Kusto && (asks is Every || asks is Groups) && narrowest(of.tree)
+                == 0 => None,
+            read => read,
+        }
     }
 }
 

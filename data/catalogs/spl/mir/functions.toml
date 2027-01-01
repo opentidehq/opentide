@@ -277,7 +277,7 @@ source = 'Splunk 10.6.1: `mvjoin(split("a,b", ","), "|")` → `a|b`'
 of = "eval"
 names = ["mvfilter"]
 gives = "list"
-code = "`list_filter`, nothing where no value is left. A condition over two fields is a box"
+code = "`list_filter`, one value as itself and none as no field. A condition over two fields is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `mvfilter(l="q")` with no such value → no field'
 
@@ -285,7 +285,7 @@ source = 'Splunk 10.6.1: `mvfilter(l="q")` with no such value → no field'
 of = "eval"
 names = ["mvmap"]
 gives = "list"
-code = "`list_map` over a field"
+code = "`list_map` over a field, one value as itself and none as no field. A body that may give several values is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `mvmap(l, l."x")` → each value with an `x`'
 
@@ -303,7 +303,7 @@ of = "eval"
 names = ["mvdedup"]
 takes = ["any"]
 gives = "list"
-term = '{"choose": [[{"present": {"call": "list_distinct", "args": [{"arg": 0}]}}, {"call": "list_distinct", "args": [{"arg": 0}]}]]}'
+code = "`list_distinct`: each value once, where Splunk goes by texts (a number and its text are two values here); one value is itself, and none is no field"
 status = "measured"
 source = "Splunk 10.6.1: `mvdedup(l)` of b, a, b → b, a; of a field without a value → no field"
 
@@ -312,7 +312,7 @@ of = "eval"
 names = ["mvsort"]
 takes = ["any"]
 gives = "list"
-term = '{"choose": [[{"present": {"call": "list_sort", "args": [{"arg": 0}]}}, {"call": "list_sort", "args": [{"arg": 0}]}]]}'
+code = "`list_sort`: the values in the order of their texts; one value is itself, and none is no field"
 status = "measured"
 source = "Splunk 10.6.1: `mvsort(ln)` of 3, 10, x → 10, 3, x: as texts; of a field without a value → no field"
 
@@ -335,7 +335,7 @@ source = "Splunk 10.6.1: `mvrange(1, 4)` → 1, 2, 3: a list as long as its argu
 of = "eval"
 names = ["mvzip"]
 gives = "list"
-code = "`list_zip`, each pair joined by a comma or by what is given"
+code = "`list_zip`, each pair joined by a comma or by the text that is written; one pair is that text and none is nothing. Another separator is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `mvzip(split("a,b", ","), split("c,d", ","))` → `a,c`, `b,d`'
 
