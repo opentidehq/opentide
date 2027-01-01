@@ -65,7 +65,7 @@ fn may_keep(table: &Table, of: &Expr) -> bool {
             }
             call.name.as_str() != "split" && some_may_keep(table, &call.args)
         }
-        Says::Dynamic(_) | Says::Member(..) => false,
+        Says::Dynamic(_) => false,
         _ => true,
     }
 }

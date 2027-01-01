@@ -67,7 +67,7 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
                     _ => true,
                 }
         },
-        Says::Dynamic(_) | Says::Member(..) => false,
+        Says::Dynamic(_) => false,
         _ => true,
     }
 }
