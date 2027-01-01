@@ -1064,7 +1064,7 @@ proof fn lemma_is_node(
 }
 
 /// A field that is proved is one of these rows'.
-proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>, i: int)
+pub(super) proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>, i: int)
     requires
         stats_ready(t, cols, of),
         l.aggs matches Some(a) && cols_of(a.env) == cols,

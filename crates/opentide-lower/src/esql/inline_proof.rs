@@ -5,7 +5,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5242
-use opentide_esql::reading::Stats;
+use opentide_esql::reading::{Field, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, is_order, taken};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::function::present;
@@ -22,22 +22,25 @@ use super::columns_proof::{
     lemma_stored_kinds, lemma_unmarked_names, tidy_row, unmarked,
 };
 use super::expr::Lower;
-use super::fits::cols_of;
-use super::meaning::{Columns, stored};
+use super::fits::{cols_of, proved, typed, written_only};
+use super::meaning::{Columns, single, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
 use super::staged::{How, then};
 use super::stages::{
     Flow, Told, field_is, group_values, in_any_order, inline_command, key_columns, keyed_row,
-    of_its_groups, on, put_all, read_values, reordered, shaped, stats_groups, titles,
+    of_its_groups, on, put_all, read_values, given_columns, single_keys, reordered, shaped, stats_groups, titles,
 };
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
 use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::stats_proof::{
     call_in, differs, estimates_ok, is_key, key_values, lemma_field_is, lemma_groups, rendered,
-    stats_ready, stats_row_ok,
+    stats_ready, stats_row_ok, key_ready, rows_cols, reads_one,
 };
 use super::stats_whole::wide::is_of_field;
-use super::stats_whole::{covers_stats, quiet_keys};
+use super::stats_whole::{
+    all_ready, covers_stats, kept_beside, keys_proved, lemma_ready_of, made_ready, quiet_keys,
+    types_kept,
+};
 use super::value::doubled;
 use crate::told::applied::{lemma_staying_dropped, less};
 use crate::told::groups::each::beside::{is_of_group, lemma_told_turned, lemma_window_each};
@@ -1297,6 +1300,84 @@ pub(super) proof fn lemma_window_table(
         assert(0 <= which[k] < rows.len());
     }
     (groups, which, out)
+}
+
+/// The columns of keys that are no lists are the same grouped and on each row.
+proof fn lemma_single_grouped(t: Told, cols: Columns, by: Seq<Field>, to: Columns)
+    requires
+        single_keys(cols, by),
+    ensures
+        key_columns(t, cols, by, true, to) == key_columns(t, cols, by, false, to),
+    decreases by.len(),
+{
+    if by.len() > 0 {
+        let less = by.drop_last();
+        assert(single_keys(cols, less)) by {
+            assert forall|k: int| 0 <= k < less.len() implies single(
+                cols,
+                (#[trigger] less[k]).value,
+            ) by {
+                assert(less[k] == by[k]);
+            }
+        }
+        lemma_single_grouped(t, cols, less, to);
+        assert(single(cols, by[by.len() - 1].value));
+    }
+}
+
+/// The columns that the lowering keeps are those after the `INLINE STATS`.
+pub(super) proof fn lemma_window_columns(
+    start: Lower<'_>,
+    beside: Lower<'_>,
+    of: Stats,
+    keys: super::expr::Env,
+    after: super::expr::Env,
+    t: Told,
+)
+    requires
+        t.text == start.text@,
+        stats_ready(t, cols_of(start.env), of),
+        single_keys(cols_of(start.env), of.by@),
+        beside.aggs matches Some(a) && a.env == start.env,
+        keys_proved(cols_of(start.env), of.by@) ==> cols_of(keys) == key_columns(
+            t,
+            cols_of(start.env),
+            of.by@,
+            true,
+            cols_of(start.env),
+        ),
+        all_ready(beside, of.gives@) ==> forall|kc: Columns|
+            types_kept(cols_of(start.env), kc, of.gives@) ==> cols_of(after)
+                == #[trigger] given_columns(t, kc, of.gives@, true, cols_of(keys)),
+    ensures
+        cols_of(after) == given_columns(
+            t,
+            key_columns(t, cols_of(start.env), of.by@, false, cols_of(start.env)),
+            of.gives@,
+            single_keys(cols_of(start.env), of.by@),
+            key_columns(t, cols_of(start.env), of.by@, false, cols_of(start.env)),
+        ),
+{
+    let cols = cols_of(start.env);
+    assert(keys_proved(cols, of.by@)) by {
+        assert forall|k: int| 0 <= k < of.by@.len() implies proved((#[trigger] of.by@[k]).value)
+            && typed(cols, of.by@[k].value) && !written_only(of.by@[k].value) by {
+            assert(key_ready(t, cols, of.by@[k]));
+        }
+    }
+    let kc = rows_cols(t, cols, of);
+    assert forall|i: int| 0 <= i < of.gives@.len() implies made_ready(
+        beside,
+        #[trigger] of.gives@[i],
+    ) && (reads_one(call_in(of.gives@[i].value)) ==> kept_beside(
+        cols,
+        kc,
+        call_in(of.gives@[i].value),
+    )) by {
+        lemma_ready_of(t, cols, of, beside, i);
+    }
+    assert(types_kept(cols, kc, of.gives@));
+    lemma_single_grouped(t, cols, of.by@, cols);
 }
 
 } // verus!
