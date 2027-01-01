@@ -1519,6 +1519,10 @@ fn a_series_is_sorted_by_its_time_before_its_first_limit() {
         "MV_EXPAND h",
         "GROK h \"%{WORD:w}\"",
         "DISSECT h \"%{a}-%{b}\"",
+        "KEEP h, *",
+        "KEEP @*p",
+        "DROP h*, g",
+        "SAMPLE 0.5",
     ] {
         let source = format!("TS m | {keeps} | LIMIT 2");
         let expected = format!("from | other | {NEWEST} | limit 2 by 0");
@@ -1528,7 +1532,8 @@ fn a_series_is_sorted_by_its_time_before_its_first_limit() {
         "EVAL @timestamp = NOW()",
         "EVAL ?a = 1",
         "KEEP h",
-        "KEEP @*",
+        "KEEP h*",
+        "KEEP @*n",
         "DROP @timestamp",
         "DROP @*",
         "DROP h, *stamp",
@@ -1560,6 +1565,74 @@ fn a_series_is_sorted_by_its_time_before_its_first_limit() {
         (
             "TS m | INLINE STATS c = COUNT(*) | LIMIT 2",
             "from | other | limit 2 by 0",
+        ),
+    ] {
+        assert_eq!(steps(source), expected, "{source}");
+    }
+}
+
+/// So does the first `LIMIT` of a subquery, of the query of an `IN` and of a branch.
+#[test]
+fn a_series_inside_a_query_is_sorted_by_its_time() {
+    use crate::reading::{Does, Says, read};
+
+    const NEWEST: &str = "sort @timestamp true Some(false)";
+    let steps = |source: &str| {
+        let query = read(source).expect("it parses").expect("a query").main;
+        let mut out = vec![step_names(&query)];
+        for step in &query.steps {
+            match &step.does {
+                Does::From(source) => out.extend(source.subqueries.iter().map(step_names)),
+                Does::Fork(branches) => out.extend(branches.iter().map(step_names)),
+                Does::Where(of) => {
+                    if let Says::InQuery(_, _, of) = &of.says {
+                        out.push(step_names(of));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.join(" / ")
+    };
+    for (source, expected) in [
+        (
+            "FROM (TS m | LIMIT 2) | LIMIT 1",
+            format!("from | limit 1 by 0 / from | {NEWEST} | limit 2 by 0"),
+        ),
+        (
+            "FROM (TS m | WHERE g > 1) | LIMIT 1",
+            format!("from | {NEWEST} | limit 1 by 0 / from | other"),
+        ),
+        ("FROM (TS m)", format!("from | {NEWEST} / from")),
+        (
+            "FROM (TS m) | KEEP g | LIMIT 1",
+            "from | other | limit 1 by 0 / from".to_owned(),
+        ),
+        (
+            "FROM a, (TS m | LIMIT 2) | LIMIT 1",
+            format!("from | limit 1 by 0 / from | {NEWEST} | limit 2 by 0"),
+        ),
+        (
+            "FROM a, (TS m) | LIMIT 1",
+            "from | limit 1 by 0 / from".to_owned(),
+        ),
+        (
+            "FROM a, (TS m | LIMIT 2) | SORT g",
+            "from | sort g false None / from | limit 2 by 0".to_owned(),
+        ),
+        (
+            "FROM a | WHERE g IN (TS m | LIMIT 2 | KEEP g)",
+            format!("from | other / from | {NEWEST} | limit 2 by 0 | other"),
+        ),
+        (
+            "TS m | WHERE g > 1 | FORK (WHERE g > 2 | LIMIT 2) (KEEP g | LIMIT 1) (WHERE g > 3)",
+            format!(
+                "from | other | other / other | {NEWEST} | limit 2 by 0 / other | limit 1 by 0 / other"
+            ),
+        ),
+        (
+            "TS m | FORK (LIMIT 2) (SORT g | LIMIT 1)",
+            "from | other / limit 2 by 0 / sort g false None | limit 1 by 0".to_owned(),
         ),
     ] {
         assert_eq!(steps(source), expected, "{source}");
@@ -1650,8 +1723,81 @@ fn one_condition_of_every_aggregate_is_a_filter() {
             vec![false, false],
         ),
         ("STATS c = COUNT(*) + 1 WHERE a == 1", vec![false]),
+        // The engine takes the count from the field before it.
+        (
+            "STATS c = COUNT(*) WHERE a == 1, d = ROUND(-COUNT(*) + 1) WHERE a == 1",
+            vec![true, true],
+        ),
+        (
+            "STATS d = COUNT(*) + 1 WHERE a == 1, c = COUNT(*) WHERE a == 1",
+            vec![false, false],
+        ),
+        (
+            "STATS c = COUNT(*) WHERE a == 1, d = COUNT(b) + 1 WHERE a == 1",
+            vec![false, false],
+        ),
     ] {
         assert_eq!(filters(stats), expected, "{stats}");
+    }
+}
+
+/// A condition that every aggregate has among others becomes one of the query, so a null of an
+/// `OR` in it is gone.
+#[test]
+fn what_every_aggregate_asks_for_loses_its_nulls() {
+    use crate::reading::{Does, Says, read};
+
+    // For each aggregate, whether a null is still in what it asks for.
+    let nulls = |stats: &str| {
+        let source = format!("FROM i | {stats}");
+        let query = read(&source).expect("it parses").expect("a query");
+        let Does::Stats(stats) = &query.main.steps[1].does else {
+            panic!("a STATS")
+        };
+        let has_null = |of: &crate::reading::Expr| format!("{:?}", of.says).contains("Null");
+        let only = stats.gives.iter().map(|f| f.only.as_ref().map(has_null));
+        only.map(Option::unwrap_or_default).collect::<Vec<_>>()
+    };
+    for (stats, expected) in [
+        (
+            "STATS c = COUNT(*) WHERE NOT (s OR null), d = COUNT(*) WHERE n == 1 AND NOT (s OR null)",
+            vec![false, false],
+        ),
+        (
+            "STATS c = COUNT(*) WHERE NOT (s OR null) AND NOT (t OR null), d = COUNT(*) WHERE NOT (s OR null)",
+            vec![true, false],
+        ),
+        (
+            "STATS c = COUNT(*) WHERE NOT (s OR null), d = COUNT(*) WHERE NOT (t OR null)",
+            vec![true, true],
+        ),
+        (
+            "STATS c = COUNT(*) WHERE NOT (s OR null), d = COUNT(*) WHERE n == 1 AND NOT (s OR null) BY k",
+            vec![true, true],
+        ),
+    ] {
+        assert_eq!(nulls(stats), expected, "{stats}");
+    }
+    let query = read("FROM i | WHERE NOT (s OR null)").expect("it parses");
+    let query = query.expect("a query");
+    assert!(
+        matches!(&query.main.steps[1].does, Does::Where(of) if matches!(of.says, Says::Not(_)))
+    );
+}
+
+/// What the reader looks at to see which sides are dropped is not read again: each level of
+/// these would double the work.
+#[test]
+fn conditions_inside_functions_are_read_once() {
+    use crate::reading::read;
+
+    for (open, close) in [
+        ("b AND CASE(", ", true)"),
+        ("b OR NOT COALESCE(", ", b)"),
+        ("n IS NULL AND COALESCE(", ", n == 1)"),
+    ] {
+        let source = format!("FROM i | WHERE {}b{}", open.repeat(36), close.repeat(36));
+        assert!(read(&source).expect("it parses").is_some());
     }
 }
 

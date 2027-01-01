@@ -120,7 +120,12 @@ proof fn lemma_once(r: Record, k: int)
 }
 
 /// What stays of a row, column by column.
-proof fn lemma_stays(row: Record, keep: Option<means::Naming>, drop: means::Naming, c: Text)
+pub(super) proof fn lemma_stays(
+    row: Record,
+    keep: Option<means::Naming>,
+    drop: means::Naming,
+    c: Text,
+)
     ensures
         holds(staying(row, keep, drop), c) == (holds(row, c) && !names_it(drop, c) && (
         keep matches Some(of) ==> names_it(of, c))),

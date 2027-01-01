@@ -64,7 +64,9 @@ use crate::made::nodes::{
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_absent, lemma_there, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::ends::{has_one, is_end, is_ended, is_of_end, lemma_end, orders_by, precedes};
+use crate::told::ends::{
+    has_one, is_end, is_ended, is_of_end, lemma_end, orders_by, orders_on, precedes,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::repeated::all_in;
 #[cfg(verus_keep_ghost)]
@@ -574,7 +576,8 @@ pub(in crate::spl) proof fn lemma_ended_told(
     hide(is_of_end);
     let order = ordering(w, a.order->0);
     assert(by_the_time(cols, w, order));
-    assert(is_ended(w, a, spot(cols)));
+    assert(is_ended(a));
+    assert(orders_on(w, order, spot(cols), good));
     lemma_end(w, a, table, members, turn, here, spot(cols), value, good);
     let line = opentide_semantics::env::picked(w.env, turn, table.len());
     let v = opentide_semantics::aggregate::aggregate(

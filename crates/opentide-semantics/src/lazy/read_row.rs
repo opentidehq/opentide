@@ -471,7 +471,7 @@ pub(super) proof fn lemma_kept(bits: Seq<Bit>, n: nat, seen: bool, closed: bool)
 }
 
 /// Engines agree on a class repeated, and it holds no group.
-proof fn lemma_kept_class(item: Tree, of: Kept, least: nat, most: Option<nat>, how: How)
+pub(super) proof fn lemma_kept_class(item: Tree, of: Kept, least: nat, most: Option<nat>, how: How)
     requires
         item is One,
     ensures
@@ -614,7 +614,7 @@ proof fn lemma_kept_real(of: Kept)
 }
 
 /// The same for a word.
-proof fn lemma_kept_word(w: Seq<(char, char)>, of: Kept)
+pub(super) proof fn lemma_kept_word(w: Seq<(char, char)>, of: Kept)
     ensures
         agreed(Dialect::Kusto, word_row(w)),
         keeping(of, Seq::empty(), word_row(w)) == word_row(w),

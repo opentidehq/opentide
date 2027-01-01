@@ -210,7 +210,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         return Err(Refused::Long);
     }
     let mut s = Session::new(profile(), source);
-    outline::told(&mut s, source, &query.simplified);
+    outline::told(&mut s, source, &query);
     let ecs = match query.main.steps.first().map(|step| &step.does) {
         Some(Does::From(of)) if of.subqueries.is_empty() => {
             opentide_ecs::indices_are_ecs(&of.indices)

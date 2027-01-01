@@ -4,15 +4,16 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Fate, Scope};
 use opentide_semantics::meaning::World;
+use opentide_semantics::truth::Truth;
 use vstd::prelude::*;
 
 use super::frame::{
     asked, covered, covers_own, declares_tables, entered, given_holds, given_values, goes_on,
     had_room, has_default, holds_value, inside, is_a_value, is_apart, is_converted, is_nothing,
-    is_part, is_then, known, last_held, moment, reads_no_row, ready, takes, walks, walks_let,
-    walks_term,
+    is_part, is_then, known, last_held, means, moment, reads_no_row, ready, takes, test_may, walks,
+    walks_let, walks_term,
 };
 use super::meaning::values::asks;
 use super::meaning::{
@@ -23,7 +24,10 @@ use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Says, Stands}
 use super::types::Type;
 use super::{Held, Kql};
 use crate::esql::value::doubled;
-use crate::form::{Term, Value as _};
+use crate::form::{Predicate, Term, Value as _};
+use crate::told::exact::may_be;
+use crate::told::outcomes::drafts::lemma_wider_may_be;
+use crate::told::outcomes::{as_value, told_value};
 
 verus! {
 
@@ -671,7 +675,7 @@ pub(in crate::kql) proof fn lemma_called(
             q,
             k,
             after,
-        ) ==> super::frame::means(r, q, w, at, e)) by {
+        ) ==> means(r, q, w, at, e)) by {
             lemma_a_covered_call(q, e, c);
             let there = entered(q, e);
             let v = body_value(c);
@@ -680,7 +684,10 @@ pub(in crate::kql) proof fn lemma_called(
             if ready(q, k, after) {
                 assert(moment(there) == moment(q));
                 assert(ready(there, inside, done));
-                assert(super::frame::means(r, there, w, at, v));
+                assert(means(r, there, w, at, v));
+                if let Expressed::Test(p) = r {
+                    lemma_call_as_test(q, w, at, e, there, v, p);
+                }
             }
         }
     }
@@ -699,7 +706,6 @@ proof fn lemma_a_covered_call(q: Asked, e: Expr, c: Call)
         own_function(c)->0.body matches Body::Value(v) && {
             let there = entered(q, e);
             &&& covered(there, v)
-            &&& !meaning::is_test(v)
             &&& meaning::value(q, e) == meaning::value(there, v)
             &&& type_of(q, e) == type_of(there, v)
             &&& constant(there, v) is None
@@ -714,6 +720,39 @@ proof fn lemma_a_covered_call(q: Asked, e: Expr, c: Call)
     assert(meaning::value(q, e) == meaning::plain(q, e));
     assert(meaning::plain(q, e) == meaning::call(q, e));
     assert(meaning::call(q, e) == meaning::value(outside(there), v));
+}
+
+/// A predicate that the body of a call comes to as a test is one of the call: the call is no
+/// test by its shape, so what it comes to as one is read from its value, and a body that is a
+/// test has a value for each truth value that it comes to.
+proof fn lemma_call_as_test(
+    q: Asked,
+    w: World,
+    at: Scope,
+    e: Expr,
+    there: Asked,
+    v: Expr,
+    p: Predicate,
+)
+    requires
+        !meaning::is_test(e),
+        type_of(q, e) == Type::Bool,
+        constant(q, e) is None,
+        meaning::value(q, e) == meaning::value(there, v),
+        type_of(there, v) == Type::Bool,
+        means(Expressed::Test(p), there, w, at, v),
+    ensures
+        means(Expressed::Test(p), q, w, at, e),
+{
+    let (had, has) = (test_may(there, v), test_may(q, e));
+    assert forall|t: Fate<Truth>| #[trigger] had(t) implies has(t) by {
+        if meaning::is_test(v) {
+            let m = meaning::shaped(there, v);
+            assert(had == m);
+            assert(told_value(m)(as_value(t)));
+        }
+    }
+    lemma_wider_may_be(w, p, at, had, has);
 }
 
 /// The walk of such a call, as an expression.
@@ -812,6 +851,34 @@ proof fn check_a_call_is_covered(q: Asked, e: Expr, c: Call, f: Function, a: Exp
     reveal_with_fuel(meaning::declared, 2);
     check_a_parameter_is_covered(declared_in(q, c), v, n);
     assert(c.args@[0] == Argument::Of(a));
+    assert(covers_own(q, e));
+}
+
+/// So is a function whose body is a test: `f()`, of a function that compares, is covered, and is
+/// what its body is.
+proof fn check_a_test_in_a_function_is_covered(q: Asked, e: Expr, c: Call, f: Function, v: Expr)
+    requires
+        e.says == Says::Call(c),
+        own_function(c) == Some(f),
+        c.args@.len() == 0,
+        f.takes@.len() == 0,
+        f.lets@.len() == 0,
+        f.body == Body::Value(v),
+        meaning::is_test(v),
+        covered(entered(q, e), v),
+        reads_no_row(entered(q, e), v),
+    ensures
+        covered(q, e),
+        type_of(q, e) == Type::Bool,
+        meaning::value(q, e) == meaning::value(outside(entered(q, e)), v),
+{
+    assert(is_apart(f)) by {
+        reveal(is_apart);
+    }
+    assert(!meaning::is_test(e));
+    assert(meaning::value(q, e) == meaning::plain(q, e));
+    assert(meaning::plain(q, e) == meaning::call(q, e));
+    assert(type_of(q, e) == meaning::call_type(q, e));
     assert(covers_own(q, e));
 }
 

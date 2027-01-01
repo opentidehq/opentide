@@ -2514,7 +2514,9 @@ pub open spec fn given_columns(
 /// reads the rows its condition is true of, as an `EVAL` would say it. Where each has the
 /// same condition and there is no `BY`, Elasticsearch makes it a `WHERE` of the query, which
 /// drops a null of an `OR` and the like ([`kept`]). Measured on 9.5.6, of 6 rows: `STATS c =
-/// COUNT(*) WHERE NOT (s == "a" OR null)` is 3, and 0 beside `d = COUNT(*)`.
+/// COUNT(*) WHERE NOT (s == "a" OR null)` is 3, and 0 beside `d = COUNT(*)`. Where each has
+/// only a part of its condition in common with the others, the reader of `opentide-esql` drops
+/// the nulls of that part.
 pub open spec fn reads_only(q: Asked, is_filter: bool, condition: Expr) -> bool {
     if is_filter {
         kept(q, condition)
@@ -2930,8 +2932,8 @@ pub open spec fn of_branch(t: Told, of: Pipeline, i: int) -> Told {
 /// "For `TS` queries without explicit `SORT` or `STATS`, inject an implicit `SORT`
 /// by `@timestamp DESC` … below each innermost `Limit`" (`Analyzer.java`,
 /// `AddImplicitTimestampSort`; measured). The reader of `opentide-esql` writes that `SORT` into
-/// the steps, so what it gives is never [`Told::unordered`] and the rows of a `TS` are sorted
-/// by a step.
+/// the steps, so the rows of a `TS` are sorted by a step. Where `@timestamp` may not be the
+/// events' own any more it writes none, and the rows have no order, as in the engine.
 pub open spec fn sorted_before(t: Told, of: Pipeline, i: int, cols: Columns) -> bool {
     t.newest && first_cut(of.steps@, i) && on_the_clock(cols)
 }

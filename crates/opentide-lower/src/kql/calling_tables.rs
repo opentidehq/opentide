@@ -14,14 +14,15 @@ use super::Kql;
 use super::called::{enters, fits_call};
 use super::frame::{asked, covered, given_always, given_everywhere, is_nothing, moment, ready};
 use super::meaning::tables::shapes::{shape_called, shape_source};
+use super::meaning::tables::unbound;
 use super::meaning::tables::{self, source, tabled};
 use super::meaning::values::asks;
 use super::meaning::{self, Asked, Tabled, bound_call, outside, own_function, type_of};
 use super::scalar::Row;
 use super::sorted::sorts;
 use super::sourced::{
-    covers_source, covers_tabular, covers_workspace, knows, makes, piped, remembers, same_columns,
-    walks_source, walks_tabular,
+    covers_source, covers_tabular, covers_workspace, knows, lemma_remembers_alike, makes, piped,
+    remembers, same_columns, walks_source, walks_tabular,
 };
 use super::staged::{all_apart, at_work, extends, gives, moves_on, sees, typed_split};
 use super::tree::{
@@ -46,8 +47,7 @@ pub(in crate::kql) open spec fn fits_at(q: Asked, c: Call, row: Record) -> bool 
 
 /// The calls that give a table that are covered: of a function of the query's own whose body
 /// is a pipeline without a `sort`, with arguments as a value's call has them
-/// ([`fits_call`]), in a query that declares no `let` of a table. The columns of the body
-/// are those that the types of the parameters give.
+/// ([`fits_call`]). The columns of the body are those that the types of the parameters give.
 pub(in crate::kql) open spec fn covers_table_call(q: Asked, e: Expr) -> bool
     decreases e,
 {
@@ -56,7 +56,6 @@ pub(in crate::kql) open spec fn covers_table_call(q: Asked, e: Expr) -> bool
             Stands::Let(l) => match l.of {
                 Of::Function(f) => match f.body {
                     Body::Table(t) => {
-                        &&& forall|at: int| !(#[trigger] q.lets.contains_key(at))
                         &&& fits_call(outside(q), c)
                         &&& forall|row: Record| #[trigger] fits_at(q, c, row)
                         &&& !sorts(t.stages@)
@@ -345,34 +344,20 @@ proof fn lemma_walks_body(begun: Kql, done: Kql, bare: Table, there: Asked, w: W
     assert(makes(begun, done, bare, there, piped(there, t)));
 }
 
-/// So the walk has made none yet.
-proof fn lemma_none_kept(k: Kql, q: Asked)
-    requires
-        knows(k, q),
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
-    ensures
-        k.made@.len() == 0,
-{
-    lemma_none_made(k.s.named(), k.made@, q);
-}
-
-/// With no table made of a `let`, what the walk knows it knows of the body too.
+/// What the walk knows it knows of the body too: the tables it made are of the `let`s of the
+/// top level, which stand for the same in the body ([`unbound`]).
 proof fn lemma_knows_there(k: Kql, begun: Kql, q: Asked, there: Asked)
     requires
         knows(k, q),
-        k.made@.len() == 0,
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
         there == (Asked { given: there.given, ..outside(q) }),
         given_everywhere(begun.given@, there.given, q),
         super::frame::reads_alike(begun, Kql { given: begun.given, ..k }),
         begun.s.follows() == k.s.follows(),
-        begun.made@.len() == 0,
+        begun.s.named() == k.s.named(),
     ensures
         knows(begun, there),
 {
-    assert(remembers(begun.s.named(), begun.made@, there)) by {
-        reveal(remembers);
-    }
+    lemma_remembers_alike(k.s.named(), k.made@, q, there);
     assert(given_everywhere(begun.given@, there.given, there));
 }
 
@@ -384,7 +369,6 @@ proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
         own_function(c) matches Some(f) && f.body == Body::Table(t),
         covers_source(q, of),
     ensures
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
         fits_call(outside(q), c),
         forall|row: Record| #[trigger] fits_at(q, c, row),
         covers_tabular(in_body(q, c), t),
@@ -469,7 +453,6 @@ proof fn lemma_begun(k: Kql, inner: Kql, begun: Kql, q: Asked, w: World, there: 
         knows(k, q),
         sees(q, w),
         all_apart(k.s.named()),
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
         there == (Asked { given: there.given, ..outside(q) }),
         inner.s.follows() == k.s.follows(),
         inner.s.named() == k.s.named(),
@@ -486,7 +469,6 @@ proof fn lemma_begun(k: Kql, inner: Kql, begun: Kql, q: Asked, w: World, there: 
         sees(there, w),
         all_apart(begun.s.named()),
 {
-    lemma_none_kept(k, q);
     lemma_knows_there(k, begun, q, there);
 }
 
@@ -504,7 +486,6 @@ proof fn lemma_result(
 )
     requires
         knows(k, q),
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
         there == (Asked { given: there.given, ..outside(q) }),
         makes(begun, done, bare, there, tt),
         begun.s.follows() == k.s.follows(),
@@ -539,10 +520,7 @@ proof fn lemma_result(
         assert(moves_on(k, after));
         if after.work < super::MOST_WORK {
             assert(at_work(done, bare, there, tt));
-            lemma_none_made(done.s.named(), done.made@, there);
-            assert(remembers(after.s.named(), after.made@, q)) by {
-                reveal(remembers);
-            }
+            lemma_remembers_alike(done.s.named(), done.made@, there, q);
             assert(knows(after, q));
             assert(at_work(after, r, q, u));
             if super::frame::had_room(k, after) {
@@ -550,25 +528,6 @@ proof fn lemma_result(
                 lemma_gives_given(bare.plan.formal(), after.s.named(), there, q, tt, u);
             }
         }
-    }
-}
-
-/// Where the query declares no `let` of a table, none is made.
-proof fn lemma_none_made(
-    named: Seq<(Text, formal::Json)>,
-    made: Seq<(usize, super::Made)>,
-    q: Asked,
-)
-    requires
-        remembers(named, made, q),
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
-    ensures
-        made.len() == 0,
-{
-    reveal(remembers);
-    if made.len() > 0 {
-        assert(super::sourced::is_kept_so(named, q, made[0]));
-        assert(!q.lets.contains_key(made[0].0 as int));
     }
 }
 
@@ -700,7 +659,6 @@ proof fn check_a_table_call_is_covered(
         of.is matches Primary::Call(x) && *x == e,
         e.says matches Says::Call(x) && x == c,
         own_function(c) == Some(f),
-        forall|at: int| !(#[trigger] q.lets.contains_key(at)),
         c.args@ == seq![Argument::Of(a)],
         a.says matches Says::Literal(l) && l.value == Some(
             (crate::form::Constant::Int(3), Type::Long),
@@ -728,6 +686,23 @@ proof fn check_a_table_call_is_covered(
     );
     assert(same_columns(shape_called(q, e), Tabled { given: q.given, ..tabled(there, t) }));
     assert(covers_table_call(q, e));
+}
+
+/// A `let` of the top level stands in a function's body for what it stands for outside it:
+/// `let T = D; let f = () { T }; f()` reads `T`.
+proof fn check_a_let_is_read_in_a_body(q: Asked, c: Call, of: Source, value: Tabular)
+    requires
+        of.is matches Primary::Named(name) && name.stands matches Stands::Let(one) && one.of
+            == Of::Table(value) && q.lets.contains_key(one.at.start as int)
+            && q.lets[one.at.start as int] == value,
+        !sorts(value.stages@),
+        covers_tabular(unbound(q), value),
+    ensures
+        covers_source(in_body(q, c), of),
+        source(in_body(q, c), of).may == tabled(unbound(q), value).may,
+{
+    assert(unbound(in_body(q, c)) == unbound(q));
+    reveal_with_fuel(covers_source, 2);
 }
 
 } // verus!

@@ -23,8 +23,8 @@
 //!   too (`MulDivSimplifier`), where the last digit differs: `d * 3 == 1` is
 //!   `d == 1.0 / 3` to the engine, which `d` = 0.33333333333333337 does not meet.
 //! - `x IS NULL AND …`, where it puts null for `x` in the other parts
-//!   (`PropagateNullable.java`): under a `NOT`. Where one part compares a column `x`, the
-//!   reader writes that null.
+//!   (`PropagateNullable.java`): under a `NOT`, where `x` is no column. For a column in a
+//!   `WHERE` the reader writes that null.
 //! - Contradictions it finds between operands that are not columns
 //!   (`PropagateEquals.java`, `CombineBinaryComparisons.java`): for a null.
 //! - A null argument that makes a whole call null before a row is read, inside a
@@ -60,7 +60,8 @@
 //!   is false, and `COALESCE(x, 5)` is 5.0 where `x` is null: for a whole number.
 //!   So are the bounds of a `CLAMP`, `CLAMP_MIN` or `CLAMP_MAX` of such a column.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
-//!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
+//!   holds, which the engine drops there too (`PruneFilters.java`): for a null. The reader
+//!   drops one beside an `x IS NULL` and one that a function or a list makes of a `null`.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
 //!   reaches it (`process` of `Substring.java` has no `warnExceptions`): this file
 //!   gives null.
@@ -142,10 +143,15 @@
 //! - Beside a boolean column that holds a list ([`folded`]), what the engine drops, takes
 //!   together and puts in another order before it reads a row (`BooleanSimplification.java`,
 //!   `PropagateEquals.java`, `CombineBinaryComparisons.java`, `CombineDisjunctions.java`) the
-//!   reader writes into the plain tree (`sides.rs` of `opentide-esql`). Of 2,700 random `AND`
-//!   and `OR` 4 differ from 9.5.6: a part that is absorbed only once two others are one test,
-//!   as in `n == 1 AND (b OR NOT n != 1 OR NOT n != 2)`, two tests that exclude each other
-//!   beside it, and a constant that is not a literal (`1 == 1`): where the column holds a list.
+//!   reader writes into the plain tree (`sides.rs` of `opentide-esql`). Of 3,600 random `AND`
+//!   and `OR`, 800 of them with functions, 3 differ from 9.5.6: for a constant that is not a
+//!   literal (`1 == 1`, `COALESCE(null, true)`) where the column holds a list, and in one of
+//!   them for tests that exclude each other in a function in a function.
+//! - Beside such a column and two more parts, what an aggregate is given and the condition of
+//!   one that is computed with (`COUNT(*) + 1 WHERE b OR c OR n == 1`): the engine puts the
+//!   parts in the order of their hash codes (#5738), and here they stay as the query writes
+//!   them. 22 of 250 random ones differ, and 3 of 360 without such a column, each for a part
+//!   inside another that denies or repeats one outside it.
 //! - An aggregate with a `WHERE` that a later `KEEP` or `DROP` takes away: the engine does not
 //!   compute it, so where each other one has one condition, that is the query's `WHERE`, and
 //!   here it is the aggregate's ([`super::stages::reads_only`]): for a null in an `OR`.

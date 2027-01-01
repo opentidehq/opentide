@@ -757,7 +757,7 @@ impl Lowering<'_, '_> {
     /// A grouped field of Search beside a regular expression or in a list: some value of
     /// some of its fields. "You can match a grouped field using a regular expression and
     /// using the nocase operator. Reference lists are also supported" (search syntax).
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): what a grouped field matches among a pattern or a list is not written
     #[verus_verify(external_body)]
     pub(super) fn word_among(&mut self, expr: &Part, ctx: Ctx) -> Predicate {
         let at = expr.at;
@@ -807,7 +807,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The test of one field of [`Lowering::word_among`].
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): what a grouped field matches among a pattern or a list is not written
     #[verus_verify(external_body)]
     fn field_among(
         &mut self,
@@ -835,7 +835,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of what the steps lead to from an element of a list.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): what a grouped field matches among a pattern or a list is not written
     #[verus_verify(external_body)]
     fn under_among(
         &self,
@@ -872,7 +872,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether one value has the pattern or is in the list.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): what a grouped field matches among a pattern or a list is not written
     #[verus_verify(external_body)]
     fn is_among(&self, value: Term, sought: &Among<'_>, at: ByteSpan) -> Predicate {
         match sought {
