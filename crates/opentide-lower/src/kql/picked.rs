@@ -13,9 +13,9 @@ use vstd::prelude::*;
 use super::extended::item_value;
 use super::grouped::{all_differ, key_name};
 use super::meaning::tables::grouped::{
-    aggregate_at, aggregates_of, arg_star, better, gives_the_row, in_a_group, is_grouping, keys_at,
-    keys_of, of_as_many, rows_at, rows_of, shown_alike, shown_as, shows_alike, stop_of, summaries,
-    summary_names, summary_of, summary_row,
+    aggregate_at, aggregates_of, arg_star, better, gives_the_row, in_a_group, is_grouping,
+    is_internal, keys_at, keys_of, of_as_many, rows_at, rows_of, shown_alike, shown_as,
+    shows_alike, stop_of, summaries, summary_names, summary_of, summary_row,
 };
 use super::meaning::tables::{cell, on_row};
 use super::meaning::{Asked, Tabled, found};
@@ -249,6 +249,28 @@ pub(in crate::kql) open spec fn picks_at(
         &&& one(cell(t, row, by.last())) == cell(t, row, by.last())
         &&& key(cell(t, row, by.last())) is Missing <==> cell(t, row, by.last()) is Missing
         &&& cell(t, row, by.last()) matches Value::Real(bits) ==> is_finite(bits)
+    }
+}
+
+/// Whether no column is one of the engine's own, which `*` leaves out.
+pub(in crate::kql) open spec fn none_internal(columns: Seq<(Text, Type)>) -> bool {
+    forall|i: int| 0 <= i < columns.len() ==> !is_internal((#[trigger] columns[i]).0)
+}
+
+/// A table whose names a module has as they are has no such column.
+pub(in crate::kql) proof fn lemma_as_they_are(columns: Seq<(Text, Type)>)
+    requires
+        forall|i: int|
+            0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0,
+    ensures
+        none_internal(columns),
+{
+    assert forall|i: int| 0 <= i < columns.len() implies !is_internal(
+        (#[trigger] columns[i]).0,
+    ) by {
+        let name = columns[i].0;
+        assert(doubled(name) == name);
+        assert((seq!['$'] + name).len() == name.len() + 1);
     }
 }
 
