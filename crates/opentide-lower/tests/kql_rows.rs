@@ -669,6 +669,18 @@ fn an_apply_over_a_copy_reads_what_it_copies() {
     assert!(copy.contains(reads), "{copy}");
 }
 
+/// A computed list is set in `list::` and its name for a while, and a column of the table that
+/// has that name already keeps its value.
+#[test]
+fn a_computed_list_leaves_a_column_of_that_name_alone() {
+    let expand = "mv-expand x = TargetResources[0].modifiedProperties";
+    let free = module(&format!("AuditLogs | {expand}"));
+    assert!(free.contains(r#""drop":["list::x"]"#), "{free}");
+    let taken = module(&format!("AuditLogs | extend ['list::x'] = 1 | {expand}"));
+    assert!(taken.contains(r#"[["list::x","#), "{taken}");
+    assert!(!taken.contains(r#""drop":["list::x"]"#), "{taken}");
+}
+
 /// Where only a limit asks for the number of each element, it is taken away again, and where the
 /// query names it, it stays.
 #[test]
