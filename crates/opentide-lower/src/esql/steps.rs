@@ -127,6 +127,9 @@ use super::looked_proof::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, upper};
 #[cfg(verus_keep_ghost)]
+use super::others::asks_whole;
+use super::others::places_of_fields;
+#[cfg(verus_keep_ghost)]
 use super::renamed_proof::{all_there, rename_step};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
@@ -2605,29 +2608,38 @@ impl Lower<'_> {
     }
 
     /// A `STATS` that the module does not compute, asked of the engine.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             final(self).aggs == old(self).aggs,
-            final(self).carried == old(self).carried,
-            final(self).last_cut == old(self).last_cut,
+            old(self).aggs is None ==> final(self).carried == old(self).carried,
+            old(self).aggs is None ==> final(self).last_cut == old(self).last_cut,
+            asks_whole(
+                old(self).text@, input.formal(), if of.is_inline { "inline stats"@ } else { "stats"@ },
+                of.gives@.map_values(|one: Field| one.at) + of.by@.map_values(|one: Field| one.at), BoxRows::Any, r.formal(),
+            ),
     )]
     fn stats_asked(&mut self, at: ByteSpan, of: &Stats, input: Plan) -> Plan {
         self.env = Env {
+            columns: super::expr::Columns(Vec::new()),
             open: true,
-            ..Env::default()
+            ecs: false,
+            clock: false,
+            series: false,
         };
         let name = if of.is_inline {
             "inline stats"
         } else {
             "stats"
         };
-        let fields = of.gives.iter().chain(&of.by);
-        let args = self.texts(fields.map(|field| field.at));
-        self.boxed_stage(at, name, args, BoxRows::Any, vec![input], None)
+        self.whole_boxed(
+            input,
+            at,
+            name,
+            &places_of_fields(&of.gives, &of.by),
+            BoxRows::Any,
+        )
     }
 
     /// The commands that are not proved here yet: [`is_sayable`] says why of each.

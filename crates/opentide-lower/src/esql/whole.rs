@@ -463,6 +463,13 @@ proof fn lemma_most_led(
                     lemma_then_most(may, sample_step(), m);
                 }
             },
+            Does::Stats(of) if of.is_inline => {
+                let step = super::inline_proof::inline_step(t, way.kept);
+                assert(no_more(step)) by {
+                    reveal(no_more);
+                }
+                lemma_then_most(may, step, m);
+            },
             Does::Stats(of) => {
                 let had = turned(way.turns, may);
                 assert(of.by@.len() == 0);
@@ -900,6 +907,10 @@ proof fn lemma_answers_meant(
     let cut = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int;
     let series = is_serial(source_series(of.main), 1, of.main.steps@, n as int);
     let may = led_by(begins(t, start, been), 1, t, of.main.steps@, been, n);
+    assert(super::meant_proof::walks(first, start, of.main, been, n, t, cut as u32)) by {
+        reveal(source_start);
+        assert(start.from == 1);
+    }
     let whole = turned(turns, then(may, first_step(cut)));
     let cols = cols_of(now.env);
     let h = How { t, named: now.s.named() };
@@ -924,6 +935,143 @@ proof fn lemma_answers_meant(
         super::meant_proof::lemma_cut_last(first, of, context, been, t, cols, got);
     }
     rows
+}
+
+/// The same of a query with a `FORK` at command `k`, where a plan [`answers_forked`] it: each
+/// branch is run on the one table before it, and the union of what they give goes on behind it
+/// ([`forked_so`](super::meant_proof::forked_so)).
+///
+/// It asks the same, and of the `FORK` what `steps::fork_start` asks: no `SORT` whose order is
+/// open before it or at the end of a branch, and branches that know their columns alike.
+proof fn lemma_forked_meant(
+    first: Lower<'_>,
+    of: Query,
+    context: Context,
+    k: nat,
+    parts: Parts<'_>,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+    p: means::Plan,
+    w: World,
+    at: Scope,
+) -> (rows: Table)
+    requires
+        is_begun(first, of.main),
+        is_ordered(of.main),
+        one_fork(of.main.steps@, k as int),
+        answers_forked(
+            first,
+            of.main,
+            last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@)) as int,
+            k,
+            parts,
+            been,
+            turns,
+            now,
+            r,
+        ),
+        all_ready(t, k + 1, of.main.steps@, been, of.main.steps@.len()),
+        is_for(t, parts.after, fork_start(first, None, of.main, k, parts)),
+        first.names@ == of.names@,
+        first.last_cut <= last_cut(
+            context,
+            of.is_limited,
+            super::stages::series_stats(of.main.steps@),
+        ),
+        t.unordered == !super::stages::orders_in(of.main, of.main.steps@.len()),
+        t.newest == (t.unordered && super::stages::reads_series(of.main)),
+        says_plan(r, p),
+        is_read(How { t, named: now.s.named() }, w),
+    ensures
+        table(w, p, at) == Ok::<Table, opentide_semantics::env::Stop>(rows),
+        exists|found: Seq<int>| #[trigger] allowed(turns, rows, found),
+        forall|found: Seq<int>| #[trigger]
+            allowed(turns, rows, found) ==> super::meant_proof::query_so(
+                t,
+                of,
+                context,
+                Flow { cols: cols_of(now.env), rows: in_turn(rows, found), series: false },
+            ),
+{
+    hide(led_by);
+    hide(all_ready);
+    hide(begins);
+    hide(source_start);
+    hide(super::meant_proof::query_so);
+    hide(is_ordered);
+    hide(is_begun);
+    hide(is_forked);
+    hide(has_been);
+    hide(has_grown);
+    hide(leads_by);
+    hide(pinned);
+    hide(fork_start);
+    lemma_order_given(first, of.main, t);
+    let n = of.main.steps@.len();
+    let start = fork_start(first, None, of.main, k, parts);
+    let most = last_cut(context, of.is_limited, super::stages::series_stats(of.main.steps@));
+    lemma_fork_kept(first, of.main, k, parts, t);
+    let may = led_by(begins(t, start, been), k + 1, t, of.main.steps@, been, n);
+    let whole = turned(turns, then(may, first_step(most as int)));
+    let cols = cols_of(now.env);
+    let h = How { t, named: now.s.named() };
+    assert(gives(r, h, cols, false, whole));
+    assert(gives_so(p, h, w, at, cols, false, whole)) by {
+        reveal(gives);
+    }
+    let rows = table(w, p, at)->Ok_0;
+    let some = lemma_some_order(turns, rows);
+    assert(super::meant_proof::walks(parts.after, start, of.main, been, n, t, most));
+    assert forall|found: Seq<int>| #[trigger]
+        allowed(turns, rows, found) implies super::meant_proof::query_so(
+        t,
+        of,
+        context,
+        Flow { cols, rows: in_turn(rows, found), series: false },
+    ) by {
+        let f = Flow { cols, rows, series: false };
+        assert(whole(f));
+        assert(allowed(turns, f.rows, found));
+        let got = Flow { rows: in_turn(f.rows, found), ..f };
+        assert(then(may, first_step(most as int))(got));
+        super::meant_proof::lemma_cut_forked(first, of, context, k, parts, been, t, cols, got);
+    }
+    rows
+}
+
+/// Where the walk behind a `FORK` starts, and the last cut that the lowering knows of there.
+proof fn lemma_fork_kept(first: Lower<'_>, of: Pipeline, k: nat, parts: Parts<'_>, t: Told)
+    requires
+        leads_by(
+            first,
+            source_start(first, None, of),
+            of.steps@,
+            parts.been,
+            k,
+            parts.mid,
+            parts.pipe,
+            parts.input,
+        ),
+        is_forked(
+            forked_from(parts),
+            fork_branches(of.steps@[k as int].does),
+            parts.runs,
+            parts.after,
+            parts.made,
+        ),
+        is_for(t, parts.after, fork_start(first, None, of, k, parts)),
+    ensures
+        fork_start(first, None, of, k, parts).from == k + 1,
+        parts.after.last_cut == first.last_cut,
+{
+    hide(all_ready);
+    hide(fork_ready);
+    hide(super::forked::claims_union);
+    hide(ran_branch);
+    assert(kept_behind(forked_from(parts), parts.after));
 }
 
 // No choice of `been` empties the theorem -------------------------------------------------
@@ -955,7 +1103,11 @@ spec fn ignored_after(text: Seq<char>, names: Seq<Text>, of: Pipeline, k: nat) -
                 of.steps@.skip(k as int),
             ).contains(name) && !texts_in(join.lookup->0.on@).contains(name),
             Does::Other(o) => had || sets_columns(o) && texts_in(o.sets->0@).contains(name),
-            Does::Stats(stats) => titled(t, stats.by@, name) || titled(t, stats.gives@, name),
+            Does::Stats(stats) => stats.is_inline && had || titled(t, stats.by@, name) || titled(
+                t,
+                stats.gives@,
+                name,
+            ),
             _ => had,
         }
     }
@@ -972,7 +1124,7 @@ spec fn open_after(of: Pipeline, k: nat) -> bool
         match of.steps@[k - 1].does {
             Does::Keep(patterns) => had && exists|i: int|
                 0 <= i < patterns@.len() && (#[trigger] piece_texts(patterns@)[i]).len() > 1,
-            Does::Stats(_) => false,
+            Does::Stats(stats) => stats.is_inline && had,
             _ => had,
         }
     }
@@ -1027,32 +1179,47 @@ proof fn lemma_number_typed(a: Columns, b: Columns, of: Expr)
 }
 
 /// The columns of the keys of a `STATS` are those of their names.
-proof fn lemma_keys_named(t: Told, cols: Columns, by: Seq<Field>, to: Columns, name: Text)
+proof fn lemma_keys_named(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    grouped: bool,
+    to: Columns,
+    name: Text,
+)
     ensures
-        key_columns(t, cols, by, true, to).known.contains_key(name) == (to.known.contains_key(name)
-            || titled(t, by, name)),
-        key_columns(t, cols, by, true, to).open == to.open,
+        key_columns(t, cols, by, grouped, to).known.contains_key(name) == (to.known.contains_key(
+            name,
+        ) || titled(t, by, name)),
+        key_columns(t, cols, by, grouped, to).open == to.open,
     decreases by.len(),
 {
     if by.len() > 0 {
         let less = by.drop_last();
-        lemma_keys_named(t, cols, less, to, name);
+        lemma_keys_named(t, cols, less, grouped, to, name);
         lemma_titled_push(t, by, name);
     }
 }
 
 /// The same of the aggregates.
-proof fn lemma_gives_titles(t: Told, cols: Columns, gives: Seq<Field>, to: Columns, name: Text)
+proof fn lemma_gives_titles(
+    t: Told,
+    cols: Columns,
+    gives: Seq<Field>,
+    alone: bool,
+    to: Columns,
+    name: Text,
+)
     ensures
-        given_columns(t, cols, gives, true, to).known.contains_key(name) == (to.known.contains_key(
+        given_columns(t, cols, gives, alone, to).known.contains_key(name) == (to.known.contains_key(
             name,
         ) || titled(t, gives, name)),
-        given_columns(t, cols, gives, true, to).open == to.open,
+        given_columns(t, cols, gives, alone, to).open == to.open,
     decreases gives.len(),
 {
     if gives.len() > 0 {
         let less = gives.drop_last();
-        lemma_gives_titles(t, cols, less, to, name);
+        lemma_gives_titles(t, cols, less, alone, to, name);
         lemma_titled_push(t, gives, name);
     }
 }
@@ -1325,11 +1492,18 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
                 )) by {
                     reveal(stats_named::kept_so);
                 }
-                let none = closed(Map::empty());
-                let keys = key_columns(t, had, kept.by@, true, none);
-                let rows = super::stats_proof::rows_cols(t, had, kept);
-                lemma_keys_named(t, had, kept.by@, none, name);
-                lemma_gives_titles(t, rows, kept.gives@, keys, name);
+                if stats.is_inline {
+                    let keys = key_columns(t, had, kept.by@, false, had);
+                    lemma_keys_named(t, had, kept.by@, false, had, name);
+                    let alone = super::stages::single_keys(had, kept.by@);
+                    lemma_gives_titles(t, keys, kept.gives@, alone, keys, name);
+                } else {
+                    let none = closed(Map::empty());
+                    let keys = key_columns(t, had, kept.by@, true, none);
+                    let rows = super::stats_proof::rows_cols(t, had, kept);
+                    lemma_keys_named(t, had, kept.by@, true, none, name);
+                    lemma_gives_titles(t, rows, kept.gives@, true, keys, name);
+                }
                 lemma_kept_titles(t, stats, kept, name);
                 lemma_titled_same(t, said, stats.by@, name);
                 lemma_titled_same(t, said, stats.gives@, name);

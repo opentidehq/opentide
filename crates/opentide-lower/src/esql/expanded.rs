@@ -39,8 +39,6 @@ use crate::words::{BoxRows, DropKeep, Maps};
 #[verus_verify]
 impl Lower<'_> {
     /// An `MV_EXPAND` of what is no column: the engine is asked of the whole of it.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),

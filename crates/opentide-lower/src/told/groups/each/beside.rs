@@ -297,7 +297,8 @@ pub proof fn lemma_told_turned(
                 let order = choose|order: Seq<int>| #[trigger]
                     is_order(order, mine.len()) && {
                         let every = order.map_values(|i: int| read_of(a.each, rows, one, read)[i]);
-                        exact == aggregated(e, a, every, present(every))
+                        &&& is_arranged(a) ==> in_turn(every, is_falling(a))
+                        &&& exact == aggregated(e, a, every, present(every))
                     };
                 let every = order.map_values(|i: int| mine[i]);
                 assert(every =~= order.map_values(|i: int| read_of(a.each, rows, one, read)[i]));

@@ -1,1 +1,0 @@
-- **ES|QL keeps a `SORT` of more than 10,000 rows** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). In `FROM logs | LIMIT 20000 | SORT a`, run with a limit above 10,000, the `SORT` was dropped, so the query gave any 10,000 of the rows. It now gives the first 10,000 of the order.

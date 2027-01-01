@@ -34,6 +34,9 @@ use super::fits::{cols_of, column_of, extends, keeps, known_of};
 use super::known_proof::lemma_known_more;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::others::asks_whole;
+use super::others::{places_of_clauses, places_of_patterns};
 use super::plan_is_at;
 #[cfg(verus_keep_ghost)]
 use super::renamed_proof::{
@@ -267,6 +270,49 @@ fn first_at(of: &[char], from: usize, part: &[char]) -> Option<usize> {
     None
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Whether a `KEEP` or a `DROP` of these names and patterns leaves a column of this name.
+pub(super) open spec fn is_left_so(
+    keep: bool,
+    names: Seq<Text>,
+    patterns: Seq<Seq<Text>>,
+    name: Text,
+) -> bool {
+    (names.contains(name) || matched_by(patterns, name)) == keep
+}
+
+/// The columns that the query knows after a `KEEP` or a `DROP` that the engine is asked of.
+pub(super) open spec fn columns_left(
+    cols: super::meaning::Columns,
+    keep: bool,
+    names: Seq<Text>,
+    patterns: Seq<Seq<Text>>,
+) -> super::meaning::Columns {
+    super::meaning::Columns {
+        known: cols.known.restrict(
+            cols.known.dom().filter(|name: Text| is_left_so(keep, names, patterns, name)),
+        ),
+        clock: cols.clock && is_left_so(keep, names, patterns, "@timestamp"@),
+        ..cols
+    }
+}
+
+/// A column that is known has a place in the list.
+proof fn lemma_has_place(list: Seq<(String, Column)>, name: Text)
+    requires
+        known_of(list).contains_key(name),
+    ensures
+        exists|j: int| 0 <= j < list.len() && (#[trigger] list[j]).0@ == name,
+{
+    if forall|j: int| 0 <= j < list.len() ==> (#[trigger] list[j]).0@ != name {
+        super::fits::lemma_absent(list, name);
+    }
+}
+
+} // verus!
+
 /// Whether a name is one of these.
 #[verus_spec(r =>
     ensures
@@ -446,35 +492,100 @@ impl Lower<'_> {
 
     /// A command that lists its columns in a way that no module can say: the engine is
     /// asked of the whole of it.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            asks_whole(old(self).text@, plan.formal(), called@, of@.map_values(|one: Pattern| one.at), BoxRows::Each, r.formal()),
     )]
     fn columns_boxed(&mut self, plan: Plan, at: ByteSpan, called: &str, of: &[Pattern]) -> Plan {
-        let args = self.texts(of.iter().map(|one| one.at));
-        self.boxed_stage(at, called, args, BoxRows::Each, vec![plan], None)
+        self.whole_boxed(plan, at, called, &places_of_patterns(of), BoxRows::Each)
     }
 
     /// After a `KEEP` or a `DROP` that the engine is asked of, the columns that the query
     /// knows and the command leaves, and whether `@timestamp` is one of them. A column that
     /// is gone would else be written again at the end, over what the engine answers.
-    // unproved(pending #5242): what the engine answers of the command is not said either.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
-            final(self).aggs is None <==> old(self).aggs is None,
+            final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
             final(self).names == old(self).names,
             final(self).carried == old(self).carried,
             final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
+            cols_of(final(self).env) == columns_left(cols_of(old(self).env), keep, texts_in(names@), texts_of(patterns@)),
     )]
     fn leave(&mut self, keep: bool, names: &[String], patterns: &[Vec<String>]) {
-        let left = |name: &str| (has_name(names, name) || Self::any_fits(name, patterns)) == keep;
-        self.env.clock = self.env.clock && left("@timestamp");
-        self.env.columns.0.retain(|(name, _)| left(name));
+        proof_decl! {
+            let ghost (listed, pieces) = (texts_in(names@), texts_of(patterns@));
+            let ghost before = cols_of(self.env);
+            let ghost whole = self.env.columns.0@;
+        }
+        let clock = has_name(names, "@timestamp") || Self::any_fits("@timestamp", patterns);
+        self.env.clock = self.env.clock && clock == keep;
+        let mut gone: Vec<String> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.env.columns.0@.len(),
+                listed == texts_in(names@),
+                pieces == texts_of(patterns@),
+                forall|j: int| 0 <= j < gone@.len() ==> !is_left_so(keep, listed, pieces, (#[trigger] gone@[j])@),
+                forall|j: int| 0 <= j < i && !is_left_so(keep, listed, pieces, (#[trigger] self.env.columns.0@[j]).0@)
+                    ==> texts_in(gone@).contains(self.env.columns.0@[j].0@),
+            decreases self.env.columns.0@.len() - i,
+        ))]
+        while i < self.env.columns.0.len() {
+            let name = self.env.columns.0[i].0.as_str();
+            proof_decl! { let ghost had = gone@; }
+            if (has_name(names, name) || Self::any_fits(name, patterns)) != keep {
+                gone.push(name.to_owned());
+                proof! { assert(texts_in(gone@) =~= texts_in(had).push(name@)); }
+            }
+            proof! {
+                assert forall|one: Text| #[trigger] texts_in(had).contains(one) implies texts_in(gone@).contains(one) by {
+                    let k = texts_in(had).index_of(one);
+                    assert(texts_in(gone@)[k] == one);
+                }
+                if !is_left_so(keep, listed, pieces, name@) {
+                    assert(texts_in(gone@)[had.len() as int] == name@);
+                }
+            }
+            i += 1;
+        }
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= gone@.len(),
+                forall|name: Text| #[trigger] known_of(self.env.columns.0@).contains_key(name)
+                    <==> before.known.contains_key(name) && !texts_in(gone@.take(k as int)).contains(name),
+                forall|name: Text| known_of(self.env.columns.0@).contains_key(name)
+                    ==> #[trigger] known_of(self.env.columns.0@)[name] == before.known[name],
+            decreases gone@.len() - k,
+        ))]
+        while k < gone.len() {
+            self.env.columns.remove(&gone[k]);
+            proof! {
+                let (less, one) = (gone@.take(k as int), gone@[k as int]);
+                assert(gone@.take(k + 1) =~= less.push(one));
+                lemma_name_more(less, one);
+            }
+            k += 1;
+        }
+        proof! {
+            assert(gone@.take(k as int) =~= gone@);
+            let after = columns_left(before, keep, listed, pieces);
+            assert forall|name: Text| #[trigger] known_of(self.env.columns.0@).contains_key(name)
+                <==> after.known.contains_key(name) by {
+                if before.known.contains_key(name) && !is_left_so(keep, listed, pieces, name) {
+                    lemma_has_place(whole, name);
+                }
+                if texts_in(gone@).contains(name) {
+                    let j = texts_in(gone@).index_of(name);
+                    assert(gone@[j]@ == name);
+                }
+            }
+            assert(known_of(self.env.columns.0@) =~= after.known);
+        }
     }
 
     /// The names that a `KEEP` leaves with a column that the query knows: those it lists,
@@ -854,15 +965,19 @@ impl Lower<'_> {
     }
 
     /// A `RENAME` of which a clause is not read: the engine is asked of the whole of it.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            asks_whole(old(self).text@, plan.formal(), "rename"@, clauses@.map_values(|one: Rename| one.at), BoxRows::Any, r.formal()),
     )]
     fn rename_boxed(&mut self, plan: Plan, at: ByteSpan, clauses: &[Rename]) -> Plan {
-        let args = self.texts(clauses.iter().map(|one| one.at));
-        self.boxed_stage(at, "rename", args, BoxRows::Any, vec![plan], None)
+        self.whole_boxed(
+            plan,
+            at,
+            "rename",
+            &places_of_clauses(clauses),
+            BoxRows::Any,
+        )
     }
 
     /// `RENAME`: one `map` that moves every column at once.

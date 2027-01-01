@@ -748,11 +748,9 @@ impl Lower<'_> {
     }
 
     /// A `LIMIT` whose number is not read: a question to the engine.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            keeps(*old(self), *final(self)),
+            *final(self) == *old(self),
     )]
     fn limit_unread(&mut self, plan: Plan, count: Val) -> Plan {
         let args = vec![Argument::Of(count.term)];
