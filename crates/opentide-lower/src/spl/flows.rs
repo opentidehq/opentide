@@ -717,6 +717,7 @@ pub(in crate::spl) proof fn lemma_planned_flow(
         flows(me, from, may),
         after.whole() == me.whole(),
         after.elements() == me.elements(),
+        after.spoken() == me.spoken(),
         after.session.named() == me.session.named().push((name, from.plan.formal())),
         after.session.cuts() == me.session.cuts(),
         refers(to.plan.formal(), name),
