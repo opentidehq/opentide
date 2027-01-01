@@ -6,6 +6,8 @@
 //! `Lowering::named_first` leaves of a lowering and what `Lowering::grouped_first` makes of `match`:
 //! a key for each name that it lists, worth what the meaning says of it ([`keys_told`]), with no
 //! variable left out ([`names_told`]).
+//! The lowering then reads each variable of `outcome` and of `match` by its name on the rows of the
+//! groups ([`lemma_names_read`]).
 //! Where `condition` asks for an event of each variable ([`asks_each`]) the lowering takes none for
 //! one that may be absent ([`lemma_none_absent`]).
 //!
@@ -19,12 +21,13 @@ use super::clauses::{lowers_window, timed_unsplit};
 use super::exists::{line_needs, needing, needs, stands_on};
 use super::expr::covered;
 use super::fields::{Input, Source};
-use super::fits::{grows, input_from, input_of, proved_in, widens};
+use super::fits::{grows, input_from, input_of, proved_in, result_column, widens};
 use super::given::{gives_field, says_side};
 use super::group_row::comes_before;
 use super::joins::{all_there, events_sized, pivot_of};
 use super::joint::named_apart;
 use super::keyed::{keys_covered, names_part, names_parts};
+use super::lines::assigned;
 use super::linked::{Chained, inputs_at};
 use super::marked::{absent_found, lemma_line_marked};
 use super::meaning::stages::groups::window_of;
@@ -498,6 +501,22 @@ pub(super) open spec fn line_assigns(line: Line, v: Text) -> bool {
         && a.is matches Kind::Variable(x) && x@ == v
 }
 
+/// Whether a line of `outcome` gives a variable of this name its value.
+pub(super) open spec fn gives_name(line: Line, v: Text) -> bool {
+    assigned(line) matches Some((x, _)) && x == v
+}
+
+/// Whether a lowering reads on the rows of the groups, each by its own name, every variable that
+/// `outcome` gives a value and every variable of `match`.
+pub(super) open spec fn names_read(l: Lowering, query: Query) -> bool {
+    &&& forall|k: int, v: Text|
+        0 <= k < query.outcome@.len() && #[trigger] gives_name(query.outcome@[k], v)
+            ==> result_column(l, v, Ctx::Grouped)
+    &&& forall|k: int, v: Text|
+        0 <= k < match_by(query).len() && #[trigger] is_named_by(match_by(query)[k], v)
+            ==> result_column(l, v, Ctx::Grouped)
+}
+
 /// Whether one of some lines does.
 pub(super) open spec fn lines_assign(lines: Seq<Line>, v: Text) -> bool {
     exists|i: int| 0 <= i < lines.len() && line_assigns(#[trigger] lines[i], v)
@@ -562,6 +581,11 @@ pub(super) open spec fn names_first(
         &&& are_found(after.inputs@, query)
         &&& forall|v: Text| #[trigger]
             after.outcomes.has(v) ==> before.outcomes.has(v) || lines_assign(query.outcome@, v)
+        &&& forall|k: int, v: Text|
+            0 <= k < query.outcome@.len() && #[trigger] gives_name(query.outcome@[k], v)
+                ==> after.outcomes.has(v)
+        &&& forall|v: Text| #[trigger]
+            after.keys.has(v) == (before.keys.has(v) || has_name(names, v))
     }
 }
 
@@ -849,6 +873,107 @@ pub(super) proof fn lemma_starts(
     lemma_keys_there(then, m, query, read.names@);
 }
 
+/// The lowering that has read `events` and `match` reads each variable of `match` and of `outcome`
+/// by its name on the rows of the groups.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_names_read(
+    before: Lowering,
+    first: Lowering,
+    then: Lowering,
+    query: Query,
+    after: Lowering,
+    read: Read,
+)
+    requires
+        read_by(before, first, then, query, after, read),
+        is_new(before),
+        starts_plainly(query),
+        plain_lines(query),
+        ordinary_lines(query),
+    ensures
+        names_read(after, query),
+{
+    hide(are_sorted);
+    hide(covered);
+    hide(finds_inputs);
+    hide(one_each);
+    hide(are_found);
+    lemma_starts(before, first, then, query, after, read);
+    lemma_events_made(first, then, query, read.events, read.events);
+    let m = choose|m: Lines| #[trigger]
+        made_right(m, query) && m.l == then && m.now == read.events && m.last == read.events
+            && m.was.outcomes == first.outcomes && m.was.keys == first.keys && finds_inputs(
+            m.was,
+            query,
+        );
+    assert(grows(m.mid, m.is));
+    assert(grows(m.is, m.l));
+    lemma_keys_there(then, m, query, read.names@);
+    assert(grows(then, Lowering { rows: then.rows, ..after }));
+    assert(after.outcomes == first.outcomes && after.keys == first.keys);
+    assert forall|k: int, v: Text|
+        0 <= k < match_by(query).len() && #[trigger] is_named_by(
+            match_by(query)[k],
+            v,
+        ) implies result_column(after, v, Ctx::Grouped) by {
+        assert(match_by(query) == query.matched@[0].by@);
+        assert(is_named_by(query.matched@[0].by@[k], v));
+        assert(has_name(read.names@, v));
+        let n = choose|n: int| 0 <= n < read.names@.len() && (#[trigger] read.names@[n]).0@ == v;
+        assert(after.keys.has(v));
+        lemma_variable_there(then, m, query, k, v);
+    }
+}
+
+/// A variable that `match` lists is a placeholder once `events` is read.
+proof fn lemma_variable_there(then: Lowering, m: Lines, query: Query, k: int, v: Text)
+    requires
+        made_right(m, query),
+        finds_inputs(m.was, query),
+        m.l == then,
+        then.placeholders == m.mid.placeholders,
+        starts_plainly(query),
+        0 <= k < match_by(query).len(),
+        is_named_by(match_by(query)[k], v),
+    ensures
+        then.placeholders.at(v) is Some,
+{
+    let x = v;
+    assert(assigns(query, x));
+    let e = choose|e: int| #[trigger] defines(query, e, x);
+    assert(is_line(query, e));
+    assert(m.at.contains(e));
+    let n = choose|n: int| 0 <= n < m.at.len() && m.at[n] == e;
+    assert(line_at(query, m.at[n]) == *m.lines[n]);
+    let path = defined(line_at(query, e))->Some_0.1;
+    let input = input_of(m.was, path.of@)->Some_0;
+    let other = match line_at(query, e).is {
+        Kind::Compare(a, _, b, _) => if a.is == Kind::Field(path) {
+            *a
+        } else {
+            *b
+        },
+        _ => arbitrary(),
+    };
+    assert(says_side(*m.lines[n], x, other));
+    assert(gives_field(m.was, *m.lines[n], x, input as usize));
+    let a = lemma_line_marked(
+        m.was,
+        m.mid,
+        m.is,
+        m.lines,
+        m.none,
+        m.had,
+        m.sides,
+        m.steps,
+        m.by,
+        n as usize,
+        x,
+        input as usize,
+    );
+    lemma_at_some(m.mid.placeholders, a);
+}
+
 /// A query whose `match` lists a variable first groups.
 pub(super) proof fn lemma_groups(before: Lowering, query: Query, after: Lowering, read: Read)
     requires
@@ -901,40 +1026,9 @@ proof fn lemma_keys_there(
         let part = match_by(query)[k];
         assert(part == query.matched@[c].by@[k]);
         if names[i].1 is None {
-            let x = names[i].0@;
-            assert(assigns(query, x));
-            let e = choose|e: int| #[trigger] defines(query, e, x);
-            assert(is_line(query, e));
-            assert(m.at.contains(e));
-            let n = choose|n: int| 0 <= n < m.at.len() && m.at[n] == e;
-            assert(line_at(query, m.at[n]) == *m.lines[n]);
-            let path = defined(line_at(query, e))->Some_0.1;
-            let input = input_of(m.was, path.of@)->Some_0;
-            let other = match line_at(query, e).is {
-                Kind::Compare(a, _, b, _) => if a.is == Kind::Field(path) {
-                    *a
-                } else {
-                    *b
-                },
-                _ => arbitrary(),
-            };
-            assert(says_side(*m.lines[n], x, other));
-            assert(gives_field(m.was, *m.lines[n], x, input as usize));
-            let a = lemma_line_marked(
-                m.was,
-                m.mid,
-                m.is,
-                m.lines,
-                m.none,
-                m.had,
-                m.sides,
-                m.steps,
-                m.by,
-                n as usize,
-                x,
-                input as usize,
-            );
-            lemma_at_some(m.mid.placeholders, a);
+            assert(part.is matches Kind::Variable(x) && x@ == names[i].0@);
+            assert(is_named_by(part, names[i].0@));
+            lemma_variable_there(then, m, query, k, names[i].0@);
         }
     }
 }

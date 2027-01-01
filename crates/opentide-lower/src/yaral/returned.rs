@@ -17,6 +17,10 @@
 //! it has none. They are read by a lowering that reads the columns as the one that is left does
 //! ([`reads_as`]).
 //!
+//! That lowering reads each variable of `outcome` and of `match` by its own name
+//! (`started::names_read`), so what is said of the columns is said of each of those. Nothing is said
+//! of `window_start`, `window_end` and the column of a field that `match` lists.
+//!
 //! [`lemma_returned_events`] is the same of a rule without `match`. One more premise is of what the
 //! plan was made of ([`assembled_ungrouped`]): that the query did not group and that the lowering
 //! behind `condition` counts nothing. `assemble` drops what is counted where it does not group, and
@@ -36,7 +40,6 @@ use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Query, Window as Matched};
 use vstd::prelude::*;
 
-use super::Lowering;
 use super::allowed::{
     aggregates_alone, events_allowed, first_is_free, ids_apart, plain_rule, rows_allowed,
 };
@@ -44,7 +47,7 @@ use super::clauses::timed_unsplit;
 use super::conditions::lines_covered;
 use super::entire::{all_alone, are_groups_of};
 use super::exists::denies_none;
-use super::fits::{input_grows, widens};
+use super::fits::{input_grows, result_column, widens};
 use super::group_row::{in_turn, lemma_before_on, lemma_steps_before};
 use super::joins::events_at;
 use super::kept_once::are_kept_ids;
@@ -62,14 +65,16 @@ use super::ruled::{
     lemma_rule_gives,
 };
 use super::started::{
-    asks_each, is_new, joins_some, lemma_groups, lemma_starts, names_plain, starts_plainly,
+    asks_each, is_new, joins_some, lemma_groups, lemma_names_read, lemma_starts, names_plain,
+    names_read, starts_plainly,
 };
 use super::steps::{is_over, is_step, map_members, texts_of};
-use super::stood::plain_query;
+use super::stood::{plain_lines, plain_query};
 use super::tail::After;
 use super::tied::lemma_query_made;
 use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
 use super::zero::zeros_listed;
+use super::{Ctx, Lowering};
 use crate::made::says_plan;
 use crate::told::rows::within;
 
@@ -148,6 +153,58 @@ pub(super) open spec fn source_feeds<'a, 's, 'p>(
         )
 }
 
+/// A lowering that has the same names reads the same ones.
+proof fn lemma_names_stay(was: Lowering, is: Lowering, query: Query)
+    requires
+        names_read(was, query),
+        is.outcomes == was.outcomes,
+        is.keys == was.keys,
+        is.placeholders == was.placeholders,
+    ensures
+        names_read(is, query),
+{
+    assert forall|v: Text| result_column(was, v, Ctx::Grouped) implies #[trigger] result_column(
+        is,
+        v,
+        Ctx::Grouped,
+    ) by {}
+}
+
+/// So does the one that `assemble` leaves, as the one that had read `match`.
+#[verifier::spinoff_prover]
+proof fn lemma_end_names<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    read: Read<'p>,
+)
+    requires
+        assembled_by(before, end, of, made, j, query, read),
+        names_read(made.first, query),
+        joins_some(query),
+        asks_each(query),
+        is_new(before),
+        starts_plainly(query),
+        made.grouped ==> !says_values(of.l, query),
+        plain_lines(query),
+        ordinary_lines(query),
+        are_lines(made.first, query.outcome@, made.grouped),
+        lines_covered(query.condition@),
+    ensures
+        names_read(end, query),
+{
+    let n = query.outcome@.len() as int;
+    let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    lemma_before_on(made.first, steps.at[n], made.last);
+    assert(widens(made.last, join.l));
+    assert(end == (Lowering { session: end.session, ..of.l }));
+    lemma_names_stay(made.first, end, query);
+}
+
 /// What is asked of the lowering that is left is so of those that the plan was made by.
 #[verifier::spinoff_prover]
 proof fn lemma_left<'a, 's, 'p>(
@@ -172,6 +229,7 @@ proof fn lemma_left<'a, 's, 'p>(
         !says_values(of.l, ctx.query),
         zeros_listed(made.last, ctx.query),
         reads_as(made.last, end),
+        names_read(end, ctx.query),
 {
     let query = ctx.query;
     let n = query.outcome@.len() as int;
@@ -185,6 +243,7 @@ proof fn lemma_left<'a, 's, 'p>(
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
     lemma_starts(before, first, then, query, made.first, read);
+    lemma_names_read(before, first, then, query, made.first, read);
     assert(is_read(before, query, made.first, read));
     lemma_groups(before, query, made.first, read);
     let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
@@ -201,6 +260,7 @@ proof fn lemma_left<'a, 's, 'p>(
             assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
         }
     }
+    lemma_end_names(before, end, of, made, j, query, read);
     let i = choose|i: int| #[trigger] events_at(end, i);
     assert forall|i: int| 0 <= i < end.inputs@.len() implies (#[trigger] end.inputs@[i]).source
         == made.first.inputs@[i].source by {
@@ -296,6 +356,7 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
         w.env == ctx.base.env,
         source_feeds(before, end, j, ctx, asked, w, at),
     ensures
+        names_read(end, ctx.query),
         table(w, p, at) matches Ok(out) ==> exists|l: Lowering<'a, 's>| #[trigger]
             reads_as(l, end) && rows_allowed(l, ctx, w, at, out),
         // The plan fails only where the rows that it reads do.
@@ -433,6 +494,7 @@ pub(super) proof fn lemma_returned_events<'a, 's, 'p>(
         // The world.
         source_feeds_events(before, end, j, ctx, w, at),
     ensures
+        names_read(end, ctx.query),
         table(w, p, at) matches Ok(out) ==> exists|l: Lowering<'a, 's>, once: Option<Seq<int>>|
          #[trigger]
             detections_of(l, end, once, ctx, w, at, out),
@@ -443,10 +505,12 @@ pub(super) proof fn lemma_returned_events<'a, 's, 'p>(
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
     lemma_starts(before, first, then, query, made.first, read);
+    lemma_names_read(before, first, then, query, made.first, read);
     assert(made.window is None);
     assert(is_fed_all_so(of, made, ctx, w, at));
     assert(is_asked_all(before, of, made, j, ctx, read, w, at));
     let (q, s, once) = lemma_rule_events(before, of, made, j, ctx, read, w, at, p);
+    lemma_end_names(before, end, of, made, j, query, read);
     if let Ok(out) = table(w, p, at) {
         assert(table(w, q, s) is Ok);
         assert(end == (Lowering { session: end.session, ..of.l }));

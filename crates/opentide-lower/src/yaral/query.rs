@@ -50,8 +50,8 @@ use super::shape::is_a_box;
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
 use super::started::{
-    all_differ, are_added, are_found, groups_first, has_name, has_part, is_found, is_named_by,
-    is_sourced, lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found,
+    all_differ, are_added, are_found, gives_name, groups_first, has_name, has_part, is_found,
+    is_named_by, is_sourced, lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found,
     lemma_one_named, lemma_one_sourced, lemma_same_sourced, line_assigns, lines_assign,
     lines_cross, lines_name, match_names_one, names_first, names_input, names_one, names_told,
     nothing_later, one_names, parts_name, reads_name, said_by,
@@ -882,10 +882,19 @@ impl<'a> Lowering<'a, '_> {
             invariant
                 n <= names@.len(),
                 *self == (Lowering { keys: self.keys, ..named }),
+                forall|v: Text| #[trigger] self.keys.has(v) == (named.keys.has(v) || exists|k: int|
+                    0 <= k < n && (#[trigger] names@[k]).0@ == v),
             decreases names@.len() - n,
         ))]
         while n < names.len() {
+            proof_decl! { let ghost was = self.keys; }
             self.keys.insert(names[n].0.clone());
+            proof! {
+                assert forall|v: Text| #[trigger] self.keys.has(v) == (named.keys.has(v) || exists|k: int|
+                    0 <= k < n + 1 && (#[trigger] names@[k]).0@ == v) by {
+                    assert(self.keys.has(v) == (v == names@[n as int].0@ || was.has(v)));
+                }
+            }
             n += 1;
         }
         names
@@ -897,6 +906,8 @@ impl<'a> Lowering<'a, '_> {
             *final(self) == (Lowering { outcomes: final(self).outcomes, ..*old(self) }),
             forall|v: Text| #[trigger]
                 final(self).outcomes.has(v) ==> old(self).outcomes.has(v) || lines_assign(lines@, v),
+            forall|k: int, v: Text|
+                0 <= k < lines@.len() && #[trigger] gives_name(lines@[k], v) ==> final(self).outcomes.has(v),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -910,6 +921,8 @@ impl<'a> Lowering<'a, '_> {
                 *self == (Lowering { outcomes: self.outcomes, ..*old(self) }),
                 forall|v: Text| #[trigger]
                     self.outcomes.has(v) ==> old(self).outcomes.has(v) || lines_assign(lines@, v),
+                forall|k: int, v: Text|
+                    0 <= k < n && #[trigger] gives_name(lines@[k], v) ==> self.outcomes.has(v),
             decreases lines@.len() - n,
         ))]
         while n < lines.len() {
@@ -1386,6 +1399,7 @@ impl Lowering<'_, '_> {
                 n <= parts.events@.len(),
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
+                self.keys == old(self).keys,
                 self.placeholders == old(self).placeholders,
                 self.profile == old(self).profile,
                 self.quantified == old(self).quantified,
@@ -1418,6 +1432,7 @@ impl Lowering<'_, '_> {
                 n <= conjuncts@.len(),
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
+                self.keys == old(self).keys,
                 self.placeholders == old(self).placeholders,
                 self.profile == old(self).profile,
                 self.quantified == old(self).quantified,
@@ -1512,8 +1527,8 @@ pub(super) open spec fn defined_from(
     none: Events,
     had: Events,
 ) -> bool {
-    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.placeholders
-        == l.placeholders
+    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.keys == l.keys
+        && from.placeholders == l.placeholders
     &&& from.profile == l.profile && from.quantified == l.quantified && from.rows == l.rows
         && from.search == l.search
     &&& is_bare(l, none)
