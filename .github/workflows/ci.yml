@@ -905,7 +905,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
       # A part of `opentide-lower` has Verus hold the whole crate, near all the memory there is, and
-      # the system stops a runner that has none left. Most of what it holds is not read again.
+      # the system stops a runner that has none left.
       - name: More swap
         run: |
           sudo fallocate -l 10G /proofs.swap
@@ -921,7 +921,9 @@ jobs:
         if: always()
         run: |
           free -m
-          awk -v page="$(getconf PAGESIZE)" '$1 == "pswpout" { printf "swapped out in all: %d MB\n", $2 * page / 1048576 }' /proc/vmstat
+          awk -v page="$(getconf PAGESIZE)" '
+            $1 == "pswpout" { printf "written to swap in all: %d MB\n", $2 * page / 1048576 }
+            $1 == "pswpin" { printf "read back in all: %d MB\n", $2 * page / 1048576 }' /proc/vmstat
       # Never a workspace crate's artefact, nor the timing report.
       - name: Keep the proof build's third-party crates
         if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'
