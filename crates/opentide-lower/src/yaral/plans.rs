@@ -25,7 +25,7 @@ use opentide_semantics::{
     module as means,
     value::{Text, Value},
 };
-use opentide_yaral::reading::{Line, Query, Says, Sign};
+use opentide_yaral::reading::{Kind, Line, Query, Says, Sign};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -69,7 +69,9 @@ use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
 use super::whole::{Whole, is_beside, is_whole, says_none, taken_by};
 use super::{Ctx, Lowering};
-use crate::form::{Aggregate, Boxed, Choice, From, Keys, Op, Order, Plan, Predicate, Term};
+use crate::form::{
+    Aggregate, Boxed, Choice, Constant, From, Keys, Op, Order, Plan, Predicate, Term,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -170,6 +172,47 @@ impl Lowering<'_, '_> {
             };
             let test = test.from(From::Engine).at(place, &[]);
             tests.push((on, test));
+        }
+        tests
+    }
+
+    /// The tests of a rule that each match variable has a value, of those that
+    /// [`Self::zero_tests`] has none for: a field whose zero is no value, as a whole time, and the
+    /// column of a data table, which may also be an empty text or 0.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn value_tests(&self, parts: &Query, at: ByteSpan) -> Vec<Predicate> {
+        let mut tests = Vec::new();
+        if self.search || self.option(parts, "allow_zero_values").is_some_and(is_true) {
+            return tests;
+        }
+        let keys: Vec<String> = self.keys.iter().cloned().collect();
+        for name in keys {
+            let Some(found) = self.placeholders.get(&name) else {
+                continue;
+            };
+            // "if a placeholder is assigned to a function, queries don't" filter it.
+            if is_assigned(parts, &name, &|of| matches!(of, Kind::Call(_))) {
+                continue;
+            }
+            let untyped = is_assigned(parts, &name, &|of| matches!(of, Kind::Column(..)));
+            let plain = matches!(found.zero, None | Some(fields::Zero::Message));
+            if !(untyped || found.made || plain) {
+                continue;
+            }
+            let value = self.placeholder_key(&name, at);
+            if untyped {
+                for zero in [Term::text(""), Term::constant(Constant::Int(0))] {
+                    let same = Predicate::test(
+                        value.again(),
+                        Op::Eq(None),
+                        vec![zero.at(at, &[])],
+                        Truth::False,
+                    );
+                    tests.push(same.negated().at(at, &[]));
+                }
+            }
+            tests.push(Predicate::present(value).at(at, &[]));
         }
         tests
     }
@@ -372,6 +415,27 @@ impl Lowering<'_, '_> {
         false
     }
 
+    /// The joined rows that are in a group of `match`: those with an event for each thing of it,
+    /// and in a rule with a value of each.
+    #[verus_spec]
+    fn grouped_rows(&self, parts: &Query, plan: Plan, at: ByteSpan) -> Plan {
+        let plan = if self.optional.is_empty() {
+            plan
+        } else {
+            self.with_match_events(parts, plan, at)
+        };
+        let mut valued = self.value_tests(parts, at);
+        if valued.is_empty() {
+            return plan;
+        }
+        let all = if valued.len() == 1 {
+            valued.swap_remove(0)
+        } else {
+            Predicate::all(valued).at(at, &[])
+        };
+        plan.filter(all).at(at, &[])
+    }
+
     /// Puts the whole query together: over its joined rows what [`Self::gathered`] makes of them,
     /// and over that the steps behind.
     #[verus_spec(r =>
@@ -447,8 +511,8 @@ impl Lowering<'_, '_> {
             Some(window) => Some((self.timed_first(), window)),
             None => None,
         };
-        let plan = if grouped && !self.optional.is_empty() {
-            self.with_match_events(parts, plan, group_at)
+        let plan = if grouped {
+            self.grouped_rows(parts, plan, group_at)
         } else {
             plan
         };
@@ -494,6 +558,22 @@ impl Lowering<'_, '_> {
         }
         plan
     }
+}
+
+/// Whether a line of `events` has a variable equal to such a part.
+#[verus_verify(external)]
+fn is_assigned(parts: &Query, name: &str, such: &dyn Fn(&Kind) -> bool) -> bool {
+    let lines = parts.events.iter().filter_map(|line| match &line.says {
+        Says::Part(part) => Some(part),
+        _ => None,
+    });
+    lines.flat_map(super::walk).any(|part| match &part.is {
+        Kind::Compare(a, Sign::Eq, b, _) => {
+            let is = |one: &Kind| matches!(one, Kind::Variable(of) if of == name);
+            is(&a.is) && such(&b.is) || is(&b.is) && such(&a.is)
+        }
+        _ => false,
+    })
 }
 
 /// What a query groups its joined rows by, where it does.

@@ -505,7 +505,7 @@ impl Lowering<'_, '_> {
                     column,
                     values_of(call.args@)[0],
                     depth as nat + 1,
-                    leaves_none(*old(self), name@),
+                    leaves_none(*old(self)),
                 )
             },
     )]
@@ -541,7 +541,10 @@ impl Lowering<'_, '_> {
         let ignores = skips.is_some();
         proof_decl! { let ghost later = *self; }
         let left = match skips {
-            Some(zeros) => Some(zeros),
+            Some(zeros) => match self.without_absent(name, &args, &total, place) {
+                Some(there) => Some(Predicate::all(vec![zeros, there]).at(place, &[])),
+                None => Some(zeros),
+            },
             None => self.without_absent(name, &args, &total, place),
         };
         let aggregate = match left {
@@ -567,7 +570,7 @@ impl Lowering<'_, '_> {
                 let now = self.aggregating->0@;
                 assert(now.take(had.len() as int) =~= had);
                 assert(now[had.len() as int] == made);
-                lemma_total_later(was, later, *self, made, name@, column@, of, depth as nat + 1, leaves_none(was, name@));
+                lemma_total_later(was, later, *self, made, name@, column@, of, depth as nat + 1, leaves_none(was));
             }
         }
         if ignores
@@ -590,10 +593,10 @@ impl Lowering<'_, '_> {
     }
 
     /// The rows that an aggregate leaves out for an event that may be absent, or nothing
-    /// where it leaves out none: `sum` does not, and there is none where no event may be.
+    /// where it leaves out none, as where no event may be absent.
     #[verus_spec(r =>
         ensures
-            leaves_none(*self, name@) ==> r is None,
+            leaves_none(*self) ==> r is None,
     )]
     fn without_absent(
         &self,
@@ -602,25 +605,27 @@ impl Lowering<'_, '_> {
         total: &Aggregate,
         place: ByteSpan,
     ) -> Option<Predicate> {
-        if name == "sum" || self.optional.is_empty() {
+        if self.optional.is_empty() {
             return None;
         }
-        self.absent_left_out(args, total, place)
+        // The value of `window.first` and `window.last` is behind what they sort by.
+        let value = if (name == "window.first" || name == "window.last") && args.len() > 1 {
+            args[1].1
+        } else if !args.is_empty() {
+            args[0].1
+        } else {
+            return None;
+        };
+        self.absent_left_out(value, total, place)
     }
 
-    /// The rows that an aggregate reads, where some have no event that its first argument reads.
+    /// The rows that an aggregate reads, where some have no event that its value, `of`, reads.
     /// The module's aggregates leave a value out that is missing, as the value of a data table's
     /// column is where no row matches.
     // unproved(pending #5246): it claims nothing: whether an absent event is counted is open, and
     // the proof of an aggregate is of a query that none is absent in
     #[verus_verify(external_body)]
-    fn absent_left_out(
-        &self,
-        args: &[(Option<&str>, &Part)],
-        total: &Aggregate,
-        place: ByteSpan,
-    ) -> Option<Predicate> {
-        let (_, of) = args.first()?;
+    fn absent_left_out(&self, of: &Part, total: &Aggregate, place: ByteSpan) -> Option<Predicate> {
         // A field of one that is absent is its zero value, so a row is left out only where all
         // of them are.
         let read: BTreeSet<usize> = self.needs_of(of).into_iter().flatten().collect();
@@ -766,7 +771,7 @@ impl Lowering<'_, '_> {
                     name@,
                     values_of(call.args@)[0],
                     1,
-                    leaves_none(*old(self), call.name@),
+                    leaves_none(*old(self)),
                 )
             },
             !is_bare(*value) && covered(*value, 0) ==> (r.1 matches Some(term) && gives_value(
@@ -828,7 +833,7 @@ impl Lowering<'_, '_> {
             if let Kind::Call(call) = said.is {
                 if reads_one(call, 1) && has_function(was, call.name@) && proved_in(was) {
                     let of = values_of(call.args@)[0];
-                    let whole = leaves_none(was, call.name@);
+                    let whole = leaves_none(was);
                     let column = choose|column: Text| #[trigger] is_total_but(start, mid, first, call.name@, column, of, 1, whole);
                     lemma_total_named(was, start, mid, *self, first, renamed, call.name@, column, name@, of, whole);
                 }
@@ -904,6 +909,27 @@ impl Lowering<'_, '_> {
         one(there.collect(), Predicate::all)
     }
 
+    /// The second aggregate of a function, of the rows that its first one reads.
+    // unproved(pending #5246)
+    fn second_only(
+        &mut self,
+        name: &str,
+        args: &[(Option<&str>, &Part)],
+        made: Aggregate,
+        place: ByteSpan,
+    ) -> Aggregate {
+        let zeros = self.ignoring_zeros(name, args, place);
+        let there = self.without_absent(name, args, &made, place);
+        let mut of: Vec<Predicate> = zeros.into_iter().chain(there).collect();
+        match (of.pop(), of.pop()) {
+            (Some(there), Some(zeros)) => {
+                made.only(Predicate::all(vec![zeros, there]).at(place, &[]))
+            }
+            (Some(one), None) => made.only(one),
+            _ => made,
+        }
+    }
+
     /// The greatest value, beside the least one.
     // unproved(pending #5246)
     fn greatest(
@@ -918,10 +944,8 @@ impl Lowering<'_, '_> {
         self.aggregating = held;
         let column = format!("$agg.{}", self.made);
         self.made += 1;
-        let mut aggregate = Aggregate::new(&column, Agg::Max(of)).at(place, self.session.via());
-        if let Some(where_) = self.ignoring_zeros("window.range", args, place) {
-            aggregate = aggregate.only(where_);
-        }
+        let aggregate = Aggregate::new(&column, Agg::Max(of)).at(place, self.session.via());
+        let aggregate = self.second_only("window.range", args, aggregate, place);
         self.aggregating.as_mut()?.push(aggregate);
         Some(Term::field(&column, None).at(place, self.session.via()))
     }
@@ -945,10 +969,8 @@ impl Lowering<'_, '_> {
         let column = format!("$agg.{}", self.made);
         self.made += 1;
         let agg = Agg::Percentile(of, past_half, Choice::of(Method::Nearest));
-        let mut aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
-        if let Some(where_) = self.ignoring_zeros("window.median", args, place) {
-            aggregate = aggregate.only(where_);
-        }
+        let aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
+        let aggregate = self.second_only("window.median", args, aggregate, place);
         self.aggregating.as_mut()?.push(aggregate);
         Some(Term::field(&column, None).at(place, self.session.via()))
     }

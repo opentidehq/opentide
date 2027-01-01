@@ -3,7 +3,7 @@
   - An entity of the graph is bounded only by the ends of `metadata.interval` that it has, from its start and before its end. `yaral:interval_edges` is no open value any more.
   - An aggregate leaves out a row whose events are all absent only where its argument has no value with their fields missing, under the open value `yaral:absent_values`. One that reads data tables alone has no such test: a missing argument is left out as it is, and the default of a `coalesce` counts.
   - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
-  - Below the `group` of a query whose events may be absent stands a filter that the events of each thing of `match` are there. An event that is there without the field is in the group of the missing value.
+  - Below the `group` of a query whose events may be absent stands a filter that the events of each thing of `match` are there. Of a rule without `allow_zero_values` another filter asks for a value of each thing of `match` that no test of a zero value is of, as a whole time or a data table's column; else an event without the field is in the group of the missing value.
   - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.
   - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.
   - `window.median` and `window.range` give floats, of whole numbers too: `2.0`, where they gave `2`.

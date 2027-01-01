@@ -2,7 +2,7 @@
   - An entity without a start or an end in its interval applies at any time, where it matched no event before. The start is in the interval and the end is not.
   - A count or another aggregate leaves out a match without an event only where its argument has no value there. A default counts: `array_distinct(strings.coalesce(%t.team, "none"))` gives `none` for a match without a row of the data table, where it gave nothing. Whether a field of an absent event counts as its zero value is open (`yaral:absent_values`).
   - Two pivot events at one time in a window before or after a pivot give one detection, not two.
-  - A match without an event for a `match` variable is no detection, where it gave one with an empty variable. One whose event is there and lacks the field still is.
+  - A match without an event for a `match` variable is no detection, where it gave one with an empty variable. Nor is one of a rule whose variable has no value, unless it says `allow_zero_values = true`; a search still has a group for it.
   - A rule with two event variables says that no page tells whether one event can be both (`yaral:same_event`), where it always let it.
   - A detection of a composite rule is in each hop window that its own time window overlaps, not only in those of its time. Whether that holds of the other windows is open.
   - `window.median` and `window.range` give floats, of whole numbers too.

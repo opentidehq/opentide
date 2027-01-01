@@ -18629,5 +18629,312 @@
   },
   "ids": [],
   "quiet": true
+ },
+ {
+  "name": "a whole time that an event lacks is no value of match",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $t = $e.metadata.collected_timestamp\n  match:\n    $t by 5m\n  condition:\n    $e\n}",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; zero values of a `match` variable are filtered out, and a value that is missing is one",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "metadata.collected_timestamp": "2026-01-01T00:01:00Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "2026-01-01T00:01:00Z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an empty column of a data table is no value of match",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $e.principal.hostname = %t.host\n    $team = %t.team\n  match:\n    $team by 5m\n  condition:\n    $e\n}",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; zero values of a `match` variable are filtered out, and a value that is missing is one",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "x"
+     },
+     {
+      "host": "y",
+      "team": ""
+     },
+     {
+      "host": "z",
+      "team": "T"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "team": "T",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the other median leaves out an absent event too",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $u = $b.principal.user.userid\n    $b.principal.hostname = $a.principal.hostname\n  match:\n    $u by 5m\n  outcome:\n    $m = window.median($b.target.port)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, no function reads a value of such a row (absent_values).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "target.port": 7
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1,
+    "yaral:median_pick": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "m": 7.0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the greatest of a range leaves out an absent event too",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $u = $b.principal.user.userid\n    $b.principal.hostname = $a.principal.hostname\n  match:\n    $u by 5m\n  outcome:\n    $r = window.range(0 - $b.target.port)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, no function reads a value of such a row (absent_values).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "target.port": 7
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "r": [
+     -7.0,
+     -7.0
+    ],
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the last reads the events of its value and not those it sorts by",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $u = $b.principal.user.userid\n    $b.principal.hostname = $a.principal.hostname\n  match:\n    $u by 5m\n  outcome:\n    $n = window.last($b.target.port, $a.principal.hostname)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, no function reads a value of such a row (absent_values).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "n": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a sum of an absent event's field and a number leaves it out",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $u = $b.principal.user.userid\n    $b.principal.hostname = $a.principal.hostname\n  match:\n    $u by 5m\n  outcome:\n    $s = sum($b.target.port + 5)\n    $w = window.avg($b.target.port + 5, true)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, no function reads a value of such a row (absent_values).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "target.port": 7
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "s": 12,
+    "w": 12.0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the last leaves out the absent event of its value",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $u = $b.principal.user.userid\n    $b.principal.hostname = $a.principal.hostname\n  match:\n    $u by 5m\n  outcome:\n    $n = window.last($a.target.port, $b.target.hostname)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, no function reads a value of such a row (absent_values).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "target.port": 1
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "y",
+     "target.port": 9
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "target.port": 7,
+     "target.hostname": "t"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": "t"
+   }
+  ],
+  "quiet": true
  }
 ]
