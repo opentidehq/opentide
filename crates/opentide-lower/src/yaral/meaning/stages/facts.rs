@@ -28,7 +28,9 @@ use super::reads::{assigned_from, is_table, table_var};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::{Root, Step, Typing, root_message, schema_field};
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::fields::{dotted, elements, looked, start, stepped, takes_list};
+use crate::yaral::meaning::fields::{
+    dotted, elements, looked, start, stepped, takes_list, unspecified,
+};
 
 verus! {
 
@@ -177,21 +179,32 @@ pub proof fn fact_zero_values()
         is_zero(Value::Str(Seq::empty()), Typing::Text),
         is_zero(Value::Int(0), Typing::Int),
         is_zero(Value::Bool(false), Typing::Bool),
-        is_zero(
-            Value::Str(seq!['N', 'O']),
-            Typing::Enum(seq![seq!['N', 'O'], seq!['Y', 'E', 'S']]),
-        ),
-        !is_zero(
-            Value::Str(seq!['Y', 'E', 'S']),
-            Typing::Enum(seq![seq!['N', 'O'], seq!['Y', 'E', 'S']]),
-        ),
+        is_zero(Value::Str("UNKNOWN"@), Typing::Enum(seq!["UNKNOWN"@, "YES"@])),
+        !is_zero(Value::Str("YES"@), Typing::Enum(seq!["UNKNOWN"@, "YES"@])),
         !is_zero(Value::Str(seq!['h']), Typing::Text),
         !is_zero(Value::Int(1), Typing::Int),
         !is_zero(Value::Bool(true), Typing::Bool),
 {
-    assert(seq!['Y', 'E', 'S'] != seq!['N', 'O']) by {
-        assert(seq!['Y', 'E', 'S'].len() != seq!['N', 'O'].len());
-    }
+    reveal_strlit("UNKNOWN");
+    reveal_strlit("YES");
+    assert("YES"@.len() != "UNKNOWN"@.len());
+    assert("UNKNOWN"@.skip(0) =~= "UNKNOWN"@);
+    assert("UNKNOWN"@.take("UNKNOWN"@.len() as int) =~= "UNKNOWN"@);
+    assert(opentide_semantics::text::starts("UNKNOWN"@.skip(0), "UNKNOWN"@));
+}
+
+/// The list of an entity's type has no value with the number 0: it starts with `ASSET`, which is
+/// 1 (UDM field list). So an entity that is an asset is kept in its group, and one without a type
+/// is not.
+pub proof fn fact_zero_entity_type(names: Seq<Text>)
+    requires
+        names.len() > 0,
+        !unspecified(names[0]),
+        names[0].len() > 0,
+    ensures
+        !is_zero(Value::Str(names[0]), Typing::Enum(names)),
+        is_zero(Value::Missing, Typing::Enum(names)),
+{
 }
 
 // ----- Copies -----
