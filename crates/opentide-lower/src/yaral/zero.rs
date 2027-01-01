@@ -35,7 +35,9 @@ use opentide_semantics::spelled::{lemma_pred, nth_term};
 use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 use opentide_semantics::text::fold;
 use opentide_semantics::truth::any;
-use opentide_semantics::value::{Text, Value, column, lemma_one_is_settled, one, scaled, two_to};
+use opentide_semantics::value::{
+    Text, Value, column, key, lemma_one_is_settled, one, scaled, two_to,
+};
 use opentide_yaral::reading::{Kind, Query, Sign};
 use vstd::prelude::*;
 
@@ -164,6 +166,30 @@ proof fn lemma_zero_key(w: World, v: Value, zero: Zero, of: Typing)
             assert(0int * unit == 0) by (nonlinear_arith);
         },
         _ => {},
+    }
+}
+
+/// Two values of one type that are one key are the same, unless the type is a double: 0.0 and
+/// -0.0 are one key. Of no type does a value hold others.
+pub(super) proof fn lemma_agree_same(a: Value, b: Value, of: Typing)
+    requires
+        agree(a, b),
+        is_typed(a, of),
+        is_typed(b, of),
+        !(of is Real),
+        !(a is Missing),
+        !(b is Missing),
+    ensures
+        a == b,
+{
+    lemma_two_to(1074);
+    let unit = two_to(1074) as int;
+    if a is Int && b is Int {
+        let (m, n) = (a->Int_0 as int, b->Int_0 as int);
+        assert(m * unit == n * unit ==> m == n) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
     }
 }
 

@@ -537,7 +537,12 @@ pub(super) proof fn lemma_options_wider(
 }
 
 /// So each way to give every variable one of them is a choice.
-proof fn lemma_picked_choice(ctx: Ctx, vars: Seq<Text>, keep: spec_fn(Text, Source) -> bool, k: int)
+pub(super) proof fn lemma_picked_choice(
+    ctx: Ctx,
+    vars: Seq<Text>,
+    keep: spec_fn(Text, Source) -> bool,
+    k: int,
+)
     requires
         0 <= k < all_picks(vars, options_of(ctx, keep)).len(),
     ensures

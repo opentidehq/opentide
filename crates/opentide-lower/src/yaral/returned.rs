@@ -6,7 +6,10 @@
 //! one, of the lowering that `assemble` leaves ([`leaves_right`]), which is no choice of anyone, and
 //! of the plan ([`drops_last`]). Each of those of the lowering that it leaves is what the code is
 //! not proved to do. Of the events it asks that the fields of the placeholders of `match` have values
-//! of their types (`zeroed::zeros_typed`), for the filters of the zero values.
+//! of their types (`zeroed::zeros_typed`), for the filters of the zero values, and that no field of
+//! a placeholder is a list and those of two lines of one have values of their types
+//! (`zeroed::values_typed`, with `zeroed::values_plain` of the query), for the columns of the
+//! placeholders in the joined rows.
 //!
 //! One premise is left that speaks of what the plan was made of, by name: [`source_feeds`]. It is
 //! asked of whatever `assemble` may say that the plan was made of, so no choice makes it false. It is
@@ -80,7 +83,7 @@ use super::tail::After;
 use super::tied::lemma_query_made;
 use super::whole::{Made, Whole, are_events_of, asks_a_value, is_whole, says_values};
 use super::zero::zeros_listed;
-use super::zeroed::{zeros_plain, zeros_typed};
+use super::zeroed::{values_plain, values_typed, zeros_plain, zeros_typed};
 use super::{Ctx, Lowering};
 use crate::made::says_plan;
 use crate::told::rows::within;
@@ -106,6 +109,7 @@ pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
     &&& lists_plain(ctx.query)
     &&& names_apart(ctx.query)
     &&& zeros_plain(ctx)
+    &&& values_plain(ctx)
     &&& lines_covered(ctx.query.condition@)
     &&& window_of(ctx.query) == Some(asked)
     &&& asked.kind is Tumbling || asked.kind is Hop
@@ -374,6 +378,7 @@ pub(super) proof fn lemma_returned<'a, 's, 'p>(
         source_feeds(before, end, j, ctx, asked, w, at),
         // The events.
         zeros_typed(ctx),
+        values_typed(ctx),
     ensures
         names_read(end, ctx.query),
         table(w, p, at) matches Ok(out) ==> exists|l: Lowering<'a, 's>| #[trigger]
