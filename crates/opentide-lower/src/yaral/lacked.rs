@@ -13,8 +13,8 @@
 //! that may be absent what the meaning does ([`names_all`]); and, of the keys and tests that the
 //! joins have (`joins::link_to`: a key for each placeholder that an input shares with those before
 //! it, and for the window's start), that they hold where the meaning's lines do
-//! (`absent_all::lefts_told`, `absent_all::lefts_inside`, `absent_all::told_apart`). That is not
-//! proved of a left join.
+//! (`absent_all::lefts_told`, `absent_all::lefts_inside`, `absent_all::told_apart`), which
+//! `yaral::lefts` and `yaral::together` prove; `yaral::alone` puts them together.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::algebra::seqs::lemma_filter_has;
@@ -89,7 +89,7 @@ proof fn lemma_filter_once(of: Seq<usize>, f: spec_fn(usize) -> bool)
 }
 
 /// The inputs that may be absent, or the others, each once.
-proof fn lemma_parted(l: Lowering, order: Seq<usize>, absent: bool)
+pub(super) proof fn lemma_parted(l: Lowering, order: Seq<usize>, absent: bool)
     requires
         is_order(order, l.inputs@.len() as int),
     ensures

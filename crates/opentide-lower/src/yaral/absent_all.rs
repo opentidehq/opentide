@@ -12,9 +12,9 @@
 //! With a window in `match` the same holds of the rows of each window ([`lemma_several_inside`]):
 //! an event that meets one of another window only is absent in this one.
 //!
-//! That the lowering gives such joins is said by `yaral::lacked`. Not said here: that their keys
-//! and tests hold where the lines do, and events that may be absent and are joined with one
-//! another.
+//! That the lowering gives such joins is said by `yaral::lacked`, and that their keys and tests
+//! hold where the lines do by `yaral::lefts` and `yaral::together`. Not said: events that may be
+//! absent and are joined with one another.
 //!
 //! Ghost only.
 
@@ -26,7 +26,7 @@ use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::lemma_with;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, column, one, over, value_at};
+use opentide_semantics::value::{Record, Text, Value, column, holds, one, over, value_at};
 use opentide_semantics::words::Clash;
 use vstd::prelude::*;
 use vstd::seq_lib::lemma_multiset_commutative;
@@ -244,7 +244,7 @@ proof fn lemma_widened_next(
 }
 
 /// Fewer variables give picks that are there with more.
-proof fn lemma_widened_more(
+pub(super) proof fn lemma_widened_more(
     base: Seq<Picks>,
     vars: Seq<Text>,
     of: spec_fn(Text) -> Seq<Bound>,
@@ -266,7 +266,7 @@ proof fn lemma_widened_more(
 }
 
 /// Which variables the picks have: those of the base, and of the others a row that is theirs.
-proof fn lemma_widened_names(
+pub(super) proof fn lemma_widened_names(
     base: Seq<Picks>,
     names: Set<Text>,
     vars: Seq<Text>,
@@ -318,7 +318,7 @@ proof fn lemma_widened_names(
 }
 
 /// Picks that have no row of a variable are there with each row of it.
-proof fn lemma_widened_with(
+pub(super) proof fn lemma_widened_with(
     base: Seq<Picks>,
     vars: Seq<Text>,
     of: spec_fn(Text) -> Seq<Bound>,
@@ -1133,7 +1133,10 @@ pub(super) open spec fn is_filled(
             }
         }
     &&& forall|name: Text| #[trigger]
-        value_at(t.row, name) == value_at(low.row, name) || exists|i: int|
+        value_at(t.row, name) == value_at(low.row, name) && holds(t.row, name) == holds(
+            low.row,
+            name,
+        ) || exists|i: int|
             0 <= i < one.zeros@.len() && above(one, (#[trigger] one.zeros@[i]).0@) == name
 }
 
@@ -1164,7 +1167,8 @@ proof fn lemma_over_named(row: Record, set: Record)
             0 <= i < k < set.len() ==> (#[trigger] set[i]).0 != (#[trigger] set[k]).0,
     ensures
         forall|name: Text| #[trigger]
-            value_at(over(row, set), name) == value_at(row, name) || exists|k: int|
+            value_at(over(row, set), name) == value_at(row, name) && holds(over(row, set), name)
+                == holds(row, name) || exists|k: int|
                 0 <= k < set.len() && (#[trigger] set[k]).0 == name,
         forall|k: int|
             0 <= k < set.len() ==> value_at(over(row, set), (#[trigger] set[k]).0) == set[k].1,
@@ -1180,10 +1184,11 @@ proof fn lemma_over_named(row: Record, set: Record)
         lemma_over_named(row, rest);
         let had = over(row, rest);
         assert forall|name: Text| #[trigger]
-            value_at(over(row, set), name) == value_at(row, name) || exists|k: int|
+            value_at(over(row, set), name) == value_at(row, name) && holds(over(row, set), name)
+                == holds(row, name) || exists|k: int|
                 0 <= k < set.len() && (#[trigger] set[k]).0 == name by {
             lemma_with(had, last.0, last.1, name);
-            if value_at(had, name) != value_at(row, name) {
+            if value_at(had, name) != value_at(row, name) || holds(had, name) != holds(row, name) {
                 let k = choose|k: int| 0 <= k < rest.len() && (#[trigger] rest[k]).0 == name;
                 assert(set[k].0 == name);
             }
@@ -1322,9 +1327,15 @@ proof fn lemma_zeros_rows(
                 }
             }
             assert forall|name: Text| #[trigger]
-                value_at(t.row, name) == value_at(low.row, name) || exists|i: int|
+                value_at(t.row, name) == value_at(low.row, name) && holds(t.row, name) == holds(
+                    low.row,
+                    name,
+                ) || exists|i: int|
                     0 <= i < n && above(one, (#[trigger] one.zeros@[i]).0@) == name by {
-                if value_at(t.row, name) != value_at(low.row, name) {
+                if value_at(t.row, name) != value_at(low.row, name) || holds(t.row, name) != holds(
+                    low.row,
+                    name,
+                ) {
                     let k = choose|k: int| 0 <= k < given.len() && (#[trigger] given[k]).0 == name;
                     assert(xs[k].0 == set[k].0@);
                     let i = of(k);
