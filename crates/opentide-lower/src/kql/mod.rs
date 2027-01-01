@@ -23,6 +23,8 @@
 mod abreast;
 mod aggregate;
 #[cfg(verus_keep_ghost)]
+mod applied_last;
+#[cfg(verus_keep_ghost)]
 mod applied_list;
 #[cfg(verus_keep_ghost)]
 mod applied_plan;

@@ -940,6 +940,100 @@ fn tenant_error(action: &str, status: u16) -> ElasticError {
     ElasticError::Tenant(format!("Elasticsearch {action} failed: HTTP {status}"))
 }
 
+/// The query of the filter a compiled body holds its exclusions in, the last
+/// of its `filters` with the alias the compiler gives it.
+fn exclusion_query(payload: &Json) -> Option<&Json> {
+    let Some(Json::Array(filters)) = payload.get("filters") else {
+        return None;
+    };
+    filters
+        .iter()
+        .rev()
+        .find(|filter| {
+            filter
+                .get("meta")
+                .and_then(|meta| meta.get("alias"))
+                .and_then(Json::as_str)
+                == Some("opentide exclusions")
+        })?
+        .get("query")
+}
+
+/// Whether an index pattern is a remote cluster's (`cluster:index`, also
+/// excluded): a `:` that is not the `::` of `index::selector`, before any date
+/// math, which may hold one.
+fn is_remote(pattern: &str) -> bool {
+    let name = pattern.split('<').next().unwrap_or_default();
+    name.split("::").next().unwrap_or_default().contains(':')
+}
+
+/// A count of the answer's `_shards`.
+fn shards_of(data: &Json, count: &str) -> Option<i64> {
+    data.get("_shards")
+        .and_then(|shards| shards.get(count))
+        .and_then(Json::as_i64)
+}
+
+/// The failure of an exclusion filter Elasticsearch answered `valid: false`:
+/// the indices that refuse it, the first reason, and what to write instead.
+fn exclusions_refused(data: &Json) -> String {
+    let explanations = match data.get("explanations") {
+        Some(Json::Array(explanations)) => explanations.as_slice(),
+        _ => &[],
+    };
+    let refused: Vec<&Json> = explanations
+        .iter()
+        .filter(|explanation| explanation.get("valid").and_then(Json::as_bool) == Some(false))
+        .collect();
+    // One explanation a shard: an index is named once.
+    let indices = distinct_non_empty(
+        refused
+            .iter()
+            .filter_map(|explanation| explanation.get("index").and_then(Json::as_str))
+            .map(str::to_owned)
+            .collect(),
+    );
+    let named = match indices.as_slice() {
+        [] => String::new(),
+        [one] => format!(" on index {one}"),
+        several => {
+            let (named, more) = several.split_at(several.len().min(3));
+            let more = match more.len() {
+                0 => String::new(),
+                count => format!(" and {count} more"),
+            };
+            format!(" on indices {}{more}", named.join(", "))
+        }
+    };
+    let reason = refused
+        .iter()
+        .find_map(|explanation| explanation.get("error"))
+        .or_else(|| data.get("error"))
+        .and_then(Json::as_str)
+        .map(|error| first_line(without_class(error)))
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or_else(|| "it refused the filter".into());
+    format!(
+        "Elasticsearch cannot run the rule's exclusions{named}: {}. On a field that isn't a \
+         keyword, `is` takes a value of the field's type (a number or boolean without quotes, an \
+         IPv4 address, a date without a time), and contains, starts_with and ends_with need a \
+         keyword field.",
+        reason.trim_end_matches('.')
+    )
+}
+
+/// An error without the Java class name it starts with.
+fn without_class(error: &str) -> &str {
+    match error.split_once(": ") {
+        Some((class, rest))
+            if class.contains('.') && class.ends_with("Exception") && !class.contains(' ') =>
+        {
+            rest
+        }
+        _ => error,
+    }
+}
+
 /// The error's type, its reason and its text.
 fn error_payload(answer: &Answer) -> (String, String, String) {
     let text = answer.text();
@@ -1229,15 +1323,17 @@ impl Elastic {
         )))
     }
 
-    /// The pre-flight and mapping checks of a
-    /// rule block; returns the warnings, fails on the rule or the tenant.
+    /// The pre-flight and mapping checks of a rule block, and the check that
+    /// Elasticsearch runs the exclusion filter of *payload*, the compiled body
+    /// that is sent; returns the warnings, fails on the rule or the tenant.
     pub async fn checks(
         &self,
         cx: TenantContext<'_>,
         block: &Json,
+        payload: &Json,
         setup_index: &[String],
     ) -> Result<Vec<String>, ElasticError> {
-        self.checks_of(cx, block, setup_index, false).await
+        self.checks_of(cx, block, payload, setup_index, false).await
     }
 
     /// [`Elastic::checks`] and the syntax check of the rule's Lucene queries
@@ -1248,15 +1344,17 @@ impl Elastic {
         &self,
         cx: TenantContext<'_>,
         block: &Json,
+        payload: &Json,
         setup_index: &[String],
     ) -> Result<Vec<String>, ElasticError> {
-        self.checks_of(cx, block, setup_index, true).await
+        self.checks_of(cx, block, payload, setup_index, true).await
     }
 
     async fn checks_of(
         &self,
         cx: TenantContext<'_>,
         block: &Json,
+        payload: &Json,
         setup_index: &[String],
         lucene: bool,
     ) -> Result<Vec<String>, ElasticError> {
@@ -1284,6 +1382,7 @@ impl Elastic {
         .await?;
         Self::timestamp_fields(&client, cx, block, &mut warnings, &resolved).await?;
         Self::threat_match_fields(&client, cx, block, &mut warnings, &resolved).await?;
+        Self::exclusion_filter(&client, cx, payload, &mut warnings, &resolved).await?;
         Ok(warnings)
     }
 
@@ -1362,18 +1461,49 @@ impl Elastic {
                 ]),
             )]),
         )]);
+        let data = Self::validate_query(client, cx, label, sources, "", &payload).await?;
+        if data.get("valid").and_then(Json::as_bool) == Some(false) {
+            let reason = match data.get("explanations") {
+                Some(Json::Array(explanations)) => explanations
+                    .iter()
+                    .find_map(|explanation| explanation.get("error").and_then(Json::as_str))
+                    .map(first_line)
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            return Err(ElasticError::Rule(format!(
+                "{label} is not valid for sources {sources}: {}",
+                if reason.is_empty() {
+                    "Elasticsearch refused it".to_owned()
+                } else {
+                    reason
+                }
+            )));
+        }
+        if shards_of(&data, "total") == Some(0) {
+            warnings.push(format!(
+                "{label} syntax not checked: sources not onboarded yet: {sources}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// `POST <sources>/_validate/query?explain=true` with *body*, *flags*
+    /// added to the URL: the answer of a 200. *label* names what was checked.
+    async fn validate_query(
+        client: &Client,
+        cx: TenantContext<'_>,
+        label: &str,
+        sources: &str,
+        flags: &str,
+        body: &Json,
+    ) -> Result<Json, ElasticError> {
         let url = client.es(&format!(
-            "/{}/_validate/query?explain=true&ignore_unavailable=true&allow_no_indices=true",
+            "/{}/_validate/query?explain=true&ignore_unavailable=true&allow_no_indices=true{flags}",
             seg(&cx.tenant.label, sources)?
         ));
         let answer = client
-            .call(
-                cx,
-                crate::transport::Method::POST,
-                &url,
-                Some(&payload),
-                false,
-            )
+            .call(cx, crate::transport::Method::POST, &url, Some(body), false)
             .await?;
         match answer.status {
             401 | 403 => return Err(tenant_error("_validate/query", answer.status)),
@@ -1394,32 +1524,72 @@ impl Elastic {
                 )));
             }
         }
-        let data: Json = read_answer(&answer, cx, "_validate/query")?;
-        if data.get("valid").and_then(Json::as_bool) == Some(false) {
-            let reason = match data.get("explanations") {
-                Some(Json::Array(explanations)) => explanations
-                    .iter()
-                    .find_map(|explanation| explanation.get("error").and_then(Json::as_str))
-                    .map(first_line)
-                    .unwrap_or_default(),
-                _ => String::new(),
-            };
-            return Err(ElasticError::Rule(format!(
-                "{label} is not valid for sources {sources}: {}",
-                if reason.is_empty() {
-                    "Elasticsearch refused it".to_owned()
-                } else {
-                    reason
-                }
-            )));
-        }
-        let shards = data
-            .get("_shards")
-            .and_then(|shards| shards.get("total"))
-            .and_then(Json::as_i64);
-        if shards == Some(0) {
+        Ok(read_answer(&answer, cx, "_validate/query")?)
+    }
+
+    /// The check that Elasticsearch runs the rule's exclusions: the query of
+    /// the filter deploy sends, on every shard of the rule's sources. Kibana
+    /// creates a rule whose search then fails on the index that cannot run it.
+    /// An `esql` rule has none: the pre-flight covers its query.
+    async fn exclusion_filter(
+        client: &Client,
+        cx: TenantContext<'_>,
+        payload: &Json,
+        warnings: &mut Vec<String>,
+        resolved: &(Option<String>, bool),
+    ) -> Result<(), ElasticError> {
+        let Some(query) = exclusion_query(payload) else {
+            return Ok(());
+        };
+        let Some(sources) = resolved.0.as_deref().filter(|s| !s.is_empty()) else {
+            warnings.push(
+                "exclusions check skipped: rule has no explicit index, data_view_id, or tenant index"
+                    .into(),
+            );
+            return Ok(());
+        };
+        // `_validate/query` does not answer for a remote cluster.
+        let (remote, local): (Vec<&str>, Vec<&str>) = sources
+            .split(',')
+            .map(str::trim)
+            .filter(|source| !source.is_empty())
+            .partition(|source| is_remote(source));
+        if !remote.is_empty() {
             warnings.push(format!(
-                "{label} syntax not checked: sources not onboarded yet: {sources}"
+                "exclusions not checked on remote clusters: {}",
+                remote.join(",")
+            ));
+        }
+        // Exclusion patterns alone name no index.
+        if local.iter().all(|source| source.starts_with('-')) {
+            return Ok(());
+        }
+        let local = local.join(",");
+        let body = object(vec![("query", query.clone())]);
+        let data = Self::validate_query(
+            client,
+            cx,
+            "Exclusion filter",
+            &local,
+            "&all_shards=true",
+            &body,
+        )
+        .await?;
+        match data.get("valid").and_then(Json::as_bool) {
+            Some(false) => return Err(ElasticError::Rule(exclusions_refused(&data))),
+            Some(true) => {}
+            None => warnings.push(format!(
+                "exclusions not checked: Elasticsearch did not say whether they run on sources: {local}"
+            )),
+        }
+        if shards_of(&data, "total") == Some(0) {
+            warnings.push(format!(
+                "exclusions not checked: sources not onboarded yet: {local}"
+            ));
+        }
+        if let Some(failed @ 1..) = shards_of(&data, "failed") {
+            warnings.push(format!(
+                "exclusions not checked on {failed} shards that did not answer, sources: {local}"
             ));
         }
         Ok(())
@@ -1770,7 +1940,13 @@ impl Elastic {
                 }),
             };
         }
-        let warnings = match self.checks(cx, &rule.block, setup_index).await {
+        // A disabled rule searches nothing, so its exclusions must not keep it
+        // enabled: the check runs when a deploy enables it.
+        let searched = match rule.strategy {
+            Strategy::Disablement => &Json::Null,
+            _ => &rule.payload,
+        };
+        let warnings = match self.checks(cx, &rule.block, searched, setup_index).await {
             Ok(warnings) => warnings,
             Err(ElasticError::Rule(error)) => {
                 return Ok(failed("elasticsearch_checks_failed", None, error));
@@ -1952,7 +2128,9 @@ impl Elastic {
         setup_index: &[String],
         now: jiff::Timestamp,
     ) -> Result<Vec<String>, ElasticError> {
-        let mut warnings = self.live_checks(cx, &rule.block, setup_index).await?;
+        let mut warnings = self
+            .live_checks(cx, &rule.block, &rule.payload, setup_index)
+            .await?;
         let preview = match self.preview_rule(cx, &rule.payload, now).await {
             Ok(preview) => preview,
             Err(ConnectorError::Authentication { message, .. }) => {
