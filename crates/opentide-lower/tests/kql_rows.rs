@@ -580,6 +580,74 @@ fn a_picked_row_has_its_keys_and_its_value_first() {
     }
 }
 
+/// Of a table whose columns are not all known, `*` gives what nobody names as it is. A column that
+/// is given under another name goes, and so does a key's: `*` leaves it out.
+#[test]
+fn a_star_over_unknown_columns_lets_go_what_has_another_name() {
+    for (query, set, drop) in [
+        (
+            "T | summarize arg_max(b, y=c, *) by z=a",
+            &["z", "y"][..],
+            r#""drop":["a","c"]"#,
+        ),
+        (
+            "T | summarize arg_min(y=b, *) by a",
+            &["y"],
+            r#""drop":["b"]"#,
+        ),
+        (
+            "T | summarize n=count(), take_any(*) by z=a",
+            &["z", "n"],
+            r#""drop":["agg::1","a"]"#,
+        ),
+    ] {
+        let made = module(query);
+        assert!(!made.contains("\"box\""), "{query}: {made}");
+        assert!(made.contains(drop), "{query}: {made}");
+        for name in set {
+            assert!(made.contains(&format!("[\"{name}\",{{")), "{query}: {made}");
+        }
+    }
+    // Beside `*` a column is given once, under the first of its names.
+    let once = module("T | summarize arg_max(b, y=b, *) by a");
+    assert!(
+        !once.contains("\"y\"") && !once.contains("\"drop\""),
+        "{once}"
+    );
+}
+
+/// What Kusto refuses, and what of a table of unknown columns nobody can tell, is a box.
+#[test]
+fn a_picked_row_that_cannot_be_told_is_a_box() {
+    for query in [
+        "T | summarize a=arg_max(b, *) by a",
+        "T | summarize (m, m)=arg_max(b, *) by a",
+        "T | summarize arg_max(*, b) by a",
+        "T | summarize arg_max(b, *), arg_min(b, *) by a",
+        "T | summarize arg_max(b, *)",
+        "datatable(a:string,b:long)['x',1] | summarize (m, n)=arg_max(b, *) by a",
+    ] {
+        let made = module(query);
+        assert!(made.contains("\"box\":\"summarize\""), "{query}: {made}");
+    }
+}
+
+/// Kusto orders no `guid`: it refuses one as what an aggregate compares, and gives one beside it.
+#[test]
+fn no_aggregate_compares_a_guid() {
+    let boxed = |call: &str, name: &str| {
+        let table = "datatable(k:long,x:guid)[]";
+        module(&format!("{table} | summarize {call} by k")).contains(&format!("\"box\":\"{name}\""))
+    };
+    assert!(boxed("max(x)", "max"));
+    assert!(boxed("min(x)", "min"));
+    assert!(boxed("maxif(x, k > 0)", "max"));
+    assert!(boxed("arg_max(x, k)", "arg_max"));
+    assert!(boxed("arg_min(x, *)", "summarize"));
+    assert!(!boxed("arg_max(tostring(x), x)", "arg_max"));
+    assert!(!boxed("take_any(x)", "take_any"));
+}
+
 /// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
 /// so the text of a list is not that of a text.
 #[test]
