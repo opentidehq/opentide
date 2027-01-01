@@ -24,15 +24,16 @@ use super::columns_proof::{
 use super::evaluated_proof::{
     chained, cols_at, eval_static, field_cols, field_row, field_static, named_by, rows_at,
 };
-use super::flags_proof::{any_asks, any_static, well};
+use super::flags_proof::{any_asks, any_static, flags_fit, well};
 use super::meaning::{
-    self, Asked, Columns, called, chain_type, chain_value, is_value_argument, read, source_at,
-    stored, type_of, value, written, written_whole,
+    self, Asked, Columns, call_single, called, chain_type, chain_value, is_value_argument, read,
+    source_at, stored, type_of, value, written, written_whole,
 };
 use super::staged::{How, gives, gives_so, is_read, then};
 use super::stages::{
     Flow, Told, asked, call_is, empties, field_is, given_columns, group_values, has_aggregate,
     is_aggregate_call, key_written, keyed_row, may_empty, maybe_over_constant, over_args,
+    over_single,
     over_chain, over_chain_type, over_constant, over_type, over_types, over_value, plain_literal,
     put, put_all, stats_command, stats_groups, title, titles, within as part_of,
 };
@@ -326,7 +327,7 @@ pub(super) open spec fn covers_over(
 /// list.
 pub(super) open spec fn any_plain(t: Told, cols: Columns, fields: Seq<Field>, rows: Table) -> bool {
     forall|f: Seq<bool>|
-        f.len() == fields.len() ==> #[trigger] plain_after(t, cols, fields, f, rows)
+        flags_fit(t, cols, fields, f) ==> #[trigger] plain_after(t, cols, fields, f, rows)
 }
 
 // What it gives --------------------------------------------------------------------
@@ -349,6 +350,265 @@ pub(super) open spec fn alike_cols(a: Columns, b: Columns) -> bool {
 pub(super) open spec fn reads_alike(row: Record, bare: Record, keys: Seq<Text>) -> bool {
     forall|name: Text| #[trigger]
         one(value_at(row, name)) == one(value_at(rendered(bare, keys), name))
+}
+
+/// A function that never gives a column of one value.
+pub(super) open spec fn never_single(name: Text) -> bool {
+    name == "split"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name == "mv_intersection"@
+        || name == "mv_difference"@ || name == "mv_union"@ || name == "mv_sort"@ || name
+        == "mv_slice"@ || name == "field_extract"@
+}
+
+/// A function that gives one value only of a first argument that is one.
+pub(super) open spec fn passes_single(name: Text) -> bool {
+    name == "coalesce"@ || name == "to_string"@ || name == "to_text"@ || name == "to_version"@
+        || name == "to_long"@ || name == "to_integer"@ || name == "to_unsigned_long"@ || name
+        == "to_double"@ || name == "to_boolean"@ || name == "to_ip"@ || name == "to_datetime"@
+        || name == "to_date_nanos"@ || name == "to_lower"@ || name == "to_upper"@
+}
+
+/// What the query itself says of whether a field of a `STATS` may be one value: an aggregate
+/// gives one or not ([`over_single`](super::stages::over_single): `COUNT`, `SUM`, `AVG`, `MIN`,
+/// `MAX` and so on), and what computes of it gives none where its function never does.
+pub(super) open spec fn may_be_single(cols: Columns, e: Expr) -> bool
+    decreases e,
+{
+    if is_aggregate_call(e) {
+        over_single(cols, e)
+    } else {
+        match e.says {
+            Says::Call(c) => !never_single(c.name@) && (passes_single(c.name@) && c.args@.len() > 0
+                ==> may_be_single(cols, c.args@[0])),
+            _ => true,
+        }
+    }
+}
+
+/// The columns of a `STATS` that the lowering says are one value are so as the query says, or
+/// are those of a field that may be.
+pub(super) open spec fn singles_bounded(t: Told, cols: Columns, of: Stats, after: Columns) -> bool {
+    forall|name: Text| #[trigger]
+        after.known.contains_key(name) && after.known[name].single ==> stats_cols(
+            t,
+            cols,
+            of,
+        ).known[name].single || exists|i: int|
+            0 <= i < of.gives@.len() && title(t, #[trigger] of.gives@[i]) == Some(name)
+                && may_be_single(super::stats_proof::rows_cols(t, cols, of), of.gives@[i].value)
+}
+
+/// A function that never gives one value, or only of one, is said so by [`call_single`].
+proof fn lemma_call_bounded(name: Text, each: bool, gives: Ty)
+    requires
+        call_single(name, each, gives),
+    ensures
+        !never_single(name),
+        passes_single(name) ==> each,
+{
+    letters!["split" "mv_append" "mv_dedupe" "mv_intersection" "mv_difference" "mv_union"
+        "mv_sort" "mv_slice" "field_extract" "coalesce" "case" "to_string" "to_text" "to_version"
+        "to_long" "to_integer" "to_unsigned_long" "to_double" "to_boolean" "to_ip" "to_datetime"
+        "to_date_nanos" "to_lower" "to_upper" "ceil" "floor" "round"];
+}
+
+/// What computes of an aggregate's column is one value only where the field may be.
+proof fn lemma_spine_single(cols: Columns, kc: Columns, e: Expr, name: Text, call: Expr, to: Expr)
+    requires
+        spined(e, name, call, to),
+        cols.known.contains_key(name),
+        cols.known[name].single == over_single(kc, call),
+        meaning::single(cols, to),
+    ensures
+        may_be_single(kc, e),
+    decreases e,
+{
+    if !is_aggregate_call(e) {
+        if let Says::Call(c) = e.says {
+            let d = match to.says {
+                Says::Call(d) => d,
+                _ => arbitrary(),
+            };
+            let n = d.args@.len();
+            if c.name@ == "round"@ && n == 2 {
+                letters!["split" "mv_append" "mv_dedupe" "mv_intersection" "mv_difference"
+                    "mv_union" "mv_sort" "mv_slice" "field_extract" "coalesce" "to_string"
+                    "to_text" "to_version" "to_long" "to_integer" "to_unsigned_long" "to_double"
+                    "to_boolean" "to_ip" "to_datetime" "to_date_nanos" "to_lower" "to_upper"
+                    "round"];
+            } else {
+                lemma_call_bounded(
+                    d.name@,
+                    meaning::singles_to(cols, to, n),
+                    meaning::type_of(cols, to),
+                );
+                if passes_single(c.name@) {
+                    lemma_first_single(cols, to, n);
+                    letters!["case" "coalesce" "to_string" "to_text" "to_version" "to_long"
+                        "to_integer" "to_unsigned_long" "to_double" "to_boolean" "to_ip"
+                        "to_datetime" "to_date_nanos" "to_lower" "to_upper"];
+                    lemma_spine_single(cols, kc, c.args@[0], name, call, d.args@[0]);
+                }
+            }
+        }
+    }
+}
+
+/// Of arguments that are all one value, the first is.
+proof fn lemma_first_single(cols: Columns, of: Expr, n: nat)
+    requires
+        n > 0,
+        meaning::singles_to(cols, of, n),
+    ensures
+        meaning::single_at(cols, of, 0),
+    decreases n,
+{
+    if n > 1 {
+        lemma_first_single(cols, of, (n - 1) as nat);
+    }
+}
+
+/// A column that the aggregates give is one value where its aggregate says so.
+proof fn lemma_given_single(t: Told, kc: Columns, gives: Seq<Field>, to: Columns, i: int)
+    requires
+        0 <= i < gives.len(),
+        forall|j: int| 0 <= j < gives.len() ==> title(t, #[trigger] gives[j]) is Some,
+        forall|j: int, k: int|
+            0 <= j < k < gives.len() ==> title(t, #[trigger] gives[j]) != title(
+                t,
+                #[trigger] gives[k],
+            ),
+    ensures
+        ({
+            let c = given_columns(t, kc, gives, true, to);
+            let name = title(t, gives[i])->0;
+            &&& c.known.contains_key(name)
+            &&& c.known[name].single == over_single(kc, gives[i].value)
+        }),
+    decreases gives.len(),
+{
+    let less = gives.drop_last();
+    if i < gives.len() - 1 {
+        assert(less[i] == gives[i]);
+        assert forall|j: int| 0 <= j < less.len() implies title(t, #[trigger] less[j]) is Some by {
+            assert(less[j] == gives[j]);
+        }
+        assert forall|j: int, k: int| 0 <= j < k < less.len() implies title(t, #[trigger] less[j])
+            != title(t, #[trigger] less[k]) by {
+            assert(less[j] == gives[j] && less[k] == gives[k]);
+        }
+        lemma_given_single(t, kc, less, to, i);
+        assert(title(t, gives[i]) != title(t, gives[gives.len() - 1]));
+        assert(title(t, gives.last()) is Some);
+    } else {
+        assert(gives.last() == gives[i]);
+    }
+}
+
+/// The columns after the aggregates and the `EVAL` are one value only as the query bounds it.
+#[verifier::spinoff_prover]
+proof fn lemma_bounded_over(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    inner: Stats,
+    after: Seq<Field>,
+    places: Seq<int>,
+    flags: Seq<bool>,
+)
+    requires
+        split_read(t, of, inner, after, places),
+        flags_fit(t, stats_cols(t, cols, inner), after, flags),
+    ensures
+        singles_bounded(
+            t,
+            cols,
+            of,
+            cols_at(t, stats_cols(t, cols, inner), after, flags, after.len()),
+        ),
+{
+    hide(spined);
+    let kc = super::stats_proof::rows_cols(t, cols, of);
+    let to = super::stages::key_columns(t, cols, of.by@, true, super::stages::closed(Map::empty()));
+    let c = stats_cols(t, cols, inner);
+    let a = cols_at(t, c, after, flags, after.len());
+    let b = stats_cols(t, cols, of);
+    let names = titles(t, of.gives@);
+    assert(super::stats_proof::rows_cols(t, cols, inner) == kc);
+    lemma_titled(t, of, inner, after, places);
+    lemma_cols_after(t, c, after, flags, after.len());
+    assert forall|name: Text| #[trigger] a.known.contains_key(name) && a.known[name].single implies
+        b.known[name].single || exists|i: int|
+        0 <= i < of.gives@.len() && title(t, #[trigger] of.gives@[i]) == Some(name) && may_be_single(
+            kc,
+            of.gives@[i].value,
+        ) by {
+        lemma_given_at(t, kc, inner.gives@, to, name);
+        lemma_given_at(t, kc, of.gives@, to, name);
+        if exists|i: int| 0 <= i < names.len() && #[trigger] names[i] == name {
+            let i = choose|i: int| 0 <= i < names.len() && #[trigger] names[i] == name;
+            assert(title(t, of.gives@[i]) == Some(name));
+            assert(title(t, inner.gives@[i]) == Some(name));
+            lemma_given_single(t, kc, inner.gives@, to, i);
+            lemma_given_single(t, kc, of.gives@, to, i);
+            if exists|k: int| 0 <= k < places.len() && #[trigger] places[k] == i {
+                let k = choose|k: int| 0 <= k < places.len() && #[trigger] places[k] == i;
+                assert(named_by(t, after[k]) == name);
+                let at = cols_at(t, c, after, flags, k as nat);
+                assert(flags[k]);
+                assert(meaning::single(at, after[k].value));
+                lemma_cols_after(t, c, after, flags, k as nat);
+                assert forall|l: int| 0 <= l < k implies named_by(t, #[trigger] after[l])
+                    != name by {
+                    assert(named_by(t, after[l]) != named_by(t, after[k]));
+                }
+                assert(at.known.contains_key(name) == c.known.contains_key(name));
+                assert(spined(
+                    of.gives@[places[k]].value,
+                    named_by(t, after[k]),
+                    inner.gives@[places[k]].value,
+                    after[k].value,
+                ));
+                lemma_spine_single(
+                    at,
+                    kc,
+                    of.gives@[i].value,
+                    name,
+                    inner.gives@[i].value,
+                    after[k].value,
+                );
+            } else {
+                assert(!places.contains(i));
+                assert(inner.gives@[i].value == of.gives@[i].value);
+                assert forall|l: int| 0 <= l < after.len() implies named_by(t, #[trigger] after[l])
+                    != name by {
+                    assert(places[l] != i);
+                    if places[l] < i {
+                        assert(names[places[l]] != names[i]);
+                    } else {
+                        assert(names[i] != names[places[l]]);
+                    }
+                }
+                assert(a.known.contains_key(name) == c.known.contains_key(name));
+            }
+        } else {
+            assert forall|i: int| 0 <= i < of.gives@.len() implies title(t, #[trigger] of.gives@[i])
+                != Some(name) by {
+                assert(names[i] != name);
+            }
+            assert forall|i: int| 0 <= i < of.gives@.len() implies title(
+                t,
+                #[trigger] inner.gives@[i],
+            ) != Some(name) by {
+                assert(names[i] != name);
+                assert(title(t, of.gives@[i]) == Some(names[i]));
+            }
+            assert forall|l: int| 0 <= l < after.len() implies named_by(t, #[trigger] after[l])
+                != name by {
+                assert(names[places[l]] != name);
+            }
+            assert(a.known.contains_key(name) == c.known.contains_key(name));
+        }
+    }
 }
 
 /// `STATS`: from the table its input gives to one that reads as the rows
@@ -1170,7 +1430,7 @@ proof fn lemma_cols_after(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq
                 0 <= l < k ==> {
                     let name = named_by(t, #[trigger] fields[l]);
                     c.known.contains_key(name) && c.known[name].stored == doubled(name)
-                        && c.known[name].ty == type_of(
+                        && c.known[name].single == flags[l] && c.known[name].ty == type_of(
                         cols_at(t, cols, fields, flags, l as nat),
                         fields[l].value,
                     )
@@ -2935,11 +3195,17 @@ pub(super) proof fn lemma_over_cols(
     requires
         split_so(t.text, of, inner, after, places),
         over_ready(t, cols, of),
-        flags.len() == after.len(),
+        flags_fit(t, stats_cols(t, cols, inner), after, flags),
     ensures
         alike_cols(
             cols_at(t, stats_cols(t, cols, inner), after, flags, after.len()),
             stats_cols(t, cols, of),
+        ),
+        singles_bounded(
+            t,
+            cols,
+            of,
+            cols_at(t, stats_cols(t, cols, inner), after, flags, after.len()),
         ),
 {
     hide(spined);
@@ -2950,6 +3216,7 @@ pub(super) proof fn lemma_over_cols(
     lemma_split_read(t, cols, of, inner, after, places);
     lemma_types_all(t, cols, of, inner, after, places, flags);
     lemma_cols_over(t, cols, of, inner, after, places, flags);
+    lemma_bounded_over(t, cols, of, inner, after, places, flags);
 }
 
 /// From the plan of the aggregates and the `EVAL` after it to the `STATS` that is both.
@@ -2974,7 +3241,7 @@ pub(super) proof fn lemma_over_gives(
         split_so(h.t.text, of, inner, after, places),
         over_ready(h.t, cols, of),
         covers_over(j, h, cols, of, may),
-        flags.len() == after.len(),
+        flags_fit(h.t, stats_cols(h.t, cols, inner), after, flags),
         gives(
             last,
             h1,

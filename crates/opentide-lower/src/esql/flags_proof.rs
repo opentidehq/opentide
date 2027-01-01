@@ -4,8 +4,12 @@
 //! The lowering says of a column that an `EVAL` sets whether it may hold a list (`flags`).
 //! It is said to exist and not which it is, as no function of the query alone says what the
 //! lowering knows. A premise that is asked of such a witness could be made empty by a bad
-//! one. So what is asked here is asked whichever the flags are ([`any_static`],
-//! [`covers_any`], [`any_flat`]), and names none. That the flags of the lowering are right,
+//! one. So what is asked here is asked whichever the flags are, among those that
+//! [fit](flags_fit) ([`any_static`], [`covers_any`], [`any_flat`]), and names none. That the
+//! flags of the lowering fit is proved ([`inv_fit`]). What is asked of the columns after a
+//! field reads the flags (`MV_SORT` takes no column of one value, and a `STATS` with a first
+//! or a last value compares the marks), so they have to be bounded: flags that say of a list
+//! that it is one value would make a premise false of a real query. That the flags of the lowering are right,
 //! that a column said to hold no list holds none, is then proved and not asked
 //! ([`says_flags`]).
 //!
@@ -28,8 +32,10 @@ use super::evaluated_proof::{
     rows_at, step_rows_ok,
 };
 use super::expr::Lower;
-use super::fits::{cols_of, covered, fits, gives_expr, proved, said_single, singles_hold, steady};
-use super::meaning::{Columns, read, stored, value};
+use super::fits::{
+    cols_of, covered, fits, gives_expr, proved, said_single, singles_hold, steady, typed,
+};
+use super::meaning::{Columns, read, single, stored, value};
 use super::staged::{How, gives, gives_so, is_read, singles};
 use super::stages::{Flow, Told, asked};
 use super::value::{Val, doubled};
@@ -62,19 +68,41 @@ pub(super) open spec fn steps_ask(
         )
 }
 
-/// The same, whichever columns are said to hold no list. Nothing that is asked reads that.
+/// Whether flags are such as the lowering may have: one for each field, and a column is said
+/// to hold no list only where the query itself says that its value is none
+/// ([`single`](super::meaning::single)). What is asked of the columns after a field reads that,
+/// as `MV_SORT` does, which takes no column of one value.
+pub(super) open spec fn flags_fit(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+) -> bool {
+    &&& flags.len() == fields.len()
+    &&& forall|k: int|
+        0 <= k < fields.len() && #[trigger] flags[k] ==> single(
+            cols_at(t, cols, fields, flags, k as nat),
+            fields[k].value,
+        )
+}
+
+/// The same, whichever of the flags that [fit](flags_fit) the columns are said to hold no list
+/// by.
 pub(super) open spec fn any_asks(t: Told, cols: Columns, fields: Seq<Field>, rows: Table) -> bool {
-    forall|f: Seq<bool>| f.len() == fields.len() ==> #[trigger] steps_ask(t, cols, fields, f, rows)
+    forall|f: Seq<bool>|
+        flags_fit(t, cols, fields, f) ==> #[trigger] steps_ask(t, cols, fields, f, rows)
 }
 
 /// What is asked before a row is read, whichever columns are said to hold no list.
 pub(super) open spec fn any_static(t: Told, cols: Columns, fields: Seq<Field>) -> bool {
-    forall|f: Seq<bool>| f.len() == fields.len() ==> #[trigger] eval_static(t, cols, fields, f)
+    forall|f: Seq<bool>|
+        flags_fit(t, cols, fields, f) ==> #[trigger] eval_static(t, cols, fields, f)
 }
 
 /// That each value is one of a column, whichever columns are said to hold no list.
 pub(super) open spec fn any_flat(t: Told, cols: Columns, fields: Seq<Field>) -> bool {
-    forall|f: Seq<bool>| f.len() == fields.len() ==> #[trigger] fields_flat(t, cols, fields, f)
+    forall|f: Seq<bool>|
+        flags_fit(t, cols, fields, f) ==> #[trigger] fields_flat(t, cols, fields, f)
 }
 
 /// What an `EVAL` asks of the rows that a plan, written as `j`, gives wherever it is read.
@@ -124,11 +152,155 @@ pub(super) open spec fn inv_flags(
     forall|f: Seq<bool>, h: How, rows: Table, k: nat|
         #![trigger eval_asks(h, cols_of(start.env), fields, rows), rows_at(h.t, cols_of(start.env), fields, f, k, rows)]
         f.len() == fields.len() && f.take(i as int) == flags && eval_given(h, start, fields)
-            && eval_asks(h, cols_of(start.env), fields, rows) && k <= i ==> holds_well(
+            && eval_asks(h, cols_of(start.env), fields, rows) && flags_fit(
+            h.t,
+            cols_of(start.env),
+            fields,
+            f,
+        ) && k <= i ==> holds_well(
             h.t,
             cols_at(h.t, cols_of(start.env), fields, f, k),
             rows_at(h.t, cols_of(start.env), fields, f, k, rows),
         )
+}
+
+/// The columns after `k` fields are those of the first `k` flags.
+pub(super) proof fn lemma_cols_taken(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    a: Seq<bool>,
+    b: Seq<bool>,
+    k: nat,
+)
+    requires
+        k <= a.len(),
+        k <= b.len(),
+        forall|j: int| 0 <= j < k ==> #[trigger] a[j] == b[j],
+    ensures
+        cols_at(t, cols, fields, a, k) == cols_at(t, cols, fields, b, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_cols_taken(t, cols, fields, a, b, (k - 1) as nat);
+        assert(a[k - 1] == b[k - 1]);
+    }
+}
+
+/// The flags of the first `i` fields fit, wherever what is asked before a row is read holds.
+/// That it holds of no flags is not a way out: it is asked of those that fit, of which flags
+/// that say of nothing that it holds no list are always ones.
+pub(super) open spec fn inv_fit(
+    start: Lower<'_>,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    i: nat,
+) -> bool {
+    forall|t: Told|
+        t.text == start.text@ && start.aggs is None && all_values_proved(fields)
+            && #[trigger] any_static(t, cols_of(start.env), fields) ==> forall|k: int|
+            0 <= k < i && #[trigger] flags[k] ==> single(
+                cols_at(t, cols_of(start.env), fields, flags, k as nat),
+                fields[k].value,
+            )
+}
+
+/// One more field: what the lowering says of its value is what the query says of it.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_fit_step(
+    start: Lower<'_>,
+    before: Lower<'_>,
+    r: Val,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    i: nat,
+)
+    requires
+        i < fields.len(),
+        flags.len() == i,
+        inv_cols(start, before, fields, flags, i),
+        inv_fit(start, fields, flags, i),
+        before.text@ == start.text@,
+        (before.aggs is None) == (start.aggs is None),
+        proved(fields[i as int].value) ==> gives_expr(before, r, fields[i as int].value, plain()),
+    ensures
+        inv_fit(start, fields, flags.push(r.one), i + 1),
+{
+    hide(typed);
+    hide(proved);
+    let cols0 = cols_of(start.env);
+    let more = flags.push(r.one);
+    assert forall|t: Told|
+        t.text == start.text@ && start.aggs is None && all_values_proved(fields)
+            && #[trigger] any_static(t, cols0, fields) implies forall|k: int|
+        0 <= k < i + 1 && #[trigger] more[k] ==> single(
+            cols_at(t, cols0, fields, more, k as nat),
+            fields[k].value,
+        ) by {
+        // The flags so far, and none after them: these fit.
+        let f = Seq::new(fields.len(), |j: int| j < i && flags[j]);
+        assert(f.take(i as int) =~= flags);
+        assert forall|k: nat| k <= i implies cols_at(t, cols0, fields, f, k) == #[trigger] cols_at(
+            t,
+            cols0,
+            fields,
+            more,
+            k,
+        ) by {
+            assert(f.take(k as int) =~= more.take(k as int));
+            lemma_cols_taken(t, cols0, fields, f, more, k);
+        }
+        assert forall|k: nat| k <= i implies cols_at(t, cols0, fields, f, k) == #[trigger] cols_at(
+            t,
+            cols0,
+            fields,
+            flags,
+            k,
+        ) by {
+            assert(f.take(k as int) =~= flags.take(k as int));
+            lemma_cols_taken(t, cols0, fields, f, flags, k);
+        }
+        assert(flags_fit(t, cols0, fields, f)) by {
+            assert forall|k: int| 0 <= k < fields.len() && #[trigger] f[k] implies single(
+                cols_at(t, cols0, fields, f, k as nat),
+                fields[k].value,
+            ) by {
+                assert(flags[k]);
+                assert(cols_at(t, cols0, fields, f, k as nat) == cols_at(
+                    t,
+                    cols0,
+                    fields,
+                    flags,
+                    k as nat,
+                ));
+            }
+        }
+        assert(eval_static(t, cols0, fields, f));
+        assert(field_static(cols_at(t, cols0, fields, f, i), fields[i as int].value));
+        assert(cols_of(before.env) == cols_at(t, cols0, fields, f, i));
+        assert forall|k: int| 0 <= k < i + 1 && #[trigger] more[k] implies single(
+            cols_at(t, cols0, fields, more, k as nat),
+            fields[k].value,
+        ) by {
+            assert(cols_at(t, cols0, fields, f, k as nat) == cols_at(
+                t,
+                cols0,
+                fields,
+                more,
+                k as nat,
+            ));
+            if k < i {
+                assert(flags[k]);
+                assert(cols_at(t, cols0, fields, f, k as nat) == cols_at(
+                    t,
+                    cols0,
+                    fields,
+                    flags,
+                    k as nat,
+                ));
+            }
+        }
+    }
 }
 
 /// A row with a field set holds no list where none is said to be, and is tidy.
@@ -225,7 +397,8 @@ pub(super) proof fn lemma_flags_step(
             h,
             start,
             fields,
-        ) && eval_asks(h, cols0, fields, rows) && k <= i + 1 implies holds_well(
+        ) && eval_asks(h, cols0, fields, rows) && flags_fit(h.t, cols0, fields, f) && k <= i
+            + 1 implies holds_well(
         h.t,
         cols_at(h.t, cols0, fields, f, k),
         rows_at(h.t, cols0, fields, f, k, rows),
@@ -270,6 +443,7 @@ pub(super) proof fn lemma_flags_end(start: Lower<'_>, fields: Seq<Field>, flags:
     requires
         flags.len() == fields.len(),
         inv_flags(start, fields, flags, fields.len()),
+        inv_fit(start, fields, flags, fields.len()),
     ensures
         says_flags(start, fields, flags),
 {
@@ -289,6 +463,8 @@ pub(super) proof fn lemma_flags_end(start: Lower<'_>, fields: Seq<Field>, flags:
     ) by {
         let t = h.t;
         assert(flags.take(fields.len() as int) =~= flags);
+        assert(any_static(t, cols, fields));
+        assert(flags_fit(t, cols, fields, flags));
         assert(steps_ask(t, cols, fields, flags, rows));
         assert forall|k: int| 0 <= k < fields.len() implies #[trigger] step_rows_ok(
             t,
@@ -337,7 +513,7 @@ pub(super) proof fn lemma_asks_covers(
     may: spec_fn(Flow) -> bool,
 )
     requires
-        flags.len() == fields.len(),
+        flags_fit(h.t, cols_of(start.env), fields, flags),
         says_flags(start, fields, flags),
         eval_given(h, start, fields),
         any_static(h.t, cols_of(start.env), fields),
@@ -393,7 +569,7 @@ pub(super) proof fn lemma_asks_given(
     may: spec_fn(Flow) -> bool,
 )
     requires
-        flags.len() == fields.len(),
+        flags_fit(h.t, cols_of(start.env), fields, flags),
         says_flags(start, fields, flags),
         eval_given(h, start, fields),
         any_static(h.t, cols_of(start.env), fields),

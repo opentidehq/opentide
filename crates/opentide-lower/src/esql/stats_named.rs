@@ -23,7 +23,7 @@ use super::stages::{Flow, Told, given_fields, last_named, title};
 use super::stats::REPLACED;
 use super::stats_over::same_field;
 #[cfg(verus_keep_ghost)]
-use super::stats_over_proof::alike_cols;
+use super::stats_over_proof::{alike_cols, singles_bounded};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{covers_over, named, over_ready, over_step};
 #[cfg(verus_keep_ghost)]
@@ -95,7 +95,7 @@ pub(super) open spec fn stats_lowered(
         ) ==> stats_given(after, h, then(may, over_step(h.t, kept)), r) && alike_cols(
             cols_of(after.env),
             stats_cols(h.t, cols_of(before.env), kept),
-        )
+        ) && singles_bounded(h.t, cols_of(before.env), kept, cols_of(after.env))
 }
 
 /// Whether a stage can be added to a query that is told so: no `STATS` is being read, and its

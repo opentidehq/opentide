@@ -21,7 +21,7 @@ use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, known_of};
 #[cfg(verus_keep_ghost)]
-use super::flags_proof::says_flags;
+use super::flags_proof::{inv_fit, says_flags};
 #[cfg(verus_keep_ghost)]
 use super::metadata_proof::{
     asks_row, lemma_metadata_push, lemma_others_push, others, writes_metadata,
@@ -377,7 +377,7 @@ impl Lower<'_> {
             final(pipe).order == old(pipe).order,
             cols_of(old(self).env) == closed(Map::empty()) ==> exists|flags: Seq<bool>|
                 #![trigger flags.len()]
-                flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && (forall|h: How| eval_given(h, *old(self), fields@)
+                flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && inv_fit(*old(self), fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, *old(self), fields@)
                     && #[trigger] eval_static(h.t, closed(Map::empty()), fields@, flags) ==> cols_of(final(self).env)
                         == cols_at(h.t, closed(Map::empty()), fields@, flags, fields@.len())) && forall|h: How|
                     #![trigger eval_static(h.t, closed(Map::empty()), fields@, flags)]
@@ -425,7 +425,7 @@ impl Lower<'_> {
             let cols = closed(Map::empty());
             if cols_of(start.env) == cols {
                 let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                    flags.len() == fields@.len() && says_flags(start, fields@, flags) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, cols, fields@, flags)
+                    flags.len() == fields@.len() && says_flags(start, fields@, flags) && inv_fit(start, fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, cols, fields@, flags)
                         ==> cols_of(self.env) == cols_at(h.t, cols, fields@, flags, fields@.len())) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(node, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
                         eval_given(h, start, fields@) && gives(node, h, cols, series, may)
@@ -570,7 +570,7 @@ impl Lower<'_> {
                     let none = closed(Map::empty());
                     if cols_of(start.env) == none {
                         let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                            flags.len() == fields@.len() && says_flags(start, fields@, flags) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, none, fields@, flags)
+                            flags.len() == fields@.len() && says_flags(start, fields@, flags) && inv_fit(start, fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, none, fields@, flags)
                         ==> cols_of(self.env) == cols_at(h.t, none, fields@, flags, fields@.len())) && forall|h: How|
                                 #![trigger eval_static(h.t, none, fields@, flags)]
                                 eval_given(h, start, fields@) && eval_static(h.t, none, fields@, flags)
