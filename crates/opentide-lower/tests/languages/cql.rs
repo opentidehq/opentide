@@ -1061,6 +1061,8 @@ fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
         "groupBy(u, function=[count(), selectLast([n])])",
         "[count(), selectLast(n)]",
         "stats([selectLast(n), selectLast(h)])",
+        "selectLast(n)",
+        "selectLast([n])",
     ] {
         let written = module(query);
         assert_eq!(
