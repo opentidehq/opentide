@@ -847,7 +847,7 @@ pub(super) open spec fn key_values(t: Told, cols: Columns, by: Seq<Field>) -> sp
 }
 
 /// Numbers that go up and are all those below `n` are those, in order.
-proof fn lemma_all_rises(of: Seq<int>, n: nat)
+pub(super) proof fn lemma_all_rises(of: Seq<int>, n: nat)
     requires
         rises(of),
         forall|i: int| of.contains(i) <==> 0 <= i < n,
