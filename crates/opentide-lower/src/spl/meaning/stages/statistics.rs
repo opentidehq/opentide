@@ -51,6 +51,13 @@
 //!   is, is a box.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use super::super::super::plain;
 #[cfg(verus_keep_ghost)]
@@ -1552,11 +1559,13 @@ pub ghost struct Ranked {
     pub fields: Seq<Text>,
     /// The fields after `by`.
     pub by: Seq<Text>,
-    /// The column of the counts, and whether it is there.
+    /// The column of the counts.
     pub count: Text,
+    /// Whether the rows have the column of the counts: `showcount`, true unless given.
     pub has_count: bool,
-    /// The column of the shares, and whether it is there.
+    /// The column of the shares.
     pub percent: Text,
+    /// Whether the rows have the column of the shares: `showperc`, true unless given.
     pub has_percent: bool,
 }
 

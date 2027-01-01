@@ -236,7 +236,8 @@ pub(in crate::spl) open spec fn options_in(of: plain::Stage, names: Seq<Text>) -
             &&& !o.joins
             &&& names.contains(o.name@)
             &&& forall|j: int|
-                0 <= j < of.options@.len() && j != i ==> of.options@[j].name@ != o.name@
+                0 <= j < of.options@.len() && j != i ==> (#[trigger] of.options@[j]).name@
+                    != o.name@
         }
 }
 
@@ -1413,6 +1414,17 @@ pub open spec fn known_names(cols: Layout) -> Seq<Text> {
     cols.known.dom().to_seq()
 }
 
+/// Whether `fillnull` can fill each of these names: it is no pattern and not `_time`, and it can
+/// be written. It is a function of its own: where `names` is bound by an `if`, the trigger would
+/// hold that `if`, and Z3 drops such a trigger.
+pub(in crate::spl) open spec fn all_fillable(cols: Layout, names: Seq<Text>) -> bool {
+    forall|i: int|
+        0 <= i < names.len() ==> !starred(#[trigger] names[i]) && names[i] != "_time"@ && writable(
+            cols,
+            names[i],
+        )
+}
+
 /// `fillnull`: "`coalesce` of the fields named, or of all where the search says which
 /// there are" (`commands.toml`). A pattern among the names, a column of times, `_time`
 /// (Splunk: `eval _time=null() | fillnull _time` shows no `_time`), or `_indextime`
@@ -1434,9 +1446,7 @@ pub(in crate::spl) open spec fn fillnull_command(
             } else {
                 known_names(before.cols).filter(|name: Text| fills(s, name))
             };
-            if (names@.len() > 0 || before.cols.closed) && forall|i: int|
-                0 <= i < listed.len() ==> !starred(#[trigger] listed[i]) && listed[i] != "_time"@
-                    && writable(before.cols, listed[i]) {
+            if (names@.len() > 0 || before.cols.closed) && all_fillable(before.cols, listed) {
                 &&& after.cols == texts_written(before.cols, listed, false)
                 &&& each_row(before, after, |row: Record| filled_all(before.cols, row, listed, v))
             } else {
@@ -2173,8 +2183,11 @@ pub(in crate::spl) open spec fn mvexpand_command(
 // ---- convert
 /// One function of `convert`: what it is, the field it reads, and the field it writes.
 pub ghost struct Converted {
+    /// Whether the function is `ctime`; else it is `num`.
     pub ctime: bool,
+    /// The field that the function reads.
     pub from: Text,
+    /// The field that it writes: the one behind `as`, else the one it reads.
     pub to: Text,
 }
 
