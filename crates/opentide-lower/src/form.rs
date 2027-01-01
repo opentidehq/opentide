@@ -1072,7 +1072,7 @@ pub open spec fn says(self) -> (formal::Json, Option<Seq<char>>) {
             r.1 is None ==> self.says().1 is None,
             self is Int ==> r.0.kind is Int,
     )]
-    fn json(self) -> (Json, Option<&'static str>) {
+    pub(crate) fn json(self) -> (Json, Option<&'static str>) {
         match self {
             Self::Missing => (made(Is::Null), None),
             Self::Bool(b) => (boolean(b), None),
