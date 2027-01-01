@@ -9,6 +9,8 @@ use crate::form::{Agg, Aggregate, Frame, Keys, Limit, Op, Order, Plan, Predicate
 use crate::words::OnEmpty;
 
 use super::elements::flat;
+use super::join::MATCHED;
+use super::texts::chosen_if;
 use super::{Flow, Lowerer};
 use opentide_cql::reading::Call;
 
@@ -135,6 +137,7 @@ impl Lowerer<'_> {
             return false;
         };
         self.node(flow, at, |plan| plan.apply(params, inner, !strict));
+        self.array_or_box(call, flow, &fields, &made, rows, at);
         for name in &made {
             flow.cols.set(name, false);
         }
@@ -154,8 +157,10 @@ impl Lowerer<'_> {
     ) -> Option<(Plan, Vec<String>)> {
         let mut found = Flow::new(table);
         self.node(&mut found, at, |plan| plan.filter(test));
-        // The rows of a reference table have no place, so which are the latest
-        // of too many is the engine's pick, and so is their order.
+        // "The latest nrows are selected", and the rows of a reference table
+        // have no place: where a key has more, what the array holds is the
+        // box's. "Match order may vary" (functions-matchasarray).
+        self.count_matched(&mut found, at);
         let most = Limit::stated(rows);
         self.node(&mut found, at, |plan| {
             plan.keep(most, Keys::None, Order::default())
@@ -182,9 +187,33 @@ impl Lowerer<'_> {
         if aggs.is_empty() {
             return None;
         }
+        let count = self.at(Term::field(MATCHED, None), at);
+        aggs.push(self.at(Aggregate::new(MATCHED, Agg::Any(count)), at));
         self.node(&mut found, at, |plan| {
             plan.group(Keys::None, aggs, OnEmpty::None)
         });
         Some((found.plan, made))
+    }
+
+    /// Each field of the array: the rows', unless the key has more rows than
+    /// `most`, where LogScale is asked what the field holds.
+    fn array_or_box(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        fields: &[String],
+        made: &[String],
+        most: u32,
+        at: ByteSpan,
+    ) {
+        let mut set = Vec::new();
+        for name in made {
+            let asked = self.asked_row(call, flow, name, fields, true, at);
+            let more = self.more_rows(most, at);
+            let value = self.at(Term::field(name, None), at);
+            set.push((name.clone(), self.at(chosen_if(more, asked, value), at)));
+        }
+        let held = vec![MATCHED.to_owned()];
+        self.node(flow, at, |plan| plan.map(set).without(held));
     }
 }
