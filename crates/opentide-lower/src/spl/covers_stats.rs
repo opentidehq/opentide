@@ -173,6 +173,7 @@ proof fn lemma_told_beside(cols: Layout, all: Seq<Asked>)
 
 /// `eventstats count, values(a) as b by h` of events.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn check_eventstats(cols: Layout, of: Stage, items: Seq<Item>)
     requires
         of.name@ == "eventstats"@,

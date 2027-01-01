@@ -401,10 +401,8 @@ pub(in crate::spl) proof fn lemma_full_fits(
         is_row(g, of, beside_cols(cols, by, asks, n), full_row(row, asks, said, n)),
         beside_cols(cols, by, asks, n).elements == cols.elements,
         forall|j: int|
-            0 <= j < n ==> cell(
-                full_row(row, asks, said, n),
-                column_of((#[trigger] asks[j]).name),
-            ) == merged(row, asks[j], said[j]),
+            0 <= j < n ==> cell(full_row(row, asks, said, n), column_of((#[trigger] asks[j]).name))
+                == merged(row, asks[j], said[j]),
         forall|c: Text|
             (forall|j: int| 0 <= j < n ==> column_of((#[trigger] asks[j]).name) != c)
                 ==> #[trigger] cell(full_row(row, asks, said, n), c) == cell(row, c),
@@ -535,10 +533,8 @@ pub(in crate::spl) proof fn lemma_seeming_row(
     super::pins::lemma_places_read(cols);
     lemma_time_names();
     assert(is_read("_time"@) && is_read("_indextime"@));
-    assert forall|name: Text| #[trigger] super::meaning::field(y, name) == super::meaning::field(
-        x,
-        name,
-    ) by {
+    assert forall|name: Text| #[trigger]
+        super::meaning::field(y, name) == super::meaning::field(x, name) by {
         assert(is_read(place_of(cols, name)));
     }
     assert(super::held::laid_out(y)) by {
@@ -618,7 +614,9 @@ proof fn lemma_one_row(
     let names = names_of(asks).map_values(|name: Text| column_of(name));
     assert forall|j: int| 0 <= j < n implies one(cell(now, column_of((#[trigger] asks[j]).name)))
         == one(merged(row, asks[j], said[j])) && (cell(now, column_of(asks[j].name)) is Missing
-        <==> merged(row, asks[j], said[j]) is Missing) && names.contains(column_of(asks[j].name)) by {
+        <==> merged(row, asks[j], said[j]) is Missing) && names.contains(
+        column_of(asks[j].name),
+    ) by {
         lemma_column_of(asks[j].name, asks[j].name);
         assert(is_read(column_of(asks[j].name)));
         assert(names[j] == column_of(asks[j].name));
@@ -711,8 +709,8 @@ proof fn lemma_column_honest(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, j: i
     reveal(beside_column);
     let a = asks[j];
     assert(is_told(cols, a) && is_written(cols, by, a));
-    assert forall|i: int|
-        0 <= i < asks.len() && (#[trigger] asks[i]).name == a.name implies i == j by {
+    assert forall|i: int| 0 <= i < asks.len() && (#[trigger] asks[i]).name == a.name implies i
+        == j by {
         assert(names_of(asks)[i] == asks[i].name);
         assert(names_of(asks)[j] == a.name);
     }
@@ -720,12 +718,20 @@ proof fn lemma_column_honest(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, j: i
 
 /// What is known of the columns after is what the meaning allows.
 #[verifier::spinoff_prover]
-proof fn lemma_written_over(g: Ground, of: Whole, cols: Layout, by: Seq<Text>, asks: Seq<Asked>, after: Flow)
+proof fn lemma_written_over(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    after: Flow,
+)
     requires
         cols.elements == Map::<Text, Text>::empty(),
         told_beside(cols, by, asks),
         after.cols == beside_cols(cols, by, asks, asks.len()),
-        forall|i: int| 0 <= i < after.rows.len() ==> is_row(g, of, after.cols, #[trigger] after.rows[i]),
+        forall|i: int|
+            0 <= i < after.rows.len() ==> is_row(g, of, after.cols, #[trigger] after.rows[i]),
     ensures
         written_over(
             cols,
@@ -763,8 +769,9 @@ proof fn lemma_written_over(g: Ground, of: Whole, cols: Layout, by: Seq<Text>, a
             assert(asks[j].name == "_indextime"@);
         }
     }
-    assert forall|name: Text| names.contains(name) <==> exists|j: int|
-        0 <= j < n && (#[trigger] asks[j]).name == name by {
+    assert forall|name: Text|
+        names.contains(name) <==> exists|j: int|
+            0 <= j < n && (#[trigger] asks[j]).name == name by {
         if names.contains(name) {
             let j = choose|j: int| 0 <= j < names.len() && names[j] == name;
             assert(asks[j].name == name);
@@ -775,9 +782,8 @@ proof fn lemma_written_over(g: Ground, of: Whole, cols: Layout, by: Seq<Text>, a
         }
     }
     assert(to.known.dom() =~= cols.known.dom().union(names.to_set()));
-    assert forall|name: Text| #[trigger] to.known.contains_key(name) && names.contains(
-        name,
-    ) implies honest(
+    assert forall|name: Text| #[trigger]
+        to.known.contains_key(name) && names.contains(name) implies honest(
         to.known[name],
         (may_have(cols, name) ==> known_of(cols, name).kind is Str) && forall|j: int|
             0 <= j < asks.len() && (#[trigger] asks[j]).name == name ==> copies_made_text(
@@ -808,6 +814,7 @@ proof fn lemma_written_over(g: Ground, of: Whole, cols: Layout, by: Seq<Text>, a
 
 /// A table of such rows is what `eventstats` gives.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub(in crate::spl) proof fn lemma_eventstats(
     g: Ground,
     of: Whole,

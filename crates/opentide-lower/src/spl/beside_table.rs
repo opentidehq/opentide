@@ -305,8 +305,13 @@ proof fn lemma_full_was(
     hide(merged);
     let (s, n) = (asks_of(g, whole), asks.len());
     let said = choose|said: Seq<Value>| #[trigger]
-        is_given_beside(s, cols, by, asks, a, a[i], said) && seems(now, full_row(a[i], asks, said, n));
-    assert forall|j: int| 0 <= j < asks.len() implies is_unordered((#[trigger] asks[j]).function) by {
+        is_given_beside(s, cols, by, asks, a, a[i], said) && seems(
+            now,
+            full_row(a[i], asks, said, n),
+        );
+    assert forall|j: int| 0 <= j < asks.len() implies is_unordered(
+        (#[trigger] asks[j]).function,
+    ) by {
         reveal(told_beside);
         assert(is_told(cols, asks[j]));
     }
@@ -514,8 +519,8 @@ pub(in crate::spl) proof fn lemma_columns_once(asks: Seq<Asked>)
         ask_columns(asks).len() == asks.len(),
 {
     let names = ask_columns(asks);
-    assert forall|i: int, j: int| 0 <= i < names.len() && 0 <= j < names.len() && i != j implies names[i]
-        != names[j] by {
+    assert forall|i: int, j: int|
+        0 <= i < names.len() && 0 <= j < names.len() && i != j implies names[i] != names[j] by {
         lemma_column_of(asks[i].name, asks[j].name);
         assert(names_of(asks)[i] == asks[i].name);
         assert(names_of(asks)[j] == asks[j].name);
@@ -524,6 +529,7 @@ pub(in crate::spl) proof fn lemma_columns_once(asks: Seq<Asked>)
 
 /// What the window gives after one table is what the stage gives.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_direct_given(
     whole: Whole,
     stage: Stage,
@@ -590,20 +596,15 @@ proof fn lemma_direct_given(
 }
 
 /// A row with the aggregates in their own columns is one that an expression may be asked of.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_direct_fit(whole: Whole, cols: Layout, by: Seq<Text>, asks: Seq<Asked>)
     requires
         cols.elements == Map::<Text, Text>::empty(),
         told_beside(cols, by, asks),
         forall|j: int| 0 <= j < asks.len() ==> is_plain_write(cols, by, #[trigger] asks[j]),
     ensures
-        all_fit(
-            whole,
-            cols,
-            by,
-            asks,
-            ask_columns(asks),
-            beside_cols(cols, by, asks, asks.len()),
-        ),
+        all_fit(whole, cols, by, asks, ask_columns(asks), beside_cols(cols, by, asks, asks.len())),
 {
     hide(asks_of);
     hide(is_row);
@@ -847,8 +848,8 @@ proof fn lemma_back_row(
     let all = ask_columns(asks);
     assert(names_of(asks).no_duplicates());
     lemma_columns_once(asks);
-    assert forall|i: int, j: int| 0 <= i < j < set.len() implies (#[trigger] set[i]).0
-        != (#[trigger] set[j]).0 by {
+    assert forall|i: int, j: int| 0 <= i < j < set.len() implies (#[trigger] set[i]).0 != (
+    #[trigger] set[j]).0 by {
         assert(all[i] == set[i].0 && all[j] == set[j].0);
     }
     assert forall|j: int| 0 <= j < asks.len() implies super::held::is_flat(
@@ -916,12 +917,7 @@ proof fn lemma_back_fits(
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] set[j]).0 == column_of(asks[j].name),
         is_among(beside_of(whole, cols, by, asks, names, cols, may), g, cols, row),
     ensures
-        is_row(
-            g,
-            whole,
-            beside_cols(cols, by, asks, asks.len()),
-            made_back(names, asks, set, row),
-        ),
+        is_row(g, whole, beside_cols(cols, by, asks, asks.len()), made_back(names, asks, set, row)),
 {
     hide(asks_of);
     hide(is_row);
@@ -935,8 +931,15 @@ proof fn lemma_back_fits(
     let f = choose|f: Flow| #[trigger] less(g, f) && f.cols == cols && f.rows.contains(row);
     let i = choose|i: int| 0 <= i < f.rows.len() && f.rows[i] == row;
     let was = choose|was: Flow| #[trigger]
-        may(g, was) && was.cols == cols && f.cols == cols && rows_in(g, whole, was)
-            && sits_beside(s, cols, by, asks, names, was.rows, f.rows);
+        may(g, was) && was.cols == cols && f.cols == cols && rows_in(g, whole, was) && sits_beside(
+            s,
+            cols,
+            by,
+            asks,
+            names,
+            was.rows,
+            f.rows,
+        );
     assert(sits(s, cols, by, asks, names, was.rows, was.rows[i], f.rows[i]));
     assert(is_row(g, whole, was.cols, was.rows[i]));
     let said = choose|said: Seq<Value>| #[trigger]
@@ -950,6 +953,7 @@ proof fn lemma_back_fits(
 
 /// What the `map` gives after one table is what the stage gives.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_back_given(
     whole: Whole,
     stage: Stage,
@@ -1004,8 +1008,15 @@ proof fn lemma_back_given(
     lemma_told(cols, stage, counts);
     let some = loosely(may);
     let old = choose|was: Flow| #[trigger]
-        some(g, was) && was.cols == cols && f.cols == cols && rows_in(g, whole, was)
-            && sits_beside(s, cols, by, asks, names, was.rows, f.rows);
+        some(g, was) && was.cols == cols && f.cols == cols && rows_in(g, whole, was) && sits_beside(
+            s,
+            cols,
+            by,
+            asks,
+            names,
+            was.rows,
+            f.rows,
+        );
     let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(old, was);
     assert forall|i: int| 0 <= i < old.rows.len() implies is_full(
         s,
@@ -1220,12 +1231,10 @@ proof fn lemma_back_all(
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
     let less = beside_of(whole, cols, by, asks, names, cols, loosely(may));
     let made = back_made(names, asks, set);
-    assert forall|g: Ground, f: Flow| #[trigger] less(g, f) implies given(
-        whole,
-        stage,
-        first,
-        may,
-    )(g, made_flow(g, made, after, f)) by {
+    assert forall|g: Ground, f: Flow| #[trigger] less(g, f) implies given(whole, stage, first, may)(
+        g,
+        made_flow(g, made, after, f),
+    ) by {
         let r = made_flow(g, made, after, f);
         assert forall|i: int| 0 <= i < f.rows.len() implies #[trigger] r.rows[i] == made_back(
             names,
@@ -1417,13 +1426,8 @@ proof fn lemma_order_stays(
             is_given(me, mid, may, g, row) && 0 <= k < keys@.len() && names_field(
                 (#[trigger] keys@[k]).0.formal(),
                 name,
-            ) ==> column_at(
-                Value::Map(#[trigger] back_made(names, asks, set)(g, row)),
-                name,
-            ) == #[trigger] column_at(
-                Value::Map(row),
-                name,
-            ),
+            ) ==> column_at(Value::Map(#[trigger] back_made(names, asks, set)(g, row)), name)
+                == #[trigger] column_at(Value::Map(row), name),
 {
     hide(made_row);
     let drop = means::Naming { names, like: Seq::empty() };
@@ -1441,8 +1445,8 @@ proof fn lemma_order_stays(
             let all = ask_columns(asks);
             lemma_columns_once(asks);
             assert(is_plain_row(row));
-            assert forall|i: int, j: int| 0 <= i < j < set.len() implies (#[trigger] set[i]).0
-                != (#[trigger] set[j]).0 by {
+            assert forall|i: int, j: int| 0 <= i < j < set.len() implies (#[trigger] set[i]).0 != (
+            #[trigger] set[j]).0 by {
                 assert(all[i] == set[i].0 && all[j] == set[j].0);
             }
             assert forall|j: int| 0 <= j < set.len() implies super::held::is_flat(
