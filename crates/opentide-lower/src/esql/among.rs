@@ -141,8 +141,12 @@ impl Lower<'_> {
         r
     }
 
-    /// `x IN (FROM …)`: a query is asked of the engine, as the whole query is.
-    // unproved(pending #5242)
+    /// `x IN (FROM …)`: whether the value is in the one column that the query gives.
+    // unproved(pending #5242): the values of that column are what the query gives, for which
+    // `in_subquery` (`stats.rs`) writes a plan of its own. The proof needs that plan's
+    // contract (`Lower::subquery`, as `whole` has it of a query) and ties it to
+    // `meaning::one_column`, which is uninterpreted. Until then `fits::waits` leaves every
+    // `InQuery` out of the theorem.
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
