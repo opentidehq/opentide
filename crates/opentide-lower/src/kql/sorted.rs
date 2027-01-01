@@ -122,6 +122,12 @@ pub(in crate::kql) open spec fn by_each(one: Each) -> spec_fn(Seq<Record>) -> Ro
     |rows: Seq<Record>| row_by_row(rows.len(), one(rows))
 }
 
+/// Whether an expression is a column of the table, by its name: such a key comes to a value
+/// at every row, so no order of the rows changes which row stops a sort first.
+pub(in crate::kql) open spec fn is_column(t: Tabled, e: Expr) -> bool {
+    e.says matches Says::Name(n) && found(t.columns, n.text@) is Some
+}
+
 /// Whether a stage makes the same of rows that come in another order.
 pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool {
     match s.is {
@@ -140,6 +146,9 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         // It gives one row of each that are the same, however they come. The columns that it
         // lists are items, as `project`'s are.
         Does::Distinct(star, _) => star || (!gives_many(s) && alone(items_each(q, t, s))),
+        // It sorts the rows anew: the first of them in the order of its key, whatever order
+        // they had, and of rows tied any.
+        Does::Top(_, by) => by matches Some(by) && by.by matches Some(e) && is_column(t, e),
         _ => false,
     }
 }
@@ -1171,6 +1180,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         Does::Count(name) => lemma_count_along(has, may, name@),
         Does::Sort(_) => lemma_sort_along(q, has, may, s),
         Does::Distinct(..) => after::lemma_distinct_along(q, has, may, s),
+        Does::Top(..) => after::lemma_top_along(q, has, may, s),
         _ => {},
     }
 }
