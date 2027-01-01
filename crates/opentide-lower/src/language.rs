@@ -336,7 +336,7 @@ mod tests {
             assert!(module.contains("{\"const\":\"k\""), "{language}: {module}");
         }
         let read = lower("kql", "T | where b matches regex 'a+'", &Given::default());
-        assert!(read.is_ok_and(|of| of.unread.is_empty() && of.module.write().contains("re2")));
+        assert!(read.is_ok_and(|of| of.unread.is_empty() && of.module.write().contains("kusto")));
         // Two groups of one pattern are two questions.
         let two = lower(
             "spl",

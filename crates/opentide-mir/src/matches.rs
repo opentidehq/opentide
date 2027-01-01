@@ -304,7 +304,9 @@ pub(crate) fn every(
                 budget.hold(size)?;
                 out.push(Found { start: at, end });
                 proof! { assert(founds(out@) =~= founds(was).push(found_of(out@.last()))); }
-            } else if !(matches!(dialect, Dialect::Re2 | Dialect::Rust) && is_at(last, at)) {
+            } else if !(matches!(dialect, Dialect::Re2 | Dialect::Kusto | Dialect::Rust)
+                && is_at(last, at))
+            {
                 next = Turn {
                     at,
                     by: false,
