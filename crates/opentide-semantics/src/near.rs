@@ -395,7 +395,7 @@ pub proof fn lemma_term(
         Term::Scalar(plan, name, params) => {
             lemma_scalar(w, v, *plan, name, params, a, b, columns, sides);
         },
-        Term::Row => {
+        Term::Row | Term::Columns => {
             assert(asks(of, None).within(columns)) by {
                 reveal(good);
             }
