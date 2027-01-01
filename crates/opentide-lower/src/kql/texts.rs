@@ -68,7 +68,6 @@ use super::element::nth;
 #[cfg(verus_keep_ghost)]
 use super::element::{is_element, lemma_picked_means, picked};
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 use super::json_path::{is_a_step, is_at_path, reads_path};
 #[cfg(verus_keep_ghost)]
 use super::list_slice::{
@@ -144,15 +143,9 @@ use opentide_semantics::form::{Readers, function_form, only, readers, term_form}
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call as semantics_call, function as semantics_function};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{failed, origin_given, reads_lists, some_list, some_missing};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::grammar::read_json;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::kept::lemma_lacks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::term;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::OnFail;
 #[cfg(verus_keep_ghost)]
 use reads::{
     constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,

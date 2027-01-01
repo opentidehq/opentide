@@ -28,6 +28,8 @@ use super::clauses::written_of;
 use super::compare::Compare;
 #[cfg(verus_keep_ghost)]
 use super::compare::swapped;
+#[cfg(verus_keep_ghost)]
+use super::expr::only_told;
 use super::fields::{self, Raw, Source};
 #[cfg(verus_keep_ghost)]
 use super::given::{gives_field, used_told};
@@ -1492,14 +1494,7 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= parts.events@.len(),
-                self.inputs == old(self).inputs,
-                self.outcomes == old(self).outcomes,
-                self.keys == old(self).keys,
-                self.placeholders == old(self).placeholders,
-                self.profile == old(self).profile,
-                self.quantified == old(self).quantified,
-                self.rows == old(self).rows,
-                self.search == old(self).search,
+                only_told(*old(self), *self),
                 pointed(conjuncts@) == all_conjuncts(parts.events@, n as int),
             decreases parts.events@.len() - n,
         ))]
@@ -1525,14 +1520,7 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= conjuncts@.len(),
-                self.inputs == old(self).inputs,
-                self.outcomes == old(self).outcomes,
-                self.keys == old(self).keys,
-                self.placeholders == old(self).placeholders,
-                self.profile == old(self).profile,
-                self.quantified == old(self).quantified,
-                self.rows == old(self).rows,
-                self.search == old(self).search,
+                only_told(*old(self), *self),
             decreases conjuncts@.len() - n,
         ))]
         while n < conjuncts.len() {
@@ -1611,8 +1599,8 @@ pub(super) open spec fn is_bare(l: Lowering, none: Events) -> bool {
     &&& none.pairs@.len() == 0 && none.wheres@.len() == 0
 }
 
-/// Whether `had` is what `Lowering::definitions` has made of the lines, in a lowering with the
-/// inputs, the outcomes and the placeholders of `l`, with nothing there before.
+/// Whether `had` is what `Lowering::definitions` has made of the lines, in the lowering `l` with
+/// nothing more than what its session was told, and with nothing there before.
 pub(super) open spec fn defined_from(
     l: Lowering,
     from: Lowering,
@@ -1622,10 +1610,7 @@ pub(super) open spec fn defined_from(
     none: Events,
     had: Events,
 ) -> bool {
-    &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.keys == l.keys
-        && from.placeholders == l.placeholders
-    &&& from.profile == l.profile && from.quantified == l.quantified && from.rows == l.rows
-        && from.search == l.search
+    &&& only_told(l, from)
     &&& is_bare(l, none)
     &&& definitions_told(from, mid, lines, said, none, had)
 }

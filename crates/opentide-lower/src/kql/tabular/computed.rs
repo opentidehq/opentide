@@ -405,6 +405,7 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
+        later: Vec::new(),
         shown: same_names(&of.shown),
     }
 }
@@ -493,7 +494,7 @@ impl Kql<'_> {
             proof! { assert(is_computed(columns, of.lists@[i as int])); }
             if let Some((name, value)) = named_value(&of.lists[i].0) {
                 proof_decl! { let ghost (k1, row1, sofar, before) = (*self, row, made, set@); }
-                let one = self.term(value, &mut row);
+                let one = self.stored(value, &mut row, false);
                 proof_decl! { let ghost both = one; }
                 proof! {
                     assert(values[i as int] == *value);
@@ -594,6 +595,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
             shown: BTreeSet::new(),
         }
     }

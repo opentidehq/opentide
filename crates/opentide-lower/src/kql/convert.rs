@@ -1592,6 +1592,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 )]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
+        || under(term.draft(), "held").is_some()
         || under(term.draft(), "const").is_some()
         || under(term.draft(), "row").is_some()
 }
@@ -1710,7 +1711,10 @@ pub(super) open spec fn exact(of: formal::Json) -> bool
             None => true,
         },
         None => match get(of, "call"@) {
-            None => get(of, "const"@) is Some || get(of, "box"@) is Some,
+            None => get(of, "held"@) is Some || get(of, "const"@) is Some || get(
+                of,
+                "box"@,
+            ) is Some,
             Some(formal::Json::Str(name)) => keeps_lists(name) || (name == "coalesce"@ && match get(
                 of,
                 "args"@,
@@ -1790,7 +1794,8 @@ proof fn lemma_member_below(of: Seq<(Text, formal::Json)>, name: Text)
 } // verus!
 
 /// Whether a list of one is told from its element: what makes a list or takes a
-/// part of a value gives it as it is, and a column does not.
+/// part of a value gives it as it is, and so does a column read as it stands
+/// ([`Term::held`]); a column read as a field does not.
 #[verus_spec(r =>
     ensures
         r == exact(json(*of)),
@@ -1802,7 +1807,9 @@ pub(super) fn is_exact(of: &Json) -> bool {
         return cases_are_exact(cases) && else_is_exact(of);
     }
     let Some(name) = under(of, "call") else {
-        return under(of, "const").is_some() || under(of, "box").is_some();
+        return under(of, "held").is_some()
+            || under(of, "const").is_some()
+            || under(of, "box").is_some();
     };
     let Is::Str(name) = &name.kind else {
         return false;

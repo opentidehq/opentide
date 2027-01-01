@@ -281,6 +281,7 @@ pub(super) proof fn lemma_total_asked(
         shallow(of, depth),
     ensures
         a.name == column && a.condition is None && !a.each,
+        a.order is None && a.estimate is None,
         forall|e: Env| #[trigger] is_agg_of(e, is.search, name, a),
         a.of matches Some(x) && forall|q: Asked, w: World, s: Scope|
             #![trigger fits(is, Level::Above, q, w, s), value(q, of, 0)]
@@ -575,6 +576,7 @@ pub(super) proof fn lemma_total_reads(
         says_aggregate(made.formal(), a),
     ensures
         a.name == column && a.condition is None && !a.each,
+        a.order is None && a.estimate is None,
         forall|e: Env| #[trigger] is_agg_of(e, is.search, name, a),
         a.of matches Some(x) && forall|q: Asked, w: World, s: Scope|
             #![trigger fits(is, Level::Above, q, w, s), meant(q, of, depth, None)]

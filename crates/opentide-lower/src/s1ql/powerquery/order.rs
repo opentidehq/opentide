@@ -133,10 +133,10 @@ fn is_read_from(name: &str, column: &str) -> bool {
     true
 }
 
-/// A name of the lowering's is read from no column of a query's.
 #[cfg(verus_keep_ghost)]
 verus! {
 
+/// A name of the lowering's is read from no column of a query's.
 proof fn lemma_own_unread(name: Seq<char>, column: Seq<char>)
     requires
         name.len() > 0 && name[0] == '$',

@@ -764,7 +764,7 @@ pub(super) proof fn lemma_finding(
         names.len(),
         |k: int| (names[k], said[k]),
     )) by {
-        assert forall|k: int| 0 <= k < names.len() implies aggs[k].name == names[k] by {
+        assert forall|k: int| 0 <= k < names.len() implies aggs[k].name == #[trigger] names[k] by {
             assert(is_gathering(aggs[k], names[k]));
         }
     }

@@ -1292,7 +1292,7 @@ pub proof fn lemma_column_places(pieces: Seq<Piece>, n: nat)
         assert(b.filter(column).len() == less.len()) by {
             assert(column_names(b).len() == less.map_values(name).len());
         }
-        assert forall|j: int| 0 <= j < column_names(a).len() implies column_names(a)[j]
+        assert forall|j: int| 0 <= j < column_names(a).len() implies #[trigger] column_names(a)[j]
             == places.map_values(name)[j] by {
             if j < less.len() {
                 assert(column_names(b)[j] == less.map_values(name)[j]);
