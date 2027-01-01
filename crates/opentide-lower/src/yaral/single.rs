@@ -799,6 +799,7 @@ pub(super) proof fn lemma_lone_windows(
     ensures
         says_plan(whole.from, r.0),
         within(r.1, at),
+        table(w, r.0, r.1) is Err ==> table(w, p, at) is Err,
         are_behind(j, whole.mid, whole.steps),
         are_steps(whole.then, whole.steps, false, whole.tail, whole.counted),
         table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && are_rows_of(

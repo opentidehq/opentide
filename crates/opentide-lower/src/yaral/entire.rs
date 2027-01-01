@@ -1033,6 +1033,7 @@ pub(super) proof fn lemma_query_windows(
         are_steps(whole.then, whole.steps, false, whole.tail, whole.counted),
         says_plan(whole.from, r.0),
         within(r.1, at),
+        table(w, r.0, r.1) is Err ==> table(w, p, at) is Err,
         table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && are_rows_of(
             read,
             ctx,

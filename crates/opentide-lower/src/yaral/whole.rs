@@ -506,6 +506,7 @@ pub(super) proof fn lemma_whole_groups(
         are_keys(whole.l, keys, whole.bounds, r.0),
         says_plan(whole.from, r.1),
         within(r.2, at),
+        table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,
         table(w, r.1, r.2) matches Ok(rows) ==> forall|
             windows: Seq<Option<Span>>,
             members: Seq<Member>,

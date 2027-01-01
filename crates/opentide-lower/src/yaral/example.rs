@@ -23,7 +23,6 @@ use super::clauses::timed_unsplit;
 use super::conditions::lines_covered;
 use super::exists::denies_none;
 use super::fits::input_of;
-use super::joins::all_there;
 use super::lines::are_lines;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
@@ -34,7 +33,7 @@ use super::ordinary::ordinary_lines;
 use super::query::{Read, has_joins};
 use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told};
 use super::ruled::{is_asked, is_fed_so};
-use super::started::{is_new, joins_two, names_plain, starts_plainly};
+use super::started::{asks_each, is_new, joins_two, names_plain, starts_plainly};
 use super::stood::{keeps_case, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
 use super::zero::zeros_listed;
@@ -43,7 +42,6 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::value::Text;
-use vstd::std_specs::btree::btree_set_inv;
 
 verus! {
 
@@ -167,15 +165,13 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& window_of(ctx.query) == Some(
         asked,
     )
-    // The lowering: `Lowering::scan` finds the two events alone, no one of them may be absent, each
+    // The lowering: `Lowering::scan` finds the two events alone, each
     // has a time, no test asks for a value, and no thing of `match` is an entity's type or the like.
     &&& input_of(made.first, a.of@) matches Some(n) && 0 <= n <= usize::MAX
     &&& input_of(made.first, b.of@) matches Some(n) && 0 <= n <= usize::MAX
     &&& input_of(made.first, ip) is None
     &&& !made.first.outcomes.has(ip)
     &&& has_function(made.first, "count"@)
-    &&& all_there(made.last)
-    &&& btree_set_inv(&made.first.optional)
     &&& timed_unsplit(made.first)
     &&& !says_values(of.l, ctx.query)
     &&& zeros_listed(
@@ -218,6 +214,7 @@ proof fn lemma_lines_asked(
         ordinary_lines(query),
         starts_plainly(query),
         joins_two(query),
+        asks_each(query),
         names_plain(query),
         match_by(query).len() > 0,
         match_by(query)[0].is is Variable,

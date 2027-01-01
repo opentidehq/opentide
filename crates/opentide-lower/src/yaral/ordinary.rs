@@ -278,6 +278,7 @@ pub(super) open spec fn made_right(m: Made, query: Query) -> bool {
     &&& m.at.no_duplicates()
     &&& is_bare(m.was, m.none)
     &&& defined_by(m.was, m.mid, m.is, m.lines, m.none, m.had, m.sides, m.steps, m.by)
+    &&& m.by.said == query.condition@
     &&& proved_in(m.mid)
     &&& steps_covered(m.mid, m.lines, m.sides, m.steps)
     &&& sorts(m.lines, m.used, m.lines.len() as int, m.had, m.now, m.sorting)
@@ -2462,7 +2463,7 @@ pub(super) proof fn lemma_events_made(
 )
     requires
         only_filters(r, last),
-        are_sorted(l, is, query.events@, r),
+        are_sorted(l, is, query.events@, query.condition@, r),
         proved_in(l),
         l.inputs@.len() > 0,
         l.placeholders.entries().len() == 0,
@@ -2473,10 +2474,8 @@ pub(super) proof fn lemma_events_made(
     ensures
         exists|m: Made| #[trigger]
             made_right(m, query) && m.l == is && m.now == r && m.last == last && m.was.inputs
-                == l.inputs && m.was.rows == l.rows && m.was.search == l.search && finds_inputs(
-                m.was,
-                query,
-            ),
+                == l.inputs && m.was.rows == l.rows && m.was.search == l.search && m.was.profile
+                == l.profile && finds_inputs(m.was, query),
 {
     hide(covered_truth);
     hide(line_covered);
@@ -2491,17 +2490,18 @@ pub(super) proof fn lemma_events_made(
         used: Seq<bool>,
         had: Events,
     | #[trigger]
-        sorted_from(l, mid, is, query.events@, lines, used, had, r);
+        sorted_from(l, mid, is, query.events@, query.condition@, lines, used, had, r);
     let at = lemma_sorted_query(l, mid, is, query, lines, used, had, r);
     let (from, none) = choose|from: Lowering, none: Events| #[trigger]
-        defined_from(l, from, mid, lines, none, had);
+        defined_from(l, from, mid, lines, query.condition@, none, had);
     let (marked, sides, steps, by) = choose|
         marked: Lowering,
         sides: Seq<Side>,
         steps: Seq<Step>,
         by: Writing,
     | #[trigger]
-        defined_by(from, marked, mid, lines, none, had, sides, steps, by);
+        defined_by(from, marked, mid, lines, none, had, sides, steps, by) && by.said
+            == query.condition@;
     let sorting = choose|sorting: Sorting| #[trigger]
         sorts(lines, used, lines.len() as int, had, r, sorting) && (lines_covered(mid, lines, used)
             ==> sorted_told(mid, is, lines, had, r, sorting) && reads_right(
@@ -2625,7 +2625,7 @@ pub(super) proof fn lemma_login_rule(
         proved_in(l),
         l.inputs@.len() > 0,
         l.placeholders.entries().len() == 0,
-        are_sorted(l, is, query.events@, r),
+        are_sorted(l, is, query.events@, query.condition@, r),
         only_filters(r, last),
     ensures
         plain_lines(query),

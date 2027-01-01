@@ -25,18 +25,21 @@
 //! That the window of `match` is lowered and is no box is proved (`Lowering::keeps_windows`), for a
 //! tumbling or hopping window of some seconds.
 //!
+//! The premises here are of the states of the lowering that `assemble` says there are
+//! (`query::assembled`), and alone say nothing of the plan that it returns: `yaral::returned` has the
+//! theorem that asks nothing of them.
+//!
 //! What stays a premise is of two kinds. Of the code: that the lowering's inputs have a time and
 //! none is a stage's rows (`clauses::timed_unsplit`: a query of one stage that reads events), that
 //! a query without `match` does not group (`!made.grouped`, by `Lowering::aggregates`), neither of
 //! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
-//! for which the joined rows are tested (`whole::says_values`), that it takes no event for one that
-//! may be absent (`joins::all_there`) and keeps its set of those as the standard library does
-//! (`btree_set_inv`), that the filters of the zero values are the right ones
+//! for which the joined rows are tested (`whole::says_values`), that the filters of the zero values are the right ones
 //! (`ordinary::zeros_right`), and that the columns of the placeholders have a value on each row
 //! (`handing::is_put`). Of the world ([`is_fed`], `entire::group_reads`): what the source gives,
 //! how large it is, and the types of the fields.
 //!
-//! What was one and is proved: no box for windows without events stands beside the groups of a
+//! What was one and is proved: no event is taken for one that may be absent where `condition` asks
+//! for one of each variable (`started::asks_each`, asked of the query), no box for windows without events stands beside the groups of a
 //! rule that asks for an event (`exists::denies_none`, asked of tumbling windows alone), the columns of an input are of the
 //! placeholders that its lines give it, and no line gives one to two inputs; the lowering finds the
 //! inputs of the query and tells them apart by their names, its joins are plain, and it groups
@@ -50,7 +53,6 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value};
 use opentide_yaral::reading::{Part, Query, Window as Matched};
 use vstd::prelude::*;
-use vstd::std_specs::btree::btree_set_inv;
 
 use super::Lowering;
 use super::absently::lemma_whole_over;
@@ -74,7 +76,6 @@ use super::group_row::{comes_before, in_turn};
 use super::grouped::Aim;
 use super::grouping::are_keys;
 use super::handing::{is_put, lemma_given_apart, lemma_put_placed};
-use super::joins::all_there;
 use super::joint::named_apart;
 use super::kept_once::are_kept_ids;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
@@ -98,7 +99,7 @@ use super::single::{
 };
 use super::spans::Lie;
 use super::started::{
-    is_new, joins_some, lemma_groups, lemma_named_apart, names_plain, starts_plainly,
+    asks_each, is_new, joins_some, lemma_groups, lemma_named_apart, names_plain, starts_plainly,
 };
 use super::stood::{all_given, plain_lines, plain_query};
 use super::tail::After;
@@ -594,13 +595,9 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
         ctx.query.condition@,
     )
     // No block without events is a group: only a tumbling window has those.
-    &&& asked.kind is Tumbling ==> denies_none(
+    &&& asked.kind is Tumbling ==> denies_none(ctx.query)
+    &&& asks_each(
         ctx.query,
-    )
-    // The lowering, where its code is not proved.
-    &&& all_there(made.last)
-    &&& btree_set_inv(
-        &made.first.optional,
     )
     // A window of `match` that is tumbling or hopping, and inputs with a time and no stage.
     &&& asked.kind is Tumbling || asked.kind is Hop
@@ -812,6 +809,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         of.tail.len() == 0,
         says_plan(of.from, r.0),
         within(r.1, at),
+        table(w, r.0, r.1) is Err ==> table(w, p, at) is Err,
         in_turn(ctx.query.outcome@, r.2),
         table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && are_rows_of(
             made.last,
@@ -952,7 +950,7 @@ proof fn lemma_asked_window<'a, 's, 'p>(
 
 /// A query whose `match` lists a placeholder groups, and no later stage stands on it.
 #[verifier::spinoff_prover]
-proof fn lemma_asked_groups<'a, 's, 'p>(
+pub(super) proof fn lemma_asked_groups<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     of: Whole<'a, 's>,
     made: Made<'a, 's>,
@@ -1014,6 +1012,7 @@ pub(super) proof fn lemma_rule_gives<'a, 's, 'p>(
     ensures
         says_plan(of.from, r.0),
         within(r.1, at),
+        table(w, r.0, r.1) is Err ==> table(w, p, at) is Err,
         table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && rows_allowed(
             made.last,
             ctx,
@@ -1183,12 +1182,11 @@ pub(super) open spec fn is_asked_all<'a, 's, 'p>(
     &&& window_of(ctx.query) is None
     &&& in_turn(ctx.query.outcome@, 0)
     &&& are_lines(made.first, ctx.query.outcome@, false)
-    &&& lines_covered(
-        ctx.query.condition@,
+    &&& lines_covered(ctx.query.condition@)
+    &&& asks_each(
+        ctx.query,
     )
     // The lowering, where its code is not proved.
-    &&& all_there(made.last)
-    &&& btree_set_inv(&made.first.optional)
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
     &&& !made.grouped

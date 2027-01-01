@@ -4,7 +4,7 @@
 //!
 //! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
 //! and `condition` make of the lines of the query, in their order, by the keys, the window and
-//! the lowering that `read_first` gives (`is_made_of`), which reads the lines of `events` by
+//! the lowering that `read_first` gives (`assembled`), which reads the lines of `events` by
 //! `Lowering::events` (`is_read`), and its joined rows are made of these (`has_joins`); `scan` makes one input of each
 //! variable that the query reads and `named_first` changes only the names beside it
 //! (`started::names_first`); and what `match_names`, `assignment` and `bare_variable` read. Whether a `$e`, an `#e` or a
@@ -17,6 +17,8 @@ use super::spelled::written_of_path;
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
@@ -773,7 +775,7 @@ pub(super) open spec fn read_by(
     read: Read,
 ) -> bool {
     &&& names_first(before, query, first, read.names@)
-    &&& are_sorted(first, then, query.events@, read.events)
+    &&& are_sorted(first, then, query.events@, query.condition@, read.events)
     &&& groups_first(then, query, after, read.names@, read.rest, read.grouped)
 }
 
@@ -789,18 +791,8 @@ pub(super) open spec fn is_read(
 }
 
 /// Whether the lowering before `outcome`, the keys, the window and whether the query groups are
-/// those that `Lowering::read_first` gave of the query.
-pub(super) open spec fn is_made_of(before: Lowering, made: Made, query: Query) -> bool {
-    exists|read: Read|
-        {
-            &&& #[trigger] is_read(before, query, made.first, read)
-            &&& made.grouped == read.grouped
-            &&& made.keys == read.rest.keys@
-            &&& made.window == read.rest.window
-        }
-}
-
-/// The same, and the joined rows of the plan are those of the lines of `events` that it gave,
+/// those that `Lowering::read_first` gave of the query, and
+/// the joined rows of the plan are those of the lines of `events` that it gave,
 /// where they are joined plainly, and where events may be absent the left joins of those over the
 /// joins of the others.
 pub(super) open spec fn has_joins(
@@ -818,6 +810,34 @@ pub(super) open spec fn has_joins(
      #[trigger]
         is_joined_up(of, join, made.last, read.events, query, made.window, made.grouped)
     &&& stands_up(of, made.last, read.events, query, made.window, made.grouped)
+}
+
+/// What `assemble` says that a plan was made of: the lowering before `outcome` and after
+/// `condition`, and the lines that `read_first` gave. `end` is the lowering that it leaves.
+pub(super) open spec fn assembled_by(
+    before: Lowering,
+    end: Lowering,
+    of: Whole,
+    made: Made,
+    j: formal::Json,
+    query: Query,
+    read: Read,
+) -> bool {
+    &&& is_plan_of(of, made, j, query)
+    &&& has_joins(before, of, made, query, read)
+    &&& of.then == end
+}
+
+/// Whether there is what a plan was made of. That this says something of the plan is
+/// `returned::lemma_returned`.
+pub(super) open spec fn assembled<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    end: Lowering<'a, 's>,
+    j: formal::Json,
+    query: Query,
+) -> bool {
+    exists|of: Whole<'a, 's>, made: Made<'a, 's>, read: Read<'p>| #[trigger]
+        assembled_by(before, end, of, made, j, query, read)
 }
 
 } // verus!
@@ -1013,9 +1033,7 @@ impl<'a> Lowering<'a, '_> {
 /// what a later stage has to know of it.
 #[verus_spec(r =>
     ensures
-        is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
-            is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts)
-                && of.then == *final(l) && exists|read: Read| #[trigger] has_joins(*old(l), of, made, *parts, read),
+        is_a_box(r.0.formal()) || assembled(*old(l), *final(l), r.0.formal(), *parts),
 )]
 pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
     let read = l.read_first(parts);
@@ -1044,7 +1062,6 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
     proof! {
         lemma_made(made, then, *parts);
         assert(is_read(*old(l), *parts, made.first, given));
-        assert(is_made_of(*old(l), made, *parts));
     }
     let stage = l.stage_of(parts, names.as_slice(), rest.window.as_ref());
     let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
@@ -1063,6 +1080,7 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
                 && stands_up(of, made.last, given.events, *parts, made.window, grouped);
             assert(is_plan_of(of, made, plan.formal(), *parts));
             assert(has_joins(*old(l), of, made, *parts, given));
+            assert(assembled_by(*old(l), *l, of, made, plan.formal(), *parts, given));
         }
     }
     (plan, stage)
@@ -1315,7 +1333,7 @@ impl Lowering<'_, '_> {
     /// The conditions of `events`, sorted into filters, keys and the rest.
     #[verus_spec(r =>
         ensures
-            are_sorted(*old(self), *final(self), parts.events@, r),
+            are_sorted(*old(self), *final(self), parts.events@, parts.condition@, r),
     )]
     pub(super) fn events<'p>(&mut self, parts: &'p Query) -> Events<'p> {
         let mut out = Events {
@@ -1404,8 +1422,8 @@ impl Lowering<'_, '_> {
         }
         self.sort_lines(&conjuncts, &used, &mut out);
         proof! {
-            assert(defined_from(*old(self), from, mid, conjuncts@, none, had));
-            assert(sorted_from(*old(self), mid, *self, parts.events@, conjuncts@, used@, had, out));
+            assert(defined_from(*old(self), from, mid, conjuncts@, parts.condition@, none, had));
+            assert(sorted_from(*old(self), mid, *self, parts.events@, parts.condition@, conjuncts@, used@, had, out));
         }
         out
     }
@@ -1436,12 +1454,14 @@ pub(super) open spec fn all_conjuncts(events: Seq<Line>, n: int) -> Seq<Part>
 }
 
 /// Whether some lines are those of `events`, the ones `used` are its definitions
-/// ([`used_told`]), and the others were sorted into what `r` has more than `had`.
+/// ([`used_told`]), and the others were sorted into what `r` has more than `had`. `said` are the
+/// lines of `condition`.
 pub(super) open spec fn sorted_from(
     l: Lowering,
     mid: Lowering,
     is: Lowering,
     events: Seq<Line>,
+    said: Seq<Line>,
     lines: Seq<&Part>,
     used: Seq<bool>,
     had: Events,
@@ -1449,7 +1469,8 @@ pub(super) open spec fn sorted_from(
 ) -> bool {
     &&& pointed(lines) == all_conjuncts(events, events.len() as int)
     &&& used_told(l, lines, used)
-    &&& exists|from: Lowering, none: Events| #[trigger] defined_from(l, from, mid, lines, none, had)
+    &&& exists|from: Lowering, none: Events| #[trigger]
+        defined_from(l, from, mid, lines, said, none, had)
     &&& is_sorted(mid, is, lines, used, had, r)
 }
 
@@ -1468,6 +1489,7 @@ pub(super) open spec fn defined_from(
     from: Lowering,
     mid: Lowering,
     lines: Seq<&Part>,
+    said: Seq<Line>,
     none: Events,
     had: Events,
 ) -> bool {
@@ -1476,7 +1498,7 @@ pub(super) open spec fn defined_from(
     &&& from.profile == l.profile && from.quantified == l.quantified && from.rows == l.rows
         && from.search == l.search
     &&& is_bare(l, none)
-    &&& definitions_told(from, mid, lines, none, had)
+    &&& definitions_told(from, mid, lines, said, none, had)
 }
 
 /// Whether `r` is the lines of `events`, sorted.
@@ -1484,10 +1506,11 @@ pub(super) open spec fn are_sorted(
     l: Lowering,
     is: Lowering,
     events: Seq<Line>,
+    said: Seq<Line>,
     r: Events,
 ) -> bool {
     exists|mid: Lowering, lines: Seq<&Part>, used: Seq<bool>, had: Events| #[trigger]
-        sorted_from(l, mid, is, events, lines, used, had, r)
+        sorted_from(l, mid, is, events, said, lines, used, had, r)
 }
 
 } // verus!

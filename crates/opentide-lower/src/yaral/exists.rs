@@ -236,6 +236,105 @@ pub(super) open spec fn lacks(l: Lowering, lines: Seq<Line>, i: usize) -> bool {
     &&& forall|k: int| 0 <= k < lines.len() ==> !line_needs(l, #[trigger] lines[k], i)
 }
 
+/// Whether the same names stand for an input in two lowerings.
+pub(super) open spec fn stand_alike(a: Lowering, b: Lowering, i: usize) -> bool {
+    forall|name: Text| #[trigger] stands_on(a, name, i) == stands_on(b, name, i)
+}
+
+/// So the same parts need it.
+proof fn lemma_needs_alike(a: Lowering, b: Lowering, part: Part, sense: bool, depth: u32, i: usize)
+    requires
+        stand_alike(a, b, i),
+    ensures
+        needs(a, part, sense, depth, i) == needs(b, part, sense, depth, i),
+    decreases NEST - depth, 0nat,
+{
+    if depth < NEST {
+        match part.is {
+            Kind::Not(of) => lemma_needs_alike(a, b, *of, !sense, (depth + 1) as u32, i),
+            Kind::And(of) | Kind::Or(of) | Kind::Of(_, of) => lemma_needing_alike(
+                a,
+                b,
+                of@,
+                sense,
+                (depth + 1) as u32,
+                i,
+            ),
+            _ => {},
+        }
+    }
+}
+
+proof fn lemma_needing_alike(
+    a: Lowering,
+    b: Lowering,
+    parts: Seq<Part>,
+    sense: bool,
+    depth: u32,
+    i: usize,
+)
+    requires
+        stand_alike(a, b, i),
+    ensures
+        needing(a, parts, sense, depth, i) == needing(b, parts, sense, depth, i),
+    decreases NEST - depth, parts.len(),
+{
+    if parts.len() > 0 {
+        lemma_needing_alike(a, b, parts.drop_last(), sense, depth, i);
+        lemma_needs_alike(a, b, parts.last(), sense, depth, i);
+    }
+}
+
+/// And a detection may lack the same events.
+pub(super) proof fn lemma_lacks_alike(a: Lowering, b: Lowering, lines: Seq<Line>, i: usize)
+    requires
+        stand_alike(a, b, i),
+    ensures
+        lacks(a, lines, i) == lacks(b, lines, i),
+{
+    assert forall|k: int| 0 <= k < lines.len() implies line_names(a, #[trigger] lines[k], i)
+        == line_names(b, lines[k], i) && line_needs(a, lines[k], i) == line_needs(
+        b,
+        lines[k],
+        i,
+    ) by {
+        if let Says::Part(expr) = lines[k].says {
+            lemma_needs_alike(a, b, expr, true, 0, i);
+            assert forall|j: int| 0 <= j < preorder(expr).len() implies names_input(
+                a,
+                #[trigger] preorder(expr)[j],
+                i,
+            ) == names_input(b, preorder(expr)[j], i) by {}
+            if line_names(a, lines[k], i) {
+                let j = choose|j: int|
+                    0 <= j < preorder(expr).len() && names_input(
+                        a,
+                        #[trigger] preorder(expr)[j],
+                        i,
+                    );
+                assert(names_input(b, preorder(expr)[j], i));
+            }
+            if line_names(b, lines[k], i) {
+                let j = choose|j: int|
+                    0 <= j < preorder(expr).len() && names_input(
+                        b,
+                        #[trigger] preorder(expr)[j],
+                        i,
+                    );
+                assert(names_input(a, preorder(expr)[j], i));
+            }
+        }
+    }
+    if lacks(a, lines, i) {
+        let k = choose|k: int| 0 <= k < lines.len() && line_names(a, #[trigger] lines[k], i);
+        assert(line_names(b, lines[k], i));
+    }
+    if lacks(b, lines, i) {
+        let k = choose|k: int| 0 <= k < lines.len() && line_names(b, #[trigger] lines[k], i);
+        assert(line_names(a, lines[k], i));
+    }
+}
+
 } // verus!
 
 /// Those of the first `n` numbers that at least `least` of the sets have.

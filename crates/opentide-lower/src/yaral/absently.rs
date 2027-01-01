@@ -788,7 +788,6 @@ pub(super) proof fn lemma_apart_made<'a, 's, 'p>(
     requires
         is_plan_of(of, made, j, query),
         has_joins(before, of, made, query, read),
-        btree_set_inv(&made.first.optional),
         is_new(before),
         starts_plainly(query),
         ends_there(query),
@@ -802,6 +801,7 @@ pub(super) proof fn lemma_apart_made<'a, 's, 'p>(
         are_apart(of, made, query, read, r.0, r.1, r.2, r.3),
         proved_in(made.last),
         made.last.optional == made.first.optional,
+        btree_set_inv(&made.first.optional),
 {
     let n = query.outcome@.len() as int;
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
@@ -1003,7 +1003,6 @@ pub(super) open spec fn is_asked_apart<'a, 's, 'p>(
     // The lowering, where its code is not proved.
     &&& names_all(made.last, ctx.query)
     &&& absent_apart(made.last)
-    &&& btree_set_inv(&made.first.optional)
     &&& forall|i: int|
         0 <= i < made.last.inputs@.len() ==> has_own((#[trigger] made.last.inputs@[i]).source)
     &&& forall|c: int, b: int| #[trigger]
@@ -1251,7 +1250,6 @@ proof fn lemma_absent_steps<'a, 's, 'p>(
     requires
         is_plan_of(of, made, j, query),
         has_joins(before, of, made, query, read),
-        btree_set_inv(&made.first.optional),
         is_new(before),
         starts_plainly(query),
         ends_there(query),

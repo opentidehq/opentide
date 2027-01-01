@@ -150,6 +150,8 @@ mod query;
 mod read_rows;
 mod readings;
 #[cfg(verus_keep_ghost)]
+mod returned;
+#[cfg(verus_keep_ghost)]
 mod rule_asked;
 #[cfg(verus_keep_ghost)]
 mod rule_met;
@@ -193,8 +195,6 @@ mod uncounted;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
-#[cfg(verus_keep_ghost)]
-mod weak;
 #[cfg(verus_keep_ghost)]
 mod whole;
 #[cfg(verus_keep_ghost)]

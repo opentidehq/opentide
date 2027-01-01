@@ -16,14 +16,12 @@
 use opentide_semantics::json as formal;
 use opentide_yaral::reading::{Part, Query};
 use vstd::prelude::*;
-use vstd::std_specs::btree::btree_set_inv;
 
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::fed::Fed;
 use super::fits::{fits, grows, input_grows, lemma_fits_fewer, proved_in, widens};
 use super::group_row::{comes_before, lemma_before_on, lemma_steps_before};
 use super::handing::own_value;
-use super::joins::all_there;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::linked::placed;
 use super::meaning::asked::Asked;
@@ -37,7 +35,8 @@ use super::paired::{spine, vars_of};
 use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
-    are_found, is_new, joins_some, lemma_joins_plainly, lemma_starts, nothing_later, starts_plainly,
+    are_found, asks_each, is_new, joins_some, lemma_joins_plainly, lemma_none_absent, lemma_starts,
+    nothing_later, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
@@ -111,6 +110,7 @@ pub(super) open spec fn are_tied(
 ) -> bool {
     let n = query.outcome@.len() as int;
     &&& steps_through(steps, query.outcome@, made.by, made.grouped)
+    &&& steps.at[0] == made.first
     &&& proved_in(steps.at[0])
     &&& columns_of(made.outcomes) == steps.made[n]
     &&& comes_before(steps.at[n], made.last)
@@ -150,9 +150,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         is_plan_of(of, made, j, query),
         has_joins(before, of, made, query, read),
         joins_some(query),
-        all_there(made.last),
-        // Of every set of the standard library.
-        btree_set_inv(&made.first.optional),
+        asks_each(query),
         is_new(before),
         starts_plainly(query),
         made.grouped ==> !says_values(of.l, query),
@@ -168,6 +166,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     let (first, then) = choose|first: Lowering, then: Lowering| #[trigger]
         read_by(before, first, then, query, made.first, read);
     lemma_starts(before, first, then, query, made.first, read);
+    lemma_none_absent(before, first, then, query, made.first, read);
     assert(proved_in(made.first));
     let steps = choose|steps: Steps| #[trigger] is_made(made, steps, query);
     assert(steps.at[0] == made.first);

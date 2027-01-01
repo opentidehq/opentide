@@ -50,11 +50,11 @@ use super::joins::kept_well;
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::marked::{
-    Writing, all_had, defined_by, definitions_told, each_read, has_all_of, has_each,
-    lemma_all_below, lemma_column_told, lemma_known_had, lemma_no_mark, lemma_none_written,
-    lemma_one_column, lemma_one_had, lemma_one_mark, lemma_one_test, lemma_room, lemma_same_had,
-    lemma_same_marks, lemma_test_told, marks, names_in, same_marks, some_known, steps_covered,
-    writes, writes_told,
+    Writing, absent_found, all_had, defined_by, definitions_told, each_read, has_all_of, has_each,
+    lemma_absent_kept, lemma_all_below, lemma_column_told, lemma_known_had, lemma_marks_over,
+    lemma_no_mark, lemma_none_written, lemma_one_column, lemma_one_had, lemma_one_mark,
+    lemma_one_test, lemma_room, lemma_same_had, lemma_same_marks, lemma_test_told, marks, names_in,
+    same_marks, some_known, steps_covered, writes, writes_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::step_of;
@@ -92,6 +92,7 @@ impl Lowering<'_, '_> {
                 steps@,
                 steps@.len() as int,
             ),
+            absent_found(*final(self), parts.condition@),
     )]
     fn give(&mut self, parts: &Query, sides: &[Side], steps: &[Step]) {
         proof_decl! { let ghost none = self.placeholders.entries().len() == 0; }
@@ -105,6 +106,7 @@ impl Lowering<'_, '_> {
                 lemma_same_had(first, second, self.inputs@.len() as int);
             }
         }
+        proof_decl! { let ghost asked = *self; }
         self.optional = self.optional_of(parts);
         self.there_first();
         proof_decl! { let ghost third = self.placeholders.entries(); }
@@ -121,6 +123,8 @@ impl Lowering<'_, '_> {
                 lemma_same_marks(third, self.placeholders.entries(), sides@, steps@, steps@.len() as int);
                 lemma_same_had(third, self.placeholders.entries(), self.inputs@.len() as int);
             }
+            lemma_marks_over(second, third, self.placeholders.entries());
+            lemma_absent_kept(asked, *self, parts.condition@);
         }
     }
 
@@ -422,7 +426,7 @@ impl Lowering<'_, '_> {
             old(out).filters@.len() == old(self).inputs@.len(),
         ensures
             used_told(*old(self), conditions@, r@),
-            definitions_told(*old(self), *final(self), conditions@, *old(out), *final(out)),
+            definitions_told(*old(self), *final(self), conditions@, parts.condition@, *old(out), *final(out)),
     )]
     pub(super) fn definitions(
         &mut self,
@@ -459,6 +463,10 @@ impl Lowering<'_, '_> {
             let by = choose|by: Writing| #[trigger] writes(sides@, steps@, steps@.len() as int, had, *out, by)
                 && (steps_covered(mid, conditions@, sides@, steps@) ==> writes_told(
                     mid, *self, conditions@, sides@, steps@, had, *out, by));
+            let by = Writing { said: parts.condition@, ..by };
+            assert(writes(sides@, steps@, steps@.len() as int, had, *out, by));
+            assert(steps_covered(mid, conditions@, sides@, steps@) ==> writes_told(
+                mid, *self, conditions@, sides@, steps@, had, *out, by));
             assert(defined_by(was, mid, *self, conditions@, had, *out, sides@, steps@, by));
         }
         used
