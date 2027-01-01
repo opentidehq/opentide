@@ -93,6 +93,29 @@ impl Copies {
         }
     }
 
+    /// The same again, for another place that reads the table.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none() == self.keeps_none(),
+    )]
+    pub(super) fn again(&self) -> Self {
+        let kept = if self.kept.is_empty() {
+            Vec::new()
+        } else {
+            self.kept.clone()
+        };
+        Self {
+            of: self.of.clone(),
+            kept,
+            wanted: match &self.wanted {
+                Some(of) => Some(Rc::clone(of)),
+                None => None,
+            },
+            lists: self.lists,
+            others: self.others.clone(),
+        }
+    }
+
     /// Says which columns the stages from here on make rows of.
     #[verus_spec(
         ensures

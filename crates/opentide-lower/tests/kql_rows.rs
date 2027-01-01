@@ -156,6 +156,147 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
 
+/// A `union` is the rows of each of its tables, each text that the query names being "" where
+/// a table has none.
+#[test]
+fn a_union_is_the_rows_of_its_tables_with_every_text_there() {
+    for query in [
+        "SigninLogs | project AppId | union (SigninLogs | project UserId)",
+        "union (SigninLogs | project AppId), (SigninLogs | project UserId)",
+        "let a = SigninLogs | project AppId; let b = SigninLogs | project UserId; union a, b",
+    ] {
+        let made = module(query);
+        assert_eq!(made.matches("\"node\":\"union\"").count(), 1, "{made}");
+        let texts = "\"set\":[[\"AppId\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"AppId\"},{\"const\":\"\"}]}],[\"UserId\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"UserId\"},{\"const\":\"\"}]}]]";
+        assert!(made.contains(texts), "{made}");
+    }
+    assert!(!module("union (SigninLogs | project AppId)").contains("\"node\":\"union\""));
+}
+
+/// A column of two types is two, `kind=inner` keeps what every table has, and `withsource`
+/// says which table a row is of.
+#[test]
+fn a_union_of_other_columns_names_them_as_kusto_does() {
+    let made = module("SigninLogs | project a = 1 | union (SigninLogs | project a = 'x')");
+    assert!(
+        made.contains("[\"a_long\",{\"field\":\"a\"}]")
+            && made.contains("[\"a_string\",{\"field\":\"a\"}]"),
+        "{made}"
+    );
+    let made = module(
+        "SigninLogs | project AppId, a = 1 | union kind=inner withsource=t (SigninLogs | project AppId, b = 2)",
+    );
+    assert!(made.contains("\"keep\":[\"t\",\"AppId\"]"), "{made}");
+    assert!(
+        made.contains("[\"t\",{\"const\":\"union_arg0\"}]")
+            && made.contains("[\"t\",{\"const\":\"union_arg1\"}]"),
+        "{made}"
+    );
+}
+
+/// No module says a column with no name, so a `union` that asks for one is a box: over the rows
+/// before it, or alone where a query begins with it.
+#[test]
+fn a_union_that_names_its_tables_in_a_column_of_no_name_is_a_box() {
+    let made = module("SigninLogs | project AppId | union withsource='' SigninLogs");
+    assert!(made.contains("\"box\":\"union\""), "{made}");
+    assert!(!made.contains("\"node\":\"union\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+    let made = module("union withsource='' SigninLogs");
+    assert!(made.contains("\"box\":\"union\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 0, "{made}");
+}
+
+/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too.
+#[test]
+fn a_union_keeps_a_column_of_an_odd_name() {
+    let made = module(
+        "SigninLogs | project ['a.b'] = AppId | union (SigninLogs | project ['a.b'] = AppId) | where ['a.b'] == 'x'",
+    );
+    assert!(
+        made.contains("[\"a.b\",{\"field\":\"") && made.contains("{\"field\":\"a.b\"}"),
+        "{made}"
+    );
+    let made = module(
+        "SigninLogs | project ['$a'] = AppId | union (SigninLogs | project ['$a'] = AppId) | where ['$a'] == 'x'",
+    );
+    assert_eq!(
+        made.matches("\"set\":[[\"$a\",{\"field\":\"AppId\"")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert!(made.contains("\"test\":{\"field\":\"$a\""), "{made}");
+}
+
+/// A `join` that keeps the rows of one side reads the other for its keys alone. The side that is
+/// kept is the module's left one.
+#[test]
+fn a_join_keeps_the_rows_of_the_side_that_its_kind_says() {
+    let of = |kind: &str| {
+        module(&format!(
+            "SigninLogs | project a = AppId | join kind={kind} (AuditLogs | project b = OperationName) on $left.a == $right.b"
+        ))
+    };
+    for (kind, word, on) in [
+        ("leftsemi", "semi", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        ("rightsemi", "semi", "[{\"field\":\"b\"},{\"field\":\"a\"}]"),
+        ("leftanti", "anti", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        ("anti", "anti", "[{\"field\":\"a\"},{\"field\":\"b\"}]"),
+        (
+            "leftantisemi",
+            "anti",
+            "[{\"field\":\"a\"},{\"field\":\"b\"}]",
+        ),
+        ("rightanti", "anti", "[{\"field\":\"b\"},{\"field\":\"a\"}]"),
+        (
+            "rightantisemi",
+            "anti",
+            "[{\"field\":\"b\"},{\"field\":\"a\"}]",
+        ),
+    ] {
+        let made = of(kind);
+        assert!(
+            made.contains(&format!("\"kind\":\"{word}\"")),
+            "{kind}: {made}"
+        );
+        assert!(made.contains(&format!("\"on\":[{on}]")), "{kind}: {made}");
+    }
+}
+
+/// A `join` whose `on` compares other than by equality is a box over both sides.
+#[test]
+fn a_join_that_pairs_no_columns_is_a_box() {
+    let made = module(
+        "SigninLogs | project a = AppId | join kind=leftsemi (AuditLogs) on $left.a > $right.b",
+    );
+    assert!(made.contains("\"box\":\"join\""), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 2, "{made}");
+}
+
+/// The table of a `let` is made once and read by its name wherever the query names it.
+#[test]
+fn a_let_that_is_read_twice_is_one_plan() {
+    let made = module("let a = SigninLogs | project AppId; a | where AppId == 'x' | union a");
+    assert_eq!(
+        made.matches("{\"node\":\"ref\",\"plan\":\"let::a\"")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+}
+
+/// The table of a `materialize` is made once too, wherever its name is read.
+#[test]
+fn a_materialize_that_is_read_twice_is_one_plan() {
+    let made =
+        module("let a = materialize(SigninLogs | project AppId); a | where AppId == 'x' | union a");
+    let reads = |plan: &str| made.matches(&format!("\"plan\":\"{plan}\"")).count();
+    assert_eq!((reads("let::a"), reads("materialize::1")), (2, 1), "{made}");
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+}
+
 /// `summarize` is a group by its keys, whose rows it counts. Without a key there is one row, also
 /// of no rows.
 #[test]

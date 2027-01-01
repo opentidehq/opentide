@@ -22,8 +22,8 @@ use super::frame::{
     lemma_minus, lemma_minus_written, lemma_named, lemma_negated, lemma_no_relation,
     lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched,
     lemma_some, lemma_two_compared, lemma_unlisted, lemma_untold_call, names_list, parts_of,
-    signs_of, tells_compared, tells_listed, tells_searched, values_of, walks, walks_each,
-    walks_let, walks_term, walks_terms, walks_test,
+    reads_alike, signs_of, tells_compared, tells_listed, tells_searched, values_of, walks,
+    walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
@@ -38,7 +38,7 @@ use super::searched::text_says;
 use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
-use super::types::{Table, Type};
+use super::types::{Table, Type, type_in};
 use super::{
     Held, Kql, arithmetic, calls, choosing, compared, reparsed, told_calls, told_times, wording,
 };
@@ -127,22 +127,7 @@ impl<'t> Row<'t> {
             r == found(known(self.columns@), name@),
     )]
     pub(super) fn find(&self, name: &str) -> Option<Type> {
-        let mut i = 0;
-        proof! { assert(known(self.columns@).skip(0) =~= known(self.columns@)); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.columns@.len(),
-                found(known(self.columns@), name@) == found(known(self.columns@).skip(i as int), name@),
-            decreases self.columns@.len() - i,
-        ))]
-        while i < self.columns.len() {
-            if self.columns[i].0.as_str() == name {
-                return Some(self.columns[i].1);
-            }
-            proof! { assert(known(self.columns@).skip(i as int).drop_first() =~= known(self.columns@).skip(i + 1)); }
-            i += 1;
-        }
-        None
+        type_in(self.columns, name)
     }
 }
 
@@ -1456,6 +1441,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     pub(super) fn takes_value(&mut self, made: &Expressed) {
         self.takes_all_of(match made {
@@ -1471,6 +1457,7 @@ impl Kql<'_> {
             final(self).s.large() == old(self).s.large(),
             final(self).s.named() == old(self).s.named(),
             final(self).work == old(self).work,
+            reads_alike(*old(self), *final(self)),
     )]
     pub(super) fn enter(&mut self, name: &str, at: ByteSpan) {
         self.s.enter(name, at, "query");
