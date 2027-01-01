@@ -1268,10 +1268,43 @@ proof fn lemma_start_known(
         starts_some(ctx, asked, value_at(t.row, above(input_at(l, chain, k), "$ws"@))),
 {
     hide(reached);
+    let p = lemma_reached_joint(w, links, s, all_panes(feds, panes), links.len() as int, t);
+    lemma_start_picked(l, chain, window, w, s, ctx, asked, lie, links, feds, panes, t, p, k);
+}
+
+/// The same of a row that is that of some picks.
+pub(super) proof fn lemma_start_picked(
+    l: Lowering,
+    chain: Chained,
+    window: Window,
+    w: World,
+    s: Scope,
+    ctx: MeansCtx,
+    asked: Matched,
+    lie: Lie,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    t: Tuple,
+    p: Picks,
+    k: int,
+)
+    requires
+        paned_right(l, chain, window, w, s, ctx, asked, lie, links, feds, panes),
+        links.len() == chain.len(),
+        vars_of(links).no_duplicates(),
+        named_apart(inputs_at(l, chain)),
+        rows_apart(inputs_at(l, chain), all_panes(feds, panes)),
+        joint(vars_of(links), all_panes(feds, panes), links.len() as int)(t, p),
+        0 <= k < links.len(),
+        variables(ctx.query).contains(links[k].var),
+        panes[k] is Some,
+    ensures
+        starts_some(ctx, asked, value_at(t.row, above(input_at(l, chain, k), "$ws"@))),
+{
     let all = all_panes(feds, panes);
     let vars = vars_of(links);
     let n = links.len() as int;
-    let p = lemma_reached_joint(w, links, s, all, n, t);
     let rows = lemma_joint_rows(inputs_at(l, chain), vars, all, n, t, p);
     assert(row_of_pick(vars, all, rows, p, k));
     let b = p[vars[k]];

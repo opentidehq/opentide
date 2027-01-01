@@ -1291,6 +1291,96 @@ proof fn lemma_start_stays(
     }
 }
 
+/// A row of the left joins has the start that the row of the first joins had.
+pub(super) proof fn lemma_start_first(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    e: Lefts,
+    w: World,
+    s: Scope,
+    any: spec_fn(int, Tuple, Bound) -> bool,
+    any_last: spec_fn(int, Tuple, Bound) -> bool,
+    zero: spec_fn(int, int) -> Value,
+    any_first: spec_fn(Tuple, Picks) -> bool,
+    k: int,
+    g: int,
+    t: Tuple,
+    q: Picks,
+) -> (r: (Tuple, Picks))
+    requires
+        are_lefts(l, events, window, e),
+        all_lefts_told(l, events, window, e, w, s, any, any_last),
+        0 <= k < e.first.len(),
+        0 <= g <= e.lasts.len(),
+        left_joint(any_first, vars_of(e.lasts), e.ones, zero, any_last, g)(t, q),
+    ensures
+        any_first(r.0, r.1),
+        value_at(t.row, above(input_at(l, e.first, k), "$ws"@)) == value_at(
+            r.0.row,
+            above(input_at(l, e.first, k), "$ws"@),
+        ),
+    decreases g,
+{
+    if g == 0 {
+        (t, q)
+    } else {
+        let before = left_joint(any_first, vars_of(e.lasts), e.ones, zero, any_last, g - 1);
+        let last = |u: Tuple, b: Bound| any_last(g - 1, u, b);
+        let fill = |m: int| zero(g - 1, m);
+        let var = vars_of(e.lasts)[g - 1];
+        lemma_told_apart(l, events, window, e, w, s, any, any_last);
+        let low = choose|low: Tuple| #[trigger]
+            left_row(before, last, var)(low, q) && #[trigger] is_filled(
+                e.ones[g - 1],
+                fill,
+                low,
+                t,
+            );
+        lemma_start_stays(l, e, any, any_last, fill, k, g - 1, low);
+        if before(low, q) {
+            lemma_start_first(
+                l,
+                events,
+                window,
+                e,
+                w,
+                s,
+                any,
+                any_last,
+                zero,
+                any_first,
+                k,
+                g - 1,
+                low,
+                q,
+            )
+        } else {
+            let (a, o, u, b) = choose|a: Tuple, o: Picks, u: Tuple, b: Bound|
+                low == #[trigger] as_one(a, u, Clash::Left) && q == #[trigger] o.insert(var, b)
+                    && before(a, o) && last(u, b);
+            lemma_start_stays(l, e, any, any_last, fill, k, g - 1, a);
+            assert(any_last(g - 1, u, b));
+            lemma_start_first(
+                l,
+                events,
+                window,
+                e,
+                w,
+                s,
+                any,
+                any_last,
+                zero,
+                any_first,
+                k,
+                g - 1,
+                a,
+                o,
+            )
+        }
+    }
+}
+
 /// The left joins with the windows of `match`, of blocks or hops: each joins an event that may be
 /// absent to the rows of its own window alone, whether or not others are there. That each input
 /// gives its variable's events of the window is asked ([`gives_inside`]).

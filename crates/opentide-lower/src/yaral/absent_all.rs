@@ -2048,6 +2048,14 @@ pub(super) proof fn lemma_several_inside(
                 ctx,
                 left_joint(is_first, vars_of(lasts), ones, zero, own, lasts.len() as int),
             ),
+        ) && each_is(
+            rows,
+            |t: Tuple|
+                exists|q: Picks| #[trigger]
+                    left_joint(any_first, vars_of(lasts), ones, zero, any, lasts.len() as int)(
+                        t,
+                        q,
+                    ),
         ),
 {
     let absent = vars_of(lasts);

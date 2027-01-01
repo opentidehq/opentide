@@ -29,8 +29,8 @@ use super::absent_all::{
 use super::apart::{UpApart, are_chains, is_up_apart, parted};
 use super::by_window::{
     all_panes, all_start, each_is, inputs_inside, lemma_all_inside, lemma_links_inside,
-    lemma_one_told, lemma_pane_start, lemma_reached_joint, lemma_spine_inside, lemma_start_whole,
-    lemma_told_shape, one_pane, paned_right, reached,
+    lemma_one_told, lemma_pane_start, lemma_reached_joint, lemma_spine_inside, lemma_start_picked,
+    lemma_start_whole, lemma_told_shape, one_pane, paned_right, reached,
 };
 use super::carried::above;
 use super::chosen::all_picks;
@@ -46,8 +46,8 @@ use super::lefts::{
     lemma_lefts_read, lemma_lefts_told, may_stand, rows_with,
 };
 use super::lefts::{
-    all_started, is_within, lemma_last_gives, lemma_lefts_inside, starts_at, starts_first,
-    vars_with,
+    all_started, is_within, lemma_last_gives, lemma_lefts_inside, lemma_start_first, starts_at,
+    starts_first, vars_with,
 };
 use super::linked::{
     Said, all_told, held_of, lemma_links_read, lemma_links_told, may_join, starts_told,
@@ -70,7 +70,7 @@ use super::spans::{Lie, lies};
 use super::stood::plain_query;
 use super::together::{all_inputs, all_vars, lemma_query_apart, parts_apart, said_alike};
 use super::whole::Whole;
-use super::windowed::{any_row, clocked, feeds_paned, in_pane, paned_row};
+use super::windowed::{any_row, clocked, feeds_paned, in_pane, paned_row, starts_some};
 use crate::made::says_plan;
 use crate::told::rows::within;
 use opentide_semantics::value::value_at;
@@ -865,7 +865,8 @@ proof fn lemma_first_gives(
 /// The joined rows of such a query with a tumbling or hopping window in `match` that start with
 /// one window are the members of `joined` for it, one for each, as often: each event that may be
 /// absent stands beside those of its own window alone. The start is that of the event at `k`, the
-/// first of those that have to be there.
+/// first of those that have to be there. No row has a start there that is no window's
+/// (`starts_some`), so the rows of the windows of the meaning are all there are.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
 pub(super) proof fn lemma_alone_inside(
@@ -955,7 +956,12 @@ pub(super) proof fn lemma_alone_inside(
                     up.apart.lasts.len() as int,
                 ),
             ),
-        ),
+        ) && forall|i: int|
+            0 <= i < rows.len() ==> starts_some(
+                ctx,
+                asked,
+                value_at((#[trigger] rows[i]).row, above(input_at(l, up.joins[0]@[0]@, k), "$ws"@)),
+            ),
 {
     hide(all_told);
     hide(all_lefts_told);
@@ -1151,6 +1157,51 @@ pub(super) proof fn lemma_alone_inside(
         meets,
         with,
     );
+    if let Ok(rows) = table(w, p, at) {
+        let g = lasts.len() as int;
+        let first = joint(e.vars, any, n);
+        let some_row = |t: Tuple|
+            exists|q: Picks| #[trigger]
+                left_joint(first, vars_of(lasts), up.apart.ones, zero, any_last, g)(t, q);
+        assert forall|i: int| 0 <= i < rows.len() implies starts_some(
+            ctx,
+            asked,
+            value_at((#[trigger] rows[i]).row, above(input_at(l, e.first, k), "$ws"@)),
+        ) by {
+            assert(some_row(rows[i]));
+            let q = choose|q: Picks| #[trigger]
+                left_joint(first, vars_of(lasts), up.apart.ones, zero, any_last, g)(rows[i], q);
+            let (low, o) = lemma_start_first(
+                l,
+                m.last,
+                some,
+                e,
+                w,
+                s,
+                any,
+                any_last,
+                zero,
+                first,
+                k,
+                g,
+                rows[i],
+                q,
+            );
+            lemma_told_shape(l, m.last, window, e.first, w, s, x, links, any);
+            assert(variables(ctx.query).contains(links[k].var)) by {
+                assert(variables(ctx.query).to_set() == vars_of(links).to_set().union(
+                    vars_of(lasts).to_set(),
+                ));
+                assert(vars_of(links)[k] == links[k].var);
+                assert(vars_of(links).to_set().contains(links[k].var));
+                assert(variables(ctx.query).to_set().contains(links[k].var));
+            }
+            assert(p1[k] is Some) by {
+                reveal(paned_right);
+            }
+            lemma_start_picked(l, e.first, window, w, s, ctx, asked, lie, links, f1, p1, low, o, k);
+        }
+    }
     k
 }
 
