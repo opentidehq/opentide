@@ -48,4 +48,22 @@ proof fn check_inputlookup_is_told(of: Stage, asks: Inputlookup, s: Searched)
     assert(is_file(asks.name@));
 }
 
+/// `makeresults count=3`.
+proof fn check_made_count_is_told(of: Stage)
+    requires
+        of.name@ == "makeresults"@,
+        of.options@.len() == 1,
+        of.options@[0].name@ == "count"@,
+        of.options@[0].value@ == "3"@,
+        !of.options@[0].joins,
+        of.does == Does::Makeresults(false),
+    ensures
+        told_made(of),
+{
+    reveal_strlit("3");
+    reveal_with_fuel(opentide_semantics::text::leading, 3);
+    reveal_with_fuel(opentide_semantics::text::digits_value, 3);
+    assert("3"@ =~= seq!['3']);
+}
+
 } // verus!

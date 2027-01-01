@@ -174,22 +174,22 @@ impl Lowering<'_> {
                     left_out: None,
                 };
             }
-            Does::Makeresults(false)
-                if first && of.name.as_str() == "makeresults" && of.options.is_empty() =>
-            {
-                let table = super::started::made_rows();
-                proof! {
-                    lemma_goes_on_itself(*self);
-                    let was = *self;
-                    if was.elements() == Map::empty() && whole_seconds(was.whole()) {
-                        assert(flows(was, table, made_may(was.whole(), *of)));
+            Does::Makeresults(false) if first => match super::started::made_rows(of) {
+                Some(table) => {
+                    proof! {
+                        lemma_goes_on_itself(*self);
+                        let was = *self;
+                        if was.elements() == Map::empty() && whole_seconds(was.whole()) {
+                            assert(flows(was, table, made_may(was.whole(), *of)));
+                        }
                     }
+                    return Made {
+                        table,
+                        left_out: None,
+                    };
                 }
-                return Made {
-                    table,
-                    left_out: None,
-                };
-            }
+                None => Err(table),
+            },
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),

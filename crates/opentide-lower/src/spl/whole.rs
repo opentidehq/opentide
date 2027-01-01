@@ -17,7 +17,7 @@
 //! `stopped::stops_on` names each stage.
 //!
 //! Of a search that begins with `makeresults`, something is said where nothing stands after the
-//! command's name, for a run that starts at a whole second ([`super::started`]).
+//! command's name but a `count=` of at most 1000, for a run that starts at a whole second ([`super::started`]).
 //! Of one that begins with `inputlookup`, it is said where [`super::filed`]'s `told_file` names
 //! the stage, for a run whose file is within reach (`file_in_reach`).
 //!

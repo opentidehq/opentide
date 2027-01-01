@@ -204,7 +204,13 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
             }
         }
         Does::Makeresults(false)
-            if of.stages[0].name == "makeresults" && of.stages[0].options.is_empty() =>
+            if of.stages[0].name == "makeresults"
+                && of.stages[0].options.len() <= 1
+                && of.stages[0].options.iter().all(|one| {
+                    one.name == "count"
+                        && !one.joins
+                        && one.value.parse::<u32>().is_ok_and(|n| n <= 1000)
+                }) =>
         {
             kind = 0;
         }
