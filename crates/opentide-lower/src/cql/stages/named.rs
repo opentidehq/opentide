@@ -83,6 +83,20 @@ pub open spec fn query_name(query: Text, name: Text) -> bool {
     ||| piece_of(query, 2, name)
 }
 
+/// Whether a stage behind the one at `stage` in the query reads a field. Which stages
+/// do is what the first pass of the lowering notes down (`wide.rs`), and is not proved.
+pub uninterp spec fn read_later(query: Text, stage: nat, name: Text) -> bool;
+
+/// The fields that the query names and that a stage behind the one at `stage` reads.
+pub open spec fn read_behind(query: Text, stage: nat) -> spec_fn(Text) -> bool {
+    |name: Text| query_name(query, name) && read_later(query, stage, name)
+}
+
+/// Whether some names hold every field that the query names and a later stage reads.
+pub open spec fn lists_read(query: Text, stage: nat, all: Seq<Text>) -> bool {
+    forall|name: Text| #[trigger] read_behind(query, stage)(name) ==> all.contains(name)
+}
+
 /// Whether two runs of events have the same in each of some fields.
 pub open spec fn agree_on(a: Events, b: Events, named: spec_fn(Text) -> bool) -> bool {
     &&& a.len() == b.len()

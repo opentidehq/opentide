@@ -135,6 +135,8 @@ pub mod kv_regex;
 #[cfg(verus_keep_ghost)]
 pub mod kv_repeat;
 #[cfg(verus_keep_ghost)]
+pub mod kv_stage;
+#[cfg(verus_keep_ghost)]
 pub mod kv_text;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;

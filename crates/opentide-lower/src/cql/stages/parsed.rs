@@ -32,7 +32,7 @@ use super::super::flow::{Stage, is_row};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Layout, args_of, argument};
 #[cfg(verus_keep_ghost)]
-use super::named::{on_named, query_name};
+use super::named::{on_named, read_behind};
 #[cfg(verus_keep_ghost)]
 use super::read::boxes::but_for;
 #[cfg(verus_keep_ghost)]
@@ -519,7 +519,12 @@ pub open spec fn kv_args(call: Call) -> Option<(Text, Text, bool, bool, bool, ch
                 "separator"@,
                 "separatorPadding"@,
             ],
-        ) && once_each(args) && kv_word(separator, ' ') && !other_space(separator) {
+        ) && once_each(args) && kv_word(
+            separator,
+            ' ',
+        )
+        // `=` is no space of any kind, which the character tables do not say.
+         && (separator == '=' || !other_space(separator)) {
             Some((prefix, field, replace, first, exclude_empty, separator, padded))
         } else {
             None
@@ -560,14 +565,18 @@ pub open spec fn kv_gives(
 }
 
 /// `kvParse()`: "Parse events encoded with key/value pairs into individual fields and
-/// values" (functions-kvparse). It is said as far as the names that the query writes go
-/// ([`on_named`]): which other fields a text's keys make is not said.
+/// values" (functions-kvparse). It is said as far as the names that the query writes and
+/// a later stage reads go ([`on_named`], [`read_behind`]): which other fields a text's
+/// keys make is not said. `at` is the place of the call in the query.
 pub open spec fn kv_means(query: Text, call: Call, stage: Stage) -> bool {
     kv_args(call) matches Some((prefix, field, replace, first, exclude_empty, separator, padded))
-        && stage == on_named(
-        each_zero_or_one(kv_gives(prefix, field, replace, first, exclude_empty, separator, padded)),
-        |name: Text| query_name(query, name),
-    )
+        && exists|at: nat|
+        stage == on_named(
+            each_zero_or_one(
+                kv_gives(prefix, field, replace, first, exclude_empty, separator, padded),
+            ),
+            #[trigger] read_behind(query, at),
+        )
 }
 
 // ---- parseJson()
