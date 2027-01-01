@@ -1,12 +1,13 @@
 //! A hunt read into plain data: its source, and its commands in turn with what each
 //! says of the names after it.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
-
-use std::collections::HashSet;
+//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StrSliceExecFns;
 
 use super::combine::{join, lookup, named, read_columns, source_text, union};
 use super::context::{Collected, Cx, Kind};
@@ -262,14 +263,53 @@ fn assigned_name(of: &ast::Assignment) -> String {
     value.syntax().text().to_string()
 }
 
+verus! {
+
+/// Whether every name has a character, begins with no `$` and is no other one's.
+pub open spec fn names_once(names: Seq<String>) -> bool {
+    &&& forall|i: int|
+        0 <= i < names.len() ==> (#[trigger] names[i])@.len() > 0 && names[i]@[0] != '$'
+    &&& forall|i: int, j: int|
+        0 <= i < j < names.len() ==> (#[trigger] names[i])@ != (#[trigger] names[j])@
+}
+
+} // verus!
+
 /// Whether every column a command makes has a name, and each a name of its own: none that
 /// begins with `$`, as a module's own columns do.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn named_once<'n>(names: impl IntoIterator<Item = &'n String>) -> bool {
-    let mut seen = HashSet::new();
-    names
-        .into_iter()
-        .all(|name| !name.is_empty() && !name.starts_with('$') && seen.insert(name.as_str()))
+#[verus_spec(r => ensures r == names_once(names@))]
+fn named_once(names: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|a: int|
+                0 <= a < i ==> (#[trigger] names@[a])@.len() > 0 && names@[a]@[0] != '$',
+            forall|a: int, b: int|
+                0 <= a < b < i ==> (#[trigger] names@[a])@ != (#[trigger] names@[b])@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].is_empty() || names[i].as_str().get_char(0) == '$' {
+            return false;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= i < names@.len(),
+                forall|a: int| 0 <= a < j ==> (#[trigger] names@[a])@ != names@[i as int]@,
+            decreases i - j,
+        ))]
+        while j < i {
+            if names[j] == names[i] {
+                proof! { assert(names@[j as int]@ == names@[i as int]@); }
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The assignments that have a value, each read, and what each holds.
