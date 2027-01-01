@@ -1,0 +1,636 @@
+//! `groupBy()` by named fields with functions, `function=[count(), max(n)]` or one function
+//! other than the count of rows that `groups` has: `count(field)`, `min()` or `max()`, each
+//! under a name of its own that is none of the fields.
+//!
+//! It is one `group` node with an aggregate for each function, and
+//! `cql::flow::aggregates::general` says what that node gives. The keys and the limit of
+//! groups are those of `groups`.
+//!
+//! Every other form goes to `aggregate_rest`, which is not proved yet.
+use opentide_core::ByteSpan;
+use opentide_cql::reading::{Arg, Call};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, value_at};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::form::Aggregate;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{From, Keys, Limit, Plan};
+use crate::placed;
+use crate::words::{MissingKey, OnEmpty, PastGroups};
+
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::general::general_node;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::general_meant::{answers, lemma_general_flows};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::general_rows::{
+    gives_row, grouped_to, lemma_answers, lemma_list_row_given,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::groups::{can_group, text_said};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::members::says_in;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds::Said;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::folds_list::{Worth, own_names, said_by};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::sets::lemma_as_flows;
+#[cfg(verus_keep_ghost)]
+use super::super::super::meaning::{Layout, args_of, argument, column_of, items_of};
+use super::super::super::names::Names;
+#[cfg(verus_keep_ghost)]
+use super::super::super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::aggregates;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::aggregates::{
+    Reading, alone, as_function, called_reading, function_read, gathered, group_by_read, number_in,
+    stats_of,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::calls::aggregate_means;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::columns::{
+    names_given, of_parameters, once_each, rows_asked,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::{Asked, Events};
+use super::super::super::{Columns, DEPTH, Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::super::chain::staged;
+use super::super::folds::grouped_columns;
+use super::super::written::{each_once, given, items_in, names_written};
+use super::groups::groups_written;
+use super::lists::{Column, Function, column_asked, columns_read, named_already};
+#[cfg(verus_keep_ghost)]
+use super::lists::{
+    all_written, lemma_read_items, lemma_read_list, named, names_of, readings, worths_of,
+    written_as,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+
+/// The groups `groupBy()` keeps unless told (functions-groupby).
+#[verus_verify]
+const UNLESS_TOLD: u32 = 20_000;
+
+verus! {
+
+/// Whether this name has the column of a count.
+spec fn of_a_count(columns: Seq<Column>, name: Text) -> bool {
+    exists|j: int|
+        0 <= j < columns.len() && (#[trigger] columns[j]).of is Count && columns[j].name@ == name
+}
+
+/// What the column of each function says.
+spec fn said_of(columns: Seq<Column>) -> Seq<Said> {
+    worths_of(columns).map_values(|w: Worth| said_by(w))
+}
+
+/// How `groupBy()` with these functions is read.
+proof fn lemma_functions_read(
+    cols: Layout,
+    args: Seq<(Text, Arg)>,
+    depth: nat,
+    function: Arg,
+    columns: Seq<Column>,
+    fields: Seq<Text>,
+    most: nat,
+) -> (reading: Reading)
+    requires
+        depth < DEPTH,
+        argument(args, "function"@) == Some(function),
+        all_written(items_of(function), columns),
+        argument(args, "field"@) is Some,
+        names_given(args, "field"@) == Some(fields),
+        forall|f: int| 0 <= f < fields.len() ==> (#[trigger] fields[f]).len() > 0,
+        of_parameters(args, seq!["field"@, "function"@, "limit"@]),
+        once_each(args),
+        number_in(
+            args,
+            "limit"@,
+            aggregates::group_limit_default(),
+            1,
+            Some(1000000),
+            Some(1000000),
+        ) == Some(most),
+    ensures
+        called_reading(cols, "groupBy"@, args, false, depth) == Some(reading),
+        forall|q: Asked, before: Events, after: Events|
+            aggregates::group_by(
+                q,
+                before,
+                fields,
+                as_function(q, stats_of(readings(cols, items_of(function), depth))),
+                most,
+                after,
+            ) ==> #[trigger] (reading.gives)(q, before, after),
+{
+    hide(stats_of);
+    lemma_read_items(cols, items_of(function), depth, columns);
+    lemma_read_list(cols, items_of(function), depth);
+    let inner = stats_of(readings(cols, items_of(function), depth));
+    assert(function_read(cols, args, depth) == Some(inner)) by {
+        reveal_with_fuel(function_read, 2);
+    }
+    let read = group_by_read(cols, args, false, depth);
+    assert(read is Some) by {
+        reveal_with_fuel(group_by_read, 2);
+    }
+    reveal_strlit("appendAggregation");
+    reveal_strlit("groupBy");
+    reveal_strlit("count");
+    reveal_strlit("sum");
+    reveal_strlit("avg");
+    reveal_strlit("min");
+    reveal_strlit("max");
+    reveal_strlit("range");
+    reveal_strlit("stdDev");
+    reveal_strlit("percentile");
+    reveal_strlit("collect");
+    reveal_strlit("selectLast");
+    reveal_strlit("selectFromMax");
+    reveal_strlit("selectFromMin");
+    reveal_strlit("array:union");
+    reveal_strlit("array:intersection");
+    reveal_strlit("head");
+    reveal_strlit("tail");
+    reveal_strlit("sort");
+    reveal_strlit("table");
+    reveal_strlit("stats");
+    assert("groupBy"@[0] == 'g' && "collect"@[0] == 'c');
+    reveal_with_fuel(called_reading, 2);
+    assert(called_reading(cols, "groupBy"@, args, false, depth) == read);
+    read->Some_0
+}
+
+/// What the rows of a `group` by these fields with these functions answer.
+proof fn lemma_functions_answer(
+    cols: Layout,
+    depth: nat,
+    items: Seq<Arg>,
+    columns: Seq<Column>,
+    fields: Seq<Text>,
+    t: flow::Shape,
+)
+    requires
+        depth < DEPTH,
+        all_written(items, columns),
+        fields.len() > 0,
+        fields.no_duplicates(),
+        forall|f: int|
+            0 <= f < fields.len() ==> (#[trigger] fields[f]).len() > 0 && fields[f]
+                != aggregates::count_as() && !names_of(columns).contains(fields[f]),
+        t.cols == sets_in(gathered(), grouped_to(fields, names_of(columns))),
+        forall|g: Ground, row: Record|
+            (forall|c: Text| #[trigger]
+                of_a_count(columns, c) ==> !(value_at(row, column_of(c)) is Missing))
+                ==> #[trigger] (t.also)(g, row),
+    ensures
+        can_group(fields),
+        (fields + names_of(columns)).no_duplicates(),
+        t.cols.elements == Map::<Text, Text>::empty(),
+        forall|g: Ground| #[trigger]
+            answers(
+                g,
+                t,
+                fields,
+                names_of(columns),
+                said_of(columns),
+                as_function(rows_asked(g), stats_of(readings(cols, items, depth))),
+            ),
+{
+    hide(stats_of);
+    hide(answers);
+    let (names, worths) = (names_of(columns), worths_of(columns));
+    let of = readings(cols, items, depth);
+    lemma_read_items(cols, items, depth, columns);
+    let both = fields + names;
+    assert(own_names(both)) by {
+        assert(own_names(names));
+        assert forall|a: int, b: int|
+            0 <= a < both.len() && 0 <= b < both.len() && a != b implies both[a] != both[b] by {
+            if a < fields.len() && b >= fields.len() {
+                assert(names.contains(names[b - fields.len()]));
+                assert(!names.contains(fields[a]));
+            } else if b < fields.len() && a >= fields.len() {
+                assert(names.contains(names[a - fields.len()]));
+                assert(!names.contains(fields[b]));
+            }
+        }
+        assert forall|k: int| 0 <= k < both.len() implies (#[trigger] both[k]).len() > 0 by {
+            if k < fields.len() {
+                assert(fields[k].len() > 0);
+            }
+        }
+    }
+    assert(t.cols.elements == Map::<Text, Text>::empty()) by {
+        let to = grouped_to(fields, names);
+        assert forall|k: int| 0 <= k < to.len() implies flow::columns::can_set(
+            gathered(),
+            (#[trigger] to[k]).0,
+        ) by {
+            assert(to[k].0 == both[k]);
+        }
+        lemma_sets_in(gathered(), to);
+    }
+    // Every count is there.
+    assert forall|g: Ground, row: Record|
+        (forall|j: int|
+            0 <= j < names.len() && (#[trigger] worths[j]) is Count ==> !(value_at(
+                row,
+                column_of(names[j]),
+            ) is Missing)) implies #[trigger] (t.also)(g, row) by {
+        assert forall|c: Text| #[trigger] of_a_count(columns, c) implies !(value_at(
+            row,
+            column_of(c),
+        ) is Missing) by {
+            let j = choose|j: int|
+                0 <= j < columns.len() && (#[trigger] columns[j]).of is Count && columns[j].name@
+                    == c;
+            assert(worths[j] is Count);
+            assert(names[j] == c);
+        }
+    }
+    assert forall|g: Ground| #[trigger]
+        answers(
+            g,
+            t,
+            fields,
+            names,
+            said_of(columns),
+            as_function(rows_asked(g), stats_of(of)),
+        ) by {
+        lemma_list_row_given(of, g, names, worths);
+        lemma_answers(g, t, fields, names, worths, stats_of(of));
+    }
+}
+
+} // verus!
+
+/// The column of the one function that stands without a list.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(columns) ==> all_written(seq![*item], columns@),
+)]
+fn column_alone(item: &Arg) -> Option<Vec<Column>> {
+    let column = column_asked(item)?;
+    proof_decl! { let ghost one = column; }
+    let columns = vec![column];
+    proof! {
+        assert(columns@ =~= seq![one]);
+        assert(names_of(columns@) =~= seq![one.name@]);
+        assert(written_as(seq![*item][0], columns@[0]));
+    }
+    Some(columns)
+}
+
+/// The names that have the columns of a count, which every row has.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|c: Text| #[trigger] texts_of(r@).contains(c) ==> of_a_count(columns@, c),
+)]
+fn count_names(columns: &[Column]) -> Vec<String> {
+    let mut counted: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            forall|k: int| 0 <= k < counted@.len() ==> of_a_count(columns@, (#[trigger] counted@[k])@),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        if let Function::Count(_) = &columns[i].of {
+            let name = columns[i].name.clone();
+            proof_decl! { let ghost was = counted@; }
+            counted.push(name);
+            proof! {
+                assert forall|k: int| 0 <= k < counted@.len() implies of_a_count(
+                    columns@,
+                    (#[trigger] counted@[k])@,
+                ) by {
+                    if k < was.len() {
+                        assert(counted@[k] == was[k]);
+                    } else {
+                        assert(columns@[i as int].of is Count);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|c: Text| #[trigger] texts_of(counted@).contains(c) implies of_a_count(
+            columns@,
+            c,
+        ) by {
+            let k = choose|k: int| 0 <= k < texts_of(counted@).len() && texts_of(counted@)[k] == c;
+            assert(counted@[k]@ == c);
+        }
+    }
+    counted
+}
+
+/// The columns behind a grouping of named fields with these functions.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r.layout() == sets_in(gathered(), grouped_to(texts_of(names@), names_of(columns@))),
+        forall|c: Text| #[trigger] r.kept().0.contains(c) ==> of_a_count(columns@, c),
+        r.kept().1.len() == 0,
+)]
+fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
+    proof_decl! { let ghost to = grouped_to(texts_of(names@), names_of(columns@)); }
+    let mut cols = grouped_columns();
+    let mut next = 0;
+    proof! { assert(to.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            next <= names@.len(),
+            to == grouped_to(texts_of(names@), names_of(columns@)),
+            cols.layout() == sets_in(gathered(), to.take(next as int)),
+            cols.kept().1.len() == 0,
+        decreases names@.len() - next,
+    ))]
+    while next < names.len() {
+        cols.set(names[next].as_str(), false);
+        proof! {
+            assert(to.take(next + 1).drop_last() =~= to.take(next as int));
+            assert(to.take(next + 1).last() == (names@[next as int]@, false));
+            reveal_with_fuel(sets_in, 2);
+        }
+        next += 1;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            to == grouped_to(texts_of(names@), names_of(columns@)),
+            cols.layout() == sets_in(gathered(), to.take(names@.len() + i)),
+            cols.kept().1.len() == 0,
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        cols.set(columns[i].name.as_str(), true);
+        proof! {
+            let at = names@.len() + i;
+            assert(to.take(at + 1).drop_last() =~= to.take(at));
+            assert(to.take(at + 1).last() == (columns@[i as int].name@, true));
+            reveal_with_fuel(sets_in, 2);
+        }
+        i += 1;
+    }
+    let counted = count_names(columns);
+    proof! { assert(to.take((names@.len() + columns@.len()) as int) =~= to); }
+    cols.present = Names::of_all(&counted);
+    proof! {
+        assert forall|c: Text| #[trigger] cols.kept().0.contains(c) implies of_a_count(columns@, c) by {
+            assert(texts_of(counted@).contains(c));
+        }
+    }
+    cols
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `groupBy()` by named fields with functions. Where the call is not of that form, the
+    /// flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(self.query@, self.plans()),
+            staged(*old(flow)),
+            call.name@ == "groupBy"@,
+        ensures
+            r ==> final(flow).told(self.query@, self.plans()) && staged(*final(flow)) && exists|
+                s: flow::Stage,
+            |
+                aggregate_means(
+                    self.query@,
+                    old(flow).cols.layout(),
+                    *call,
+                    self.depth as nat,
+                    s,
+                    final(flow).cols.layout(),
+                ) && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
+            !r ==> *final(flow) == *old(flow),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    pub(in crate::cql) fn group_function_step(
+        &self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        proof! {
+            reveal_strlit("field");
+            reveal_strlit("limit");
+            reveal_strlit("function");
+            reveal_strlit("_count");
+        }
+        let parameters = ["field", "function", "limit"];
+        if call.stray || !each_once(call, &parameters) || self.depth >= DEPTH {
+            return false;
+        }
+        proof! {
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "function"@, "limit"@]);
+        }
+        let Some(function) = given(call, "function") else {
+            return false;
+        };
+        let written = match items_in(function) {
+            Some(items) => columns_read(items.as_slice()),
+            None => column_alone(function),
+        };
+        let Some(columns) = written else {
+            return false;
+        };
+        if columns.is_empty() || given(call, "field").is_none() {
+            return false;
+        }
+        let Some(names) = names_written(call, "field") else {
+            return false;
+        };
+        if !self.grouped_texts(&names, &flow.cols, at) {
+            return false;
+        }
+        // No function writes over a field of the key.
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= names@.len(),
+                forall|k: int| 0 <= k < next ==> !names_of(columns@).contains((#[trigger] names@[k])@),
+            decreases names@.len() - next,
+        ))]
+        while next < names.len() {
+            if named_already(columns.as_slice(), names[next].as_str()) {
+                return false;
+            }
+            next += 1;
+        }
+        let (limit, _most) = match given(call, "limit") {
+            None => (Limit::by(From::Default, UNLESS_TOLD), UNLESS_TOLD),
+            Some(arg) => {
+                let Some(most) = groups_written(arg) else {
+                    return false;
+                };
+                (Limit::stated(most), most)
+            }
+        };
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (query, plans) = (self.query@, self.plans());
+            let ghost s = was.shape(query);
+            let ghost layout = was.cols.layout();
+            let ghost fields = texts_of(names@);
+            let ghost limited = limit.formal();
+            let ghost made_names = names_of(columns@);
+            let ghost worths = worths_of(columns@);
+            let ghost items = items_of(*function);
+        }
+        proof! {
+            assert(all_written(items, columns@));
+            assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
+                && named(columns@[k].of) by {
+                assert(written_as(items[k], columns@[k]));
+            }
+        }
+        let pairs = self.named_keys(&names, &flow.cols, at);
+        proof_with! { Ghost(s) }
+        let aggs = self.column_aggregates(columns.as_slice(), &flow.cols);
+        proof_decl! { let ghost functions = aggs@; }
+        proof_decl! { let ghost keyed = pairs@; }
+        let keys = Keys::by(pairs, MissingKey::Same);
+        proof_decl! { let ghost (listed_keys, options) = (keys.of(), keys.options()); }
+        proof_decl! {
+            let ghost listed = aggs@.map_values(|one: Aggregate| crate::form::Value::formal(one));
+        }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        proof_decl! { let ghost under = input.formal(); }
+        let grouped = input.group(keys, aggs, OnEmpty::None);
+        proof_decl! { let ghost bare_node = grouped.formal(); }
+        let group = grouped.at_most(limit, PastGroups::Partial);
+        proof_decl! { let ghost node = group.formal(); }
+        proof! {
+            assert(keyed.len() == names@.len());
+            assert(listed_keys == keyed);
+            assert(options =~= seq![("missing_key"@, crate::words::MissingKey::Same.formal())]);
+            let base = seq![
+                ("input"@, under),
+                ("keys"@, crate::made::each_pair(keyed)),
+                ("missing_key"@, crate::words::MissingKey::Same.formal()),
+                ("aggs"@, opentide_semantics::json::Json::List(listed)),
+            ];
+            assert(crate::made::nodes::is_node(bare_node, "group"@, base)) by {
+                assert(crate::made::each(functions) =~= opentide_semantics::json::Json::List(
+                    listed,
+                ));
+                assert(seq![("input"@, under), ("keys"@, crate::made::each_pair(listed_keys))]
+                    + options + seq![("aggs"@, crate::made::each(functions))] + Seq::empty()
+                    =~= base);
+            }
+            assert(limited == _most.formal() || limited == crate::made::nodes::by_whom(
+                _most.formal(),
+                From::Default,
+            ));
+            let more = seq![
+                ("max_groups"@, limited),
+                ("past"@, crate::words::PastGroups::Partial.formal()),
+            ];
+            assert(crate::made::nodes::is_node(node, "group"@, base + more));
+            assert(base + more =~= seq![
+                ("input"@, under),
+                ("keys"@, crate::made::each_pair(keyed)),
+                ("missing_key"@, crate::words::MissingKey::Same.formal()),
+                ("aggs"@, opentide_semantics::json::Json::List(listed)),
+                ("max_groups"@, limited),
+                ("past"@, crate::words::PastGroups::Partial.formal()),
+            ]);
+        }
+        flow.plan = placed::plan(&self.s, group, at);
+        self.closes(&flow.cols);
+        let cols = grouped_by_columns(&names, columns.as_slice());
+        flow.cols = cols;
+        flow.aggregated = true;
+        proof! {
+            let (args, depth) = (args_of(*call), self.depth as nat);
+            let reading = lemma_functions_read(layout, args, depth, *function, columns@, fields, _most as nat);
+            let inner = stats_of(readings(layout, items, depth));
+            let said = said_of(columns@);
+            let t = flow.shape(query);
+            assert(t.cols == flow.cols.layout());
+            assert(flow.cols.kept().1 =~= Seq::empty());
+            assert(t.by == flow::ways::by_keys(Seq::empty(), false));
+            assert forall|g: Ground, row: Record|
+                (forall|c: Text| #[trigger] of_a_count(columns@, c) ==> !(value_at(row, column_of(c)) is Missing))
+                    implies #[trigger] (t.also)(g, row) by {
+                assert forall|c: Text| #[trigger] flow.cols.kept().0.contains(c) implies !(value_at(
+                    row,
+                    column_of(c),
+                ) is Missing) by {
+                    assert(of_a_count(columns@, c));
+                }
+            }
+            assert forall|f: int| 0 <= f < fields.len() implies (#[trigger] fields[f]).len() > 0
+                && fields[f] != aggregates::count_as() && !made_names.contains(fields[f]) by {
+                assert(fields[f] == names@[f]@);
+            }
+            lemma_functions_answer(layout, depth, items, columns@, fields, t);
+            assert forall|j: int| 0 <= j < listed.len() implies says_in(
+                plans,
+                s,
+                #[trigger] listed[j],
+                column_of(made_names[j]),
+                said[j],
+            ) by {
+                assert(listed[j] == functions[j].formal());
+            }
+            assert forall|f: int| 0 <= f < fields.len() implies (#[trigger] keyed[f]).0@ == column_of(
+                fields[f],
+            ) && flow::worth_there(plans, s.query, s.cols, keyed[f].1, text_said(fields[f])) by {
+                assert(fields[f] == names@[f]@);
+            }
+            lemma_general_flows(
+                node,
+                under,
+                plans,
+                s,
+                was.said@,
+                t,
+                fields,
+                keyed,
+                listed,
+                made_names,
+                said,
+                limited,
+                _most,
+                inner,
+                reading,
+            );
+            let behind = flow::behind(was.said@, alone(reading));
+            lemma_as_flows(flow.plan.formal(), node, plans, t, behind);
+            flow.said@ = behind;
+            lemma_behind_closed(was.said@, alone(reading));
+            assert(flow.told(query, plans));
+            assert(staged(*flow));
+            assert(aggregate_means(query, layout, *call, depth, alone(reading), flow.cols.layout())) by {
+                reveal_strlit("appendAggregation");
+                reveal_strlit("groupBy");
+                assert("groupBy"@[0] == 'g' && "appendAggregation"@[0] == 'a');
+            }
+            assert(flow.may() == flow::behind(was.may(), alone(reading)));
+        }
+        true
+    }
+}

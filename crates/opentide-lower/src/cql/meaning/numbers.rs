@@ -23,6 +23,8 @@ use opentide_semantics::words::{Fraction, Half, Kind as Cast, Whole};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::fields::held_number;
+#[cfg(verus_keep_ghost)]
 use super::texts::written_of;
 #[cfg(verus_keep_ghost)]
 use super::values::{all_items, field_value, literal_or, named_value, written_int};
@@ -663,12 +665,13 @@ pub open spec fn bits_of(n: int) -> nat {
 }
 
 /// The flags of a value as one text: no value for a missing one, the vendor's
-/// answer for "a text that is no whole number of 64 bits".
+/// answer for any other that is no whole number of 64 bits written as digits
+/// after a `-` or nothing (`held_number`, as for `bitfield:extractFlags()`).
 pub open spec fn flags_of(names: Seq<(int, Text)>, separator: Text, v: Value) -> Option<Value> {
     if as_text(v) is None {
         Some(Value::Missing)
     } else {
-        match whole(v) {
+        match held_number(v) {
             Some(n) => Some(Value::Str(joined(set_names(names, bits_of(n), 0), separator))),
             None => None,
         }

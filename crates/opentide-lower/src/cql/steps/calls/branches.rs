@@ -1525,6 +1525,17 @@ fn is_usual_branch(pipeline: &Pipeline) -> bool {
     true
 }
 
+impl Lowerer<'_> {
+    /// [`Lowerer::usual_value`], for `branch.rs`, which is not verified.
+    pub(in crate::cql) fn assigned_value(
+        &mut self,
+        assignment: &Assignment,
+        cols: &Columns,
+    ) -> Option<(String, Term, bool)> {
+        self.usual_value(assignment, cols)
+    }
+}
+
 /// Whether every branch is filters and then assignments, so that nothing is made
 /// of a statement of another form.
 #[verus_verify]

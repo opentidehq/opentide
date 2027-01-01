@@ -450,7 +450,7 @@ pub proof fn lemma_settled_field(names: Names, query: Text, cols: Layout, f: Tex
 
 /// What an aggregate that is `min()` or `max()` is read as: its name, its word, the term it
 /// reads, and nothing else is written.
-proof fn lemma_extreme_aggregate(
+pub(super) proof fn lemma_extreme_aggregate(
     j: formal::Json,
     column: Text,
     of: Term,
@@ -656,7 +656,7 @@ pub proof fn lemma_extreme_said(
 
 /// What the term of a field reads, with a function made of it, is what each place of a row
 /// that fits has of it.
-proof fn lemma_reads_gives(
+pub(super) proof fn lemma_reads_gives(
     names: Names,
     s: Shape,
     term: Term,
