@@ -1,9 +1,10 @@
 //! `setup`: what a rule changes in the entity graph before it reads it.
 //!
-//! Verus: pending #5246
+//! Only that a query without `setup` changes nothing is proved. Verus: the rest is pending #5246
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Change, Does, Kind, Part, Query, Sign};
+use vstd::prelude::*;
 
 use super::Lowering;
 use super::expr::conjuncts_of;
@@ -41,10 +42,24 @@ fn exclusion(join: &Part) -> Option<(String, Vec<(String, String)>)> {
     tables.iter().all(|t| *t == table).then_some((table, keys))
 }
 
+#[verus_verify]
 impl<'a> Lowering<'a, '_> {
     /// Keeps the operations of `setup` for the entity variables they are about.
-    // unproved(pending #5246)
+    #[verus_spec(
+        ensures
+            parts.setup@.len() == 0 ==> *final(self) == *old(self),
+    )]
     pub(super) fn read_setup(&mut self, parts: &'a Query) {
+        if parts.setup.is_empty() {
+            return;
+        }
+        self.keep_setup(parts);
+    }
+
+    /// The same where there is a `setup`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn keep_setup(&mut self, parts: &'a Query) {
         for operation in &parts.setup {
             if operation.does == Does::Nothing {
                 self.session
@@ -72,7 +87,9 @@ impl<'a> Lowering<'a, '_> {
             }
         }
     }
+}
 
+impl Lowering<'_, '_> {
     /// The entity graph as an input reads it, after its operations, and the
     /// columns these need of it.
     // unproved(pending #5246)

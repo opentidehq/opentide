@@ -417,6 +417,30 @@ pub(super) proof fn lemma_at_there<V>(of: Named<V>, name: Seq<char>)
     }
 }
 
+/// The name of an entry has a value.
+pub(super) proof fn lemma_at_some<V>(of: Named<V>, n: int)
+    requires
+        0 <= n < of.entries().len(),
+    ensures
+        of.at(of.entries()[n].0@) is Some,
+{
+    lemma_first_some(of.all@, n);
+}
+
+proof fn lemma_first_some<V>(all: Seq<(String, V)>, n: int)
+    requires
+        0 <= n < all.len(),
+    ensures
+        first(all, all[n].0@) is Some,
+    decreases n,
+{
+    if n > 0 && all[0].0@ != all[n].0@ {
+        let less = all.drop_first();
+        assert(less[n - 1] == all[n]);
+        lemma_first_some(less, n - 1);
+    }
+}
+
 proof fn lemma_first_there<V>(all: Seq<(String, V)>, name: Seq<char>)
     ensures
         first(all, name) matches Some(v) ==> exists|k: int|

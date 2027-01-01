@@ -12,10 +12,17 @@
 
 mod absent;
 #[cfg(verus_keep_ghost)]
+mod absent_all;
+#[cfg(verus_keep_ghost)]
 mod absent_rows;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
+#[cfg(verus_keep_ghost)]
+mod allowed;
+#[cfg(verus_keep_ghost)]
+mod alone;
+mod apart;
 mod arrays;
 #[cfg(verus_keep_ghost)]
 mod beside;
@@ -46,9 +53,13 @@ mod each;
 #[cfg(verus_keep_ghost)]
 mod ended;
 #[cfg(verus_keep_ghost)]
+mod entire;
+#[cfg(verus_keep_ghost)]
 mod event_row;
 #[cfg(verus_keep_ghost)]
 mod event_rows;
+#[cfg(verus_keep_ghost)]
+mod example;
 mod exists;
 mod expr;
 #[cfg(verus_keep_ghost)]
@@ -62,6 +73,8 @@ mod found;
 mod found_events;
 #[cfg(verus_keep_ghost)]
 mod found_groups;
+#[cfg(verus_keep_ghost)]
+mod free;
 mod funcs;
 mod gathering;
 mod given;
@@ -73,6 +86,7 @@ mod grouped;
 mod grouping;
 #[cfg(verus_keep_ghost)]
 mod handing;
+mod having;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
@@ -82,7 +96,11 @@ mod kept_once;
 mod keyed;
 mod kinds;
 #[cfg(verus_keep_ghost)]
+mod lacked;
+#[cfg(verus_keep_ghost)]
 mod laid;
+#[cfg(verus_keep_ghost)]
+mod lefts;
 mod letters;
 #[cfg(verus_keep_ghost)]
 mod lines;
@@ -102,6 +120,7 @@ mod medians;
 #[cfg(verus_keep_ghost)]
 mod members;
 mod named;
+mod needs;
 mod nested;
 #[cfg(verus_keep_ghost)]
 mod node_rows;
@@ -118,6 +137,8 @@ mod own_rows;
 #[cfg(verus_keep_ghost)]
 mod page;
 mod paired;
+#[cfg(verus_keep_ghost)]
+mod partly;
 mod parts;
 mod patterns;
 mod picks;
@@ -127,7 +148,11 @@ mod query;
 mod read_rows;
 mod readings;
 #[cfg(verus_keep_ghost)]
+mod rule_asked;
+#[cfg(verus_keep_ghost)]
 mod rule_met;
+#[cfg(verus_keep_ghost)]
+mod ruled;
 mod setup;
 mod several;
 mod shape;
@@ -145,11 +170,17 @@ mod spans;
 mod spelled;
 mod stamps;
 #[cfg(verus_keep_ghost)]
+mod started;
+#[cfg(verus_keep_ghost)]
 mod steps;
 #[cfg(verus_keep_ghost)]
 mod stood;
 mod tail;
+#[cfg(verus_keep_ghost)]
+mod tied;
 mod times;
+#[cfg(verus_keep_ghost)]
+mod together;
 #[cfg(verus_keep_ghost)]
 mod totals;
 mod trims;

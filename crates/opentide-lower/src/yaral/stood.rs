@@ -180,7 +180,7 @@ pub(super) open spec fn one_value(ctx: Ctx, p: Picks, x: Text) -> bool {
 }
 
 /// What a line that assigns is, as the meaning reads it.
-proof fn lemma_defined(part: Part)
+pub(super) proof fn lemma_defined(part: Part)
     requires
         defined(part) is Some,
     ensures
@@ -905,7 +905,7 @@ proof fn lemma_filters(vars: Seq<Text>, feds: Seq<Fed>, p: Picks)
 }
 
 /// The zero values of `match` pass where no placeholder that is asked for its own holds it.
-proof fn lemma_zeros(ctx: Ctx, h: Held)
+pub(super) proof fn lemma_zeros(ctx: Ctx, h: Held)
     ensures
         passes_zero(ctx, h) <==> forall|y: Text| #[trigger]
             asks_zero(ctx, y) && h.values.contains_key(y) ==> !zero_held(h, y),
