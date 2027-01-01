@@ -32,8 +32,8 @@
 //!
 //! Also the other lines about one event alone ([`super::lone`]): a comparison with a regular
 //! expression, `in` a list or a column, a call of a function that the profile defines by a row, and
-//! `and`, `or` and `not` of such; of those, [`lemma_lines_ready`] does not give that the lowering
-//! reads them.
+//! `and`, `or` and `not` of such. Of those, [`lemma_lines_ready`] gives that the lowering reads
+//! `or` and `not` of comparisons with a literal about one field ([`literal_tree`]), not the others.
 //!
 //! Left out: a line that compares the fields of two events, or orders them; one that names a
 //! placeholder and is no definition; and one that calls a function of no row, `group` or one of
@@ -78,7 +78,6 @@ use super::marked::{
 use super::matched::matched;
 use super::meaning::asked::Asked;
 use super::meaning::fields::{field_value, path_type, seen};
-use super::meaning::holds;
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
@@ -87,10 +86,11 @@ use super::meaning::stages::events::{
 };
 use super::meaning::stages::groups::{Span, keeps, nanos, spans_of};
 use super::meaning::stages::reads::variables;
+use super::meaning::{depth_limit, holds};
 use super::members::{member_of, options_of, row_of_member};
 use super::paired::{Link, spine, vars_of};
 use super::partly::{about, given_there, handed_there, is_there, one_there};
-use super::parts::preorder;
+use super::parts::{children, preorder};
 use super::plans::only_filters;
 use super::query::{Events, Window, are_sorted, defined_from, is_bare, sorted_from};
 use super::read_rows::{Reads, bare_row, bound_told, row_is, sifting_told};
@@ -123,8 +123,7 @@ pub(super) open spec fn compared(part: Part) -> Option<Path> {
     super::lone::field_of(part)
 }
 
-/// The field that a line compares with a literal, which is no regular expression, by `=` or `!=`:
-/// the lines that [`lemma_lines_ready`] knows the lowering to read.
+/// The field that a line compares with a literal, which is no regular expression, by `=` or `!=`.
 pub(super) open spec fn literal_compared(part: Part) -> Option<Path> {
     match part.is {
         Kind::Compare(a, sign, b, _) => match a.is {
@@ -136,6 +135,23 @@ pub(super) open spec fn literal_compared(part: Part) -> Option<Path> {
     }
 }
 
+/// Whether a line is such a comparison without `nocase`, or `and`, `or` or `not` of such about one
+/// field, none deeper than the lowering reads: the tests that [`lemma_lines_ready`] knows it to
+/// read.
+pub(super) open spec fn literal_tree(part: Part, path: Path, depth: nat) -> bool
+    decreases part,
+{
+    &&& depth + 1 < depth_limit()
+    &&& if part.is is And || part.is is Or || part.is is Not {
+        forall|i: int|
+            0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
+                ==> literal_tree(#[trigger] children(part)[i], path, depth + 1)
+    } else {
+        literal_compared(part) == Some(path) && (part.is matches Kind::Compare(_, _, _, nocase)
+            && !nocase)
+    }
+}
+
 /// Whether each line assigns a placeholder from one field or asks about one event alone.
 pub(super) open spec fn ordinary_lines(query: Query) -> bool {
     forall|i: int| #[trigger] is_test(query, i) ==> compared(line_at(query, i)) is Some
@@ -143,7 +159,12 @@ pub(super) open spec fn ordinary_lines(query: Query) -> bool {
 
 /// Whether each line that is no definition compares one field with a literal.
 pub(super) open spec fn literal_lines(query: Query) -> bool {
-    forall|i: int| #[trigger] is_test(query, i) ==> literal_compared(line_at(query, i)) is Some
+    forall|i: int| #[trigger]
+        is_test(query, i) ==> (compared(line_at(query, i)) matches Some(path) && literal_tree(
+            line_at(query, i),
+            path,
+            0,
+        ))
 }
 
 /// Such a line is one of the wider kind.
@@ -153,7 +174,7 @@ pub(super) proof fn lemma_literal_own(part: Part, path: Path)
     ensures
         compared(part) == Some(path),
 {
-    use super::parts::{children, preorders_under};
+    use super::parts::preorders_under;
 
     lemma_line_covered(part);
     if let Kind::Compare(a, _, b, _) = part.is {
@@ -2025,8 +2046,8 @@ pub(super) open spec fn path_read(l: Lowering, i: int, q: Asked, path: Path) -> 
     &&& single(field_value(q, path))
 }
 
-/// Whether the lines about an input are of such paths, and no line leaves the letters of a word
-/// open, as `nocase` and a search's setting do.
+/// Whether the lines about an input are of such paths, and no search's setting leaves the letters
+/// of a word open.
 pub(super) open spec fn paths_read(m: Made, ctx: Ctx, i: int, r: Reads) -> bool {
     let (cols, v) = (cols_of(m, i), var_of(m, i));
     &&& !m.l.search
@@ -2042,10 +2063,7 @@ pub(super) open spec fn paths_read(m: Made, ctx: Ctx, i: int, r: Reads) -> bool 
                 path,
             ),
             None => compared(line_at(ctx.query, e)) matches Some(path) && (path.of@ == v
-                ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path)) && (line_at(
-                ctx.query,
-                e,
-            ).is matches Kind::Compare(_, _, _, nocase) && !nocase),
+                ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path)),
         }
 }
 
@@ -2056,44 +2074,46 @@ proof fn lemma_path_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path,
         path_read(l, i, q, path),
         q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
         !q.grouped,
-        depth <= 1,
+        depth < depth_limit(),
     ensures
         ready(l, Level::Below(i as usize), q, part, depth),
 {
 }
 
 /// A literal is ready.
-proof fn lemma_literal_ready(l: Lowering, here: Level, q: Asked, part: Part)
+proof fn lemma_literal_ready(l: Lowering, here: Level, q: Asked, part: Part, depth: nat)
     requires
         plain_literal(part),
         q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+        depth < depth_limit(),
     ensures
-        ready(l, here, q, part, 1),
+        ready(l, here, q, part, depth),
 {
     hide(super::boxes::readable);
     hide(super::funcs::call_ready);
     hide(super::listed::array_ready);
     assert(super::parts::children(part) =~= Seq::empty());
-    assert(super::listed::array_ready(l, here, q, part, 1)) by {
+    assert(super::listed::array_ready(l, here, q, part, depth)) by {
         reveal(super::listed::array_ready);
     }
-    assert(super::funcs::call_ready(l, here, q, part, 1)) by {
+    assert(super::funcs::call_ready(l, here, q, part, depth)) by {
         reveal(super::funcs::call_ready);
     }
 }
 
 /// A literal has one value.
-proof fn lemma_literal_single(q: Asked, part: Part)
+proof fn lemma_literal_single(q: Asked, part: Part, depth: nat)
     requires
         plain_literal(part),
         q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+        depth < depth_limit(),
     ensures
-        single(super::meaning::value_in(q, part, 1, None)),
+        single(super::meaning::value_in(q, part, depth, None)),
 {
     use super::meaning::{leaf, value_in};
 
-    assert(value_in(q, part, 1, None) == leaf(q, part, 1, None));
-    let v = leaf(q, part, 1, None);
+    assert(value_in(q, part, depth, None) == leaf(q, part, depth, None));
+    let v = leaf(q, part, depth, None);
     assert(!(v is List) && !(v is Map));
     assert(one(v) == v);
 }
@@ -2120,7 +2140,7 @@ proof fn lemma_known(l: Lowering, i: int, q: Asked, a: Part, b: Part, path: Path
 
 /// The lowering knows both sides of such a comparison as the meaning does.
 #[verifier::spinoff_prover]
-proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path)
+proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path, depth: nat)
     requires
         literal_compared(part) == Some(path),
         path_read(l, i, q, path),
@@ -2129,8 +2149,9 @@ proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path
         q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
         q.fields == Map::<_, Value>::empty(),
         !q.grouped,
+        depth + 1 < depth_limit(),
     ensures
-        super::compare::sides_ready(l, Level::Below(i as usize), q, part, 0),
+        super::compare::sides_ready(l, Level::Below(i as usize), q, part, depth),
 {
     hide(super::boxes::readable);
     hide(super::meaning::typing);
@@ -2146,15 +2167,15 @@ proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path
         assert(of_event(path) && single(field_value(q, path))) by {
             reveal(path_read);
         }
-        lemma_field_worth(q, *a, path, 1);
-        lemma_literal_single(q, *b);
+        lemma_field_worth(q, *a, path, depth + 1);
+        lemma_literal_single(q, *b, depth + 1);
         lemma_known(l, i, q, *a, *b, path);
     }
 }
 
 /// A comparison of such a field with a literal is ready.
 #[verifier::spinoff_prover]
-proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path)
+proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path, depth: nat)
     requires
         literal_compared(part) == Some(path),
         path_read(l, i, q, path),
@@ -2163,11 +2184,10 @@ proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: P
         q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
         q.fields == Map::<_, Value>::empty(),
         !q.grouped,
+        depth + 1 < depth_limit(),
     ensures
-        test_ready(l, Level::Below(i as usize), q, part, 0),
+        test_ready(l, Level::Below(i as usize), q, part, depth),
 {
-    use super::parts::children;
-
     hide(super::boxes::readable);
     hide(super::compare::sides_ready);
     hide(super::funcs::call_ready);
@@ -2175,19 +2195,24 @@ proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: P
     hide(path_read);
     let here = Level::Below(i as usize);
     if let Kind::Compare(a, sign, b, nocase) = part.is {
-        lemma_path_ready(l, i, q, *a, path, 1);
-        lemma_literal_ready(l, here, q, *b);
-        lemma_sides_known(l, i, q, part, path);
+        lemma_path_ready(l, i, q, *a, path, depth + 1);
+        lemma_literal_ready(l, here, q, *b, depth + 1);
+        lemma_sides_known(l, i, q, part, path, depth);
         let under = children(part);
         assert(under =~= seq![*a, *b]);
-        assert(super::listed::array_ready(l, here, q, part, 0)) by {
+        assert(super::listed::array_ready(l, here, q, part, depth)) by {
             reveal(super::listed::array_ready);
         }
-        assert(super::funcs::call_ready(l, here, q, part, 0)) by {
+        assert(super::funcs::call_ready(l, here, q, part, depth)) by {
             reveal(super::funcs::call_ready);
         }
-        assert forall|k: int| 0 <= k < under.len() implies test_ready(l, here, q, under[k], 1)
-            && ready(l, here, q, #[trigger] under[k], 1) by {
+        assert forall|k: int| 0 <= k < under.len() implies test_ready(
+            l,
+            here,
+            q,
+            under[k],
+            depth + 1,
+        ) && ready(l, here, q, #[trigger] under[k], depth + 1) by {
             if k == 0 {
                 assert(under[k] == *a);
             } else {
@@ -2195,6 +2220,39 @@ proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: P
             }
         }
         reveal_with_fuel(ready, 1);
+    }
+}
+
+/// So is a test of them.
+proof fn lemma_tree_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path, depth: nat)
+    requires
+        literal_tree(part, path, depth),
+        path_read(l, i, q, path),
+        !l.search,
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+        q.fields == Map::<_, Value>::empty(),
+        !q.grouped,
+    ensures
+        test_ready(l, Level::Below(i as usize), q, part, depth),
+    decreases part,
+{
+    if part.is is And || part.is is Or || part.is is Not {
+        let here = Level::Below(i as usize);
+        assert forall|k: int|
+            0 <= k < children(part).len() && is_smaller_than(
+                children(part)[k],
+                part,
+            ) implies test_ready(l, here, q, #[trigger] children(part)[k], depth + 1) by {
+            lemma_tree_ready(l, i, q, children(part)[k], path, depth + 1);
+        }
+        assert(super::listed::array_ready(l, here, q, part, depth)) by {
+            reveal(super::listed::array_ready);
+        }
+        assert(super::funcs::call_ready(l, here, q, part, depth)) by {
+            reveal(super::funcs::call_ready);
+        }
+    } else {
+        lemma_compared_ready(l, i, q, part, path, depth);
     }
 }
 
@@ -2343,10 +2401,9 @@ proof fn lemma_filter_read(m: Made, ctx: Ctx, i: int, r: Reads, t: Tuple, b: Bou
     assert(is_line(ctx.query, e));
     assert(defined(line_at(ctx.query, e)) is None);
     let q = own_ask(ctx, v, b, cols, cols.len() as int);
-    let path = literal_compared(line_at(ctx.query, e))->Some_0;
-    lemma_literal_own(line_at(ctx.query, e), path);
+    let path = compared(line_at(ctx.query, e))->Some_0;
     assert(path_read(m.l, i, q, path));
-    lemma_compared_ready(m.l, i, q, line_at(ctx.query, e), path);
+    lemma_tree_ready(m.l, i, q, line_at(ctx.query, e), path, 0);
 }
 
 /// What the theorems ask of the lowering's reading of the lines ([`lines_ready`]), from what is
@@ -2426,7 +2483,6 @@ proof fn lemma_line_covered(part: Part)
         line_covered(part),
 {
     use super::boxes::{simple, simple_one};
-    use super::parts::children;
 
     if let Kind::Compare(a, sign, b, _) = part.is {
         assert(children(*a) =~= Seq::empty());
@@ -2668,7 +2724,7 @@ pub(super) proof fn lemma_login_rule(
     lemma_literal_own(line_at(query, 2), c);
     assert forall|i: int| #[trigger] is_test(query, i) implies compared(line_at(query, i)) == Some(
         c,
-    ) && literal_compared(line_at(query, i)) is Some by {
+    ) && literal_tree(line_at(query, i), c, 0) by {
         assert(i == 2);
     }
     assert(finds_inputs(l, query));

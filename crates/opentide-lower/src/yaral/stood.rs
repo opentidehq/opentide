@@ -348,7 +348,7 @@ pub(super) proof fn lemma_field_worth(q: Asked, part: Part, path: Path, depth: n
     requires
         part.is == Kind::Field(path),
         of_event(path),
-        depth < 2,
+        depth < super::meaning::depth_limit(),
         q.fields == Map::<_, Value>::empty(),
         !q.grouped,
         q.totals == Map::<_, Value>::empty(),

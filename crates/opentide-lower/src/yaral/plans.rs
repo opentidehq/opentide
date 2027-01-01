@@ -70,6 +70,8 @@ use super::joins::{Apart, events_at, input_over, is_order, joined_apart_as, join
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::groups::allows_zero;
+#[cfg(verus_keep_ghost)]
 use super::own::zero_value;
 #[cfg(verus_keep_ghost)]
 use super::paired::{Link, spine};
@@ -89,8 +91,6 @@ use super::sorting::{lemma_times, times};
 use super::steps::{is_over, is_step, same_keys, set_members};
 #[cfg(verus_keep_ghost)]
 use super::stood::is_joined;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::groups::allows_zero;
 use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
 use super::tail::{lemma_option_written, option_said};
@@ -681,10 +681,6 @@ impl Lowering<'_, '_> {
         ensures
             r == zeros_kept(*parts),
             r ==> allows_zero(*parts),
-    )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(clippy::manual_is_variant_and, reason = "Verus reads no function as a value")
     )]
     fn keeps_zeros(&self, parts: &Query) -> bool {
         let kept = match self.option(parts, "allow_zero_values") {
