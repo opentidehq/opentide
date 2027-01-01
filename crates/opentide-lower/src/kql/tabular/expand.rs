@@ -2,7 +2,7 @@
 //!
 //! Verus: pending #5243
 
-use super::applied::{applied_column, direct_column};
+use super::applied::{applied_column, reads_around};
 use super::columns::{list_of, reads_all};
 use super::computed::as_hidden;
 use super::field_of;
@@ -221,9 +221,7 @@ impl Kql<'_> {
     /// `where` and `extend`, and one `project`.
     fn is_row_by_row(&self, table: &Table, of: &Expand, stages: &[Stage]) -> bool {
         // These read the elements around one.
-        let around =
-            |name: &String| matches!(name.as_str(), "prev" | "next") || name.starts_with("row_");
-        if self.names.iter().any(around) {
+        if self.names.iter().any(|name| reads_around(name)) {
             return false;
         }
         // The columns that the pipeline makes. A `project` leaves them out, and
@@ -279,15 +277,12 @@ impl Kql<'_> {
         stages: &[Stage],
         at: ByteSpan,
     ) -> Table {
-        // Where nothing but `where` and `extend` works on a column expanded where it is, the
-        // walk is the proved one.
-        if stages
-            .iter()
-            .all(|stage| matches!(stage.is, Does::Where(_) | Does::Extend(_)))
-            && let Some(pairs) = direct_column(&table, of)
-        {
-            return self.applied_and_staged(table, of, stages, at, pairs, self.ordered);
-        }
+        // Where nothing but `where` and `extend` works on one plain column, the walk is the
+        // proved one.
+        let table = match self.applied_chosen(table, of, stages, at, self.ordered) {
+            Ok(made) => return made,
+            Err(table) => table,
+        };
         let (mut table, names) = self.elements(table, of, "mv-apply", at);
         let Some(mut own) = names else { return table };
         own.extend(of.index.clone());

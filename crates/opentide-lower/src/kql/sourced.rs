@@ -1952,6 +1952,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         Does::Search(..) => lemma_same_searched(q, was, before, stage),
+        Does::Apply(..) => super::applied_plan::lemma_apply_same(q, was, before, stage),
         _ => lemma_same_others(q, was, before, stage),
     }
 }
