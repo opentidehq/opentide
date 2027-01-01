@@ -47,10 +47,17 @@ use super::joins::is_full;
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{counted as counted_of, exists_named};
+use super::meaning::{counted as counted_of, enough, exists_named};
 use super::named::Names;
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::{pointed, preorder};
 use super::query::{assignment, bare_variable, compared_to_none, counted, part_of, said};
+#[cfg(verus_keep_ghost)]
+use super::query::{compared, name_viewed, viewed};
 use super::several::some_of;
+#[cfg(verus_keep_ghost)]
+use super::started::said_by;
 use super::{Ctx, Lowering, NEST, walk};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -67,7 +74,13 @@ use crate::words::Truth;
 pub(super) const ROW: &str = "$row";
 
 /// The operand of `not x` and `!x`.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(of) => part.is matches Kind::Not(inner) && *inner == *of,
+            None => !(part.is is Not),
+        },
+)]
 pub(super) fn denied(part: &Part) -> Option<&Part> {
     match &part.is {
         Kind::Not(of) => Some(of),
@@ -76,6 +89,7 @@ pub(super) fn denied(part: &Part) -> Option<&Part> {
 }
 
 /// Those that at least `least` of the sets have.
+// unproved(pending #5246): it walks `BTreeSet`s by iterator adapters
 fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
     let all: BTreeSet<usize> = sets.iter().flatten().copied().collect();
     all.into_iter()
@@ -100,6 +114,69 @@ pub(super) open spec fn counts_rows(l: Lowering, part: Part) -> bool {
         Kind::Variable(name) | Kind::Count(name) => counted_input(l, name@) matches Some(i)
             && !has_own(l.inputs@[i].source) && !(l.inputs@[i].source is Table),
         _ => false,
+    }
+}
+
+/// Whether `$name` or `#name` stands for an input: its own, or, as a placeholder, each that
+/// binds it.
+pub(super) open spec fn stands_on(l: Lowering, name: Text, i: usize) -> bool {
+    match counted_input(l, name) {
+        Some(k) => i == k,
+        None => l.placeholders.at(name) matches Some(found) && found.inputs@.contains(i),
+    }
+}
+
+/// Whether a name is that of a placeholder, and of no input.
+pub(super) open spec fn counts_variable(l: Lowering, name: Text) -> bool {
+    input_of(l, name) is None && l.placeholders.at(name) is Some
+}
+
+/// Whether a part counts: `#x`, or a placeholder or a field of one.
+pub(super) open spec fn part_counts(l: Lowering, part: Part) -> bool {
+    match part.is {
+        Kind::Count(_) => true,
+        Kind::Variable(v) => counts_variable(l, v@),
+        Kind::Field(path) => path.of@.len() > 0 && counts_variable(l, path.of@),
+        _ => false,
+    }
+}
+
+/// Whether a line of `condition` counts.
+pub(super) open spec fn line_counts(l: Lowering, line: Line) -> bool {
+    match line.says {
+        Says::Cross(variables) => exists|i: int|
+            0 <= i < variables@.len() && counts_variable(l, (#[trigger] variables@[i])@),
+        _ => said_by(line) matches Some(expr) && exists|i: int|
+            0 <= i < preorder(expr).len() && part_counts(l, #[trigger] preorder(expr)[i]),
+    }
+}
+
+/// The name that a side of a comparison counts, or asks to be 0 in a window without events.
+pub(super) open spec fn zero_side(zero: Names, part: Part) -> Option<Text> {
+    match part.is {
+        Kind::Count(name) => Some(name@),
+        Kind::Variable(name) => if zero.has(name@) {
+            Some(name@)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// What a comparison says of a window without events, if that is known.
+pub(super) open spec fn compares_of_none(zero: Names, part: Part) -> Option<bool> {
+    match part.is {
+        Kind::Compare(left, sign, right, _) => match compared(
+            |e: Part| zero_side(zero, e),
+            *left,
+            sign,
+            *right,
+        ) {
+            Some(found) => Some(found.1),
+            None => None,
+        },
+        _ => None,
     }
 }
 
@@ -236,24 +313,66 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a side of a comparison is `0`, written so.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r ==> (side.is matches Kind::Int(n) && n == 0),
+    )]
     fn is_written_zero(&self, side: &Part) -> bool {
         matches!(side.is, Kind::Int(0)) && self.session.written(side.at) == "0"
     }
 
     /// The inputs a variable of the condition stands for: a placeholder, all
     /// those that bind it.
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&r),
+            forall|i: usize| #[trigger] r@.contains(i) <==> stands_on(*self, name@, i),
+    )]
     fn inputs_of(&self, name: &str) -> BTreeSet<usize> {
-        match (self.input_counted(name), self.placeholders.get(name)) {
-            (Some(input), _) => BTreeSet::from([input]),
-            (None, Some(found)) => found.inputs.iter().copied().collect(),
-            (None, None) => BTreeSet::new(),
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
         }
+        let mut inputs = BTreeSet::new();
+        match (self.input_counted(name), self.placeholders.get(name)) {
+            (Some(input), _) => {
+                inputs.insert(input);
+            }
+            (None, Some(found)) => {
+                let mut k = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        k <= found.inputs@.len(),
+                        btree_set_inv(&inputs),
+                        forall|i: usize| #[trigger] inputs@.contains(i) <==> exists|j: int|
+                            0 <= j < k && #[trigger] found.inputs@[j] == i,
+                    decreases found.inputs@.len() - k,
+                ))]
+                while k < found.inputs.len() {
+                    proof! {
+                        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+                    }
+                    proof_decl! { let ghost had = inputs@; }
+                    inputs.insert(found.inputs[k]);
+                    proof! {
+                        let next = found.inputs@[k as int];
+                        assert forall|i: usize| #[trigger] inputs@.contains(i) <==> exists|j: int|
+                            0 <= j < k + 1 && #[trigger] found.inputs@[j] == i by {
+                            assert(inputs@.contains(i) <==> had.contains(i) || i == next);
+                        }
+                    }
+                    k += 1;
+                }
+                proof! {
+                    assert forall|i: usize| #[trigger] inputs@.contains(i) <==> found.inputs@.contains(i) by {}
+                }
+            }
+            (None, None) => {}
+        }
+        inputs
     }
 
     /// The inputs that have to have an event for `expr` to be `sense`.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it unites `BTreeSet`s in place (`append`), which Verus does not see
     fn needed(&self, expr: &Part, sense: bool, depth: u32) -> BTreeSet<usize> {
         if depth >= NEST {
             return BTreeSet::new();
@@ -303,7 +422,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Finds the inputs a detection may have no event of.
-    // unproved(pending #5246)
+    // unproved(pending #5246): `append` and `difference` of `BTreeSet`s, which Verus does not see
     pub(super) fn find_optional(&self, parts: &Query) -> BTreeSet<usize> {
         let mut named = BTreeSet::new();
         let mut needed = BTreeSet::new();
@@ -329,23 +448,107 @@ impl Lowering<'_, '_> {
 
     /// Whether a rule without `match` has to count, which makes its detections
     /// groups.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            r == exists|k: int|
+                0 <= k < parts.condition@.len() && line_counts(*self, #[trigger] parts.condition@[k]),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus reads no let chains")
+    )]
     pub(super) fn counts_in(&self, parts: &Query) -> bool {
-        let counted =
-            |v: &String| self.input_named(v).is_none() && self.placeholders.contains_key(v);
-        parts.condition.iter().any(|statement| {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.condition@.len(),
+                forall|k: int| 0 <= k < n ==> !line_counts(*self, #[trigger] parts.condition@[k]),
+            decreases parts.condition@.len() - n,
+        ))]
+        while n < parts.condition.len() {
+            let statement = &parts.condition[n];
+            proof! { assert(*statement == parts.condition@[n as int]); }
             if let Says::Cross(variables) = &statement.says {
-                return variables.iter().any(counted);
+                if self.counts_a_variable(variables.as_slice()) {
+                    return true;
+                }
+            } else if let Some(expr) = said(statement) {
+                if self.counts_under(expr) {
+                    return true;
+                }
             }
-            said(statement).is_some_and(|expr| {
-                walk(expr).any(|part| match &part.is {
-                    Kind::Count(_) => true,
-                    Kind::Variable(v) => counted(v),
-                    Kind::Field(path) => !path.of.is_empty() && counted(&path.of),
-                    _ => false,
-                })
-            })
-        })
+            n += 1;
+        }
+        false
+    }
+
+    /// Whether a name is that of a placeholder, and of no input.
+    #[verus_spec(r =>
+        ensures
+            r == counts_variable(*self, name@),
+    )]
+    fn is_counted_variable(&self, name: &str) -> bool {
+        self.input_named(name).is_none() && self.placeholders.get(name).is_some()
+    }
+
+    /// Whether one of some names is.
+    #[verus_spec(r =>
+        ensures
+            r == exists|i: int|
+                0 <= i < names@.len() && counts_variable(*self, (#[trigger] names@[i])@),
+    )]
+    fn counts_a_variable(&self, names: &[String]) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                forall|k: int| 0 <= k < i ==> !counts_variable(*self, (#[trigger] names@[k])@),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            if self.is_counted_variable(names[i].as_str()) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether a part, or one in it, counts.
+    #[verus_spec(r =>
+        ensures
+            r == exists|i: int|
+                0 <= i < preorder(*expr).len() && part_counts(*self, #[trigger] preorder(*expr)[i]),
+    )]
+    fn counts_under(&self, expr: &Part) -> bool {
+        let mut parts = Vec::new();
+        parts_of(expr, &mut parts);
+        proof! { assert(pointed(parts@) =~= preorder(*expr)); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                pointed(parts@) == preorder(*expr),
+                forall|k: int| 0 <= k < i ==> !part_counts(*self, #[trigger] preorder(*expr)[k]),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            let part: &Part = parts[i];
+            proof! { assert(preorder(*expr)[i as int] == *part); }
+            let counts = match &part.is {
+                Kind::Count(_) => true,
+                Kind::Variable(v) => self.is_counted_variable(v.as_str()),
+                Kind::Field(path) => {
+                    path.of.as_str().unicode_len() > 0 && self.is_counted_variable(path.of.as_str())
+                }
+                _ => false,
+            };
+            if counts {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// What is missing in a joined row that has no event of an input.
@@ -692,33 +895,94 @@ fn says_of_none(parts: &[Part], decides: bool, zero: &Names, depth: u32) -> Opti
     if known { Some(!decides) } else { None }
 }
 
+/// The name that a side counts, or asks to be 0 in a window without events.
+#[verus_spec(o =>
+    ensures
+        name_viewed(o) == zero_side(*zero, *part),
+)]
+fn name_of_none(zero: &Names, part: &Part) -> Option<String> {
+    match counted(part) {
+        Some((name, count)) => {
+            if count || zero.contains(name.as_str()) {
+                Some(name)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
 /// The same of a comparison.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == compares_of_none(*zero, *expr),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_map,
+        reason = "Verus follows a match further than a closure"
+    )
+)]
 fn compares_none(expr: &Part, zero: &Names) -> Option<bool> {
     let Kind::Compare(left, sign, right, _) = &expr.is else {
         return None;
     };
-    let named = |e: &Part| {
-        let (name, count) = counted(e)?;
-        (count || zero.contains(&name)).then_some(name)
-    };
-    compared_to_none(left, *sign, right, &named).map(|(_, of_none)| of_none)
+    #[cfg(verus_keep_ghost)]
+    let named = #[verus_spec(o => ensures name_viewed(o) == zero_side(*zero, *e))]
+    |e: &Part| -> Option<String> { name_of_none(zero, e) };
+    #[cfg(not(verus_keep_ghost))]
+    let named = |e: &Part| name_of_none(zero, e);
+    let found = compared_to_none(left, *sign, right, &named);
+    proof! {
+        let f = |e: Part| zero_side(*zero, e);
+        assert(viewed(found) == compared(f, **left, *sign, **right));
+    }
+    match found {
+        Some((_, of_none)) => Some(of_none),
+        None => None,
+    }
 }
 
 /// The same of `2 of ($a, $b, $c)`.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        depth < NEST,
+    ensures
+        depth + 1 < NEST && (expr.is matches Kind::Of(asked, parts) && 0 < parts@.len() <= 100
+            && !enough(asked, 0, parts@.len()) && forall|k: int|
+            0 <= k < parts@.len() ==> is_apart(*zero, #[trigger] parts@[k])) ==> r == Some(false),
+    decreases 2 * (NEST - depth) - 1,
+)]
 fn enough_of_none(expr: &Part, zero: &Names, depth: u32) -> Option<bool> {
     let (least, parts) = some_of(expr)?;
-    let parts: Vec<Option<bool>> = parts
-        .iter()
-        .map(|p| holds_of_none(p, zero, depth + 1))
-        .collect();
-    let count = |what| parts.iter().filter(|p| **p == what).count();
-    if count(Some(true)) >= least {
+    let mut held: usize = 0;
+    let mut unknown: usize = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            held + unknown <= i,
+            depth < NEST,
+            depth + 1 < NEST && (forall|k: int|
+                0 <= k < parts@.len() ==> is_apart(*zero, #[trigger] parts@[k])) ==> held == 0
+                && unknown == 0,
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        match holds_of_none(&parts[i], zero, depth + 1) {
+            Some(true) => held += 1,
+            Some(false) => {}
+            None => unknown += 1,
+        }
+        i += 1;
+    }
+    if held >= least {
         Some(true)
+    } else if held + unknown < least {
+        Some(false)
     } else {
-        (count(Some(true)) + count(None) < least).then_some(false)
+        None
     }
 }
