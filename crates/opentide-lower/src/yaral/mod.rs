@@ -93,6 +93,8 @@ mod grouping;
 #[cfg(verus_keep_ghost)]
 mod handing;
 mod having;
+#[cfg(verus_keep_ghost)]
+mod headed;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
@@ -201,8 +203,6 @@ mod tied;
 mod times;
 #[cfg(verus_keep_ghost)]
 mod together;
-#[cfg(verus_keep_ghost)]
-mod headed;
 #[cfg(verus_keep_ghost)]
 mod totalled;
 #[cfg(verus_keep_ghost)]

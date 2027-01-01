@@ -327,10 +327,7 @@ proof fn lemma_kth_reads(
         !l.search,
         rows_fitted(l, ctx, w, at, own),
         arguments_ready(steps, ctx, m, own),
-        says_aggregate(
-            steps.made[ctx.query.outcome@.len() as int].aggregates[k].formal(),
-            a,
-        ),
+        says_aggregate(steps.made[ctx.query.outcome@.len() as int].aggregates[k].formal(), a),
     ensures
         a.condition is None,
         !a.each && a.order is None && a.estimate is None,
@@ -370,14 +367,7 @@ proof fn lemma_kth_reads(
         let q = asked_of(ctx, mem);
         assert(fits(l, Ctx::Above, q, w, here));
         lemma_fits_named(l, mid.defined, q, w, here);
-        lemma_fits_fewer(
-            mid,
-            Lowering { defined: mid.defined, ..l },
-            Ctx::Above,
-            q,
-            w,
-            here,
-        );
+        lemma_fits_fewer(mid, Lowering { defined: mid.defined, ..l }, Ctx::Above, q, w, here);
         assert(ready(steps.at[k], Ctx::Above, q, of, 1));
         assert(value_read(ctx, mem, call) == super::meaning::value(q, of, 0));
     }
@@ -554,10 +544,7 @@ proof fn lemma_kth_aim(
         rows_fitted(l, ctx, w, at, own),
         arguments_ready(steps, ctx, m, own),
         rows_of_members(ctx, own, windows, members, rows),
-        says_aggregate(
-            steps.made[ctx.query.outcome@.len() as int].aggregates[k].formal(),
-            a,
-        ),
+        says_aggregate(steps.made[ctx.query.outcome@.len() as int].aggregates[k].formal(), a),
     ensures
         a.condition is None && !a.each && a.order is None && a.estimate is None,
         a.name == name_in(ctx.query.outcome@[k]),
@@ -668,8 +655,7 @@ pub(super) proof fn lemma_aims_read(
                 #[trigger] aggs[k],
             ),
     ensures
-        forall|k: int|
-            0 <= k < m ==> (#[trigger] aggs[k]).name == name_in(ctx.query.outcome@[k]),
+        forall|k: int| 0 <= k < m ==> (#[trigger] aggs[k]).name == name_in(ctx.query.outcome@[k]),
         reads_placed(w, aggs, at, r.0, r.1, r.2, is_of_some(ctx, own)),
         forall|k: int|
             0 <= k < m ==> reads_aim(
@@ -703,17 +689,7 @@ pub(super) proof fn lemma_aims_read(
         &&& a.of matches Some(x) && forall|here: Scope|
             #![trigger within(here, at)]
             within(here, at) && good(here.row) ==> gives(w, x, here, (read[k]->Some_0)(here.row))
-        &&& reads_aim(
-            ctx,
-            members,
-            rows,
-            w,
-            aims_of(lines, m)[k],
-            a,
-            read[k],
-            placed[k],
-            only[k],
-        )
+        &&& reads_aim(ctx, members, rows, w, aims_of(lines, m)[k], a, read[k], placed[k], only[k])
     } by {
         lemma_kth_aim(steps, l, ctx, m, w, at, own, windows, members, rows, k, aggs[k]);
     }

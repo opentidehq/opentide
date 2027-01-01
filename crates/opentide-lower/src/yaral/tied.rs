@@ -37,8 +37,7 @@ use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
     are_found, asks_each, is_new, joins_some, keys_said, lemma_joins_plainly, lemma_names_read,
-    outcomes_said,
-    lemma_none_absent, lemma_starts, nothing_later, starts_plainly,
+    lemma_none_absent, lemma_starts, nothing_later, outcomes_said, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{

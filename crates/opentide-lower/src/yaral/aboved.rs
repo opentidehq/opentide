@@ -150,10 +150,10 @@ pub(super) open spec fn none_too_large(l: Lowering) -> bool {
 
 /// The lowering by which the aggregates and the keys of the `group` are read on the joined rows:
 /// with every column that an input has in the end, and what was too large by then.
-pub(super) open spec fn read_below<'a, 's>(made: Made<'a, 's>, join: Joining<'a, 's, '_>) -> Lowering<
-    'a,
-    's,
-> {
+pub(super) open spec fn read_below<'a, 's>(
+    made: Made<'a, 's>,
+    join: Joining<'a, 's, '_>,
+) -> Lowering<'a, 's> {
     Lowering { session: join.l.session, ..widest(made, join) }
 }
 

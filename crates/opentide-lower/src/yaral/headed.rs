@@ -49,7 +49,9 @@ pub(super) open spec fn names_stand_apart(query: Query) -> bool {
     &&& forall|i: int, j: int|
         0 <= i < j < lines.len() ==> name_in(#[trigger] lines[i]) != name_in(#[trigger] lines[j])
     &&& forall|i: int, j: int|
-        0 <= i < j < lines.len() ==> part_in(#[trigger] lines[i]).at != part_in(#[trigger] lines[j]).at
+        0 <= i < j < lines.len() ==> part_in(#[trigger] lines[i]).at != part_in(
+            #[trigger] lines[j],
+        ).at
     &&& forall|c: int, v: Text|
         0 <= c < by.len() && #[trigger] may_name(by[c], v) ==> !is_bound(v) && (by[c].is is Variable
             ==> is_flat(v)) && (by[c].is is Field ==> !assigns(query, v)) && forall|k: int|
@@ -69,8 +71,7 @@ pub(super) open spec fn is_own_name(v: Text) -> bool {
 /// Whether the keys that the code makes of `match` have the names of what it lists, each once.
 pub(super) open spec fn keys_headed(keys: Seq<(String, Term)>, query: Query) -> bool {
     &&& keys.len() == match_by(query).len()
-    &&& forall|c: int|
-        0 <= c < keys.len() ==> may_name(match_by(query)[c], (#[trigger] keys[c]).0@)
+    &&& forall|c: int| 0 <= c < keys.len() ==> may_name(match_by(query)[c], (#[trigger] keys[c]).0@)
     &&& forall|c: int, d: int|
         0 <= c < d < keys.len() ==> (#[trigger] keys[c]).0@ != (#[trigger] keys[d]).0@
 }
@@ -173,8 +174,7 @@ pub(super) proof fn lemma_group_named(
         names_stand_apart(ctx.query),
         outcomes_said(l, ctx.query),
         keys_said(l, ctx.query),
-        forall|name: Text| #[trigger]
-            l.placeholders.at(name) is Some ==> assigns(ctx.query, name),
+        forall|name: Text| #[trigger] l.placeholders.at(name) is Some ==> assigns(ctx.query, name),
         forall|name: Text| !#[trigger] has_counted(l, name),
         keys_headed(keys, ctx.query),
         adds_bounds(of, window.0, window.1, window.2, keys, by),
@@ -354,18 +354,7 @@ pub(super) proof fn lemma_totals_read(
         arguments_ready(steps, ctx, m, own),
         groups_asked(steps, last, ctx, m, w, at, by, own),
     ensures
-        totals_read(
-            steps,
-            last,
-            ctx,
-            m,
-            w,
-            at,
-            by,
-            made,
-            aims_of(ctx.query.outcome@, m),
-            own,
-        ),
+        totals_read(steps, last, ctx, m, w, at, by, made, aims_of(ctx.query.outcome@, m), own),
 {
     hide(steps_through);
     hide(are_lines);
@@ -411,19 +400,8 @@ pub(super) proof fn lemma_totals_read(
     |
         aggs.len() == made.len() && (forall|k: int|
             0 <= k < made.len() ==> says_aggregate((#[trigger] made[k]).formal(), aggs[k]))
-            ==> #[trigger] are_aims(
-            last,
-            ctx,
-            m,
-            w,
-            at,
-            names,
-            aims,
-            members,
-            rows,
-            good,
-            aggs,
-        )) && groups_ask(steps, last, ctx, m, w, at, windows, members, names, aims) by {
+            ==> #[trigger] are_aims(last, ctx, m, w, at, names, aims, members, rows, good, aggs))
+        && groups_ask(steps, last, ctx, m, w, at, windows, members, names, aims) by {
         assert forall|aggs: Seq<means::Aggregate>|
             aggs.len() == made.len() && (forall|k: int|
                 0 <= k < made.len() ==> says_aggregate(

@@ -71,8 +71,8 @@ use super::plans::{are_behind, has_copies};
 use super::query::{Read, assembled, assembled_by, is_read, read_by};
 use super::read_vars::lists_plain;
 use super::ruled::{
-    is_asked, is_asked_all, plan_asked, query_asked, is_fed_all_so, is_fed_so, lemma_asked_groups, lemma_rule_events,
-    lemma_rule_gives,
+    is_asked, is_asked_all, is_fed_all_so, is_fed_so, lemma_asked_groups, lemma_rule_events,
+    lemma_rule_gives, plan_asked, query_asked,
 };
 use super::started::{
     asks_each, is_new, joins_some, lemma_groups, lemma_names_read, lemma_starts, names_apart,
@@ -131,9 +131,12 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 ///
 /// Not all of it is of the source: it asks `fits::comes_from` (in `fed::source_stored`), that the
 /// lowering took the source that the meaning gives a variable, `aboved::own_columns`, that no column
-/// of an input has a name that the lowering gives one of its own, that each placeholder of the
-/// lowering is one that a line assigns (in `aboved::rows_read`), and `ordinary::lines_ready` (in
-/// `ruled::inputs_stored`), which is of what the lowering reads of the lines.
+/// of an input has a name that the lowering gives one of its own, and
+/// `ordinary::lines_ready` (in `ruled::inputs_stored`), which is of what the lowering reads of the
+/// lines. Of the aggregates it asks that their arguments can be asked of the events of each joined
+/// row, and that what stands above the `group` can be asked of each group
+/// (`ruled::groups_all_asked`): that the aggregates read what the pages read is proved, and no part
+/// of it.
 /// `ordinary::lemma_lines_ready` proves that last one for lines that compare a plain field with a
 /// literal (no `nocase`, no key), and `or` and `not` of such; for the other kinds of line it is
 /// assumed.
@@ -285,7 +288,14 @@ proof fn lemma_left<'a, 's, 'p>(
 /// A plan that takes no column away at its end is of a `condition` that counts nothing.
 proof fn lemma_counts_none(of: Whole, made: Made, j: formal::Json)
     requires
-        is_whole(of, j, taken_by(made.grouped, made.keys), made.window, made.outcomes, made.filters),
+        is_whole(
+            of,
+            j,
+            taken_by(made.grouped, made.keys),
+            made.window,
+            made.outcomes,
+            made.filters,
+        ),
         of.tail.len() == 0,
         !drops_last(j),
     ensures

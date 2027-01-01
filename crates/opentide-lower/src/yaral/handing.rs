@@ -40,9 +40,9 @@ use super::given::{
     Side, Step, gives_field, is_held, lemma_giver, reads_input, says_side, side_right, some_reads,
     step_right,
 };
+use super::joins::kept_well;
 use super::joint::of_placeholder;
 use super::linked::{Chained, given_apart, given_to, held_of, input_at, mark, placed};
-use super::joins::kept_well;
 use super::marked::{
     Writing, column_on, condition_of, defined_by, given_up_to, gives_to, had_by, has_mark,
     lemma_line_marked, steps_covered, test_on,
@@ -50,12 +50,12 @@ use super::marked::{
 use super::meaning::fields::seen;
 use super::meaning::stages::events::{Bound, Ctx, Picks, events_of};
 use super::meaning::stages::reads::{sides as sides_of, variables};
+use super::named::lemma_at_there;
 use super::parts::preorder;
 use super::query::Events;
 use super::read_rows::row_is;
 use super::sifted::pairs_with;
 use super::sorting::{Place, Sorting, just_those, lands, lands_all, reads_right, sorts};
-use super::named::lemma_at_there;
 use super::stood::{
     Lines, Sifts, asks_zero, assigns, bare_ask, defined, defines, given_by, gives_at, has_lines,
     is_joined, is_line, is_test, lemma_sorted_lines, line_at, lines_of, one_each, plain_lines,

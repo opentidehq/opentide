@@ -16,7 +16,8 @@
 //!
 //! [`lemma_rule_gives`] says it of the plan that is returned, in the meaning's own word: its rows
 //! are ones that `after::gives` allows (`yaral::allowed`), where no count (`#e`) stands in
-//! `condition`. That is asked of what the lowering made (`of.counted`), not of the query.
+//! `condition`. That is asked of what the lowering made (`of.counted`), not of the query; of the plan
+//! that is returned it follows (`returned::lemma_counts_none`).
 //!
 //! A rule with one event variable has no join: its rows are those of its one input, with no name
 //! before their columns. All three theorems hold of it too, by `yaral::single`, where its events
@@ -39,7 +40,11 @@
 //! gives one of its own (`aboved::own_columns`), that the fields of the lines of a placeholder are
 //! of one type that is no double (`zeroed::values_plain`, `values_typed`), by which its column in a
 //! joined row has what the events hold, and that the columns of the placeholders have a
-//! value on each row (`handing::has_values`). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
+//! value on each row (`handing::has_values`). Of the names of the query, that they stand apart
+//! (`headed::names_stand_apart`), and of `outcome`, that an aggregate is the whole of a line
+//! (`totalled::totals_alone`): each aggregate then reads on the joined rows what the pages read of
+//! their events, where its argument can be asked of them (`totalled::arguments_ready`,
+//! [`groups_all_asked`]). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
 //! how large it is, the types of the fields, and that the end of each window is a time that fits
 //! ([`ends_fit`]).
 //!
@@ -90,7 +95,7 @@ use super::fits::{grows, has_counted, input_grows, proved_in};
 use super::group_row::{comes_before, in_turn, lemma_before_on, lemma_steps_before};
 use super::grouped::Aim;
 use super::grouping::{adds_bounds, are_keys, are_said, has_bounds};
-use super::handing::{lemma_all_assigned, has_values, is_put, lemma_given_apart, lemma_put_placed};
+use super::handing::{has_values, is_put, lemma_all_assigned, lemma_given_apart, lemma_put_placed};
 use super::headed::{
     groups_asked, keys_headed, lemma_headed, lemma_totals_read, names_stand_apart,
 };
@@ -208,6 +213,37 @@ pub(super) open spec fn inputs_stored(
         }
 }
 
+/// What is asked of one input holds.
+#[verifier::spinoff_prover]
+proof fn lemma_input_stored(
+    m: Lines,
+    l: Lowering,
+    ctx: Pages,
+    keep: spec_fn(Text, Source) -> bool,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    a: int,
+)
+    requires
+        inputs_stored(m, l, ctx, keep, chain, vars, feds),
+        0 <= a < feds.len(),
+    ensures
+        source_right(ctx, keep, vars[a], feds[a].reads, feds[a].base),
+        input_right(ctx, vars[a], feds[a].reads),
+        names_right(feds[a]),
+        rows_fit(m, ctx, chain[a].0 as int, feds[a].reads),
+        lines_ready(m, ctx, chain[a].0 as int, feds[a].reads),
+{
+    hide(source_stored);
+    hide(source_right);
+    hide(input_right);
+    hide(names_right);
+    hide(rows_fit);
+    hide(lines_ready);
+    lemma_source_stored(l, chain[a].0 as int, ctx, keep, vars[a], feds[a]);
+}
+
 /// So what is asked of the inputs holds.
 proof fn lemma_inputs_stored(
     m: Lines,
@@ -223,7 +259,7 @@ proof fn lemma_inputs_stored(
     ensures
         inputs_right(m, ctx, keep, chain, vars, feds),
 {
-    hide(source_stored);
+    hide(inputs_stored);
     hide(source_right);
     hide(input_right);
     hide(names_right);
@@ -231,9 +267,13 @@ proof fn lemma_inputs_stored(
     hide(lines_ready);
     assert forall|a: int| 0 <= a < feds.len() implies {
         let (i, f) = (chain[a].0 as int, #[trigger] feds[a]);
-        source_right(ctx, keep, vars[a], f.reads, f.base)
+        &&& source_right(ctx, keep, vars[a], f.reads, f.base)
+        &&& input_right(ctx, vars[a], f.reads)
+        &&& names_right(f)
+        &&& rows_fit(m, ctx, i, f.reads)
+        &&& lines_ready(m, ctx, i, f.reads)
     } by {
-        lemma_source_stored(l, chain[a].0 as int, ctx, keep, vars[a], feds[a]);
+        lemma_input_stored(m, l, ctx, keep, chain, vars, feds, a);
     }
 }
 
@@ -734,8 +774,7 @@ spec fn totals_made(
     &&& !below.rows && !below.search
     &&& outcomes_said(last, query)
     &&& keys_said(last, query)
-    &&& forall|name: Text| #[trigger]
-        last.placeholders.at(name) is Some ==> assigns(query, name)
+    &&& forall|name: Text| #[trigger] last.placeholders.at(name) is Some ==> assigns(query, name)
     &&& forall|name: Text| !#[trigger] has_counted(last, name)
 }
 
@@ -941,7 +980,23 @@ proof fn lemma_grouped_totals<'a, 's, 'p>(
     let all = made.outcomes.aggregates@ + of.counts;
     let own = own_of(f, ctx, lines, join);
     let below = read_below(made, join);
-    lemma_totals_ready(before, of, made, j, ctx, read, asked, w, at, steps, parts, lines, join, f, g);
+    lemma_totals_ready(
+        before,
+        of,
+        made,
+        j,
+        ctx,
+        read,
+        asked,
+        w,
+        at,
+        steps,
+        parts,
+        lines,
+        join,
+        f,
+        g,
+    );
     let b = of.bounds->0;
     lemma_totals_by(steps, made.last, below, of.l, b, ctx, g.m, w, at, made.keys, all, own);
 }
@@ -1517,7 +1572,13 @@ pub(super) open spec fn plan_asked<'a, 's, 'p>(
     read: Read<'p>,
 ) -> bool {
     &&& is_plan_of(of, made, j, query)
-    &&& has_joins(before, of, made, query, read)
+    &&& has_joins(
+        before,
+        of,
+        made,
+        query,
+        read,
+    )
     // `condition` counts nothing (`#e`).
     &&& of.counted.len() == 0
     &&& are_lines(made.first, query.outcome@, true)
@@ -1541,9 +1602,7 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
 ) -> bool {
     &&& plan_asked(before, of, made, j, ctx.query, read)
     &&& query_asked(ctx, asked)
-    &&& is_new(
-        before,
-    )
+    &&& is_new(before)
     // The events and the world.
     &&& zeros_typed(ctx)
     &&& values_typed(ctx)
