@@ -22,6 +22,14 @@
 //! query says, and the plans named before a command are the first of those named after it
 //! ([`has_grown`]).
 //!
+//! A query with one `FORK` is read in three parts ([`leads_forked`]): the walk before it,
+//! the `FORK` of what that gives ([`is_forked`](super::forked::is_forked)), and a walk that
+//! starts behind it ([`fork_start`]). Elasticsearch takes one `FORK` in a query and none in a
+//! branch, so a walk over a branch has none. The entries of the third walk's `been` up to the
+//! `FORK` are padding, of which nothing is said. Its start is the union in any order: each
+//! branch gives its rows in any order, so that says no less than the union that keeps each
+//! branch's.
+//!
 //! What stays only said to exist:
 //!
 //! - The plan before a command. Where the commands before are ready it gives rows that they
@@ -228,8 +236,9 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 ///   documentation says; the lowering keeps them all in their order. Elasticsearch runs it
 ///   with a platinum licence alone, so it is not measured.
 /// - `DEDUP`: Elasticsearch 9.5.6 does not read it.
-/// - `INLINE STATS`, `FORK` and a command that is not read: `command_open` and its functions
-///   have no contract.
+/// - `INLINE STATS` and a command that is not read: `command_open` and its functions have no
+///   contract.
+/// - `FORK` is none of these, as it has no [`Way`]: [`leads_forked`] says what comes of it.
 /// - A `LIMIT` of a `TS` is said to take some rows; [`sorted_before`](super::stages::sorted_before)
 ///   says which (`whole::is_ordered`).
 pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {

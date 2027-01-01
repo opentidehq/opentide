@@ -21,6 +21,12 @@
 //! what is still only said to exist; of longer queries, that no choice makes a later premise
 //! false is not proved.
 //!
+//! Of a query with one `FORK` the theorem is [`answers_forked`]: the walk before it, the
+//! `FORK` of what that gives, and a walk behind it, with the same cut. What it shows is tried
+//! by [`lemma_forked_where_answers`]: a `FROM` with a `FORK` of two `WHERE`s gives, whatever
+//! the parts are, only rows of the source that one of the two keeps, each with the name of
+//! its branch. It does not show that every such row is given, nor how often.
+//!
 //! What is not in it is what [`lower`](super::lower) does after: the columns that the result
 //! shows under the query's own names, the boxes of `SET`, the bound of `integer` numbers and
 //! [`Session::finish_boxing`](crate::session::Session::finish_boxing), which is proved of
