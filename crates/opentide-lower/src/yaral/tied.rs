@@ -234,13 +234,16 @@ proof fn lemma_same_inputs(m: Lines, query: Query)
     assert(m.mid.inputs == m.was.inputs);
 }
 
-/// What the joins are given of an input, with what the lowering wrote for it.
-pub(super) open spec fn fed_with(m: Lines, ctx: Pages, i: int, f: Fed) -> Fed {
+/// What the joins are given of an input, with what the lowering wrote for it: the input is its own
+/// (`l` is the lowering that joins them), and so are the columns, their names and the filters.
+pub(super) open spec fn fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed) -> Fed {
     let (cols, v) = (cols_of(m, i), var_of(m, i));
     let bound = m.now.bound@[i]@;
     let (own, other) = (m.now.filters@[i]@.len() as int, f.hold);
     Fed {
+        names: Seq::new(bound.len(), |k: int| bound[k].0),
         reads: Reads {
+            input: l.inputs@[i],
             bound: Seq::new(bound.len(), |k: int| (bound[k].0, bound[k].1)),
             values: |b: Bound| cols.map_values(|e: int| own_value(ctx, v, b, e)),
             ..f.reads
@@ -261,9 +264,9 @@ pub(super) open spec fn fed_with(m: Lines, ctx: Pages, i: int, f: Fed) -> Fed {
 }
 
 /// So it is what the lowering wrote for that input.
-proof fn lemma_fed_with(m: Lines, ctx: Pages, i: int, f: Fed)
+proof fn lemma_fed_with(m: Lines, l: Lowering, ctx: Pages, i: int, f: Fed)
     ensures
-        fed_of(m, ctx, i, fed_with(m, ctx, i, f)),
+        fed_of(m, ctx, i, fed_with(m, l, ctx, i, f)),
 {
 }
 
@@ -271,7 +274,7 @@ proof fn lemma_fed_with(m: Lines, ctx: Pages, i: int, f: Fed)
 pub(super) open spec fn feds_made(lines: Lines, ctx: Pages, join: Joining, given: Seq<Fed>) -> Seq<
     Fed,
 > {
-    given.map(|a: int, f: Fed| fed_with(lines, ctx, join.chain[a].0 as int, f))
+    given.map(|a: int, f: Fed| fed_with(lines, join.l, ctx, join.chain[a].0 as int, f))
 }
 
 /// The joins are of the inputs, each once, with what the lowering wrote for it.
@@ -306,8 +309,8 @@ pub(super) proof fn lemma_feds_made(ctx: Pages, lines: Lines, join: Joining, giv
         (#[trigger] join.chain[a]).0 as int,
         r[a],
     ) && placed(join.l, join.chain, a, r[a]) by {
-        lemma_fed_with(lines, ctx, join.chain[a].0 as int, given[a]);
-        assert(r[a] == fed_with(lines, ctx, join.chain[a].0 as int, given[a]));
+        lemma_fed_with(lines, join.l, ctx, join.chain[a].0 as int, given[a]);
+        assert(r[a] == fed_with(lines, join.l, ctx, join.chain[a].0 as int, given[a]));
     }
 }
 

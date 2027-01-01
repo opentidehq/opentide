@@ -298,7 +298,7 @@ fn known(ask: &Ask, names: &[String], table: &Table) -> Column {
         r.order == table.order,
         cols_of(r) == beside_cols(cols_of(table), texts_of(names@), asked_all(asks@), asks@.len()),
 )]
-fn with_columns(table: Table, asks: &[Ask], names: &[String]) -> Table {
+pub(super) fn with_columns(table: Table, asks: &[Ask], names: &[String]) -> Table {
     let mut all: Vec<Column> = Vec::new();
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -538,7 +538,7 @@ proof fn lemma_node_read(
         all_tested(*me, table, asked_all(asks@), tests@) ==> exists|keys: Seq<Term>, terms: Seq<Source>|
             #[trigger] is_beside_node(*me, table, r, texts_of(names@), asked_all(asks@), texts_of(places@), keys, terms),
 )]
-fn window(
+pub(super) fn window(
     me: &Lowering,
     names: &[String],
     asks: &[Ask],

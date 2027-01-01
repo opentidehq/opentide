@@ -339,19 +339,11 @@ pub(in crate::kql) open spec fn shape_search(q: Asked, s: Source) -> Tabled
             } else {
                 shape_searched(q, s, sr.tables@.len())
             };
-            let tagged = if sr.tagged {
-                Tabled { columns: tag_first(all.columns, tag), ..all }
-            } else {
-                all
-            };
+            let tagged = Tabled { columns: tag_first(all.columns, tag), ..all };
             match sr.gives {
                 Some(columns) => shape_of(
                     q,
-                    if sr.tagged {
-                        tag_first(columns_of(columns@), tag)
-                    } else {
-                        columns_of(columns@)
-                    },
+                    tag_first(columns_of(columns@), tag),
                     false,
                     tagged.stored,
                 ),
@@ -715,10 +707,10 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             columns: before.columns + columns_of(columns@),
             ..before
         },
-        Does::Search(..) => if tags(q) {
-            Tabled { columns: tag_first(before.columns, "$table"@), ..before }
-        } else {
+        Does::Search(..) => if has_column(before.columns, "$table"@) {
             before
+        } else {
+            Tabled { columns: tag_first(before.columns, "$table"@), ..before }
         },
         Does::Invoke(_) => shape_invoked(q, before, s),
         Does::Unread(_, keeps) => match keeps {

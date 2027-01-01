@@ -141,6 +141,7 @@ impl Lowerer<'_> {
         };
         self.node(flow, at, |plan| plan.apply(params, inner, !strict));
         self.array_or_box(call, flow, &fields, &made, rows, at);
+        self.may_keep(&made, &flow.cols);
         for name in &made {
             flow.cols.set(name, false);
         }

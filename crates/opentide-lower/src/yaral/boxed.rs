@@ -77,7 +77,7 @@ pub(super) proof fn lemma_said_add(q: Asked, a: Seq<Part>, b: Seq<Part>)
 }
 
 /// A list of what each part tells, made one.
-broadcast proof fn lemma_flat(q: Asked, parts: Seq<Part>, each: Seq<Seq<Value>>)
+pub(super) broadcast proof fn lemma_flat(q: Asked, parts: Seq<Part>, each: Seq<Seq<Value>>)
     requires
         each.len() == parts.len(),
         forall|i: int| 0 <= i < parts.len() ==> #[trigger] each[i] == told(q, parts[i]),

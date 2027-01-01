@@ -151,7 +151,7 @@ pub(in crate::kql) proof fn lemma_told_picks_none(keys: Seq<Item>, aggs: Seq<Ite
 }
 
 /// What is walked is the keys, then the value picked by, each a column by its name.
-proof fn lemma_ends_said(keys: Seq<Item>, aggs: Seq<Item>)
+pub(super) proof fn lemma_ends_said(keys: Seq<Item>, aggs: Seq<Item>)
     requires
         picks_rows(keys, aggs),
     ensures
@@ -264,7 +264,12 @@ proof fn lemma_simple_keys(x: Seq<Value>, y: Seq<Value>)
 }
 
 /// Whether what the rows are grouped by is their cells, each a plain value.
-spec fn keyed_cells(t: Tabled, all: Seq<Record>, keyed: Seq<Seq<Value>>, few: Seq<Text>) -> bool {
+pub(super) open spec fn keyed_cells(
+    t: Tabled,
+    all: Seq<Record>,
+    keyed: Seq<Seq<Value>>,
+    few: Seq<Text>,
+) -> bool {
     &&& keyed.len() == all.len()
     &&& forall|i: int| 0 <= i < all.len() ==> #[trigger] keyed[i] == cells_of(t, all[i], few)
     &&& forall|i: int, j: int|
@@ -294,7 +299,7 @@ proof fn lemma_alike_keys(
 
 /// The groups of a module by such keys are those of the rows' cells.
 #[verifier::spinoff_prover]
-proof fn lemma_groups_cells(
+pub(super) proof fn lemma_groups_cells(
     t: Tabled,
     rows: Tuples,
     of: spec_fn(Record) -> Seq<Seq<Value>>,
@@ -377,7 +382,7 @@ proof fn lemma_not_better(a: Value, b: Value, greatest: bool)
 
 /// The row that is picked of a group is the best of it.
 #[verifier::spinoff_prover]
-proof fn lemma_pick_is_best(
+pub(super) proof fn lemma_pick_is_best(
     t: Tabled,
     rows: Tuples,
     values: spec_fn(Record) -> Seq<Value>,
@@ -441,7 +446,7 @@ proof fn lemma_picked_fits(q: Asked, t: Tabled, s: Stage, row: Record)
 }
 
 /// No key of such a stage gives several columns.
-proof fn lemma_picked_plainly(s: Stage)
+pub(super) proof fn lemma_picked_plainly(s: Stage)
     requires
         s.is is Summarize,
         picks_rows(keys_of(s), aggregates_of(s)),
@@ -455,7 +460,13 @@ proof fn lemma_picked_plainly(s: Stage)
 }
 
 /// What the rows are grouped and picked by is their cells.
-proof fn lemma_rows_cells(q: Asked, t: Tabled, keys: Seq<Item>, aggs: Seq<Item>, rows: Tuples)
+pub(super) proof fn lemma_rows_cells(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    aggs: Seq<Item>,
+    rows: Tuples,
+)
     requires
         picks_rows(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
@@ -750,7 +761,7 @@ pub(super) open spec fn cut(row: Record, names: Seq<Text>) -> Record {
 /// A `map` that sets nothing and keeps some names gives, of each row of its input, those
 /// columns.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_rows(w: World, p: means_as::Plan, at: Scope, names: Seq<Text>)
+pub(super) proof fn lemma_cut_rows(w: World, p: means_as::Plan, at: Scope, names: Seq<Text>)
     requires
         p matches means_as::Plan::Map { input, set, keep, drop } && set.len() == 0 && keep == Some(
             means_as::Naming { names, like: Seq::empty() },
@@ -976,7 +987,7 @@ proof fn lemma_cut_out(
 }
 
 /// What the order of the `keep` is read as: the value, its direction, a missing one last.
-proof fn lemma_order_read(
+pub(super) proof fn lemma_order_read(
     w: World,
     order: Order,
     x: Term,
@@ -1029,7 +1040,7 @@ proof fn lemma_order_read(
 
 /// The term of each value that is walked gives it at a covered row.
 #[verifier::spinoff_prover]
-proof fn lemma_end_given(
+pub(super) proof fn lemma_end_given(
     k: Kql,
     row0: Row,
     after: Kql,
@@ -1061,7 +1072,7 @@ proof fn lemma_end_given(
 }
 
 /// A row has one key, which is its values, each being no list.
-proof fn lemma_row_key(
+pub(super) proof fn lemma_row_key(
     q: Asked,
     t: Tabled,
     keys: Seq<Item>,
@@ -1619,7 +1630,7 @@ pub(in crate::kql) proof fn lemma_same_picked(q: Asked, was: Tabled, before: Tab
 }
 
 /// A column of whole numbers is a covered key.
-proof fn lemma_long_covered(q: Asked, t: Tabled, row: Record, e: Expr, name: Text)
+pub(super) proof fn lemma_long_covered(q: Asked, t: Tabled, row: Record, e: Expr, name: Text)
     requires
         e.says matches Says::Name(n) && n.text@ == name && n.stands is Nothing,
         found(t.columns, name) == Some(Type::Long),
