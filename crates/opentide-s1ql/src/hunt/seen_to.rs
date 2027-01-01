@@ -1,7 +1,7 @@
 //! What the reader of a hunt sees to: what the meaning of a hunt and its translation take as
 //! given of the plain data.
 //!
-//! [`seen_to`] is asked of every hunt before it is given, so none of this rests on how a tree is
+//! `seen_to` is asked of every hunt before it is given, so none of this rests on how a tree is
 //! read. What the reader refuses by itself (a name that begins with `$`) never gets so far.
 use vstd::prelude::*;
 
