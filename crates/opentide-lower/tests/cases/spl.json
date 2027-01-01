@@ -11537,5 +11537,40 @@
       {"i": "8", "m": 40.5},
       {"i": "9", "m": 10.5}
     ]
+  },
+  {
+    "name": "multisearch: a copy of the time in each of three searches",
+    "query": "| multisearch [search index=main id=1 | eval t=_time] [search index=main id=2 | eval t=_time] [search index=main id=3 | eval t=_time] | eval u=t-1 | where u>1767225600 | table id, u",
+    "covers": ["command::multisearch", "command::search", "command::eval", "option::eval:assignment", "command::table", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "3", "u": "2026-01-01T00:00:02Z"},
+      {"id": "2", "u": "2026-01-01T00:00:01Z"}
+    ]
+  },
+  {
+    "name": "multisearch: a copy of the time in two of three searches",
+    "query": "| multisearch [search index=main id=1 | eval t=_time] [search index=main id=2 | eval t=_time] [search index=main id=3] | eval u=t-1 | table id, u",
+    "covers": ["command::multisearch", "command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4"}, "time": "2026-01-01T00:00:04Z"}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2", "u": 1767225601.0},
+      {"id": "1", "u": 1767225600.0}
+    ]
   }
 ]

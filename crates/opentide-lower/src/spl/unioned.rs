@@ -284,12 +284,9 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
     } else {
         Running::Unknown
     };
-    let mut plans = Vec::new();
     let mut times: Vec<Kind> = Vec::new();
-    let mut tables = tables;
-    proof_decl! { let ghost mut m: int = 0; }
+    let mut at = 0;
     proof! {
-        assert(given.skip(0) =~= given);
         assert(closed == (forall|k: int| 0 <= k < parts.len() ==> (#[trigger] parts[k]).closed)) by {
             if closed {
                 assert forall|k: int| 0 <= k < parts.len() implies (#[trigger] parts[k]).closed by {
@@ -303,23 +300,22 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            0 <= m <= given.len(),
-            tables@ == given.skip(m),
+            at <= given.len(),
+            tables@ == given,
             parts == layouts(given),
             sure == (all_mix(parts) && can_say(parts)),
             closed == (forall|k: int| 0 <= k < given.len() ==> (#[trigger] given[k]).closed),
             closed == (forall|k: int| 0 <= k < parts.len() ==> (#[trigger] parts[k]).closed),
-            plans@ == given.take(m).map_values(|t: Table| t.plan),
-            sure && given[0].clock is Column ==> times@ == Seq::new(m as nat, |k: int| parts[k].known["_time"@].kind),
-            sure ==> folded(parts, m, columns.known(), closed),
-        decreases tables@.len(),
+            sure && given[0].clock is Column ==> times@ == Seq::new(at as nat, |k: int| parts[k].known["_time"@].kind),
+            sure ==> folded(parts, at as int, columns.known()),
+        decreases given.len() - at,
     ))]
-    while !tables.is_empty() {
-        let table = tables.remove(0);
+    while at < tables.len() {
+        let table = &tables[at];
+        proof_decl! { let ghost m = at as int; }
         proof! {
-            assert(table == given[m]);
-            assert(tables@ =~= given.skip(m + 1));
-            assert(parts[m] == cols_of(table));
+            assert(*table == given[m]);
+            assert(parts[m] == cols_of(*table));
             if sure {
                 assert(can_mix(parts[0], parts[m]));
                 assert(parts[0].clock == given[0].clock);
@@ -344,10 +340,12 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= names@.len(),
+                tables@ == given,
+                parts == layouts(given),
                 texts_of(names@).no_duplicates(),
                 forall|x: Text| #[trigger] texts_of(names@).contains(x) <==> table.columns.known().contains_key(x),
                 forall|x: Text| #[trigger] columns.known().contains_key(x) <==> before.contains_key(x) || texts_of(names@).take(i as int).contains(x),
-                forall|x: Text| #[trigger] texts_of(names@).take(i as int).contains(x) ==> columns.known()[x] == made_of(before, table.columns.known(), x, closed),
+                forall|x: Text| #[trigger] texts_of(names@).take(i as int).contains(x) ==> columns.known()[x] == made_of(before, table.columns.known(), x, is_sure(parts, x)),
                 forall|x: Text| #[trigger] columns.known().contains_key(x) && !texts_of(names@).take(i as int).contains(x) ==> columns.known()[x] == before[x],
             decreases names@.len() - i,
         ))]
@@ -376,10 +374,11 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
                     evaluated: both.evaluated && column.evaluated,
                     ..column
                 },
-                None if closed => column,
+                // A table that is open and knows nothing of it may have any text there.
+                None if all_know(tables.as_slice(), name) => column,
                 None => Column::TEXT,
             };
-            proof! { assert(made == made_of(before, table.columns.known(), name@, closed)); }
+            proof! { assert(made == made_of(before, table.columns.known(), name@, is_sure(parts, name@))); }
             columns.insert(name, made);
         }
         proof! {
@@ -388,22 +387,17 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
             assert forall|x: Text| #[trigger] columns.known().contains_key(x) <==> before.contains_key(x) || parts[m].known.contains_key(x) by {
                 assert(texts_of(names@).contains(x) <==> parts[m].known.contains_key(x));
             }
-            assert forall|x: Text| #[trigger] parts[m].known.contains_key(x) implies columns.known()[x] == made_of(before, parts[m].known, x, closed) by {
+            assert forall|x: Text| #[trigger] parts[m].known.contains_key(x) implies columns.known()[x] == made_of(before, parts[m].known, x, is_sure(parts, x)) by {
                 assert(texts_of(names@).contains(x));
             }
             assert forall|x: Text| #[trigger] columns.known().contains_key(x) && !parts[m].known.contains_key(x) implies columns.known()[x] == before[x] by {
                 assert(!texts_of(names@).contains(x));
             }
             if sure {
-                lemma_folded(parts, m, before, columns.known(), closed);
+                lemma_folded(parts, m, before, columns.known());
             }
-            assert(given.take(m + 1) =~= given.take(m).push(table));
         }
-        plans.push(table.plan);
-        proof! {
-            assert(plans@ =~= given.take(m + 1).map_values(|t: Table| t.plan));
-            m = m + 1;
-        }
+        at += 1;
     }
     let clock = if own_time {
         Clock::Own
@@ -417,10 +411,7 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
         let kind = one_kind(times.as_slice());
         columns.insert("_time", Column::one(kind));
     }
-    proof! {
-        assert(m == given.len());
-        assert(given.take(m) =~= given);
-    }
+    let plans = plans_of(tables);
     proof_decl! { let ghost made = plans@; }
     let r = Table {
         plan: Plan::union(plans),
@@ -458,6 +449,48 @@ fn mixed(tables: Vec<Table>, streams: bool) -> Table {
         }
     }
     r
+}
+
+/// The plans of some tables.
+#[verus_spec(r => ensures r@ == tables@.map_values(|t: Table| t.plan))]
+fn plans_of(tables: Vec<Table>) -> Vec<Plan> {
+    proof_decl! { let ghost given = tables@; }
+    let mut tables = tables;
+    let mut out = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out@.len() + tables@.len() == given.len(),
+            forall|k: int| 0 <= k < tables@.len() ==> #[trigger] tables@[k] == given[out@.len() + k],
+            forall|k: int| 0 <= k < out@.len() ==> #[trigger] out@[k] == given[k].plan,
+        decreases tables@.len(),
+    ))]
+    while !tables.is_empty() {
+        let table = tables.remove(0);
+        out.push(table.plan);
+    }
+    proof! { assert(out@ =~= given.map_values(|t: Table| t.plan)); }
+    out
+}
+
+/// Whether each table knows a column, or has none of that name.
+#[verus_spec(r => ensures r == is_sure(layouts(tables@), name@))]
+fn all_know(tables: &[Table], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+            forall|k: int| 0 <= k < i ==> is_sure_in(#[trigger] layouts(tables@)[k], name@),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        proof! { assert(layouts(tables@)[i as int] == cols_of(tables@[i as int])); }
+        if !tables[i].closed && !tables[i].columns.contains_key(name) {
+            proof! { assert(!is_sure_in(layouts(tables@)[i as int], name@)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Whether none has another column.
@@ -964,12 +997,22 @@ pub(super) open spec fn layouts(tables: Seq<Table>) -> Seq<Layout> {
     tables.map_values(|t: Table| cols_of(t))
 }
 
+/// Whether a table knows a column, or has none of that name.
+spec fn is_sure_in(cols: Layout, name: Text) -> bool {
+    cols.closed || cols.known.contains_key(name)
+}
+
+/// Whether that is so of each.
+spec fn is_sure(parts: Seq<Layout>, name: Text) -> bool {
+    forall|k: int| 0 <= k < parts.len() ==> is_sure_in(#[trigger] parts[k], name)
+}
+
 /// What one more table that knows a column leaves said of it.
 spec fn made_of(
     before: Map<Text, Column>,
     more: Map<Text, Column>,
     name: Text,
-    closed: bool,
+    sure: bool,
 ) -> Column {
     let column = more[name];
     if before.contains_key(name) {
@@ -982,7 +1025,7 @@ spec fn made_of(
                 ..column
             }
         }
-    } else if closed {
+    } else if sure {
         column
     } else {
         any_text()
@@ -995,12 +1038,12 @@ spec fn known_to(parts: Seq<Layout>, m: int, name: Text) -> bool {
 }
 
 /// What is said of the columns once the first `m` tables are gone through.
-spec fn folded(parts: Seq<Layout>, m: int, said: Map<Text, Column>, closed: bool) -> bool {
+spec fn folded(parts: Seq<Layout>, m: int, said: Map<Text, Column>) -> bool {
     &&& forall|name: Text| #[trigger] said.contains_key(name) <==> known_to(parts, m, name)
-    &&& !closed ==> forall|name: Text| #[trigger]
-        said.contains_key(name) ==> said[name] == any_text()
-    &&& closed ==> forall|name: Text, k: int|
-        0 <= k < m && #[trigger] said.contains_key(name) && (
+    &&& forall|name: Text| #[trigger]
+        said.contains_key(name) && !is_sure(parts, name) ==> said[name] == any_text()
+    &&& forall|name: Text, k: int|
+        0 <= k < m && #[trigger] said.contains_key(name) && is_sure(parts, name) && (
         #[trigger] parts[k]).known.contains_key(name) ==> {
             &&& takes(said[name], parts[k].known[name])
             &&& said[name].kind is Time <==> parts[k].known[name].kind is Time
@@ -1019,14 +1062,12 @@ proof fn lemma_folded(
     m: int,
     before: Map<Text, Column>,
     said: Map<Text, Column>,
-    closed: bool,
 )
     requires
         0 <= m < parts.len(),
         all_mix(parts),
         can_say(parts),
-        closed == (forall|k: int| 0 <= k < parts.len() ==> (#[trigger] parts[k]).closed),
-        folded(parts, m, before, closed),
+        folded(parts, m, before),
         forall|x: Text| #[trigger]
             said.contains_key(x) <==> before.contains_key(x) || parts[m].known.contains_key(x),
         forall|x: Text| #[trigger]
@@ -1034,12 +1075,12 @@ proof fn lemma_folded(
                 before,
                 parts[m].known,
                 x,
-                closed,
+                is_sure(parts, x),
             ),
         forall|x: Text| #[trigger]
             said.contains_key(x) && !parts[m].known.contains_key(x) ==> said[x] == before[x],
     ensures
-        folded(parts, m + 1, said, closed),
+        folded(parts, m + 1, said),
 {
     let more = parts[m].known;
     assert forall|name: Text| #[trigger]
@@ -1054,7 +1095,7 @@ proof fn lemma_folded(
         }
     }
     assert forall|name: Text, k: int|
-        closed && 0 <= k < m + 1 && #[trigger] said.contains_key(name) && (
+        0 <= k < m + 1 && #[trigger] said.contains_key(name) && is_sure(parts, name) && (
         #[trigger] parts[k]).known.contains_key(name) implies {
         &&& takes(said[name], parts[k].known[name])
         &&& said[name].kind is Time <==> parts[k].known[name].kind is Time
@@ -1112,12 +1153,7 @@ proof fn lemma_mixes(
         parts == layouts(tables),
         all_mix(parts),
         can_say(parts),
-        folded(
-            parts,
-            parts.len() as int,
-            said,
-            forall|k: int| 0 <= k < tables.len() ==> (#[trigger] tables[k]).closed,
-        ),
+        folded(parts, parts.len() as int, said),
         to.closed == (forall|k: int| 0 <= k < tables.len() ==> (#[trigger] tables[k]).closed),
         to.clock == tables[0].clock,
         to.arrival == keeps_arrival(tables),
@@ -1255,15 +1291,18 @@ proof fn lemma_mixes(
             } else if column && name == "_time"@ {
                 assert(takes(to.known[name], parts[i].known[name]));
                 assert(from.known.contains_key(name));
-            } else if closed {
-                assert(from.closed);
+            } else if is_sure(parts, name) {
+                assert(is_sure_in(parts[i], name));
                 assert(from.known.contains_key(name));
                 assert(said.contains_key(name) && parts[i].known.contains_key(name));
                 assert(takes(said[name], from.known[name]));
             } else {
                 assert(said[name] == any_text());
-                if from.known.contains_key(name) {
-                    assert(!(from.known[name].kind is Time));
+                if from.known.contains_key(name) && from.known[name].kind is Time {
+                    let j = choose|j: int| 0 <= j < n && !is_sure_in(#[trigger] parts[j], name);
+                    assert(can_mix(parts[j], parts[i]));
+                    assert(!is_arrival(parts[j], name));
+                    assert(known_of(parts[j], name).kind is Text);
                 }
             }
         }
@@ -1287,7 +1326,7 @@ proof fn lemma_mixes(
                     assert(parts[i].known.contains_key(name));
                 }
             }
-        } else if closed {
+        } else if is_sure(parts, name) {
             assert(to.known[name] == said[name]);
             if said[name].kind is Str {
                 assert forall|i: int|
@@ -1296,7 +1335,10 @@ proof fn lemma_mixes(
                     name,
                 ).kind is Str by {
                     assert(can_mix(parts[k], parts[i]));
-                    assert(parts[i].closed);
+                    assert(is_sure_in(parts[i], name));
+                    assert(!(name == "_time"@ && parts[i].clock is Own)) by {
+                        assert(parts[k].clock == parts[i].clock);
+                    }
                     assert(said.contains_key(name) && parts[i].known.contains_key(name));
                 }
             }

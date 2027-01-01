@@ -83,19 +83,12 @@ pub(in crate::spl) open spec fn all_mix(parts: Seq<Layout>) -> bool {
         )
 }
 
-/// Whether the columns of several can be said of their rows: where some may have another column,
-/// every column is said to be texts, so none but the `_time` of the tables may be one of times.
-/// And a table whose `_time` is a column has it, and it is no list.
+/// Whether the columns of several can be said of their rows: none stands for an element, and a table
+/// whose `_time` is a column has it, and it is no list.
 pub(in crate::spl) open spec fn can_say(parts: Seq<Layout>) -> bool {
     &&& parts.len() > 0
     &&& forall|i: int|
         0 <= i < parts.len() ==> (#[trigger] parts[i]).elements == Map::<Text, Text>::empty()
-    &&& (forall|i: int| 0 <= i < parts.len() ==> (#[trigger] parts[i]).closed) || forall|
-        i: int,
-        name: Text,
-    |
-        0 <= i < parts.len() && #[trigger] parts[i].known.contains_key(name)
-            && parts[i].known[name].kind is Time ==> name == "_time"@ && parts[i].clock is Column
     &&& forall|i: int|
         0 <= i < parts.len() && (#[trigger] parts[i]).clock is Column
             ==> parts[i].known.contains_key("_time"@) && !parts[i].known["_time"@].list
