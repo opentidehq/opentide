@@ -626,6 +626,27 @@ proof fn lemma_summary_is(
     reveal(all_given);
 }
 
+/// What a `summary_of` allows is among what the stage gives.
+proof fn lemma_among_summaries(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    rows: Seq<Record>,
+    names: Seq<Text>,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+    f: Fate<Seq<Record>>,
+)
+    requires
+        of_as_many(rows, ks, groups, xs, vs),
+        summary_of(q, t, s, rows, names, ks, groups, xs, vs, f),
+    ensures
+        summaries(q, t, s, names)(rows)(f),
+{
+}
+
 /// What a `summarize` that takes a row whole gives, of all that is shown of its parts.
 #[verifier::spinoff_prover]
 proof fn lemma_summaries_are(
@@ -656,12 +677,13 @@ proof fn lemma_summaries_are(
         summaries(q, t, s, names)(rows)(Ok(out)),
 {
     hide(summary_of);
-    hide(all_given);
+    hide(summaries);
     hide(shown_alike);
     hide(is_grouping);
     hide(keys_at);
     lemma_summary_is(q, t, s, rows, names, ks, groups, xs, vs, out);
     assert(of_as_many(rows, ks, groups, xs, vs));
+    lemma_among_summaries(q, t, s, rows, names, ks, groups, xs, vs, Ok(out));
 }
 
 /// The rows made of the groups show what their picked rows do.
