@@ -31,7 +31,7 @@ use super::super::meaning::{Asked, Layout, field};
 use super::super::stages::named::on_named;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::parsed::{
-    each_zero_or_one, json_event, json_gives, json_leaves, nameless,
+    each_zero_or_one, json_event, json_gives, json_leaves, nameless, under,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::Nulls;
@@ -42,7 +42,7 @@ use super::chain::{closed, lemma_behind_closed};
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
-use super::json_prefixed::{lemma_json_outside, under};
+use super::json_prefixed::lemma_json_outside;
 #[cfg(verus_keep_ghost)]
 use super::json_written::{lemma_read_written, written_of};
 #[cfg(verus_keep_ghost)]

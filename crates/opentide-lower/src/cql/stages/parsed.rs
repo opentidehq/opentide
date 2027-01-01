@@ -13,6 +13,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::{number as json_number, read_json};
@@ -564,15 +566,28 @@ pub open spec fn kv_gives(
         }
 }
 
+/// Whether a name starts with the prefix.
+pub open spec fn under(prefix: Text, name: Text) -> bool {
+    prefix.len() <= name.len() && name.take(prefix.len() as int) == prefix
+}
+
+/// The names that the meaning of a parsing stage speaks of: those that the query writes
+/// and a later stage reads, and those that do not start with the prefix, which the stage
+/// writes none of.
+pub open spec fn read_or_outside(query: Text, at: ByteSpan, prefix: Text) -> spec_fn(Text) -> bool {
+    |name: Text| read_behind(query, at)(name) || !under(prefix, name)
+}
+
 /// `kvParse()`: "Parse events encoded with key/value pairs into individual fields and
 /// values" (functions-kvparse). It is said as far as the names that the query writes and
-/// a later stage reads go ([`on_named`], [`read_behind`]): which other fields a text's
-/// keys make is not said. Later is behind the place of this very call in the query.
+/// a later stage reads go, and those outside the prefix ([`on_named`],
+/// [`read_or_outside`]): which other fields a text's keys make is not said. Later is
+/// behind the place of this very call in the query.
 pub open spec fn kv_means(query: Text, call: Call, stage: Stage) -> bool {
     kv_args(call) matches Some((prefix, field, replace, first, exclude_empty, separator, padded))
         && stage == on_named(
         each_zero_or_one(kv_gives(prefix, field, replace, first, exclude_empty, separator, padded)),
-        read_behind(query, call.at),
+        read_or_outside(query, call.at, rows::kv_name(prefix, Seq::empty())),
     )
 }
 
@@ -788,12 +803,20 @@ pub open spec fn nameless(j: Json) -> bool {
         0 <= i < members.len() && (#[trigger] members[i]).0.len() == 0
 }
 
+/// An event with every name outside the prefix as it was, or none.
+pub open spec fn outside_or_none(x: Event, y: Option<Event>, prefix: Text) -> bool {
+    y matches Some(e) ==> forall|name: Text|
+        name.len() > 0 && !under(prefix, name) ==> #[trigger] e(name) == x(name)
+}
+
 /// What `parseJson()` makes of one event. An event without the field gives nothing to
 /// go by. A text that is no JSON object or array that RFC 8259 reads, names a member
-/// twice, or is an object with a member of an empty name ([`nameless`]), is the
+/// twice, is the
 /// vendor's: "The page says that parseJson() gives no event or one for each, and not
 /// whether a text that is not JSON is what gives none" (the profile's `json_invalid`),
-/// and no page says how lenient its reader is.
+/// and no page says how lenient its reader is. Of an object with a member of an empty
+/// name ([`nameless`]) no page says what is written under the prefix: the names outside
+/// it are as they were ([`outside_or_none`]).
 pub open spec fn json_gives(
     field: Text,
     prefix: Text,
@@ -808,7 +831,9 @@ pub open spec fn json_gives(
                 as_is_or_none(x, y)
             } else {
                 match read_json(s) {
-                    Some(j) => if parses(j) && (j is Object || j is List) && !nameless(j) {
+                    Some(j) => if parses(j) && (j is Object || j is List) && nameless(j) {
+                        outside_or_none(x, y, prefix)
+                    } else if parses(j) && (j is Object || j is List) {
                         let leaves = json_leaves(j, Seq::empty());
                         exists|values: Seq<Value>|
                             #![trigger json_event(x, leaves, values, prefix, nulls, exclude_empty, replaces)]
@@ -842,13 +867,13 @@ pub open spec fn json_gives(
 
 /// `parseJson()`: "Parses data or a field as JSON, converting the data into named
 /// fields and arrays within the event" (functions-parsejson). It is said as far as the
-/// names that the query writes and a later stage reads go, as [`kv_means`] is: which
-/// other fields an object's members make is not said.
+/// names that the query writes and a later stage reads go, and those outside the prefix,
+/// as [`kv_means`] is: which other fields an object's members make is not said.
 pub open spec fn json_means(query: Text, call: Call, stage: Stage) -> bool {
     json_args(call) matches Some((field, prefix, nulls, exclude_empty)) && exists|replaces: bool|
         stage == on_named(
             #[trigger] each_zero_or_one(json_gives(field, prefix, nulls, exclude_empty, replaces)),
-            read_behind(query, call.at),
+            read_or_outside(query, call.at, prefix),
         )
 }
 

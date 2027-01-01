@@ -16,7 +16,6 @@ use super::super::super::flow::columns::{lemma_columns_apart, lemma_field_settle
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::filters::lemma_filtered_fit;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::json_prefixed::under;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::json_stage::{
     Held, an_object, lemma_json_nodes, lemma_object_gone, lemma_object_put, marked, object,
@@ -37,7 +36,9 @@ use super::super::super::seen::{Place, one_string};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::named::{lists_read, read_behind};
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::parsed::{each_zero_or_one, json_args, json_gives, json_means};
+use super::super::super::stages::parsed::{
+    each_zero_or_one, json_args, json_gives, json_means, read_or_outside, under,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::filters::passing;
 #[cfg(verus_keep_ghost)]
@@ -509,7 +510,7 @@ pub(in crate::cql) closed spec fn asked_some(call: Call, from: Text, prefix: Tex
     exists|nulls: Nulls, exclude: bool| #[trigger] asked_as(call, from, prefix, nulls, exclude)
 }
 
-/// The stage of the names that a later stage reads is what `parseJson()` means.
+/// The stage of the names that a later stage reads, and those outside the prefix, is what `parseJson()` means.
 proof fn lemma_meant(query: Text, call: Call, from: Text, prefix: Text, nulls: Nulls, exclude: bool)
     requires
         json_args(call) == Some((from, prefix, nulls, exclude)),
@@ -519,18 +520,18 @@ proof fn lemma_meant(query: Text, call: Call, from: Text, prefix: Text, nulls: N
             call,
             crate::cql::stages::named::on_named(
                 each_zero_or_one(json_gives(from, prefix, nulls, exclude, false)),
-                read_behind(query, call.at),
+                read_or_outside(query, call.at, prefix),
             ),
         ),
 {
     let meant = crate::cql::stages::named::on_named(
         each_zero_or_one(json_gives(from, prefix, nulls, exclude, false)),
-        read_behind(query, call.at),
+        read_or_outside(query, call.at, prefix),
     );
     assert(exists|replaces: bool|
         meant == crate::cql::stages::named::on_named(
             #[trigger] each_zero_or_one(json_gives(from, prefix, nulls, exclude, replaces)),
-            read_behind(query, call.at),
+            read_or_outside(query, call.at, prefix),
         ));
     assert(json_args(call)->0 == (from, prefix, nulls, exclude));
     assert((json_args(call)->0).0 == from && (json_args(call)->0).1 == prefix);
@@ -583,14 +584,17 @@ impl Lowerer<'_> {
         }
         proof_decl! {
             let ghost (query, later) = (self.query@, call.at);
-            let ghost named = read_behind(query, later);
+            let ghost named = read_or_outside(query, later, prefix@);
         }
         proof! {
             assert forall|name: Text| name.len() > 0 && #[trigger] named(name) implies !under(prefix@, name) by {
-                let all = crate::cql::names::texts_of(columns@);
-                assert(all.contains(name));
-                let k = choose|k: int| 0 <= k < all.len() && all[k] == name;
-                assert(!under(prefix@, columns@[k]@));
+                if under(prefix@, name) {
+                    let all = crate::cql::names::texts_of(columns@);
+                    assert(read_behind(query, later)(name));
+                    assert(all.contains(name));
+                    let k = choose|k: int| 0 <= k < all.len() && all[k] == name;
+                    assert(!under(prefix@, columns@[k]@));
+                }
             }
         }
         proof! { assert(asked_some(*call, from@, prefix@)); }
@@ -607,7 +611,7 @@ impl Lowerer<'_> {
             );
             assert(json_args(*call) == Some((from@, prefix@, nulls, exclude)));
             assert(later == call.at);
-            assert(named == read_behind(query, call.at));
+            assert(named == read_or_outside(query, call.at, prefix@));
             lemma_meant(query, *call, from@, prefix@, nulls, exclude);
             assert(json_means(query, *call, meant));
         }
