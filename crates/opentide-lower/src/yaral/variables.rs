@@ -28,6 +28,8 @@ use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
 #[cfg(verus_keep_ghost)]
+use super::exists::lacks;
+#[cfg(verus_keep_ghost)]
 use super::expr::covered;
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_still;
@@ -109,14 +111,18 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs that may have no event.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&r),
+            forall|i: usize| #[trigger]
+                r@.contains(i) <==> i < self.inputs@.len() && lacks(*self, parts.condition@, i),
+    )]
     fn optional_of(&self, parts: &Query) -> BTreeSet<usize> {
         self.find_optional(parts)
     }
 
     /// The variables that are [`Placeholder::apart`].
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing: `find_apart` fills and walks `BTreeMap`s
     #[verus_verify(external_body)]
     fn apart_of(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
         self.find_apart(parts, sides)
@@ -422,7 +428,7 @@ impl Lowering<'_, '_> {
     /// Whether a condition on variables that is said of `input`, and of the others
     /// that have them all, needs no other: the input has to be there, or where
     /// none of those is there, one of the variables has no value.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): an iterator chain over `having_all`, whose contract has no spec of "has all"
     #[verus_verify(external_body)]
     pub(super) fn settles(&self, input: usize, condition: &Part) -> bool {
         if !self.optional.contains(&input) {
@@ -665,7 +671,7 @@ impl Lowering<'_, '_> {
     /// their definitions can have a value without any of them. Such a variable has
     /// that value there, and no event gives it. That is seen only where something
     /// else reads the variable, or two such definitions have to agree.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it fills and walks `BTreeMap`s in place
     fn find_apart(&self, parts: &Query, sides: &[Side]) -> Vec<String> {
         let mut without: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
         let mut defined: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
@@ -981,7 +987,7 @@ pub(super) fn column_named(name: &str) -> String {
 
 /// Every expression of a query, but those of `options`, `setup` and `unselect`,
 /// which read no variable.
-// unproved(pending #5246)
+// unproved(pending #5246): it gives an iterator adapter
 fn parts_of(parts: &Query) -> impl Iterator<Item = &Part> {
     let lines = [
         &parts.events,

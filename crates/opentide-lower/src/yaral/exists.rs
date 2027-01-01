@@ -31,6 +31,8 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Least;
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Line;
 use opentide_yaral::reading::{Kind, Part, Query, Says};
 use vstd::prelude::*;
@@ -54,11 +56,11 @@ use super::parts::parts_of;
 use super::parts::{pointed, preorder};
 use super::query::{assignment, bare_variable, compared_to_none, counted, part_of, said};
 #[cfg(verus_keep_ghost)]
-use super::query::{compared, name_viewed, viewed};
+use super::query::{compared, name_viewed, of_part, viewed};
 use super::several::some_of;
 #[cfg(verus_keep_ghost)]
 use super::started::said_by;
-use super::{Ctx, Lowering, NEST, walk};
+use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Predicate, Term, Why};
@@ -88,13 +90,238 @@ pub(super) fn denied(part: &Part) -> Option<&Part> {
     }
 }
 
-/// Those that at least `least` of the sets have.
-// unproved(pending #5246): it walks `BTreeSet`s by iterator adapters
-fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
-    let all: BTreeSet<usize> = sets.iter().flatten().copied().collect();
-    all.into_iter()
-        .filter(|i| sets.iter().filter(|s| s.contains(i)).count() >= least)
-        .collect()
+verus! {
+
+/// How many of `len` expressions may fail to need an input for all of them still to need it,
+/// counted from `least` of them: one more than there are beyond it.
+pub(super) open spec fn beyond(len: nat, least: nat) -> nat {
+    let top = if len < usize::MAX {
+        len + 1
+    } else {
+        len
+    };
+    if top >= least {
+        (top - least) as nat
+    } else {
+        0
+    }
+}
+
+/// Whether as many of `len` parts need an input as it takes, with at least `least` of them.
+pub(super) open spec fn quorum(len: nat, least: nat, need: nat) -> bool {
+    need >= 1 && need >= beyond(len, least)
+}
+
+/// Whether an input has to have an event for a part to be `sense`: `not` turns it around, of
+/// `and`, `or` and `N of` all but fewer than are asked have to need it, and a `$e`, an `#e` or a
+/// comparison of a count needs what its name stands for where it says something else of no event.
+pub(super) open spec fn needs(l: Lowering, part: Part, sense: bool, depth: u32, i: usize) -> bool
+    decreases NEST - depth, 0nat,
+{
+    if depth >= NEST {
+        false
+    } else {
+        match part.is {
+            Kind::Not(inner) => needs(l, *inner, !sense, (depth + 1) as u32, i),
+            Kind::And(of) => quorum(
+                of@.len(),
+                if sense {
+                    of@.len()
+                } else {
+                    1
+                },
+                needing(l, of@, sense, (depth + 1) as u32, i),
+            ),
+            Kind::Or(of) => quorum(
+                of@.len(),
+                if sense {
+                    1
+                } else {
+                    of@.len()
+                },
+                needing(l, of@, sense, (depth + 1) as u32, i),
+            ),
+            Kind::Of(asked, of) => {
+                let least: nat = match asked {
+                    Least::Any => 1,
+                    Least::All => of@.len(),
+                    Least::Number(n) => n as nat,
+                    Least::Past => usize::MAX as nat,
+                };
+                quorum(
+                    of@.len(),
+                    if sense {
+                        least
+                    } else {
+                        beyond(of@.len(), least)
+                    },
+                    needing(l, of@, sense, (depth + 1) as u32, i),
+                )
+            },
+            _ => of_part(part) matches Some((name, of_none)) && of_none != sense && stands_on(
+                l,
+                name,
+                i,
+            ),
+        }
+    }
+}
+
+/// How many of some parts need an input.
+pub(super) open spec fn needing(
+    l: Lowering,
+    parts: Seq<Part>,
+    sense: bool,
+    depth: u32,
+    i: usize,
+) -> nat
+    decreases NEST - depth, parts.len(),
+{
+    if parts.len() == 0 {
+        0
+    } else {
+        needing(l, parts.drop_last(), sense, depth, i) + if needs(
+            l,
+            parts.last(),
+            sense,
+            depth,
+            i,
+        ) {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// How many of some sets have a number.
+pub(super) open spec fn holders(sets: Seq<BTreeSet<usize>>, i: usize) -> nat
+    decreases sets.len(),
+{
+    if sets.len() == 0 {
+        0
+    } else {
+        holders(sets.drop_last(), i) + if sets.last()@.contains(i) {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// Whether a part names what stands for an input: `$x`, `#x`, or a field of `$x`.
+pub(super) open spec fn names_input(l: Lowering, part: Part, i: usize) -> bool {
+    match part.is {
+        Kind::Field(path) => path.of@.len() > 0 && stands_on(l, path.of@, i),
+        Kind::Variable(name) | Kind::Count(name) => stands_on(l, name@, i),
+        _ => false,
+    }
+}
+
+/// Whether a line of `condition` names what stands for an input.
+pub(super) open spec fn line_names(l: Lowering, line: Line, i: usize) -> bool {
+    line.says matches Says::Part(expr) && exists|j: int|
+        0 <= j < preorder(expr).len() && names_input(l, #[trigger] preorder(expr)[j], i)
+}
+
+/// Whether a line of `condition` can hold only where an input has an event.
+pub(super) open spec fn line_needs(l: Lowering, line: Line, i: usize) -> bool {
+    line.says matches Says::Part(expr) && needs(l, expr, true, 0, i)
+}
+
+/// Whether a detection may have no event of an input: `condition` names it and no line of it
+/// needs it.
+pub(super) open spec fn lacks(l: Lowering, lines: Seq<Line>, i: usize) -> bool {
+    &&& exists|k: int| 0 <= k < lines.len() && line_names(l, #[trigger] lines[k], i)
+    &&& forall|k: int| 0 <= k < lines.len() ==> !line_needs(l, #[trigger] lines[k], i)
+}
+
+} // verus!
+
+/// Those of the first `n` numbers that at least `least` of the sets have.
+#[verus_spec(r =>
+    ensures
+        btree_set_inv(&r),
+        least >= 1 && (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(&#[trigger] sets@[k]))
+            ==> forall|i: usize| #[trigger]
+            r@.contains(i) <==> i < n && holders(sets@, i) >= least,
+)]
+fn shared(sets: &[BTreeSet<usize>], least: usize, n: usize) -> BTreeSet<usize> {
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+    }
+    let mut all = BTreeSet::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            btree_set_inv(&all),
+            least >= 1 && (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(&#[trigger] sets@[k]))
+                ==> forall|x: usize| #[trigger]
+                all@.contains(x) <==> x < i && holders(sets@, x) >= least,
+        decreases n - i,
+    ))]
+    while i < n {
+        let mut held: usize = 0;
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= sets@.len(),
+                held <= k,
+                (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(&#[trigger] sets@[k]))
+                    ==> held == holders(sets@.take(k as int), i),
+            decreases sets@.len() - k,
+        ))]
+        while k < sets.len() {
+            proof! {
+                broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+                assert(sets@.take(k + 1).drop_last() =~= sets@.take(k as int));
+                assert(sets@.take(k + 1).last() == sets@[k as int]);
+            }
+            if sets[k].contains(&i) {
+                held += 1;
+            }
+            k += 1;
+        }
+        proof! { assert(sets@.take(k as int) =~= sets@); }
+        if held >= least {
+            proof! {
+                broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            }
+            all.insert(i);
+        }
+        i += 1;
+    }
+    all
+}
+
+/// Puts the numbers below `n` that `from` has into `into`.
+#[verus_spec(
+    ensures
+        btree_set_inv(old(into)) ==> btree_set_inv(final(into)),
+        btree_set_inv(old(into)) && btree_set_inv(from) ==> forall|i: usize| #[trigger]
+            final(into)@.contains(i) <==> old(into)@.contains(i) || (i < n && from@.contains(i)),
+)]
+fn unite(into: &mut BTreeSet<usize>, from: &BTreeSet<usize>, n: usize) {
+    proof_decl! { let ghost was = *into; }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            btree_set_inv(&was) ==> btree_set_inv(into),
+            btree_set_inv(&was) && btree_set_inv(from) ==> forall|x: usize| #[trigger]
+                into@.contains(x) <==> was@.contains(x) || (x < i && from@.contains(x)),
+        decreases n - i,
+    ))]
+    while i < n {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
+        if from.contains(&i) {
+            into.insert(i);
+        }
+        i += 1;
+    }
 }
 
 verus! {
@@ -372,13 +599,29 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs that have to have an event for `expr` to be `sense`.
-    // unproved(pending #5246): it unites `BTreeSet`s in place (`append`), which Verus does not see
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&r),
+            forall|i: usize| #[trigger]
+                r@.contains(i) ==> needs(*self, *expr, sense, depth, i),
+            forall|i: usize| i < self.inputs@.len() && #[trigger] needs(*self, *expr, sense, depth, i)
+                ==> r@.contains(i),
+        decreases NEST - depth,
+    )]
     fn needed(&self, expr: &Part, sense: bool, depth: u32) -> BTreeSet<usize> {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
         if depth >= NEST {
             return BTreeSet::new();
         }
         if let Some(inner) = denied(expr) {
-            return self.needed(inner, !sense, depth + 1);
+            let r = self.needed(inner, !sense, depth + 1);
+            proof! {
+                assert forall|i: usize| #[trigger] needs(*self, *expr, sense, depth, i)
+                    == needs(*self, *inner, !sense, (depth + 1) as u32, i) by {}
+            }
+            return r;
         }
         let (parts, least) = match &expr.is {
             Kind::And(parts) => {
@@ -399,51 +642,167 @@ impl Lowering<'_, '_> {
                     if sense {
                         least
                     } else {
-                        (all + 1).saturating_sub(least)
+                        all.saturating_add(1).saturating_sub(least)
                     },
                 )
             }
             _ => {
                 return match part_of(expr) {
                     // What it says where there is no event is not `sense`.
-                    Some((name, of_none)) if of_none != sense => self.inputs_of(&name),
+                    Some((name, of_none)) if of_none != sense => self.inputs_of(name.as_str()),
                     _ => BTreeSet::new(),
                 };
             }
         };
         // With at least `least` of them, an input is needed that all but
         // fewer than `least` of them need.
-        let sets: Vec<_> = parts
-            .iter()
-            .map(|p| self.needed(p, sense, depth + 1))
-            .collect();
-        let without = (parts.len() + 1).saturating_sub(least);
-        shared(&sets, without.max(1))
+        let mut sets: Vec<BTreeSet<usize>> = Vec::new();
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                depth < NEST,
+                k <= parts@.len(),
+                sets@.len() == k,
+                forall|j: int| 0 <= j < k ==> btree_set_inv(&#[trigger] sets@[j]),
+                forall|i: usize| #[trigger]
+                    holders(sets@, i) <= needing(*self, parts@.take(k as int), sense, (depth + 1) as u32, i),
+                forall|i: usize| i < self.inputs@.len() ==> #[trigger]
+                    holders(sets@, i) == needing(*self, parts@.take(k as int), sense, (depth + 1) as u32, i),
+            decreases parts@.len() - k,
+        ))]
+        while k < parts.len() {
+            let set = self.needed(&parts[k], sense, depth + 1);
+            proof_decl! { let ghost was = sets@; }
+            sets.push(set);
+            proof! {
+                assert(sets@.drop_last() =~= was);
+                assert(parts@.take(k + 1).drop_last() =~= parts@.take(k as int));
+                assert(parts@.take(k + 1).last() == parts@[k as int]);
+                let below = (depth + 1) as u32;
+                let next = parts@.take(k + 1);
+                assert forall|i: usize| #[trigger] holders(sets@, i) <= needing(*self, next, sense, below, i)
+                    && (i < self.inputs@.len() ==> holders(sets@, i) == needing(*self, next, sense, below, i)) by {
+                    assert(holders(sets@, i) == holders(was, i) + if set@.contains(i) { 1nat } else { 0 });
+                    assert(needing(*self, next, sense, below, i) == needing(*self, parts@.take(k as int), sense, below, i)
+                        + if needs(*self, parts@[k as int], sense, below, i) { 1nat } else { 0 });
+                    assert(set@.contains(i) ==> needs(*self, parts@[k as int], sense, below, i));
+                }
+            }
+            k += 1;
+        }
+        proof! { assert(parts@.take(k as int) =~= parts@); }
+        let without = parts.len().saturating_add(1).saturating_sub(least);
+        let quorum = if without > 1 { without } else { 1 };
+        shared(sets.as_slice(), quorum, self.inputs.len())
     }
 
     /// Finds the inputs a detection may have no event of.
-    // unproved(pending #5246): `append` and `difference` of `BTreeSet`s, which Verus does not see
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&r),
+            forall|i: usize| #[trigger]
+                r@.contains(i) <==> i < self.inputs@.len() && lacks(*self, parts.condition@, i),
+    )]
     pub(super) fn find_optional(&self, parts: &Query) -> BTreeSet<usize> {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
+        let count = self.inputs.len();
         let mut named = BTreeSet::new();
         let mut needed = BTreeSet::new();
-        for statement in &parts.condition {
-            let Says::Part(expr) = &statement.says else {
-                continue;
-            };
-            needed.append(&mut self.needed(expr, true, 0));
-            for part in walk(expr) {
-                // The variable of a field's path is named too.
-                let name = match &part.is {
-                    Kind::Field(path) if !path.of.is_empty() => Some(path.of.clone()),
-                    _ => counted(part).map(|(name, _)| name),
-                };
-                if let Some(name) = name {
-                    named.append(&mut self.inputs_of(&name));
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.condition@.len(),
+                count == self.inputs@.len(),
+                btree_set_inv(&named),
+                btree_set_inv(&needed),
+                forall|i: usize| #[trigger] named@.contains(i) <==> i < count && exists|k: int|
+                    0 <= k < n && line_names(*self, #[trigger] parts.condition@[k], i),
+                forall|i: usize| #[trigger] needed@.contains(i) <==> i < count && exists|k: int|
+                    0 <= k < n && line_needs(*self, #[trigger] parts.condition@[k], i),
+            decreases parts.condition@.len() - n,
+        ))]
+        while n < parts.condition.len() {
+            let statement = &parts.condition[n];
+            proof! { assert(*statement == parts.condition@[n as int]); }
+            proof_decl! {
+                let ghost named_before = named@;
+                let ghost needed_before = needed@;
+            }
+            if let Says::Part(expr) = &statement.says {
+                let found = self.needed(expr, true, 0);
+                unite(&mut needed, &found, count);
+                let mut under = Vec::new();
+                parts_of(expr, &mut under);
+                proof! { assert(pointed(under@) =~= preorder(*expr)); }
+                let mut j = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        j <= under@.len(),
+                        count == self.inputs@.len(),
+                        pointed(under@) == preorder(*expr),
+                        btree_set_inv(&named),
+                        forall|i: usize| #[trigger] named@.contains(i) <==> named_before.contains(i) || (
+                        i < count && exists|m: int|
+                            0 <= m < j && names_input(*self, #[trigger] preorder(*expr)[m], i)),
+                    decreases under@.len() - j,
+                ))]
+                while j < under.len() {
+                    let part: &Part = under[j];
+                    proof! { assert(preorder(*expr)[j as int] == *part); }
+                    proof_decl! { let ghost had = named@; }
+                    // The variable of a field's path is named too.
+                    match &part.is {
+                        Kind::Field(path) if path.of.as_str().unicode_len() > 0 => {
+                            let found = self.inputs_of(path.of.as_str());
+                            unite(&mut named, &found, count);
+                        }
+                        Kind::Variable(name) | Kind::Count(name) => {
+                            let found = self.inputs_of(name.as_str());
+                            unite(&mut named, &found, count);
+                        }
+                        _ => {}
+                    }
+                    proof! {
+                        assert forall|i: usize| #[trigger] named@.contains(i) <==> had.contains(i) || (
+                        i < count && names_input(*self, *part, i)) by {}
+                    }
+                    j += 1;
                 }
             }
+            proof! {
+                let line = parts.condition@[n as int];
+                assert forall|i: usize| #[trigger] named@.contains(i) <==> named_before.contains(i) || (
+                i < count && line_names(*self, line, i)) by {}
+                assert forall|i: usize| #[trigger] needed@.contains(i) <==> needed_before.contains(i) || (
+                i < count && line_needs(*self, line, i)) by {}
+            }
+            n += 1;
         }
         // One the condition does not name has to be there.
-        named.difference(&needed).copied().collect()
+        let mut optional = BTreeSet::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= count,
+                btree_set_inv(&named),
+                btree_set_inv(&needed),
+                btree_set_inv(&optional),
+                forall|x: usize| #[trigger]
+                    optional@.contains(x) <==> x < i && named@.contains(x) && !needed@.contains(x),
+            decreases count - i,
+        ))]
+        while i < count {
+            proof! {
+                broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            }
+            if named.contains(&i) && !needed.contains(&i) {
+                optional.insert(i);
+            }
+            i += 1;
+        }
+        optional
     }
 
     /// Whether a rule without `match` has to count, which makes its detections
