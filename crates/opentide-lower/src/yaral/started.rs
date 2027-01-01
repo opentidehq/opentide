@@ -737,6 +737,7 @@ pub(super) open spec fn is_new(l: Lowering) -> bool {
     &&& l.placeholders.entries().len() == 0
     &&& !l.rows
     &&& forall|v: Text| !#[trigger] l.outcomes.has(v)
+    &&& l.defined.entries().len() == 0
     &&& l.matched@.len() == 0
     &&& forall|v: Text| !#[trigger] l.keys.has(v)
 }

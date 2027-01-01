@@ -15,7 +15,8 @@
 //! asked of whatever `assemble` may say that the plan was made of, so a state of the lowering that the
 //! code never had, and that `assemble` still allows, would make it false, and the theorem empty. None
 //! is known: each state that it is asked of reads the text of the lowering that is left, has nothing too large
-//! where that one has nothing, and no column of an input that it lacks (`ruled::lemma_tied_bounded`).
+//! where that one has nothing, and no column of an input that it lacks (`ruled::lemma_tied_bounded`),
+//! and no variable of `outcome` has a value before the first line of `outcome` (`tied::are_tied`).
 //! It is not proved of any source, nor shown to be met by one rule. That the plan of an input of events gives what the world has in the
 //! table of the events is proved and not a part of it (`fed::lemma_source_stored`). What is missing
 //! for it is that this table holds the events of the variable, each under the columns that the lowering reads, with the types and the
