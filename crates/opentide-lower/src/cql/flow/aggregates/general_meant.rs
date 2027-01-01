@@ -906,7 +906,7 @@ pub(in crate::cql) proof fn lemma_general_flows(
 
 /// The rows of the output are rows of the flow behind the node.
 #[verifier::spinoff_prover]
-proof fn lemma_general_sits(
+pub(in crate::cql) proof fn lemma_general_sits(
     g: Ground,
     s: Shape,
     may: May,
