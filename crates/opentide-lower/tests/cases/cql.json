@@ -24847,5 +24847,14 @@
   "events": [{"fields": {"k": "1", "$$y": "u"}},
    {"fields": {"k": "2", "$$y": "v"}}],
   "rows": [{"k": "1", "$$p.$y": "v"}, {"k": "2"}]
+ },
+ {
+  "name": "an aggregation of correlate gives a name that begins with a dollar sign",
+  "query": "correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count(as=\"$s\")}], sequence=true) | select([L.u, \"v.$s\"])",
+  "covers": ["function::correlate"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [{"fields": {"act": "login", "u": "x"}}, {"fields": {"act": "view", "u": "x"}}, {"fields": {"act": "view", "u": "x"}}, {"fields": {"act": "checkout", "u": "x"}}],
+  "rows": [{"L.u": "x", "v.$s": 2}]
  }
 ]
