@@ -12374,6 +12374,33 @@
   ]
  },
  {
+  "name": "a second negated selfJoinFilter reads no mark of the first",
+  "query": "!selfJoinFilter(field=k, where=[{a=1},{b=1}]) | !selfJoinFilter(field=j, where=[{c=1},{d=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoinfilter.html",
+  "events": [
+   {
+    "fields": {
+     "k": "1",
+     "j": "9",
+     "a": "1",
+     "d": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "1",
+    "j": "9",
+    "a": "1",
+    "d": "1"
+   }
+  ]
+ },
+ {
   "name": "an aggregate beside a sort is in each row of the sort",
   "query": "[sum(n, as=total), sort(n, order=asc, limit=2)] | table([k, n, total], sortby=k)",
   "covers": [

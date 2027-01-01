@@ -31,10 +31,10 @@ use crate::made::nodes::{each_equal, equal, is_node, lemma_join_says, lemma_set}
 use crate::made::{Reads as _, says_plan, says_term};
 use crate::told::plans::{Ground, Names, has_all, has_plans, lemma_node, table_of};
 use opentide_core::ByteSpan;
-use opentide_semantics::env::{Scope, Table};
-use opentide_semantics::meaning::World;
 use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Scope, Table};
 use opentide_semantics::json as formal;
+use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text};
 use opentide_semantics::words::{JoinKind as Kinds, ListKey, MissingKey as Missing};
@@ -106,7 +106,9 @@ pub proof fn lemma_true_more(
         w,
         test,
         here,
-        says(super::super::super::flow::asked(crate::told::plans::ground(w), query, cols, here.row)),
+        says(
+            super::super::super::flow::asked(crate::told::plans::ground(w), query, cols, here.row),
+        ),
     ) by {
         assert(has_plans(w, names)) by {
             assert forall|i: int| 0 <= i < names.plans.len() implies {
@@ -175,7 +177,8 @@ proof fn lemma_items_none_but(args: Seq<(Text, Arg)>, name: Text, k: int)
         assert(once_each(less)) by {
             assert forall|i: int, j: int|
                 #![trigger less[i], less[j]]
-                0 <= i < less.len() && 0 <= j < less.len() && less[i].0 == less[j].0 implies i == j by {
+                0 <= i < less.len() && 0 <= j < less.len() && less[i].0 == less[j].0 implies i
+                == j by {
                 assert(less[i] == args[i] && less[j] == args[j]);
             }
         }
@@ -198,7 +201,8 @@ proof fn lemma_items_none_but(args: Seq<(Text, Arg)>, name: Text, k: int)
                 assert(less[k] == args[k]);
                 lemma_items_none_but(less, name, k);
             } else {
-                assert forall|i: int| 0 <= i < less.len() implies (#[trigger] less[i]).0 != name by {
+                assert forall|i: int| 0 <= i < less.len() implies (#[trigger] less[i]).0
+                    != name by {
                     assert(less[i] == args[i]);
                 }
                 lemma_items_none_but(less, name, less.len() as int);

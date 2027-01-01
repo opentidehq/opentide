@@ -7,20 +7,23 @@
 //! that have a row of each such plan with their key, and, with `prefilter`, that meet
 //! some clause. The negated call is the events that no row of that plan has the key of:
 //! "implying the inverse of the result". With `prefilter` an event that meets no clause
-//! has no key, so it stays.
+//! has no key, so it stays. It is made as `!join()` is: a left join with one marked row
+//! of each key, and a filter at the place of the `!` that keeps the events without the
+//! mark. The marks of a stage before are taken away first.
 //!
 //! What is proved: the nodes keep exactly the rows that
 //! [`self_join_filter_says`](super::super::super::stages::read::joins::self_join_filter_says)
 //! says. A clause that is no pipeline of filters, more than 16 of them, and a name that is
 //! empty or a parameter that is given twice or unknown are left to the vendor.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
-#[allow(clippy::wildcard_imports)]
-use super::*;
 use super::super::super::DEPTH;
 use super::joined_all::all_named;
+use super::joined_args::order_apart;
 use super::tables::in_braces;
+#[allow(clippy::wildcard_imports)]
+use super::*;
 use crate::cql::steps::written::{each_once, given, items_in, names_written, switched};
-use crate::form::{Keys, Limit, Plan, Predicate, Term};
+use crate::form::{Keys, Limit, Order, Plan, Predicate, Term};
 use crate::placed;
 use crate::words::{JoinKind, MissingKey};
 use crate::worked::only_where;
@@ -32,19 +35,23 @@ use super::super::super::flow::chain::{lemma_behind_closed, lemma_named_flow};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::joins::key_says;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::joins_all::keyed;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::maps::lemma_projects;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sieves::{
     Keeps, Test, all_met, and_mate, and_test, any_of, joining, key_if, keys_plan, lemma_base,
     lemma_sieve_filter, lemma_sieve_mate, lemma_sieve_no_mate, mate_plan, no_mate, passed, says_of,
-    sieved, sieves,
+    sieved, sieves, unmet_plan,
 };
-#[cfg(verus_keep_ghost)]
-use super::super::super::flow::joins_all::keyed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::ways::lemma_by_keys;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::ways::{columns as way_columns, plain_column};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::{May, Shape, Stage, asked, behind, flows, sound, worth_there};
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::{events, fit, in_turn, sits};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Asked, Layout, args_of, argument, items_of};
 #[cfg(verus_keep_ghost)]
@@ -57,20 +64,26 @@ use super::super::super::stages::read::chain::{reads_chain, step_means};
 use super::super::super::stages::read::columns::items_given;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::joins::{
-    braced, braced_given, inner, inners, join_means, join_not_means,
-    keys_filtered, piped, self_join_filter_says,
+    braced, braced_given, inner, inners, join_means, join_not_means, keys_filtered, piped,
+    self_join_filter_says,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
 use super::branches::{filter_read, lemma_same_test};
 #[cfg(verus_keep_ghost)]
+use super::joined_nodes::lemma_each_node;
+#[cfg(verus_keep_ghost)]
 use super::self_filtered_lemmas::{
     clause_read, every_row, lemma_filtered_by_keys, lemma_items_once, lemma_mate_node,
     lemma_reads_push, lemma_true_more, met_all, passes, reads_base,
 };
 #[cfg(verus_keep_ghost)]
+use super::unmatched::{hit, lemma_still_present, lemma_without_mark, unmarked};
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::each;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::each_equal;
 #[cfg(verus_keep_ghost)]
@@ -80,19 +93,21 @@ use crate::placed::each_when;
 #[cfg(verus_keep_ghost)]
 use crate::session::refers;
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_all, has_plans};
+use crate::told::plans::{Ground, Names, ground, has_all, has_plans, table_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::{true_when, worth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Table};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, own, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{KeepTies, ListKey, MissingKey as Missing, PastKeep};
 
 verus! {
 
@@ -198,7 +213,13 @@ impl Lowerer<'_> {
             let ghost args = args_of(*call);
         }
         let parameters = ["field", "where", "prefilter"];
-        if call.stray || self.depth >= DEPTH / 4 || !each_once(call, &parameters) {
+        // The negated call marks the keys that it finds, so that no column that keeps the
+        // order of a sort may be one that a join writes.
+        if call.stray
+            || self.depth >= DEPTH / 4
+            || !each_once(call, &parameters)
+            || (negated.is_some() && !order_apart(&flow.cols))
+        {
             return false;
         }
         proof! {
@@ -286,8 +307,9 @@ impl Lowerer<'_> {
 
         proof_decl! {
             let ghost names = texts_of(fields@);
-            let ghost s = flow.shape(query);
-            let ghost input_formal = flow.plan.formal();
+            let ghost shape = flow.shape(query);
+            let ghost main = flow.plan.formal();
+            let ghost s = if negated is Some { unmarked(shape) } else { shape };
         }
         proof! {
             lemma_by_keys(flow.cols.kept().1, false);
@@ -299,7 +321,28 @@ impl Lowerer<'_> {
         }
         // Every clause reads the events as they are before this stage.
         let name = self.name("events");
-        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let mut input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        // The marks of a stage before go before the events get their name, so that the
+        // keys of this call are the only rows with one.
+        if negated.is_some() {
+            input = self.without_mark(input, at);
+            proof! {
+                let (present, ways) = (flow.cols.kept().0, flow.cols.kept().1);
+                let marks = way_columns(ways);
+                assert forall|i: int| 0 <= i < marks.len() implies own(#[trigger] marks[i]) by {
+                    assert(plain_column(ways[i].0));
+                }
+                assert(!marks.contains(hit()));
+                assert forall|g: Ground, x: Record, y: Record|
+                    #![trigger (shape.also)(g, x), (shape.also)(g, y)]
+                    (shape.also)(g, x) && (forall|c: Text|
+                        c != hit() ==> value_at(y, c) == #[trigger] value_at(x, c)) implies (shape.also)(g, y) by {
+                    lemma_still_present(present, x, y);
+                }
+                lemma_without_mark(input.formal(), main, had, shape, was, marks);
+            }
+        }
+        proof_decl! { let ghost input_formal = input.formal(); }
         let base = self.s.plan(&name, input, true);
         proof_decl! {
             let ghost j_base = base.formal();
@@ -380,7 +423,7 @@ impl Lowerer<'_> {
                     and_test(every, s, met_all(one)));
             }
             proof_with! { Ghost(j_base), Ghost(j_plan), Ghost(j_side), Ghost(s), Ghost(was),
-                Ghost(all_met(s, names, tests.take(c as int))), Ghost(and_test(every, s, met_all(one))) }
+            Ghost(all_met(s, names, tests.take(c as int))), Ghost(and_test(every, s, met_all(one))) }
             let joined = self.kept_by_key(plan, side, &fields, &flow.cols, at);
             proof! {
                 let more = tests.take(c + 1);
@@ -396,7 +439,7 @@ impl Lowerer<'_> {
         proof! { assert(tests.take(c as int) =~= tests); }
         proof_decl! { let ghost each = any@; }
         let some = match any.len() {
-            1 => any.pop().unwrap(),
+            1 => any.remove(0),
             _ => placed::any(&self.s, any, at),
         };
         proof! { lemma_some_of(now, query, cols, each, some, tests); }
@@ -431,7 +474,15 @@ impl Lowerer<'_> {
             }
             let condition = if prefilter { Some(&some) } else { None };
             proof_with! { Ghost(j_base), Ghost(j_plan), Ghost(s), Ghost(was), Ghost(side_keeps), Ghost(test) }
-            let joined = self.dropped_by_key(left, plan, &fields, condition, &flow.cols, at, written_not);
+            let joined = self.dropped_by_key(
+                left,
+                plan,
+                &fields,
+                condition,
+                &flow.cols,
+                at,
+                (call.at, written_not),
+            );
             proof! {
                 let keeps = no_mate(s, names, side_keeps, test);
                 j_plan = choose|j: formal::Json| #[trigger] grown(j, joined.formal(), j_base, now, keeps);
@@ -457,6 +508,9 @@ impl Lowerer<'_> {
             let stage = keys_filtered(stages, names, prefilter, negated is Some);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
+            if negated is Some {
+                lemma_with_marks(r, now, shape, flow.said@);
+            }
             assert forall|i: int| 0 <= i < pipelines.len() implies inner(query, cols, pipelines[i], depth, #[trigger] stages[i]) by {
                 assert(clause_read(had, query, cols, (depth + 1) as nat, pipelines[i].steps@, clauses@[i]@, says[i]));
                 lemma_inner(query, cols, pipelines[i], depth, says[i]);
@@ -597,7 +651,7 @@ impl Lowerer<'_> {
             }
         }
         if all.len() == 1 {
-            let one = all.pop().unwrap();
+            let one = all.remove(0);
             proof! {
                 assert(met_all(says) =~= says[0]) by {
                     assert forall|q: Asked| #[trigger] met_all(says)(q) == says[0](q) by {
@@ -735,38 +789,110 @@ impl Lowerer<'_> {
             forall|p: means::Plan| #[trigger] says_plan(side.formal(), p) ==> says_plan(j_side, p),
         ensures
             exists|of: Seq<(String, Term)>| #[trigger] keys_of(r.formal(), j_side, self.plans(), s,
-                texts_of(fields@), of),
+                texts_of(fields@), of, hit),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn keys_only(&self, side: Plan, fields: &[String], cols: &Columns, at: ByteSpan) -> Plan {
+    fn keys_only(
+        &self,
+        side: Plan,
+        fields: &[String],
+        cols: &Columns,
+        hit: bool,
+        at: ByteSpan,
+    ) -> Plan {
         proof_decl! {
             let ghost (plans, from) = (self.plans(), side.formal());
-            let ghost a = joining(texts_of(fields@));
+            let ghost a = joining(texts_of(fields@), hit);
         }
         let none: Vec<String> = Vec::new();
         proof! { assert(texts_of(none@) =~= a.inc); }
         proof_with! { Ghost(s), Ghost(a) }
-        let set = self.set_on_right(cols, fields, &none, false, at);
+        let set = self.set_on_right(cols, fields, &none, hit, at);
         proof_decl! { let ghost (of, kept) = (set@, none@); }
-        let node = side.project(set, none);
-        proof_decl! { let ghost b_node = node.formal(); }
-        let r = placed::plan(&self.s, node, at);
+        let texts = side.project(set, none);
+        proof_decl! { let ghost b_node = texts.formal(); }
+        let r = placed::plan(&self.s, texts, at);
         proof! {
-            assert(keys_of(r.formal(), j_side, plans, s, texts_of(fields@), of)) by {
-                assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies keys_plan(p, j_side, plans, s, texts_of(fields@), of) by {
+            assert(keys_of(r.formal(), j_side, plans, s, texts_of(fields@), of, hit)) by {
+                assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies keys_plan(p, j_side, plans, s, texts_of(fields@), of, hit) by {
                     assert(says_plan(b_node, p));
                     lemma_projects(b_node, from, of, kept, p);
                     assert(kept.map_values(|n: String| n@) =~= Seq::<Text>::empty());
-                    assert(a.by == texts_of(fields@));
-                    assert(a.by.len() == fields@.len());
-                    assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]).0@ == keyed(i)
-                        && worth_there(plans, s.query, s.cols, of[i].1, key_says(texts_of(fields@)[i])) by {
-                        assert(a.by[i] == texts_of(fields@)[i]);
-                    }
                 }
             }
         }
         r
+    }
+
+    /// One row of each key of the keys of a side.
+    #[verus_spec(r =>
+        requires
+            per@.len() > 0,
+            forall|i: int, x: means::Term| 0 <= i < per@.len() && #[trigger] says_term(per@[i].formal(), x)
+                ==> x == means::Term::Field(keyed(i), None),
+        ensures
+            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> (p matches means::Plan::Keep {
+                input, n, per: by, order, ties, past,
+            } && {
+                &&& says_plan(rows.formal(), *input)
+                &&& n == means::Choice::Set(1nat)
+                &&& by.terms == Seq::new(per@.len(), |i: int| means::Term::Field(keyed(i), None))
+                &&& by.missing == Some(means::Choice::Set(Missing::Drop))
+                &&& by.list == means::Choice::Set(ListKey::Whole)
+                &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+                &&& ties == means::Choice::Set(KeepTies::Pick)
+                &&& past == means::Choice::Set(PastKeep::Cut)
+            }),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn first_of_each(&self, rows: Plan, per: Vec<Term>, at: ByteSpan) -> Plan {
+        proof_decl! { let ghost (from, terms) = (rows.formal(), per@); }
+        let order = Order(Vec::new());
+        proof_decl! { let ghost no_keys = order; }
+        let max = Limit::stated(1);
+        proof_decl! { let ghost of_max = max.formal(); }
+        let keys = Keys::by(per, MissingKey::Drop);
+        proof! {
+            assert(keys.of() =~= terms);
+            assert(keys.options() =~= seq![("missing_key"@, MissingKey::Drop.formal())]);
+        }
+        let one = rows.keep(max, keys, order);
+        proof_decl! { let ghost b_one = one.formal(); }
+        proof! {
+            assert(seq![("input"@, from), ("n"@, of_max), ("per"@, each(terms))]
+                + seq![("missing_key"@, MissingKey::Drop.formal())] + seq![("order"@, no_keys.formal())] =~= seq![
+                ("input"@, from),
+                ("n"@, of_max),
+                ("per"@, each(terms)),
+                ("missing_key"@, MissingKey::Drop.formal()),
+                ("order"@, no_keys.formal()),
+            ]);
+        }
+        let one = placed::plan(&self.s, one, at);
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(one.formal(), p) implies (p matches means::Plan::Keep {
+                input, n, per: by, order, ties, past,
+            } && {
+                &&& says_plan(from, *input)
+                &&& n == means::Choice::Set(1nat)
+                &&& by.terms == Seq::new(terms.len(), |i: int| means::Term::Field(keyed(i), None))
+                &&& by.missing == Some(means::Choice::Set(Missing::Drop))
+                &&& by.list == means::Choice::Set(ListKey::Whole)
+                &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+                &&& ties == means::Choice::Set(KeepTies::Pick)
+                &&& past == means::Choice::Set(PastKeep::Cut)
+            }) by {
+                assert(says_plan(b_one, p));
+                lemma_each_node(b_one, from, 1u32, of_max, terms, no_keys, p);
+                assert(p->Keep_per.terms =~= Seq::new(terms.len(), |i: int| means::Term::Field(keyed(i), None))) by {
+                    assert forall|i: int| 0 <= i < terms.len() implies #[trigger] p->Keep_per.terms[i]
+                        == means::Term::Field(keyed(i), None) by {
+                        assert(says_term(terms[i].formal(), p->Keep_per.terms[i]));
+                    }
+                }
+            }
+        }
+        one
     }
 
     /// The rows that have a key in common with a row of a side.
@@ -803,10 +929,10 @@ impl Lowerer<'_> {
         let (on, _per) = self.keys_paired(cols, fields, at);
         proof_decl! { let ghost said = on@; }
         proof_with! { Ghost(s), Ghost(j_side) }
-        let right = self.keys_only(side, fields, cols, at);
+        let right = self.keys_only(side, fields, cols, false, at);
         proof_decl! {
             let ghost with = right.formal();
-            let ghost of = choose|of: Seq<(String, Term)>| #[trigger] keys_of(with, j_side, plans, s, names, of);
+            let ghost of = choose|of: Seq<(String, Term)>| #[trigger] keys_of(with, j_side, plans, s, names, of, false);
         }
         let keys = Keys::by(on, MissingKey::Drop);
         proof_decl! { let ghost given = keys; }
@@ -829,13 +955,13 @@ impl Lowerer<'_> {
                 ("on"@, each_equal(said)),
                 ("missing_key"@, MissingKey::Drop.formal()),
             ]);
-            assert forall|p: means::Plan| #[trigger] says_plan(b_node, p) implies mate_plan(p, j_plan, j_side, plans, s, names, of, terms, None, false)
+            assert forall|p: means::Plan| #[trigger] says_plan(b_node, p) implies mate_plan(p, j_plan, j_side, plans, s, names, of, terms, None)
                 && exists|q: means::Plan| #[trigger] says_plan(j_base, q) by {
                 lemma_mate_node(b_node, JoinKind::Semi, from, with, said, MissingKey::Drop, p);
                 let pairs = p->Join_on;
                 let other = *p->Join_right;
-                assert(keys_of(with, j_side, plans, s, names, of));
-                assert(keys_plan(other, j_side, plans, s, names, of));
+                assert(keys_of(with, j_side, plans, s, names, of, false));
+                assert(keys_plan(other, j_side, plans, s, names, of, false));
                 assert(says_plan(j_plan, *p->Join_left));
                 assert forall|i: int| 0 <= i < pairs.len() implies says_term(terms[i].formal(), (#[trigger] pairs[i]).0)
                     && pairs[i].1 == means::Term::Field(keyed(i), None) && worth_there(plans, s.query, s.cols, terms[i], key_if(names[i], None)) by {
@@ -851,9 +977,11 @@ impl Lowerer<'_> {
         r
     }
 
-    /// The rows whose key no row of a side has. With a condition, a row that it does not
-    /// hold of has no key, and stays.
+    /// The rows whose key no row of a side has: a left join with one marked row of each of
+    /// its keys, and the filter of the rows without the mark. With a condition, a row that
+    /// it does not hold of has no key, and stays.
     #[expect(clippy::too_many_arguments, reason = "the parts of one node")]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[verus_spec(r =>
         with Ghost(j_base): Ghost<formal::Json>, Ghost(j_side): Ghost<formal::Json>,
             Ghost(s): Ghost<Shape>, Ghost(may): Ghost<May>, Ghost(side_keeps): Ghost<Keeps>,
@@ -867,6 +995,7 @@ impl Lowerer<'_> {
             sieves(j_base, j_base, self.plans(), every_row()),
             forall|p: means::Plan| #[trigger] says_plan(left.formal(), p) ==> says_plan(j_base, p),
             side_sieves(j_side, side.formal(), j_base, self.plans(), side_keeps),
+            forall|g: Ground, row: Record| #[trigger] (s.also)(g, row) ==> value_at(row, hit()) is Missing,
             condition matches Some(c) ==> true_there(self.plans(), self.query@, cols.layout(), *c, test),
             condition is None ==> forall|q: Asked| #[trigger] test(q),
         ensures
@@ -882,13 +1011,14 @@ impl Lowerer<'_> {
         condition: Option<&Predicate>,
         cols: &Columns,
         at: ByteSpan,
-        written: ByteSpan,
+        written: (ByteSpan, ByteSpan),
     ) -> Plan {
         proof_decl! {
             let ghost (plans, query, layout) = (self.plans(), self.query@, cols.layout());
             let ghost (from, names) = (left.formal(), texts_of(fields@));
         }
-        let (plain, _per) = self.keys_paired(cols, fields, at);
+        let (plain, per) = self.keys_paired(cols, fields, at);
+        proof_decl! { let ghost per_said = per@; }
         let mut on: Vec<(Term, Term)> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -963,48 +1093,46 @@ impl Lowerer<'_> {
         }
         proof_decl! { let ghost said = on@; }
         proof_with! { Ghost(s), Ghost(j_side) }
-        let right = self.keys_only(side, fields, cols, at);
+        let right = self.keys_only(side, fields, cols, true, at);
         proof_decl! {
             let ghost with = right.formal();
-            let ghost of = choose|of: Seq<(String, Term)>| #[trigger] keys_of(with, j_side, plans, s, names, of);
+            let ghost of = choose|of: Seq<(String, Term)>| #[trigger] keys_of(with, j_side, plans, s, names, of, true);
         }
-        let keys = Keys::by(on, MissingKey::Alone);
-        proof_decl! { let ghost given = keys; }
-        let node = Plan::join(JoinKind::Anti, left, right, keys);
-        proof_decl! { let ghost b_node = node.formal(); }
+        // One row of each key, so that an event has one row, and the mark where a key is
+        // its own.
+        let right = self.first_of_each(right, per, at);
+        proof_decl! { let ghost one_of = right.formal(); }
+        let pairs = self.pairs_of_sides(left, right, on, true, false, at);
+        proof_decl! { let ghost j_pairs = pairs.formal(); }
         // At the place of the `!` that the call wrote.
-        let r = placed::plan(&self.s, node, written);
+        let not = self.no_hit(written.0, written.1);
+        proof_decl! { let ghost unmet = not; }
+        let node = pairs.filter(not);
+        proof_decl! { let ghost b_node = node.formal(); }
+        let r = placed::plan(&self.s, node, at);
         proof! {
             let terms = Seq::new(said.len(), |i: int| said[i].0);
-            assert(given.of() =~= said);
-            assert(given.options() =~= seq![("missing_key"@, MissingKey::Alone.formal())]);
-            assert(seq![
-                ("kind"@, JoinKind::Anti.formal()),
-                ("left"@, from),
-                ("right"@, with),
-                ("on"@, each_equal(said)),
-            ] + seq![("missing_key"@, MissingKey::Alone.formal())] =~= seq![
-                ("kind"@, JoinKind::Anti.formal()),
-                ("left"@, from),
-                ("right"@, with),
-                ("on"@, each_equal(said)),
-                ("missing_key"@, MissingKey::Alone.formal()),
-            ]);
-            assert forall|p: means::Plan| #[trigger] says_plan(b_node, p) implies mate_plan(p, j_base, j_side, plans, s, names, of, terms, Some(test), true)
+            assert forall|p: means::Plan| #[trigger] says_plan(b_node, p) implies unmet_plan(p, j_base, j_side, plans, s, names, of, terms, test, unmet)
                 && exists|q: means::Plan| #[trigger] says_plan(j_base, q) by {
-                lemma_mate_node(b_node, JoinKind::Anti, from, with, said, MissingKey::Alone, p);
-                let pairs = p->Join_on;
-                let other = *p->Join_right;
-                assert(keys_of(with, j_side, plans, s, names, of));
-                assert(keys_plan(other, j_side, plans, s, names, of));
-                assert(says_plan(j_base, *p->Join_left));
+                let join = *p->Filter_input;
+                assert(says_plan(j_pairs, join));
+                let pairs = join->Join_on;
+                let other = *join->Join_right;
+                assert(says_plan(one_of, other));
+                let rows = *other->Keep_input;
+                assert(says_plan(with, rows));
+                assert(keys_of(with, j_side, plans, s, names, of, true));
+                assert(keys_plan(rows, j_side, plans, s, names, of, true));
+                assert(per_said.len() == names.len());
+                assert(says_plan(from, *join->Join_left));
+                assert(says_plan(j_base, *join->Join_left));
                 assert forall|i: int| 0 <= i < pairs.len() implies says_term(terms[i].formal(), (#[trigger] pairs[i]).0)
                     && pairs[i].1 == means::Term::Field(keyed(i), None) && worth_there(plans, s.query, s.cols, terms[i], key_if(names[i], Some(test))) by {
                     assert(terms[i] == said[i].0);
                     assert(says_term(said[i].1.formal(), pairs[i].1));
                 }
             }
-            lemma_sieve_no_mate(b_node, j_side, j_base, plans, s, may, side_keeps, names, of, terms, test);
+            lemma_sieve_no_mate(b_node, j_side, j_base, plans, s, may, side_keeps, names, of, terms, test, unmet);
             assert(grown(b_node, r.formal(), j_base, plans, no_mate(s, names, side_keeps, test)));
         }
         r
@@ -1070,9 +1198,34 @@ pub(super) open spec fn keys_of(
     s: Shape,
     fields: Seq<Text>,
     of: Seq<(String, Term)>,
+    hit: bool,
 ) -> bool {
     forall|p: means::Plan| #[trigger]
-        says_plan(r, p) ==> keys_plan(p, j_side, names, s, fields, of)
+        says_plan(r, p) ==> keys_plan(p, j_side, names, s, fields, of, hit)
+}
+
+/// A flow whose rows have no mark is a flow of rows of which nothing says so.
+proof fn lemma_with_marks(j: formal::Json, names: Names, s: Shape, may: May)
+    requires
+        flows(j, names, unmarked(s), may),
+    ensures
+        flows(j, names, s, may),
+{
+    let t = unmarked(s);
+    assert forall|g: Ground, rows: Table| #[trigger] sits(g, t, may, rows) implies sits(
+        g,
+        s,
+        may,
+        rows,
+    ) by {
+        assert forall|i: int| 0 <= i < rows.len() implies fit(g, s, (#[trigger] rows[i]).row) by {
+            assert(fit(g, t, rows[i].row));
+        }
+        assert(events(g, s, rows) =~= events(g, t, rows));
+        let was = choose|order: Seq<int>| #[trigger] in_turn(g, t.by, rows, order);
+        assert(in_turn(g, s.by, rows, was));
+    }
+    reveal(table_of);
 }
 
 /// The test of one clause, and what [`placed::any`] gives of several, hold where some
@@ -1088,10 +1241,16 @@ proof fn lemma_some_of(
 )
     requires
         each.len() == tests.len() > 0,
-        forall|i: int| 0 <= i < each.len() ==> true_there(names, query, cols, #[trigger] each[i], tests[i]),
+        forall|i: int|
+            0 <= i < each.len() ==> true_there(names, query, cols, #[trigger] each[i], tests[i]),
         each.len() == 1 ==> some == each[0],
-        each.len() != 1 ==> forall|w: World, here: Scope, hold: Seq<bool>|
-            #[trigger] each_when(w, each, here, hold) ==> true_when(w, some, here, exists|i: int| 0 <= i < hold.len() && hold[i]),
+        each.len() != 1 ==> forall|w: World, here: Scope, hold: Seq<bool>| #[trigger]
+            each_when(w, each, here, hold) ==> true_when(
+                w,
+                some,
+                here,
+                exists|i: int| 0 <= i < hold.len() && hold[i],
+            ),
     ensures
         true_there(names, query, cols, some, any_of(tests)),
 {
@@ -1106,11 +1265,25 @@ proof fn lemma_some_of(
         assert(true_there(names, query, cols, each[0], tests[0]));
     } else {
         assert forall|w: World, here: Scope|
-            has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row)
-            implies #[trigger] true_when(w, some, here, any_of(tests)(asked(ground(w), query, cols, here.row))) by {
+            has_plans(w, names) && #[trigger] sound(
+                ground(w),
+                query,
+                cols,
+                here.row,
+            ) implies #[trigger] true_when(
+            w,
+            some,
+            here,
+            any_of(tests)(asked(ground(w), query, cols, here.row)),
+        ) by {
             let q = asked(ground(w), query, cols, here.row);
             let hold = Seq::new(each.len(), |k: int| tests[k](q));
-            assert forall|k: int| 0 <= k < each.len() implies true_when(w, #[trigger] each[k], here, hold[k]) by {
+            assert forall|k: int| 0 <= k < each.len() implies true_when(
+                w,
+                #[trigger] each[k],
+                here,
+                hold[k],
+            ) by {
                 assert(true_there(names, query, cols, each[k], tests[k]));
             }
             assert(each_when(w, each, here, hold));
@@ -1138,7 +1311,14 @@ proof fn lemma_filter_name(name: Text)
 }
 
 /// A term's copy has the value that the term has.
-proof fn lemma_same_worth(names: Names, query: Text, cols: Layout, r: Term, of: Term, says: flow::Says)
+proof fn lemma_same_worth(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    r: Term,
+    of: Term,
+    says: flow::Says,
+)
     requires
         worth_there(names, query, cols, of, says),
         r.formal() == of.formal(),
@@ -1146,12 +1326,12 @@ proof fn lemma_same_worth(names: Names, query: Text, cols: Layout, r: Term, of: 
         worth_there(names, query, cols, r, says),
 {
     assert forall|w: World, here: Scope|
-        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies #[trigger] worth(
-        w,
-        r,
-        here,
-        says(asked(ground(w), query, cols, here.row)),
-    ) by {
+        has_plans(w, names) && #[trigger] sound(
+            ground(w),
+            query,
+            cols,
+            here.row,
+        ) implies #[trigger] worth(w, r, here, says(asked(ground(w), query, cols, here.row))) by {
         assert(worth(w, of, here, says(asked(ground(w), query, cols, here.row))));
     }
 }
@@ -1187,7 +1367,12 @@ proof fn lemma_chosen(
         worth_there(names, query, cols, r, key_if(field_, Some(test))),
 {
     assert forall|w: World, here: Scope|
-        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies #[trigger] worth(
+        has_plans(w, names) && #[trigger] sound(
+            ground(w),
+            query,
+            cols,
+            here.row,
+        ) implies #[trigger] worth(
         w,
         r,
         here,
@@ -1197,8 +1382,18 @@ proof fn lemma_chosen(
         assert(true_when(w, when, here, test(q)));
         assert(worth(w, then, here, key_says(field_)(q)));
         assert(crate::worked::one_case(w, when, then, here, test(q), key_says(field_)(q)));
-        assert(worth(w, made, here, if test(q) { key_says(field_)(q) } else { Value::Missing }));
-        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies crate::told::gives(
+        assert(worth(
+            w,
+            made,
+            here,
+            if test(q) {
+                key_says(field_)(q)
+            } else {
+                Value::Missing
+            },
+        ));
+        assert forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) implies crate::told::gives(
             w,
             x,
             here,
@@ -1255,7 +1450,8 @@ proof fn lemma_one_more(s: Shape, says: Seq<Test>, i: int)
     let a = and_test(and_test(every_row(), s, met_all(less)), s, says[i]);
     let b = and_test(every_row(), s, met_all(more));
     assert(a =~= b) by {
-        assert forall|g: Ground, all: Table, row: Record| #[trigger] a(g, all, row) == b(g, all, row) by {
+        assert forall|g: Ground, all: Table, row: Record| #[trigger]
+            a(g, all, row) == b(g, all, row) by {
             reveal(says_of);
         }
     }
@@ -1271,7 +1467,13 @@ proof fn lemma_inner(
 )
     requires
         depth < DEPTH,
-        reads_chain(step_means(query, (depth + 1) as nat), cols, pipeline.steps@, passes(query, cols, says), cols),
+        reads_chain(
+            step_means(query, (depth + 1) as nat),
+            cols,
+            pipeline.steps@,
+            passes(query, cols, says),
+            cols,
+        ),
     ensures
         inner(query, cols, pipeline, depth, piped(passes(query, cols, says))),
 {
@@ -1296,17 +1498,33 @@ proof fn lemma_says_filtered(
         call.name@ == "selfJoinFilter"@,
         !call.stray,
         crate::cql::stages::read::columns::once_each(args_of(call)),
-        crate::cql::stages::read::columns::of_parameters(args_of(call), seq!["field"@, "where"@, "prefilter"@]),
+        crate::cql::stages::read::columns::of_parameters(
+            args_of(call),
+            seq!["field"@, "where"@, "prefilter"@],
+        ),
         crate::cql::stages::read::columns::names_given(args_of(call), "field"@) == Some(fields),
-        crate::cql::stages::read::columns::switch(args_of(call), "prefilter"@, false) == Some(prefilter),
+        crate::cql::stages::read::columns::switch(args_of(call), "prefilter"@, false) == Some(
+            prefilter,
+        ),
         fields.len() > 0,
         pipelines.len() > 0,
         items_given(args_of(call), "where"@).len() == pipelines.len(),
-        forall|i: int| 0 <= i < pipelines.len() ==> braced(items_given(args_of(call), "where"@)[i]) == Some(#[trigger] pipelines[i]),
+        forall|i: int|
+            0 <= i < pipelines.len() ==> braced(items_given(args_of(call), "where"@)[i]) == Some(
+                #[trigger] pipelines[i],
+            ),
         inners(query, cols, pipelines, depth, stages),
     ensures
-        join_means(query, cols, call, depth, keys_filtered(stages, fields, prefilter, false), cols) || negated,
-        join_not_means(query, cols, call, depth, keys_filtered(stages, fields, prefilter, true), cols) || !negated,
+        join_means(query, cols, call, depth, keys_filtered(stages, fields, prefilter, false), cols)
+            || negated,
+        join_not_means(
+            query,
+            cols,
+            call,
+            depth,
+            keys_filtered(stages, fields, prefilter, true),
+            cols,
+        ) || !negated,
 {
     let args = args_of(call);
     let items = items_given(args, "where"@);
@@ -1317,7 +1535,13 @@ proof fn lemma_says_filtered(
     assert(braced_given(args, "where"@) == Some(pipelines));
     assert(crate::cql::stages::read::columns::names_given(args, "field"@) == Some(fields));
     let stage = keys_filtered(stages, fields, prefilter, negated);
-    assert(crate::cql::stages::read::branches::chain_tried(stages, cols) && inners(query, cols, pipelines, depth, stages));
+    assert(crate::cql::stages::read::branches::chain_tried(stages, cols) && inners(
+        query,
+        cols,
+        pipelines,
+        depth,
+        stages,
+    ));
     reveal_with_fuel(self_join_filter_says, 2);
     assert(self_join_filter_says(query, cols, call, depth, negated, stage));
     reveal_strlit("join");
