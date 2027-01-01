@@ -67,7 +67,6 @@ use super::members::{each_holds, lemma_key_equal, member_of, options_of, row_of_
 use super::paired::{Link, spine, vars_of};
 use super::parts::pointed;
 use super::query::{Events, Window, all_conjuncts, are_sorted, sorted_from};
-use super::sourced::sources_plain;
 use super::sorting::{Place, Sorting, among, filters_on, is_sorted, sorts};
 use super::spans::Lie;
 use super::windowed::starts_some;
@@ -885,8 +884,6 @@ pub(super) open spec fn handed(
 /// text as they are, no entity, and one event for two variables let be.
 pub(super) open spec fn plain_query(ctx: Ctx) -> bool {
     &&& plain_lines(ctx.query)
-    &&& sources_plain(ctx.query)
-    &&& ctx.data.stages.dom() == Set::<Text>::empty()
     &&& keeps_case(ctx)
     &&& !second(ctx.base.env, "yaral:same_event"@)
     &&& forall|v: Text| #[trigger]

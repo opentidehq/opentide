@@ -41,7 +41,6 @@ use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::plans::ends_there;
 use super::query::{Read, Rest, Root0, WindowKind, are_sorted, is_read, of_part, read_by};
 use super::shows::terms_of;
-use super::sourced::{inputs_sourced, sources_plain};
 use super::spelled::written_of_path;
 use super::stood::{
     assigns, defined, defines, is_joined, is_line, is_test, line_at, one_each, plain_lines,
@@ -645,8 +644,6 @@ pub(super) open spec fn names_first(
             ..before
         })
         &&& are_found(after.inputs@, query)
-        &&& no_stages(before) && sources_plain(query) && query.matched@.len() <= 1
-            ==> inputs_sourced(query, after.inputs@)
         &&& before.matched@.len() == 0 && names_apart(query) ==> names.len()
             == query.matched@[0].by@.len()
         &&& before.matched@.len() == 0 ==> forall|i: int|
@@ -731,12 +728,6 @@ pub(super) open spec fn same_kind(kind: WindowKind, asked: Windows) -> bool {
     }
 }
 
-// ---- The sources
-/// Whether a lowering is of a query with no stage before it.
-pub(super) open spec fn no_stages(l: Lowering) -> bool {
-    forall|v: Text| #[trigger] l.stages.at(v) is None
-}
-
 // ---- What `events` starts with
 /// Whether a lowering has read nothing yet, as `Lowering::new` makes one of a rule.
 pub(super) open spec fn is_new(l: Lowering) -> bool {
@@ -748,7 +739,6 @@ pub(super) open spec fn is_new(l: Lowering) -> bool {
     &&& forall|v: Text| !#[trigger] l.outcomes.has(v)
     &&& l.matched@.len() == 0
     &&& forall|v: Text| !#[trigger] l.keys.has(v)
-    &&& no_stages(l)
 }
 
 /// Whether the names of a query are told apart: what a line of `events` assigns is no event
@@ -902,7 +892,6 @@ pub(super) proof fn lemma_starts(
         ordinary_lines(query),
     ensures
         starts_right(first, then, after, query),
-        sources_plain(query) ==> inputs_sourced(query, first.inputs@),
         !after.search,
         after.optional == then.optional,
         btree_set_inv(&after.optional),

@@ -25,10 +25,6 @@ use super::parts::{
     children, is_column, lemma_child_below, lemma_preorder, lemma_value_of_one, preorder,
     preorders, values_of,
 };
-use super::sourced::{
-    Want, match_wanted, one_wanted, part_wanted, parts_wanted, query_wanted, reads_wanted,
-    use_wanted, lines_wanted,
-};
 use super::started::{
     are_found, is_of, joins_some, lines_cross, lines_name, match_names_one, names_input, names_one,
     one_names, parts_name, reads_name, said_by,
@@ -75,30 +71,30 @@ pub(super) open spec fn lists_plain(query: Query) -> bool {
     &&& forall|k: int| 0 <= k < match_by(query).len() ==> all_plain(#[trigger] match_by(query)[k])
 }
 
-/// Whether one of some reads is what is wanted.
-pub(super) open spec fn has_use(read: Seq<Use>, w: Want) -> bool {
-    exists|k: int| 0 <= k < read.len() && use_wanted(#[trigger] read[k], w)
+/// Whether one of some reads is of a variable.
+pub(super) open spec fn has_use(read: Seq<Use>, v: Text) -> bool {
+    exists|k: int| 0 <= k < read.len() && (#[trigger] read[k]).var == v
 }
 
-spec fn some_use(each: Seq<Seq<Use>>, w: Want) -> bool {
-    exists|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], w)
+spec fn some_use(each: Seq<Seq<Use>>, v: Text) -> bool {
+    exists|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], v)
 }
 
-proof fn lemma_use_both(a: Seq<Use>, b: Seq<Use>, w: Want)
+proof fn lemma_use_both(a: Seq<Use>, b: Seq<Use>, v: Text)
     ensures
-        has_use(a + b, w) == (has_use(a, w) || has_use(b, w)),
+        has_use(a + b, v) == (has_use(a, v) || has_use(b, v)),
 {
     let all = a + b;
-    if has_use(a, w) {
-        let k = choose|k: int| 0 <= k < a.len() && use_wanted(#[trigger] a[k], w);
+    if has_use(a, v) {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).var == v;
         assert(all[k] == a[k]);
     }
-    if has_use(b, w) {
-        let k = choose|k: int| 0 <= k < b.len() && use_wanted(#[trigger] b[k], w);
+    if has_use(b, v) {
+        let k = choose|k: int| 0 <= k < b.len() && (#[trigger] b[k]).var == v;
         assert(all[a.len() + k] == b[k]);
     }
-    if has_use(all, w) {
-        let k = choose|k: int| 0 <= k < all.len() && use_wanted(#[trigger] all[k], w);
+    if has_use(all, v) {
+        let k = choose|k: int| 0 <= k < all.len() && (#[trigger] all[k]).var == v;
         if k < a.len() {
             assert(a[k] == all[k]);
         } else {
@@ -119,69 +115,69 @@ broadcast proof fn lemma_flat_same(a: Seq<Seq<Use>>, b: Seq<Seq<Use>>)
 }
 
 /// What is read in some lists of reads is read in one of them.
-proof fn lemma_use_flat(each: Seq<Seq<Use>>, w: Want)
+proof fn lemma_use_flat(each: Seq<Seq<Use>>, v: Text)
     ensures
-        has_use(each.flatten(), w) == some_use(each, w),
+        has_use(each.flatten(), v) == some_use(each, v),
     decreases each.len(),
 {
     if each.len() > 0 {
         let rest = each.drop_first();
-        lemma_use_flat(rest, w);
-        lemma_use_both(each.first(), rest.flatten(), w);
+        lemma_use_flat(rest, v);
+        lemma_use_both(each.first(), rest.flatten(), v);
         assert(each.flatten() == each.first() + rest.flatten());
-        if some_use(each, w) {
-            let i = choose|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], w);
+        if some_use(each, v) {
+            let i = choose|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], v);
             if i > 0 {
                 assert(rest[i - 1] == each[i]);
             }
         }
-        if some_use(rest, w) {
-            let i = choose|i: int| 0 <= i < rest.len() && has_use(#[trigger] rest[i], w);
+        if some_use(rest, v) {
+            let i = choose|i: int| 0 <= i < rest.len() && has_use(#[trigger] rest[i], v);
             assert(each[i + 1] == rest[i]);
         }
-        if has_use(each.first(), w) {
-            assert(has_use(each[0], w));
+        if has_use(each.first(), v) {
+            assert(has_use(each[0], v));
         }
     } else {
         assert(each.flatten().len() == 0);
     }
 }
 
-spec fn some_reads(parts: Seq<Part>, w: Want) -> bool {
-    exists|i: int| 0 <= i < parts.len() && reads_wanted(#[trigger] parts[i], w)
+spec fn some_reads(parts: Seq<Part>, v: Text) -> bool {
+    exists|i: int| 0 <= i < parts.len() && reads_name(#[trigger] parts[i], v)
 }
 
 /// What the preorders of some parts have one of them has.
-proof fn lemma_preorders_name(parts: Seq<Part>, w: Want)
+proof fn lemma_preorders_name(parts: Seq<Part>, v: Text)
     ensures
-        one_wanted(preorders(parts), preorders(parts).len() as int, w) == some_reads(parts, w),
+        one_names(preorders(parts), preorders(parts).len() as int, v) == some_reads(parts, v),
     decreases parts.len(),
 {
     if parts.len() > 0 {
         let (rest, last) = (parts.drop_last(), parts.last());
         let (a, b) = (preorders(rest), preorder(last));
         let all = preorders(parts);
-        lemma_preorders_name(rest, w);
+        lemma_preorders_name(rest, v);
         assert(all == a + b);
-        if one_wanted(all, all.len() as int, w) {
-            let k = choose|k: int| 0 <= k < all.len() && part_wanted(#[trigger] all[k], w);
+        if one_names(all, all.len() as int, v) {
+            let k = choose|k: int| 0 <= k < all.len() && is_of(#[trigger] all[k], v);
             if k < a.len() {
-                assert(part_wanted(a[k], w));
-                let i = choose|i: int| 0 <= i < rest.len() && reads_wanted(#[trigger] rest[i], w);
+                assert(is_of(a[k], v));
+                let i = choose|i: int| 0 <= i < rest.len() && reads_name(#[trigger] rest[i], v);
                 assert(parts[i] == rest[i]);
             } else {
-                assert(part_wanted(b[k - a.len()], w));
-                assert(reads_wanted(parts[parts.len() - 1], w));
+                assert(is_of(b[k - a.len()], v));
+                assert(reads_name(parts[parts.len() - 1], v));
             }
         }
-        if some_reads(parts, w) {
-            let i = choose|i: int| 0 <= i < parts.len() && reads_wanted(#[trigger] parts[i], w);
+        if some_reads(parts, v) {
+            let i = choose|i: int| 0 <= i < parts.len() && reads_name(#[trigger] parts[i], v);
             if i < rest.len() {
-                assert(reads_wanted(rest[i], w));
-                let k = choose|k: int| 0 <= k < a.len() && part_wanted(#[trigger] a[k], w);
+                assert(reads_name(rest[i], v));
+                let k = choose|k: int| 0 <= k < a.len() && is_of(#[trigger] a[k], v);
                 assert(all[k] == a[k]);
             } else {
-                let k = choose|k: int| 0 <= k < b.len() && part_wanted(#[trigger] b[k], w);
+                let k = choose|k: int| 0 <= k < b.len() && is_of(#[trigger] b[k], v);
                 assert(all[a.len() + k] == b[k]);
             }
         }
@@ -189,24 +185,24 @@ proof fn lemma_preorders_name(parts: Seq<Part>, w: Want)
 }
 
 /// A part reads a variable itself, or a part right under it does.
-proof fn lemma_name_under(part: Part, w: Want)
+proof fn lemma_name_under(part: Part, v: Text)
     ensures
-        reads_wanted(part, w) == (part_wanted(part, w) || some_reads(children(part), w)),
+        reads_name(part, v) == (is_of(part, v) || some_reads(children(part), v)),
 {
     let (all, under) = (preorder(part), preorders(children(part)));
     lemma_preorder(part);
-    lemma_preorders_name(children(part), w);
-    if reads_wanted(part, w) {
-        let k = choose|k: int| 0 <= k < all.len() && part_wanted(#[trigger] all[k], w);
+    lemma_preorders_name(children(part), v);
+    if reads_name(part, v) {
+        let k = choose|k: int| 0 <= k < all.len() && is_of(#[trigger] all[k], v);
         if k > 0 {
             assert(under[k - 1] == all[k]);
         }
     }
-    if part_wanted(part, w) {
+    if is_of(part, v) {
         assert(all[0] == part);
     }
-    if one_wanted(under, under.len() as int, w) {
-        let k = choose|k: int| 0 <= k < under.len() && part_wanted(#[trigger] under[k], w);
+    if one_names(under, under.len() as int, v) {
+        let k = choose|k: int| 0 <= k < under.len() && is_of(#[trigger] under[k], v);
         assert(all[k + 1] == under[k]);
     }
 }
@@ -223,22 +219,22 @@ proof fn lemma_child_plain(part: Part, i: int)
 }
 
 /// The reads of some parts one after the other are those of each.
-proof fn lemma_parts_use(parts: Seq<Part>, each: Seq<Seq<Use>>, w: Want)
+proof fn lemma_parts_use(parts: Seq<Part>, each: Seq<Seq<Use>>, v: Text)
     requires
         each.len() == parts.len(),
         forall|i: int|
-            0 <= i < parts.len() ==> has_use(#[trigger] each[i], w) == reads_wanted(parts[i], w),
+            0 <= i < parts.len() ==> has_use(#[trigger] each[i], v) == reads_name(parts[i], v),
     ensures
-        has_use(each.flatten(), w) == some_reads(parts, w),
+        has_use(each.flatten(), v) == some_reads(parts, v),
 {
-    lemma_use_flat(each, w);
-    if some_use(each, w) {
-        let i = choose|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], w);
-        assert(reads_wanted(parts[i], w));
+    lemma_use_flat(each, v);
+    if some_use(each, v) {
+        let i = choose|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], v);
+        assert(reads_name(parts[i], v));
     }
-    if some_reads(parts, w) {
-        let i = choose|i: int| 0 <= i < parts.len() && reads_wanted(#[trigger] parts[i], w);
-        assert(has_use(each[i], w));
+    if some_reads(parts, v) {
+        let i = choose|i: int| 0 <= i < parts.len() && reads_name(#[trigger] parts[i], v);
+        assert(has_use(each[i], v));
     }
 }
 
@@ -265,51 +261,51 @@ proof fn lemma_values_there(args: Seq<Argument>, i: int)
 }
 
 /// The same of the values of some arguments, where one without a value reads nothing.
-proof fn lemma_arguments_use(args: Seq<Argument>, each: Seq<Seq<Use>>, w: Want)
+proof fn lemma_arguments_use(args: Seq<Argument>, each: Seq<Seq<Use>>, v: Text)
     requires
         each.len() == args.len(),
         forall|i: int|
-            0 <= i < args.len() ==> has_use(#[trigger] each[i], w) == (args[i].value is Some
-                && reads_wanted(args[i].value->0, w)),
+            0 <= i < args.len() ==> has_use(#[trigger] each[i], v) == (args[i].value is Some
+                && reads_name(args[i].value->0, v)),
     ensures
-        has_use(each.flatten(), w) == some_reads(values_of(args), w),
+        has_use(each.flatten(), v) == some_reads(values_of(args), v),
 {
     let all = values_of(args);
-    lemma_use_flat(each, w);
-    if some_use(each, w) {
-        let i = choose|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], w);
+    lemma_use_flat(each, v);
+    if some_use(each, v) {
+        let i = choose|i: int| 0 <= i < each.len() && has_use(#[trigger] each[i], v);
         lemma_values_there(args, i);
         let k = choose|k: int| 0 <= k < all.len() && #[trigger] all[k] == args[i].value->0;
-        assert(reads_wanted(all[k], w));
+        assert(reads_name(all[k], v));
     }
-    if some_reads(all, w) {
-        let k = choose|k: int| 0 <= k < all.len() && reads_wanted(#[trigger] all[k], w);
+    if some_reads(all, v) {
+        let k = choose|k: int| 0 <= k < all.len() && reads_name(#[trigger] all[k], v);
         lemma_value_of_one(args, k);
         let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]).value == Some(all[k]);
-        assert(has_use(each[i], w));
+        assert(has_use(each[i], v));
     }
 }
 
-proof fn lemma_one_child(part: Part, w: Want, a: Part)
+proof fn lemma_one_child(part: Part, v: Text, a: Part)
     requires
         children(part) =~= seq![a],
     ensures
-        some_reads(children(part), w) == reads_wanted(a, w),
+        some_reads(children(part), v) == reads_name(a, v),
 {
     assert(children(part)[0] == a);
 }
 
 /// The parts of a list are read as the one list says.
-proof fn lemma_list_use(part: Part, of: Seq<Part>, w: Want, listed: bool)
+proof fn lemma_list_use(part: Part, of: Seq<Part>, v: Text, listed: bool)
     requires
         children(part) == of,
         forall|i: int|
-            0 <= i < of.len() ==> has_use(uses(#[trigger] of[i], listed), w) == reads_wanted(
+            0 <= i < of.len() ==> has_use(uses(#[trigger] of[i], listed), v) == reads_name(
                 of[i],
-                w,
+                v,
             ),
     ensures
-        has_use(uses_list(of, listed), w) == some_reads(of, w),
+        has_use(uses_list(of, listed), v) == some_reads(of, v),
 {
     let each = Seq::new(
         of.len(),
@@ -324,61 +320,31 @@ proof fn lemma_list_use(part: Part, of: Seq<Part>, w: Want, listed: bool)
         broadcast use lemma_flat_same;
 
     }
-    lemma_parts_use(of, each, w);
-}
-
-/// A part that reads what is wanted reads some variable.
-proof fn lemma_wanted_named(part: Part, w: Want)
-    requires
-        reads_wanted(part, w),
-    ensures
-        exists|v: Text| #[trigger] reads_name(part, v),
-{
-    reveal_strlit("%");
-    assert("%"@ =~= seq!['%']);
-    let all = preorder(part);
-    let k = choose|k: int| 0 <= k < all.len() && part_wanted(#[trigger] all[k], w);
-    let v = match all[k].is {
-        Kind::Field(path) => path.of@,
-        Kind::Column(table, _) => table_var(table@),
-        _ => arbitrary(),
-    };
-    assert(is_of(all[k], v));
-    assert(reads_name(part, v));
-}
-
-/// A part reads a variable as one that is wanted of it just where it reads it.
-proof fn lemma_wanted_of(part: Part, v: Text)
-    ensures
-        reads_wanted(part, Want::Of(v)) == reads_name(part, v),
-{
-    reveal_strlit("%");
-    assert("%"@ =~= seq!['%']);
-    let all = preorder(part);
-    assert forall|k: int| 0 <= k < all.len() implies part_wanted(#[trigger] all[k], Want::Of(v))
-        == is_of(all[k], v) by {}
+    lemma_parts_use(of, each, v);
 }
 
 /// What the meaning says that a part reads is what stands in it.
 #[verifier::spinoff_prover]
-proof fn lemma_part_uses(part: Part, w: Want, listed: bool)
+proof fn lemma_part_uses(part: Part, v: Text, listed: bool)
     requires
         all_plain(part),
     ensures
-        has_use(uses(part, listed), w) == reads_wanted(part, w),
+        has_use(uses(part, listed), v) == reads_name(part, v),
     decreases part,
 {
     hide(reads_name);
     hide(has_use);
-    lemma_name_under(part, w);
+    lemma_name_under(part, v);
     match part.is {
         Kind::Field(path) => {
             reveal(has_use);
-            assert(use_wanted(uses(part, listed)[0], w) == part_wanted(part, w));
+            assert(uses(part, listed)[0].var == path.of@);
         },
         Kind::Column(table, _) => {
             reveal(has_use);
-            assert(use_wanted(uses(part, listed)[0], w) == part_wanted(part, w));
+            reveal_strlit("%");
+            assert("%"@ =~= seq!['%']);
+            assert(uses(part, listed)[0].var == table_var(table@));
         },
         Kind::And(of)
         | Kind::Or(of)
@@ -389,39 +355,36 @@ proof fn lemma_part_uses(part: Part, w: Want, listed: bool)
         | Kind::Deep(of, _) => {
             assert forall|i: int| 0 <= i < of@.len() implies has_use(
                 uses(#[trigger] of@[i], listed),
-                w,
-            ) == reads_wanted(of@[i], w) by {
+                v,
+            ) == reads_name(of@[i], v) by {
                 lemma_child_plain(part, i);
-                lemma_part_uses(of@[i], w, listed);
+                lemma_part_uses(of@[i], v, listed);
             }
-            lemma_list_use(part, of@, w, listed);
+            lemma_list_use(part, of@, v, listed);
         },
         Kind::Not(of) | Kind::Minus(of) => {
             lemma_child_plain(part, 0);
-            lemma_one_child(part, w, *of);
-            lemma_part_uses(*of, w, listed);
+            lemma_one_child(part, v, *of);
+            lemma_part_uses(*of, v, listed);
         },
         Kind::Each(_, of) => {
             lemma_child_plain(part, 0);
-            lemma_one_child(part, w, *of);
-            lemma_part_uses(*of, w, true);
+            lemma_one_child(part, v, *of);
+            lemma_part_uses(*of, v, true);
         },
         Kind::Compare(a, _, b, _) => {
             lemma_child_plain(part, 0);
             lemma_child_plain(part, 1);
             assert(children(part)[0] == *a && children(part)[1] == *b);
-            lemma_part_uses(*a, w, listed);
-            lemma_part_uses(*b, w, listed);
-            lemma_use_both(uses(*a, listed), uses(*b, listed), w);
+            lemma_part_uses(*a, v, listed);
+            lemma_part_uses(*b, v, listed);
+            lemma_use_both(uses(*a, listed), uses(*b, listed), v);
         },
         Kind::In(a, _, b, _) => {
             lemma_child_plain(part, 0);
             assert(children(part)[0] == *a);
-            lemma_part_uses(*a, w, listed);
+            lemma_part_uses(*a, v, listed);
             assert(children(part).len() == 2 ==> children(part)[1] == *b && !is_column(*b));
-            if reads_wanted(*b, w) && !is_column(*b) {
-                lemma_wanted_named(*b, w);
-            }
         },
         Kind::Math(first, rest) => {
             let of = rest@.map_values(|one: (Operator, Part)| one.1);
@@ -436,26 +399,26 @@ proof fn lemma_part_uses(part: Part, w: Want, listed: bool)
             );
             lemma_child_plain(part, 0);
             assert(children(part)[0] == *first);
-            lemma_part_uses(*first, w, listed);
-            assert forall|i: int| 0 <= i < of.len() implies has_use(#[trigger] each[i], w)
-                == reads_wanted(of[i], w) by {
+            lemma_part_uses(*first, v, listed);
+            assert forall|i: int| 0 <= i < of.len() implies has_use(#[trigger] each[i], v)
+                == reads_name(of[i], v) by {
                 assert(children(part)[i + 1] == rest@[i].1);
                 lemma_child_plain(part, i + 1);
-                lemma_part_uses(rest@[i].1, w, listed);
+                lemma_part_uses(rest@[i].1, v, listed);
             }
-            lemma_parts_use(of, each, w);
+            lemma_parts_use(of, each, v);
             assert(uses(part, listed) == uses(*first, listed) + each.flatten()) by {
                 broadcast use lemma_flat_same;
 
             }
-            lemma_use_both(uses(*first, listed), each.flatten(), w);
-            if some_reads(of, w) {
-                let i = choose|i: int| 0 <= i < of.len() && reads_wanted(#[trigger] of[i], w);
+            lemma_use_both(uses(*first, listed), each.flatten(), v);
+            if some_reads(of, v) {
+                let i = choose|i: int| 0 <= i < of.len() && reads_name(#[trigger] of[i], v);
                 assert(children(part)[i + 1] == of[i]);
             }
-            if some_reads(children(part), w) {
+            if some_reads(children(part), v) {
                 let i = choose|i: int|
-                    0 <= i < children(part).len() && reads_wanted(#[trigger] children(part)[i], w);
+                    0 <= i < children(part).len() && reads_name(#[trigger] children(part)[i], v);
                 if i > 0 {
                     assert(of[i - 1] == children(part)[i]);
                 }
@@ -477,16 +440,16 @@ proof fn lemma_part_uses(part: Part, w: Want, listed: bool)
                         Seq::empty()
                     },
             );
-            assert forall|i: int| 0 <= i < call.args@.len() implies has_use(#[trigger] each[i], w)
-                == (call.args@[i].value is Some && reads_wanted(call.args@[i].value->0, w)) by {
+            assert forall|i: int| 0 <= i < call.args@.len() implies has_use(#[trigger] each[i], v)
+                == (call.args@[i].value is Some && reads_name(call.args@[i].value->0, v)) by {
                 if let Some(of) = call.args@[i].value {
                     lemma_argument_plain(part, call.args@, i);
-                    lemma_part_uses(of, w, listed || (takes_lists(call.name@) && of.is is Field));
+                    lemma_part_uses(of, v, listed || (takes_lists(call.name@) && of.is is Field));
                 } else {
                     reveal(has_use);
                 }
             }
-            lemma_arguments_use(call.args@, each, w);
+            lemma_arguments_use(call.args@, each, v);
             assert(uses(part, listed) == each.flatten()) by {
                 broadcast use lemma_flat_same;
 
@@ -505,16 +468,16 @@ proof fn lemma_part_uses(part: Part, w: Want, listed: bool)
                         Seq::empty()
                     },
             );
-            assert forall|i: int| 0 <= i < write.args@.len() implies has_use(#[trigger] each[i], w)
-                == (write.args@[i].value is Some && reads_wanted(write.args@[i].value->0, w)) by {
+            assert forall|i: int| 0 <= i < write.args@.len() implies has_use(#[trigger] each[i], v)
+                == (write.args@[i].value is Some && reads_name(write.args@[i].value->0, v)) by {
                 if let Some(of) = write.args@[i].value {
                     lemma_argument_plain(part, write.args@, i);
-                    lemma_part_uses(of, w, listed);
+                    lemma_part_uses(of, v, listed);
                 } else {
                     reveal(has_use);
                 }
             }
-            lemma_arguments_use(write.args@, each, w);
+            lemma_arguments_use(write.args@, each, v);
             assert(uses(part, listed) == each.flatten()) by {
                 broadcast use lemma_flat_same;
 
@@ -544,11 +507,11 @@ proof fn lemma_argument_plain(part: Part, args: Seq<Argument>, i: int)
 
 // ---- The lines
 /// The parts of some lines read what the lines do.
-proof fn lemma_lines_read(lines: Seq<Line>, w: Want)
+proof fn lemma_lines_read(lines: Seq<Line>, v: Text)
     requires
         lines_plain(lines),
     ensures
-        some_reads(parts_of(lines), w) == lines_wanted(lines, lines.len() as int, w),
+        some_reads(parts_of(lines), v) == lines_name(lines, lines.len() as int, v),
         forall|i: int| 0 <= i < parts_of(lines).len() ==> all_plain(#[trigger] parts_of(lines)[i]),
     decreases lines.len(),
 {
@@ -565,31 +528,31 @@ proof fn lemma_lines_read(lines: Seq<Line>, w: Want)
                 assert(rest[k] == lines[k]);
             }
         }
-        lemma_lines_read(rest, w);
+        lemma_lines_read(rest, v);
         assert forall|i: int| 0 <= i < all.len() implies all_plain(#[trigger] all[i]) by {
             if i < less.len() {
                 assert(all[i] == less[i]);
             }
         }
-        if some_reads(all, w) {
-            let i = choose|i: int| 0 <= i < all.len() && reads_wanted(#[trigger] all[i], w);
+        if some_reads(all, v) {
+            let i = choose|i: int| 0 <= i < all.len() && reads_name(#[trigger] all[i], v);
             if i < less.len() {
                 assert(all[i] == less[i]);
                 let k = choose|k: int|
                     0 <= k < rest.len() && (said_by(#[trigger] rest[k]) matches Some(part)
-                        && reads_wanted(part, w));
+                        && reads_name(part, v));
                 assert(rest[k] == lines[k]);
             } else {
                 assert(said_by(lines[lines.len() - 1]) == Some(all[i]));
             }
         }
-        if lines_wanted(lines, lines.len() as int, w) {
+        if lines_name(lines, lines.len() as int, v) {
             let k = choose|k: int|
                 0 <= k < lines.len() && (said_by(#[trigger] lines[k]) matches Some(part)
-                    && reads_wanted(part, w));
+                    && reads_name(part, v));
             if k < rest.len() {
                 assert(rest[k] == lines[k]);
-                let i = choose|i: int| 0 <= i < less.len() && reads_wanted(#[trigger] less[i], w);
+                let i = choose|i: int| 0 <= i < less.len() && reads_name(#[trigger] less[i], v);
                 assert(all[i] == less[i]);
             } else {
                 assert(all[all.len() - 1] == said_by(last)->0);
@@ -598,7 +561,7 @@ proof fn lemma_lines_read(lines: Seq<Line>, w: Want)
     }
 }
 
-pub(super) proof fn lemma_crossed(lines: Seq<Line>, v: Text)
+proof fn lemma_crossed(lines: Seq<Line>, v: Text)
     ensures
         crossed(lines).contains(v) == lines_cross(lines, lines.len() as int, v),
     decreases lines.len(),
@@ -669,69 +632,27 @@ proof fn lemma_once_has<T>(of: Seq<T>, x: T)
     }
 }
 
-proof fn lemma_some_both(a: Seq<Part>, b: Seq<Part>, w: Want)
+proof fn lemma_some_both(a: Seq<Part>, b: Seq<Part>, v: Text)
     ensures
-        some_reads(a + b, w) == (some_reads(a, w) || some_reads(b, w)),
+        some_reads(a + b, v) == (some_reads(a, v) || some_reads(b, v)),
 {
     let all = a + b;
-    if some_reads(a, w) {
-        let k = choose|k: int| 0 <= k < a.len() && reads_wanted(#[trigger] a[k], w);
+    if some_reads(a, v) {
+        let k = choose|k: int| 0 <= k < a.len() && reads_name(#[trigger] a[k], v);
         assert(all[k] == a[k]);
     }
-    if some_reads(b, w) {
-        let k = choose|k: int| 0 <= k < b.len() && reads_wanted(#[trigger] b[k], w);
+    if some_reads(b, v) {
+        let k = choose|k: int| 0 <= k < b.len() && reads_name(#[trigger] b[k], v);
         assert(all[a.len() + k] == b[k]);
     }
-    if some_reads(all, w) {
-        let k = choose|k: int| 0 <= k < all.len() && reads_wanted(#[trigger] all[k], w);
+    if some_reads(all, v) {
+        let k = choose|k: int| 0 <= k < all.len() && reads_name(#[trigger] all[k], v);
         if k < a.len() {
             assert(a[k] == all[k]);
         } else {
             assert(b[k - a.len()] == all[k]);
         }
     }
-}
-
-/// What the meaning says that a query reads, but for what it crosses, the code finds.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_uses_wanted(query: Query, w: Want)
-    requires
-        lists_plain(query),
-        query.matched@.len() <= 1,
-    ensures
-        has_use(all_uses(reading_parts(query) + parts_of(query.condition@)), w) == query_wanted(
-            query,
-            w,
-        ),
-{
-    hide(reads_wanted);
-    hide(has_use);
-    hide(all_plain);
-    let (events, outcome, condition) = (
-        parts_of(query.events@),
-        parts_of(query.outcome@),
-        parts_of(query.condition@),
-    );
-    let by = match_by(query);
-    let parts = reading_parts(query) + condition;
-    lemma_lines_read(query.events@, w);
-    lemma_lines_read(query.outcome@, w);
-    lemma_lines_read(query.condition@, w);
-    lemma_some_both(events, by, w);
-    lemma_some_both(events + by, outcome, w);
-    lemma_some_both(reading_parts(query), condition, w);
-    assert(match_wanted(query, query.matched@.len() as int, w) == some_reads(by, w)) by {
-        if some_reads(by, w) {
-            assert(parts_wanted(query.matched@[0].by@, by.len() as int, w));
-        }
-    }
-    let each = parts.map_values(|p: Part| uses(p, false));
-    assert forall|i: int| 0 <= i < parts.len() implies has_use(#[trigger] each[i], w)
-        == reads_wanted(parts[i], w) by {
-        assert(all_plain(parts[i]));
-        lemma_part_uses(parts[i], w, false);
-    }
-    lemma_parts_use(parts, each, w);
 }
 
 /// A variable is one of the query's for the meaning where the code has an input for it.
@@ -744,47 +665,48 @@ pub(super) proof fn lemma_names_variables(query: Query, v: Text)
         names_input(query, v) == variables(query).contains(v),
 {
     hide(reads_name);
-    hide(reads_wanted);
-    hide(lists_plain);
-    let w = Want::Of(v);
-    lemma_uses_wanted(query, w);
+    hide(has_use);
+    hide(all_plain);
+    let (events, outcome, condition) = (
+        parts_of(query.events@),
+        parts_of(query.outcome@),
+        parts_of(query.condition@),
+    );
+    let by = match_by(query);
+    let parts = reading_parts(query) + condition;
+    lemma_lines_read(query.events@, v);
+    lemma_lines_read(query.outcome@, v);
+    lemma_lines_read(query.condition@, v);
     lemma_crossed(query.events@, v);
-    assert forall|part: Part| #[trigger] reads_wanted(part, w) == reads_name(part, v) by {
-        lemma_wanted_of(part, v);
+    lemma_some_both(events, by, v);
+    lemma_some_both(events + by, outcome, v);
+    lemma_some_both(reading_parts(query), condition, v);
+    assert(match_names_one(query, query.matched@.len() as int, v) == some_reads(by, v)) by {
+        if some_reads(by, v) {
+            assert(parts_name(query.matched@[0].by@, by.len() as int, v));
+        }
     }
-    assert(lines_wanted(query.events@, query.events@.len() as int, w) == lines_name(
-        query.events@,
-        query.events@.len() as int,
+    let each = parts.map_values(|p: Part| uses(p, false));
+    assert forall|i: int| 0 <= i < parts.len() implies has_use(#[trigger] each[i], v) == reads_name(
+        parts[i],
         v,
-    ));
-    assert(lines_wanted(query.outcome@, query.outcome@.len() as int, w) == lines_name(
-        query.outcome@,
-        query.outcome@.len() as int,
-        v,
-    ));
-    assert(lines_wanted(query.condition@, query.condition@.len() as int, w) == lines_name(
-        query.condition@,
-        query.condition@.len() as int,
-        v,
-    ));
-    assert forall|parts: Seq<Part>, n: int| #[trigger]
-        parts_wanted(parts, n, w) == parts_name(parts, n, v) by {}
-    assert(match_wanted(query, query.matched@.len() as int, w) == match_names_one(
-        query,
-        query.matched@.len() as int,
-        v,
-    ));
-    let read = all_uses(reading_parts(query) + parts_of(query.condition@));
+    ) by {
+        assert(all_plain(parts[i]));
+        lemma_part_uses(parts[i], v, false);
+    }
+    lemma_parts_use(parts, each, v);
+    let read = all_uses(parts);
     let vars = read.map_values(|u: Use| u.var);
     let all = vars + crossed(query.events@);
     lemma_once_has(all, v);
-    assert(vars.contains(v) == has_use(read, w)) by {
+    assert(vars.contains(v) == has_use(read, v)) by {
+        reveal(has_use);
         if vars.contains(v) {
             let k = choose|k: int| 0 <= k < vars.len() && vars[k] == v;
-            assert(use_wanted(read[k], w));
+            assert(read[k].var == v);
         }
-        if has_use(read, w) {
-            let k = choose|k: int| 0 <= k < read.len() && use_wanted(#[trigger] read[k], w);
+        if has_use(read, v) {
+            let k = choose|k: int| 0 <= k < read.len() && (#[trigger] read[k]).var == v;
             assert(vars[k] == v);
         }
     }
