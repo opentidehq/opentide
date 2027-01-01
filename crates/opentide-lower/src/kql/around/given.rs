@@ -9,33 +9,41 @@ use opentide_semantics::env::{
 };
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means_as;
-use opentide_semantics::value::{Record, Text, Value, in_order};
+use opentide_semantics::value::{Record, Text, Value, in_order, with};
 use vstd::prelude::*;
 
 use super::super::Kql;
 use super::super::beside::{lemma_without, without};
 use super::super::extended::bared;
+use super::super::grouped::rows::row_values;
 use super::super::frame::{
     asked, covered, given_everywhere, given_holds, goes_on, had_room, known, means_term, moment,
-    ready, walks_terms,
+    lemma_given_here, ready, walks_terms,
 };
-use super::super::grouped::{Summing, after_sums, sum_columns, covers_sums, sum_names, sums_so, walks_sums};
-use super::super::meaning::tables::grouped::{of_group, of_members, rows_at, summary_row};
-use super::super::meaning::tables::rows::{in_any_order, in_order_of};
+use super::super::grouped::{
+    after_sums, all_differ, as_fates, ask_says, covers_sums, sum_columns, sum_names, sums,
+    sums_so, walks_sums,
+};
+use super::super::meaning::tables::grouped::{
+    is_grouping, of_group, of_members, rows_at, summary_row,
+};
+use super::super::meaning::tables::rows::{in_any_order, in_order_of, reorders, then};
 use super::super::meaning::values::asks;
-use super::super::meaning::{Asked, Tabled, found, type_of, value};
+use super::super::meaning::{Asked, Tabled, found, kept_as, type_of, value};
 use super::super::scalar::Row;
 use super::super::staged::{
     all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
 };
-use super::super::stands::stand_name;
+use super::super::stands::{lemma_stand_names_apart, stand_name, stands_so};
 use super::super::tree::Expr;
 use super::super::types::{Table, Type};
 use super::lemma_around_type;
 use super::rounds::*;
 use crate::cql::flow::maps::lemma_replaces;
 use crate::form::{Term, Value as _};
+use crate::esql::value::doubled;
 use crate::made::{says_plan, says_term};
+use crate::told::applied::{lemma_with_in_order, lemma_with_map};
 use crate::told::rows::{lemma_map_each, mapped};
 
 verus! {
@@ -245,7 +253,14 @@ proof fn lemma_each_single(
         each_row(n, f) == Ok::<Seq<Record>, Stop>(Seq::new(n, r)),
     decreases n,
 {
-    admit();
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_each_single(m, f, r);
+        assert(f(n - 1) == Ok::<Seq<Record>, Stop>(seq![r(n - 1)]));
+        assert(Seq::new(m, r) + seq![r(n - 1)] =~= Seq::new(n, r));
+    } else {
+        assert(Seq::new(n, r) =~= Seq::<Record>::empty());
+    }
 }
 
 /// A stop of the rows before it is the result's.
@@ -255,7 +270,22 @@ proof fn lemma_rounds_stop(q: Asked, t: Tabled, g: Rounding, stop: Stop)
     ensures
         (after_rounds(q, t, g).may)(Err(stop)),
 {
-    admit();
+    let u = after_sums(q, t, g.sums);
+    let before = then(t.may, sums(q, t, g.sums));
+    let (h, order) = choose|h: Fate<Seq<Record>>, order: Seq<int>| #[trigger]
+        reorders(before, h, order, Err(stop));
+    assert(h == Err::<Seq<Record>, Stop>(stop));
+    let b = choose|b: Fate<Seq<Record>>| #[trigger]
+        (t.may)(b) && match b {
+            Err(s) => h == Err::<Seq<Record>, Stop>(s),
+            Ok(rows) => sums(q, t, g.sums)(rows)(h),
+        };
+    assert(b == Err::<Seq<Record>, Stop>(stop));
+    let after = then(t.may, rounds(q, t, g));
+    assert(after(Err(stop))) by {
+        assert((t.may)(b));
+    }
+    assert(reorders(after, Err(stop), order, Err(stop)));
 }
 
 /// What the `map` makes of rows that the group gives, the result allows.
@@ -407,6 +437,7 @@ proof fn lemma_summary_map(names: Seq<Text>, values: Seq<Value>, n: nat)
         n <= names.len(),
         n <= values.len(),
         forall|i: int, j: int| 0 <= i < j < names.len() ==> names[i] != names[j],
+        forall|i: int| 0 <= i < names.len() ==> doubled(#[trigger] names[i]) == names[i],
     ensures
         in_order(summary_row(names, values, n)),
         forall|i: int|
@@ -417,11 +448,40 @@ proof fn lemma_summary_map(names: Seq<Text>, values: Seq<Value>, n: nat)
                 0 <= i < n && #[trigger] names[i] == c,
     decreases n,
 {
-    admit();
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_summary_map(names, values, m);
+        let before = summary_row(names, values, m);
+        let (name, v) = (names[m as int], values[m as int]);
+        let all = summary_row(names, values, n);
+        assert(all == with(before, kept_as(Map::<Text, Text>::empty(), name), v));
+        assert(doubled(names[m as int]) == name);
+        assert(!Map::<Text, Text>::empty().dom().contains(name));
+        assert(kept_as(Map::<Text, Text>::empty(), name) == name);
+        lemma_with_map(before, name, v);
+        lemma_with_in_order(before, name, v);
+        assert forall|i: int| 0 <= i < n implies as_map(all).contains_key(#[trigger] names[i])
+            && as_map(all)[names[i]] == values[i] by {
+            if i < m {
+                assert(names[i] != names[m as int]);
+            }
+        }
+        assert forall|c: Text| #[trigger] as_map(all).contains_key(c) implies exists|i: int|
+            0 <= i < n && #[trigger] names[i] == c by {
+            if c != name {
+                assert(as_map(before).contains_key(c));
+                let i = choose|i: int| 0 <= i < m && #[trigger] names[i] == c;
+                assert(0 <= i < n && names[i] == c);
+            } else {
+                assert(names[m as int] == c);
+            }
+        }
+    }
 }
 
 /// A row of the group holds what may be said of each thing asked, and nothing else that looks
 /// hidden; its rows are a group of the table's.
+#[verifier::spinoff_prover]
 proof fn lemma_row_holds(
     q: Asked,
     t: Tabled,
@@ -435,6 +495,7 @@ proof fn lemma_row_holds(
 )
     requires
         tells_rounds(g),
+        covers_sums(q, t, g.sums),
         (t.may)(Ok(rows)),
         sums_so(q, t, g.sums, rows, keyed, groups, says, out),
         0 <= n < groups.len(),
@@ -442,7 +503,53 @@ proof fn lemma_row_holds(
         holds_asks(q, t, g, rows_at(rows, groups[n]), out[n]),
         is_of_table(t, rows_at(rows, groups[n])),
 {
-    admit();
+    let names = sum_names(g.sums);
+    let values = row_values(keyed, groups[n], says[n]);
+    let first = g.sums.keys.len() as int;
+    let members = rows_at(rows, groups[n]);
+    assert(names.len() == first + g.sums.asks.len());
+    assert(is_grouping(
+        keyed.map_values(|of: Seq<Value>| as_fates(of)),
+        g.sums.keys.len() > 0,
+        groups,
+    ));
+    assert(forall|i: int| 0 <= i < groups[n].len() ==> 0 <= #[trigger] groups[n][i] < rows.len());
+    if g.sums.keys.len() > 0 {
+        assert(groups[n].len() > 0);
+    }
+    assert(values.len() == names.len()) by {
+        if g.sums.keys.len() > 0 {
+            assert(0 <= groups[n][0] < rows.len());
+            assert(keyed[groups[n][0]].len() == first);
+        }
+    }
+    assert(all_differ(names));
+    assert forall|i: int, j: int| 0 <= i < j < names.len() implies names[i] != names[j] by {}
+    assert(names == sum_names(g.sums));
+    lemma_summary_map(names, values, names.len());
+    assert(out[n] == summary_row(names, values, names.len()));
+    assert forall|k: int| 0 <= k < g.sums.asks.len() implies {
+        let of = #[trigger] g.sums.asks[k];
+        &&& as_map(out[n]).contains_key(of.name)
+        &&& ask_says(q, t, members, of.said, as_map(out[n])[of.name])
+    } by {
+        assert(names[first + k] == g.sums.asks[k].name);
+        assert(values[first + k] == says[n][k]);
+        assert(ask_says(q, t, members, g.sums.asks[k].said, says[n][k]));
+    }
+    assert forall|ty: Type, start: nat| #[trigger]
+        as_map(out[n]).contains_key(stand_name(ty, start)) implies hidden_names(g).contains(
+        stand_name(ty, start),
+    ) by {
+        let i = choose|i: int|
+            0 <= i < names.len() && #[trigger] names[i] == stand_name(ty, start);
+        if i < shown(g) {
+            assert(round_name(g, i) == names[i]);
+            assert(round_name(g, i) != stand_name(ty, start));
+        }
+        assert(names.skip(shown(g))[i - shown(g)] == names[i]);
+    }
+    assert((t.may)(Ok(rows)) && members == rows_at(rows, groups[n]));
 }
 
 // ------------------------------------------------------------------ the row of a group is asked
@@ -474,7 +581,33 @@ proof fn lemma_asked_group(
             moment(of_members(q, t, members, row)),
         ),
 {
-    admit();
+    let one = of_members(q, t, members, row);
+    lemma_given_here(k.given@, t.given, q, row);
+    let list = g.list;
+    assert forall|ty: Type, start: nat|
+        #![trigger stand_name(ty, start)]
+        as_map(one.row).dom().contains(stand_name(ty, start)) <==> exists|i: int|
+            0 <= i < list.len() && (#[trigger] list[i]).0 as nat == start && list[i].1 == ty by {
+        let name = stand_name(ty, start);
+        if as_map(row).contains_key(name) {
+            assert(hidden_names(g).contains(name));
+            let i = choose|i: int| 0 <= i < hidden_names(g).len() && hidden_names(g)[i] == name;
+            lemma_stand_names_apart(list[i].1, list[i].0 as nat, ty, start);
+            assert(list[i].0 as nat == start && list[i].1 == ty);
+        }
+        if exists|i: int|
+            0 <= i < list.len() && (#[trigger] list[i]).0 as nat == start && list[i].1 == ty {
+            let i = choose|i: int|
+                0 <= i < list.len() && (#[trigger] list[i]).0 as nat == start && list[i].1 == ty;
+            let names = sum_names(g.sums);
+            let m = shown(g) + i - g.sums.keys.len();
+            assert(names.skip(shown(g))[i] == hidden_names(g)[i]);
+            assert(names[shown(g) + i] == name);
+            assert(0 <= m < g.sums.asks.len());
+            assert(g.sums.asks[m].name == name);
+        }
+    }
+    assert(stands_so(Some(list), one));
 }
 
 // ------------------------------------------------------------------ what the `map` makes
@@ -552,7 +685,22 @@ proof fn lemma_to_columns(
     ensures
         known(to.columns@) == round_columns(q, t, g),
 {
-    admit();
+    let more = round_columns(q, t, g);
+    assert(known(to.columns@) =~= more) by {
+        assert forall|i: int| 0 <= i < g.from.len() implies known(to.columns@)[i]
+            == #[trigger] more[i] by {
+            let j = g.from[i];
+            assert(to.columns@[i].0@ == round_name(g, j));
+            if j < shown(g) {
+                assert(known(few.columns@)[j] == sum_columns(q, t, g.sums)[j]);
+            } else {
+                assert(made[j - shown(g)].1 == type_of(
+                    of_group(q, t, Seq::empty()),
+                    g.sets[j - shown(g)].1,
+                ));
+            }
+        }
+    }
 }
 
 /// A row that is set fits the result, where the row of the group fits the group.

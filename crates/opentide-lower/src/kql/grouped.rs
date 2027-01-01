@@ -67,7 +67,7 @@ macro_rules! letters {
 mod asked;
 mod ended;
 mod given;
-mod rows;
+pub(in crate::kql) mod rows;
 mod summed;
 mod told;
 
