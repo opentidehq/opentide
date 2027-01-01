@@ -204,7 +204,12 @@ impl Lower<'_> {
             return None;
         }
         proof_decl! { let ghost first = given@; }
-        let ty = given[0].ty;
+        // That of the first argument that has one: `MV_UNION(null, d)` of a `double` is one.
+        let ty = if matches!(given[0].ty, Ty::Null) && given.len() > 1 {
+            given[1].ty
+        } else {
+            given[0].ty
+        };
         let (given, held) = held(given);
         let parts = terms_of(&given);
         proof_decl! {

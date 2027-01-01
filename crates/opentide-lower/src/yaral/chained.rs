@@ -4,7 +4,8 @@
 //! chain, with the inputs in the order that it is given; each condition on several inputs is a
 //! test of the join that adds the last of those it reads ([`falls`]), in the order of the lines,
 //! and of no other join ([`lemma_falls_once`]); and each test holds where its condition does.
-//! That is what `linked::wheres_told` asks of a chain ([`lemma_wheres_told`]).
+//! That is what `linked::wheres_told` asks of a chain ([`lemma_wheres_told`]). Where some may be
+//! absent, the chains are those of `yaral::apart`.
 
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -12,12 +13,16 @@ use vstd::std_specs::btree::btree_set_inv;
 
 use super::absent::Chain;
 #[cfg(verus_keep_ghost)]
+use super::apart::{are_chains, none_linked, parted};
+#[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 use super::expr::has_input;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered_truth, lemma_same_test_ready, lemma_still, test_ready};
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::joins::{is_full, none_alone};
 #[cfg(verus_keep_ghost)]
 use super::linked::{Chained, Said, wheres_told};
 #[cfg(verus_keep_ghost)]
@@ -410,6 +415,9 @@ impl Lowering<'_, '_> {
     /// The joins, one after another, each a chain of inputs with the conditions of its join.
     #[verus_spec(r =>
         ensures
+            !old(self).optional@.is_empty() && none_alone(*old(self)) && !is_full(*old(self)) && none_linked(*old(self))
+                && events.wheres@.len() == 0 ==> *final(self) == *old(self)
+                && are_chains(r@, parted(*old(self), order@, false), parted(*old(self), order@, true)),
             old(self).optional@.is_empty() && all_put(*events) ==> r@.len() == 1 && r@[0]@.len() == 1
                 && is_chain(*old(self), *final(self), *events, order@, r@[0]@[0]@),
     )]

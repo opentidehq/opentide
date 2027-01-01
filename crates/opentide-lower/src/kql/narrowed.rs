@@ -9,6 +9,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use opentide_semantics::env::{Fate, Scope, Stop, as_map, each_row};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
@@ -302,7 +303,7 @@ proof fn lemma_kept_names(t: Tabled, of: Seq<Column>, name: Text)
 
 // ------------------------------------------------------------------ the rows
 /// A row of some columns alone has each, with what the name reads.
-proof fn lemma_only(row: Record, names: Seq<Text>)
+pub(in crate::kql) proof fn lemma_only(row: Record, names: Seq<Text>)
     requires
         forall|c: Text| #[trigger] names.contains(c) ==> doubled(c) == c,
     ensures
@@ -328,6 +329,8 @@ proof fn lemma_only(row: Record, names: Seq<Text>)
         let before = only_columns(Map::empty(), row, rest);
         assert(kept_as(Map::empty(), last) == last);
         lemma_with_map(before, last, column(Value::Map(row), last));
+        assert(made == with(before, last, column(Value::Map(row), last)));
+        assert(as_map(made) == as_map(before).insert(last, column(Value::Map(row), last)));
         assert forall|c: Text| #[trigger]
             as_map(made).contains_key(c) == names.contains(c) && (names.contains(c) ==> as_map(
                 made,
@@ -346,9 +349,19 @@ proof fn lemma_only(row: Record, names: Seq<Text>)
                 assert(names[names.len() - 1] == last);
             }
             assert(as_map(before).contains_key(c) == rest.contains(c));
+            if c != last && rest.contains(c) {
+                assert(as_map(before)[c] == column(Value::Map(row), c));
+            }
         }
     } else {
+        assert(made =~= Seq::empty());
         assert(as_map(made) =~= Map::empty());
+        assert forall|c: Text| #[trigger]
+            as_map(made).contains_key(c) == names.contains(c) && (names.contains(c) ==> as_map(
+                made,
+            )[c] == column(Value::Map(row), c)) by {
+            assert(!names.contains(c));
+        }
     }
 }
 
@@ -720,7 +733,7 @@ pub(in crate::kql) open spec fn is_narrowed(
     &&& to.open == (from.open && !keep)
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
-    &&& from.split@.len() == 0 ==> to.split@.len() == 0
+    &&& typed_split(from.split@) ==> typed_split(to.split@)
     &&& exists|names: Seq<String>| #[trigger]
         lists(names, of) && is_node(
             to.plan.formal(),

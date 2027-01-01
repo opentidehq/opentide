@@ -9,9 +9,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Reply, Scope, Stop, Table, Tuple, is_order, taken};
+use opentide_semantics::env::{Ask, Env, Reply, Scope, Stop, Table, Tuple, is_order, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::{admits, nowhere};
+use opentide_semantics::formed::{admits, blank, nowhere};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -22,6 +22,8 @@ use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::Module;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, listed, one, over, own, value_at};
 #[cfg(verus_keep_ghost)]
@@ -83,7 +85,11 @@ pub mod flags;
 #[cfg(verus_keep_ghost)]
 pub mod folds;
 #[cfg(verus_keep_ghost)]
+pub mod folds_collect;
+#[cfg(verus_keep_ghost)]
 pub mod folds_count;
+#[cfg(verus_keep_ghost)]
+pub mod folds_distinct;
 #[cfg(verus_keep_ghost)]
 pub mod folds_extreme;
 #[cfg(verus_keep_ghost)]
@@ -99,13 +105,23 @@ pub mod folds_noughts;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]
+pub mod folds_sum;
+#[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
+pub mod json_path;
+#[cfg(verus_keep_ghost)]
+pub mod json_top;
+#[cfg(verus_keep_ghost)]
 pub mod keeps;
+#[cfg(verus_keep_ghost)]
+pub mod kv_named;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
 pub mod maps;
+#[cfg(verus_keep_ghost)]
+pub mod named;
 #[cfg(verus_keep_ghost)]
 pub mod orders;
 #[cfg(verus_keep_ghost)]
@@ -336,6 +352,44 @@ pub open spec fn logged_fields(g: Ground) -> bool {
     forall|i: int| 0 <= i < g.run.events.len() ==> logged(#[trigger] g.run.events[i])
 }
 
+/// Whether a value is one text, or none.
+pub open spec fn a_text(v: Value) -> bool {
+    v is Str || v is Missing
+}
+
+/// What is taken for granted of the lookup files of a run, and of nothing else of the
+/// environment: a cell is one text, or missing. An uploaded file is CSV or JSON, and
+/// `match()` compares its cells "using exact string matching" (functions-match).
+#[verifier::opaque]
+pub open spec fn text_files(g: Ground) -> bool {
+    forall|file: Text, i: int, name: Text|
+        0 <= i < (g.env.references)(file).len() ==> a_text(
+            #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), name),
+        )
+}
+
+/// A run has a file with a row that meets it, so that it asks for more than files
+/// without rows.
+pub proof fn lemma_some_file_is_text() -> (g: Ground)
+    ensures
+        text_files(g),
+        (g.env.references)(Seq::empty()).len() == 1,
+{
+    let row: Record = Seq::empty();
+    let env = Env { references: |file: Text| seq![row], ..blank() };
+    let g = Ground { env, own: Map::empty(), run: arbitrary() };
+    reveal(text_files);
+    assert forall|file: Text, i: int, name: Text|
+        0 <= i < (g.env.references)(file).len() implies a_text(
+        #[trigger] value_at(stored(#[trigger] (g.env.references)(file)[i]), name),
+    ) by {
+        reveal_with_fuel(Seq::filter, 1);
+        assert(stored(row) =~= Seq::<(Text, Value)>::empty());
+        reveal_with_fuel(opentide_semantics::value::place, 1);
+    }
+    g
+}
+
 /// A run has events that meet it: here one that happened in 2026 and arrived a second later.
 pub proof fn lemma_some_event_is_logged() -> (g: Ground)
     ensures
@@ -375,7 +429,8 @@ pub open spec fn vendors(g: Ground) -> bool {
 pub proof fn lemma_some_flow_is_met(m: Module)
     ensures
         exists|w: World|
-            w.module == m && admits(m, w.env) && vendors(ground(w)) && logged_fields(ground(w)),
+            w.module == m && admits(m, w.env) && vendors(ground(w)) && logged_fields(ground(w))
+                && text_files(ground(w)),
 {
     super::seen::lemma_answering(m);
     let e = super::seen::answering(m);
@@ -385,11 +440,14 @@ pub proof fn lemma_some_flow_is_met(m: Module)
     }
     assert(vendors(ground(w)));
     assert(logged_fields(ground(w)));
+    assert(text_files(ground(w))) by {
+        reveal(text_files);
+    }
 }
 
 /// The plans a session has names for, in a run of a query of LogScale's.
 pub open spec fn names_of(plans: Seq<(Text, formal::Json)>, once: Seq<Text>) -> Names {
-    Names { plans, once, given: |g: Ground| vendors(g) && logged_fields(g) }
+    Names { plans, once, given: |g: Ground| vendors(g) && logged_fields(g) && text_files(g) }
 }
 
 // ---- What a value is asked of
@@ -692,7 +750,7 @@ pub open spec fn only(holds: spec_fn(Ground, Event) -> bool) -> Stage {
 
 /// The rows a condition holds of, as a table of a flow. An order they may stand in is
 /// what is left of one that all may stand in.
-proof fn lemma_kept_sits(
+pub proof fn lemma_kept_sits(
     g: Ground,
     s: Shape,
     may: May,

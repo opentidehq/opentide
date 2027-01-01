@@ -10,11 +10,11 @@ use vstd::prelude::*;
 
 use super::super::extended::item_value;
 use super::super::meaning::tables::grouped::{
-    aggregate_at, aggregates_of, gives_several, in_a_group, in_some_order, is_grouping, keys_at,
-    keys_of, of_as_many, one_of, rows_at, rows_of, same_keys, stop_of, summaries, summary_of,
-    summary_row,
+    aggregate_at, aggregates_of, gives_several, has_a_star, in_a_group, in_some_order, is_grouping,
+    keys_at, keys_of, of_as_many, one_of, rows_at, rows_of, same_keys, stop_of, summaries,
+    summary_of, summary_row, takes_whole,
 };
-use super::super::meaning::tables::on_row;
+use super::super::meaning::tables::{item_expr, on_row};
 use super::super::meaning::{Asked, Tabled, found, kept_as, value};
 use super::super::projected::{lemma_filled, lemma_found_typed};
 use super::super::staged::{fits_row, gives};
@@ -30,7 +30,7 @@ verus! {
 
 // ------------------------------------------------------------------ one row of each group
 /// Outcomes that are these values.
-pub(super) open spec fn as_fates(of: Seq<Value>) -> Seq<Fate<Value>> {
+pub(in crate::kql) open spec fn as_fates(of: Seq<Value>) -> Seq<Fate<Value>> {
     of.map_values(|v: Value| Ok::<Value, Stop>(v))
 }
 
@@ -183,6 +183,23 @@ pub(super) proof fn lemma_aggregate_at(
     }
 }
 
+/// The aggregates that are covered here each give a value, and take no row whole.
+pub(super) proof fn lemma_takes_none_whole(keys: Seq<Item>, aggs: Seq<Item>)
+    requires
+        tells_groups(keys, aggs),
+    ensures
+        !takes_whole(aggs),
+{
+    assert forall|k: int| 0 <= k < aggs.len() implies !has_a_star(#[trigger] aggs[k]) by {
+        assert(aggregate_name(aggs[k]) is Some);
+        if let Some(e) = item_expr(aggs[k]) {
+            if said(e) is Some {
+                super::given::lemma_gives_one_column(e);
+            }
+        }
+    }
+}
+
 /// Such rows are what the stage gives of these.
 pub(super) proof fn lemma_sums_up(
     q: Asked,
@@ -208,6 +225,7 @@ pub(super) proof fn lemma_sums_up(
     let none = Seq::<Fate<Value>>::empty();
     let xs = Seq::new(groups.len(), |g: int| Seq::new(aggs.len(), |k: int| none));
     lemma_keys_at(q, t, s, rows, keyed);
+    lemma_takes_none_whole(keys, aggs);
     lemma_flat_ok(vs);
     assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] vs[g]).len() == aggs.len()
         && xs[g].len() == aggs.len() && forall|k: int|
@@ -315,7 +333,7 @@ pub(super) proof fn lemma_same_keys(a: Seq<Value>, b: Seq<Value>)
 }
 
 /// Whether each row's one key is these values.
-pub(super) open spec fn keys_one(
+pub(in crate::kql) open spec fn keys_one(
     by: spec_fn(Record) -> Seq<Seq<Value>>,
     rows: Tuples,
     keyed: Seq<Seq<Value>>,
@@ -325,7 +343,7 @@ pub(super) open spec fn keys_one(
 }
 
 /// Which rows a group of a module has, and what its key is.
-pub(super) proof fn lemma_members(
+pub(in crate::kql) proof fn lemma_members(
     by: spec_fn(Record) -> Seq<Seq<Value>>,
     rows: Tuples,
     keyed: Seq<Seq<Value>>,
@@ -363,12 +381,12 @@ pub(super) proof fn lemma_members(
 }
 
 /// The numbers of the rows of each group.
-pub(super) open spec fn members_of(groups: Seq<Group>) -> Seq<Seq<int>> {
+pub(in crate::kql) open spec fn members_of(groups: Seq<Group>) -> Seq<Seq<int>> {
     groups.map_values(|g: Group| g.rows)
 }
 
 /// The groups of a module by such keys are those that KQL makes.
-pub(super) proof fn lemma_grouping(
+pub(in crate::kql) proof fn lemma_grouping(
     by: spec_fn(Record) -> Seq<Seq<Value>>,
     rows: Tuples,
     keyed: Seq<Seq<Value>>,

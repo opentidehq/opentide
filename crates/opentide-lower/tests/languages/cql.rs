@@ -1050,7 +1050,7 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
 /// `selectLast()` of one field, in `groupBy()` or in a list, is a `last` aggregate in the
 /// order of the times that the events came with.
 #[test]
-fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
+fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() {
     for query in [
         "groupBy(u, function=selectLast(n))",
         "groupBy(u, function=[count(), selectLast([n])])",
@@ -1058,6 +1058,11 @@ fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
         "stats([selectLast(n), selectLast(h)])",
         "selectLast(n)",
         "selectLast([n])",
+        "selectLast([n, h])",
+        "groupBy(u, function=selectLast([n, h]))",
+        "groupBy(u, function=[count(), selectLast([n, h])])",
+        "[count(), selectLast([n, h])]",
+        "stats([selectLast([n, h]), selectLast(m)])",
     ] {
         let written = module(query);
         assert_eq!(
@@ -1073,6 +1078,73 @@ fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
         assert_eq!(
             written.contains(r#""past":"partial""#),
             query.starts_with("groupBy"),
+            "{query}: {written}"
+        );
+    }
+}
+
+/// `collect()` of one field in `groupBy()` lists the field's texts under a scratch column,
+/// which a `map` puts together into the field's column and another drops.
+#[test]
+fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "groupBy(u, function=collect(n))",
+        "groupBy(u, function=[count(), collect([n])])",
+        "groupBy(u, function=[collect(n, separator=\";\"), max(h)])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [
+            r#""agg":"set""#,
+            r#""empty":"missing""#,
+            r#""call":"join""#,
+            r#""drop":["#,
+            r#""past":"partial""#,
+        ] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
+    }
+}
+
+/// The same in a list without keys, beside a count or not, and as a stage.
+#[test]
+fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "collect(n)",
+        "collect([n], separator=\";\")",
+        "[collect(n)]",
+        "stats([collect([n], separator=\";\"), max(h)])",
+        "[count(), collect(n)]",
+        "stats([collect(n), count(h, distinct=true, as=d), count()])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [r#""agg":"set""#, r#""call":"join""#, r#""drop":["#] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
+    }
+}
+
+#[test]
+fn count_of_different_values_in_a_list_is_a_distinct_aggregate_of_the_texts() {
+    for query in [
+        "groupBy(u, function=count(n, distinct=true))",
+        "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
+        "[count(), count(n, distinct=true, as=d)]",
+        "count(n, distinct=true)",
+    ] {
+        let written = module(query);
+        assert!(
+            written.contains(r#""agg":"distinct""#)
+                && written.contains(r#""estimate":{"typical":2}"#),
             "{query}: {written}"
         );
     }

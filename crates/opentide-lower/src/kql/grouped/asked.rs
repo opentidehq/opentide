@@ -5,7 +5,7 @@
 //!
 //! Verus: pending #5243
 use opentide_semantics::canonical::get;
-use opentide_semantics::env::{Fate, Scope, Stop};
+use opentide_semantics::env::{Env, Fate, Scope, Site, Stop};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred, term};
@@ -13,6 +13,8 @@ use opentide_semantics::module as means_as;
 use opentide_semantics::number::is_finite;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, one};
+use opentide_semantics::words::{Method, OfOne, Over};
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 use super::super::Kql;
@@ -32,9 +34,12 @@ use super::super::tree::{Argument, Call, Expr, Item, Says};
 use super::super::types::Type;
 use super::told::is_good;
 use super::*;
-use crate::form::{Agg, Constant, Predicate, Term, Value as _};
-use crate::made::nodes::{aggregate_json, lemma_aggregate_says, says_aggregate};
-use crate::made::{dressed, put_in, says, says_term};
+use crate::form::{Agg, Choice, Constant, Json, Predicate, Term, Value as _};
+use crate::kql::calls::{no_empty, passes_over, without_empty};
+use crate::made::nodes::{
+    aggregate_json, lemma_agg_percentile, lemma_agg_spread, lemma_aggregate_says, says_aggregate,
+};
+use crate::made::{Reads as _, dressed, put_in, says, says_term};
 use crate::told::exact::{comes_to, may_be};
 use crate::told::outcomes::{Comes, comes, worth_any};
 use crate::told::{alike, gives as term_gives, tells};
@@ -42,13 +47,41 @@ use crate::told::{alike, gives as term_gives, tells};
 verus! {
 
 // ------------------------------------------------------------------ which calls
+/// What the number that an aggregate has beside its value says.
+pub(in crate::kql) ghost enum Beside {
+    /// It has none.
+    Nothing,
+    /// How many values a list or a set holds.
+    Most(nat),
+    /// Of how many in a hundred a percentile is.
+    Percent(Value),
+}
+
+impl Beside {
+    /// How many values it gives.
+    pub(in crate::kql) open spec fn many(self) -> nat {
+        match self {
+            Beside::Most(n) => n,
+            _ => 0,
+        }
+    }
+
+    /// Of how many in a hundred it is.
+    pub(in crate::kql) open spec fn percent(self) -> Option<Value> {
+        match self {
+            Beside::Percent(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
 /// What a call of an aggregate that is covered asks: what it gives of its values, its value and
-/// its test where it has them, and how many values it holds.
+/// its test where it has them, and the number beside them.
 pub(in crate::kql) ghost struct Said {
     pub(in crate::kql) which: Which,
     pub(in crate::kql) value: Option<Expr>,
     pub(in crate::kql) test: Option<Expr>,
-    pub(in crate::kql) most: nat,
+    pub(in crate::kql) most: Beside,
 }
 
 /// The aggregate by its name, and whether its name says that it has a test.
@@ -86,6 +119,30 @@ pub(in crate::kql) open spec fn which_of(name: Text) -> Option<(Which, bool)> {
         Some((Which::Max, false))
     } else if name == "maxif"@ {
         Some((Which::Max, true))
+    } else if name == "avg"@ {
+        Some((Which::Avg, false))
+    } else if name == "avgif"@ {
+        Some((Which::Avg, true))
+    } else if name == "stdev"@ {
+        Some((Which::Stdev, false))
+    } else if name == "stdevif"@ {
+        Some((Which::Stdev, true))
+    } else if name == "stdevp"@ {
+        Some((Which::StdevAll, false))
+    } else if name == "variance"@ {
+        Some((Which::Variance, false))
+    } else if name == "varianceif"@ {
+        Some((Which::Variance, true))
+    } else if name == "variancep"@ {
+        Some((Which::VarianceAll, false))
+    } else if name == "variancepif"@ {
+        Some((Which::VarianceAll, true))
+    } else if name == "anyif"@ || name == "take_anyif"@ {
+        Some((Which::Any, true))
+    } else if name == "any"@ || name == "take_any"@ {
+        Some((Which::Any, false))
+    } else if name == "percentile"@ {
+        Some((Which::Percentile, false))
     } else {
         None
     }
@@ -105,11 +162,15 @@ pub(in crate::kql) open spec fn collects(which: Which) -> bool {
     which is List || which is Set
 }
 
-/// The argument with this number.
+/// The argument with this number, where it is an expression: `*` is none.
 pub(in crate::kql) open spec fn argument_at(c: Call, k: int) -> Option<Expr> {
     if 0 <= k < c.args@.len() {
         match c.args@[k] {
-            Argument::Of(e) => Some(e),
+            Argument::Of(e) => if e.says is Star {
+                None
+            } else {
+                Some(e)
+            },
             _ => None,
         }
     } else {
@@ -125,6 +186,31 @@ pub(in crate::kql) open spec fn limit_at(c: Call, k: int) -> Option<nat> {
             Says::Literal(literal) => match literal.value {
                 Some((Constant::Int(n), _)) => if 1 <= n <= 1048576 {
                     Some(n as nat)
+                } else {
+                    None
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// Of how many in a hundred the argument with this number says that a percentile is: a number
+/// that the query writes, from 0 to 100. The bits of a `real` from 0 are in the order of their
+/// numbers, and the last of these are those of 100.
+pub(in crate::kql) open spec fn percent_at(c: Call, k: int) -> Option<Value> {
+    match argument_at(c, k) {
+        Some(e) => match e.says {
+            Says::Literal(literal) => match literal.value {
+                Some((Constant::Int(n), _)) => if 0 <= n <= 100 {
+                    Some(Value::Int(n as int))
+                } else {
+                    None
+                },
+                Some((Constant::Real(x), _)) => if x.to_bits_spec() <= 0x4059_0000_0000_0000u64 {
+                    Some(Value::Real(x.to_bits_spec()))
                 } else {
                     None
                 },
@@ -166,15 +252,24 @@ pub(in crate::kql) open spec fn said_of(c: Call, which: Which, tests: bool) -> O
     } else {
         None
     };
-    let most = if !collects(which) {
-        Some(0nat)
+    let most = if which is Percentile {
+        match percent_at(c, few) {
+            Some(p) => Some(Beside::Percent(p)),
+            None => None,
+        }
+    } else if !collects(which) {
+        Some(Beside::Nothing)
     } else if c.args@.len() == few + 1 {
-        limit_at(c, few)
+        match limit_at(c, few) {
+            Some(n) => Some(Beside::Most(n)),
+            None => None,
+        }
     } else {
-        Some(most_held(c.name@) as nat)
+        Some(Beside::Most(most_held(c.name@) as nat))
     };
-    if (which is Rows || value is Some) && (tests ==> test is Some) && most is Some && (
-    c.args@.len() == few || (collects(which) && c.args@.len() == few + 1)) {
+    if (which is Rows || value is Some) && (tests ==> test is Some) && most is Some && ((!(
+    which is Percentile) && c.args@.len() == few) || ((collects(which) || which is Percentile)
+        && c.args@.len() == few + 1)) {
         Some(Said { which, value, test, most: most->0 })
     } else {
         None
@@ -217,9 +312,12 @@ pub(in crate::kql) open spec fn tested(e: Expr) -> Option<Expr> {
 pub(in crate::kql) open spec fn fits_type(which: Which, ty: Type) -> bool {
     match which {
         Which::Rows | Which::Distinct | Which::Near => true,
-        Which::List | Which::Set => !loose(ty),
-        Which::Sum => number_type(ty),
-        Which::Min | Which::Max => number_type(ty) || ty == Type::Time || ty == Type::Span,
+        Which::List | Which::Set | Which::Any => !loose(ty),
+        Which::Sum => number_type(ty) || ty == Type::Span,
+        Which::Avg | Which::Percentile => number_type(ty) || ty == Type::Time || ty == Type::Span,
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => number_type(ty),
+        Which::Min | Which::Max => number_type(ty) || ty == Type::Time || ty == Type::Span || ty
+            == Type::Str,
     }
 }
 
@@ -228,13 +326,111 @@ pub(in crate::kql) open spec fn result_type(which: Which, ty: Type) -> Type {
     match which {
         Which::Rows | Which::Distinct | Which::Near => Type::Long,
         Which::List | Which::Set => Type::Dyn,
-        Which::Sum => if ty == Type::Int {
+        Which::Sum | Which::Percentile => if ty == Type::Int {
             Type::Long
         } else {
             ty
         },
-        Which::Min | Which::Max => ty,
+        Which::Avg => if ty == Type::Time || ty == Type::Span {
+            ty
+        } else {
+            Type::Real
+        },
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => Type::Real,
+        Which::Min | Which::Max | Which::Any => ty,
     }
+}
+
+/// Whether it adds up what it reads, or reads it as numbers that it could.
+pub(in crate::kql) open spec fn adds(which: Which) -> bool {
+    which is Sum || which is Avg || which is Stdev || which is StdevAll || which is Variance
+        || which is VarianceAll || which is Percentile
+}
+
+/// Whether it is a standard deviation or a variance.
+pub(in crate::kql) open spec fn spreads(which: Which) -> bool {
+    which is Stdev || which is StdevAll || which is Variance || which is VarianceAll
+}
+
+/// Whether an engine estimates nothing of a group that has no value.
+pub(in crate::kql) open spec fn guesses_no_null(env: Env) -> bool {
+    forall|site: Site| #[trigger] (env.estimates)(site, Value::Missing) is Missing
+}
+
+/// Whether it passes over the empty texts of a column of them.
+pub(in crate::kql) open spec fn skips(which: Which, ty: Type) -> bool {
+    (which is Min || which is Any) && ty == Type::Str
+}
+
+/// Whether it is the mean of numbers, which is no number where there are none.
+pub(in crate::kql) open spec fn is_mean(which: Which, ty: Type) -> bool {
+    which is Avg && number_type(ty)
+}
+
+/// What stands for an aggregate of no value, and what it is made of it after the group.
+pub(in crate::kql) ghost enum Rest {
+    /// Null is this value.
+    Null(Value),
+    /// The word is this value, or a box where the definition has none for it.
+    Word(Option<Value>),
+}
+
+impl Rest {
+    /// The value that is made of one.
+    pub(in crate::kql) open spec fn made(self, v: Value) -> Value {
+        match self {
+            Rest::Null(rest) => if v is Missing {
+                rest
+            } else {
+                v
+            },
+            Rest::Word(rest) => if v == Value::Str("nothing"@) && rest is Some {
+                rest->0
+            } else {
+                v
+            },
+        }
+    }
+
+    /// Whether that is said of this value.
+    pub(in crate::kql) open spec fn takes(self, v: Value) -> bool {
+        self matches Rest::Word(rest) ==> !(v is List) && (rest is None ==> v != Value::Str(
+            "nothing"@,
+        ))
+    }
+}
+
+/// What a module's aggregate gives of no value, where KQL's is another.
+pub(in crate::kql) open spec fn rest_of(which: Which, ty: Type) -> Option<Rest> {
+    if which is Sum && ty == Type::Span {
+        Some(Rest::Word(Some(Value::Duration(0))))
+    } else if is_mean(which, ty) {
+        Some(Rest::Word(None))
+    } else if spreads(which) {
+        Some(Rest::Null(Value::Int(0)))
+    } else if which is Any && ty == Type::Str {
+        Some(Rest::Null(Value::Str(Seq::empty())))
+    } else {
+        None
+    }
+}
+
+/// What is made after the group of what a module's aggregate gives.
+pub(in crate::kql) open spec fn finished(which: Which, ty: Type, v: Value) -> Value {
+    match rest_of(which, ty) {
+        Some(rest) => rest.made(v),
+        None => v,
+    }
+}
+
+/// Whether what it gives is one of the values that it reads.
+pub(in crate::kql) open spec fn gives_read(which: Which) -> bool {
+    which is Min || which is Max || which is Any
+}
+
+/// Whether what a module's aggregate gives is what the column made after it reads.
+pub(in crate::kql) open spec fn is_ready(which: Which, ty: Type, v: Value) -> bool {
+    rest_of(which, ty) matches Some(rest) ==> rest.takes(v) && one(v) == v
 }
 
 /// The type of an aggregate's value, by the columns alone; of one that has none it is not asked.
@@ -264,9 +460,6 @@ pub(in crate::kql) proof fn lemma_covered_said(it: Item)
     ensures
         said(item_value(it)) matches Some(s) && (s.value is None <==> s.which is Rows),
 {
-    if it.gives is Unnamed {
-        lemma_counts_is(item_value(it));
-    }
 }
 
 // ------------------------------------------------------------------ what is covered
@@ -275,17 +468,20 @@ pub(in crate::kql) open spec fn settles_on(may: May, b: Truth) -> bool {
     forall|f: Fate<Truth>| #[trigger] may(f) ==> f == Ok::<Truth, Stop>(b)
 }
 
-/// Whether an aggregate takes a value as Kusto does: a `real` that is a number, and for a sum a
-/// number or null.
-pub(in crate::kql) open spec fn takes(which: Which, v: Value) -> bool {
+/// Whether an aggregate takes a value as Kusto does: a `real` that is a number, and one that adds
+/// them up a number, a time, a length of time or null. The mean of no number is NaN, which no
+/// module writes, so none of its numbers is null.
+pub(in crate::kql) open spec fn takes(which: Which, ty: Type, v: Value) -> bool {
     &&& v matches Value::Real(bits) ==> is_finite(bits)
-    &&& which is Sum ==> v is Missing || v is Int || v is Real
+    &&& adds(which) ==> v is Missing || v is Int || v is Real || v is Duration || v is Time
+    &&& is_mean(which, ty) ==> !(v is Missing)
+    &&& which is Any && ty != Type::Str ==> v != Value::Str(Seq::empty())
 }
 
 /// Whether a value is all that an expression may come to, and is no list of one.
-pub(in crate::kql) open spec fn gives_one(which: Which, may: Comes, v: Value) -> bool {
+pub(in crate::kql) open spec fn gives_one(which: Which, ty: Type, may: Comes, v: Value) -> bool {
     &&& one(v) == v
-    &&& takes(which, v)
+    &&& takes(which, ty, v)
     &&& forall|f: Fate<Value>| #[trigger] may(f) ==> f == Ok::<Value, Stop>(v)
 }
 
@@ -302,7 +498,7 @@ pub(in crate::kql) open spec fn covers_read(
     &&& type_of(here, x) == type_of(shape, x)
     &&& fits_type(which, type_of(shape, x))
     &&& which is Distinct || which is Near ==> !loose(type_of(shape, x))
-    &&& exists|v: Value| #[trigger] gives_one(which, value(here, x), v)
+    &&& exists|v: Value| #[trigger] gives_one(which, type_of(shape, x), value(here, x), v)
 }
 
 /// Whether the proof covers what an aggregate asks of a row: its value, and its test, where it
@@ -519,7 +715,8 @@ pub(super) open spec fn truth_at(q: Asked, t: Tabled, p: Expr, row: Record) -> T
 
 /// What a value comes to at a row, where that is one.
 pub(super) open spec fn value_at(q: Asked, t: Tabled, which: Which, x: Expr, row: Record) -> Value {
-    choose|v: Value| #[trigger] gives_one(which, value(on_row(q, t, row), x), v)
+    choose|v: Value| #[trigger]
+        gives_one(which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v)
 }
 
 /// The rows that an aggregate reads, where it has a test: those that it is true of.
@@ -532,12 +729,38 @@ pub(super) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
     }
 }
 
+/// The type of what an aggregate reads, by the columns alone.
+pub(super) open spec fn reads_ty(q: Asked, t: Tabled, e: Expr) -> Type {
+    read_type(on_row(q, t, Seq::empty()), e)
+}
+
+/// What is made after the group of what a module's aggregate gives for such an expression.
+pub(super) open spec fn finish_of(q: Asked, t: Tabled, e: Expr, v: Value) -> Value {
+    finished(said(e)->0.which, reads_ty(q, t, e), v)
+}
+
+/// A value as it reads it: the least of texts passes over the empty ones.
+pub(super) open spec fn read_as(which: Which, ty: Type, v: Value) -> Value {
+    if skips(which, ty) {
+        no_empty(v)
+    } else {
+        v
+    }
+}
+
 /// What it reads of each.
 pub(super) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
     spec_fn(Record) -> Value,
 > {
     match read_of(e) {
-        Some(x) => Some(|row: Record| value_at(q, t, said(e)->0.which, x, row)),
+        Some(x) => Some(
+            |row: Record|
+                read_as(
+                    said(e)->0.which,
+                    reads_ty(q, t, e),
+                    value_at(q, t, said(e)->0.which, x, row),
+                ),
+        ),
         None => None,
     }
 }
@@ -549,9 +772,12 @@ pub(super) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -
     )
     &&& read_of(e) matches Some(x) ==> {
         let v = value_at(q, t, said(e)->0.which, x, row);
-        gives_one(said(e)->0.which, value(on_row(q, t, row), x), v) && value(on_row(q, t, row), x)(
-            Ok::<Value, Stop>(v),
-        )
+        gives_one(
+            said(e)->0.which,
+            type_of(on_row(q, t, Seq::empty()), x),
+            value(on_row(q, t, row), x),
+            v,
+        ) && value(on_row(q, t, row), x)(Ok::<Value, Stop>(v))
     }
 }
 
@@ -653,16 +879,18 @@ pub(super) proof fn lemma_value_given(
         covers_call(on_row(q, t, here.row), on_row(q, t, Seq::empty()), e),
         means_call(made, on_row(q, t, here.row), w, here, e),
         read_of(e) is Some,
-        made.value matches Some(of) && says_term(of.0.formal(), x),
+        reads_term(said(e)->0.which, made, x),
     ensures
         reads_what(q, t, e) matches Some(f) && term_gives(w, x, here, f(here.row)),
         ({
             let (which, of) = (said(e)->0.which, read_of(e)->0);
             let v = value_at(q, t, which, of, here.row);
-            gives_one(which, value(on_row(q, t, here.row), of), v) && value(
-                on_row(q, t, here.row),
-                of,
-            )(Ok::<Value, Stop>(v))
+            gives_one(
+                which,
+                type_of(on_row(q, t, Seq::empty()), of),
+                value(on_row(q, t, here.row), of),
+                v,
+            ) && value(on_row(q, t, here.row), of)(Ok::<Value, Stop>(v))
         }),
 {
     let (which, of) = (said(e)->0.which, read_of(e)->0);
@@ -670,19 +898,49 @@ pub(super) proof fn lemma_value_given(
     let may = value(here_q, of);
     let v = value_at(q, t, which, of, here.row);
     assert(covers_read(here_q, on_row(q, t, Seq::empty()), which, of));
-    assert(gives_one(which, may, v));
+    assert(gives_one(which, type_of(on_row(q, t, Seq::empty()), of), may, v));
     assert(means_term(made.value->0, here_q, w, here, of));
     assert(worth_any(w, (made.value->0).0, here, may));
-    assert(comes(w, x, here, may));
+    let ty = reads_ty(q, t, e);
+    assert((made.value->0).1 == read_type(on_row(q, t, Seq::empty()), e));
+    let from = choose|from: Term| #[trigger]
+        reads_from(which, made, Some(from)) && says_term(from.formal(), x);
+    let more = if skips(which, ty) {
+        without_empty(may)
+    } else {
+        may
+    };
+    assert(worth_any(w, from, here, more));
+    assert(comes(w, x, here, more));
+    let u0 = read_as(which, ty, v);
+    assert forall|f: Fate<Value>| #[trigger] more(f) implies f == Ok::<Value, Stop>(u0) by {
+        if skips(which, ty) {
+            let g = choose|g: Fate<Value>| #[trigger]
+                may(g) && f == match g {
+                    Ok(v) => Ok::<Value, Stop>(no_empty(v)),
+                    Err(stop) => Err(stop),
+                };
+            assert(may(g));
+        }
+    }
     reveal(comes);
     reveal(term_gives);
     assert forall|there: Scope| #[trigger] alike(there, here) implies (term(w, x, there) matches Ok(
         u,
-    ) && u == v) by {
-        assert(may(term(w, x, there)));
+    ) && u == u0) by {
+        assert(more(term(w, x, there)));
     }
     assert(alike(here, here));
-    assert(may(term(w, x, here)));
+    assert(more(term(w, x, here)));
+    if skips(which, ty) {
+        let f = term(w, x, here);
+        let g = choose|g: Fate<Value>| #[trigger]
+            may(g) && f == match g {
+                Ok(v) => Ok::<Value, Stop>(no_empty(v)),
+                Err(stop) => Err(stop),
+            };
+        assert(may(g));
+    }
 }
 
 // ------------------------------------------------------------------ what a module says
@@ -698,7 +956,24 @@ pub(in crate::kql) open spec fn agg_of(which: Which, value: Option<Term>) -> Agg
             Which::Sum => Agg::Sum(of),
             Which::Min => Agg::Min(of),
             Which::Max => Agg::Max(of),
+            Which::Avg => Agg::Avg(of),
+            Which::Stdev => Agg::Stdev(of, Over::Sample, OfOne::Zero),
+            Which::StdevAll => Agg::Stdev(of, Over::Population, OfOne::Zero),
+            Which::Variance => Agg::Variance(of, Over::Sample, OfOne::Zero),
+            Which::VarianceAll => Agg::Variance(of, Over::Population, OfOne::Zero),
+            Which::Any => Agg::Any(of),
+            // One of these says its number too: [`is_percentile`].
+            Which::Percentile => Agg::Rows,
         },
+    }
+}
+
+/// Over how many such a spread is.
+pub(in crate::kql) open spec fn over_of(which: Which) -> Over {
+    if which is StdevAll || which is VarianceAll {
+        Over::Population
+    } else {
+        Over::Sample
     }
 }
 
@@ -708,46 +983,109 @@ pub(in crate::kql) open spec fn is_most(j: formal::Json, most: nat) -> bool {
         form::count(j) == Some(c) ==> c == means_as::Choice::Set(most)
 }
 
+/// An aggregate of a module that is a percentile, by the nearest rank.
+pub(in crate::kql) open spec fn is_percentile(
+    j: formal::Json,
+    column: Text,
+    value: Option<Term>,
+    at: Option<Value>,
+) -> bool {
+    exists|p: Json, method: Choice<Method>, v: formal::Json|
+        form::a_number(opentide_mir::json(p)) == at && method.formal() == Method::Nearest.formal()
+            && #[trigger] put_in(
+            aggregate_json(column, Agg::Percentile(value->0, p, method)),
+            "estimate"@,
+            v,
+            j,
+        )
+}
+
 /// An aggregate of a module that gives what KQL's does of a value of a type that suits it.
 pub(in crate::kql) open spec fn is_base(
     j: formal::Json,
     column: Text,
     which: Which,
+    ty: Type,
     value: Option<Term>,
-    most: nat,
+    most: Beside,
 ) -> bool {
     let base = aggregate_json(column, agg_of(which, value));
     match which {
         Which::Near => exists|v: formal::Json| #[trigger] put_in(base, "estimate"@, v, j),
         Which::List | Which::Set => exists|v: formal::Json|
-            is_most(v, most) && #[trigger] put_in(base, "max"@, v, j),
-        Which::Sum => put_in(base, "empty"@, formal::Json::Int(0), j),
+            is_most(v, most.many()) && #[trigger] put_in(base, "max"@, v, j),
+        Which::Sum => put_in(
+            base,
+            "empty"@,
+            if ty == Type::Span {
+                formal::Json::Str("nothing"@)
+            } else {
+                formal::Json::Int(0)
+            },
+            j,
+        ),
+        Which::Avg => if number_type(ty) {
+            put_in(base, "empty"@, formal::Json::Str("nothing"@), j)
+        } else {
+            j == base
+        },
+        Which::Min | Which::Max => if ty == Type::Str {
+            put_in(base, "empty"@, formal::Json::Str(Seq::empty()), j)
+        } else {
+            j == base
+        },
+        Which::Percentile => value is Some && is_percentile(j, column, value, most.percent()),
         _ => j == base,
     }
 }
 
-/// The value that one made so reads, where it reads one.
-pub(in crate::kql) open spec fn value_of(made: Made) -> Option<Term> {
+/// The type that the walk gave its value.
+pub(in crate::kql) open spec fn made_ty(made: Made) -> Type {
     match made.value {
-        Some(of) => Some(of.0),
-        None => None,
+        Some(of) => of.1,
+        None => Type::Unknown,
     }
+}
+
+/// Whether a term is what one made so reads: its value, where it has one, and of the least of
+/// texts that value but for the empty text.
+pub(in crate::kql) open spec fn reads_from(which: Which, made: Made, from: Option<Term>) -> bool {
+    match (made.value, from) {
+        (Some(of), Some(from)) => if skips(which, of.1) {
+            passes_over(from, of.0)
+        } else {
+            from == of.0
+        },
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The same of the term of a module.
+pub(in crate::kql) open spec fn reads_term(which: Which, made: Made, x: means_as::Term) -> bool {
+    exists|from: Term| #[trigger] reads_from(which, made, Some(from)) && says_term(from.formal(), x)
+}
+
+/// What one so made is before its condition and its place.
+pub(in crate::kql) open spec fn is_first(
+    j: formal::Json,
+    column: Text,
+    e: Expr,
+    made: Made,
+) -> bool {
+    let s = said(e)->0;
+    exists|from: Option<Term>| #[trigger]
+        reads_from(s.which, made, from) && is_base(j, column, s.which, made_ty(made), from, s.most)
 }
 
 /// The same with its condition, where it has one, and with its place.
 pub(in crate::kql) open spec fn is_agg(j: formal::Json, column: Text, e: Expr, made: Made) -> bool {
-    let s = said(e)->0;
-    let value = value_of(made);
     match made.meets {
         None => exists|base: formal::Json| #[trigger]
-            is_base(base, column, s.which, value, s.most) && dressed(j, base),
+            is_first(base, column, e, made) && dressed(j, base),
         Some(p) => exists|base: formal::Json, bare: formal::Json| #[trigger]
-            is_base(base, column, s.which, value, s.most) && #[trigger] put_in(
-                base,
-                "where"@,
-                p.formal(),
-                bare,
-            ) && dressed(j, bare),
+            is_first(base, column, e, made) && #[trigger] put_in(base, "where"@, p.formal(), bare)
+                && dressed(j, bare),
     }
 }
 
@@ -759,9 +1097,11 @@ pub(in crate::kql) proof fn lemma_is_agg(
     column: Text,
     e: Expr,
     made: Made,
+    from: Option<Term>,
 )
     requires
-        is_base(base, column, said(e)->0.which, value_of(made), said(e)->0.most),
+        reads_from(said(e)->0.which, made, from),
+        is_base(base, column, said(e)->0.which, made_ty(made), from, said(e)->0.most),
         match made.meets {
             Some(p) => put_in(base, "where"@, p.formal(), bare),
             None => bare == base,
@@ -770,8 +1110,7 @@ pub(in crate::kql) proof fn lemma_is_agg(
     ensures
         is_agg(j, column, e, made),
 {
-    let s = said(e)->0;
-    assert(is_base(base, column, s.which, value_of(made), s.most));
+    assert(is_first(base, column, e, made));
     if let Some(p) = made.meets {
         assert(put_in(base, "where"@, p.formal(), bare) && dressed(j, bare));
     }
@@ -795,7 +1134,7 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
     let s = said(e)->0;
     &&& !a.each
     &&& a.order is None
-    &&& a.estimate is Some ==> s.which is Near
+    &&& a.estimate is Some ==> s.which is Near || s.which is Percentile
     &&& match s.which {
         Which::Rows => a.agg is Count,
         Which::Distinct | Which::Near => a.agg is Distinct,
@@ -804,12 +1143,43 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
         Which::Sum => a.agg is Sum,
         Which::Min => a.agg is Min,
         Which::Max => a.agg is Max,
+        Which::Avg => a.agg is Avg,
+        Which::Any => a.agg is Any,
+        Which::Percentile => a.agg matches means_as::Agg::Percentile(p, method) && Some(p)
+            == s.most.percent() && method == means_as::Choice::Set(Method::Nearest),
+        Which::Stdev | Which::StdevAll => a.agg == means_as::Agg::Stdev(
+            means_as::Choice::Set(over_of(s.which)),
+            means_as::Choice::Set(OfOne::Zero),
+        ),
+        Which::Variance | Which::VarianceAll => a.agg == means_as::Agg::Variance(
+            means_as::Choice::Set(over_of(s.which)),
+            means_as::Choice::Set(OfOne::Zero),
+        ),
     }
-    &&& collects(s.which) ==> a.max == Some(means_as::Choice::Set(s.most)) && a.empty is None
-    &&& s.which is Sum ==> a.empty == Some(Value::Int(0))
-    &&& s.which is Min || s.which is Max ==> a.empty == Some(Value::Missing)
+    &&& collects(s.which) ==> a.max == Some(means_as::Choice::Set(s.most.many())) && a.empty is None
+    &&& s.which is Sum ==> a.empty == Some(
+        if made_ty(made) == Type::Span {
+            Value::Str("nothing"@)
+        } else {
+            Value::Int(0)
+        },
+    )
+    &&& s.which is Avg ==> a.empty == Some(
+        if number_type(made_ty(made)) {
+            Value::Str("nothing"@)
+        } else {
+            Value::Missing
+        },
+    )
+    &&& s.which is Min || s.which is Max ==> a.empty == Some(
+        if made_ty(made) == Type::Str {
+            Value::Str(Seq::empty())
+        } else {
+            Value::Missing
+        },
+    )
     &&& match (made.value, a.of) {
-        (Some(of), Some(x)) => says_term(of.0.formal(), x),
+        (Some(_), Some(x)) => reads_term(s.which, made, x),
         (None, None) => true,
         _ => false,
     }
@@ -823,7 +1193,7 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
 /// What stands under the names of the aggregate alone.
 proof fn lemma_base_has(column: Text, agg: Agg)
     requires
-        agg.says().1.len() == 0,
+        agg.says().1.len() == 0 || agg is Stdev || agg is Variance || agg is Percentile,
     ensures
         ({
             let j = aggregate_json(column, agg);
@@ -840,9 +1210,17 @@ proof fn lemma_base_has(column: Text, agg: Agg)
             &&& get(j, "max"@) is None
             &&& get(j, "empty"@) is None
             &&& get(j, "estimate"@) is None
+            &&& agg matches Agg::Stdev(_, over, one) ==> get(j, "over"@) == Some(over.formal())
+                && get(j, "one"@) == Some(one.formal())
+            &&& agg matches Agg::Variance(_, over, one) ==> get(j, "over"@) == Some(over.formal())
+                && get(j, "one"@) == Some(one.formal())
+            &&& agg matches Agg::Percentile(_, p, method) ==> get(j, "p"@) == Some(
+                opentide_mir::json(p),
+            ) && get(j, "method"@) == Some(method.formal())
         }),
 {
-    letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate"];
+    letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "over" "one"
+        "p" "method"];
     let j = aggregate_json(column, agg);
     let head = seq![
         ("name"@, formal::Json::Str(column)),
@@ -851,13 +1229,17 @@ proof fn lemma_base_has(column: Text, agg: Agg)
     let all = match agg.reads() {
         Some(of) => head.push(("of"@, of.formal())),
         None => head,
-    };
+    } + agg.says().1;
     assert(j->Object_0 =~= all);
     crate::made::lemma_absent(all);
     crate::made::lemma_there(all, 0);
     crate::made::lemma_there(all, 1);
     if agg.reads() is Some {
         crate::made::lemma_there(all, 2);
+    }
+    if agg is Stdev || agg is Variance || agg is Percentile {
+        crate::made::lemma_there(all, 3);
+        crate::made::lemma_there(all, 4);
     }
 }
 
@@ -879,17 +1261,17 @@ pub(super) proof fn lemma_agg_read(
         is_read(a, e, made),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "at" "via"
-        "written"];
+        "written" "over" "one" "p" "method"];
     letters!["count" "distinct" "list" "set" "sum" "min" "max" "avg" "stdev" "variance"
-        "percentile" "first" "last" "any" "missing"];
+        "percentile" "first" "last" "any" "missing" "nothing"];
     let s = said(e)->0;
-    let value = value_of(made);
-    let agg = agg_of(s.which, value);
-    lemma_base_has(column, agg);
     lemma_aggregate_says(j, a);
+    assert(Seq::<char>::empty() != "missing"@) by {
+        assert("missing"@.len() == 7);
+    }
     reveal(form::agg);
     let base = choose|base: formal::Json| #[trigger]
-        is_base(base, column, s.which, value, s.most) && match made.meets {
+        is_first(base, column, e, made) && match made.meets {
             None => dressed(j, base),
             Some(p) => exists|bare: formal::Json| #[trigger]
                 put_in(base, "where"@, p.formal(), bare) && dressed(j, bare),
@@ -899,6 +1281,29 @@ pub(super) proof fn lemma_agg_read(
         Some(p) => choose|bare: formal::Json| #[trigger]
             put_in(base, "where"@, p.formal(), bare) && dressed(j, bare),
     };
+    let value = choose|from: Option<Term>| #[trigger]
+        reads_from(s.which, made, from) && is_base(
+            base,
+            column,
+            s.which,
+            made_ty(made),
+            from,
+            s.most,
+        );
+    let agg = if s.which is Percentile {
+        let (p, method, _) = choose|p: Json, method: Choice<Method>, v: formal::Json|
+            form::a_number(opentide_mir::json(p)) == s.most.percent() && method.formal()
+                == Method::Nearest.formal() && #[trigger] put_in(
+                aggregate_json(column, Agg::Percentile(value->0, p, method)),
+                "estimate"@,
+                v,
+                base,
+            );
+        Agg::Percentile(value->0, p, method)
+    } else {
+        agg_of(s.which, value)
+    };
+    lemma_base_has(column, agg);
     let first = aggregate_json(column, agg);
     assert(get(base, "name"@) == get(first, "name"@));
     assert(get(base, "agg"@) == get(first, "agg"@));
@@ -915,6 +1320,29 @@ pub(super) proof fn lemma_agg_read(
         "elements"@,
     ));
     assert(get(j, "order"@) == get(bare, "order"@) && get(bare, "order"@) == get(base, "order"@));
+    assert(get(j, "over"@) == get(bare, "over"@) && get(bare, "over"@) == get(base, "over"@) && get(
+        base,
+        "over"@,
+    ) == get(first, "over"@));
+    assert(get(j, "one"@) == get(bare, "one"@) && get(bare, "one"@) == get(base, "one"@) && get(
+        base,
+        "one"@,
+    ) == get(first, "one"@));
+    if spreads(s.which) {
+        lemma_agg_spread(j, a.agg, agg.says().0, over_of(s.which), OfOne::Zero);
+    }
+    if let Agg::Percentile(_, p, method) = agg {
+        assert(get(j, "p"@) == get(bare, "p"@) && get(bare, "p"@) == get(base, "p"@) && get(
+            base,
+            "p"@,
+        ) == get(first, "p"@));
+        assert(get(j, "method"@) == get(bare, "method"@) && get(bare, "method"@) == get(
+            base,
+            "method"@,
+        ) && get(base, "method"@) == get(first, "method"@));
+        lemma_agg_percentile(j, a.agg, opentide_mir::json(p), method.formal());
+        Method::Nearest.lemma_reads();
+    }
     assert(get(j, "max"@) == get(bare, "max"@) && get(bare, "max"@) == get(base, "max"@));
     assert(get(j, "empty"@) == get(bare, "empty"@) && get(bare, "empty"@) == get(base, "empty"@));
     assert(get(j, "estimate"@) == get(bare, "estimate"@) && get(bare, "estimate"@) == get(
