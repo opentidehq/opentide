@@ -110,6 +110,147 @@ proof fn lemma_letters_row(
     }
 }
 
+/// A `whole` token and what stands behind it.
+proof fn lemma_whole_in_row(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
+    requires
+        ends_in(p, i, whole_text() + rest),
+        starts_well(rest),
+    ensures
+        whole_text().len() == 39,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
+            p,
+            i + 39,
+            all_lines(),
+            one_met(met),
+            false,
+        ) {
+            Some((rest, k, f, after)) => Some(
+                (before(token_tree(Kind::Whole, Some(met.groups + 1)), rest), k, f, after),
+            ),
+            None => None,
+        },
+{
+    let inside = sign_text() + either_text();
+    let text = wrapped(inside);
+    assert(text =~= whole_text());
+    assert(inside.len() == 33);
+    assert(text.len() == 39);
+    lemma_behind(p, i, text, rest);
+    assert(stands_in(p, i, text));
+    lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
+    lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
+    assert(p[(i + 37 + 0) as int] == (seq![')', ')'][0], false));
+    let within = Met { groups: met.groups + 1, ..met };
+    lemma_whole_row_read(p, i + 4, within);
+    alternatives_is(Dialect::Kusto, p, i + 4, all_lines(), within);
+    lemma_wrapped_read(p, i, met, inside, whole_row(), rest, first);
+}
+
+/// A `bool` token and what stands behind it.
+proof fn lemma_bool_in_row(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
+    requires
+        ends_in(p, i, wrapped(bool_inside()) + rest),
+        starts_well(rest),
+    ensures
+        wrapped(bool_inside()).len() == 77,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
+            p,
+            i + 77,
+            all_lines(),
+            one_met(met),
+            false,
+        ) {
+            Some((rest, k, f, after)) => Some(
+                (before(token_tree(Kind::Bool, Some(met.groups + 1)), rest), k, f, after),
+            ),
+            None => None,
+        },
+{
+    let inside = bool_inside();
+    let text = wrapped(inside);
+    reveal_with_fuel(word_text, 6);
+    assert(inside.len() == 71);
+    assert(text.len() == 77);
+    lemma_behind(p, i, text, rest);
+    assert(stands_in(p, i, text));
+    lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
+    lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
+    assert(p[(i + 75 + 0) as int] == (seq![')', ')'][0], false));
+    lemma_bool_read(p, i + 4, Met { groups: met.groups + 1, ..met });
+    lemma_wrapped_read(p, i, met, inside, bool_row(), rest, first);
+}
+
+/// A `guid` token and what stands behind it.
+proof fn lemma_guid_in_row(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
+    requires
+        ends_in(p, i, wrapped(guid_inside()) + rest),
+        starts_well(rest),
+    ensures
+        wrapped(guid_inside()).len() == 29,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
+            p,
+            i + 29,
+            all_lines(),
+            one_met(met),
+            false,
+        ) {
+            Some((rest, k, f, after)) => Some(
+                (before(token_tree(Kind::Guid, Some(met.groups + 1)), rest), k, f, after),
+            ),
+            None => None,
+        },
+{
+    let inside = guid_inside();
+    let text = wrapped(inside);
+    assert(inside.len() == 23);
+    assert(text.len() == 29);
+    lemma_behind(p, i, text, rest);
+    assert(stands_in(p, i, text));
+    lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
+    lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
+    assert(p[(i + 27 + 0) as int] == (seq![')', ')'][0], false));
+    lemma_guid_read(p, i + 4, Met { groups: met.groups + 1, ..met });
+    lemma_wrapped_read(p, i, met, inside, guid_row(), rest, first);
+}
+
+/// A `real` token and what stands behind it.
+proof fn lemma_real_in_row(p: Quoted, i: nat, met: Met, rest: Text, first: bool)
+    requires
+        ends_in(p, i, wrapped(real_inside()) + rest),
+        starts_well(rest),
+    ensures
+        wrapped(real_inside()).len() == 98,
+        row(Dialect::Kusto, p, i, all_lines(), met, first) == match row(
+            Dialect::Kusto,
+            p,
+            i + 98,
+            all_lines(),
+            one_met(met),
+            false,
+        ) {
+            Some((rest, k, f, after)) => Some(
+                (before(token_tree(Kind::Real, Some(met.groups + 1)), rest), k, f, after),
+            ),
+            None => None,
+        },
+{
+    let inside = real_inside();
+    let text = wrapped(inside);
+    reveal_with_fuel(word_text, 4);
+    assert(inside.len() == 92);
+    assert(text.len() == 98);
+    lemma_behind(p, i, text, rest);
+    assert(stands_in(p, i, text));
+    lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
+    lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
+    assert(p[(i + 96 + 0) as int] == (seq![')', ')'][0], false));
+    lemma_real_read(p, i + 4, Met { groups: met.groups + 1, ..met });
+    lemma_wrapped_read(p, i, met, inside, real_row(), rest, first);
+}
+
 /// Such a pattern is read as its tree.
 proof fn lemma_row(p: Quoted, i: nat, met: Met, bits: Seq<Bit>, closed: bool, first: bool)
     requires
@@ -177,64 +318,19 @@ proof fn lemma_row(p: Quoted, i: nat, met: Met, bits: Seq<Bit>, closed: bool, fi
                 lemma_blank_read(p, i, met, rest, first);
             },
             Bit::Token(Kind::Whole) => {
-                let inside = sign_text() + either_text();
-                let text = wrapped(inside);
-                assert(text =~= whole_text());
-                assert(inside.len() == 33);
-                assert(text.len() == 39);
-                lemma_behind(p, i, text, body(more, closed));
-                assert(stands_in(p, i, text));
-                lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
-                lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
-                assert(p[(i + 37 + 0) as int] == (seq![')', ')'][0], false));
-                let within = Met { groups: met.groups + 1, ..met };
-                lemma_whole_row_read(p, i + 4, within);
-                alternatives_is(Dialect::Kusto, p, i + 4, all_lines(), within);
-                lemma_wrapped_read(p, i, met, inside, whole_row(), body(more, closed), first);
+                lemma_whole_in_row(p, i, met, rest, first);
                 lemma_row(p, i + 39, one_met(met), more, closed, false);
             },
             Bit::Token(Kind::Bool) => {
-                let inside = bool_inside();
-                let text = wrapped(inside);
-                reveal_with_fuel(word_text, 6);
-                assert(inside.len() == 71);
-                assert(text.len() == 77);
-                lemma_behind(p, i, text, body(more, closed));
-                assert(stands_in(p, i, text));
-                lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
-                lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
-                assert(p[(i + 75 + 0) as int] == (seq![')', ')'][0], false));
-                lemma_bool_read(p, i + 4, Met { groups: met.groups + 1, ..met });
-                lemma_wrapped_read(p, i, met, inside, bool_row(), body(more, closed), first);
+                lemma_bool_in_row(p, i, met, rest, first);
                 lemma_row(p, i + 77, one_met(met), more, closed, false);
             },
             Bit::Token(Kind::Guid) => {
-                let inside = guid_inside();
-                let text = wrapped(inside);
-                assert(inside.len() == 23);
-                assert(text.len() == 29);
-                lemma_behind(p, i, text, body(more, closed));
-                assert(stands_in(p, i, text));
-                lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
-                lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
-                assert(p[(i + 27 + 0) as int] == (seq![')', ')'][0], false));
-                lemma_guid_read(p, i + 4, Met { groups: met.groups + 1, ..met });
-                lemma_wrapped_read(p, i, met, inside, guid_row(), body(more, closed), first);
+                lemma_guid_in_row(p, i, met, rest, first);
                 lemma_row(p, i + 29, one_met(met), more, closed, false);
             },
             Bit::Token(Kind::Real) => {
-                let inside = real_inside();
-                let text = wrapped(inside);
-                reveal_with_fuel(word_text, 4);
-                assert(inside.len() == 92);
-                assert(text.len() == 98);
-                lemma_behind(p, i, text, body(more, closed));
-                assert(stands_in(p, i, text));
-                lemma_stands(p, i, seq!['(', '(', '?', ':'] + inside, seq![')', ')']);
-                lemma_stands(p, i, seq!['(', '(', '?', ':'], inside);
-                assert(p[(i + 96 + 0) as int] == (seq![')', ')'][0], false));
-                lemma_real_read(p, i + 4, Met { groups: met.groups + 1, ..met });
-                lemma_wrapped_read(p, i, met, inside, real_row(), body(more, closed), first);
+                lemma_real_in_row(p, i, met, rest, first);
                 lemma_row(p, i + 98, one_met(met), more, closed, false);
             },
             Bit::Gap(false) => {

@@ -170,6 +170,60 @@ proof fn lemma_bool_text_read(rest: Text)
     assert(entries(head) + entries(rest) =~= entries(head + rest));
 }
 
+proof fn lemma_blank_text_read(rest: Text)
+    requires
+        unquoted(Dialect::Kusto, rest, false) == Some(entries(rest)),
+    ensures
+        unquoted(Dialect::Kusto, bit_text(Bit::Blank) + rest, false) == Some(
+            entries(bit_text(Bit::Blank) + rest),
+        ),
+{
+    let d = Dialect::Kusto;
+    let head = bit_text(Bit::Blank);
+    let tail = seq!['*'] + rest;
+    lemma_unquoted_head(d, seq!['*'], rest);
+    assert(entries(seq!['*']) + entries(rest) =~= entries(tail));
+    lemma_unquoted_escape('s', tail);
+    assert(seq!['\\', 's'] + tail =~= head + rest);
+}
+
+proof fn lemma_gap_text_read(rest: Text)
+    requires
+        unquoted(Dialect::Kusto, rest, false) == Some(entries(rest)),
+    ensures
+        unquoted(Dialect::Kusto, bit_text(Bit::Gap(false)) + rest, false) == Some(
+            entries(bit_text(Bit::Gap(false)) + rest),
+        ),
+{
+    let d = Dialect::Kusto;
+    let head = bit_text(Bit::Gap(false));
+    let tail = seq!['*', '?'] + rest;
+    lemma_unquoted_head(d, seq!['*', '?'], rest);
+    assert(entries(seq!['*', '?']) + entries(rest) =~= entries(tail));
+    lemma_unquoted_escape('s', tail);
+    assert(seq!['\\', 's'] + tail =~= head + rest);
+}
+
+proof fn lemma_but_space_text_read(rest: Text)
+    requires
+        unquoted(Dialect::Kusto, rest, false) == Some(entries(rest)),
+    ensures
+        unquoted(Dialect::Kusto, bit_text(Bit::Gap(true)) + rest, false) == Some(
+            entries(bit_text(Bit::Gap(true)) + rest),
+        ),
+{
+    let d = Dialect::Kusto;
+    let head = bit_text(Bit::Gap(true));
+    let tail = seq![' ', ']', '*', '?'] + rest;
+    lemma_unquoted_head(d, seq![' ', ']', '*', '?'], rest);
+    assert(entries(seq![' ', ']', '*', '?']) + entries(rest) =~= entries(tail));
+    lemma_unquoted_escape('S', tail);
+    let more = seq!['\\', 'S'] + tail;
+    lemma_unquoted_head(d, seq!['[', '^'], more);
+    assert(entries(seq!['[', '^']) + entries(more) =~= entries(seq!['[', '^'] + more));
+    assert(seq!['[', '^'] + more =~= head + rest);
+}
+
 /// What a bit other than a text is written as holds no `\Q`.
 proof fn lemma_bit_read(bit: Bit, rest: Text)
     requires
@@ -184,28 +238,13 @@ proof fn lemma_bit_read(bit: Bit, rest: Text)
     let head = bit_text(bit);
     match bit {
         Bit::Blank => {
-            let tail = seq!['*'] + rest;
-            lemma_unquoted_head(d, seq!['*'], rest);
-            assert(entries(seq!['*']) + entries(rest) =~= entries(tail));
-            lemma_unquoted_escape('s', tail);
-            assert(seq!['\\', 's'] + tail =~= head + rest);
+            lemma_blank_text_read(rest);
         },
         Bit::Gap(false) => {
-            let tail = seq!['*', '?'] + rest;
-            lemma_unquoted_head(d, seq!['*', '?'], rest);
-            assert(entries(seq!['*', '?']) + entries(rest) =~= entries(tail));
-            lemma_unquoted_escape('s', tail);
-            assert(seq!['\\', 's'] + tail =~= head + rest);
+            lemma_gap_text_read(rest);
         },
         Bit::Gap(true) => {
-            let tail = seq![' ', ']', '*', '?'] + rest;
-            lemma_unquoted_head(d, seq![' ', ']', '*', '?'], rest);
-            assert(entries(seq![' ', ']', '*', '?']) + entries(rest) =~= entries(tail));
-            lemma_unquoted_escape('S', tail);
-            let more = seq!['\\', 'S'] + tail;
-            lemma_unquoted_head(d, seq!['[', '^'], more);
-            assert(entries(seq!['[', '^']) + entries(more) =~= entries(seq!['[', '^'] + more));
-            assert(seq!['[', '^'] + more =~= head + rest);
+            lemma_but_space_text_read(rest);
         },
         Bit::Token(Kind::Guid) => {
             lemma_guid_text_read(rest);
@@ -303,6 +342,40 @@ pub(super) proof fn lemma_then_plain(p: Quoted, i: nat, f: Flags, met: Met, t: T
     assert(passed(Dialect::Kusto, p, i, f) == Some(i));
 }
 
+/// The item itself, with its `\` or without one.
+proof fn lemma_sign_item(p: Quoted, i: nat, met: Met, c: char)
+    requires
+        i + sign_of(c).len() <= p.len(),
+        forall|k: int| 0 <= k < sign_of(c).len() ==> p[i + k] == (#[trigger] sign_of(c)[k], false),
+    ensures
+        part(Dialect::Kusto, p, i, all_lines(), met) == Some(
+            (one(c, Case::Exact), i + sign_of(c).len(), met),
+        ),
+{
+    let d = Dialect::Kusto;
+    let f = all_lines();
+    let head = sign_of(c);
+    let j = i + head.len();
+    let t = one(c, Case::Exact);
+    reveal(among);
+    assert(p[(i + 0) as int] == (head[0], false));
+    part_is(d, p, i, f, met);
+    assert(passed(d, p, i, f) == Some(i));
+    if is_sign(c) {
+        assert(p[(i + 1) as int] == (head[1], false));
+        assert(at(p, i) == Some('\\'));
+        assert(at(p, i + 1) == Some(c));
+        assert(set_escape(d, p, i + 1, f) == Some(None::<(Part, nat)>));
+        assert(place_escape(d, p, i + 1) is None);
+        assert(reference(d, p, i + 1, met) == Some(None::<(nat, nat)>));
+        assert(character(d, p, i + 1, false) == Some((c, j)));
+        assert(escape(d, p, i + 1, f, met) == Some((t, j, met)));
+    } else {
+        assert(at(p, i) == Some(c));
+        assert(item(d, p, i, f, met) == Some((t, j, met)));
+    }
+}
+
 /// A character of an escaped text is read as itself.
 pub(super) proof fn lemma_sign_read(p: Quoted, i: nat, met: Met, c: char, rest: Text, first: bool)
     requires
@@ -325,26 +398,13 @@ pub(super) proof fn lemma_sign_read(p: Quoted, i: nat, met: Met, c: char, rest: 
     let f = all_lines();
     let head = sign_of(c);
     let j = i + head.len();
-    reveal(among);
     lemma_behind(p, i, head, rest);
     assert(p[(i + 0) as int] == (head[0], false));
     row_is(d, p, i, f, met, first);
     part_is(d, p, i, f, met);
     assert(passed(d, p, i, f) == Some(i));
     let t = one(c, Case::Exact);
-    if is_sign(c) {
-        assert(p[(i + 1) as int] == (head[1], false));
-        assert(at(p, i) == Some('\\'));
-        assert(at(p, i + 1) == Some(c));
-        assert(set_escape(d, p, i + 1, f) == Some(None::<(Part, nat)>));
-        assert(place_escape(d, p, i + 1) is None);
-        assert(reference(d, p, i + 1, met) == Some(None::<(nat, nat)>));
-        assert(character(d, p, i + 1, false) == Some((c, j)));
-        assert(escape(d, p, i + 1, f, met) == Some((t, j, met)));
-    } else {
-        assert(at(p, i) == Some(c));
-        assert(item(d, p, i, f, met) == Some((t, j, met)));
-    }
+    lemma_sign_item(p, i, met, c);
     assert(part(d, p, i, f, met) == Some((t, j, met)));
     lemma_then_plain(p, j, f, met, t, rest);
 }

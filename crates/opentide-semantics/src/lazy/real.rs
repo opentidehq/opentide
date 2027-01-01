@@ -550,13 +550,15 @@ proof fn lemma_exponent_part(s: Text, at: nat, t: int)
     }
 }
 
-/// A mantissa with its exponent ends in one of the two ranges.
-proof fn lemma_decimal_part(s: Text, at: nat, t: int)
+/// Digits and an exponent behind them end in the nearer range, or in the further.
+proof fn lemma_plain_ends(s: Text, at: nat, t: int, k: int)
     requires
         at <= t <= s.len(),
+        0 <= k <= t - at,
+        is_decimal(s.subrange(at as int, t).take(k)),
+        k == t - at || is_exponent(s.subrange(at as int, t).skip(k)),
     ensures
-        is_decimal_real(s.subrange(at as int, t)) <==> at + 1 <= t <= mantissa_high1(s, at)
-            || mantissa_low2(s, at) <= t <= mantissa_high2(s, at),
+        at + 1 <= t <= mantissa_high1(s, at) || mantissa_low2(s, at) <= t <= mantissa_high2(s, at),
 {
     let u = s.subrange(at as int, t);
     let n = span(digit_class(), false, s, at);
@@ -575,94 +577,172 @@ proof fn lemma_decimal_part(s: Text, at: nat, t: int)
         lemma_span(digit_class(), false, s, (far + 1) as nat);
         assert(exponent_end(s, far as nat) == far);
     }
+    let head = u.take(k);
+    assert(u.skip(k) =~= s.subrange(at + k, t));
+    if k < u.len() {
+        assert(u.skip(k)[0] == s[at + k]);
+    }
+    lemma_exponent_part(s, (at + k) as nat, t);
+    assert forall|i: int| at <= i < at + k implies is_digit(#[trigger] s[i]) by {
+        assert(head[i - at] == s[i]);
+    }
+    if k > n {
+        assert(is_digit(s[far]));
+    }
+    if k < n {
+        assert(takes(digit_class(), false, s[at + k]));
+        assert(k == u.len());
+    }
+}
+
+/// So do digits with a `.` in front, and an exponent.
+proof fn lemma_dotted_ends(s: Text, at: nat, t: int, k: int)
+    requires
+        at <= t <= s.len(),
+        0 <= k <= t - at,
+        is_mantissa(s.subrange(at as int, t).take(k)),
+        !is_decimal(s.subrange(at as int, t).take(k)),
+        k == t - at || is_exponent(s.subrange(at as int, t).skip(k)),
+    ensures
+        at + 1 <= t <= mantissa_high1(s, at) || mantissa_low2(s, at) <= t <= mantissa_high2(s, at),
+{
+    let u = s.subrange(at as int, t);
+    let n = span(digit_class(), false, s, at);
+    let far = (at + n) as int;
+    let dot = far < s.len() && s[far] == '.';
+    lemma_span(digit_class(), false, s, at);
+    assert forall|c: char| #[trigger] takes(digit_class(), false, c) == is_digit(c) by {
+        lemma_takes(c);
+    }
+    let m = if dot {
+        span(digit_class(), false, s, (far + 1) as nat)
+    } else {
+        0
+    };
+    if dot {
+        lemma_span(digit_class(), false, s, (far + 1) as nat);
+        assert(exponent_end(s, far as nat) == far);
+    }
+    let head = u.take(k);
+    assert(u.skip(k) =~= s.subrange(at + k, t));
+    if k < u.len() {
+        assert(u.skip(k)[0] == s[at + k]);
+    }
+    lemma_exponent_part(s, (at + k) as nat, t);
+    let d = choose|d: int|
+        0 <= d < head.len() && #[trigger] head[d] == '.' && (forall|i: int|
+            0 <= i < d ==> is_digit(#[trigger] head[i])) && is_decimal(head.skip(d + 1));
+    assert(head[d] == s[at + d]);
+    if d < n {
+        assert(takes(digit_class(), false, s[at + d]));
+    }
+    if d > n {
+        assert(head[n as int] == s[far]);
+        assert(is_digit(head[n as int]));
+    }
+    assert(d == n);
+    let j = k - d - 1;
+    assert forall|i: int| far + 1 <= i < at + k implies is_digit(#[trigger] s[i]) by {
+        assert(head.skip(d + 1)[i - far - 1] == s[i]);
+    }
+    if j > m {
+        assert(is_digit(s[far + 1 + m]));
+    }
+    if j < m {
+        assert(takes(digit_class(), false, s[at + k]));
+        assert(k == u.len());
+    }
+}
+
+/// Each end in either range is a mantissa's, with its exponent.
+proof fn lemma_decimal_ends(s: Text, at: nat, t: int)
+    requires
+        at <= t <= s.len(),
+        at + 1 <= t <= mantissa_high1(s, at) || mantissa_low2(s, at) <= t <= mantissa_high2(s, at),
+    ensures
+        is_decimal_real(s.subrange(at as int, t)),
+{
+    let u = s.subrange(at as int, t);
+    let n = span(digit_class(), false, s, at);
+    let far = (at + n) as int;
+    let dot = far < s.len() && s[far] == '.';
+    lemma_span(digit_class(), false, s, at);
+    assert forall|c: char| #[trigger] takes(digit_class(), false, c) == is_digit(c) by {
+        lemma_takes(c);
+    }
+    let m = if dot {
+        span(digit_class(), false, s, (far + 1) as nat)
+    } else {
+        0
+    };
+    if dot {
+        lemma_span(digit_class(), false, s, (far + 1) as nat);
+        assert(exponent_end(s, far as nat) == far);
+    }
+    // The longest digits before the end, and the exponent behind them.
+
+    let behind = dot && far + 2 <= t;
+    let stop = if behind {
+        far + 1 + m
+    } else {
+        far
+    };
+    let k = if t <= stop {
+        t - at
+    } else {
+        stop - at
+    };
+    assert(0 <= k <= u.len());
+    let head = u.take(k);
+    assert(u.skip(k) =~= s.subrange(at + k, t));
+    if k < u.len() {
+        lemma_exponent_part(s, (at + k) as nat, t);
+    }
+    if behind {
+        let d = n as int;
+        assert(head[d] == s[far]);
+        assert forall|i: int| 0 <= i < d implies is_digit(#[trigger] head[i]) by {
+            assert(head[i] == s[at + i]);
+            assert(takes(digit_class(), false, s[at + i]));
+        }
+        assert forall|i: int| 0 <= i < head.skip(d + 1).len() implies is_digit(
+            #[trigger] head.skip(d + 1)[i],
+        ) by {
+            assert(head.skip(d + 1)[i] == s[far + 1 + i]);
+            assert(takes(digit_class(), false, s[far + 1 + i]));
+        }
+        assert(is_mantissa(head));
+    } else {
+        assert forall|i: int| 0 <= i < head.len() implies is_digit(#[trigger] head[i]) by {
+            assert(head[i] == s[at + i]);
+            assert(takes(digit_class(), false, s[at + i]));
+        }
+        assert(is_decimal(head));
+    }
+}
+
+/// A mantissa with its exponent ends in one of the two ranges.
+proof fn lemma_decimal_part(s: Text, at: nat, t: int)
+    requires
+        at <= t <= s.len(),
+    ensures
+        is_decimal_real(s.subrange(at as int, t)) <==> at + 1 <= t <= mantissa_high1(s, at)
+            || mantissa_low2(s, at) <= t <= mantissa_high2(s, at),
+{
+    let u = s.subrange(at as int, t);
     if is_decimal_real(u) {
         let k = choose|k: int|
             0 <= k <= u.len() && is_mantissa(#[trigger] u.take(k)) && (k == u.len() || is_exponent(
                 u.skip(k),
             ));
-        let head = u.take(k);
-        assert(u.skip(k) =~= s.subrange(at + k, t));
-        if k < u.len() {
-            assert(u.skip(k)[0] == s[at + k]);
-        }
-        lemma_exponent_part(s, (at + k) as nat, t);
-        if is_decimal(head) {
-            assert forall|i: int| at <= i < at + k implies is_digit(#[trigger] s[i]) by {
-                assert(head[i - at] == s[i]);
-            }
-            if k > n {
-                assert(is_digit(s[far]));
-            }
-            if k < n {
-                assert(takes(digit_class(), false, s[at + k]));
-                assert(k == u.len());
-            }
+        if is_decimal(u.take(k)) {
+            lemma_plain_ends(s, at, t, k);
         } else {
-            let d = choose|d: int|
-                0 <= d < head.len() && #[trigger] head[d] == '.' && (forall|i: int|
-                    0 <= i < d ==> is_digit(#[trigger] head[i])) && is_decimal(head.skip(d + 1));
-            assert(head[d] == s[at + d]);
-            if d < n {
-                assert(takes(digit_class(), false, s[at + d]));
-            }
-            if d > n {
-                assert(head[n as int] == s[far]);
-                assert(is_digit(head[n as int]));
-            }
-            assert(d == n);
-            let j = k - d - 1;
-            assert forall|i: int| far + 1 <= i < at + k implies is_digit(#[trigger] s[i]) by {
-                assert(head.skip(d + 1)[i - far - 1] == s[i]);
-            }
-            if j > m {
-                assert(is_digit(s[far + 1 + m]));
-            }
-            if j < m {
-                assert(takes(digit_class(), false, s[at + k]));
-                assert(k == u.len());
-            }
+            lemma_dotted_ends(s, at, t, k);
         }
     }
     if at + 1 <= t <= mantissa_high1(s, at) || mantissa_low2(s, at) <= t <= mantissa_high2(s, at) {
-        // The longest digits before the end, and the exponent behind them.
-        let behind = dot && far + 2 <= t;
-        let stop = if behind {
-            far + 1 + m
-        } else {
-            far
-        };
-        let k = if t <= stop {
-            t - at
-        } else {
-            stop - at
-        };
-        assert(0 <= k <= u.len());
-        let head = u.take(k);
-        assert(u.skip(k) =~= s.subrange(at + k, t));
-        if k < u.len() {
-            lemma_exponent_part(s, (at + k) as nat, t);
-        }
-        if behind {
-            let d = n as int;
-            assert(head[d] == s[far]);
-            assert forall|i: int| 0 <= i < d implies is_digit(#[trigger] head[i]) by {
-                assert(head[i] == s[at + i]);
-                assert(takes(digit_class(), false, s[at + i]));
-            }
-            assert forall|i: int| 0 <= i < head.skip(d + 1).len() implies is_digit(
-                #[trigger] head.skip(d + 1)[i],
-            ) by {
-                assert(head.skip(d + 1)[i] == s[far + 1 + i]);
-                assert(takes(digit_class(), false, s[far + 1 + i]));
-            }
-            assert(is_mantissa(head));
-        } else {
-            assert forall|i: int| 0 <= i < head.len() implies is_digit(#[trigger] head[i]) by {
-                assert(head[i] == s[at + i]);
-                assert(takes(digit_class(), false, s[at + i]));
-            }
-            assert(is_decimal(head));
-        }
+        lemma_decimal_ends(s, at, t);
     }
 }
 
@@ -754,6 +834,37 @@ proof fn lemma_real_part(s: Text, at: nat, y: nat, t: int)
     }
 }
 
+/// A sign starts no number and no name.
+proof fn lemma_no_real_at_sign(s: Text, st: State)
+    requires
+        st.at < s.len(),
+        s[st.at as int] == '-' || s[st.at as int] == '+',
+    ensures
+        outcomes(before(real_either(), Tree::Empty), s, st) == Seq::<State>::empty(),
+{
+    let after = before(real_either(), Tree::Empty);
+    lemma_real_either(s, st);
+    lemma_takes(s[st.at as int]);
+    assert(!real_named(s, st.at)) by {
+        if word_at(s, st.at as int, inf_word()) {
+            assert(s[st.at + 0int] == inf_word()[0].0 || s[st.at + 0int] == inf_word()[0].1);
+        }
+        if word_at(s, st.at as int, nan_word()) {
+            assert(s[st.at + 0int] == nan_word()[0].0 || s[st.at + 0int] == nan_word()[0].1);
+        }
+    }
+    assert(span(digit_class(), false, s, st.at) == 0);
+    assert(tail_end(s, st.at) == st.at);
+    assert(range_down(st, st.at + 1int, st.at as int, None) =~= Seq::<State>::empty());
+    assert(outcomes(real_either(), s, st) =~= Seq::<State>::empty());
+    assert(outcomes(after, s, st) == each(
+        outcomes(real_either(), s, st),
+        and_then(Tree::Empty, s),
+    ));
+    lemma_each_none(and_then(Tree::Empty, s));
+    assert(outcomes(after, s, st) == Seq::<State>::empty());
+}
+
 /// A real's tree leads to the places a token takes.
 pub(super) proof fn lemma_real_places(s: Text, st: State)
     requires
@@ -789,27 +900,7 @@ pub(super) proof fn lemma_real_places(s: Text, st: State)
     lemma_maybe_sign(s, st);
     assert(outcomes(real_row(), s, st) == each(outcomes(maybe_sign(), s, st), and_then(after, s)));
     if sign {
-        // A sign starts no number and no name.
-        lemma_real_either(s, st);
-        lemma_takes(s[st.at as int]);
-        assert(!real_named(s, st.at)) by {
-            if word_at(s, st.at as int, inf_word()) {
-                assert(s[st.at + 0int] == inf_word()[0].0 || s[st.at + 0int] == inf_word()[0].1);
-            }
-            if word_at(s, st.at as int, nan_word()) {
-                assert(s[st.at + 0int] == nan_word()[0].0 || s[st.at + 0int] == nan_word()[0].1);
-            }
-        }
-        assert(span(digit_class(), false, s, st.at) == 0);
-        assert(tail_end(s, st.at) == st.at);
-        assert(range_down(st, st.at + 1int, st.at as int, None) =~= Seq::<State>::empty());
-        assert(outcomes(real_either(), s, st) =~= Seq::<State>::empty());
-        assert(outcomes(after, s, st) == each(
-            outcomes(real_either(), s, st),
-            and_then(Tree::Empty, s),
-        ));
-        lemma_each_none(and_then(Tree::Empty, s));
-        assert(outcomes(after, s, st) == Seq::<State>::empty());
+        lemma_no_real_at_sign(s, st);
         assert(seq![y, st] =~= seq![y] + seq![st]);
         lemma_each_joined(seq![y], seq![st], and_then(after, s));
         lemma_each_one(y, and_then(after, s));

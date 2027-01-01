@@ -73,6 +73,234 @@ pub(super) open spec fn is_told(
     }
 }
 
+proof fn lemma_first_letters(bits: Seq<Bit>, n: nat, seen: bool, closed: bool, s: Text, st: State)
+    requires
+        st.at <= s.len(),
+        bits.len() > 0,
+        bits[0] is Letters,
+        seen ==> n + held(bits) <= st.groups.len(),
+    ensures
+        is_told(
+            bits,
+            n,
+            seen,
+            closed,
+            s,
+            st,
+            first(outcomes(tree_of(bits, n, seen, closed), s, st)),
+        ),
+    decreases bits.len() - 1, 2nat,
+{
+    hide(is_token);
+    let t = tree_of(bits, n, seen, closed);
+    let r = first(outcomes(t, s, st));
+    let more = bits.skip(1);
+    let text = bits[0]->Letters_0;
+    let rest = tree_of(more, n, seen, closed);
+    lemma_letters(text, rest, s, st);
+    let x = moved(st, text.len());
+    if x.at <= s.len() && s.subrange(st.at as int, x.at as int) == text {
+        lemma_first(more, n, seen, closed, s, x);
+        lemma_one_part(bits, n, seen, closed, s, st, text, r);
+    } else {
+        assert forall|of: Seq<Text>| !#[trigger] reaches(bits, closed, s, st.at, of) by {}
+    }
+}
+
+proof fn lemma_first_solid(bits: Seq<Bit>, n: nat, seen: bool, closed: bool, s: Text, st: State)
+    requires
+        st.at <= s.len(),
+        bits.len() > 0,
+        bits[0] == Bit::Held(Must::HasSolid),
+        seen ==> n + held(bits) <= st.groups.len(),
+    ensures
+        is_told(
+            bits,
+            n,
+            seen,
+            closed,
+            s,
+            st,
+            first(outcomes(tree_of(bits, n, seen, closed), s, st)),
+        ),
+    decreases bits.len() - 1, 2nat,
+{
+    hide(is_token);
+    let t = tree_of(bits, n, seen, closed);
+    let r = first(outcomes(t, s, st));
+    let more = bits.skip(1);
+    let number = if seen {
+        Some(n + 1)
+    } else {
+        None
+    };
+    let rest = tree_of(more, n + 1, seen, closed);
+    let to = st.at + blanks(s, st.at);
+    lemma_blanks(s, st.at);
+    lemma_solid(s, st, number);
+    assert forall|of: Seq<Text>| #[trigger] reaches(bits, closed, s, st.at, of) implies to < s.len()
+        && of[0].len() >= blanks(s, st.at) + 1 by {
+        let k = choose|k: int| 0 <= k < of[0].len() && #[trigger] of[0][k] != ' ';
+        assert(of[0][k] == s[st.at + k]);
+    }
+    if to < s.len() {
+        let part = s.subrange(st.at as int, (to + 1) as int);
+        assert(part[to - st.at] != ' ');
+        assert(has_solid(part));
+        lemma_run(
+            bits,
+            n,
+            seen,
+            closed,
+            s,
+            st,
+            blanks(s, st.at) + 1,
+            if seen {
+                Some((n + 1, st.at))
+            } else {
+                None
+            },
+        );
+    } else {
+        lemma_each_none(and_then(rest, s));
+    }
+}
+
+proof fn lemma_first_ends(bits: Seq<Bit>, n: nat, seen: bool, closed: bool, s: Text, st: State)
+    requires
+        st.at <= s.len(),
+        bits.len() > 0,
+        bits[0] == Bit::Held(Must::EndsSolid),
+        seen ==> n + held(bits) <= st.groups.len(),
+    ensures
+        is_told(
+            bits,
+            n,
+            seen,
+            closed,
+            s,
+            st,
+            first(outcomes(tree_of(bits, n, seen, closed), s, st)),
+        ),
+    decreases bits.len() - 1, 2nat,
+{
+    hide(is_token);
+    let t = tree_of(bits, n, seen, closed);
+    let r = first(outcomes(t, s, st));
+    let more = bits.skip(1);
+    let number = if seen {
+        Some(n + 1)
+    } else {
+        None
+    };
+    lemma_ends(s, st, number);
+    lemma_run_ends(
+        bits,
+        n,
+        seen,
+        closed,
+        s,
+        st,
+        0,
+        if seen {
+            Some((n + 1, st.at))
+        } else {
+            None
+        },
+    );
+    assert(moved(st, 0) == st);
+}
+
+proof fn lemma_first_held(bits: Seq<Bit>, n: nat, seen: bool, closed: bool, s: Text, st: State)
+    requires
+        st.at <= s.len(),
+        bits.len() > 0,
+        bits[0] == Bit::Held(Must::Any),
+        seen ==> n + held(bits) <= st.groups.len(),
+    ensures
+        is_told(
+            bits,
+            n,
+            seen,
+            closed,
+            s,
+            st,
+            first(outcomes(tree_of(bits, n, seen, closed), s, st)),
+        ),
+    decreases bits.len() - 1, 2nat,
+{
+    hide(is_token);
+    let t = tree_of(bits, n, seen, closed);
+    let r = first(outcomes(t, s, st));
+    let more = bits.skip(1);
+    let number = if seen {
+        Some(n + 1)
+    } else {
+        None
+    };
+    lemma_held(s, st, number);
+    lemma_run(
+        bits,
+        n,
+        seen,
+        closed,
+        s,
+        st,
+        0,
+        if seen {
+            Some((n + 1, st.at))
+        } else {
+            None
+        },
+    );
+    assert(moved(st, 0) == st);
+}
+
+proof fn lemma_first_token(bits: Seq<Bit>, n: nat, seen: bool, closed: bool, s: Text, st: State)
+    requires
+        st.at <= s.len(),
+        bits.len() > 0,
+        bits[0] is Token,
+        seen ==> n + held(bits) <= st.groups.len(),
+    ensures
+        is_told(
+            bits,
+            n,
+            seen,
+            closed,
+            s,
+            st,
+            first(outcomes(tree_of(bits, n, seen, closed), s, st)),
+        ),
+    decreases bits.len() - 1, 2nat,
+{
+    hide(is_token);
+    let t = tree_of(bits, n, seen, closed);
+    let r = first(outcomes(t, s, st));
+    let more = bits.skip(1);
+    let kind = bits[0]->Token_0;
+    let number = if seen {
+        Some(n + 1)
+    } else {
+        None
+    };
+    lemma_token(kind, s, st, number);
+    lemma_run_down(
+        bits,
+        n,
+        seen,
+        closed,
+        s,
+        st,
+        s.len() as int,
+        if seen {
+            Some((n + 1, st.at))
+        } else {
+            None
+        },
+    );
+}
+
 /// The first outcome of such a tree is the first split.
 pub(super) proof fn lemma_first(
     bits: Seq<Bit>,
@@ -114,134 +342,21 @@ pub(super) proof fn lemma_first(
     } else {
         let more = bits.skip(1);
         match bits[0] {
-            Bit::Letters(text) => {
-                let rest = tree_of(more, n, seen, closed);
-                lemma_letters(text, rest, s, st);
-                let x = moved(st, text.len());
-                if x.at <= s.len() && s.subrange(st.at as int, x.at as int) == text {
-                    lemma_first(more, n, seen, closed, s, x);
-                    lemma_one_part(bits, n, seen, closed, s, st, text, r);
-                } else {
-                    assert forall|of: Seq<Text>|
-                        !#[trigger] reaches(bits, closed, s, st.at, of) by {}
-                }
-            },
+            Bit::Letters(_) => lemma_first_letters(bits, n, seen, closed, s, st),
             Bit::Any => {
                 let rest = tree_of(more, n, seen, closed);
                 lemma_held(s, st, None);
                 lemma_run(bits, n, seen, closed, s, st, 0, None);
                 assert(moved(st, 0) == st);
             },
-            Bit::Held(Must::HasSolid) => {
-                let number = if seen {
-                    Some(n + 1)
-                } else {
-                    None
-                };
-                let rest = tree_of(more, n + 1, seen, closed);
-                let to = st.at + blanks(s, st.at);
-                lemma_blanks(s, st.at);
-                lemma_solid(s, st, number);
-                assert forall|of: Seq<Text>| #[trigger]
-                    reaches(bits, closed, s, st.at, of) implies to < s.len() && of[0].len()
-                    >= blanks(s, st.at) + 1 by {
-                    let k = choose|k: int| 0 <= k < of[0].len() && #[trigger] of[0][k] != ' ';
-                    assert(of[0][k] == s[st.at + k]);
-                }
-                if to < s.len() {
-                    let part = s.subrange(st.at as int, (to + 1) as int);
-                    assert(part[to - st.at] != ' ');
-                    assert(has_solid(part));
-                    lemma_run(
-                        bits,
-                        n,
-                        seen,
-                        closed,
-                        s,
-                        st,
-                        blanks(s, st.at) + 1,
-                        if seen {
-                            Some((n + 1, st.at))
-                        } else {
-                            None
-                        },
-                    );
-                } else {
-                    lemma_each_none(and_then(rest, s));
-                }
-            },
-            Bit::Held(Must::EndsSolid) => {
-                let number = if seen {
-                    Some(n + 1)
-                } else {
-                    None
-                };
-                lemma_ends(s, st, number);
-                lemma_run_ends(
-                    bits,
-                    n,
-                    seen,
-                    closed,
-                    s,
-                    st,
-                    0,
-                    if seen {
-                        Some((n + 1, st.at))
-                    } else {
-                        None
-                    },
-                );
-                assert(moved(st, 0) == st);
-            },
-            Bit::Held(Must::Any) => {
-                let number = if seen {
-                    Some(n + 1)
-                } else {
-                    None
-                };
-                lemma_held(s, st, number);
-                lemma_run(
-                    bits,
-                    n,
-                    seen,
-                    closed,
-                    s,
-                    st,
-                    0,
-                    if seen {
-                        Some((n + 1, st.at))
-                    } else {
-                        None
-                    },
-                );
-                assert(moved(st, 0) == st);
-            },
+            Bit::Held(Must::HasSolid) => lemma_first_solid(bits, n, seen, closed, s, st),
+            Bit::Held(Must::EndsSolid) => lemma_first_ends(bits, n, seen, closed, s, st),
+            Bit::Held(Must::Any) => lemma_first_held(bits, n, seen, closed, s, st),
             Bit::Blank => {
                 lemma_blank(s, st);
                 lemma_run_down(bits, n, seen, closed, s, st, s.len() as int, None);
             },
-            Bit::Token(kind) => {
-                let number = if seen {
-                    Some(n + 1)
-                } else {
-                    None
-                };
-                lemma_token(kind, s, st, number);
-                lemma_run_down(
-                    bits,
-                    n,
-                    seen,
-                    closed,
-                    s,
-                    st,
-                    s.len() as int,
-                    if seen {
-                        Some((n + 1, st.at))
-                    } else {
-                        None
-                    },
-                );
-            },
+            Bit::Token(_) => lemma_first_token(bits, n, seen, closed, s, st),
             Bit::Gap(but_space) => {
                 lemma_gap(but_space, s, st);
                 lemma_run_up(bits, n, seen, closed, s, st, st.at as int);
