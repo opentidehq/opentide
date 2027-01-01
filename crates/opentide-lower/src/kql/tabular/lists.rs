@@ -57,11 +57,6 @@ use crate::words::{DropKeep, Maps, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The name of a list's column after the stage, and the column of the table that it is, where
 /// the query writes no more than that.
 #[verus_spec(r =>

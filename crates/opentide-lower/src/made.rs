@@ -35,12 +35,6 @@ use crate::form::From as Who;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Unknown, Value};
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 mod dressed;
 #[cfg(verus_keep_ghost)]
 pub mod nodes;

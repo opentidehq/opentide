@@ -488,7 +488,8 @@ proof fn lemma_one_row(
         let every = Seq::new(groups.len(), |g: int| g);
         let has = |g: int| groups[g].rows.contains(i);
         lemma_filtered_within(every, has);
-        every.filter_lemma(has);
+        broadcast use vstd::seq_lib::group_filter_ensures;
+
         assert forall|e: Text| #[trigger] out.behind.contains(e) implies rows[i].behind.contains(e)
             || exists|g: int|
             0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(i) && behind(
