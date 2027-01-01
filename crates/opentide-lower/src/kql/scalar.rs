@@ -44,11 +44,12 @@ use super::rows::no_constant;
 use super::searched::{self, TextOp};
 #[cfg(verus_keep_ghost)]
 use super::searched::{lemma_pattern_unsaid, text_says};
+use super::tabular::cut::first_of;
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type, type_in};
 #[cfg(verus_keep_ghost)]
-use super::worded::walks_word;
+use super::worded::{walks_typed, walks_word};
 #[cfg(verus_keep_ghost)]
 use super::wording::Wording;
 use super::{
@@ -938,12 +939,8 @@ impl Kql<'_> {
             proof! {
                 let (inner, term) = choose|inner: Expressed, term: Term| {
                     &&& r == Expressed::Value(term, to)
-                    &&& walks_word(k, row0, *self, *row, Wording::Extract,
-                        values_of(call.args@).take(3), inner)
-                    &&& inner matches Expressed::Value(t, _) ==> {
-                        &&& no_constant(t.formal()) ==> no_constant(term.formal())
-                        &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
-                    }
+                    &&& walks_typed(k, row0, *self, *row, values_of(call.args@).take(3), to,
+                        inner, term)
                 };
                 lemma_a_typed_extract(k, row0, *self, *row, *of, *call, to, inner, term);
             }
@@ -1630,8 +1627,8 @@ fn type_asked(call: &Call) -> Option<Type> {
     let Says::Name(name) = &named.says else {
         return None;
     };
-    let to = Type::named(name.text.as_str());
-    if matches!(to, Type::Dyn | Type::Unknown) {
+    let to = Type::asked(name.text.as_str());
+    if matches!(to, Type::Unknown) {
         return None;
     }
     Some(to)
@@ -1677,7 +1674,7 @@ impl Kql<'_> {
             // Anywhere else nothing has a left or a right.
             Says::Side(..) => self.lost(of.at, "."),
             Says::Call(call) => self.call(call, row),
-            Says::Scalar(body) => self.toscalar(of.at, body, row),
+            Says::Scalar(body) => self.toscalar(of.at, body),
             Says::Star => Expressed::Value(Term::row(), Type::Dyn),
             // `read` sends the comparisons of `*` here.
             Says::Compare(written, lhs, rhs) => self.starred(of.at, written, lhs, rhs, row),
@@ -1841,8 +1838,9 @@ impl Kql<'_> {
     }
 
     /// `toscalar(…)`.
-    fn toscalar(&mut self, at: ByteSpan, body: &Tabular, row: &mut Row<'_>) -> Expressed {
-        if let Some((term, ty)) = self.value_of(body, row) {
+    fn toscalar(&mut self, at: ByteSpan, body: &Tabular) -> Expressed {
+        // It is read once, before any row: no column of the one around it is in reach.
+        if let Some((term, ty)) = self.value_of(body, &mut Row::nothing()) {
             return Expressed::Value(term, ty);
         }
         let table = self.tabular(body);
@@ -1869,6 +1867,12 @@ impl Kql<'_> {
         }
         let name = table.columns[0].0.clone();
         let ty = table.columns[0].1;
+        // Of several rows an engine takes any: the first in their order is said.
+        let table = if table.order.is_empty() {
+            table
+        } else {
+            first_of(table, 1)
+        };
         let plan = convert::numbered("scalar", self.number());
         let plan = self.s.plan(&plan, table.plan, true);
         let term = Term::scalar(plan, &name);

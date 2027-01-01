@@ -497,6 +497,19 @@ proof fn lemma_no_list_is(names: Set<Text>, column: Text)
     }
 }
 
+/// A column of an array is that of one of the arrays.
+proof fn lemma_list_array(cols: Columns, column: Text) -> (array: Text)
+    requires
+        cols.layout().lists.contains(column),
+    ensures
+        cols.lists.of().contains(array),
+        meaning::list_column(array) == column,
+{
+    let names = cols.lists.of();
+    assert(list_columns_of(names).contains(column));
+    choose|name: Text| names.contains(name) && meaning::list_column(name) == column
+}
+
 /// The columns of some arrays with one more, and with one less.
 proof fn lemma_list_columns_of(names: Set<Text>, one: Text)
     ensures
@@ -964,6 +977,7 @@ impl Columns {
     #[verus_spec(
         ensures
             final(self).layout() == flow::columns::list_in(old(self).layout(), name@),
+            final(self).kept().0 == old(self).kept().0.remove(name@ + seq!['[', ']']),
             final(self).kept().1 == old(self).kept().1,
             final(self).kept().2 == old(self).kept().2,
     )]

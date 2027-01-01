@@ -97,7 +97,7 @@ use opentide_semantics::aggregate::{mean, percentile, total, variance};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, Tuple, behind, is_order};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{different, extreme, sorted};
+use opentide_semantics::function::{different, extreme, present, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{Group, as_keys, those};
 #[cfg(verus_keep_ghost)]
@@ -117,6 +117,8 @@ use opentide_semantics::value::{
 use opentide_semantics::words::{Case, ListKey, Method, MissingKey, OfOne, Over, Quotient};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::esql::fits::everywhere;
 #[cfg(verus_keep_ghost)]
 use crate::esql::meaning::{
     Asked, Column, Columns, argument_ids, as_truth, as_value, call_type, called, cast_type,
@@ -464,7 +466,8 @@ pub open spec fn nulled_columns(cols: Columns, names: Set<Text>) -> Columns {
 }
 
 /// The union of a `FROM`: the rows of each part in any order, with null in each column that
-/// the parts give two types.
+/// the parts give two types. The engine keeps the order of each part (measured); its page does
+/// not say so, and neither does this.
 pub open spec fn from_union(parts: Seq<Flow>, after: Flow) -> bool {
     let cols = parts.map_values(|p: Flow| p.cols);
     exists|names: Set<Text>|
@@ -1585,6 +1588,19 @@ pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
     )
 }
 
+/// Whether the engine folds an expression before it plans the `STATS`: it reads nothing
+/// of the row, and calls none of the functions that the engine puts another in the place
+/// of only later (measured: `WEIGHTED_AVG(v, 2)`, `(v, "2"::long)` and `(v, ABS(2))` are
+/// the mean, while `(v, TO_LONG(2))` adds the weight of a row without `v` too).
+pub open spec fn is_folded(of: Expr) -> bool {
+    row_free(of) && everywhere(
+        of,
+        |e: Expr|
+            !(e.says matches Says::Call(c) && (c.name@ == "to_integer"@ || c.name@ == "to_long"@
+                || c.name@ == "to_ip"@ || c.name@ == "clamp"@)),
+    )
+}
+
 /// The value of what reads no row.
 pub open spec fn constant(t: Told, of: Expr) -> Value {
     one(on(t, closed(Map::empty()), Seq::empty(), of))
@@ -1837,8 +1853,8 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
             let by = |r: Record| value_at(r, stored(cols, "@timestamp"@));
             is_first(ordered_pairs(t, cols, x, by, name == "latest"@, rows), name == "latest"@, v)
         } else if name == "weighted_avg"@ && n == 2 {
-            if row_free(c.args@[1]) {
-                // A constant weight leaves the mean.
+            if is_folded(c.args@[1]) {
+                // One weight for every row leaves the mean.
                 v == mean_of(values)
             } else {
                 v == weighted_of(
@@ -2639,14 +2655,45 @@ pub open spec fn stats_command(
 /// What the aggregate `k` gives a row of an `INLINE STATS` with `BY`: the
 /// values of the groups that the row is in, each value of a list, no null
 /// (`InlineStats.java`, `RowInTableLookup`).
+///
+/// No column of Elasticsearch holds a null in a list (measured 9.5.6: `ROW a =
+/// [1, null]` is refused, and a document's `["e", null, "e"]` is read as `e`), so
+/// leaving out one that stands in a list changes no answer. It is said since an
+/// aggregate's answer here may be any value. Also measured: keys that are lists
+/// or null, two keys, and a column under the name of an aggregate, which is null
+/// where the aggregate is. Several groups' values come in no fixed order.
 pub open spec fn of_its_groups(groups: Seq<Group>, said: Seq<Seq<Value>>, row: int, k: int) -> Seq<
     Value,
 > {
-    read_values(
-        Seq::new(groups.len(), |g: int| g).filter(|g: int| groups[g].rows.contains(row)).map_values(
-            |g: int| said[g][k],
+    present(
+        read_values(
+            Seq::new(groups.len(), |g: int| g).filter(
+                |g: int| groups[g].rows.contains(row),
+            ).map_values(|g: int| said[g][k]),
         ),
     )
+}
+
+/// Whether these are the events behind a row of an `INLINE STATS`: those of the row, and of
+/// others only such as are behind a row of its groups.
+///
+/// Which of the others a row has is the plan's. For keys that may be lists it lays the row of
+/// the found groups, which is behind their rows' events, beside the row, so an equality with
+/// the row's own events is false of it (`lemma_inline_rows`). For keys that are no lists it
+/// is a `window`, which is behind the row's own (`lemma_window_each`). Elasticsearch names no
+/// events, so the meaning takes both.
+pub open spec fn behind_inline(
+    rows: Table,
+    groups: Seq<Group>,
+    row: int,
+    after: Set<Text>,
+) -> bool {
+    &&& rows[row].behind.subset_of(after)
+    &&& forall|e: Text| #[trigger]
+        after.contains(e) ==> rows[row].behind.contains(e) || exists|g: int|
+            0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(row) && behind(
+                those(rows, groups[g].rows),
+            ).contains(e)
 }
 
 /// The columns of the keys, set on a row's own.
@@ -2695,7 +2742,7 @@ pub open spec fn inline_command(
                 )
             &&& forall|i: int|
                 0 <= i < after.rows.len() ==> {
-                    &&& (#[trigger] after.rows[i]).behind == before.rows[i].behind
+                    &&& behind_inline(before.rows, groups, i, (#[trigger] after.rows[i]).behind)
                     &&& exists|values: Seq<Value>|
                         {
                             &&& #[trigger] values.len() == gives.len()
@@ -4376,7 +4423,11 @@ proof fn case_inline_no_group(said: Seq<Seq<Value>>, row: int, k: int)
         of_its_groups(Seq::empty(), said, row, k).len() == 0,
 {
     reveal_with_fuel(Seq::filter, 2);
-    assert(Seq::new(0, |g: int| g) =~= Seq::<int>::empty());
+    let none = Seq::new(0, |g: int| g);
+    assert(none =~= Seq::<int>::empty());
+    let groups = Seq::<Group>::empty();
+    let values = none.filter(|g: int| groups[g].rows.contains(row)).map_values(|g: int| said[g][k]);
+    assert(values =~= Seq::<Value>::empty());
 }
 
 /// The first branch of a `FORK` is `fork1`.

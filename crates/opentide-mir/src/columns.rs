@@ -5,7 +5,7 @@ use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::visible;
+use opentide_semantics::meaning::{each_value as formal_each_value, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{self as formal, Record, Text, Value as Means, below, place};
 
@@ -398,5 +398,29 @@ pub(crate) fn columns(row: &Vec<(String, Value)>, present: bool) -> Vec<(String,
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
+    out
+}
+
+/// The values of some columns, each as it is.
+#[verus_spec(r =>
+    ensures
+        values_of(r) == formal_each_value(record_of(*row)),
+)]
+pub(crate) fn each_value(row: &Vec<(String, Value)>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(row.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= row@.len(),
+            values_of(out) =~= formal_each_value(record_of(*row)).take(i as int),
+        decreases row@.len() - i,
+    ))]
+    while i < row.len() {
+        proof_decl! { let ghost was = values_of(out); }
+        out.push(again(&row[i].1));
+        proof! { assert(values_of(out) =~= was.push(value_of(row@[i as int].1))); }
+        i += 1;
+    }
+    proof! { assert(values_of(out) =~= formal_each_value(record_of(*row))); }
     out
 }

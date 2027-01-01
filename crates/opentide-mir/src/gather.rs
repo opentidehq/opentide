@@ -58,6 +58,7 @@ fn tells(of: Part<'_>) -> bool {
             | Term::Start
             | Term::End
             | Term::Row
+            | Term::Columns
             | Term::Opaque(_)
             | Term::Open(_) => false,
             _ => true,

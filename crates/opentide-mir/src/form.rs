@@ -1106,8 +1106,10 @@ part! {
             keys_of!(only, j, "row");
             return if says(of, "values") {
                 Ok(Term::Row)
+            } else if says(of, "columns") {
+                Ok(Term::Columns)
             } else {
-                Err(wrong(of, "`row` is values"))
+                Err(wrong(of, "`row` is values or columns"))
             };
         }
         if find(j, "box").is_some() {

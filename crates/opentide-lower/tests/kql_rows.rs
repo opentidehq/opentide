@@ -156,6 +156,16 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
 
+/// `parse-kv` writes only the columns that it declares, so a table whose columns are all known
+/// stays so, and `distinct *` after it is still a group.
+#[test]
+fn a_parse_kv_of_a_closed_table_leaves_it_closed() {
+    let made = module("SigninLogs | project AppId | parse-kv AppId as (k:string) | distinct *");
+    assert!(made.contains("\"box\":\"parse-kv\""), "{made}");
+    assert!(!made.contains("\"box\":\"distinct\""), "{made}");
+    assert!(made.contains("[\"k\",{\"field\":\"k\"}]"), "{made}");
+}
+
 /// A `datatable` is the rows that it writes, as Kusto takes them: whole rows of columns that each
 /// have a name of their own, or nothing at all. It refuses any other, so that is a box.
 #[test]
@@ -271,7 +281,8 @@ fn a_union_that_names_its_tables_in_a_column_of_no_name_is_a_box() {
     assert_eq!(made.matches("\"node\":\"source\"").count(), 0, "{made}");
 }
 
-/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too.
+/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too,
+/// which a module writes twice.
 #[test]
 fn a_union_keeps_a_column_of_an_odd_name() {
     let made = module(
@@ -285,12 +296,12 @@ fn a_union_keeps_a_column_of_an_odd_name() {
         "SigninLogs | project ['$a'] = AppId | union (SigninLogs | project ['$a'] = AppId) | where ['$a'] == 'x'",
     );
     assert_eq!(
-        made.matches("\"set\":[[\"$a\",{\"field\":\"AppId\"")
+        made.matches("\"set\":[[\"$$a\",{\"field\":\"AppId\"")
             .count(),
         2,
         "{made}"
     );
-    assert!(made.contains("\"test\":{\"field\":\"$a\""), "{made}");
+    assert!(made.contains("\"test\":{\"field\":\"$$a\""), "{made}");
 }
 
 /// A `join` that keeps the rows of one side reads the other for its keys alone. The side that is
@@ -778,4 +789,104 @@ fn a_limit_of_an_expand_leaves_no_number_behind() {
     assert!(!named.contains("index::1"), "{named}");
     let all = module("T | mv-expand a");
     assert!(!all.contains("index::1"), "{all}");
+}
+
+/// A list that is a column by its name shows that the table has it, also where its columns are not
+/// known: a later list of the name writes that column again, and no `a1` is made.
+#[test]
+fn a_list_twice_writes_its_column_twice_in_a_table_of_unknown_columns() {
+    let made = module("MyTable_CL | mv-expand a, a");
+    assert!(
+        made.contains("\"columns\":[[\"a\",\"a\"],[\"a\",\"a\"]]"),
+        "{made}"
+    );
+    let made = module("MyTable_CL | mv-expand x = a, x = b");
+    assert!(
+        made.contains("\"columns\":[[\"a\",\"x\"],[\"b\",\"x1\"]]"),
+        "{made}"
+    );
+}
+
+/// In a table of unknown columns a name that a list or the number gets for the first time says
+/// of no column that the table has it, whatever its ending and whatever reads it later. One that
+/// the query reads before, or in a list, does.
+#[test]
+fn a_name_that_an_expand_makes_is_no_column_of_a_table_of_unknown_columns() {
+    for (query, has) in [
+        (
+            "mv-expand with_itemindex=n_d x = split(Raw_s, \",\") | where n_d > 0",
+            "\"index\":\"n_d\"",
+        ),
+        (
+            "mv-apply with_itemindex=n_d x = split(Raw_s, \",\") on (where n_d == 0)",
+            "\"index\":\"n_d\"",
+        ),
+        (
+            "where n_d > 0 | mv-expand with_itemindex=n_d x = split(Raw_s, \",\")",
+            "\"index\":\"n_d1\"",
+        ),
+        (
+            "mv-expand x_s = a, x_s = b | project x_s, x_s1",
+            "\"columns\":[[\"a\",\"x_s\"],[\"b\",\"x_s1\"]]",
+        ),
+        (
+            "where isnotempty(x_s) | mv-expand x_s = a, x_s = b",
+            "\"columns\":[[\"a\",\"x_s\"],[\"b\",\"x_s\"]]",
+        ),
+        (
+            "where isnotempty(x) | mv-expand x = a, x = b",
+            "\"columns\":[[\"a\",\"x\"],[\"b\",\"x\"]]",
+        ),
+        (
+            "mv-expand a = b, a = a",
+            "\"columns\":[[\"b\",\"a\"],[\"a\",\"a\"]]",
+        ),
+    ] {
+        let made = module(&format!("MyTable_CL | {query}"));
+        assert!(made.contains(has), "{query}: {made}");
+    }
+}
+
+/// The number of each element goes under the name that the query writes, and where a column or a
+/// list has that name, under the first of it with a number after it that is free: of `mv-expand`
+/// by its columns' names, of computed lists, with a limit, and of `mv-apply`, row by row and as
+/// a pipeline of its own.
+#[test]
+fn the_number_of_an_expand_takes_a_name_that_is_free() {
+    for (query, index) in [
+        ("T | mv-expand with_itemindex=a a", "a1"),
+        ("T | mv-expand with_itemindex=a a1=a, a", "a2"),
+        (
+            "T | mv-expand with_itemindex=k p = split(s, \",\"), k = split(s, \" \")",
+            "k1",
+        ),
+        (
+            "SigninLogs | mv-expand with_itemindex=AppId ConditionalAccessPolicies",
+            "AppId1",
+        ),
+        (
+            "SigninLogs | mv-expand with_itemindex=AppId ConditionalAccessPolicies limit 2",
+            "AppId1",
+        ),
+        (
+            "SigninLogs | mv-apply with_itemindex=AppId ConditionalAccessPolicies on (project AppId1)",
+            "AppId1",
+        ),
+        (
+            "SigninLogs | mv-apply with_itemindex=AppId ConditionalAccessPolicies on (summarize n = max(AppId))",
+            "AppId1",
+        ),
+        // A name in another case is not taken.
+        (
+            "SigninLogs | mv-expand with_itemindex=appid ConditionalAccessPolicies",
+            "appid",
+        ),
+        ("T | mv-expand with_itemindex=i a", "i"),
+    ] {
+        let made = module(query);
+        assert!(
+            made.contains(&format!("\"index\":\"{index}\"")),
+            "{query}: {made}"
+        );
+    }
 }

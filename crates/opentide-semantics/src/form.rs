@@ -1214,6 +1214,8 @@ pub open spec fn term_form(r: Readers, j: Json) -> Option<Term> {
     } else if has_key(j, "row"@) {
         if only(j, seq!["row"@]) && get(j, "row"@) == Some(Json::Str("values"@)) {
             Some(Term::Row)
+        } else if only(j, seq!["row"@]) && get(j, "row"@) == Some(Json::Str("columns"@)) {
+            Some(Term::Columns)
         } else {
             None
         }

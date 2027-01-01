@@ -25,7 +25,9 @@ use super::texts;
 use super::told_times::{self, Timed};
 use super::tree::{Argument, Body, Call, Expr, Function, Of, Parameter, Stands, Tabular};
 use super::types::{Table, Type};
+use super::wording;
 use super::{Held, Ignored, Kql, leave_unread, rows};
+use crate::esql::value::stored;
 use crate::form::{Agg, Boxed, Predicate, Term, Why};
 use crate::profile::{Given, Lowers, Row as ProfileRow, asks};
 
@@ -304,7 +306,7 @@ impl Kql<'_> {
             return None;
         }
         let (name, _) = self.term(args[0], row);
-        let name = text_of(&name)?.to_owned();
+        let name = stored(text_of(&name)?);
         if let Some(ty) = row.find(&name) {
             return Some(Expressed::Value(Term::field(&name, row.side), ty));
         }
@@ -499,7 +501,7 @@ impl Kql<'_> {
         let to = if args.len() == 3 {
             Type::Str
         } else if args.len() == 4 {
-            Type::named(self.text(texts::typeof_argument(args[3])?))
+            Type::asked(self.text(texts::typeof_argument(args[3])?))
         } else {
             return None;
         };
@@ -508,8 +510,13 @@ impl Kql<'_> {
             self.ignore(args[2], &of, because);
             return Some(Expressed::Value(texts::nothing_of(to), to));
         }
-        let term = texts::captured(pattern, group, of);
-        Some(Expressed::Value(self.converted(term, Type::Str, to), to))
+        let term = if to.is(Type::Dyn) {
+            wording::dynamic_group(self.s.followed(), pattern, group, of)
+        } else {
+            let found = texts::captured(pattern, group, of);
+            self.converted(found, Type::Str, to)
+        };
+        Some(Expressed::Value(term, to))
     }
 
     /// `extract_all(pattern, of)`.
@@ -739,7 +746,7 @@ impl Kql<'_> {
     fn rows_argument(&mut self, table: Table) -> Held {
         let argument = convert::numbered("argument", self.number());
         let argument = self.s.plan(&argument, table.plan, false);
-        Held::Rows(argument, table.columns, table.open)
+        Held::Rows(argument, table.columns, table.open, table.order)
     }
 
     /// A table that an argument gives a parameter.

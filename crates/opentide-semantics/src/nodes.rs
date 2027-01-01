@@ -206,9 +206,9 @@ pub open spec fn expanded(
                 _ => listed(v),
             },
     );
-    let all_missing = forall|i: int| 0 <= i < values.len() ==> (#[trigger] values[i]) is Missing;
+    let some_missing = exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]) is Missing;
     let many = longest(lists);
-    let stays = if all_missing {
+    let stays = if some_missing {
         missing is Keep
     } else {
         empty is Keep
