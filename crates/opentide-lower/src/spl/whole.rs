@@ -15,7 +15,7 @@
 //! - a search that does not begin with `search`, and one with a stage that `staged::told_stage`
 //!   does not name;
 //! - a run whose window Splunk refuses. `whole_search` gives it no row. The first stage's plan
-//!   stops the run there (`Lowering::window`), and that each later stage stops with it is not
+//!   stops the run there (`begun::refused`), and that each later stage stops with it is not
 //!   proved;
 //! - that the module's tokenizers have the patterns that the lowering gives them
 //!   (`words::spelled`), which is a premise.
@@ -762,9 +762,9 @@ pub(super) struct Query<'q> {
             && it.guessed@.len() == 0 && profile.says().language == "spl"@ && told_any(*of)
             ==> search_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of),
 )]
-pub(super) fn lowered<'q>(
+pub(super) fn lowered(
     profile: &'static Profile,
-    query: Query<'q>,
+    query: Query<'_>,
     of: &Pipeline,
 ) -> Result<Lowered, Refused> {
     let lowering = started(profile, query, of);
