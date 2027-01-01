@@ -1467,6 +1467,8 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
     #[verus_spec(r =>
         ensures
             r.source == source,
+            r.var@ == var@,
+            r.shown@ == super::started::shown_as(var@),
             r.right(),
             laid_out(r.depths@, message_at(source)),
             opens_for(r.depths@, message_at(source), Seq::empty()),
