@@ -1802,9 +1802,6 @@ proof fn lemma_member_below(of: Seq<(Text, formal::Json)>, name: Text)
     decreases json(*of), 1int,
 )]
 pub(super) fn is_exact(of: &Json) -> bool {
-    if under(of, "held").is_some() {
-        return true;
-    }
     if let Some(cases) = under(of, "choose") {
         proof! { lemma_part_below(json(*of), "choose"@); }
         return cases_are_exact(cases) && else_is_exact(of);
