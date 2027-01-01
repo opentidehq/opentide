@@ -476,12 +476,8 @@ impl Lowering<'_> {
                 if parts.len() < 2 || !of.options.is_empty() || !parts.iter().all(may) {
                     return Err(table);
                 }
-                let tables: Vec<Table> = parts
-                    .iter()
-                    .flatten()
-                    .map(|p| self.pipeline(p, true))
-                    .collect();
-                union(tables, true)
+                let tables = parts.iter().flatten().map(|p| self.pipeline(p, true));
+                union(tables.collect(), true)
             }
             // Only of a column of times, which is its seconds before the rows
             // are opened: a row without the field then has an empty text there.

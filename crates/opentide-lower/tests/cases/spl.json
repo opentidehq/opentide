@@ -11375,5 +11375,136 @@
       {"h": "y", "a": 7.0, "b": 7.0},
       {"h": "z"}
     ]
+  },
+  {
+    "name": "append: a chart and a where in the subsearch",
+    "query": "index=main | head 1 | table id | append [search index=main | chart count by h | where count>1]",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by", "command::append", "command::where", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "10"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "9"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "b"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "9"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "10"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "!"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "7"},
+      {"count": 2, "h": "9"},
+      {"count": 2, "h": "10"},
+      {"count": 2, "h": "b"}
+    ]
+  },
+  {
+    "name": "append: the keys of a chart in the subsearch",
+    "query": "index=main | head 1 | table id | append [search index=main | chart count by h | fields h]",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by", "command::append", "command::fields", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "10"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "9"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "b"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "9"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "10"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "!"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "7"},
+      {"h": "!"},
+      {"h": "9"},
+      {"h": "10"},
+      {"h": "b"}
+    ]
+  },
+  {
+    "name": "join: the first of the rows that a chart and a where leave",
+    "query": "index=main id=1 | eval count=2 | table count | join count [search index=main | chart count by h | where count>1]",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by", "command::join", "command::where", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "10"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "9"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "b"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "9"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "10"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "!"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"count": 2, "h": "9"}
+    ]
+  },
+  {
+    "name": "join: the first of the rows of a chart, one field renamed",
+    "query": "index=main id=1 | eval count=2 | table count | join count [search index=main | chart count by h | eval z=1 | rename h as k]",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by", "command::join", "command::rename", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "10"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "9"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "b"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "9"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "10"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "!"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"count": 2, "k": "9", "z": 1}
+    ]
+  },
+  {
+    "name": "join: each row of a chart by its key",
+    "query": "index=main | table id, h | join h [search index=main | chart count as d by h | where d>1]",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by", "command::join", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "10"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "9"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "b"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "9"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "10"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "!"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "5", "h": "10", "d": 2},
+      {"id": "4", "h": "9", "d": 2},
+      {"id": "3", "h": "b", "d": 2},
+      {"id": "2", "h": "9", "d": 2},
+      {"id": "1", "h": "10", "d": 2},
+      {"id": "7", "h": "b", "d": 2}
+    ]
+  },
+  {
+    "name": "search: a subsearch of the keys of a chart",
+    "query": "index=main | search [search index=main | chart count by h | where count>1 | fields h] | table id, h",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by", "command::where", "command::fields", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "10"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "9"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "b"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "9"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "10"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "!"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "5", "h": "10"},
+      {"id": "4", "h": "9"},
+      {"id": "3", "h": "b"},
+      {"id": "2", "h": "9"},
+      {"id": "1", "h": "10"},
+      {"id": "7", "h": "b"}
+    ]
   }
 ]

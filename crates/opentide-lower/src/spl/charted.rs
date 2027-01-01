@@ -9,8 +9,9 @@
 //! - every option (`limit`, `useother`, `dedup_splitvals`, …), and a `where`;
 //! - a key that is a time;
 //! - `chart` at the start of a search;
-//! - a `chart` whose order of rows a later stage goes by ([`order_read`]), which is lowered as
-//!   before, with the order in it (`mixed::charted`);
+//! - a `chart` whose order of rows a later stage goes by ([`order_read`]), and each `chart` of a
+//!   subsearch, whose order what is around it may go by: both are lowered with the order in them
+//!   (`mixed::charted`);
 //! - a table where an aggregate of numbers reads a value that is none
 //!   ([`chart_spoils`](super::meaning::stages::statistics::chart_spoils));
 //! - and what [`told_stats`](super::counted::told_stats) leaves out of the aggregates.

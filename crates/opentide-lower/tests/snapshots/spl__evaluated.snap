@@ -1,5 +1,5 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-639 cases: 623 ran on both evaluators, 16 on the reference only
+645 cases: 629 ran on both evaluators, 16 on the reference only
     16  order spl:order

@@ -896,7 +896,8 @@ proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
 /// Whether each `chart` of a pipeline may be lowered with no order: one of a subsearch (`inner`) is
 /// lowered with it, of which nothing is said.
 pub(in crate::spl) open spec fn chartless(of: Pipeline, inner: bool) -> bool {
-    inner ==> forall|i: int| 0 <= i < of.stages@.len() ==> #[trigger] of.stages@[i].name@ != "chart"@
+    inner ==> forall|i: int|
+        0 <= i < of.stages@.len() ==> #[trigger] of.stages@[i].name@ != "chart"@
 }
 
 /// After one stage more.
