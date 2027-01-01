@@ -17,9 +17,9 @@ use vstd::prelude::*;
 use super::call_proof::{lemma_call_not_null, lemma_cast_missing, lemma_cast_type};
 use super::expr::{Lower, Stands};
 use super::fits::{
-    asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
-    read_at, said_of, seen_gather_parts, seen_gather_upto, seen_read, seen_within, steady,
-    steady_under, truth_of,
+    asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps,
+    literal_of, proved, read_at, said_of, seen_gather_parts, seen_gather_upto, seen_read,
+    seen_within, steady, steady_under, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -499,7 +499,7 @@ pub(super) proof fn lemma_asked_at(held: Seq<(&Expr, Compare, Written)>, i: int)
         0 <= i < held.len(),
     ensures
         asked_parts(held).len() == held.len(),
-        asked_parts(held)[i] == (*held[i].0, held[i].1, held[i].2),
+        asked_parts(held)[i] == (*held[i].0, held[i].1, literal_of(held[i].2)),
 {
 }
 
@@ -509,9 +509,9 @@ pub(super) proof fn lemma_asked_push(
     x: (&Expr, Compare, Written),
 )
     ensures
-        asked_parts(held.push(x)) == asked_parts(held) + seq![(*x.0, x.1, x.2)],
+        asked_parts(held.push(x)) == asked_parts(held) + seq![(*x.0, x.1, literal_of(x.2))],
 {
-    assert(asked_parts(held.push(x)) =~= asked_parts(held) + seq![(*x.0, x.1, x.2)]);
+    assert(asked_parts(held.push(x)) =~= asked_parts(held) + seq![(*x.0, x.1, literal_of(x.2))]);
 }
 
 /// What the first `n` parts of an `AND` ask is what `gather` asks of them.
@@ -887,7 +887,7 @@ proof fn lemma_truth_twice_at(
 // A condition with no part that waits -----------------------------------------------
 /// The kinds such a condition is of: none is an `IN` of a query or of a casing, a call whose row is no box, or one of the others
 /// that [`super::fits::waits`] lists. A `:` is not one.
-proof fn lemma_proved_kind(of: Expr)
+pub(super) proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
@@ -932,7 +932,7 @@ pub(super) proof fn lemma_proved_in(of: Expr)
 }
 
 /// A part of an `AND` or `OR` with no part that waits has none either.
-proof fn lemma_proved_part(of: Expr, parts: Seq<Expr>, i: int)
+pub(super) proof fn lemma_proved_part(of: Expr, parts: Seq<Expr>, i: int)
     requires
         proved(of),
         of.says is All || of.says is Any,
@@ -968,7 +968,7 @@ proof fn lemma_proved_not(of: Expr, x: Expr)
 
 /// Such a condition is no test of a casing, and is left as none.
 #[verifier::spinoff_prover]
-proof fn lemma_no_test(q: Asked, of: Expr)
+pub(super) proof fn lemma_no_test(q: Asked, of: Expr)
     requires
         proved(of),
     ensures
@@ -1183,7 +1183,7 @@ pub(super) proof fn lemma_no_lone(of: Expr)
 }
 
 /// A part with no part that waits is joined to no other.
-proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
+pub(super) proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
     requires
         0 <= i < parts.len(),
         proved(parts[i]),

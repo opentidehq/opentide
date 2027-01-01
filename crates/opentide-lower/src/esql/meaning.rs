@@ -285,7 +285,50 @@ pub open spec fn by_row(
 
 /// The type ECS gives a field; `Unknown` where ECS has no field of this name,
 /// and where it gives `date_nanos`.
-pub uninterp spec fn ecs_type(name: Text) -> Ty;
+#[verifier::opaque]
+pub open spec fn ecs_type(name: Text) -> Ty {
+    match ecs_word(name) {
+        Some(word) => mapping_type(word),
+        None => Ty::Unknown,
+    }
+}
+
+/// The type of Elasticsearch's mapping that ECS gives a field; `None` where it has no
+/// field of this name.
+pub uninterp spec fn ecs_word(name: Text) -> Option<Text>;
+
+/// The type of the language that a field with this type in the mapping has.
+#[verifier::opaque]
+pub open spec fn mapping_type(word: Text) -> Ty {
+    if word == "boolean"@ {
+        Ty::Bool
+    } else if word == "integer"@ || word == "short"@ || word == "byte"@ {
+        Ty::Int
+    } else if word == "long"@ || word == "unsigned_long"@ {
+        Ty::Long
+    } else if word == "double"@ || word == "float"@ || word == "half_float"@ || word
+        == "scaled_float"@ {
+        Ty::Double
+    } else if word == "keyword"@ || word == "constant_keyword"@ || word == "wildcard"@ || word
+        == "text"@ || word == "match_only_text"@ {
+        Ty::Text
+    } else if word == "date"@ {
+        Ty::Time
+    } else if word == "date_nanos"@ {
+        Ty::Unknown
+    } else if word == "ip"@ {
+        Ty::Ip
+    } else if word == "version"@ {
+        Ty::Version
+    } else if word == "dense_vector"@ {
+        Ty::Vector
+    } else if word == "aggregate_metric_double"@ || word == "exponential_histogram"@ || word
+        == "tdigest"@ {
+        Ty::Summary
+    } else {
+        Ty::Other
+    }
+}
 
 /// The instant, in nanoseconds since the epoch, that the engine reads a text as
 /// where it stands beside a date; `None` where it reads none.

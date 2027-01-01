@@ -31,7 +31,7 @@ use super::fits::{
     compare_of, covered, fits, gives_constant, keeps, proved, steady, truth_of, written_only,
 };
 #[cfg(verus_keep_ghost)]
-use super::fits::{said_of, steady_under};
+use super::fits::{said_of, seen_tested, steady_under};
 #[cfg(verus_keep_ghost)]
 use super::like_proof::{
     asks_a_value, asks_all, asks_folded, cased_open, each_ascii, every_of, folds_with,
@@ -150,33 +150,83 @@ impl Lower<'_> {
     /// equality, and the texts: `==`, `IN`, and patterns that are each one same
     /// text, which the engine writes as `==` before any other rule
     /// (`ReplaceRegexMatch.java`).
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some((e, v)) => seen_tested(self.text@, *part) matches Some((x, texts)) && x == *e
+                    && texts.len() == v@.len() && forall|k: int| 0 <= k < v@.len() ==> texts[k] == (#[trigger] v@[k])@,
+                None => seen_tested(self.text@, *part) is None,
+            },
+    )]
+    #[expect(
+        clippy::question_mark,
+        clippy::collapsible_if,
+        reason = "Verus reads neither `?` nor a let chain"
+    )]
     pub(super) fn tested<'e>(&self, part: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
         match &part.says {
             Says::Compare(Compare::Eq, left, right) => {
-                if self.cased(left).is_some()
-                    && let Some(text) = self.string(right)
-                {
-                    return Some((left, vec![text]));
+                if self.cased(left).is_some() {
+                    if let Some(text) = self.string(right) {
+                        return Some((left, vec![text]));
+                    }
                 }
-                if self.cased(right).is_some()
-                    && let Some(text) = self.string(left)
-                {
-                    return Some((right, vec![text]));
+                if self.cased(right).is_some() {
+                    if let Some(text) = self.string(left) {
+                        return Some((right, vec![text]));
+                    }
                 }
                 None
             }
             Says::In(of, false, values) => {
-                self.cased(of)?;
-                Some((of, self.strings(values)?))
+                if self.cased(of).is_none() {
+                    return None;
+                }
+                match self.strings(values) {
+                    Some(texts) => Some((of, texts)),
+                    None => None,
+                }
             }
-            Says::Like(like) if !like.is_not => {
-                self.cased(&like.of)?;
-                let text = one_plain(&self.strings(&like.patterns)?, like.is_regex)?;
-                Some((&like.of, vec![text]))
+            Says::Like(like) => {
+                if like.is_not || self.cased(&like.of).is_none() {
+                    return None;
+                }
+                match self.one_plain_of(like) {
+                    Some(text) => Some((&like.of, vec![text])),
+                    None => None,
+                }
             }
             _ => None,
+        }
+    }
+
+    /// The one plain text that alone matches a `LIKE` or `RLIKE`.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(text) => plain_like(*like) && text@ == meaning::pattern_texts(*like)[0],
+                None => !plain_like(*like),
+            },
+    )]
+    pub(super) fn one_plain_of(&self, like: &Like) -> Option<String> {
+        match self.strings(&like.patterns) {
+            Some(texts) => {
+                let one = one_plain(texts.as_slice(), like.is_regex);
+                proof! {
+                    let read = meaning::pattern_texts(*like);
+                    assert forall|i: int| 0 <= i < texts@.len() implies (#[trigger] read[i]) == texts@[i]@ by {
+                        assert(meaning::text_literal(like.patterns@[i]) == Some(texts@[i]@));
+                    }
+                    assert(read.len() == texts@.len());
+                    if plain_like(*like) {
+                        assert forall|i: int| 0 <= i < texts@.len() implies (#[trigger] texts@[i])@ == texts@[0]@ by {
+                            assert(read[i] == read[0]);
+                        }
+                    }
+                }
+                one
+            }
+            None => None,
         }
     }
 
@@ -732,8 +782,7 @@ impl Lower<'_> {
     }
 
     /// A `LIKE` of patterns that the engine cannot read: a box.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -741,8 +790,15 @@ impl Lower<'_> {
     fn like_computed(&mut self, expr: &Expr, like: &Like, of: Val, stands: Stands) -> Predicate {
         let mut args = vec![of.term];
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= like.patterns@.len(),
+                keeps(*old(self), *self),
+            decreases like.patterns@.len() - i,
+        ))]
         while i < like.patterns.len() {
-            args.push(self.value(&like.patterns[i], stands).term);
+            let pattern = self.value(&like.patterns[i], stands);
+            args.push(pattern.term);
             i += 1;
         }
         let of = pure(if like.is_regex { "RLIKE" } else { "LIKE" }, args);
@@ -997,15 +1053,15 @@ fn asked_like(read: Val, regex: bool, kept: &[String]) -> Predicate {
 
 /// `LIKE` of patterns that the automaton of the engine does not tell: a box of the
 /// value and the patterns.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        true,
-)]
+#[verus_verify]
 fn like_unread(of: Val, like: &Like, patterns: &[String]) -> Predicate {
     let mut args = vec![of.term];
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
         args.push(Term::text(&patterns[i]));
         i += 1;

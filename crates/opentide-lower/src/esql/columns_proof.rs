@@ -317,7 +317,7 @@ pub(super) proof fn lemma_flat_reads(row: Record, name: Text)
 }
 
 /// What a filter by the names of a row leaves.
-proof fn lemma_filter_names(row: Record, f: spec_fn((Text, Value)) -> bool)
+pub(super) proof fn lemma_filter_names(row: Record, f: spec_fn((Text, Value)) -> bool)
     requires
         flat_row(row),
     ensures
