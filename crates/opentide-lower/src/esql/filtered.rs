@@ -4,7 +4,7 @@
 //!
 //! [`Lower::where_stage`] is proved against `stages::where_command`, in the frame of
 //! `staged`.
-use opentide_esql::reading::Expr;
+use opentide_esql::reading::{Expr, Stats};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -31,9 +31,45 @@ impl Lower<'_> {
             r ==> cols_of(self.env).known.contains_key("_ignored"@),
     )]
     pub(super) fn reads_index(&self, cond: &Expr, pipe: &Pipe) -> bool {
-        self.env.columns.get("_ignored").is_some()
-            && pipe.most.is_none()
-            && self.names_ignored(cond)
+        self.holds_ignored(pipe) && self.names_ignored(cond)
+    }
+
+    /// Whether the rows are still those of the index, with an `_ignored` that may hold a
+    /// list: a `MV_EXPAND` or a `STATS` makes a column with one value of it.
+    #[verus_spec(r =>
+        ensures
+            r ==> cols_of(self.env).known.contains_key("_ignored"@),
+    )]
+    fn holds_ignored(&self, pipe: &Pipe) -> bool {
+        match self.env.columns.get("_ignored") {
+            Some(column) => !column.one && pipe.most.is_none(),
+            None => false,
+        }
+    }
+
+    /// Whether Elasticsearch may run the `WHERE`s of the aggregates on the index, as
+    /// [`Self::reads_index`] says: it does where there is no `BY` and each aggregate has
+    /// one, for what they share (measured on 9.5.6, also of `INLINE STATS`).
+    #[verus_spec(r =>
+        ensures
+            r ==> cols_of(self.env).known.contains_key("_ignored"@),
+    )]
+    pub(super) fn counts_index(&self, of: &Stats, pipe: &Pipe) -> bool {
+        self.holds_ignored(pipe) && of.by.is_empty() && self.filters_ignored(of)
+    }
+
+    /// Whether each aggregate has a `WHERE`, and one is written with `_ignored`.
+    // unproved(no-promise): what it finds decides only whether the engine is asked.
+    #[verus_verify(external_body)]
+    fn filters_ignored(&self, of: &Stats) -> bool {
+        let mut names = false;
+        for field in &of.gives {
+            let Some(only) = &field.only else {
+                return false;
+            };
+            names |= self.names_ignored(only);
+        }
+        names
     }
 
     /// Whether a condition is written with `_ignored`.

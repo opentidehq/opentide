@@ -40,6 +40,5 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box SPACE (unsupported)
      1  box SUBSTRING (unsupported)
      1  box TOP (unsupported)
-     1  box WHERE _ignored == "process.command_line" (unsupported)
      1  box _ignored (closed)
      1  box _score (closed)

@@ -7,7 +7,10 @@
 //! of `stages` one after the other ([`led_by`]), each up to how a column is stored. What a
 //! command's own proof asks of its rows and of the engine is a premise here too
 //! ([`is_ready`]). It is asked of plans that give what the commands before say
-//! ([`has_been`]), so no other plan makes the claim empty.
+//! ([`has_been`]), so no other plan makes the claim empty. Two things are only said to
+//! exist, not which they are: the `flags` of an `EVAL` or a `SORT`, of which columns hold no
+//! list, and the reasons a lowering had given before a command (`named`). A premise is asked
+//! of them as they are found, and nothing here says that they are the ones the code took.
 //!
 //! After a `STATS` the commands are proved that need no tidy rows ([`is_sayable_after`]), as
 //! the contract of [`Lower::stats`] does not say that its rows are
@@ -104,7 +107,7 @@ pub(super) ghost struct Way {
 }
 
 /// Whether the query knows `_ignored`, of which a `WHERE` may be asked of the engine
-/// ([`Lower::reads_index`]).
+/// ([`Lower::reads_index`], [`Lower::counts_index`]).
 pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
     cols_of(l.env).known.contains_key("_ignored"@)
 }
@@ -168,7 +171,8 @@ pub(super) open spec fn is_sayable_after(l: Lower<'_>, does: Does) -> bool {
         Does::Where(c) => proved(c) && !knows_ignored(l),
         Does::Eval(_) => true,
         Does::Limit(c, keys) => keys@.len() == 0 && is_limit(l, c, keys@),
-        Does::Stats(of) => !of.is_inline && !l.env.series && stats_named::all_named(l.text@, of),
+        Does::Stats(of) => !of.is_inline && !l.env.series && !knows_ignored(l)
+            && stats_named::all_named(l.text@, of),
         _ => false,
     }
 }
@@ -1394,6 +1398,14 @@ impl Lower<'_> {
                     }
                 }
                 r
+            }
+            Does::Stats(of) if self.counts_index(of, pipe) => {
+                self.carried.clear();
+                pipe.order.clear();
+                if !of.is_inline {
+                    pipe.most = Some(1);
+                }
+                self.stats_asked(step.at, of, plan)
             }
             Does::Stats(of) if !of.is_inline => {
                 let r = self.stats_stage(plan, step.at, of, pipe);
