@@ -88,7 +88,6 @@ impl Lowerer<'_> {
             "selfJoinFilter" => self.self_join_filter(call, flow, at, None),
             "match" => self.match_table(call, flow, at, None),
             "matchAsArray" => self.match_array(call, flow, at, None),
-            "defineTable" => self.define_table(call, flow, at),
             _ => self.read_file(call, flow, at),
         }
     }

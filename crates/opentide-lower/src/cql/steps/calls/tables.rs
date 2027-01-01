@@ -1,12 +1,12 @@
-//! `defineTable()` without `start` or `end`: the events go on as they are, or it is a box.
+//! `defineTable()`: the events go on as they are, or it is a box.
 //!
 //! "Executes a subquery that generates an in-memory, ad-hoc table based on its results" and
 //! "Must Come Before Main query" (functions-definetable). The usual form (`query`, `name` and
 //! `include`) is lowered and proved here: the stage changes no event, and its subquery is one
-//! that the pages read, one call deeper. Which rows the table has is said where a function
-//! reads it, and those (`match()`, `readFile()`) are not proved yet. Every other call without
-//! `start` and `end` is a box, and no lookup file is meant where its name is read. A call with
-//! a window of its own is left to `join_entry`.
+//! that the pages read, one call deeper. The subquery may give `start` and `end`
+//! ([`windows`](super::windows)). Which rows the table has is said where a function reads
+//! it, and those (`match()`, `readFile()`) are not proved yet. Every other call is a box,
+//! and no lookup file is meant where its name is read.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -246,7 +246,7 @@ impl Lowerer<'_> {
         flow
     }
 
-    /// `defineTable()` without a window of its own. Whether the call is one; where it is not,
+    /// `defineTable()`. Whether the call is one; where it is not,
     /// the flow and the plans are as they were.
     #[verus_spec(r =>
         requires
@@ -266,10 +266,7 @@ impl Lowerer<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn define_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        if call.name.as_str() != "defineTable"
-            || call.get("start").is_some()
-            || call.get("end").is_some()
-        {
+        if call.name.as_str() != "defineTable" {
             return false;
         }
         if !self.define_usual(call, flow, at) {
@@ -360,7 +357,7 @@ impl Lowerer<'_> {
             let ghost (was, had) = (flow.may(), self.plans());
             let ghost args = args_of(*call);
         }
-        let parameters = ["query", "name", "include"];
+        let parameters = ["query", "name", "include", "start", "end"];
         if call.name.as_str() != "defineTable"
             || call.stray
             || self.depth >= DEPTH / 4
@@ -394,7 +391,9 @@ impl Lowerer<'_> {
             return false;
         }
 
-        let mut sub = self.subquery_flow(pipeline.at);
+        let Some(mut sub) = self.source_flow(call, pipeline.at) else {
+            return false;
+        };
         self.depth += 1;
         self.pipeline(pipeline, &mut sub);
         self.depth -= 1;

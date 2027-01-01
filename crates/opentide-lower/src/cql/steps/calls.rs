@@ -29,6 +29,7 @@ mod tables;
 mod ungrouped;
 mod unmatched;
 mod usual_words;
+mod windows;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;

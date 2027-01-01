@@ -7,8 +7,9 @@
 //! adds no column, so what it writes for `include` is disregarded, as the page's own example
 //! writes one. The arguments are read in [`joined_args`](super::joined_args), the nodes are
 //! built in [`joined_nodes`](super::joined_nodes), and what the module then gives is proved
-//! in [`flow::joins_pairs`](super::super::super::flow::joins_pairs). A call with `start`,
-//! `end`, `repo`, `view` or `live`, and a subquery that is not in braces, is left to the
+//! in [`flow::joins_pairs`](super::super::super::flow::joins_pairs). The events that the
+//! subquery reads, with `start` and `end`, are those of [`windows`](super::windows). A call
+//! with `repo`, `view` or `live`, and a subquery that is not in braces, is left to the
 //! vendor.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
@@ -463,7 +464,7 @@ impl Lowerer<'_> {
         let Some(pipeline) = in_braces(query_arg) else {
             return false;
         };
-        let Some(mut sub) = self.of_subquery(call, pipeline.at) else {
+        let Some(mut sub) = self.source_flow(call, pipeline.at) else {
             return false;
         };
         proof_decl! { let ghost source = sub.may(); }
