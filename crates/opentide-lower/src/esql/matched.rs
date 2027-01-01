@@ -25,13 +25,13 @@ use super::once::{bound, held_one};
 use super::value::{Ty, Val, address, network, number};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Op, Predicate, Term};
-use crate::index::test as index_test;
+use crate::form::{Constant, Op, Predicate, Term};
+use crate::index::{any_of, during, test as index_test};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::worded;
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says};
-use crate::texts::time::instant;
+use crate::texts::time::{Date, date, dated, instant};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{as_known, comes_to, lemma_settle_exact, may_be, only};
 #[cfg(verus_keep_ghost)]
@@ -238,7 +238,7 @@ impl Lower<'_> {
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     fn direct(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
-        if !network(says) && instant(says).is_none() {
+        if !network(says) && instant(says).is_none() && !is_far(says) {
             // The value is written once where it is large: a match writes it four times.
             let (of, kept) = held_one(of);
             let r = self.either(&of, query, says, phrase);
@@ -264,11 +264,15 @@ impl Lower<'_> {
         if boolean_written(says).is_some() && !matches!(says, "true" | "false") {
             values.pop();
         }
-        if let Some((n, _)) = number(says) {
+        if let Some(n) = number(says).map(|(n, _)| n).or_else(|| large(says)) {
             values.push(Term::constant(n));
         }
         let why = self.unknown("mapping", of.column());
-        let equal = any(of, Op::Eq(None), values);
+        let mut equal = vec![any(of, Op::Eq(None), values)];
+        if let Some((from, to)) = milliseconds(says) {
+            equal.push(during(&of.term, from, to));
+        }
+        let equal = any_of(equal);
         Predicate::open(&why, equal, words(of, says, phrase))
     }
 
@@ -332,6 +336,52 @@ impl Lower<'_> {
             Some(r)
         }
     }
+}
+
+/// Whether a text is a day that no module can write a time of, `1600-01-01`: only the
+/// index knows whether a date is on it. A year alone is far more often a number.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_far(says: &str) -> bool {
+    dated(says) && matches!(date(says), Some(Date::Beyond(_)))
+}
+
+/// The number that digits write which no `long` holds, as the nearest double: what an
+/// event has of a `double`, and of an `unsigned_long` above 2^63, where no module has a
+/// whole number so large.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn large(says: &str) -> Option<Constant> {
+    let digits = says.strip_prefix(['-', '+']).unwrap_or(says);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let of = says.parse::<f64>().ok().filter(|of| of.is_finite())?;
+    Some(Constant::Real(of))
+}
+
+/// The millisecond that a text is beside a date, whose format takes the milliseconds of
+/// the epoch too (`strict_date_optional_time||epoch_millis`): digits, with a fraction or
+/// not. A `date` holds no part of a millisecond, so a fraction finds all of it; a
+/// `date_nanos` that does is found by that fraction alone, which this leaves out. A number
+/// before 1973 is far more often a number, which `Literal::beside` says of Lucene's.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn milliseconds(says: &str) -> Option<(i64, i64)> {
+    let (whole, fraction) = says.split_once('.').unwrap_or((says, ""));
+    if !whole
+        .bytes()
+        .chain(fraction.bytes())
+        .all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let ms = whole
+        .parse::<i64>()
+        .ok()
+        .filter(|ms| *ms >= 100_000_000_000)?;
+    let from = ms.checked_mul(1_000_000)?;
+    Some((from, from.checked_add(1_000_000)?))
 }
 
 /// Whether any value of a field passes a test: false where it has none.
@@ -477,7 +527,8 @@ fn stands_at(text: &str, from: usize, says: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ecs_is_text, quotes, stands_at};
+    use super::{ecs_is_text, is_far, large, milliseconds, quotes, stands_at};
+    use crate::form::Constant;
 
     /// What `quotes` is taken to say of a string's opening.
     #[test]
@@ -507,5 +558,67 @@ mod tests {
         assert!(!ecs_is_text("event.action"));
         assert!(!ecs_is_text("process.pid"));
         assert!(!ecs_is_text("no.such.field"));
+    }
+
+    /// The milliseconds of the epoch that Elasticsearch 9.5.6 reads beside a date,
+    /// and the texts it does not.
+    #[test]
+    fn digits_are_a_millisecond_of_the_epoch() {
+        let first = (1_700_000_000_000_000_000, 1_700_000_000_001_000_000);
+        for says in [
+            "1700000000000",
+            "001700000000000",
+            "1700000000000.",
+            "1700000000000.5",
+        ] {
+            assert_eq!(milliseconds(says), Some(first), "{says}");
+        }
+        assert_eq!(
+            milliseconds("100000000000").map(|(from, _)| from),
+            Some(100_000_000_000_000_000)
+        );
+        for says in [
+            "",
+            ".",
+            "99999999999",
+            "+1700000000000",
+            "-1700000000000",
+            "1700000000000,5",
+            "1700000000000.5.5",
+            "1.7e12",
+            // Past every time of a module.
+            "9223372036855",
+            "9223372036854775808",
+        ] {
+            assert_eq!(milliseconds(says), None, "{says}");
+        }
+    }
+
+    #[test]
+    fn digits_past_every_long_are_the_nearest_double() {
+        for (says, of) in [
+            ("9223372036854775808", 9_223_372_036_854_775_808.0),
+            ("+9223372036854775808", 9_223_372_036_854_775_808.0),
+            ("-10000000000000000000", -1e19),
+        ] {
+            assert!(
+                matches!(large(says), Some(Constant::Real(x)) if x.to_bits() == f64::to_bits(of)),
+                "{says}"
+            );
+        }
+        for says in ["", "-", "1e19", "99999999999999999999.0", "--1", "a"] {
+            assert!(large(says).is_none(), "{says}");
+        }
+        assert!(large(&"9".repeat(400)).is_none());
+    }
+
+    #[test]
+    fn a_day_past_every_time_is_far_and_a_year_alone_is_not() {
+        for says in ["1600-01-01", "2500-01-01", "1600-01-01T10:00:00Z"] {
+            assert!(is_far(says), "{says}");
+        }
+        for says in ["1600", "4625", "2023-11-14", "1600-13-01", "now", "a"] {
+            assert!(!is_far(says), "{says}");
+        }
     }
 }
