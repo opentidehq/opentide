@@ -36,8 +36,28 @@ opentide deploy --strategy RELEASE --prune
 - A tenant you made `manual`, when the rule did not name it.
 - A dropped tenant that reaches the same backend as one still selected.
 - A file with no `configurations`, an empty platform block, or a `tenants` that is not a list of names.
+- A rule that [another workspace of the repository](#several-workspaces-in-one-repository) deploys to the same backend.
 
 To take a rule off every platform, write `configurations: {}`. `--prune` with a `PREVIEW`-only run, `--uuid` or `--file` is a usage error (exit `2`).
+
+### Several workspaces in one repository
+
+A repository may hold several workspaces, such as `a/` and `b/`. Before `b/` retires a rule from a tenant, it reads the others. It keeps the rule, with a warning, when `a/` holds it and one of the tenants its file selects there reaches the same backend. This covers a rule that you moved from `b/` to `a/`, and a copy both keep.
+
+A copy for another backend does not count. Backends are compared by the tenants' `setup` (address, account, organization), never by tenant name.
+
+The rule also stays when opentide cannot tell:
+
+| The other workspace | What to do |
+|---------------------|------------|
+| A `setup` variable that tells the backends apart is not set in this run | Nothing, if they are one backend. Else set it in the job |
+| An object file of it does not load, so it may hold any rule | Fix the file |
+| Its configuration does not load | Fix it |
+| Committed configuration files are not in the work tree (a sparse checkout) | Check them out |
+
+Once `a/` has deployed a moved rule, remove the tenant's entry from `b/.opentide/states/deployment/<uuid>.json`. That ends the warning.
+
+opentide finds the other workspaces in the checked-out commit: every folder with `.opentide/configurations/`, and the workspaces directly inside one.
 
 ### What opentide can retire
 
