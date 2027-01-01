@@ -8,8 +8,9 @@
 use opentide_semantics::env::{self, Env, Fate, Scope, Stop, taken_if};
 use opentide_semantics::function::{group_text, numbered_group};
 use opentide_semantics::lazy::{
-    Bit, bit_text, body, escaped, held, holds_parts, is_first, lazy_text, lemma_captured,
-    lemma_matched, number_of_bit, reaches, sign_of, sooner,
+    Bit, Must, bit_text, body, ends_solid, escaped, has_solid, held, holds_parts, is_first,
+    is_group, lazy_text, lemma_captured, lemma_matched, longer_first, meets, number_of_bit,
+    reaches, sign_of, sooner,
 };
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
@@ -21,7 +22,9 @@ use opentide_semantics::words::{Case, Dialect, Elements, Span};
 use vstd::prelude::*;
 
 use super::meaning::tables::parsed::{
-    before, covers_all, has_match, is_match, is_split, may_stop, reads,
+    allowed_there, before, begins_first, covers_all, ends_in_no_space_character, has_match,
+    has_no_space_character, is_cut, is_match, is_scanned, is_split, may_stop,
+    must_end_without_space, must_have_no_space, reads, scanned_type, texts_from, typed_fit,
 };
 use super::meaning::texts::text_of as meant;
 use super::texts::first_group;
@@ -54,16 +57,33 @@ pub(in crate::kql) open spec fn all_plain(parts: Seq<Piece>) -> bool {
 }
 
 /// What a piece is of a regular expression.
-pub(in crate::kql) open spec fn bit_of(of: Piece) -> Bit {
+/// `must` is what a column has to be.
+pub(in crate::kql) open spec fn bit_of(of: Piece, must: Must) -> Bit {
     match of {
         Piece::Text(t) => Bit::Letters(t@),
-        Piece::Column(..) => Bit::Held,
+        Piece::Column(..) => Bit::Held(must),
         _ => Bit::Any,
     }
 }
 
+/// The same of the piece at `i`, which what stands behind it shapes.
+pub(in crate::kql) open spec fn bit_at(parts: Seq<Piece>, i: int) -> Bit {
+    bit_of(parts[i], must_of(parts, i))
+}
+
+/// What the text of the piece at `i` has to be, as the expression has it.
+pub(in crate::kql) open spec fn must_of(parts: Seq<Piece>, i: int) -> Must {
+    if must_end_without_space(parts, i) {
+        Must::EndsSolid
+    } else if must_have_no_space(parts, i) {
+        Must::HasSolid
+    } else {
+        Must::Any
+    }
+}
+
 pub(in crate::kql) open spec fn bits_of(parts: Seq<Piece>) -> Seq<Bit> {
-    parts.map_values(|p: Piece| bit_of(p))
+    Seq::new(parts.len(), |i: int| bit_at(parts, i))
 }
 
 /// Whether the match may begin anywhere: a text is first.
@@ -77,6 +97,17 @@ pub(in crate::kql) open spec fn all_bits(parts: Seq<Piece>) -> Seq<Bit> {
         seq![Bit::Any] + bits_of(parts)
     } else {
         bits_of(parts)
+    }
+}
+
+/// What is written of it when the first `n` pieces are.
+pub(in crate::kql) open spec fn first_bits(parts: Seq<Piece>, n: int) -> Seq<Bit> {
+    if n == 0 {
+        Seq::empty()
+    } else if is_sought(parts) {
+        all_bits(parts).take(n + 1)
+    } else {
+        all_bits(parts).take(n)
     }
 }
 
@@ -112,8 +143,59 @@ spec fn splits(parts: Seq<Piece>, closed: bool, s: Text, at: int, of: Seq<Text>)
     &&& forall|i: int|
         0 <= i < parts.len() ==> match #[trigger] parts[i] {
             Piece::Text(t) => of[i] == t@,
-            _ => true,
+            _ => allowed_there(parts, i, of[i]),
         }
+}
+
+/// A bit takes what the meaning allows there.
+proof fn lemma_meets(parts: Seq<Piece>, i: int, of: Text)
+    requires
+        0 <= i < parts.len(),
+        !(parts[i] is Text),
+    ensures
+        meets(bit_at(parts, i), of) == allowed_there(parts, i, of),
+{
+    assert(has_solid(of) == has_no_space_character(of)) by {
+        if has_solid(of) {
+            let k = choose|k: int| 0 <= k < of.len() && #[trigger] of[k] != ' ';
+            assert(has_no_space_character(of));
+        }
+        if has_no_space_character(of) {
+            let k = choose|k: int| 0 <= k < of.len() && #[trigger] of[k] != ' ';
+            assert(has_solid(of));
+        }
+    }
+    assert(ends_solid(of) == ends_in_no_space_character(of));
+}
+
+/// The texts from a piece on are those from it in the pieces behind the first.
+proof fn lemma_texts_skipped(parts: Seq<Piece>, i: int)
+    requires
+        0 <= i,
+        parts.len() > 0,
+    ensures
+        texts_from(parts.skip(1), i) == texts_from(parts, i + 1),
+    decreases parts.len() - i,
+{
+    let more = parts.skip(1);
+    if i < more.len() {
+        assert(more[i] == parts[i + 1]);
+        lemma_texts_skipped(parts, i + 1);
+    }
+}
+
+/// The same of a piece and of it further on.
+proof fn lemma_must_skipped(parts: Seq<Piece>, i: int)
+    requires
+        0 <= i < parts.len() - 1,
+    ensures
+        bit_at(parts.skip(1), i) == bit_at(parts, i + 1),
+        forall|of: Text| #[trigger]
+            allowed_there(parts.skip(1), i, of) == allowed_there(parts, i + 1, of),
+{
+    let more = parts.skip(1);
+    assert(more[i] == parts[i + 1]);
+    lemma_texts_skipped(parts, i + 1);
 }
 
 /// What covers a text begins with its start, and the rest covers what is left.
@@ -167,8 +249,17 @@ proof fn lemma_splits(parts: Seq<Piece>, closed: bool, s: Text, at: nat, of: Seq
             let more = parts.skip(1);
             let rest = of.skip(1);
             let n = of[0].len();
+            assert forall|i: int| 0 <= i < more.len() implies #[trigger] bit_at(more, i) == bit_at(
+                parts,
+                i + 1,
+            ) by {
+                lemma_must_skipped(parts, i);
+            }
             assert(bits.skip(1) =~= bits_of(more));
-            assert(bits[0] == bit_of(parts[0]));
+            assert(bits[0] == bit_at(parts, 0));
+            if !(parts[0] is Text) {
+                lemma_meets(parts, 0, of[0]);
+            }
             assert(of.drop_first() =~= rest);
             assert(of.flatten() == of[0] + rest.flatten());
             let left = s.skip(at as int);
@@ -181,21 +272,23 @@ proof fn lemma_splits(parts: Seq<Piece>, closed: bool, s: Text, at: nat, of: Seq
                 if reaches(bits, closed, s, at, of) {
                     assert forall|i: int| 0 <= i < parts.len() implies match #[trigger] parts[i] {
                         Piece::Text(t) => of[i] == t@,
-                        _ => true,
+                        _ => allowed_there(parts, i, of[i]),
                     } by {
                         if i > 0 {
                             assert(more[i - 1] == parts[i]);
                             assert(rest[i - 1] == of[i]);
+                            lemma_must_skipped(parts, i - 1);
                         }
                     }
                 }
                 if splits(parts, closed, s, at as int, of) {
                     assert forall|i: int| 0 <= i < more.len() implies match #[trigger] more[i] {
                         Piece::Text(t) => rest[i] == t@,
-                        _ => true,
+                        _ => allowed_there(more, i, rest[i]),
                     } by {
                         assert(more[i] == parts[i + 1]);
                         assert(rest[i] == of[i + 1]);
+                        lemma_must_skipped(parts, i);
                     }
                 }
             } else {
@@ -206,17 +299,21 @@ proof fn lemma_splits(parts: Seq<Piece>, closed: bool, s: Text, at: nat, of: Seq
     }
 }
 
-/// The first part that differs says which of two comes first.
-proof fn lemma_sooner(a: Seq<Text>, b: Seq<Text>, i: int)
+/// The first part that differs says which of two comes first, where each bit up to it is tried
+/// from short to long.
+proof fn lemma_sooner(bits: Seq<Bit>, a: Seq<Text>, b: Seq<Text>, i: int)
     requires
         0 <= i < a.len(),
         i < b.len(),
+        i < bits.len(),
+        forall|k: int| 0 <= k <= i ==> !longer_first(#[trigger] bits[k]),
         a[i].len() < b[i].len(),
         forall|k: int| 0 <= k < i ==> (#[trigger] a[k]).len() == b[k].len(),
     ensures
-        sooner(a, b),
+        sooner(bits, a, b),
     decreases i,
 {
+    assert(!longer_first(bits[0]));
     if i > 0 {
         assert(a[0].len() == b[0].len());
         let (x, y) = (a.skip(1), b.skip(1));
@@ -224,7 +321,11 @@ proof fn lemma_sooner(a: Seq<Text>, b: Seq<Text>, i: int)
             assert(x[k] == a[k + 1]);
             assert(y[k] == b[k + 1]);
         }
-        lemma_sooner(x, y, i - 1);
+        let rest = bits.skip(1);
+        assert forall|k: int| 0 <= k <= i - 1 implies !longer_first(#[trigger] rest[k]) by {
+            assert(rest[k] == bits[k + 1]);
+        }
+        lemma_sooner(rest, x, y, i - 1);
     }
 }
 
@@ -275,12 +376,15 @@ proof fn lemma_before(parts: Seq<Piece>, p: Text, o: Seq<Text>, pre: Text, of: S
         before(p, o, pre, of),
         o.len() == of.len(),
         is_sought(parts) || pre.len() == 0,
+        o.len() == parts.len(),
     ensures
-        sooner(joined(parts, p, o), joined(parts, pre, of)),
+        sooner(all_bits(parts), joined(parts, p, o), joined(parts, pre, of)),
 {
+    let bits = all_bits(parts);
+    assert forall|k: int| 0 <= k < bits.len() implies !longer_first(#[trigger] bits[k]) by {}
     let (a, b) = (joined(parts, p, o), joined(parts, pre, of));
     if p.len() < pre.len() {
-        lemma_sooner(a, b, 0);
+        lemma_sooner(bits, a, b, 0);
     } else {
         let i = choose|i: int|
             0 <= i < o.len() && i < of.len() && (#[trigger] o[i]).len() < of[i].len() && forall|
@@ -295,9 +399,9 @@ proof fn lemma_before(parts: Seq<Piece>, p: Text, o: Seq<Text>, pre: Text, of: S
                 }
             }
             assert(a[i + 1] == o[i] && b[i + 1] == of[i]);
-            lemma_sooner(a, b, i + 1);
+            lemma_sooner(bits, a, b, i + 1);
         } else {
-            lemma_sooner(a, b, i);
+            lemma_sooner(bits, a, b, i);
         }
     }
 }
@@ -325,6 +429,27 @@ proof fn lemma_all_read(parts: Seq<Piece>, of: Seq<Text>, relaxed: bool)
     }
 }
 
+/// No column of such a pattern is of a type that is scanned.
+proof fn lemma_plain_fit(parts: Seq<Piece>, s: Text, relaxed: bool, pre: Text, of: Seq<Text>)
+    requires
+        all_plain(parts),
+    ensures
+        typed_fit(s, parts, relaxed, pre, of),
+{
+    assert forall|i: int|
+        #![trigger is_scanned(parts, i, relaxed)]
+        !is_scanned(parts, i, relaxed) by {
+        if 0 <= i < parts.len() {
+            assert(is_plain(parts[i]));
+        }
+    }
+    assert forall|i: int| #![trigger is_cut(parts, i, relaxed)] !is_cut(parts, i, relaxed) by {
+        if 0 <= i < parts.len() {
+            assert(is_plain(parts[i]));
+        }
+    }
+}
+
 /// It is the match, and each column has what the expression holds of it.
 proof fn lemma_is_match(parts: Seq<Piece>, s: Text, o: Seq<Text>, relaxed: bool)
     requires
@@ -349,9 +474,27 @@ proof fn lemma_is_match(parts: Seq<Piece>, s: Text, o: Seq<Text>, relaxed: bool)
     assert(joined(parts, pre, of) =~= o);
     lemma_joined(parts, s, pre, of);
     lemma_all_read(parts, of, relaxed);
+    lemma_plain_fit(parts, s, relaxed, pre, of);
+    // Relaxed, what begins earlier comes before.
     assert forall|p: Text, x: Seq<Text>|
         #![trigger is_split(s, parts, p, x)]
-        is_split(s, parts, p, x) && reads(parts, x, relaxed) implies !before(p, x, pre, of) by {
+        is_split(s, parts, p, x) implies pre.len() <= p.len() by {
+        if p.len() < pre.len() {
+            assert(before(p, x, pre, of));
+            assert(is_sought(parts) || p.len() == 0);
+            lemma_joined(parts, s, p, x);
+            lemma_before(parts, p, x, pre, of);
+            assert(reaches(all_bits(parts), is_closed(parts), s, 0, joined(parts, p, x)));
+        }
+    }
+    assert(begins_first(s, parts, relaxed, pre));
+    assert forall|p: Text, x: Seq<Text>|
+        #![trigger is_split(s, parts, p, x)]
+        is_split(s, parts, p, x) && typed_fit(s, parts, relaxed, p, x) && reads(
+            parts,
+            x,
+            relaxed,
+        ) implies !before(p, x, pre, of) by {
         if before(p, x, pre, of) {
             assert(is_sought(parts) || p.len() == 0);
             lemma_joined(parts, s, p, x);
@@ -376,6 +519,22 @@ proof fn lemma_taken_in(parts: Seq<Piece>, s: Text, pre: Text, of: Seq<Text>)
     assert(more.flatten() == more[0] + of.skip(1).flatten());
     assert(of.flatten() == of[0] + of.skip(1).flatten());
     assert(Seq::empty() + more.flatten() =~= pre + of.flatten());
+    assert forall|i: int| 0 <= i < parts.len() implies match #[trigger] parts[i] {
+        Piece::Text(t) => more[i] == t@,
+        _ => allowed_there(parts, i, more[i]),
+    } by {
+        if i > 0 {
+            assert(more[i] == of[i]);
+        } else if !(parts[i] is Text) {
+            if has_no_space_character(of[0]) {
+                let k = choose|k: int| 0 <= k < of[0].len() && #[trigger] of[0][k] != ' ';
+                assert(more[0][pre.len() + k] == of[0][k]);
+            }
+            if ends_in_no_space_character(of[0]) {
+                assert(more[0].last() == of[0].last());
+            }
+        }
+    }
 }
 
 /// A text with a match is one that the expression finds something in.
@@ -400,7 +559,7 @@ proof fn lemma_match_reaches(parts: Seq<Piece>, s: Text, relaxed: bool)
 // ------------------------------------------------------------------ the groups
 proof fn lemma_held_more(bits: Seq<Bit>, last: Bit)
     ensures
-        held(bits.push(last)) == held(bits) + if last is Held {
+        held(bits.push(last)) == held(bits) + if is_group(last) {
             1nat
         } else {
             0
@@ -417,6 +576,27 @@ proof fn lemma_held_more(bits: Seq<Bit>, last: Bit)
     }
 }
 
+/// Only which bits are groups counts.
+proof fn lemma_held_same(a: Seq<Bit>, b: Seq<Bit>)
+    requires
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> is_group(#[trigger] a[i]) == is_group(b[i]),
+    ensures
+        held(a) == held(b),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let (x, y) = (a.skip(1), b.skip(1));
+        assert forall|i: int| 0 <= i < x.len() implies is_group(#[trigger] x[i]) == is_group(
+            y[i],
+        ) by {
+            assert(is_group(a[i + 1]) == is_group(b[i + 1]));
+        }
+        lemma_held_same(x, y);
+        assert(is_group(a[0]) == is_group(b[0]));
+    }
+}
+
 /// There are as many groups as columns.
 proof fn lemma_held_named(parts: Seq<Piece>)
     ensures
@@ -428,8 +608,12 @@ proof fn lemma_held_named(parts: Seq<Piece>)
     if parts.len() > 0 {
         let less = parts.drop_last();
         lemma_held_named(less);
-        assert(bits =~= bits_of(less).push(bit_of(parts.last())));
-        lemma_held_more(bits_of(less), bit_of(parts.last()));
+        let last = bit_at(parts, parts.len() - 1);
+        assert forall|i: int| 0 <= i < bits.len() implies is_group(#[trigger] bits[i]) == is_group(
+            bits_of(less).push(last)[i],
+        ) by {}
+        lemma_held_same(bits, bits_of(less).push(last));
+        lemma_held_more(bits_of(less), last);
     }
     assert((seq![Bit::Any] + bits).skip(1) =~= bits);
 }
@@ -451,10 +635,13 @@ proof fn lemma_group_number(parts: Seq<Piece>, i: int)
     let bits = bits_of(parts);
     let less = parts.take(i);
     lemma_held_named(less);
-    assert(bits.take(i) =~= bits_of(less));
+    assert forall|k: int| 0 <= k < i implies is_group(#[trigger] bits.take(i)[k]) == is_group(
+        bits_of(less)[k],
+    ) by {}
+    lemma_held_same(bits.take(i), bits_of(less));
     if is_sought(parts) {
         let all = all_bits(parts).take(i + 1);
-        assert(all.skip(1) =~= bits_of(less));
+        assert(all.skip(1) =~= bits.take(i));
         assert(all[0] is Any);
     }
 }
@@ -465,35 +652,24 @@ pub(in crate::kql) proof fn lemma_one_more_bit(parts: Seq<Piece>, n: int)
     requires
         0 <= n < parts.len(),
     ensures
-        body(all_bits(parts.take(n + 1)), false) == body(all_bits(parts.take(n)), false) + (if n
-            == 0 && parts[0] is Text {
+        body(first_bits(parts, n + 1), false) == body(first_bits(parts, n), false) + (if n == 0
+            && parts[0] is Text {
             bit_text(Bit::Any)
         } else {
             Seq::empty()
-        }) + bit_text(bit_of(parts[n])),
+        }) + bit_text(bit_at(parts, n)),
 {
-    let (less, more) = (parts.take(n), parts.take(n + 1));
-    let last = bit_of(parts[n]);
-    assert(more[n] == parts[n]);
-    assert(bits_of(more) =~= bits_of(less).push(last));
-    if n == 0 {
-        assert(all_bits(less) =~= Seq::empty());
-        if parts[0] is Text {
-            assert(all_bits(more) =~= Seq::empty().push(Bit::Any).push(last));
-            lemma_body_more(Seq::empty(), Bit::Any);
-            lemma_body_more(Seq::empty().push(Bit::Any), last);
-        } else {
-            assert(all_bits(more) =~= Seq::empty().push(last));
-            lemma_body_more(Seq::empty(), last);
-        }
-        assert(body(Seq::empty(), false) =~= Seq::empty());
+    let last = bit_at(parts, n);
+    let (less, more) = (first_bits(parts, n), first_bits(parts, n + 1));
+    if n == 0 && is_sought(parts) {
+        assert(more =~= Seq::empty().push(Bit::Any).push(last));
+        lemma_body_more(Seq::empty(), Bit::Any);
+        lemma_body_more(Seq::empty().push(Bit::Any), last);
     } else {
-        assert(less[0] == more[0]);
-        assert(all_bits(more) =~= all_bits(less).push(last));
-        lemma_body_more(all_bits(less), last);
+        assert(more =~= less.push(last));
+        lemma_body_more(less, last);
     }
-    assert(body(all_bits(more), false) =~= body(all_bits(less), false) + (if n == 0
-        && parts[0] is Text {
+    assert(body(more, false) =~= body(less, false) + (if n == 0 && parts[0] is Text {
         bit_text(Bit::Any)
     } else {
         Seq::empty()
@@ -977,6 +1153,7 @@ pub(in crate::kql) proof fn lemma_captures(parts: Seq<Piece>, s: Text, relaxed: 
         ) matches Some(all) && all.len() > 0 && exists|pre: Text, of: Seq<Text>| #[trigger]
             is_match(s, parts, relaxed, pre, of) && holds_columns(parts, all[0].groups, of),
 {
+    hide(is_match);
     let (bits, closed) = (all_bits(parts), is_closed(parts));
     lemma_tests(parts, s, relaxed, Asks::First);
     lemma_captured(bits, closed, s);
@@ -1003,7 +1180,7 @@ pub(in crate::kql) proof fn lemma_captures(parts: Seq<Piece>, s: Text, relaxed: 
         parts.take(i),
     ).len() + 1 < groups.len() && groups[named(parts.take(i)).len() as int + 1] == Some(of[i]) by {
         lemma_group_number(parts, i);
-        assert(bits[i + more] == bit_of(parts[i]));
+        assert(bits[i + more] == bit_at(parts, i));
         assert(bits[i + more] is Held);
     }
     assert(is_match(s, parts, relaxed, pre, of) && holds_columns(parts, groups, of));

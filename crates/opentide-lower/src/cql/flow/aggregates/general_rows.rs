@@ -27,8 +27,8 @@ use super::super::folds::row_event;
 use super::super::folds_extreme::a_number;
 #[cfg(verus_keep_ghost)]
 use super::super::folds_list::{
-    Worth, all_read_as, lemma_column_gives, lemma_list_gives, numeric, own_names, said_by, stands,
-    typed,
+    Worth, all_read_as, lemma_column_gives, lemma_list_gives, numeric, own_names, said_by, sayable,
+    stands, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::layouts::{lemma_sets_in, sets_in};
@@ -264,9 +264,7 @@ proof fn lemma_answered(
     requires
         own_names(fields + names),
         worths.len() == names.len(),
-        forall|j: int|
-            0 <= j < names.len() ==> (#[trigger] worths[j] matches Worth::Latest(f) ==> names[j]
-                == f),
+        forall|j: int| 0 <= j < names.len() ==> sayable(#[trigger] worths[j], names[j]),
         said == worths.map_values(|w: Worth| said_by(w)),
         t.cols == sets_in(gathered(), grouped_to(fields, names, worths)),
         gives_row(inner, g, names, worths),
@@ -300,10 +298,11 @@ proof fn lemma_answered(
             read,
             got[j],
         ) && settled(got[j]) && one_string(got[j]) && (numeric(worths[j]) ==> a_number(got[j])) && (
-        worths[j] is Count ==> got[j] is Int) by {
+        worths[j] is Count ==> got[j] is Int || got[j] is Real) by {
             assert(said[j](g.env, read, got[j]));
             assert(all[fields.len() + j] == names[j]);
             assert(rows_asked(g).env == g.env);
+            assert(sayable(worths[j], names[j]));
             lemma_column_gives(worths[j], names[j], rows_asked(g), read, got[j]);
         }
         assert forall|i: int| 0 <= i < both.len() implies settled(#[trigger] both[i]) && one_string(
@@ -395,9 +394,7 @@ pub proof fn lemma_answers(
     requires
         own_names(fields + names),
         worths.len() == names.len(),
-        forall|j: int|
-            0 <= j < names.len() ==> (#[trigger] worths[j] matches Worth::Latest(f) ==> names[j]
-                == f),
+        forall|j: int| 0 <= j < names.len() ==> sayable(#[trigger] worths[j], names[j]),
         t.cols == sets_in(gathered(), grouped_to(fields, names, worths)),
         gives_row(inner, g, names, worths),
         forall|row: Record|

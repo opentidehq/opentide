@@ -39,6 +39,8 @@ use crate::kql::sourced::{
     lemma_text_or_empty, lemma_workspace, names_of_query, reads_events, reads_kept, reads_made,
     sets_kept, spelled_of, walks_let_table, walks_source, walks_tabular,
 };
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::{is_typed, typed_split};
 use crate::kql::tree::{
     Argument, Body, Call, Expr, Gives, Name, Of, Primary, Says, Search, Source, Stands, Tabular,
 };
@@ -373,6 +375,42 @@ fn copied(columns: &[(String, Type)]) -> Columns {
     out
 }
 
+/// The names that a table keeps for a `union`, once more.
+#[verus_spec(r =>
+    ensures
+        typed_split(r@) == typed_split(of@),
+)]
+fn copied_split(of: &[(String, String)]) -> Vec<(String, String)> {
+    let mut copy: Vec<(String, String)> = Vec::with_capacity(of.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            copy@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] copy@[k]).0@ == of@[k].0@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        copy.push((of[i].0.clone(), of[i].1.clone()));
+        i += 1;
+    }
+    proof! {
+        if typed_split(of@) {
+            assert forall|k: int| 0 <= k < copy@.len() implies is_typed(
+                (#[trigger] copy@[k]).0@,
+            ) by {
+                assert(is_typed(of@[k].0@));
+            }
+        }
+        if typed_split(copy@) {
+            assert forall|k: int| 0 <= k < of@.len() implies is_typed((#[trigger] of@[k]).0@) by {
+                assert(is_typed(copy@[k].0@));
+            }
+        }
+    }
+    copy
+}
+
 /// What a `let` of a table became.
 #[verus_spec(r =>
     ensures
@@ -384,11 +422,7 @@ fn made_of_table(plan: String, table: &Table) -> Made {
     } else {
         table.order.clone()
     };
-    let split = if table.split.is_empty() {
-        Vec::new()
-    } else {
-        table.split.clone()
-    };
+    let split = copied_split(&table.split);
     Made {
         plan,
         columns: copied(&table.columns),
@@ -676,8 +710,7 @@ impl Kql<'_> {
                     table.order = order;
                 }
                 if !made.split.is_empty() {
-                    let split = made.split.clone();
-                    table.split = split;
+                    table.split = copied_split(&made.split);
                 }
                 table.copies = made.copies.again();
                 proof! {
