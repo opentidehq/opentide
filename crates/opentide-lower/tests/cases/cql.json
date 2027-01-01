@@ -27243,6 +27243,54 @@
   ]
  },
  {
+  "name": "array:filter of more elements than are read is LogScale's",
+  "query": "array:filter(array=\"x[]\", var=v, function={v=/^b/}, asArray=\"z[]\") | w := z[0] | n := z[1] | select([w, n])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "b00",
+     "x[1]": "a",
+     "x[2]": "a",
+     "x[3]": "a",
+     "x[4]": "a",
+     "x[5]": "a",
+     "x[6]": "a",
+     "x[7]": "a",
+     "x[8]": "a",
+     "x[9]": "a",
+     "x[10]": "a",
+     "x[11]": "a",
+     "x[12]": "a",
+     "x[13]": "a",
+     "x[14]": "a",
+     "x[15]": "a",
+     "x[16]": "b16"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:filter": {
+     "else": [
+      "b00",
+      "b16"
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "w": "b00",
+    "n": "b16"
+   }
+  ]
+ },
+ {
   "name": "array:append writes from the first gap and keeps what it does not reach",
   "query": "array:append(\"a[]\", values=[\"x\", \"y\", \"z\"]) | p := format(\"%s,%s,%s,%s,%s,%s\", field=[a[0], a[1], a[2], a[3], a[4], a[5]]) | select([p])",
   "covers": [

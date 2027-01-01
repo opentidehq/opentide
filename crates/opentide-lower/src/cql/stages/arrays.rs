@@ -375,7 +375,9 @@ pub open spec fn but_for_the_name(x: Event, y: Event, array: Text) -> bool {
 /// the element by the name `var` ([`bound`]), as `array:exists()` does. No page says
 /// whether elements past those written that the output array had stay, nor what a field
 /// named as the output array holds behind it ([`but_for_the_name`]). As of `split()`,
-/// nothing is said of an array with more elements than a number names ([`unnumbered`]).
+/// nothing is said of an array with more elements than a number names ([`unnumbered`]). An
+/// array held as fields with more elements than are read is LogScale's
+/// ([`filtered_as_a_whole`]).
 pub open spec fn filter_does(
     query: Text,
     cols: Layout,
@@ -384,22 +386,36 @@ pub open spec fn filter_does(
     var: Text,
     to: Text,
     function: Arg,
+    at: ByteSpan,
 ) -> spec_fn(Ground, Event, Event) -> bool {
     |g: Ground, x: Event, y: Event|
         {
             ||| unnumbered(x, array)
             ||| exists|q: meaning::Asked| #[trigger]
-                row_asked(g, query, cols, x, q) && exists|made: Event| #[trigger]
-                    but_for_the_name(made, y, to) && rows::array_filter(
-                        rows_asked(g),
-                        x,
-                        array,
-                        var,
-                        |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
-                        to,
-                        made,
-                    )
+                row_asked(g, query, cols, x, q) && if longer_than_read(cols, x, array, to) {
+                    filtered_as_a_whole(x, y, to, unsaid_value(q, "array:filter"@, at))
+                } else {
+                    exists|made: Event| #[trigger]
+                        but_for_the_name(made, y, to) && rows::array_filter(
+                            rows_asked(g),
+                            x,
+                            array,
+                            var,
+                            |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
+                            to,
+                            made,
+                        )
+                }
         }
+}
+
+/// [`as_a_whole`] of `array:filter()`, which says nothing of a field named `to[]` in either
+/// case ([`but_for_the_array`]): element `k`, for each place that is read, is item `k` of
+/// LogScale's answer, and every other field that is no element stays.
+pub open spec fn filtered_as_a_whole(x: Event, y: Event, to: Text, answer: Value) -> bool {
+    &&& but_for_the_array(x, y, to)
+    &&& forall|k: nat|
+        k < ELEMENTS ==> y(#[trigger] nth(to, k)) == one(get(answer, Value::Int(k as int)))
 }
 
 /// `array:filter()` as a stage.
@@ -411,7 +427,7 @@ pub open spec fn array_filter_means(
     stage: Stage,
 ) -> bool {
     filter_args(call) matches Some((array, var, to, function)) && stage == each_by(
-        filter_does(query, before, depth, array, var, to, function),
+        filter_does(query, before, depth, array, var, to, function, call.at),
     )
 }
 
