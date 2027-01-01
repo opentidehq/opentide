@@ -43,7 +43,9 @@ use crate::told::joined::{
     has_pair, is_pair, lacks_key, lemma_join_exists, with_pair, without_pair,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_plans, table_of};
+use crate::told::plans::{Ground, Names, ground, has_plans, lemma_a_ref, table_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::equation::ref_is;
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_on, within};
 #[cfg(verus_keep_ghost)]
@@ -311,7 +313,6 @@ proof fn lemma_kept_members(rows: Table, holds: spec_fn(Record) -> bool)
 }
 
 /// A reference to a plan that is evaluated once keeps all its rows.
-#[verifier::external_body]
 pub(in crate::cql) proof fn lemma_base(
     j: formal::Json,
     name: Text,
@@ -326,6 +327,25 @@ pub(in crate::cql) proof fn lemma_base(
     ensures
         sieves(j, j, names, |g: Ground, all: Table, row: Record| true),
 {
+    hide(sits);
+    let keeps: Keeps = |g: Ground, all: Table, row: Record| true;
+    assert forall|w: World, p: means::Plan, q: means::Plan, at: Scope, by: Scope|
+        #![trigger table(w, p, at), says_plan(j, p), table(w, q, by), says_plan(j, q)]
+        has_plans(w, names) && says_plan(j, p) && says_plan(j, q) && at.site.run
+            == by.site.run implies (table(w, q, by) matches Ok(all) && table(w, p, at) == Ok::<
+        Table,
+        Stop,
+    >(kept(all, |row: Record| keeps(ground(w), all, row)))) by {
+        lemma_a_ref(j, name, p);
+        lemma_a_ref(j, name, q);
+        let i = choose|i: int| 0 <= i < names.once.len() && names.once[i] == name;
+        assert(w.module.once.contains(names.once[i]));
+        ref_is(w, p, at);
+        ref_is(w, q, by);
+        lemma_flow_rows(w, q, by, j, names, s, may);
+        let all = table(w, q, by)->Ok_0;
+        lemma_kept_all(all, |row: Record| keeps(ground(w), all, row));
+    }
 }
 
 /// Each row of a flow is sound.
