@@ -10,12 +10,13 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
+use super::meaning::tables::grouped;
 use super::meaning::texts;
 use super::meaning::values::{self, Rowed, row_for};
 use crate::told::exact::May;
 use crate::told::outcomes::{Comes, just};
 use super::meaning::{
-    Asked, adds_whole, argument_type, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
+    Asked, adds_whole, argument, argument_type, arguments, call, constants, parsed_again, reread, type_named, writtens, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
     guessed, is_test, kept_as, outside, own_function, plain, read, shaped,
     test, tests, type_of, unsure, unsure_after, value, written_here,
 };
@@ -570,7 +571,7 @@ proof fn lemma_sum(
 
 // ------------------------------------------------------------------ values
 /// The expressions whose values are said here: no set (`in`), no call, no
-/// operator on texts.
+/// operator on texts. A call is of a function of KQL that reads no other row, and no aggregate.
 /// Nor a chain of `+` and `-` alone, whose sum past 64 bits ([`long_sum`]) is not shown to be
 /// the same.
 pub(in crate::kql) open spec fn valued(e: Expr) -> bool
@@ -585,7 +586,11 @@ pub(in crate::kql) open spec fn valued(e: Expr) -> bool
         },
         Says::Compare(op, l, r) => !(l.says is Star) && !(r.says is Star) && op@ != "matches regex"@
             && texts::text_operator(op@) is None && valued(*l) && valued(*r),
-        Says::Among(..) | Says::Call(_) => false,
+        Says::Among(..) => false,
+        Says::Call(c) => own_function(c) is None && !calls::is_window(c.name@)
+            && !grouped::is_aggregate(c.name@) && c.name@ != "ingestion_time"@ && c.name@
+            != "column_ifexists"@ && c.name@ != "columnifexists"@ && c.name@ != "datetime_add"@
+            && c.name@ != "bin"@ && c.name@ != "floor"@ && valued_args(c),
         Says::Between(_, of, low, high) => valued(*of) && valued(*low) && valued(*high),
         Says::Chain(first, rest) => !adds_whole(e) && valued(*first) && forall|i: int|
             0 <= i < rest@.len() ==> valued((#[trigger] rest@[i]).1),
@@ -595,6 +600,506 @@ pub(in crate::kql) open spec fn valued(e: Expr) -> bool
         Says::Index(a, at) => valued(*a) && valued(*at),
         _ => true,
     }
+}
+
+/// The same of the values a call is given.
+pub(in crate::kql) open spec fn valued_args(c: Call) -> bool
+    decreases c,
+{
+    forall|i: int|
+        0 <= i < c.args@.len() ==> match #[trigger] c.args@[i] {
+            Argument::Of(a) => valued(a),
+            Argument::Named(_, Some(a), _) => valued(a),
+            _ => true,
+        }
+}
+
+proof fn lemma_given_valued(e: Expr, c: Call, i: int, x: Expr)
+    requires
+        valued(e),
+        e.says == Says::Call(c),
+        0 <= i < c.args@.len(),
+        c.args@[i] == Argument::Of(x) || (c.args@[i] matches Argument::Named(_, Some(y), _) && y
+            == x),
+    ensures
+        valued(x),
+{
+    reveal_with_fuel(valued, 2);
+    reveal_with_fuel(valued_args, 2);
+    assert(valued(e));
+    assert(valued_args(c));
+    assert(match c.args@[i] {
+        Argument::Of(a) => valued(a),
+        Argument::Named(_, Some(a), _) => valued(a),
+        _ => true,
+    });
+}
+
+// ------------------------------------------------------------------ functions of KQL
+proof fn lemma_parsed(a: Asked, b: Asked, x: Comes, from: Type, written: bool)
+    requires
+        same_world(a, b),
+    ensures
+        calls::reparsed(a, x) == calls::reparsed(b, x),
+        calls::parsed(a, x, from, written) == calls::parsed(b, x, from, written),
+{
+    lemma_by_row(a, b, "conversion"@, "dynamic::reparsed"@, seq![x]);
+    lemma_by_row(a, b, "function"@, "parse_json"@, seq![x]);
+}
+
+proof fn lemma_to_call(a: Asked, b: Asked, name: Text, x: Comes, from: Type, to: Type)
+    requires
+        same_world(a, b),
+    ensures
+        calls::to_call(a, name, x, from, to) == calls::to_call(b, name, x, from, to),
+{
+    lemma_converted(a, b, x, from, to);
+    lemma_converted(a, b, x, from, Type::Str);
+    lemma_converted(a, b, x, from, Type::Real);
+    lemma_by_row(
+        a,
+        b,
+        "conversion"@,
+        "text::decimal"@,
+        seq![values::converted(a, x, from, Type::Str), values::converted(a, x, from, Type::Real)],
+    );
+}
+
+proof fn lemma_null_empty(a: Asked, b: Asked, x: Comes, ty: Type)
+    requires
+        same_world(a, b),
+    ensures
+        calls::null_of(a, x, ty) == calls::null_of(b, x, ty),
+        calls::empty_of(a, x, ty) == calls::empty_of(b, x, ty),
+{
+    lemma_by_row(a, b, "conversion"@, calls::null_row(ty), Seq::empty());
+    lemma_by_row(a, b, "conversion"@, calls::null_row(ty), seq![x]);
+    lemma_by_row(a, b, "conversion"@, calls::empty_row(ty), seq![x]);
+}
+
+proof fn lemma_taken(a: Asked, b: Asked, x: Comes, from: Type, to: Type)
+    requires
+        same_world(a, b),
+    ensures
+        calls::taken(a, x, from, to) == calls::taken(b, x, from, to),
+{
+    lemma_converted(a, b, x, from, to);
+}
+
+proof fn lemma_case_from(a: Asked, b: Asked, args: Seq<Comes>, types: Seq<Type>, to: Type, i: nat)
+    requires
+        same_world(a, b),
+    ensures
+        calls::case_from(a, args, types, to, i) == calls::case_from(b, args, types, to, i),
+    decreases args.len() - i,
+{
+    if i + 2 < args.len() {
+        lemma_taken(a, b, args[i + 1int], types[i + 1int], to);
+        lemma_converted(a, b, args[i as int], types[i as int], Type::Bool);
+        lemma_case_from(a, b, args, types, to, i + 2);
+    } else {
+        lemma_taken(a, b, args[i as int], types[i as int], to);
+    }
+    assert(calls::case_from(a, args, types, to, i) =~= calls::case_from(b, args, types, to, i));
+}
+
+proof fn lemma_by_its_row(a: Asked, b: Asked, name: Text, args: Seq<Comes>, types: Seq<Type>)
+    requires
+        same_world(a, b),
+    ensures
+        calls::by_its_row(a, name, args, types) == calls::by_its_row(b, name, args, types),
+{
+    lemma_by_box(a, b, name, args);
+    assert forall|v: Comes, from: Type, to: Type| #[trigger]
+        values::converted(a, v, from, to) == values::converted(b, v, from, to) by {
+        lemma_converted(a, b, v, from, to);
+    }
+    if let Some(of) = row_for(a.rows, "function"@, name, args.len()) {
+        let x = Seq::new(
+            args.len(),
+            |i: int|
+                if of.takes.len() == 0 {
+                    args[i]
+                } else {
+                    let want = if i < of.takes.len() {
+                        of.takes[i]
+                    } else {
+                        of.takes.last()
+                    };
+                    if want == "any"@ {
+                        args[i]
+                    } else {
+                        values::converted(a, args[i], types[i], type_named(want))
+                    }
+                },
+        );
+        let y = Seq::new(
+            args.len(),
+            |i: int|
+                if of.takes.len() == 0 {
+                    args[i]
+                } else {
+                    let want = if i < of.takes.len() {
+                        of.takes[i]
+                    } else {
+                        of.takes.last()
+                    };
+                    if want == "any"@ {
+                        args[i]
+                    } else {
+                        values::converted(b, args[i], types[i], type_named(want))
+                    }
+                },
+        );
+        assert(x =~= y);
+        lemma_by_row(a, b, "function"@, name, x);
+    }
+}
+
+proof fn lemma_builtin(
+    a: Asked,
+    b: Asked,
+    name: Text,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        same_world(a, b),
+        name != "column_ifexists"@,
+        name != "columnifexists"@,
+        name != "datetime_add"@,
+        name != "bin"@,
+        name != "floor"@,
+        name != "ingestion_time"@,
+    ensures
+        calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ),
+{
+    let n = args.len();
+    let first = if n > 0 {
+        consts[0]
+    } else {
+        None
+    };
+    lemma_builtin_type(a.rows, name, types, first, typed, a.columns, b.columns);
+    let to = calls::builtin_type(a.rows, name, types, first, typed, a.columns);
+    assert forall|v: Comes, f: Type, t: Type| #[trigger]
+        values::converted(a, v, f, t) == values::converted(b, v, f, t) by {
+        lemma_converted(a, b, v, f, t);
+    }
+    assert forall|x: Seq<Comes>| #[trigger]
+        values::by_box(a, name, x) == values::by_box(b, name, x) by {
+        lemma_by_box(a, b, name, x);
+    }
+    assert(values::text_box(a, name, args) == values::text_box(b, name, args));
+    lemma_by_row(a, b, "function"@, "bin::other"@, seq![args[0], args[1]]);
+    lemma_to_call(a, b, name, args[0], types[0], to);
+    lemma_parsed(a, b, args[0], types[0], written[0]);
+    lemma_null_empty(a, b, args[0], types[0]);
+    lemma_case_from(a, b, args, types, to, 0);
+    let ta = Seq::new(n, |i: int| calls::taken(a, args[i], types[i], to));
+    let tb = Seq::new(n, |i: int| calls::taken(b, args[i], types[i], to));
+    assert forall|i: int| 0 <= i < n implies #[trigger] ta[i] == tb[i] by {
+        lemma_taken(a, b, args[i], types[i], to);
+    }
+    assert(ta =~= tb);
+    assert(calls::as_texts(a, args, types, consts) =~= calls::as_texts(b, args, types, consts));
+    lemma_by_its_row(a, b, name, args, types);
+    lemma_by_its_row(a, b, "round"@, args, types);
+    lemma_by_box(a, b, "round"@, args);
+    assert(calls::rounded_whole(a, args, types) =~= calls::rounded_whole(b, args, types));
+    if calls::conversion_target(name) is Some {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if calls::is_parse_json(name) {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "isnull"@ || name == "isnotnull"@ || name == "notnull"@ || name == "isempty"@ || name
+        == "isnotempty"@ || name == "notempty"@ || name == "not"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "iff"@ || name == "iif"@ || name == "case"@ || name == "coalesce"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "strcat"@ || name == "strcat_delim"@ || name == "now"@ || name == "ago"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "toscalar"@ || name == "materialize"@ || name == "substring"@ || name == "split"@
+        || name == "replace_string"@ || name == "replace_regex"@ || name == "replace"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "extract"@ || name == "extract_all"@ || name == "extractall"@ || name
+        == "extract_json"@ || name == "extractjson"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "trim"@ || name == "trim_start"@ || name == "trim_end"@ || name == "array_slice"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "format_datetime"@ || name == "datetime_diff"@ || name == "datetime_part"@ || name
+        == "datepart"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "bag_pack"@ || name == "pack"@ || name == "pack_dictionary"@ || name == "pack_array"@
+        || name == "range"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if name == "round"@ {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+    if !(calls::conversion_target(name) is Some) && !(calls::is_parse_json(name)) && !(name
+        == "isnull"@ || name == "isnotnull"@ || name == "notnull"@ || name == "isempty"@ || name
+        == "isnotempty"@ || name == "notempty"@ || name == "not"@) && !(name == "iff"@ || name
+        == "iif"@ || name == "case"@ || name == "coalesce"@) && !(name == "strcat"@ || name
+        == "strcat_delim"@ || name == "now"@ || name == "ago"@) && !(name == "bin"@ || name
+        == "floor"@) && !(name == "toscalar"@ || name == "materialize"@ || name == "substring"@
+        || name == "split"@ || name == "replace_string"@ || name == "replace_regex"@ || name
+        == "replace"@) && !(name == "extract"@ || name == "extract_all"@ || name == "extractall"@
+        || name == "extract_json"@ || name == "extractjson"@) && !(name == "trim"@ || name
+        == "trim_start"@ || name == "trim_end"@ || name == "array_slice"@) && !(name
+        == "format_datetime"@ || name == "datetime_diff"@ || name == "datetime_part"@ || name
+        == "datepart"@) && !(name == "bag_pack"@ || name == "pack"@ || name == "pack_dictionary"@
+        || name == "pack_array"@ || name == "range"@) && !(name == "round"@) {
+        assert(calls::builtin(a, name, args, types, consts, written, typed) == calls::builtin(
+            b,
+            name,
+            args,
+            types,
+            consts,
+            written,
+            typed,
+        ));
+    }
+}
+
+// ------------------------------------------------------------------ calls
+proof fn lemma_argument(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+    ensures
+        argument(a, e, i) == argument(b, e, i),
+    decreases e, 0nat, 0nat,
+{
+    if let Says::Call(c) = e.says {
+        if 0 <= i < c.args@.len() {
+            match c.args@[i] {
+                Argument::Of(x) => {
+                    lemma_given(e, c, i, x, n);
+                    lemma_given_valued(e, c, i, x);
+                    lemma_value(a, b, x, n);
+                },
+                Argument::Named(_, Some(x), _) => {
+                    lemma_given(e, c, i, x, n);
+                    lemma_given_valued(e, c, i, x);
+                    lemma_value(a, b, x, n);
+                },
+                _ => {},
+            }
+        }
+    }
+    assert(argument(a, e, i) =~= argument(b, e, i));
+}
+
+proof fn lemma_parsed_again(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+    ensures
+        parsed_again(a, e) == parsed_again(b, e),
+    decreases e, 0nat, 0nat,
+{
+    if let Says::Call(c) = e.says {
+        if 0 < c.args@.len() {
+            if let Argument::Of(y) = c.args@[0] {
+                if let Says::Call(inner) = y.says {
+                    if 0 < inner.args@.len() {
+                        if let Argument::Of(x) = inner.args@[0] {
+                            lemma_given(e, c, 0, y, n);
+                            lemma_given_valued(e, c, 0, y);
+                            lemma_given(y, inner, 0, x, n);
+                            lemma_given_valued(y, inner, 0, x);
+                            lemma_value(a, b, x, n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert(parsed_again(a, e) =~= parsed_again(b, e));
+}
+
+proof fn lemma_reread(a: Asked, b: Asked, e: Expr, c: Call, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        like_for(a, b, n),
+        e.says == Says::Call(c),
+    ensures
+        reread(a, c) == reread(b, c),
+{
+    if c.args@.len() == 1 {
+        if let Argument::Of(y) = c.args@[0] {
+            if let Says::Call(inner) = y.says {
+                if inner.args@.len() == 1 {
+                    if let Argument::Of(x) = inner.args@[0] {
+                        lemma_given(e, c, 0, y, n);
+                        lemma_given(y, inner, 0, x, n);
+                        lemma_type(a, b, x, n);
+                    }
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_call(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is Call,
+    ensures
+        call(a, e) == call(b, e),
+    decreases e, 0nat, 3nat,
+{
+    if let Says::Call(c) = e.says {
+        reveal_with_fuel(writes, 2);
+        reveal_with_fuel(valued, 2);
+        assert(writes(e, n));
+        assert(valued(e));
+        let x = arguments(a, e);
+        let y = arguments(b, e);
+        assert(x.len() == y.len());
+        assert forall|i: int| 0 <= i < x.len() implies #[trigger] x[i] == y[i] by {
+            lemma_argument(a, b, e, i, n);
+        }
+        assert(x =~= y);
+        lemma_argument_types(a, b, e, n);
+        let p = constants(a, c);
+        let q = constants(b, c);
+        assert forall|i: int| 0 <= i < p.len() implies #[trigger] p[i] == q[i] by {
+            if let Argument::Of(z) = c.args@[i] {
+                lemma_given(e, c, i, z, n);
+                lemma_constant(a, b, z, n);
+            }
+        }
+        assert(p =~= q);
+        let v = writtens(a, c);
+        let w = writtens(b, c);
+        assert forall|i: int| 0 <= i < v.len() implies #[trigger] v[i] == w[i] by {
+            if let Argument::Of(z) = c.args@[i] {
+                lemma_given(e, c, i, z, n);
+                lemma_written_here(a, b, z, n);
+            }
+        }
+        assert(v =~= w);
+        lemma_reread(a, b, e, c, n);
+        lemma_parsed_again(a, b, e, n);
+        lemma_parsed(a, b, parsed_again(a, e), Type::Unknown, false);
+        let types = argument_types(a, e);
+        lemma_builtin(a, b, c.name@, x, types, p, v, None);
+        lemma_builtin(a, b, c.name@, x, types, p, v, calls::typed_by(c.args@));
+    }
+    assert(call(a, e) =~= call(b, e));
 }
 
 proof fn lemma_read(a: Asked, b: Asked, name: Text, ty: Type)
@@ -895,6 +1400,7 @@ proof fn lemma_plain(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
         ),
         Says::Dynamic(_) => lemma_by_box(a, b, "dynamic"@, Seq::empty()),
         Says::Unread(name) => lemma_by_box(a, b, name@, Seq::empty()),
+        Says::Call(_) => lemma_call(a, b, e, n),
         _ => {},
     }
     assert(plain(a, e) =~= plain(b, e));
