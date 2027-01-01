@@ -2,7 +2,8 @@
 //!
 //! Where a key may be a list, a row is in a group for each of its values. The `STATS` of the
 //! same fields ([`Lower::split_stats`]) gives the groups, and each row takes those whose keys
-//! are among its own.
+//! are among its own. Where no key is a list, a row is in one group, and `Lower::inline_window`
+//! (`stats`) writes a window instead: what it owes is in `esql::inline_proof`.
 //!
 //! Verus: pending #5242
 #[cfg(verus_keep_ghost)]

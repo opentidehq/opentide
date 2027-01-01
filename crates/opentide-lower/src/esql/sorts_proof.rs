@@ -1,6 +1,6 @@
 //! `SORT`: that the `map` which `Lower::sort` writes of its keys gives what
 //! `stages::sort_command` says, and that a `SORT` which is left out leaves its rows in any
-//! order.
+//! order. An `INLINE STATS` between keeps the order, as an `EVAL` does.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Does, Key as SortKey, Step};
