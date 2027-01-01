@@ -1,7 +1,7 @@
 //! Calls: which way a call goes, by the profile's row for its function, and
 //! the functions that are made here.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]

@@ -18,7 +18,7 @@
 //! ([`definitions_told`], in `yaral::marked`); and that `reads_of` has the inputs whose fields a
 //! part reads. Which variables are set apart is said too ([`is_apart_name`]).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use std::collections::{BTreeMap, BTreeSet};
 

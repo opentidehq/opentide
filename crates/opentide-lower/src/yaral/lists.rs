@@ -5,7 +5,7 @@
 //! column whose type the query does not say is compared as the type that is taken. The same
 //! of one value of a grouped field ([`Lowering::among_rows`]).
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]

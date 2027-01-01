@@ -7,7 +7,7 @@
 //! ([`lemma_gathered_told`]); and the value of a copy is the one unnested, or the zero value
 //! of the first field.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};

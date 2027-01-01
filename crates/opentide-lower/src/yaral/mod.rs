@@ -8,7 +8,7 @@
 //!
 //! What the query says is read from the plain tree of [`opentide_yaral::reading`].
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 #[cfg(verus_keep_ghost)]
 mod above;

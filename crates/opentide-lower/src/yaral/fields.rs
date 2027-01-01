@@ -2,7 +2,7 @@
 //! field has the zero value of that type, and each event variable's input,
 //! the source with those values and its repeated fields unnested.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246, but for the value that a place or a key of a path picks (`picks`)
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -590,8 +590,13 @@ impl Path {
             proof_decl! { let ghost read = value; }
             if let Some(zero) = self.zero.term(profile) {
                 proof_decl! { let ghost none = zero; }
-                value = or_else(value, zero);
+                let made = or_else(value, zero);
+                proof_decl! { let ghost unplaced = made; }
+                value = made.at(at, &[]);
                 proof! {
+                    assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, unplaced, s, v) implies worth(w, value, s, v) by {
+                        lemma_placed_worth(w, value, unplaced, s, v);
+                    }
                     if proved {
                         assert(all_fields(rest@));
                         assert forall|w: World, s: Scope, x: Value| #[trigger] worth(w, value, s.element(0, "$value"@, x), filled(w, false, self.zero, under_keys(x, behind))) by {
@@ -599,6 +604,7 @@ impl Path {
                             lemma_element_read(w, s, bare, placed, x);
                             assert(worth(w, read, here, under_keys(x, behind)));
                             assert(worth(w, none, here, zero_value(w, self.zero)));
+                            assert(worth(w, unplaced, here, filled(w, false, self.zero, under_keys(x, behind))));
                         }
                     }
                 }

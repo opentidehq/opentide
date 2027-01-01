@@ -10,7 +10,7 @@
 //! condition which asks for an event holds of no window without events
 //! ([`denies_none`], [`may_hold_of_none`]). Which inputs the condition needs is not.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::{lemma_same_readable, readable, readable_one, simple};

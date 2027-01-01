@@ -17,9 +17,9 @@
 //! behind its `condition` has no steps of its own there (`steps_said`); the steps of one that
 //! says some are `tail`'s (`tail::tail_gives`). Events that may all be missing are joined only
 //! where they share what [`joined_on_either`] says (`joins_either`), and a placeholder that
-//! `from_function` of the meaning takes for a function's is one here (`is_function`). That its
-//! zero value filters and its boxes are the right ones is not said. The rest of the file is
-//! pending #5246.
+//! `from_function` of the meaning takes for a function's is one here, and no other (`is_function`).
+//!
+//! Verus: proved in #5246
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
