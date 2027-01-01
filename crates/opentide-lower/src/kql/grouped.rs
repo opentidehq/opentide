@@ -80,6 +80,7 @@ use given::*;
 pub(in crate::kql) use given::{gives_of, lemma_gives_percentiles, lemma_said_of, told_ps, xs_of};
 pub(in crate::kql) use rows::{
     as_fates, keys_one, lemma_aggregate_at, lemma_grouping, lemma_members, may_say, members_of,
+    row_values,
 };
 pub(in crate::kql) use summed::*;
 use told::*;
@@ -320,7 +321,7 @@ proof fn lemma_own_name(columns: Seq<(Text, Type)>, e: Expr)
     reveal_with_fuel(name_by, 3);
 }
 
-proof fn lemma_key_names(columns: Seq<(Text, Type)>, keys: Seq<Item>, n: nat)
+pub(in crate::kql) proof fn lemma_key_names(columns: Seq<(Text, Type)>, keys: Seq<Item>, n: nat)
     requires
         n <= keys.len(),
         forall|i: int| 0 <= i < keys.len() ==> key_name(#[trigger] keys[i]) is Some,

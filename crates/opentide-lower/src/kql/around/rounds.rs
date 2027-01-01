@@ -19,14 +19,13 @@ use super::super::grouped::{
 };
 use super::super::meaning::tables::grouped::{
     aggregates_of, gives_several, is_bare, keys_of, of_group, of_members, percent_name, rows_at,
-    summaries, summary_names,
 };
 use super::super::meaning::tables::rows::{Rows, any_order, in_any_order, then};
 use super::super::meaning::{Asked, Tabled, type_of, value};
 use super::super::scalar::Row;
-use super::super::staged::{after_stage, at_work, carries, sees};
+use super::super::staged::{at_work, carries, sees};
 use super::super::stands::stand_name;
-use super::super::tree::{Argument, Call, Expr, Gives, Item, Says, Stage};
+use super::super::tree::{Argument, Call, Expr, Gives, Item, Says};
 use super::super::types::{Table, Type};
 use super::percentiles::{percentile_said, reads_apart};
 use crate::esql::value::doubled;
@@ -425,33 +424,6 @@ pub(in crate::kql) open spec fn covers_around(
 pub(in crate::kql) open spec fn types_right(q: Asked, t: Tabled, g: Rounding) -> bool {
     forall|i: int|
         0 <= i < g.list.len() ==> (#[trigger] g.list[i]).1 == sum_columns(q, t, g.sums)[shown(g) + i].1
-}
-
-/// What the lowering gives, the stage may give, under the columns that it has.
-pub(in crate::kql) proof fn lemma_rounds_of_stage(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    g: Rounding,
-    parts: Seq<Seq<int>>,
-)
-    requires
-        s.is is Summarize,
-        is_rounding(keys_of(s), aggregates_of(s), g, parts),
-        covers_rounds(q, t, g),
-        reads_one_way(q, t, aggregates_of(s)),
-
-    ensures
-        ({
-            let (u, v) = (after_rounds(q, t, g), after_stage(q, t, s));
-            &&& v.columns == u.columns
-            &&& v.open == u.open
-            &&& v.stored == u.stored
-            &&& v.given == u.given
-            &&& forall|f: Fate<Seq<Record>>| #[trigger] (u.may)(f) ==> (v.may)(f)
-        }),
-{
-    admit();
 }
 
 } // verus!

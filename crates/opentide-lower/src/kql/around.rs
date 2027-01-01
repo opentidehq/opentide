@@ -24,6 +24,7 @@ use super::types::Type;
 
 pub(in crate::kql) mod percentiles;
 pub(in crate::kql) mod rounds;
+pub(in crate::kql) mod staged;
 
 verus! {
 
