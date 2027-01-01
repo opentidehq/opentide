@@ -1173,6 +1173,7 @@ impl Term {
             get(r.formal(), "bool"@) is None,
             get(r.formal(), "field"@) == Some(formal::Json::Str(name@)),
             get(r.formal(), "row"@) is None,
+            side is None ==> r.formal() == formal::Json::Object(seq![("field"@, formal::Json::Str(name@))]),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
                 name@,
                 match side {
@@ -2952,6 +2953,48 @@ impl Plan {
         let map = self.map(set);
         let r = map.with("drop", names(drop));
         proof! { assert(of + seq![("drop"@, more)] =~= seq![of[0], of[1], ("drop"@, more)]); }
+        r
+    }
+
+    /// Each row with new columns and only these of its own, by name and by pattern.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, if like@.len() == 0 {
+                seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@))]
+            } else {
+                seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@)), ("keep_like"@, each(like@))]
+            }),
+    )]
+    pub fn keeping(self, set: Vec<(String, Term)>, keep: Vec<String>, like: Vec<String>) -> Self {
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@))], each(like@)); }
+        let map = self.project(set, keep);
+        if like.is_empty() {
+            return map;
+        }
+        let r = map.with("keep_like", names(like));
+        proof! { assert(of + seq![("keep_like"@, more)] =~= seq![of[0], of[1], of[2], ("keep_like"@, more)]); }
+        r
+    }
+
+    /// Each row without some of its columns, by name and by pattern.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, if like@.len() == 0 {
+                seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@))]
+            } else {
+                seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@)), ("drop_like"@, each(like@))]
+            }),
+    )]
+    pub fn dropping(self, drop: Vec<String>, like: Vec<String>) -> Self {
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@))], each(like@)); }
+        let map = self.without(drop);
+        if like.is_empty() {
+            return map;
+        }
+        let r = map.with("drop_like", names(like));
+        proof! { assert(of + seq![("drop_like"@, more)] =~= seq![of[0], of[1], of[2], ("drop_like"@, more)]); }
         r
     }
 

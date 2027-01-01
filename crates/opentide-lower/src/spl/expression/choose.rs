@@ -508,6 +508,31 @@ fn by_presence(terms: Vec<Term>) -> Term {
     r
 }
 
+/// A value, or another where it is none.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, a: Value, b: Value| #![trigger worth(w, one, at, a), worth(w, other, at, b)]
+            worth(w, one, at, a) && worth(w, other, at, b) ==> worth(w, r, at, if a is Missing { b } else { a }),
+)]
+pub(in crate::spl) fn or_else(one: Term, other: Term) -> Term {
+    proof_decl! { let ghost terms = seq![one, other]; }
+    let all = vec![one, other];
+    proof! { assert(all@ =~= terms); }
+    let r = by_presence(all);
+    proof! {
+        assert forall|w: World, at: Scope, a: Value, b: Value| #![trigger worth(w, one, at, a), worth(w, other, at, b)]
+            worth(w, one, at, a) && worth(w, other, at, b) implies worth(w, r, at, if a is Missing { b } else { a }) by {
+            let of = seq![a, b];
+            assert(all_worth(w, terms, at, of));
+            let so = there_in(of);
+            lemma_place(so);
+            assert(so[0] == !(a is Missing) && so[1] == !(b is Missing));
+            assert(of[0] == a && of[1] == b);
+        }
+    }
+    r
+}
+
 verus! {
 
 /// Which values are there is so of them as the column has them.

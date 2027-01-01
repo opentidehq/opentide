@@ -155,6 +155,13 @@ pub open spec fn has_all(more: Names, of: Names) -> bool {
         0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
 }
 
+/// The same of a session that may also take more for granted of a run.
+pub open spec fn has_most(more: Names, of: Names) -> bool {
+    &&& forall|g: Ground| #[trigger] (more.given)(g) ==> (of.given)(g)
+    &&& of.plans.len() <= more.plans.len()
+    &&& forall|i: int| 0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
+}
+
 /// Names for more plans change nothing of what a plan gives.
 pub proof fn lemma_more_names(
     j: formal::Json,
@@ -164,7 +171,7 @@ pub proof fn lemma_more_names(
 )
     requires
         table_of(j, of, may),
-        has_all(more, of),
+        has_most(more, of),
     ensures
         table_of(j, more, may),
 {
@@ -215,7 +222,7 @@ pub proof fn lemma_named_table(
     requires
         table_of(j, of, may),
         refers(r, name),
-        has_all(more, of),
+        has_most(more, of),
         more.plans.len() == of.plans.len() + 1,
         more.plans.last() == (name, j),
     ensures

@@ -628,7 +628,7 @@ impl Cut {
     requires from <= to <= s@.len(),
     ensures r@ == s@.subrange(from as int, to as int),
 )]
-fn piece(s: &[char], from: usize, to: usize) -> String {
+pub(super) fn piece(s: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
     proof! { assert(out@ =~= s@.subrange(from as int, i as int)); }
