@@ -435,7 +435,7 @@ pub open spec fn tells_of_the_answer(of: Part) -> bool {
     opens(of).len() == 0 && match of {
         Part::Term(Term::Param(name)) => name == "answer"@,
         Part::Term(x) => !(x is Field || x is Scalar || x is Now || x is Start || x is End
-            || x is Row || x is Opaque || x is Open),
+            || x is Row || x is Columns || x is Opaque || x is Open),
         Part::Predicate(p) => !(p is Open),
         _ => false,
     }

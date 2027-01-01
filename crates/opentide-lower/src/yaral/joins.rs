@@ -24,7 +24,7 @@ use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
 
 use super::absent::Chain;
 #[cfg(verus_keep_ghost)]
-use super::absent::meets_said;
+use super::absent::{kept, meets_said};
 #[cfg(verus_keep_ghost)]
 use super::absent_all::left_spine;
 use super::carried::carried;
@@ -1099,10 +1099,9 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an entity shares something with an event that has to be there.
-    /// What `meets` says of the two is not proved, so it is named (`meets_said`).
     #[verus_spec(r =>
         ensures
-            btree_set_inv(&self.optional) && r ==> exists|i: int|
+            kept(*self, *events) && r ==> exists|i: int|
                 0 <= i < self.inputs@.len() && #[trigger] may_time(*self, i)
                     && !self.optional@.contains(i as usize) && meets_said(
                     *self,
@@ -1110,7 +1109,7 @@ impl Lowering<'_, '_> {
                     graph,
                     i as usize,
                 ),
-            btree_set_inv(&self.optional) && !r ==> forall|i: int| #[trigger]
+            kept(*self, *events) && !r ==> forall|i: int| #[trigger]
                 events_at(*self, i) && !self.optional@.contains(i as usize) ==> !meets_said(
                     *self,
                     *events,
@@ -1123,7 +1122,7 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.inputs@.len(),
-                btree_set_inv(&self.optional) ==> forall|k: int|
+                kept(*self, *events) ==> forall|k: int|
                     0 <= k < i && #[trigger] events_at(*self, k) && !self.optional@.contains(
                         k as usize,
                     ) ==> !meets_said(*self, *events, graph, k as usize),

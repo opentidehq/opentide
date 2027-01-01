@@ -6,7 +6,7 @@
 //!
 //! Verus: pending #5246
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -275,6 +275,42 @@ pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
 
 } // verus!
 
+/// `write_row`, in any case of its letters.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (fold(Case::Ascii, function@) == "write_row"@),
+)]
+fn is_write_row(function: &str) -> bool {
+    proof! { reveal_strlit("write_row"); }
+    if function.unicode_len() != 9 {
+        proof! { assert(fold(Case::Ascii, function@).len() != "write_row"@.len()); }
+        return false;
+    }
+    let is = matches!(function.get_char(0), 'w' | 'W')
+        && matches!(function.get_char(1), 'r' | 'R')
+        && matches!(function.get_char(2), 'i' | 'I')
+        && matches!(function.get_char(3), 't' | 'T')
+        && matches!(function.get_char(4), 'e' | 'E')
+        && function.get_char(5) == '_'
+        && matches!(function.get_char(6), 'r' | 'R')
+        && matches!(function.get_char(7), 'o' | 'O')
+        && matches!(function.get_char(8), 'w' | 'W');
+    proof! {
+        let folded = fold(Case::Ascii, function@);
+        assert forall|k: int| 0 <= k < 9 implies #[trigger] folded[k] == ascii_lower(function@[k]) by {}
+        assert(folded[0] == ascii_lower(function@[0]));
+        assert(folded[5] == ascii_lower(function@[5]));
+        if is {
+            assert(folded =~= "write_row"@);
+        } else if folded == "write_row"@ {
+            assert(folded[1] == 'r' && folded[2] == 'i' && folded[3] == 't' && folded[4] == 'e');
+            assert(folded[6] == 'r' && folded[7] == 'o' && folded[8] == 'w');
+        }
+    }
+    is
+}
+
 /// A literal `true` of an option, in any case of its letters.
 #[verus_verify]
 #[verus_spec(r =>
@@ -523,23 +559,82 @@ impl Lowering<'_, '_> {
     }
 
     /// The fields that a search returns whatever `select` lists, beside those that it does.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(set)@.len() >= old(set)@.len(),
+            final(set)@.take(old(set)@.len() as int) == old(set)@,
+            forall|n: int| #[trigger] only_own(*old(self), n) && old(self).inputs@[n].source is Events
+                ==> has_named(final(set)@, "metadata.enrichment_state"@),
+            forall|n: int| #[trigger] only_own(*old(self), n) && old(self).inputs@[n].source is Graph
+                ==> has_named(final(set)@, "metadata.entity_type"@) && has_named(
+                final(set)@,
+                "metadata.interval.start_time"@,
+            ),
+    )]
     fn keep_mandatory(&mut self, set: &mut Vec<(String, Term)>, at: ByteSpan) {
         let place = self.session.place(at);
         let (input, kept) = self.mandatory();
-        for name in kept {
+        proof_decl! { let ghost was = *self; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= kept@.len(),
+                kept@.len() > 0 ==> input < self.inputs@.len(),
+                self.inputs@.len() == was.inputs@.len(),
+                set@.len() >= old(set)@.len(),
+                set@.take(old(set)@.len() as int) == old(set)@,
+                forall|k: int| 0 <= k < i ==> has_named(set@, (#[trigger] kept@[k])@),
+            decreases kept@.len() - i,
+        ))]
+        while i < kept.len() {
+            let name = kept[i];
+            proof_decl! { let ghost k0 = i as int; }
+            i += 1;
             if has_column(set, name) {
                 continue;
             }
-            let column = format!("$whole.{name}");
+            let mut column = String::from_str("$whole.");
+            column.push_str(name);
             let one = &mut self.inputs[input];
-            if one.source == Source::Graph {
-                one.table.insert((*name).to_owned());
+            if matches!(one.source, Source::Graph) {
+                one.table.insert(name.to_owned());
             }
-            one.set(0, &column, Term::field(name, None).at(place, &[]));
-            let value = self.named(input, &column, Ctx::Above).at(place, &[]);
-            set.push(((*name).to_owned(), value));
+            one.set(0, column.as_str(), Term::field(name, None).at(place, &[]));
+            let value = self
+                .named(input, column.as_str(), Ctx::Above)
+                .at(place, &[]);
+            proof_decl! { let ghost before = set@; }
+            set.push((name.to_owned(), value));
+            proof! {
+                assert(set@.take(old(set)@.len() as int) =~= before.take(old(set)@.len() as int));
+                assert(set@[before.len() as int].0@ == name@);
+                assert forall|k: int| 0 <= k < i implies has_named(set@, (#[trigger] kept@[k])@) by {
+                    if k < k0 {
+                        assert(has_named(before, kept@[k]@));
+                        let j = choose|j: int| 0 <= j < before.len() && (#[trigger] before[j]).0@ == kept@[k]@;
+                        assert(set@[j] == before[j]);
+                    } else {
+                        assert(set@[before.len() as int].0@ == kept@[k]@);
+                    }
+                }
+            }
+        }
+        proof! {
+            assert(set@.take(old(set)@.len() as int) =~= old(set)@);
+            assert forall|n: int| #[trigger] only_own(was, n) && was.inputs@[n].source is Events implies has_named(
+                set@,
+                "metadata.enrichment_state"@,
+            ) by {
+                assert(has_named(set@, kept@[0]@));
+            }
+            assert forall|n: int| #[trigger] only_own(was, n) && was.inputs@[n].source is Graph implies has_named(
+                set@,
+                "metadata.entity_type"@,
+            ) && has_named(set@, "metadata.interval.start_time"@) by {
+                assert(has_named(set@, kept@[0]@));
+                assert(has_named(set@, kept@[1]@));
+            }
         }
     }
 
@@ -584,13 +679,37 @@ impl Lowering<'_, '_> {
 
     /// Whether `select` has a column twice: one it writes twice, or one path of
     /// two events, which would have one name.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            !r ==> exists|columns: Seq<Seq<char>>|
+                #[trigger] columns.no_duplicates() && columns.len() == of@.len() && forall|k: int|
+                    0 <= k < of@.len() ==> names_column(
+                        *old(self),
+                        of@[k],
+                        #[trigger] columns[k],
+                    ),
+    )]
     pub(super) fn selects_twice(&mut self, of: &[Part], grouped: bool) -> bool {
-        let mut columns = BTreeSet::new();
-        let mut owners: BTreeMap<String, Option<&str>> = BTreeMap::new();
-        for e in of {
+        let mut columns: Vec<String> = Vec::new();
+        let mut owners: Vec<(String, Option<&str>)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                *self == *old(self),
+                columns@.len() == i,
+                forall|k: int| 0 <= k < i ==> names_column(*old(self), of@[k], (#[trigger] columns@[k])@),
+                forall|k: int, m: int| 0 <= k < m < i ==> (#[trigger] columns@[k])@ != (#[trigger] columns@[m])@,
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            let e = &of[i];
             let written = self.column_name(e);
-            let shown = match self.container(e).filter(|_| !grouped) {
+            let path = if grouped { None } else { self.container(e) };
+            let shown = match path {
                 Some((_, path)) => fields::written(&path.steps),
                 None => written.clone(),
             };
@@ -599,22 +718,83 @@ impl Lowering<'_, '_> {
                 Kind::Field(path) => Some(path.of.as_str()),
                 _ => None,
             };
-            if !columns.insert(written) || *owners.entry(shown).or_insert(owner) != owner {
+            if has_name(&columns, written.as_str()) || another_owns(&mut owners, shown, owner) {
                 return true;
+            }
+            proof_decl! { let ghost had = columns@; }
+            columns.push(written);
+            proof! {
+                assert forall|k: int| 0 <= k < i + 1 implies names_column(*old(self), of@[k], (#[trigger] columns@[k])@) by {
+                    if k < i {
+                        assert(columns@[k] == had[k]);
+                    }
+                }
+                assert forall|k: int, m: int| 0 <= k < m < i + 1 implies (#[trigger] columns@[k])@ != (#[trigger] columns@[m])@ by {
+                    assert(columns@[k] == had[k]);
+                    if m < i {
+                        assert(columns@[m] == had[m]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            let views = columns@.map_values(|n: String| n@);
+            assert(views.no_duplicates()) by {
+                assert forall|k: int, m: int| 0 <= k < views.len() && 0 <= m < views.len() && k != m implies views[k] != views[m] by {
+                    if k < m {
+                        assert(columns@[k]@ != columns@[m]@);
+                    } else {
+                        assert(columns@[m]@ != columns@[k]@);
+                    }
+                }
+            }
+            assert forall|k: int| 0 <= k < of@.len() implies names_column(*old(self), of@[k], #[trigger] views[k]) by {
+                assert(views[k] == columns@[k]@);
             }
         }
         false
     }
 
     /// The options that a module says something of.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(self).inputs == old(self).inputs,
+            ({
+                let unknown = unknown_options(parts.options@);
+                let held = option_said(parts.options@, "suppression_window"@) is Some;
+                let n = old(steps)@.len();
+                &&& final(steps)@.len() == n + unknown + if held { 1int } else { 0int }
+                &&& final(steps)@.take(n as int) == old(steps)@
+                &&& forall|k: int| n <= k < n + unknown ==> (#[trigger] final(steps)@[k]).0 is Option
+                &&& held ==> final(steps)@.last().0 is Suppression
+            }),
+    )]
     fn options(&mut self, parts: &Query, steps: &mut Vec<(After, ByteSpan)>) {
         // One the page does not have may do anything.
-        for option in &parts.options {
-            if matches!(
-                option.name.as_str(),
-                "allow_zero_values" | "suppression_window"
-            ) {
+        let mut i = 0;
+        proof! { assert(parts.options@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.options@.len(),
+                self.inputs == old(self).inputs,
+                steps@.len() == old(steps)@.len() + unknown_options(parts.options@.take(i as int)),
+                old(steps)@.len() <= steps@.len(),
+                steps@.take(old(steps)@.len() as int) == old(steps)@,
+                forall|k: int| old(steps)@.len() <= k < steps@.len() ==> (#[trigger] steps@[k]).0 is Option,
+            decreases parts.options@.len() - i,
+        ))]
+        while i < parts.options.len() {
+            let option = &parts.options[i];
+            proof! {
+                assert(parts.options@.take(i + 1).drop_last() =~= parts.options@.take(i as int));
+                assert(parts.options@.take(i + 1).last() == *option);
+            }
+            i += 1;
+            if option.name.as_str() == "allow_zero_values"
+                || option.name.as_str() == "suppression_window"
+            {
                 continue;
             }
             self.session.stage(option.at);
@@ -622,8 +802,11 @@ impl Lowering<'_, '_> {
             let text = self.session.written(option.at);
             let args = vec![Argument::Of(Term::text(text).at(at, &[]))];
             let of = Boxed::new("options", Why::Unresolved, args);
+            proof_decl! { let ghost before = steps@; }
             steps.push((After::Option(of), at));
+            proof! { assert(steps@.take(old(steps)@.len() as int) =~= before.take(old(steps)@.len() as int)); }
         }
+        proof! { assert(parts.options@.take(i as int) =~= parts.options@); }
         if let Some((at, value)) = self.option(parts, "suppression_window") {
             self.session.stage(*at);
             let at = self.session.place(*at);
@@ -632,7 +815,9 @@ impl Lowering<'_, '_> {
                 Why::Unsupported,
                 vec![Argument::Of(Term::text(value).at(at, &[]))],
             );
+            proof_decl! { let ghost before = steps@; }
             steps.push((After::Suppression(of), at));
+            proof! { assert(steps@.take(old(steps)@.len() as int) =~= before.take(old(steps)@.len() as int)); }
         }
     }
 
@@ -674,17 +859,32 @@ impl Lowering<'_, '_> {
 
     /// `%table.write_row(column: value)`: the rows, with the values beside them
     /// under the table's names while they are sent.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r is Export || r is Write,
+            r is Write ==> (statement.says matches Says::Part(Part { at, is: Kind::Write(call) })
+                && fold(Case::Ascii, call.function@) == "write_row"@),
+            r matches After::Write(table, set, joined) ==> (statement.says matches Says::Part(
+                Part { at, is: Kind::Write(call) },
+            ) && at == statement.at && table@ == call.table@ && joined@.len() == 0
+                && set@.len() == valued(call.args@).len() && forall|k: int|
+                0 <= k < set@.len() && (#[trigger] valued(call.args@)[k]).name is Some ==> set@[k].0@
+                    == seq!['%'] + call.table@ + seq!['.'] + valued(call.args@)[k].name->0@),
+    )]
     fn exported(&mut self, statement: &Line, ctx: Ctx) -> After {
         // A call in parentheses is no write.
         let call = match &statement.says {
             Says::Part(Part {
                 at,
                 is: Kind::Write(call),
-            }) if *at == statement.at => Some(call),
+            }) if at.start == statement.at.start && at.end == statement.at.end => Some(call),
             _ => None,
         };
-        let writes = call.is_some_and(|c| c.function.eq_ignore_ascii_case("write_row"));
+        let writes = match call {
+            Some(call) => is_write_row(call.function.as_str()),
+            None => false,
+        };
         let (Some(call), true) = (call, writes) else {
             let at = self.session.place(statement.at);
             let text = self.session.written(statement.at);
@@ -692,15 +892,42 @@ impl Lowering<'_, '_> {
             return After::Export(Boxed::new("export", Why::Unsupported, args));
         };
         let table = &call.table;
-        let set: Vec<(String, Term)> = call
-            .args
-            .iter()
-            .filter_map(|argument| Some((argument.name.as_ref(), argument.value.as_ref()?)))
-            .map(|(name, value)| {
-                let name = name.cloned().unwrap_or_else(|| self.column_name(value));
-                (format!("%{table}.{name}"), self.value(value, ctx, 0))
-            })
-            .collect();
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        proof! { assert(call.args@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= call.args@.len(),
+                set@.len() == valued(call.args@.take(i as int)).len(),
+                forall|k: int|
+                    0 <= k < set@.len() && (#[trigger] valued(call.args@.take(i as int))[k]).name is Some
+                        ==> set@[k].0@ == seq!['%'] + table@ + seq!['.'] + valued(
+                        call.args@.take(i as int),
+                    )[k].name->0@,
+            decreases call.args@.len() - i,
+        ))]
+        while i < call.args.len() {
+            let argument = &call.args[i];
+            proof! {
+                assert(call.args@.take(i + 1).drop_last() =~= call.args@.take(i as int));
+                assert(call.args@.take(i + 1).last() == *argument);
+            }
+            i += 1;
+            let Some(value) = argument.value.as_ref() else {
+                continue;
+            };
+            let name = match &argument.name {
+                Some(name) => name.clone(),
+                None => self.column_name(value),
+            };
+            proof! { reveal_strlit("%"); reveal_strlit("."); }
+            let mut column = String::from_str("%");
+            column.push_str(table.as_str());
+            column.push('.');
+            column.push_str(name.as_str());
+            set.push((column, self.value(value, ctx, 0)));
+        }
+        proof! { assert(call.args@.take(i as int) =~= call.args@); }
         After::Write(table.clone(), set, Vec::new())
     }
 }
@@ -1316,16 +1543,124 @@ impl Lowering<'_, '_> {
     }
 
     /// Says of each `order` that nothing cuts that it is left out.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(self).inputs == old(self).inputs,
+            final(self).session.cuts() == old(self).session.cuts(),
+            final(self).session.source() == old(self).session.source(),
+            final(self).session.named() == old(self).session.named(),
+    )]
     fn unsorted(&mut self, parts: &Query) {
-        for section in &parts.order {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.order@.len(),
+                self.inputs == old(self).inputs,
+                self.session.cuts() == old(self).session.cuts(),
+                self.session.source() == old(self).session.source(),
+                self.session.named() == old(self).session.named(),
+            decreases parts.order@.len() - i,
+        ))]
+        while i < parts.order.len() {
+            let section = &parts.order[i];
             self.session.stage(section.at);
             self.session
                 .leave_out(section.at, "a sort that nothing cuts changes no row");
+            i += 1;
         }
     }
 }
+
+/// Whether a list has a name.
+#[verus_spec(r =>
+    ensures
+        r == exists|k: int| 0 <= k < names@.len() && (#[trigger] names@[k])@ == name@,
+)]
+fn has_name(names: &[String], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ != name@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a name is shown of another owner than this one already. Where it is of none, it is
+/// of this one from now.
+#[verus_spec]
+fn another_owns<'a>(
+    owners: &mut Vec<(String, Option<&'a str>)>,
+    shown: String,
+    owner: Option<&'a str>,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= owners@.len(),
+        decreases owners@.len() - i,
+    ))]
+    while i < owners.len() {
+        if owners[i].0.as_str() == shown.as_str() {
+            return match (owners[i].1, owner) {
+                (Some(had), Some(of)) => had != of,
+                (None, None) => false,
+                _ => true,
+            };
+        }
+        i += 1;
+    }
+    owners.push((shown, owner));
+    false
+}
+
+verus! {
+
+/// Whether one of some columns has a name.
+pub(super) open spec fn has_named(set: Seq<(String, Term)>, name: Seq<char>) -> bool {
+    exists|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0@ == name
+}
+
+/// The arguments that have a value, in order.
+pub(super) open spec fn valued(of: Seq<opentide_yaral::reading::Argument>) -> Seq<
+    opentide_yaral::reading::Argument,
+>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else if of.last().value is Some {
+        valued(of.drop_last()).push(of.last())
+    } else {
+        valued(of.drop_last())
+    }
+}
+
+/// How many of the settings of `options` are neither of the two that the page has.
+pub(super) open spec fn unknown_options(of: Seq<Setting>) -> int
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        0
+    } else {
+        unknown_options(of.drop_last()) + if of.last().name@ == "allow_zero_values"@
+            || of.last().name@ == "suppression_window"@ {
+            0int
+        } else {
+            1int
+        }
+    }
+}
+
+} // verus!
 
 /// The text of what is no field, as a column's name.
 // unproved(pending #5246): `trim_start_matches` has no specification.

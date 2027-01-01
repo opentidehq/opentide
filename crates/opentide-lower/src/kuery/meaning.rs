@@ -1059,11 +1059,16 @@ pub proof fn lemma_flat_all(q: Asked, part: Part)
             0 <= i < flat(q, part, true).len() ==> flat(q, part, true)[i]),
     decreases part, 1nat, 0nat,
 {
+    let each = flat(q, part, true);
     if let Says::And(of) = part.says {
         lemma_and(q, part);
         lemma_upto_all(q, part, of@.len());
+        assert(linked(part, true) == Some(of));
+        assert(each == upto(q, part, true, of@.len()));
     } else {
-        assert(flat(q, part, true)[0] == holds(q, part));
+        assert(linked(part, true) is None);
+        assert(each == seq![holds(q, part)]);
+        assert(each.len() == 1 && each[0] == holds(q, part));
     }
 }
 
@@ -1109,11 +1114,16 @@ pub proof fn lemma_flat_any(q: Asked, part: Part)
             0 <= i < flat(q, part, false).len() && flat(q, part, false)[i]),
     decreases part, 1nat, 0nat,
 {
+    let each = flat(q, part, false);
     if let Says::Or(of) = part.says {
         lemma_or(q, part);
         lemma_upto_any(q, part, of@.len());
+        assert(linked(part, false) == Some(of));
+        assert(each == upto(q, part, false, of@.len()));
     } else {
-        assert(flat(q, part, false)[0] == holds(q, part));
+        assert(linked(part, false) is None);
+        assert(each == seq![holds(q, part)]);
+        assert(each.len() == 1 && each[0] == holds(q, part));
     }
 }
 

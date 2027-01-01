@@ -146,13 +146,13 @@ fn columns_are_the_ones_named() {
 
 #[test]
 fn a_sort_is_over_columns_that_columns_keeps() {
-    let q = "| sort src.process.name, -zz | columns b = x | limit 5";
+    let q = "| sort src.process.name, -tgt.file.size | columns b = x | limit 5";
     let sort = vec![
         (field(q, "src.process.name"), false),
-        (field(q, "zz"), true),
+        (field(q, "tgt.file.size"), true),
     ];
     let stages = vec![
-        stage(q, "sort src.process.name, -zz", Does::Sort(sort)),
+        stage(q, "sort src.process.name, -tgt.file.size", Does::Sort(sort)),
         stage(
             q,
             "columns b = x",
@@ -419,13 +419,16 @@ fn a_join_puts_queries_together_on_their_keys() {
 
 #[test]
 fn a_window_is_below_the_command_that_reads_it() {
-    let q = "| sort zz | let a = running_sum(x), b = overall_count()";
+    let q = "| sort src.process.name | let a = running_sum(tgt.file.size), b = overall_count()";
     let mut let_stage = stage(
         q,
-        "let a = running_sum(x), b = overall_count()",
+        "let a = running_sum(tgt.file.size), b = overall_count()",
         Does::Let(
             vec![
-                set("a", part(q, "running_sum(x)", window_column("$table0"))),
+                set(
+                    "a",
+                    part(q, "running_sum(tgt.file.size)", window_column("$table0")),
+                ),
                 set("b", part(q, "overall_count()", window_column("$table1"))),
             ],
             Vec::new(),
@@ -436,7 +439,7 @@ fn a_window_is_below_the_command_that_reads_it() {
             column: "$table0".to_owned(),
             name: "running_sum".to_owned(),
             gives: Whole::Sum,
-            of: Some(field(q, "x")),
+            of: Some(field(q, "tgt.file.size")),
             so_far: true,
         },
         Window {
@@ -447,8 +450,8 @@ fn a_window_is_below_the_command_that_reads_it() {
             so_far: false,
         },
     ];
-    let sort = Does::Sort(vec![(field(q, "zz"), false)]);
-    let stages = vec![stage(q, "sort zz", sort), let_stage];
+    let sort = Does::Sort(vec![(field(q, "src.process.name"), false)]);
+    let stages = vec![stage(q, "sort src.process.name", sort), let_stage];
     same(q, &events(q, stages));
 }
 
