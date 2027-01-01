@@ -316,9 +316,9 @@ pub open spec fn step_grouped(
 }
 
 pub open spec fn step_numbered(from: formal::Json, to: formal::Json, total: Text) -> bool {
-    forall|w: World, p: means::Plan|
-        #![trigger says_plan(to, p), numbers_groups(w, p, total)]
-        says_plan(to, p) ==> numbers_groups(w, p, total) && says_plan(from, *p->Window_input)
+    forall|p: means::Plan| #[trigger]
+        says_plan(to, p) ==> says_plan(from, *p->Window_input) && (forall|w: World|
+            #[trigger] numbers_groups(w, p, total))
 }
 
 pub open spec fn step_most(
@@ -948,9 +948,7 @@ impl Lowerer<'_> {
     /// The `window` of `top()`: the row of each group gets the number of the groups.
     #[verus_spec(
         ensures
-            forall|w: World, p: means::Plan|
-                #[trigger] says_plan(final(flow).plan.formal(), p) ==> numbers_groups(w, p, total@)
-                    && says_plan(old(flow).plan.formal(), *p->Window_input),
+            step_numbered(old(flow).plan.formal(), final(flow).plan.formal(), total@),
     )]
     pub(super) fn top_numbered(&self, flow: &mut Flow, at: ByteSpan, total: &str) {
         let numbered = Aggregate::new(total, Agg::Rows).at(self.s.place(at), self.s.via());
@@ -979,12 +977,14 @@ impl Lowerer<'_> {
                 ("frame"@, Frame::All.formal()),
                 ("aggs"@, formal::Json::List(seq![counted])),
             ]);
-            assert forall|w: World, p: means::Plan|
-                #[trigger] says_plan(flow.plan.formal(), p) implies numbers_groups(w, p, total@) && says_plan(
-                old(flow).plan.formal(),
-                *p->Window_input,
-            ) by {
-                lemma_numbering(node, under, by, counted, given, total@, w, p);
+            assert forall|p: means::Plan| #[trigger] says_plan(flow.plan.formal(), p)
+                implies says_plan(old(flow).plan.formal(), *p->Window_input) && (forall|w: World|
+                    #[trigger] numbers_groups(w, p, total@)) by {
+                let any: World = arbitrary();
+                lemma_numbering(node, under, by, counted, given, total@, any, p);
+                assert forall|w: World| #[trigger] numbers_groups(w, p, total@) by {
+                    lemma_numbering(node, under, by, counted, given, total@, w, p);
+                }
             }
         }
     }

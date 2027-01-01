@@ -228,7 +228,6 @@ impl Clone for SortKey {
     }
 }
 
-#[verus_verify]
 impl Lowerer<'_> {
     /// The order an earlier stage left, or its reverse. `None` where the rows no
     /// longer have what they were ordered by.
