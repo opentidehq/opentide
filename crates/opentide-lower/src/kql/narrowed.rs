@@ -935,10 +935,9 @@ pub(in crate::kql) proof fn lemma_reordered(
         let u = Tabled { columns: moved(t.columns, of), ..t };
         assert(!by_pattern(of));
         assert(after_stage(q, t, s) == u);
-        super::staged::lemma_at_work_on(k, after, from, q, t);
+        super::sourced::lemma_knows_on(k, after, q);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
-            super::staged::lemma_more_named(from.plan.formal(), k.s.named(), after.s.named(), q, t);
             lemma_found_everywhere(q, t, u, from.plan.formal(), after.s.named(), of);
         }
     }
