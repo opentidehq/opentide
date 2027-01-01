@@ -11,6 +11,12 @@ use vstd::seq_lib::lemma_multiset_commutative;
 use vstd::set::Set;
 
 use super::super::cut::{keeps_so_many, lemma_written_count};
+use super::super::meaning::tables::grouped::{
+    aggregate, aggregate_at, aggregate_names, aggregates_of, boxed_aggregate, gives_several,
+    in_some_order, is_aggregate, is_grouping, keyed_plainly, keys_at, keys_of, of_as_many,
+    of_group, one_name, one_of, places, rows_at, stop_of, summaries, summarized, summary_names,
+    summary_of,
+};
 use super::super::meaning::tables::joined::{
     Kind, are_join_rows, are_joined, has_same_left, inner_rows, is_join_row, join_columns,
     join_gives, join_of, join_rows, joined, keeps_one, key_value, kind_of, left_alone, matches,
@@ -21,7 +27,8 @@ use super::super::meaning::tables::named::{
     gives_many, is_made, item_row, items_at, items_of, made_rows, refuses_items,
 };
 use super::super::meaning::tables::rows::{
-    Rows, exactly, in_any_order, in_order_of, names_of, only_columns, refused, reorders, then,
+    Rows, any_order, exactly, in_any_order, in_order_of, names_of, only_columns, refused, reorders,
+    then,
 };
 use super::super::meaning::tables::shapes::item_types;
 use super::super::meaning::tables::{
@@ -29,19 +36,20 @@ use super::super::meaning::tables::{
     in_keys_order, in_sorted_order, is_of_one, keyed, on_row, projected, same_in, sorted_of,
     sorts_of, source, step, taken, ways_of,
 };
-use super::super::meaning::{Asked, Tabled, found, value};
+use super::super::meaning::{Asked, Tabled, call, found, own_function, plain, value};
 use super::super::tree::{Does, Expr, Gives, Item, Join, Says, Sort, Stage};
 use super::super::types::Type;
 use super::{
-    alone, blends, commutes, is_column, items_each, lemma_blends_itself, lemma_in_order,
-    lemma_items_along, lemma_no_stop, lemma_of_some_order, lemma_some_order, lemma_stop_orders,
-    lemma_then_along,
+    alone, blends, commutes, counts_rows, is_column, is_count, items_each, lemma_blends_itself,
+    lemma_in_order, lemma_items_along, lemma_no_stop, lemma_of_some_order, lemma_some_order,
+    lemma_stop_orders, lemma_then_along,
 };
 use crate::told::orders::{
     as_often, lemma_run_turned, lemma_same_has, lemma_same_len, lemma_same_turned,
     lemma_turned_back, lemma_turned_same, lemma_turned_twice, run_on, turned,
 };
 use crate::told::outcomes;
+use crate::told::outcomes::just;
 
 verus! {
 
@@ -1128,6 +1136,365 @@ pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stag
     }
 }
 
+// ------------------------------------------------------------------ summarize count()
+/// `count()` of a group is how many rows it has.
+proof fn lemma_count_is(here: Asked, e: Expr)
+    requires
+        here.group is Some,
+        is_count(e),
+    ensures
+        value(here, e) == just(Value::Int(here.group->0.len() as int)),
+        !gives_several(e),
+        e.says matches Says::Call(c) && is_aggregate(c.name@),
+{
+    reveal(is_aggregate);
+    reveal(boxed_aggregate);
+    letters!["count" "arg_max" "arg_min" "argmax" "argmin" "percentiles" "take_any" "any"];
+    letters!["hll_merge" "binary_all_and" "binary_all_or" "binary_all_xor" "buildschema" "make_bag"
+        "make_bag_if" "make_dictionary" "make_list_with_nulls" "hll" "hll_if" "percentilesw"
+        "percentilesw_array" "tdigest" "tdigest_merge" "covariance" "covarianceif" "covariancep"
+        "covariancepif" "percentilew" "percentiles_array"];
+    assert(value(here, e) == plain(here, e));
+    assert(plain(here, e) == call(here, e));
+    assert(call(here, e) == aggregate(here, e));
+    assert(aggregate(here, e) =~= just(Value::Int(here.group->0.len() as int)));
+}
+
+/// The names of such counts are by the columns alone.
+proof fn lemma_count_names(a: Tabled, b: Tabled, keys: Seq<Item>, aggs: Seq<Item>, n: nat)
+    requires
+        a == (Tabled { may: a.may, ..b }),
+        n <= aggs.len(),
+        forall|i: int| 0 <= i < aggs.len() ==> counts_rows(#[trigger] aggs[i]),
+    ensures
+        aggregate_names(a, keys, aggs, n) == aggregate_names(b, keys, aggs, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_count_names(a, b, keys, aggs, (n - 1) as nat);
+        let it = aggs[n - 1];
+        assert(counts_rows(it));
+        let e = match it.gives {
+            Gives::Unnamed(e) => e,
+            Gives::Named(_, Some(e)) => e,
+            _ => arbitrary(),
+        };
+        lemma_count_is(Asked { group: Some(Seq::empty()), ..arbitrary() }, e);
+        if let Says::Call(c) = e.says {
+            assert(one_name(a, c) == one_name(b, c));
+        }
+    }
+}
+
+/// What a count gives a group it gives any group of as many rows.
+proof fn lemma_count_at(
+    q: Asked,
+    has: Tabled,
+    may: Tabled,
+    s: Stage,
+    was: Seq<Record>,
+    is: Seq<Record>,
+    k: int,
+    xs: Seq<Fate<Value>>,
+    vs: Fate<Seq<Value>>,
+)
+    requires
+        s.is matches Does::Summarize(aggs, _) && 0 <= k < aggs@.len() && counts_rows(aggs@[k]),
+        was.len() == is.len(),
+        aggregate_at(q, has, s, was, k, xs, vs),
+    ensures
+        aggregate_at(q, may, s, is, k, xs, vs),
+{
+    let it = aggregates_of(s)[k];
+    let e = match it.gives {
+        Gives::Unnamed(e) => e,
+        Gives::Named(_, Some(e)) => e,
+        _ => arbitrary(),
+    };
+    lemma_count_is(of_group(q, has, was), e);
+    assert(one_of(in_some_order(q, has, was, e), vs));
+    let v = choose|v: Fate<Value>| #[trigger]
+        in_some_order(q, has, was, e)(v) && vs == match v {
+            Ok(v) => Ok::<Seq<Value>, Stop>(seq![v]),
+            Err(stop) => Err::<Seq<Value>, Stop>(stop),
+        };
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, was.len()) && (any_order(has) || order == places(was.len())) && value(
+            of_group(q, has, in_order_of(was, order)),
+            e,
+        )(v);
+    lemma_count_is(of_group(q, has, in_order_of(was, order)), e);
+    assert(v == Ok::<Value, Stop>(Value::Int(was.len() as int)));
+    let same = places(is.len());
+    assert(is_order(same, is.len()));
+    lemma_count_is(of_group(q, may, in_order_of(is, same)), e);
+    assert(value(of_group(q, may, in_order_of(is, same)), e)(v));
+    assert(in_some_order(q, may, is, e)(v));
+    assert(one_of(in_some_order(q, may, is, e), vs));
+}
+
+/// No keys come to nothing at each row, and stop nothing.
+proof fn lemma_no_keys(
+    q: Asked,
+    has: Tabled,
+    may: Tabled,
+    s: Stage,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    ks: Seq<Seq<Fate<Value>>>,
+)
+    requires
+        s.is matches Does::Summarize(_, keys) && keys@.len() == 0,
+        a.len() == b.len(),
+        keys_at(q, has, s, b, ks),
+    ensures
+        keys_at(q, may, s, a, ks),
+        stop_of(ks.flatten()) is None,
+{
+    assert forall|i: int| 0 <= i < ks.len() implies (#[trigger] ks[i]).len() == 0 by {}
+    lemma_flat_run(ks);
+    lemma_none_run(ks);
+}
+
+/// So it is with the counts of the one group.
+proof fn lemma_groups_at(
+    q: Asked,
+    has: Tabled,
+    may: Tabled,
+    s: Stage,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+)
+    requires
+        s.is matches Does::Summarize(aggs, _) && forall|i: int|
+            0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
+        a.len() == b.len(),
+        groups == seq![Seq::new(b.len(), |i: int| i)],
+        vs.len() == groups.len(),
+        xs.len() == groups.len(),
+        forall|g: int|
+            0 <= g < groups.len() ==> (#[trigger] vs[g]).len() == aggregates_of(s).len()
+                && xs[g].len() == aggregates_of(s).len() && forall|k: int|
+                0 <= k < aggregates_of(s).len() ==> aggregate_at(
+                    q,
+                    has,
+                    s,
+                    rows_at(b, groups[g]),
+                    k,
+                    xs[g][k],
+                    #[trigger] vs[g][k],
+                ),
+    ensures
+        forall|g: int|
+            0 <= g < groups.len() ==> (#[trigger] vs[g]).len() == aggregates_of(s).len()
+                && xs[g].len() == aggregates_of(s).len() && forall|k: int|
+                0 <= k < aggregates_of(s).len() ==> aggregate_at(
+                    q,
+                    may,
+                    s,
+                    rows_at(a, groups[g]),
+                    k,
+                    xs[g][k],
+                    #[trigger] vs[g][k],
+                ),
+{
+    assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] vs[g]).len() == aggregates_of(
+        s,
+    ).len() && xs[g].len() == aggregates_of(s).len() && forall|k: int|
+        0 <= k < aggregates_of(s).len() ==> aggregate_at(
+            q,
+            may,
+            s,
+            rows_at(a, groups[g]),
+            k,
+            xs[g][k],
+            #[trigger] vs[g][k],
+        ) by {
+        assert forall|k: int| 0 <= k < aggregates_of(s).len() implies aggregate_at(
+            q,
+            may,
+            s,
+            rows_at(a, groups[g]),
+            k,
+            xs[g][k],
+            #[trigger] vs[g][k],
+        ) by {
+            assert(aggregate_at(q, has, s, rows_at(b, groups[g]), k, xs[g][k], vs[g][k]));
+            lemma_count_at(
+                q,
+                has,
+                may,
+                s,
+                rows_at(b, groups[g]),
+                rows_at(a, groups[g]),
+                k,
+                xs[g][k],
+                vs[g][k],
+            );
+        }
+    }
+}
+
+/// A `summarize` without keys, of counts, gives of rows in another order what it gives of them
+/// as they were.
+proof fn lemma_summary_same(
+    q: Asked,
+    has: Tabled,
+    may: Tabled,
+    s: Stage,
+    names: Seq<Text>,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+    f: Fate<Seq<Record>>,
+)
+    requires
+        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && forall|i: int|
+            0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
+        a.len() == b.len(),
+        summary_of(q, has, s, b, names, ks, groups, xs, vs, f),
+    ensures
+        summary_of(q, may, s, a, names, ks, groups, xs, vs, f),
+{
+    assert(keys_of(s).len() == 0);
+    lemma_no_keys(q, has, may, s, a, b, ks);
+    assert(is_grouping(ks, false, groups));
+    lemma_groups_at(q, has, may, s, a, b, groups, xs, vs);
+}
+
+proof fn lemma_counts_same(
+    q: Asked,
+    has: Tabled,
+    may: Tabled,
+    s: Stage,
+    names: Seq<Text>,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    f: Fate<Seq<Record>>,
+)
+    requires
+        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && forall|i: int|
+            0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
+        a.len() == b.len(),
+        summaries(q, has, s, names)(b)(f),
+    ensures
+        summaries(q, may, s, names)(a)(f),
+{
+    let (ks, groups, xs, vs) = choose|
+        ks: Seq<Seq<Fate<Value>>>,
+        groups: Seq<Seq<int>>,
+        xs: Seq<Seq<Seq<Fate<Value>>>>,
+        vs: Seq<Seq<Fate<Seq<Value>>>>,
+    | #[trigger]
+        of_as_many(b, ks, groups, xs, vs) && summary_of(q, has, s, b, names, ks, groups, xs, vs, f);
+    lemma_summary_same(q, has, may, s, names, a, b, ks, groups, xs, vs, f);
+    assert(of_as_many(a, ks, groups, xs, vs));
+}
+
+/// Lists of nothing are nothing in turn.
+proof fn lemma_none_run<T>(of: Seq<Seq<T>>)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).len() == 0,
+    ensures
+        run_on(of) == Seq::<T>::empty(),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        assert(of.last().len() == 0);
+        lemma_none_run(of.drop_last());
+    }
+    assert(run_on(of) =~= Seq::<T>::empty());
+}
+
+/// What a `summarize` without keys is, said alone.
+proof fn lemma_counts_step(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is matches Does::Summarize(_, keys) && keys@.len() == 0,
+    ensures
+        step(q, t, s).given == t.given,
+        step(q, t, s).untold == t.untold,
+        step(q, t, s).may == in_any_order(then(t.may, summaries(q, t, s, summary_names(t, s)))),
+{
+    assert(keyed_plainly(s));
+    assert(step(q, t, s) == summarized(q, t, s));
+}
+
+/// `summarize count()` goes along.
+pub(super) proof fn lemma_counts_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        s.is matches Does::Summarize(aggs, keys) && keys@.len() == 0 && forall|i: int|
+            0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
+{
+    lemma_counts_step(q, has, s);
+    lemma_counts_step(q, may, s);
+    let aggs = aggregates_of(s);
+    lemma_count_names(has, may, keys_of(s), aggs, aggs.len());
+    let names = summary_names(has, s);
+    assert(names == summary_names(may, s));
+    let make = summaries(q, has, s, names);
+    let theirs = summaries(q, may, s, names);
+    assert forall|a: Seq<Record>, b: Seq<Record>, f: Fate<Seq<Record>>|
+        #![trigger as_often(a, b), make(b)(f)]
+        as_often(a, b) && make(b)(f) implies theirs(a)(f) by {
+        lemma_same_len(a, b);
+        lemma_counts_same(q, has, may, s, names, a, b, f);
+    }
+    lemma_within(has.may, may.may, make, theirs);
+}
+
+/// A step that allows of rows in another order what another allows of them goes along.
+proof fn lemma_within(
+    has: Rows,
+    may: Rows,
+    make: spec_fn(Seq<Record>) -> Rows,
+    theirs: spec_fn(Seq<Record>) -> Rows,
+)
+    requires
+        blends(has, may),
+        forall|a: Seq<Record>, b: Seq<Record>, f: Fate<Seq<Record>>|
+            #![trigger as_often(a, b), make(b)(f)]
+            as_often(a, b) && make(b)(f) ==> theirs(a)(f),
+    ensures
+        blends(in_any_order(then(has, make)), in_any_order(then(may, theirs))),
+{
+    let (x, y) = (then(has, make), then(may, theirs));
+    assert forall|f: Fate<Seq<Record>>| #[trigger] x(f) implies in_any_order(y)(f) by {
+        let g = choose|g: Fate<Seq<Record>>| #[trigger]
+            has(g) && match g {
+                Err(stop) => f == Err::<Seq<Record>, Stop>(stop),
+                Ok(rows) => make(rows)(f),
+            };
+        assert(in_any_order(may)(g));
+        match g {
+            Err(stop) => {
+                lemma_stop_orders(may, stop);
+                assert(may(g));
+                assert(y(f));
+            },
+            Ok(b) => {
+                let a = lemma_of_some_order(may, b);
+                assert(may(Ok(a)));
+                assert(theirs(a)(f));
+                assert(y(f));
+            },
+        }
+        lemma_blends_itself(y);
+    }
+    lemma_any_along(x, y);
+}
+
 // ------------------------------------------------------------------ examples
 /// A column comes to a value: it stops nothing.
 proof fn lemma_name_gives(here: Asked, e: Expr)
@@ -1136,6 +1503,60 @@ proof fn lemma_name_gives(here: Asked, e: Expr)
     ensures
         forall|f: Fate<Value>| #[trigger] value(here, e)(f) ==> f is Ok,
 {
+}
+
+/// What a column listed alone gives of a row, it gives of that row wherever it stands.
+proof fn lemma_name_row(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    name: Expr,
+    a: Seq<Record>,
+    i: int,
+    b: Seq<Record>,
+    k: int,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        items_of(s).len() == 1,
+        items_of(s)[0].gives == Gives::Unnamed(name),
+        name.says matches Says::Name(n) && found(t.columns, n.text@) is Some,
+        0 <= i < a.len() && 0 <= k < b.len() && a[i] == b[k],
+        items_each(q, t, s)(a)(i, g),
+    ensures
+        items_each(q, t, s)(b)(k, g),
+{
+    let vs = choose|vs: Seq<Fate<Value>>|
+        items_at(q, t, s, a, i, vs) && is_made(s, g, #[trigger] item_row(t, s, a[i], vs));
+    assert(value(at_row(q, t, a, i), name) =~= value(at_row(q, t, b, k), name));
+    assert(items_at(q, t, s, b, k, vs));
+    assert(is_made(s, g, item_row(t, s, b[k], vs)));
+}
+
+/// And it stops nothing.
+proof fn lemma_name_stops(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    name: Expr,
+    a: Seq<Record>,
+    i: int,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        items_of(s).len() == 1,
+        items_of(s)[0].gives == Gives::Unnamed(name),
+        name.says matches Says::Name(n) && found(t.columns, n.text@) is Some,
+        items_each(q, t, s)(a)(i, g),
+    ensures
+        g is Ok,
+{
+    let vs = choose|vs: Seq<Fate<Value>>|
+        items_at(q, t, s, a, i, vs) && is_made(s, g, #[trigger] item_row(t, s, a[i], vs));
+    lemma_name_gives(at_row(q, t, a, i), name);
+    assert(value(at_row(q, t, a, i), name)(vs[0]));
+    reveal_with_fuel(each, 2);
+    assert(outcomes::in_order(vs) is Ok);
 }
 
 /// `distinct name` after a `sort` makes the same of rows in another order.
@@ -1150,24 +1571,16 @@ proof fn check_a_distinct_commutes(q: Asked, t: Tabled, s: Stage, of: Vec<Item>,
 {
     let one = items_each(q, t, s);
     assert forall|a: Seq<Record>, i: int, b: Seq<Record>, k: int, g: Fate<Seq<Record>>|
-        0 <= i < a.len() && 0 <= k < b.len() && a[i] == b[k] && #[trigger] one(a)(
-            i,
-            g,
-        ) implies #[trigger] one(b)(k, g) by {
-        let vs = choose|vs: Seq<Fate<Value>>|
-            items_at(q, t, s, a, i, vs) && is_made(s, g, #[trigger] item_row(t, s, a[i], vs));
-        assert(value(at_row(q, t, a, i), name) =~= value(at_row(q, t, b, k), name));
-        assert(items_at(q, t, s, b, k, vs));
-        assert(is_made(s, g, item_row(t, s, b[k], vs)));
+        #![trigger one(a)(i, g), one(b)(k, g)]
+        0 <= i < a.len() && 0 <= k < b.len() && a[i] == b[k] && one(a)(i, g) implies one(b)(
+        k,
+        g,
+    ) by {
+        lemma_name_row(q, t, s, name, a, i, b, k, g);
     }
     assert forall|a: Seq<Record>, i: int, g: Fate<Seq<Record>>| #[trigger]
         one(a)(i, g) && 0 <= i < a.len() implies (g matches Err(stop) ==> stop is Row) by {
-        let vs = choose|vs: Seq<Fate<Value>>|
-            items_at(q, t, s, a, i, vs) && is_made(s, g, #[trigger] item_row(t, s, a[i], vs));
-        lemma_name_gives(at_row(q, t, a, i), name);
-        assert(value(at_row(q, t, a, i), name)(vs[0]));
-        reveal_with_fuel(each, 2);
-        assert(outcomes::in_order(vs) is Ok);
+        lemma_name_stops(q, t, s, name, a, i, g);
     }
 }
 
@@ -1186,6 +1599,26 @@ proof fn check_a_top_commutes(q: Asked, t: Tabled, s: Stage, n: Expr, by: Sort, 
 proof fn check_a_join_commutes(q: Asked, t: Tabled, s: Stage, j: Join)
     requires
         s.is == Does::Join(j),
+    ensures
+        commutes(q, t, s),
+{
+}
+
+/// `summarize count()` does.
+proof fn check_a_count_commutes(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    aggs: Vec<Item>,
+    keys: Vec<Item>,
+    e: Expr,
+)
+    requires
+        s.is == Does::Summarize(aggs, keys),
+        keys@.len() == 0,
+        aggs@.len() == 1,
+        aggs@[0].gives == Gives::Unnamed(e),
+        is_count(e),
     ensures
         commutes(q, t, s),
 {

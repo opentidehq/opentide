@@ -4,7 +4,8 @@
 //! What the module then gives is what KQL's meaning allows, in some order: "the same rows"
 //! ([`in_any_order`]). A stage after the `sort` has its rows in another order than KQL would
 //! give it, so each has to make the same of them ([`turns`]): one that goes row by row does, and
-//! `count`. `take` does not, and a query that has one keeps its `sort`, which is not covered.
+//! `count`, and `distinct`, `top`, `join` and a `summarize` of counts ([`after`]). `take` does
+//! not, and a query that has one keeps its `sort`, which is not covered.
 //!
 //! [`blends`] is said of the rows that the lowering has and those that the meaning has, and
 //! [`lemma_along`] goes from each stage to the next.
@@ -35,10 +36,10 @@ use super::meaning::tables::{
     sorted_of, sorts_of, step, ways_of, where_at, where_rows,
 };
 use super::meaning::values::converted;
-use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
+use super::meaning::{Asked, Tabled, found, kept_as, own_function, test, type_of, value};
 
 use super::staged::{after_stage, after_stages, covers_stage};
-use super::tree::{Does, Expr, Gives, Parse, Piece, Says, Stage};
+use super::tree::{Does, Expr, Gives, Item, Parse, Piece, Says, Stage};
 use super::types::Type;
 mod after;
 
@@ -128,6 +129,22 @@ pub(in crate::kql) open spec fn is_column(t: Tabled, e: Expr) -> bool {
     e.says matches Says::Name(n) && found(t.columns, n.text@) is Some
 }
 
+/// Whether an item counts the rows of its group: `count()`, under any name.
+pub(in crate::kql) open spec fn counts_rows(it: Item) -> bool {
+    match it.gives {
+        Gives::Unnamed(e) => is_count(e),
+        Gives::Named(_, Some(e)) => is_count(e),
+        _ => false,
+    }
+}
+
+/// Whether an expression is `count()`, the aggregate of that name.
+pub(in crate::kql) open spec fn is_count(e: Expr) -> bool {
+    e.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 0 && own_function(
+        c,
+    ) is None
+}
+
 /// Whether a stage makes the same of rows that come in another order.
 pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool {
     match s.is {
@@ -152,6 +169,11 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         // The rows that `join` or `lookup` gives have no order, and which rows match, and
         // which of the left `innerunique` may keep, asks nothing of the order of the left.
         Does::Join(_) => true,
+        // Without keys there is one row, and how many rows there are says what `count()` gives.
+        // Of no other aggregate, and of no key, is this said here: a list is in the order of the
+        // rows, and of two values that KQL holds for one, a key and the greatest take the first.
+        Does::Summarize(aggs, keys) => keys@.len() == 0 && forall|i: int|
+            0 <= i < aggs@.len() ==> counts_rows(#[trigger] aggs@[i]),
         _ => false,
     }
 }
@@ -1185,6 +1207,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         Does::Distinct(..) => after::lemma_distinct_along(q, has, may, s),
         Does::Top(..) => after::lemma_top_along(q, has, may, s),
         Does::Join(_) => after::lemma_join_along(q, has, may, s),
+        Does::Summarize(..) => after::lemma_counts_along(q, has, may, s),
         _ => {},
     }
 }
