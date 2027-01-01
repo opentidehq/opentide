@@ -1,4 +1,4 @@
-//! `sum()` of one field, as a stage and in `groupBy()`: the aggregate that adds the casts of the values to
+//! `sum()` of one field, as a stage and in `groupBy()`: the aggregate that adds the values as
 //! reals under a scratch column, and the `map` that puts there what a sum of no number is.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
@@ -68,14 +68,12 @@ use crate::cql::flow::folds_noughts::set_names;
 use crate::cql::flow::folds_sum::nothing_sum;
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds_sum::{
-    cast_real, lemma_in_sum, lemma_sum_shown, says_sum, says_summed, summed_shown,
+    lemma_in_sum, lemma_sum_shown, says_sum, says_summed, summed_shown,
 };
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::layouts::sets_in;
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::sets::lemma_as_flows;
-#[cfg(verus_keep_ghost)]
-use crate::cql::flow::sort_reads::lemma_number_term;
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::sort_terms::{either_json, lemma_picks_open, picks, taken_of};
 #[cfg(verus_keep_ghost)]
@@ -119,7 +117,6 @@ use crate::placed;
 use crate::told::plans::{Ground, Names};
 #[cfg(verus_keep_ghost)]
 use crate::told::{second, worth};
-use crate::words::Kind as Cast;
 use crate::words::OnEmpty;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -688,9 +685,8 @@ impl Lowerer<'_> {
     }
 
     /// The aggregate of `sum()` of a field under `scratch`: it adds the real that each value
-    /// casts to, and writes [`NOTHING`] where it read none. A value that is no number casts
-    /// to nothing. A field that is known to hold a number is not asked this way: its whole
-    /// numbers may be computed ones past 2^53 (a logged bug, #6033).
+    /// is, and writes [`NOTHING`] where it read none. A field that is known to hold a number
+    /// is not asked this way: its whole numbers may be computed ones past 2^53 (#6033).
     #[verus_spec(r =>
         with
             Ghost(s): Ghost<flow::Shape>,
@@ -721,24 +717,13 @@ impl Lowerer<'_> {
             let ghost says = |q: Read| field(q, of@);
         }
         let (read, _) = self.field(of, cols, at);
-        proof_decl! { let ghost given = read; }
         proof! {
             assert(flow::worth_there(names, query, cols_g, read, says));
             lemma_settled_field(names, query, cols_g, of@);
         }
-        let args = vec![read];
-        proof! {
-            assert(args@ =~= seq![given]);
-        }
-        let double = Term::call("cast", args);
-        proof_decl! { let ghost first = double; }
-        let double = double.with("to", Cast::Real);
-        proof_decl! { let ghost made = double; }
-        let number = placed::term(&self.s, double, at);
+        proof_with! { Ghost(cols_g), Ghost(says) }
+        let number = self.real_of_key(&read, at);
         proof_decl! { let ghost number_g = number; }
-        proof! {
-            lemma_number_term(names, query, cols_g, given, says, first, made, number_g);
-        }
         let aggregate = Aggregate::new(&column, Agg::Sum(number));
         proof_decl! { let ghost m1 = crate::form::Value::formal(aggregate); }
         let aggregate = aggregate.with("empty", "nothing");

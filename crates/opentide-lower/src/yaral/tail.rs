@@ -12,6 +12,8 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::{text::ascii_lower, text::fold, words::Case};
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Setting;
 use opentide_yaral::reading::{Kind, Line, Listed, Part, Query, Says};
 use vstd::prelude::*;
@@ -245,9 +247,60 @@ pub(super) open spec fn option_said(options: Seq<Setting>, name: Text) -> Option
 
 } // verus!
 
-/// A literal `true` of an option.
-pub(super) fn is_true((_, value): &(ByteSpan, String)) -> bool {
-    value.eq_ignore_ascii_case("true")
+verus! {
+
+/// What an option that is said was written as by a setting of it.
+pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
+    requires
+        option_said(options, name) is Some,
+    ensures
+        exists|i: int|
+            0 <= i < options.len() && (#[trigger] options[i]).name@ == name && options[i].value
+                == option_said(options, name),
+    decreases options.len(),
+{
+    if !(options.last().name@ == name && options.last().value is Some) {
+        let rest = options.drop_last();
+        lemma_option_written(rest, name);
+        let i = choose|i: int|
+            0 <= i < rest.len() && (#[trigger] rest[i]).name@ == name && rest[i].value
+                == option_said(rest, name);
+        assert(options[i] == rest[i]);
+    } else {
+        assert(options[options.len() - 1] == options.last());
+    }
+}
+
+} // verus!
+
+/// A literal `true` of an option, in any case of its letters.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (fold(Case::Ascii, of.1@) == "true"@),
+)]
+pub(super) fn is_true(of: &(ByteSpan, String)) -> bool {
+    let value = of.1.as_str();
+    proof! { reveal_strlit("true"); }
+    if value.unicode_len() != 4 {
+        proof! { assert(fold(Case::Ascii, value@).len() != "true"@.len()); }
+        return false;
+    }
+    let is = matches!(value.get_char(0), 't' | 'T')
+        && matches!(value.get_char(1), 'r' | 'R')
+        && matches!(value.get_char(2), 'u' | 'U')
+        && matches!(value.get_char(3), 'e' | 'E');
+    proof! {
+        let folded = fold(Case::Ascii, value@);
+        assert(folded[0] == ascii_lower(value@[0]));
+        assert(folded[1] == ascii_lower(value@[1]));
+        assert(folded[2] == ascii_lower(value@[2]));
+        assert(folded[3] == ascii_lower(value@[3]));
+        if is {
+            assert(folded =~= "true"@);
+        }
+    }
+    is
 }
 
 impl Lowering<'_, '_> {

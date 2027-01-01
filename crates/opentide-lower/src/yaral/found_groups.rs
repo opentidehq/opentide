@@ -16,13 +16,15 @@
 use opentide_core::ByteSpan;
 use opentide_semantics::env::{Scope, Stop, Table, Tuple};
 use opentide_semantics::json as formal;
-use opentide_semantics::keys::{as_keys, lacks};
+use opentide_semantics::kept_columns::lemma_with;
+use opentide_semantics::keys::{as_keys, lacks, with_ints};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value};
-use opentide_yaral::reading::{Line, Part};
+use opentide_semantics::value::{Key, Record, Text, Value, key, over, value_at};
+use opentide_yaral::reading::{Line, Part, Query};
 use vstd::prelude::*;
 
+use super::absent_all::lemma_over_named;
 use super::conditions::{are_conditions, lines_ready};
 use super::expr::ready;
 use super::fits::{fits, proved_in};
@@ -31,26 +33,32 @@ use super::found::{
     stands_over, values_by, with_values,
 };
 use super::group_row::{
-    comes_before, env_fits, has_asked, in_turn, lemma_lines_told, lines_asked, told_apart,
-    told_from,
+    comes_before, env_fits, has_asked, in_turn, lemma_columns_told, lemma_lines_told, lines_asked,
+    told_apart, told_from,
 };
 use super::grouped::{
-    Aim, has_key_at, has_row, have_rows, is_by_events, is_odd, key_at, keyed_in, lemma_group_gives,
-    lemma_grouped, one_each, pages, reads_aim, shows_group, shows_keyed,
+    Aim, bounds, has_key_at, has_row, have_rows, is_by_events, is_odd, is_told, key_at, keyed_as,
+    keyed_in, keys_shown, lemma_group_gives, lemma_grouped, match_key, one_each, pages, reads_aim,
+    shows_group, shows_key, shows_keyed,
 };
-use super::grouping::{are_keys, groups_by, is_group, is_summed, names_of};
-use super::lines::{Steps, asked_at, columns_of, steps_through};
+use super::grouping::{are_keys, are_said, groups_by, is_group, is_summed, lemma_said, names_of};
+use super::lines::{Steps, asked_at, assigned, columns_of, steps_through};
 use super::meaning::asked::Asked;
 use super::meaning::stages::after::{Found, found_of, group_asked};
 use super::meaning::stages::conditions::condition_met;
 use super::meaning::stages::events::{Ctx as Pages, Member};
-use super::meaning::stages::groups::{Group, GroupKey, Span, grouped, key_of, with_member};
+use super::meaning::stages::groups::{
+    Group, GroupKey, Span, grouped, key_of, window_of, with_member,
+};
 use super::meaning::stages::reads::match_by;
 use super::page::rows_fit;
 use super::plans::are_gathered;
 use super::query::{Outcomes, WindowKind};
-use super::shown::{is_named, is_of_match, is_steady, lemma_shown_asked, totals_allowed};
+use super::shown::{
+    columns_named, is_named, is_of_match, is_steady, lemma_shown_asked, totals_allowed,
+};
 use super::sifted::{pairs_with, turned_told};
+use super::started::gives_name;
 use super::{Ctx, Lowering};
 use crate::form::{Aggregate, Predicate, Term, Value as _};
 use crate::made::nodes::says_aggregate;
@@ -183,6 +191,62 @@ pub(super) open spec fn found_by(
     Seq::new(groups.len(), |i: int| found_of(ctx, groups[i], totals[i]))
 }
 
+/// Whether a row has the two ends of a window under their names, as a key reads a value (a list of
+/// one element is that element).
+pub(super) open spec fn has_ends(row: Record, span: Option<Span>) -> bool {
+    span matches Some(s) ==> key(value_at(row, "window_start"@)) == Key::Time(s.start) && key(
+        value_at(row, "window_end"@),
+    ) == Key::Time(s.end)
+}
+
+/// Whether the last two of some keys are named as the ends of a window.
+pub(super) open spec fn ends_named(names: Seq<Text>) -> bool {
+    let n = names.len() as int;
+    2 <= n && names[n - 2] == "window_start"@ && names[n - 1] == "window_end"@
+}
+
+/// Whether no line of `outcome` gives a variable the name of an end of the window.
+pub(super) open spec fn ends_free(query: Query) -> bool {
+    forall|k: int, v: Text|
+        0 <= k < query.outcome@.len() && #[trigger] gives_name(query.outcome@[k], v) ==> v
+            != "window_start"@ && v != "window_end"@
+}
+
+/// Whether a row of the pages is that of a group with the ends of its window in the plan's row.
+pub(super) open spec fn is_row_of(
+    ctx: Pages,
+    f: Found,
+    row: Record,
+    g: Group,
+    totals: Map<ByteSpan, Value>,
+) -> bool {
+    f == found_of(ctx, g, totals) && has_ends(row, g.key.span)
+}
+
+/// Whether that is so for one of these groups.
+pub(super) open spec fn is_row_of_some(
+    ctx: Pages,
+    f: Found,
+    row: Record,
+    groups: Seq<Group>,
+    totals: Seq<Map<ByteSpan, Value>>,
+) -> bool {
+    exists|n: int| 0 <= n < groups.len() && #[trigger] is_row_of(ctx, f, row, groups[n], totals[n])
+}
+
+/// Whether it is so of each row.
+pub(super) open spec fn rows_ended(
+    ctx: Pages,
+    out: Table,
+    found: Seq<Found>,
+    groups: Seq<Group>,
+    totals: Seq<Map<ByteSpan, Value>>,
+) -> bool {
+    window_of(ctx.query) is Some && ends_free(ctx.query) ==> forall|i: int|
+        #![trigger found[i]]
+        0 <= i < out.len() ==> is_row_of_some(ctx, found[i], out[i].row, groups, totals)
+}
+
 /// Whether each row shows its group, the columns having the names of the query, and each group is one that can be asked.
 pub(super) open spec fn are_shown(
     steps: Steps,
@@ -206,6 +270,7 @@ pub(super) open spec fn are_shown(
             &&& is_of_match(ctx, g)
             &&& is_steady(l, ctx, ctx.query.outcome@, m, g, rows[i].row)
             &&& can_ask(steps, l, ctx, m, w, at, g, rows[i].row)
+            &&& window_of(ctx.query) is Some ==> has_ends(rows[i].row, g.key.span)
         }
 }
 
@@ -240,6 +305,13 @@ pub(super) open spec fn are_kept(
                 at,
                 out,
                 found.filter(|f: Found| condition_met(f.asked, ctx.query.condition@)),
+            )
+            &&& rows_ended(
+                ctx,
+                out,
+                found.filter(|f: Found| condition_met(f.asked, ctx.query.condition@)),
+                groups,
+                totals,
             )
         }
 }
@@ -461,6 +533,13 @@ pub(super) proof fn lemma_groups_found(
                 asks,
                 found,
             );
+            if window_of(ctx.query) is Some && ends_free(ctx.query) {
+                assert(in_turn(ctx.query.outcome@, m)) by {
+                    reveal(is_named);
+                }
+                lemma_set_apart(steps, ctx.query, m, grouped, columns);
+                lemma_left_ended(ctx, sets_of(columns), told, rows, asks, groups, totals);
+            }
             assert forall|i: int| 0 <= i < groups.len() implies totals_allowed(
                 ctx,
                 lines,
@@ -475,6 +554,245 @@ pub(super) proof fn lemma_groups_found(
         }
     }
     source
+}
+
+/// The columns of `outcome` are none of the ends of the window, where no line says so.
+#[verifier::spinoff_prover]
+proof fn lemma_set_apart(
+    steps: Steps,
+    query: Query,
+    m: int,
+    grouped: bool,
+    columns: Seq<(String, Term, ByteSpan)>,
+)
+    requires
+        steps_through(steps, query.outcome@, grouped, true),
+        grouped || m == query.outcome@.len(),
+        in_turn(query.outcome@, m),
+        columns == steps.made[query.outcome@.len() as int].after,
+        ends_free(query),
+    ensures
+        forall|i: int|
+            0 <= i < sets_of(columns).len() ==> (#[trigger] sets_of(columns)[i]).0@
+                != "window_start"@ && sets_of(columns)[i].0@ != "window_end"@,
+{
+    let lines = query.outcome@;
+    lemma_columns_told(steps, lines, m, grouped, true, lines.len() as int);
+    assert forall|i: int| 0 <= i < sets_of(columns).len() implies (#[trigger] sets_of(
+        columns,
+    )[i]).0@ != "window_start"@ && sets_of(columns)[i].0@ != "window_end"@ by {
+        let (name, of) = assigned(lines[m + i])->0;
+        assert(columns[i].0@ == name);
+        assert(assigned(lines[m + i]) is Some);
+        assert(gives_name(lines[m + i], name));
+    }
+}
+
+/// A record keeps a column that none of those set over it has the name of.
+proof fn lemma_over_apart(row: Record, set: Record, name: Text)
+    requires
+        forall|i: int| 0 <= i < set.len() ==> (#[trigger] set[i]).0 != name,
+    ensures
+        value_at(over(row, set), name) == value_at(row, name),
+    decreases set.len(),
+{
+    if set.len() > 0 {
+        let (rest, last) = (set.drop_last(), set.last());
+        assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]).0 != name by {
+            assert(rest[i] == set[i]);
+        }
+        lemma_over_apart(row, rest, name);
+        assert(set[set.len() - 1] == last);
+        lemma_with(over(row, rest), last.0, last.1, name);
+    }
+}
+
+/// The rows that are left have the ends of their windows.
+#[verifier::spinoff_prover]
+proof fn lemma_left_ended(
+    ctx: Pages,
+    set: Seq<(String, Term)>,
+    told: Seq<super::found::Assigned>,
+    rows: Table,
+    asks: Seq<Asked>,
+    groups: Seq<Group>,
+    totals: Seq<Map<ByteSpan, Value>>,
+)
+    requires
+        groups.len() == rows.len(),
+        totals.len() == rows.len(),
+        asks.len() == rows.len(),
+        forall|i: int|
+            0 <= i < rows.len() ==> #[trigger] ask_by(asks[i], told, told.len() as int) == found_by(
+                ctx,
+                groups,
+                totals,
+            )[i].asked,
+        forall|i: int|
+            0 <= i < rows.len() ==> has_ends(rows[i].row, (#[trigger] groups[i]).key.span),
+        forall|i: int|
+            0 <= i < set.len() ==> (#[trigger] set[i]).0@ != "window_start"@ && set[i].0@
+                != "window_end"@,
+    ensures
+        rows_ended(
+            ctx,
+            rows_left(set, told, ctx.query.condition@, rows, asks),
+            found_by(ctx, groups, totals).filter(
+                |f: Found| condition_met(f.asked, ctx.query.condition@),
+            ),
+            groups,
+            totals,
+        ),
+{
+    hide(condition_met);
+    hide(found_of);
+    hide(ends_free);
+    let found = found_by(ctx, groups, totals);
+    let lines = ctx.query.condition@;
+    let last = told.len() as int;
+    let all = Seq::new(asks.len(), |n: int| n);
+    let met = |n: int| condition_met(ask_by(asks[n], told, last), lines);
+    let kept = |n: int| condition_met(found[n].asked, lines);
+    let places = places_met(asks, told, lines);
+    lemma_kept_found(found, lines);
+    assert(all.filter(met) == all.filter(kept)) by {
+        assert forall|i: int| 0 <= i < all.len() implies met(#[trigger] all[i]) == kept(all[i]) by {
+            assert(ask_by(asks[i], told, last) == found[i].asked);
+        }
+        lemma_same_kept(all, met, kept);
+    }
+    assert(Seq::new(found.len(), |n: int| n) =~= all);
+    let left = found.filter(|f: Found| condition_met(f.asked, ctx.query.condition@));
+    assert(left == places.map_values(|n: int| found[n])) by {
+        assert((|f: Found| condition_met(f.asked, ctx.query.condition@)) =~= (|f: Found|
+            condition_met(f.asked, lines)));
+    }
+    let out = rows_left(set, told, lines, rows, asks);
+    assert forall|i: int| #![trigger left[i]] 0 <= i < out.len() implies is_row_of_some(
+        ctx,
+        left[i],
+        out[i].row,
+        groups,
+        totals,
+    ) by {
+        let n = places[i];
+        opentide_semantics::algebra::seqs::lemma_filter_has(all, met, n);
+        assert(places.contains(n));
+        let k = choose|k: int| 0 <= k < all.len() && all[k] == n;
+        assert(all[k] == k);
+        let more = pairs_with(set, values_by(asks[n], told));
+        assert(out[i] == with_values(set, told, rows[n], asks[n]));
+        assert forall|k: int| 0 <= k < more.len() implies (#[trigger] more[k]).0 != "window_start"@
+            && more[k].0 != "window_end"@ by {
+            assert(more[k].0 == set[k].0@);
+        }
+        lemma_over_apart(rows[n].row, more, "window_start"@);
+        lemma_over_apart(rows[n].row, more, "window_end"@);
+        assert(has_ends(rows[n].row, groups[n].key.span));
+        assert(left[i] == found[n]);
+        assert(is_row_of(ctx, left[i], out[i].row, groups[n], totals[n]));
+    }
+    assert(rows_ended(ctx, out, left, groups, totals));
+}
+
+/// A value that a key reads as a time it reads so as a `group` shows it.
+proof fn lemma_time_shown(v: Value)
+    requires
+        key(v) is Time,
+    ensures
+        key(with_ints(v)) == key(v),
+    decreases v,
+{
+    if let Value::List(items) = v {
+        assert(items.len() == 1);
+        lemma_time_shown(items[0]);
+        let shown = with_ints(v);
+        assert(shown->List_0.len() == 1);
+        assert(shown->List_0[0] == with_ints(items[0]));
+    }
+}
+
+/// A row that shows a group by keys named so has the ends of its window.
+#[verifier::spinoff_prover]
+proof fn lemma_ends_shown(
+    ctx: Pages,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    aims: Seq<Aim>,
+    g: Group,
+    t: Tuple,
+)
+    requires
+        !is_by_events(ctx),
+        shows_group(ctx, names, aggs, aims, g, t),
+        is_of_match(ctx, g),
+        columns_named(names, aggs).no_duplicates(),
+        ends_named(names),
+        g.key.span is Some ==> names.len() == match_by(ctx.query).len() + 2,
+    ensures
+        has_ends(t.row, g.key.span),
+{
+    if let Some(s) = g.key.span {
+        let (shown, said) = choose|shown: Seq<Value>, said: Seq<Value>|
+            #![trigger shown.len(), said.len()]
+            shows_key(ctx, shown, g) && said.len() == aggs.len() && (forall|k: int|
+                0 <= k < aggs.len() ==> is_told(ctx, g.members, aims[k], #[trigger] said[k]))
+                && t.row == over(
+                keys_shown(names, shown),
+                Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
+            );
+        let n = match_by(ctx.query).len() as int;
+        let all = columns_named(names, aggs);
+        let set = Seq::new(names.len(), |c: int| (names[c], with_ints(shown[c])));
+        let more = Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k]));
+        let keys = as_keys(shown);
+        assert(keys.len() == n + 2);
+        assert(keys[n] == as_keys(bounds(g.key.span))[0] && keys[n + 1] == as_keys(
+            bounds(g.key.span),
+        )[1]);
+        assert(key(shown[n]) == Key::Time(s.start) && key(shown[n + 1]) == Key::Time(s.end));
+        lemma_time_shown(shown[n]);
+        lemma_time_shown(shown[n + 1]);
+        assert forall|i: int, k: int| 0 <= i < k < set.len() implies (#[trigger] set[i]).0 != (
+        #[trigger] set[k]).0 by {
+            assert(all[i] == names[i] && all[k] == names[k]);
+        }
+        lemma_over_named(Seq::empty(), set);
+        assert(set[n].0 == "window_start"@ && set[n + 1].0 == "window_end"@);
+        assert forall|k: int| 0 <= k < more.len() implies (#[trigger] more[k]).0 != "window_start"@
+            && more[k].0 != "window_end"@ by {
+            assert(all[names.len() + k] == more[k].0);
+            assert(all[n] == names[n] && all[n + 1] == names[n + 1]);
+        }
+        let row = keys_shown(names, shown);
+        lemma_over_apart(row, more, "window_start"@);
+        lemma_over_apart(row, more, "window_end"@);
+    }
+}
+
+/// The keys of a joined row are the values of `match` and the ends of its window.
+proof fn lemma_keys_counted(
+    ctx: Pages,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    i: int,
+)
+    requires
+        !is_by_events(ctx),
+        0 <= i < rows.len(),
+        super::grouped::rows_fit(ctx, windows, members, match_by(ctx.query).len(), rows, values),
+        keyed_in(ctx, windows, members, i),
+        key_at(ctx, windows, members, i).span is Some,
+    ensures
+        values(rows[i].row).len() == match_by(ctx.query).len() + 2,
+{
+    let many = match_by(ctx.query).len();
+    let mine = values(rows[i].row);
+    assert(keyed_as(ctx, windows[i], members[i], mine, many));
+    assert(key_at(ctx, windows, members, i) == match_key(windows[i], mine.take(many as int)));
+    assert(bounds(windows[i]).len() == 2);
 }
 
 /// The rows that are left fit what is asked of them.
@@ -931,7 +1249,9 @@ pub(super) proof fn lemma_query_groups(
         says_plan(j, p),
         w.env == ctx.base.env,
         !is_by_events(ctx),
+        window_of(ctx.query) is Some ==> ends_named(names_of(by)),
     ensures
+        are_said(by),
         says_plan(below, source.0),
         within(source.1, at),
         table(w, source.0, source.1) is Err ==> table(w, p, at) is Err,
@@ -959,6 +1279,7 @@ pub(super) proof fn lemma_query_groups(
     hide(stands_over);
     hide(comes_before);
     hide(is_group);
+    hide(are_said);
     hide(proved_in);
     hide(names_of);
     hide(are_found_of);
@@ -984,6 +1305,7 @@ pub(super) proof fn lemma_query_groups(
     );
     let (group, there) = upper;
     assert(is_group(group, below, by, made));
+    lemma_said(group, below, by, made);
     let source = (*group->Group_input, there.part(0));
     assert(says_plan(below, source.0)) by {
         reveal(is_group);
@@ -1097,6 +1419,7 @@ proof fn lemma_joined_found(
             ) matches Ok(out) && are_kept(l, ctx, m, w, at, groups, out)),
         are_joined(l, ctx, m, w, at, by, made, aims, windows, members, values, good, rows),
         groups_ask(steps, l, ctx, m, w, at, windows, members, names_of(by), aims),
+        window_of(ctx.query) is Some ==> ends_named(names_of(by)),
     ensures
         table(w, p, at) matches Ok(out) && are_found_of(l, ctx, m, w, at, windows, members, out),
 {
@@ -1172,6 +1495,7 @@ proof fn lemma_joined_groups(
         table(w, *group->Group_input, there.part(0)) == Ok::<Table, Stop>(rows),
         are_joined(l, ctx, m, w, at, by, made, aims, windows, members, values, good, rows),
         groups_ask(steps, l, ctx, m, w, at, windows, members, names_of(by), aims),
+        window_of(ctx.query) is Some ==> ends_named(names_of(by)),
     ensures
         are_the_groups(ctx, windows, members, found.0, found.1),
         table(w, group, there) matches Ok(out) && are_shown(
@@ -1276,7 +1600,20 @@ proof fn lemma_joined_groups(
         &&& is_of_match(ctx, g)
         &&& is_steady(l, ctx, ctx.query.outcome@, m, g, out[i].row)
         &&& can_ask(steps, l, ctx, m, w, at, g, out[i].row)
+        &&& window_of(ctx.query) is Some ==> has_ends(out[i].row, g.key.span)
     } by {
+        if window_of(ctx.query) is Some {
+            assert(groups[i].key == key_at(ctx, windows, members, first[i]));
+            if groups[i].key.span is Some {
+                assert(keyed_in(ctx, windows, members, first[i]));
+                lemma_keys_counted(ctx, windows, members, rows, values, first[i]);
+                assert(values(rows[first[i]].row).len() == by.len());
+            }
+            assert(columns_named(names, aggs).no_duplicates()) by {
+                reveal(is_named);
+            }
+            lemma_ends_shown(ctx, names, aggs, aims, groups[i], out[i]);
+        }
         assert(pages(ctx, windows, members, windows[first[i]]).contains(groups[i]));
         assert(is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims));
     }
@@ -1327,8 +1664,10 @@ pub(super) proof fn lemma_gathered_groups(
         says_plan(j, p),
         w.env == ctx.base.env,
         !is_by_events(ctx),
+        window_of(ctx.query) is Some ==> window is Some,
     ensures
         are_keys(by_then, keys, window, r.0),
+        are_said(r.0),
         says_plan(below, r.1),
         within(r.2, at),
         table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,
@@ -1381,6 +1720,9 @@ pub(super) proof fn lemma_gathered_groups(
         );
     let by = choose|by: Seq<(String, Term)>| #[trigger]
         groups_by(from, below, by, made) && are_keys(by_then, keys, window, by);
+    assert(window is Some ==> ends_named(names_of(by))) by {
+        reveal(are_keys);
+    }
     let source = lemma_query_groups(
         steps,
         l,

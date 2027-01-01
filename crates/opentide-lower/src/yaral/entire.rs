@@ -43,7 +43,7 @@ use super::found_groups::{
 };
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, members_at, pages};
-use super::grouping::{are_keys, names_of};
+use super::grouping::{are_keys, are_said, names_of};
 use super::joins::{joined_as, pivot_of};
 use super::kept_once::{are_kept_ids, events_stand};
 use super::lines::{Steps, columns_of, steps_through};
@@ -1011,7 +1011,7 @@ pub(super) proof fn lemma_query_windows(
         spine(whole.from, links, links.len() as int),
         // What the group reads.
         forall|by: Seq<(String, Term)>| #[trigger]
-            are_keys(whole.l, keys, whole.bounds, by) ==> group_reads(
+            are_keys(whole.l, keys, whole.bounds, by) && are_said(by) ==> group_reads(
                 steps,
                 read,
                 ctx,
