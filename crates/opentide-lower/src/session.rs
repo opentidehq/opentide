@@ -291,6 +291,15 @@ impl Session<'_> {
         proof! { assert(self.large@.drop_last() =~= old(self).large@); }
     }
 
+    /// How many parts were too large for a module.
+    #[verus_spec(r =>
+        ensures
+            r == self.large().len(),
+    )]
+    pub(crate) const fn marks(&self) -> usize {
+        self.large.len()
+    }
+
     /// Takes the marks of what was too large, for a while.
     #[verus_spec(r =>
         ensures
