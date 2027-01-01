@@ -601,7 +601,6 @@ pub(in crate::spl) proof fn lemma_placed_flow(
         flows(me, from, may),
         after.whole() == me.whole(),
         after.elements() == me.elements(),
-        after.spoken() == me.spoken(),
         has_most(names(after), names(me)),
         dressed(to.plan.formal(), from.plan.formal()) || to.plan == from.plan,
         cols_of(to) == cols_of(from),
