@@ -46,7 +46,8 @@ verus! {
 
 // ------------------------------------------------------------------ what is covered
 /// Whether an expression may come to a column that has lists, by how it is written: a name, or a
-/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own.
+/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own,
+/// and a member or an element of a `dynamic` is read, whose term is taken as it is.
 pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) -> bool
     decreases e,
 {
@@ -75,7 +76,9 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
         | Says::Compare(..)
         | Says::Between(..)
         | Says::Chain(..)
-        | Says::Minus(_) => false,
+        | Says::Minus(_)
+        | Says::Member(..)
+        | Says::Index(..) => false,
         _ => true,
     }
 }

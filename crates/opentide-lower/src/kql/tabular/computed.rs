@@ -38,7 +38,7 @@ use crate::kql::types::{Table, Type};
 
 /// Whether an expression may come to a column that has lists: a name, or a call that is given
 /// one, but for `split`, which makes a list of its own. Set in another column, a list of one in
-/// it would be its element.
+/// it would be its element. A member or an element of a `dynamic` is no column.
 #[verus_spec(r =>
     ensures
         r == may(known(table.columns@), *of),
@@ -73,7 +73,9 @@ fn may_keep(table: &Table, of: &Expr) -> bool {
         | Says::Compare(..)
         | Says::Between(..)
         | Says::Chain(..)
-        | Says::Minus(_) => false,
+        | Says::Minus(_)
+        | Says::Member(..)
+        | Says::Index(..) => false,
         _ => true,
     }
 }
