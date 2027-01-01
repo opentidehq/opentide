@@ -34,8 +34,8 @@ use super::folds::{Holds, Said, folded, grouped_row, made_of, row_of};
 use super::folds_count::says_all;
 #[cfg(verus_keep_ghost)]
 use super::folds_list::{
-    Worth, all_read_as, columns_named, lemma_in_list_row, lemma_list_flows, numbered, own_names,
-    said_by, shown, shown_all, stands,
+    Worth, all_read_as, columns_named, lemma_in_list_row, lemma_list_flows, own_names, said_by,
+    shown, shown_all, stands, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::layouts::sets_in;
@@ -310,6 +310,7 @@ pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, 
             assert(crate::cql::stages::aggregates::numbers_of(read, f) =~= Seq::empty());
             assert(crate::cql::stages::read::aggregates::plain_in(read, f));
         },
+        Worth::Latest(f) => {},
         Worth::Count(_) => {},
     }
 }
@@ -602,7 +603,7 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
         forall|k: int|
             0 <= k < at.len() ==> (#[trigger] set[k]).0@ == column_of(names[at[k]])
                 && takes_noughts(set[k].1, column_of(names[at[k]]), column_of(rows)),
-        t.cols == sets_in(gathered(), numbered(names)),
+        t.cols == sets_in(gathered(), typed(names, worths)),
         t.by == by_keys(Seq::empty(), false),
         forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
     ensures
