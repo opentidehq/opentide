@@ -8,10 +8,17 @@
 //! command's own proof asks of its rows and of the engine is a premise here too
 //! ([`is_ready`]). It is asked of plans that give what the commands before say
 //! ([`has_been`]), so no other plan makes the claim empty.
+//!
+//! After a `STATS` the commands are proved that need no tidy rows ([`is_sayable_after`]), as
+//! the contract of [`Lower::stats`] does not say that its rows are
+//! ([`tidy`](super::columns_proof::tidy)).
 
+use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::Source;
-use opentide_esql::reading::{Does, Pipeline, Step};
+use opentide_esql::reading::{Does, Pipeline, Stats, Step};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
@@ -54,7 +61,7 @@ use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted::{is_limit, is_limit_by};
 #[cfg(verus_keep_ghost)]
-use super::sorted_proof::{Turns, limit_step, turned};
+use super::sorted_proof::{Turns, allowed, in_turn, limit_step, turned};
 #[cfg(verus_keep_ghost)]
 use super::sorting_proof::{covers_sort, keys_static};
 #[cfg(verus_keep_ghost)]
@@ -65,6 +72,12 @@ use super::sources_proof::{events_ok, from_may, is_plain, says_ecs};
 use super::staged::{How, covers, gives, then, where_step};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, all_named, all_read};
+#[cfg(verus_keep_ghost)]
+use super::stats_named;
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::{stats_ready, stats_step};
+#[cfg(verus_keep_ghost)]
+use super::stats_whole::{covers_stats, quiet_keys};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
@@ -86,6 +99,8 @@ pub(super) ghost struct Way {
     pub flags: Seq<bool>,
     /// Whether it left out a `SORT` whose order nothing reads.
     pub left: bool,
+    /// The fields of a `STATS` that nothing shadows.
+    pub kept: Stats,
 }
 
 /// Whether a command is one of those that are proved, as it is written: its own proof says
@@ -137,6 +152,74 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
             covers_parts(input, h, cols, o.parts@) && answers_some(h.t, upper(o.name@))
         },
         _ => true,
+    }
+}
+
+/// The commands that are proved also where nothing says that the rows are tidy, as the proof
+/// of a `STATS` does not of those it gives, and the `STATS` itself.
+pub(super) open spec fn is_sayable_after(l: Lower<'_>, does: Does) -> bool {
+    match does {
+        Does::Where(c) => proved(c),
+        Does::Eval(_) => true,
+        Does::Limit(c, keys) => keys@.len() == 0 && is_limit(l, c, keys@),
+        Does::Stats(of) => !of.is_inline && !l.env.series && stats_named::all_named(l.text@, of),
+        _ => false,
+    }
+}
+
+/// What their proofs ask of the rows and of the engine.
+pub(super) open spec fn is_ready_after(
+    l: Lower<'_>,
+    step: Step,
+    input: Json,
+    h: How,
+    way: Way,
+) -> bool {
+    let cols = cols_of(l.env);
+    match step.does {
+        Does::Where(c) => covers(input, h, cols, c),
+        Does::Eval(of) => {
+            &&& eval_given(h, l, of@)
+            &&& eval_static(h.t, cols, of@, way.flags)
+            &&& covers_eval(input, h, cols, of@, way.flags)
+        },
+        Does::Stats(_) => {
+            &&& stats_ready(h.t, cols, way.kept)
+            &&& quiet_keys(h.t, cols, way.kept)
+            &&& covers_stats(input, h, cols, way.kept)
+        },
+        _ => true,
+    }
+}
+
+/// The same rows in any order, without the columns of a `SORT`.
+pub(super) open spec fn stirred() -> spec_fn(Flow, Flow) -> bool {
+    |before: Flow, after: Flow|
+        exists|found: Seq<int>| #[trigger]
+            is_order(found, before.rows.len()) && after == (Flow {
+                rows: in_turn(before.rows, found),
+                ..before
+            })
+}
+
+/// What comes of the tables that may come before, by one of these. A `LIMIT` takes the first
+/// rows in the order of the last `SORT`. Each other is said of the table that the plan before
+/// gives, where that order is still in columns of its own, and then in any order: no `SORT`
+/// is between a `STATS` and it.
+pub(super) open spec fn led_after(
+    turns: Turns,
+    may: spec_fn(Flow) -> bool,
+    t: Told,
+    step: Step,
+    way: Way,
+) -> spec_fn(Flow) -> bool {
+    let had = turned(turns, may);
+    match step.does {
+        Does::Where(c) => then(then(had, where_step(t, c)), stirred()),
+        Does::Eval(of) => then(chained(had, t, of@, way.flags, of@.len()), stirred()),
+        Does::Stats(_) => then(then(had, stats_step(t, way.kept)), stirred()),
+        Does::Limit(c, _) => then(may, limit_step(t, c)),
+        _ => |f: Flow| true,
     }
 }
 
@@ -196,6 +279,111 @@ pub(super) open spec fn leads(
         }
 }
 
+/// Whether a `STATS`, so lowered, gives what `stages` says of the fields that nothing shadows.
+pub(super) open spec fn stats_gives(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    of: Stats,
+    kept: Stats,
+    r: Json,
+) -> bool {
+    &&& stats_named::all_named(before.text@, of) ==> stats_named::kept_so(before.text@, of, kept)
+    &&& forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(before.env), series, may)]
+        stats_named::all_named(before.text@, of) && before.aggs is None && !before.env.series
+            && h.t.text == before.text@ && h.named == before.s.named() && gives(
+            input,
+            h,
+            cols_of(before.env),
+            series,
+            may,
+        ) && stats_ready(h.t, cols_of(before.env), kept) && quiet_keys(
+            h.t,
+            cols_of(before.env),
+            kept,
+        ) && covers_stats(input, h, cols_of(before.env), kept) ==> !after.env.series && gives(
+            r,
+            How { t: h.t, named: after.s.named() },
+            cols_of(after.env),
+            false,
+            then(may, stats_step(h.t, kept)),
+        )
+}
+
+/// The same of a command whose input nothing says is tidy.
+pub(super) open spec fn leads_after(
+    before: Lower<'_>,
+    turns: Turns,
+    input: Json,
+    step: Step,
+    way: Way,
+    after: Lower<'_>,
+    next: Turns,
+    r: Json,
+) -> bool {
+    forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(before.env), series, turned(turns, may))]
+        h.t.text == before.text@ && h.named == before.s.named() && gives(
+            input,
+            h,
+            cols_of(before.env),
+            series,
+            turned(turns, may),
+        ) && is_ready_after(before, step, input, h, way) ==> {
+            let more = How { t: h.t, named: after.s.named() };
+            &&& step.does is Stats ==> !after.env.series
+            &&& gives(
+                r,
+                more,
+                cols_of(after.env),
+                series && !(step.does is Stats),
+                turned(next, led_after(turns, may, h.t, step, way)),
+            )
+        }
+}
+
+/// What the lowering of a command says, whichever way it is taken.
+pub(super) open spec fn moves(
+    before: Lower<'_>,
+    pipe: Pipe,
+    input: Json,
+    step: Step,
+    rest: Seq<Step>,
+    way: Way,
+    after: Lower<'_>,
+    next: Pipe,
+    r: Json,
+) -> bool {
+    &&& after.text@ == before.text@
+    &&& next.most == most_after(pipe.most, step.does)
+    &&& is_steady(after, next.turns())
+    &&& way.left == is_left(step.does, rest, pipe.most, before.last_cut)
+    &&& step.does matches Does::Stats(of) ==> stats_named::kept_so(before.text@, of, way.kept)
+    &&& !(step.does is Stats) ==> after.last_cut == before.last_cut && after.env.series
+        == before.env.series
+    &&& is_sayable(before, step.does) ==> leads(
+        before,
+        pipe.turns(),
+        input,
+        step,
+        way,
+        after,
+        next.turns(),
+        r,
+    )
+    &&& is_sayable_after(before, step.does) ==> leads_after(
+        before,
+        pipe.turns(),
+        input,
+        step,
+        way,
+        after,
+        next.turns(),
+        r,
+    )
+}
+
 /// What the lowering keeps of itself between two commands.
 pub(super) open spec fn is_steady(l: Lower<'_>, turns: Turns) -> bool {
     l.aggs is None && carries(texts_in(l.carried@), turns)
@@ -225,6 +413,11 @@ pub(super) open spec fn most_after(most: Option<u32>, does: Does) -> Option<u32>
             )
         },
         Does::Expand(_) => None,
+        Does::Stats(of) => if of.by@.len() == 0 {
+            Some(1)
+        } else {
+            None
+        },
         _ => most,
     }
 }
@@ -266,6 +459,16 @@ pub(super) ghost struct Been<'q> {
     pub way: Way,
 }
 
+/// Whether none of the first `n` commands is a `STATS`.
+pub(super) open spec fn is_neat(steps: Seq<Step>, n: int) -> bool {
+    forall|k: int| 1 <= k < n ==> !((#[trigger] steps[k]).does is Stats)
+}
+
+/// Whether command `i` is a `STATS` or comes after one.
+pub(super) open spec fn is_after(steps: Seq<Step>, i: int) -> bool {
+    !is_neat(steps, i + 1)
+}
+
 /// What comes of the first `n` commands, the first being the source.
 pub(super) open spec fn led_by(
     start: spec_fn(Flow) -> bool,
@@ -279,21 +482,35 @@ pub(super) open spec fn led_by(
     if n <= 1 {
         start
     } else {
-        led(led_by(start, t, steps, been, (n - 1) as nat), t, steps[n - 1], been[n - 1].way)
+        let (had, now) = (led_by(start, t, steps, been, (n - 1) as nat), been[n - 1]);
+        if is_after(steps, n - 1) {
+            led_after(now.turns, had, t, steps[n - 1], now.way)
+        } else {
+            led(had, t, steps[n - 1], now.way)
+        }
     }
 }
 
-/// Whether each of the first `n` commands but the source is proved, and what its proof asks
-/// holds of the rows that its own input gives.
-pub(super) open spec fn all_ready(t: Told, steps: Seq<Step>, been: Seq<Been<'_>>, n: nat) -> bool {
-    forall|i: int|
-        1 <= i < n ==> is_sayable((#[trigger] been[i]).l, steps[i].does) && is_ready(
-            been[i].l,
+/// Whether command `i` is proved, and what its proof asks holds of the rows that its own
+/// input gives.
+pub(super) open spec fn one_ready(t: Told, steps: Seq<Step>, one: Been<'_>, i: int) -> bool {
+    let h = How { t, named: one.l.s.named() };
+    if is_after(steps, i) {
+        is_sayable_after(one.l, steps[i].does) && is_ready_after(
+            one.l,
             steps[i],
-            been[i].input,
-            How { t, named: been[i].l.s.named() },
-            been[i].way,
+            one.input,
+            h,
+            one.way,
         )
+    } else {
+        is_sayable(one.l, steps[i].does) && is_ready(one.l, steps[i], one.input, h, one.way)
+    }
+}
+
+/// The same of each of the first `n` commands but the source.
+pub(super) open spec fn all_ready(t: Told, steps: Seq<Step>, been: Seq<Been<'_>>, n: nat) -> bool {
+    forall|i: int| 1 <= i < n ==> one_ready(t, steps, #[trigger] been[i], i)
 }
 
 /// The source a query starts with.
@@ -325,19 +542,21 @@ pub(super) open spec fn stands(
             let source = source_of(of);
             &&& now.text@ == first.text@
             &&& is_steady(now, turns)
+            &&& now.env.series == (source.is_series && is_neat(of.steps@, n as int))
             &&& gives(
                 r,
                 h,
                 cols_of(now.env),
-                source.is_series,
+                source.is_series && is_neat(of.steps@, n as int),
                 turned(turns, led_by(from_may(t, source), t, of.steps@, been, n)),
             )
-            &&& tidy(r, h, cols_of(now.env))
+            &&& is_neat(of.steps@, n as int) ==> tidy(r, h, cols_of(now.env))
         }
 }
 
 /// Whether what is said of the lowering before command `i` is so: the plan it had gives what
-/// comes of the commands before, and the command is left out where the query says so.
+/// comes of the commands before, the command is left out where the query says so, and the
+/// fields of a `STATS` are those that nothing shadows.
 pub(super) open spec fn has_been(
     first: Lower<'_>,
     most: Option<u32>,
@@ -353,7 +572,11 @@ pub(super) open spec fn has_been(
             of.steps@.skip((i + 1) as int),
             most_by(most, of.steps@, i),
             first.last_cut,
-        )
+        ) && (of.steps@[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
+            first.text@,
+            stats,
+            been[i as int].way.kept,
+        ))
 }
 
 /// What the plan of the first `n` commands gives, and that `been` is how it came to be:
@@ -372,8 +595,8 @@ pub(super) open spec fn leads_by(
     &&& of.steps@[0].does is From
     &&& stands(first, of, been, n, now, pipe.turns(), r)
     &&& forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, n) && is_for(t, first, of) ==> now.last_cut == first.last_cut
-            && pipe.most == most_by(most, of.steps@, n)
+        all_ready(t, of.steps@, been, n) && is_for(t, first, of) ==> (is_neat(of.steps@, n as int)
+            ==> now.last_cut == first.last_cut) && pipe.most == most_by(most, of.steps@, n)
     &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_been(first, most, of, been, i)
 }
 
@@ -410,26 +633,12 @@ proof fn lemma_led_same(
         assert(a[n - 1] == b[n - 1]);
     }
     if all_ready(t, steps, b, n) {
-        assert forall|i: int| 1 <= i < n implies is_sayable((#[trigger] a[i]).l, steps[i].does)
-            && is_ready(
-            a[i].l,
-            steps[i],
-            a[i].input,
-            How { t, named: a[i].l.s.named() },
-            a[i].way,
-        ) by {
+        assert forall|i: int| 1 <= i < n implies one_ready(t, steps, #[trigger] a[i], i) by {
             assert(b[i] == a[i]);
         }
     }
     if all_ready(t, steps, a, n) {
-        assert forall|i: int| 1 <= i < n implies is_sayable((#[trigger] b[i]).l, steps[i].does)
-            && is_ready(
-            b[i].l,
-            steps[i],
-            b[i].input,
-            How { t, named: b[i].l.s.named() },
-            b[i].way,
-        ) by {
+        assert forall|i: int| 1 <= i < n implies one_ready(t, steps, #[trigger] b[i], i) by {
             assert(a[i] == b[i]);
         }
     }
@@ -459,14 +668,15 @@ proof fn lemma_stands_same(
         let source = source_of(of);
         &&& now.text@ == first.text@
         &&& is_steady(now, turns)
+        &&& now.env.series == (source.is_series && is_neat(of.steps@, n as int))
         &&& gives(
             r,
             h,
             cols_of(now.env),
-            source.is_series,
+            source.is_series && is_neat(of.steps@, n as int),
             turned(turns, led_by(from_may(t, source), t, of.steps@, b, n)),
         )
-        &&& tidy(r, h, cols_of(now.env))
+        &&& is_neat(of.steps@, n as int) ==> tidy(r, h, cols_of(now.env))
     } by {
         lemma_led_same(from_may(t, source_of(of)), t, of.steps@, a, b, n);
         assert(all_ready(t, of.steps@, a, n));
@@ -483,6 +693,7 @@ proof fn lemma_eased(
     cols: super::meaning::Columns,
     series: bool,
     may: spec_fn(Flow) -> bool,
+    is_tidy: bool,
 )
     requires
         dressed(placed, made),
@@ -490,20 +701,28 @@ proof fn lemma_eased(
         r == placed && more.named == h.named || exists|name: Text| #[trigger]
             crate::session::refers(r, name) && more.named == h.named.push((name, placed)),
         gives(made, h, cols, series, may),
-        tidy(made, h, cols),
+        is_tidy ==> tidy(made, h, cols),
     ensures
         gives(r, more, cols, series, may),
-        tidy(r, more, cols),
+        is_tidy ==> tidy(r, more, cols),
 {
-    let whole = tidied(may, cols);
-    lemma_gives_tidied(made, h, cols, series, may);
+    let whole = if is_tidy {
+        tidied(may, cols)
+    } else {
+        may
+    };
+    if is_tidy {
+        lemma_gives_tidied(made, h, cols, series, may);
+    }
     lemma_gives_dressed(placed, made, h, cols, series, whole);
     if !(r == placed && more.named == h.named) {
         let name = choose|name: Text| #[trigger]
             crate::session::refers(r, name) && more.named == h.named.push((name, placed));
         lemma_gives_named(placed, r, name, h, cols, series, whole);
     }
-    lemma_tidy_given(r, more, cols, series, whole);
+    if is_tidy {
+        lemma_tidy_given(r, more, cols, series, whole);
+    }
     super::sorted_proof::lemma_gives_weaker(r, more, cols, series, whole, may);
 }
 
@@ -531,21 +750,18 @@ proof fn lemma_leads_on(
         1 <= n < of.steps@.len(),
         leads_by(first, most, of, been, n, before, pipe, input),
         more == been.push(Been { l: before, turns: pipe.turns(), input, way }),
-        is_sayable(before, of.steps@[n as int].does) && is_steady(before, pipe.turns())
-            ==> after.text@ == before.text@ && after.last_cut == before.last_cut && next.most
-            == most_after(pipe.most, of.steps@[n as int].does) && way.left == is_left(
-            of.steps@[n as int].does,
-            of.steps@.skip((n + 1) as int),
-            pipe.most,
-            before.last_cut,
-        ) && is_steady(after, next.turns()) && leads(
+        (is_sayable(before, of.steps@[n as int].does) || is_sayable_after(
             before,
-            pipe.turns(),
+            of.steps@[n as int].does,
+        )) && is_steady(before, pipe.turns()) ==> moves(
+            before,
+            pipe,
             input,
             of.steps@[n as int],
+            of.steps@.skip((n + 1) as int),
             way,
             after,
-            next.turns(),
+            next,
             made,
         ),
         dressed(placed, made),
@@ -581,58 +797,66 @@ proof fn lemma_leads_on(
             steps.skip((i + 1) as int),
             most_by(most, steps, i),
             first.last_cut,
-        ) by {
+        ) && (steps[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
+            first.text@,
+            stats,
+            more[i as int].way.kept,
+        )) by {
             let start = from_may(t, source);
             assert(all_ready(t, steps, more, i));
+            assert(one_ready(t, steps, more[i as int], i as int));
             if i < n {
                 lemma_led_same(start, t, steps, been, more, i + 1);
                 assert(all_ready(t, steps, been, i + 1));
             } else {
                 lemma_led_same(start, t, steps, been, more, i);
                 assert(all_ready(t, steps, been, n));
-                assert(is_sayable(more[n as int].l, steps[n as int].does));
+                if steps[n as int].does is Sort {
+                    assert(is_neat(steps, n as int));
+                }
             }
         }
     }
     assert forall|t: Told| #[trigger]
         all_ready(t, steps, more, (n + 1) as nat) && is_for(t, first, of) implies {
         let h = How { t, named: now.s.named() };
+        let neat = is_neat(steps, (n + 1) as int);
         &&& now.text@ == first.text@
         &&& is_steady(now, next.turns())
+        &&& now.env.series == (source.is_series && neat)
         &&& gives(
             r,
             h,
             cols_of(now.env),
-            source.is_series,
+            source.is_series && neat,
             turned(next.turns(), led_by(from_may(t, source), t, steps, more, (n + 1) as nat)),
         )
-        &&& tidy(r, h, cols_of(now.env))
-        &&& now.last_cut == first.last_cut
+        &&& neat ==> tidy(r, h, cols_of(now.env))
+        &&& neat ==> now.last_cut == first.last_cut
         &&& next.most == most_by(most, steps, (n + 1) as nat)
     } by {
         let h = How { t, named: before.s.named() };
         let mid = How { t, named: after.s.named() };
         let may = led_by(from_may(t, source), t, steps, been, n);
+        let step = steps[n as int];
+        let neat = is_neat(steps, (n + 1) as int);
         lemma_led_same(from_may(t, source), t, steps, been, more, n);
-        assert(all_ready(t, steps, more, n)) by {
-            assert forall|i: int| 1 <= i < n implies is_sayable(
-                (#[trigger] more[i]).l,
-                steps[i].does,
-            ) && is_ready(
-                more[i].l,
-                steps[i],
-                more[i].input,
-                How { t, named: more[i].l.s.named() },
-                more[i].way,
-            ) by {}
-        }
+        assert(all_ready(t, steps, more, n));
         assert(all_ready(t, steps, been, n));
         assert(more[n as int] == Been { l: before, turns: pipe.turns(), input, way });
-        assert(is_sayable(more[n as int].l, steps[n as int].does));
-        assert(is_ready(before, steps[n as int], input, h, way));
-        assert(gives(input, h, cols_of(before.env), source.is_series, turned(pipe.turns(), may)));
-        let whole = turned(next.turns(), led(may, t, steps[n as int], way));
-        assert(gives(made, mid, cols_of(after.env), source.is_series, whole));
+        assert(one_ready(t, steps, more[n as int], n as int));
+        assert(neat ==> is_neat(steps, n as int));
+        assert(neat == (is_neat(steps, n as int) && !(step.does is Stats)));
+        let had = source.is_series && is_neat(steps, n as int);
+        assert(gives(input, h, cols_of(before.env), had, turned(pipe.turns(), may)));
+        let led_to = if neat {
+            led(may, t, step, way)
+        } else {
+            led_after(pipe.turns(), may, t, step, way)
+        };
+        assert(led_to == led_by(from_may(t, source), t, steps, more, (n + 1) as nat));
+        let whole = turned(next.turns(), led_to);
+        assert(gives(made, mid, cols_of(after.env), source.is_series && neat, whole));
         lemma_eased(
             made,
             placed,
@@ -640,10 +864,44 @@ proof fn lemma_leads_on(
             mid,
             How { t, named: now.s.named() },
             cols_of(after.env),
-            source.is_series,
+            source.is_series && neat,
             whole,
+            neat,
         );
     }
+}
+
+/// What comes of one of the commands after a `STATS`, in any order.
+proof fn lemma_stirred(
+    j: Json,
+    h: How,
+    more: How,
+    cols: super::meaning::Columns,
+    series: bool,
+    may: spec_fn(Flow) -> bool,
+    next: Turns,
+)
+    requires
+        more.t == h.t,
+        h.named.is_prefix_of(more.named),
+        gives(j, h, cols, series, may),
+    ensures
+        gives(j, more, cols, series, turned(next, then(may, stirred()))),
+{
+    let whole = turned(next, then(may, stirred()));
+    assert forall|f: Flow| f.cols == cols && f.series == series && may(f) implies #[trigger] whole(
+        f,
+    ) by {
+        assert forall|found: Seq<int>| #[trigger] allowed(next, f.rows, found) implies then(
+            may,
+            stirred(),
+        )(Flow { rows: in_turn(f.rows, found), ..f }) by {
+            assert(is_order(found, f.rows.len()));
+            assert(stirred()(f, Flow { rows: in_turn(f.rows, found), ..f }));
+        }
+    }
+    super::sorted_proof::lemma_gives_weaker(j, h, cols, series, may, whole);
+    lemma_gives_more(j, h, more, cols, series, whole);
 }
 
 /// What a plan gives, it gives where the session has more plans.
@@ -757,6 +1015,7 @@ proof fn lemma_leads_first(
         after.last_cut == first.last_cut,
         pipe.most == most,
         after.s == first.s,
+        after.env.series == source_of(of).is_series,
         ({
             let source = source_of(of);
             forall|h: How|
@@ -789,11 +1048,12 @@ proof fn lemma_leads_first(
         let h = How { t, named: now.s.named() };
         &&& now.text@ == first.text@
         &&& is_steady(now, pipe.turns())
+        &&& now.env.series == (source.is_series && is_neat(steps, 1))
         &&& gives(
             r,
             h,
             cols_of(now.env),
-            source.is_series,
+            source.is_series && is_neat(steps, 1),
             turned(pipe.turns(), led_by(from_may(t, source), t, steps, been, 1)),
         )
         &&& tidy(r, h, cols_of(now.env))
@@ -809,6 +1069,7 @@ proof fn lemma_leads_first(
             cols_of(after.env),
             source.is_series,
             turned(Seq::empty(), from_may(t, source)),
+            true,
         );
     }
 }
@@ -873,21 +1134,15 @@ impl Lower<'_> {
             let eased = self.s.eased(made);
             proof! {
                 if is_mine && n == 0 {
-                    let way = Way { flags: Seq::empty(), left: false };
+                    let way = Way { flags: Seq::empty(), left: false, kept: arbitrary() };
                     been = seq![Been { l: before, turns: had.turns(), input: so_far, way }];
                     lemma_leads_first(
                         first, begun.most, *of, been, mid, *pipe, *self, bare, placed, eased.formal(),
                     );
                 } else if is_mine {
-                    let way = if is_sayable(before, step.does) && is_steady(before, had.turns()) {
-                        choose|way: Way| #[trigger] leads(
-                            before, had.turns(), so_far, *step, way, mid, pipe.turns(), bare,
-                        ) && way.left == is_left(
-                            step.does, of.steps@.skip((n + 1) as int), had.most, before.last_cut,
-                        )
-                    } else {
-                        arbitrary()
-                    };
+                    let way = choose|way: Way| #[trigger] moves(
+                        before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
+                    );
                     let more = been.push(Been { l: before, turns: had.turns(), input: so_far, way });
                     lemma_leads_on(
                         first, begun.most, *of, been, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
@@ -910,16 +1165,11 @@ impl Lower<'_> {
     /// Each of these is proved where it is lowered; here their contracts are one.
     #[verus_spec(r =>
         ensures
-            is_sayable(*old(self), step.does) && is_steady(*old(self), old(pipe).turns()) ==> {
-                &&& final(self).text@ == old(self).text@
-                &&& final(self).last_cut == old(self).last_cut
-                &&& final(pipe).most == most_after(old(pipe).most, step.does)
-                &&& is_steady(*final(self), final(pipe).turns())
-                &&& exists|way: Way| #[trigger] leads(
-                    *old(self), old(pipe).turns(), plan.formal(), *step, way, *final(self),
-                    final(pipe).turns(), r.formal(),
-                ) && way.left == is_left(step.does, rest@, old(pipe).most, old(self).last_cut)
-            },
+            (is_sayable(*old(self), step.does) || is_sayable_after(*old(self), step.does))
+                && is_steady(*old(self), old(pipe).turns()) ==> exists|way: Way| #[trigger] moves(
+                    *old(self), *old(pipe), plan.formal(), *step, rest@, way, *final(self), *final(pipe),
+                    r.formal(),
+                ),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -931,7 +1181,7 @@ impl Lower<'_> {
             let ghost input = plan.formal();
             let ghost cols = cols_of(self.env);
             let ghost turns = pipe.turns();
-            let ghost mut way = Way { flags: Seq::empty(), left: false };
+            let ghost mut way = Way { flags: Seq::empty(), left: false, kept: arbitrary() };
         }
         proof! {
             broadcast use {lemma_extends_refl, lemma_extends_trans};
@@ -947,6 +1197,21 @@ impl Lower<'_> {
         let r = match &step.does {
             Does::Where(condition) => {
                 let r = self.where_stage(plan, condition);
+                proof! {
+                    if before.aggs is None && proved(*condition) {
+                        assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            #![trigger gives(input, h, cols, series, turned(turns, may))]
+                            h.t.text == before.text@ && h.named == before.s.named()
+                                && gives(input, h, cols, series, turned(turns, may))
+                                && is_ready_after(before, *step, input, h, way) implies gives(
+                                    r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), series,
+                                    turned(pipe.turns(), led_after(turns, may, h.t, *step, way)),
+                                ) by {
+                            let more = How { t: h.t, named: self.s.named() };
+                            lemma_stirred(r.formal(), h, more, cols_of(self.env), series, then(turned(turns, may), where_step(h.t, *condition)), pipe.turns());
+                        }
+                    }
+                }
                 proof! {
                     if is_sayable(before, step.does) && is_steady(before, pipe.turns()) {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
@@ -983,8 +1248,21 @@ impl Lower<'_> {
                                     r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env),
                                     series, chained(may, h.t, fields@, flags, fields@.len() as nat),
                                 );
-                        way = Way { flags, left: false };
+                        way = Way { flags, left: false, kept: arbitrary() };
                         assert(flags.len() == fields@.len());
+                    if true {
+                        assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            #![trigger gives(input, h, cols, series, turned(turns, may))]
+                            h.t.text == before.text@ && h.named == before.s.named()
+                                && gives(input, h, cols, series, turned(turns, may))
+                                && is_ready_after(before, *step, input, h, way) implies gives(
+                                    r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), series,
+                                    turned(pipe.turns(), led_after(turns, may, h.t, *step, way)),
+                                ) by {
+                            let more = How { t: h.t, named: self.s.named() };
+                            lemma_stirred(r.formal(), more, more, cols_of(self.env), series, chained(turned(turns, may), h.t, fields@, flags, fields@.len() as nat), pipe.turns());
+                        }
+                    }
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
                             h.t.text == before.text@ && h.named == before.s.named()
@@ -1024,7 +1302,7 @@ impl Lower<'_> {
                 proof_decl! { let ghost left = sort_left(rest@, pipe.most, self.last_cut); }
                 let r = self.sort(plan, step.at, keys, rest, pipe);
                 proof! {
-                    way = Way { flags: Seq::empty(), left };
+                    way = Way { flags: Seq::empty(), left, kept: arbitrary() };
                     if is_steady(before, old(pipe).turns()) && left {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
@@ -1050,13 +1328,28 @@ impl Lower<'_> {
                                     &&& tidy(r.formal(), more, cols)
                                 };
                         assert(flags.len() == keys@.len());
-                        way = Way { flags, left };
+                        way = Way { flags, left, kept: arbitrary() };
                     }
                 }
                 r
             }
             Does::Limit(count, keys) => {
                 let r = self.limit(plan, count, keys, pipe);
+                proof! {
+                    if is_sayable_after(before, step.does) {
+                        assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            #![trigger gives(input, h, cols, series, turned(turns, may))]
+                            h.t.text == before.text@ && h.named == before.s.named()
+                                && gives(input, h, cols, series, turned(turns, may))
+                                && is_ready_after(before, *step, input, h, way) implies gives(
+                                    r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), series,
+                                    turned(pipe.turns(), led_after(turns, may, h.t, *step, way)),
+                                ) by {
+                            let more = How { t: h.t, named: self.s.named() };
+                            lemma_gives_more(r.formal(), h, more, cols_of(self.env), series, turned(turns, led_after(turns, may, h.t, *step, way)));
+                        }
+                    }
+                }
                 proof! {
                     if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) && keys@.len() == 0 {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
@@ -1093,14 +1386,123 @@ impl Lower<'_> {
                 }
                 r
             }
+            Does::Stats(of) if !of.is_inline => {
+                let r = self.stats_stage(plan, step.at, of, pipe);
+                proof! {
+                    if is_sayable_after(before, step.does) && is_steady(before, old(pipe).turns()) {
+                        let kept = choose|kept: Stats| #[trigger]
+                            stats_gives(before, *self, input, *of, kept, r.formal());
+                        way = Way { flags: Seq::empty(), left: false, kept };
+                        assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            #![trigger gives(input, h, cols, series, turned(turns, may))]
+                            h.t.text == before.text@ && h.named == before.s.named()
+                                && gives(input, h, cols, series, turned(turns, may))
+                                && is_ready_after(before, *step, input, h, way) implies !self.env.series && gives(
+                                    r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), false,
+                                    turned(pipe.turns(), led_after(turns, may, h.t, *step, way)),
+                                ) by {
+                            let more = How { t: h.t, named: self.s.named() };
+                            lemma_stirred(
+                                r.formal(), more, more, cols_of(self.env), false,
+                                then(turned(turns, may), stats_step(h.t, kept)), pipe.turns(),
+                            );
+                        }
+                    }
+                }
+                r
+            }
             _ => self.command_open(plan, step, rest, pipe),
         };
         proof! {
-            if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
-                assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
+            if is_steady(before, old(pipe).turns()) {
+                if is_sayable(before, step.does) {
+                    assert(leads(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
+                }
+                if is_sayable_after(before, step.does) {
+                    assert(leads_after(before, turns, input, *step, way, *self, pipe.turns(), r.formal()));
+                }
+                if is_sayable(before, step.does) || is_sayable_after(before, step.does) {
+                    assert(moves(
+                        before, *old(pipe), input, *step, rest@, way, *self, *pipe, r.formal(),
+                    ));
+                }
             }
         }
         r
+    }
+
+    /// `STATS`, whose rows have no order and are one where there is no `BY`.
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(pipe).turns() =~= Seq::empty(),
+            final(pipe).most == (if of.by@.len() == 0 { Some(1u32) } else { None }),
+            old(self).aggs is None ==> is_steady(*final(self), final(pipe).turns()),
+            exists|kept: Stats| #[trigger]
+                stats_gives(*old(self), *final(self), plan.formal(), *of, kept, r.formal()),
+    )]
+    fn stats_stage(&mut self, plan: Plan, at: ByteSpan, of: &Stats, pipe: &mut Pipe) -> Plan {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost input = plan.formal();
+        }
+        pipe.order.clear();
+        pipe.most = if of.by.is_empty() { Some(1) } else { None };
+        let again = plan.again();
+        let made = self.stats(plan, of, at);
+        proof_decl! {
+            let ghost mid = *self;
+            let ghost given = made;
+        }
+        self.carried.clear();
+        let r = match made {
+            Some(made) => made,
+            None => self.stats_asked(at, of, again),
+        };
+        proof! {
+            assert(texts_in(self.carried@) =~= Seq::empty());
+            let kept = choose|kept: Stats|
+                #![trigger stats_named::kept_so(before.text@, *of, kept)]
+                (stats_named::all_named(before.text@, *of) ==> stats_named::kept_so(before.text@, *of, kept))
+                && (forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols_of(before.env), series, may)]
+                    stats_named::all_named(before.text@, *of) && before.aggs is None && !before.env.series
+                        && h.t.text == before.text@ && h.named == before.s.named()
+                        && gives(input, h, cols_of(before.env), series, may)
+                        && stats_ready(h.t, cols_of(before.env), kept)
+                        && quiet_keys(h.t, cols_of(before.env), kept)
+                        && covers_stats(input, h, cols_of(before.env), kept)
+                        ==> !mid.env.series && given is Some && gives(
+                            given->Some_0.formal(), How { t: h.t, named: mid.s.named() }, cols_of(mid.env),
+                            false, then(may, stats_step(h.t, kept)),
+                        ));
+            assert(stats_gives(before, *self, input, *of, kept, r.formal()));
+        }
+        r
+    }
+
+    /// A `STATS` that the module does not compute, asked of the engine.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs == old(self).aggs,
+            final(self).carried == old(self).carried,
+    )]
+    fn stats_asked(&mut self, at: ByteSpan, of: &Stats, input: Plan) -> Plan {
+        self.env = Env {
+            open: true,
+            ..Env::default()
+        };
+        let name = if of.is_inline {
+            "inline stats"
+        } else {
+            "stats"
+        };
+        let fields = of.gives.iter().chain(&of.by);
+        let args = self.texts(fields.map(|field| field.at));
+        self.boxed_stage(at, name, args, BoxRows::Any, vec![input], None)
     }
 
     /// The commands that are not proved here yet.
@@ -1108,33 +1510,15 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     fn command_open(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
         match &step.does {
+            // `INLINE STATS`: the other is taken before.
             Does::Stats(of) => {
                 self.carried.clear();
                 pipe.order.clear();
                 let again = plan.again();
-                let made = if of.is_inline {
-                    self.inline_stats(plan, of, step.at)
-                } else {
-                    self.stats(plan, of, step.at)
-                };
-                if !of.is_inline {
-                    let alone = of.by.is_empty();
-                    pipe.most = alone.then_some(1).or(pipe.most.filter(|_| false));
+                match self.inline_stats(plan, of, step.at) {
+                    Some(made) => made,
+                    None => self.stats_asked(step.at, of, again),
                 }
-                made.unwrap_or_else(|| {
-                    self.env = Env {
-                        open: true,
-                        ..Env::default()
-                    };
-                    let name = if of.is_inline {
-                        "inline stats"
-                    } else {
-                        "stats"
-                    };
-                    let fields = of.gives.iter().chain(&of.by);
-                    let args = self.texts(fields.map(|field| field.at));
-                    self.boxed_stage(step.at, name, args, BoxRows::Any, vec![again], None)
-                })
             }
             Does::Grok(of) => self.grok(plan, step.at, of),
             Does::Fork(branches) => self.fork(plan, branches, pipe),

@@ -101,6 +101,7 @@ impl Lower<'_> {
                 &&& final(self).s == old(self).s
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut
+                &&& final(self).env.series == of.is_series
                 &&& final(self).aggs == old(self).aggs
                 &&& cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs)
                 &&& forall|h: How| #![trigger events_ok(h.t)]
@@ -306,6 +307,7 @@ impl Lower<'_> {
                     &&& final(self).s == old(self).s
                     &&& final(self).carried == old(self).carried
                     &&& final(self).last_cut == old(self).last_cut
+                    &&& final(self).env.series == of.is_series
                     &&& final(self).aggs == old(self).aggs
                     &&& forall|h: How| #![trigger events_ok(h.t)]
                         events_ok(h.t) && says_ecs(of, old(self).env.ecs) ==> gives(

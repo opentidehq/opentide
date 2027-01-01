@@ -54,7 +54,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             (final(self).aggs is None) == (old(self).aggs is None),
             extends(*old(self), *final(self)),
-            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut,
+            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
             exists|flags: Seq<bool>| #![trigger flags.len()] flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may), eval_static(h.t, cols_of(old(self).env), fields@, flags)]
                 eval_given(h, *old(self), fields@)
@@ -139,7 +139,7 @@ impl Lower<'_> {
                 start == *old(self),
                 forall|j: int| 0 <= j < fields@.len() ==> !(fields@[j].name is Parameter),
                 extends(start, *self),
-                start.aggs is None ==> self.carried == start.carried && self.last_cut == start.last_cut,
+                start.aggs is None ==> self.carried == start.carried && self.last_cut == start.last_cut && self.env.series == start.env.series,
                 self.text@ == start.text@,
                 (self.aggs is None) == (start.aggs is None),
                 inv_cols(start, *self, fields@, flags, i as nat),
