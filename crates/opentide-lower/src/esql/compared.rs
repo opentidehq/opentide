@@ -420,7 +420,7 @@ fn boxed_order(operator: Compare, left: &Val, right: &Val) -> Predicate {
             #![trigger stays_truth(w, r, at, in_text(w, v, network@))]
             held(w, at, *of, v) ==> stays_truth(w, r, at, in_text(w, v, network@)),
 )]
-fn is_in(of: &Val, network: &str) -> Predicate {
+pub(super) fn is_in(of: &Val, network: &str) -> Predicate {
     let written = Val::one(Term::text(network), Ty::Text);
     proof_decl! { let ghost term = written; }
     let values = vec![written];

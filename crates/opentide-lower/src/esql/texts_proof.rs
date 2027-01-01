@@ -269,8 +269,10 @@ pub(super) proof fn lemma_no_column(j: formal::Json, name: Text, args: formal::J
     ensures
         opentide_semantics::canonical::get(j, "const"@) is None,
         opentide_semantics::canonical::get(j, "field"@) is None,
+        opentide_semantics::canonical::get(j, "bool"@) is None,
 {
     reveal_strlit("const");
+    reveal_strlit("bool");
     reveal_strlit("field");
     reveal_strlit("call");
     reveal_strlit("args");
@@ -296,8 +298,10 @@ pub(super) proof fn lemma_one_option(
         opentide_semantics::canonical::get(r, key) == Some(v),
         opentide_semantics::canonical::get(r, "const"@) is None,
         opentide_semantics::canonical::get(r, "field"@) is None,
+        key != "bool"@ ==> opentide_semantics::canonical::get(r, "bool"@) is None,
         crate::made::plainly(first) ==> crate::made::plainly(r),
 {
+    reveal_strlit("bool");
     reveal_strlit("row");
     lemma_calls(name, args);
     lemma_option(first, name, args, key, v, r);
@@ -387,6 +391,7 @@ pub(super) proof fn lemma_by_chars(first: Term, r: Term, name: Text, args: Seq<T
         plainly(r.formal()),
         opentide_semantics::canonical::get(r.formal(), "const"@) is None,
         opentide_semantics::canonical::get(r.formal(), "field"@) is None,
+        opentide_semantics::canonical::get(r.formal(), "bool"@) is None,
         name == "substring"@ ==> made_call(
             r,
             means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
@@ -400,6 +405,7 @@ pub(super) proof fn lemma_by_chars(first: Term, r: Term, name: Text, args: Seq<T
 {
     function_names!();
     reveal_strlit("unit");
+    reveal_strlit("bool");
     reveal_strlit("call");
     reveal_strlit("args");
     reveal_strlit("lists");
@@ -1401,14 +1407,18 @@ pub(super) proof fn lemma_substring_refused(
         plainly(r.term.formal()),
     ensures
         forall|e: Expr| #[trigger]
-            calls(e, "substring"@, args) ==> gives_expr(before, r, e, stands),
+            calls(e, "substring"@, args) ==> gives_expr(before, r, e, stands) && (
+            opentide_semantics::canonical::get(r.term.formal(), "bool"@) is None
+                ==> super::fits::bare(before, r, e, stands)),
 {
+    reveal(super::fits::bare);
     assert forall|e: Expr| #[trigger] calls(e, "substring"@, args) implies gives_expr(
         before,
         r,
         e,
         stands,
-    ) by {
+    ) && (opentide_semantics::canonical::get(r.term.formal(), "bool"@) is None
+        ==> super::fits::bare(before, r, e, stands)) by {
         let c = match e.says {
             Says::Call(c) => c,
             _ => arbitrary(),

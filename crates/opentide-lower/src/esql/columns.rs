@@ -270,7 +270,7 @@ fn first_at(of: &[char], from: usize, part: &[char]) -> Option<usize> {
     ensures
         r == texts_in(names@).contains(name@),
 )]
-fn has_name(names: &[String], name: &str) -> bool {
+pub(super) fn has_name(names: &[String], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

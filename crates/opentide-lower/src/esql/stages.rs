@@ -35,6 +35,8 @@
 //!   of it over no rows.
 //! - A sum of fractions is the exact sum rounded once, and the engine's is a
 //!   compensated one: in the last bit.
+//! - A `SUM` of a column whose type only the mapping says, where the sum of some of the
+//!   rows passes a `long`: the engine gives null, and here it is the exact sum.
 //! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
 //!   engine is asked the whole of it by its text and the group's key.
 //! - `CHANGE_POINT` with `BY`: the columns after `BY` are not told apart from

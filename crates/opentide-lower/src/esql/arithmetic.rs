@@ -454,11 +454,9 @@ impl Lower<'_> {
     /// is asked of the engine.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "log"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "log"@, args@, stands)),
     )]
     #[expect(clippy::manual_let_else, reason = "the form the proof reads")]
     pub(super) fn log(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
@@ -472,7 +470,7 @@ impl Lower<'_> {
             proof! {
                 assert(all =~= seq![taken.term]);
                 lemma_log_call(term, all);
-                lemma_log_one(*old(self), args@, taken, term, r, stands);
+                if all_proved(args@) { lemma_log_one(*old(self), args@, taken, term, r, stands); }
             }
             return Some(r);
         }
@@ -511,11 +509,13 @@ impl Lower<'_> {
         let r = Val::one(term, Ty::Double);
         proof! {
             assert(all =~= seq![taken.term]);
-            lemma_same_state(*old(self), second, taken, args@[1], stands);
+            if all_proved(args@) {
+                lemma_same_state(*old(self), second, taken, args@[1], stands);
+            }
             let b = value_in(constant)->0;
             assert(opentide_mir::json(base_json) == constant.says().0);
             lemma_log_base_made_of(first, term, all, opentide_mir::json(base_json), constant);
-            lemma_log_two(*old(self), args@, written@, b, taken, term, r, stands);
+            if all_proved(args@) { lemma_log_two(*old(self), args@, written@, b, taken, term, r, stands); }
         }
         Some(r)
     }
