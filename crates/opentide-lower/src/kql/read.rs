@@ -1053,7 +1053,7 @@ impl Reader<'_> {
             O::SummarizeOperator(of) => self.summarize(of),
             O::ProjectAwayOperator(of) => self.fewer(of.column_refs(), false),
             O::ProjectKeepOperator(of) => self.fewer(of.column_refs(), true),
-            O::ProjectReorderOperator(_) => Does::Reorder,
+            O::ProjectReorderOperator(of) => self.reorder(of),
             O::ProjectRenameOperator(of) => Self::rename(of),
             O::CountOperator(of) => Does::Count(
                 of.name()
@@ -1162,16 +1162,29 @@ impl Reader<'_> {
         }
     }
 
+    fn column(&self, one: &ast::ColumnRef) -> Option<tree::Column> {
+        match one {
+            ast::ColumnRef::NameRef(of) => of.name().map(|t| tree::Column::Named(name_of(&t))),
+            ast::ColumnRef::ColumnPattern(of) => {
+                Some(tree::Column::Like(self.text(of.syntax()).to_owned()))
+            }
+        }
+    }
+
     fn fewer(&self, of: impl Iterator<Item = ast::ColumnRef>, keeps: bool) -> Does {
-        let columns = of
-            .filter_map(|one| match one {
-                ast::ColumnRef::NameRef(of) => of.name().map(|t| tree::Column::Named(name_of(&t))),
-                ast::ColumnRef::ColumnPattern(of) => {
-                    Some(tree::Column::Like(self.text(of.syntax()).to_owned()))
-                }
-            })
-            .collect();
-        Does::Fewer(keeps, columns)
+        Does::Fewer(keeps, of.filter_map(|one| self.column(&one)).collect())
+    }
+
+    fn reorder(&self, of: &ast::ProjectReorderOperator) -> Does {
+        let items = of.reorder_items().filter_map(|item| {
+            let ranks = item.order().map(|word| tree::Ranks {
+                down: word.text().ends_with("desc"),
+                numbers: word.text().starts_with("granny"),
+            });
+            Some((self.column(&item.column_ref()?)?, ranks))
+        });
+        let (columns, ranks) = items.unzip();
+        Does::Reorder(columns, ranks)
     }
 
     fn rename(of: &ast::ProjectRenameOperator) -> Does {

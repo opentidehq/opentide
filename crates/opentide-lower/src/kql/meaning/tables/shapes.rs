@@ -601,7 +601,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         Does::Serialize => before,
         Does::Project(_) => shape_projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
-        Does::Reorder => before,
+        Does::Reorder(of, _) => reordered(before, of@),
         Does::Rename(pairs) => renamed(before, pairs@),
         // What an `as` before it names stays known, as in the meaning of the stage.
         Does::Count(name) => Tabled {

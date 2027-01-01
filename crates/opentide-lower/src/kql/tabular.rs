@@ -24,7 +24,7 @@ use super::frame::{known, walks_terms};
 #[cfg(verus_keep_ghost)]
 use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
-use super::narrowed::lemma_narrowed;
+use super::narrowed::{lemma_narrowed, lemma_reordered};
 #[cfg(verus_keep_ghost)]
 use super::picked::beside::{Walked, is_walked_beside, lemma_beside};
 #[cfg(verus_keep_ghost)]
@@ -309,14 +309,21 @@ impl Kql<'_> {
                 }
                 table
             }
-            Does::Reorder => {
+            Does::Reorder(columns, _) => {
                 self.s
                     .leave_out(at, "the order of the columns changes no alert");
-                proof! {
-                    lemma_same_rows(*old(self), was, *self, *of);
-                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                if narrowed::are_known(&table.columns, columns) {
+                    let r = narrowed::reordered(table, columns);
+                    proof! {
+                        lemma_reordered(*old(self), was, *self, r, columns@, *of);
+                        lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    }
+                    r
+                } else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    r
                 }
-                table
             }
             Does::Render => {
                 self.s.leave_out(at, "it draws the rows and changes none");
@@ -584,9 +591,8 @@ impl Kql<'_> {
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Reorder | Does::Render | Does::Parse(_) => {
-                table
-            }
+            Does::Where(_) | Does::Serialize | Does::Render | Does::Parse(_) => table,
+            Does::Reorder(columns, ranks) => Self::ranked(table, columns, ranks),
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
                 let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));

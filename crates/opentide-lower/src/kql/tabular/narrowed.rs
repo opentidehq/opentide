@@ -9,15 +9,18 @@ use super::chosen::sorted_by;
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::{by_pattern, is_left, names_among};
+use crate::kql::meaning::found;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::{by_pattern, is_left, moved, names_among};
 #[cfg(verus_keep_ghost)]
 use crate::kql::narrowed::{
-    is_narrowed, lemma_all_listed, lemma_left_more, lemma_listed_more, lemma_named_among, lists,
+    are_there, is_narrowed, lemma_all_listed, lemma_left_more, lemma_listed_more,
+    lemma_named_among, lemma_one_named, lists,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::projected::has_text;
 use crate::kql::tree::Column;
-use crate::kql::types::{Columns, Table};
+use crate::kql::types::{Columns, Table, type_in};
 
 /// Whether each is a name and none a pattern.
 #[verus_spec(r =>
@@ -196,6 +199,134 @@ fn left_of(columns: &Columns, of: &[Column], keep: bool) -> Columns {
     }
     proof! { assert(known(columns@).take(i as int) =~= known(columns@)); }
     left
+}
+
+/// Whether each is a name that the table is known to have.
+#[verus_spec(r =>
+    ensures
+        r == are_there(known(columns@), of@),
+)]
+pub(super) fn are_known(columns: &Columns, of: &[Column]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|j: int| 0 <= j < i ==> ((#[trigger] of@[j]) matches Column::Named(n) && found(known(columns@), n@) is Some),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let there = match &of[i] {
+            Column::Named(name) => type_in(columns, name).is_some(),
+            Column::Like(_) => false,
+        };
+        if !there {
+            proof! { assert(!(of@[i as int] matches Column::Named(n) && found(known(columns@), n@) is Some)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The columns of this name, or the others.
+#[verus_spec(r =>
+    requires
+        of is Named,
+    ensures
+        known(r@) == known(columns@).filter(is_left(seq![*of], named)),
+)]
+fn split_by(columns: &Columns, of: &Column, named: bool) -> Columns {
+    let mut left: Columns = Vec::new();
+    let mut i = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(known(left@) =~= known(columns@).take(0).filter(is_left(seq![*of], named)));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            *of is Named,
+            known(left@) == known(columns@).take(i as int).filter(is_left(seq![*of], named)),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        proof_decl! { let ghost before = left@; }
+        proof! { lemma_one_named(*of, columns@[i as int].0@); }
+        if is_name(of, &columns[i].0) == named {
+            left.push((columns[i].0.clone(), columns[i].1));
+        }
+        proof! {
+            if names_among(seq![*of], columns@[i as int].0@) == named {
+                assert(left@.drop_last() =~= before);
+            }
+            lemma_left_more(columns@, seq![*of], named, i as int, before, left@);
+        }
+        i += 1;
+    }
+    proof! { assert(known(columns@).take(i as int) =~= known(columns@)); }
+    left
+}
+
+/// The columns named first, and the others after them.
+#[verus_spec(r =>
+    requires
+        !by_pattern(of@),
+    ensures
+        known(r@) == moved(known(columns@), of@),
+)]
+fn named_first(columns: Columns, of: &[Column]) -> Columns {
+    proof_decl! { let ghost all = known(columns@); }
+    let mut first: Columns = Vec::new();
+    let mut rest = columns;
+    let mut i = 0;
+    proof! {
+        assert(of@.skip(0) =~= of@);
+        assert(known(first@) + moved(known(rest@), of@.skip(0)) =~= moved(all, of@));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            !by_pattern(of@),
+            known(first@) + moved(known(rest@), of@.skip(i as int)) == moved(all, of@),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! { assert(!(of@[i as int] is Like)); }
+        let mut come = split_by(&rest, &of[i], true);
+        let stay = split_by(&rest, &of[i], false);
+        proof! {
+            let more = of@.skip(i as int);
+            assert(more[0] == of@[i as int]);
+            assert(more.drop_first() =~= of@.skip(i + 1));
+            assert(known(first@ + come@) =~= known(first@) + known(come@));
+            assert(known(first@) + known(come@) + moved(known(stay@), of@.skip(i + 1))
+                =~= known(first@) + (known(come@) + moved(known(stay@), of@.skip(i + 1))));
+        }
+        first.append(&mut come);
+        rest = stay;
+        i += 1;
+    }
+    proof! {
+        assert(of@.skip(i as int).len() == 0);
+        assert(known(first@ + rest@) =~= known(first@) + known(rest@));
+    }
+    first.append(&mut rest);
+    first
+}
+
+/// `project-reorder` of names that the table has: the rows as they are.
+#[verus_spec(r =>
+    requires
+        !by_pattern(of@),
+    ensures
+        r == (Table { columns: r.columns, ..table }),
+        known(r.columns@) == moved(known(table.columns@), of@),
+)]
+pub(super) fn reordered(table: Table, of: &[Column]) -> Table {
+    Table {
+        columns: named_first(table.columns, of),
+        ..table
+    }
 }
 
 /// The columns to take away, but for those that are held for a copy.
