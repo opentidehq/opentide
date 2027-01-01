@@ -115,6 +115,8 @@ pub proof fn lemma_flows_text(j: formal::Json, names: Names, s: Shape, q: Text, 
 /// What may be behind some stages, from the events that one run starts with, is what may be behind
 /// them from any of the events that a flow may have.
 proof fn lemma_from_each(was: May, stages: Seq<Stage>, g: Ground, a: Events)
+    requires
+        closed(was),
     ensures
         one_after_another(was, stages)(g, a) <==> exists|b: Events|
             was(g, b) && #[trigger] one_after_another(starts(g, b), stages)(g, a),
@@ -124,12 +126,14 @@ proof fn lemma_from_each(was: May, stages: Seq<Stage>, g: Ground, a: Events)
     if stages.len() == 0 {
         if was(g, a) {
             let b = a;
+            lemma_alike_self(a);
             assert(was(g, b) && one_after_another(starts(g, b), stages)(g, a));
         }
         if exists|b: Events| was(g, b) && #[trigger] one_after_another(starts(g, b), stages)(g, a) {
             let b = choose|b: Events|
                 was(g, b) && #[trigger] one_after_another(starts(g, b), stages)(g, a);
-            assert(a == b);
+            assert(all_alike(b, a));
+            assert(was(g, a));
         }
     } else {
         let (t, x) = (stages.drop_last(), stages.last());
@@ -156,6 +160,20 @@ proof fn lemma_from_each(was: May, stages: Seq<Stage>, g: Ground, a: Events)
             assert(one_after_another(was, t)(g, b1) && x(g, b1, m1) && all_alike(m1, a));
             assert(one_after_another(was, stages)(g, a));
         }
+    }
+}
+
+/// Two events that are alike a third are alike.
+proof fn lemma_alike_through(a: Event, b: Event, c: Event)
+    requires
+        alike(a, b),
+        alike(b, c),
+    ensures
+        alike(a, c),
+{
+    assert forall|n: Text| n.len() > 0 implies #[trigger] a(n) == c(n) by {
+        assert(a(n) == b(n));
+        assert(b(n) == c(n));
     }
 }
 
@@ -191,7 +209,15 @@ pub proof fn lemma_after_another_piped(was: May, stages: Seq<Stage>)
                         made,
                         a,
                     );
-                assert(made == before);
+                assert(all_alike(before, a)) by {
+                    assert forall|i: int| 0 <= i < before.len() implies alike(
+                        #[trigger] before[i],
+                        a[i],
+                    ) by {
+                        lemma_alike_through(before[i], made[i], a[i]);
+                    }
+                }
+                assert(was(g, a));
             }
         } else {
             let x = stages.last();
