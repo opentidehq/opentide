@@ -29,7 +29,7 @@ spec fn made_of(java: Text, out: Text, year: bool) -> bool {
 }
 
 /// The letters of one part before a format are that part before its parts.
-proof fn lemma_part_before(part: Text, tail: Text, made: Seq<Piece>)
+pub(super) proof fn lemma_part_before(part: Text, tail: Text, made: Seq<Piece>)
     requires
         (part.len() == 1 && part[0] != '%' && made == seq![Piece::Plain(part[0])]) || (part.len()
             >= 2 && part[0] == '%' && lettered(part.skip(1) + tail) == Some(

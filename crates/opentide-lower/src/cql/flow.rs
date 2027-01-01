@@ -87,6 +87,8 @@ pub mod folds_count;
 #[cfg(verus_keep_ghost)]
 pub mod folds_extreme;
 #[cfg(verus_keep_ghost)]
+pub mod folds_latest;
+#[cfg(verus_keep_ghost)]
 pub mod folds_list;
 #[cfg(verus_keep_ghost)]
 pub mod folds_mean;

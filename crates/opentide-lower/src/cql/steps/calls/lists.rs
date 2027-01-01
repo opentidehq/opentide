@@ -54,8 +54,9 @@ use super::super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_
 use super::super::super::flow::folds_count::says_all;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_list::{
-    Worth, all_read_as, columns_named, lemma_in_list_row, lemma_list_columns, lemma_list_flows,
-    lemma_list_layout, numbered, own_names, reads_as_column, said_by, shown_all, stands,
+    Worth, all_read_as, columns_named, headed, lemma_in_list_row, lemma_list_columns,
+    lemma_list_flows, lemma_list_layout, lemma_typed_numbered, numbered, own_names,
+    reads_as_column, said_by, shown_all, stands, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::{
@@ -145,6 +146,15 @@ pub(super) open spec fn all_written(items: Seq<Arg>, columns: Seq<Column>) -> bo
     &&& columns.len() == items.len()
     &&& own_names(names_of(columns))
     &&& forall|i: int| 0 <= i < columns.len() ==> written_as(items[i], #[trigger] columns[i])
+}
+
+/// Every function here gives a number, so every column of a list is declared to hold one.
+proof fn lemma_numbered_columns(columns: Seq<Column>)
+    ensures
+        typed(names_of(columns), worths_of(columns)) == numbered(names_of(columns)),
+        headed(numbered(names_of(columns)), names_of(columns)),
+{
+    lemma_typed_numbered(names_of(columns), worths_of(columns));
 }
 
 /// The readings of the items of a list.
@@ -811,6 +821,7 @@ impl Lowerer<'_> {
             let of_none = |e: Env| true;
             lemma_read_items(cols_g, items@, self.depth as nat, columns@);
             lemma_read_list(cols_g, items@, self.depth as nat);
+            lemma_numbered_columns(columns@);
             lemma_list_columns(
                 readings(cols_g, items@, self.depth as nat),
                 names,
@@ -895,7 +906,7 @@ impl Lowerer<'_> {
             flow.said@ = behind;
             lemma_behind_closed(was.said@, alone(reading));
             assert(flow.told(query, plans));
-            lemma_list_layout(names);
+            lemma_list_layout(names, numbered(names));
             assert(staged(*flow));
         }
         true
@@ -1054,6 +1065,7 @@ proof fn lemma_extreme_list_flows(
         all_read_as(of, names, worths),
         forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
         t.cols == sets_in(gathered(), numbered(names)),
+        typed(names, worths) == numbered(names),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
@@ -1143,6 +1155,7 @@ proof fn lemma_extreme_list_node(
         all_read_as(of, names, worths),
         forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
         t.cols == sets_in(gathered(), numbered(names)),
+        typed(names, worths) == numbered(names),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
@@ -1235,6 +1248,7 @@ proof fn lemma_counted_list_node(
             0 <= k < at.len() ==> (#[trigger] set[k]).0@ == column_of(names[at[k]])
                 && takes_noughts(set[k].1, column_of(names[at[k]]), column_of(rows)),
         t.cols == sets_in(gathered(), numbered(names)),
+        typed(names, worths) == numbered(names),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
             (t.also)(g, row),
