@@ -15,6 +15,7 @@ use opentide_semantics::words::Method;
 use vstd::prelude::*;
 
 use super::counted_ends::{by_time, lemma_time_bag};
+use super::counted_range::lemma_range_bag;
 use super::counted_rows::{a_text, flat, lemma_flat_bag};
 use super::counted_spreads::{is_spread, lemma_same_spread};
 use super::counted_sums::{
@@ -26,7 +27,7 @@ use super::meaning::stages::Searched;
 use super::meaning::stages::rows::texts_held;
 use super::meaning::stages::statistics::{
     Asked, Function, Of, exact_until, gives, held_in, in_size, is_set, numbers_in, outer, read_of,
-    same_number, texts_in, values_of,
+    same_number, spread_over, texts_in, values_of,
 };
 use super::meaning::terms::text_of;
 use crate::told::repeated::{goes_up, is_of, up};
@@ -527,7 +528,7 @@ proof fn lemma_texts_flat(a: Seq<Value>)
 /// Whether an aggregate is one that reads no order of the rows.
 pub(in crate::spl) open spec fn is_unordered(f: Function) -> bool {
     f is Count || f is Distinct || f is Values || f is Sum || f is Mean || f is Least
-        || f is Greatest || is_spread(f) || by_time(f) || f is Percentile
+        || f is Greatest || is_spread(f) || by_time(f) || f is Percentile || f is Range
 }
 
 /// The values and the texts of the rows in another order.
@@ -622,6 +623,7 @@ pub(in crate::spl) proof fn lemma_gives_bag(
     hide(held_in);
     hide(is_set);
     hide(outer);
+    hide(spread_over);
     if by_time(ask.function) {
         lemma_time_bag(s, cols, a, b, ask.of, ask.function is Latest, v);
         return;
@@ -662,6 +664,11 @@ pub(in crate::spl) proof fn lemma_gives_bag(
                 );
             assert(in_size(two, sorted));
         }
+    } else if ask.function is Range {
+        lemma_numbers_bag(x, y);
+        lemma_range_bag(numbers_in(x, false), numbers_in(y, false));
+        assert(spread_over(numbers_in(x, false), v));
+        assert(spread_over(numbers_in(y, false), v));
     } else if ask.function is Sum || ask.function is Mean {
         lemma_numbers_bag(x, y);
         lemma_same_items(numbers_in(x, false), numbers_in(y, false));

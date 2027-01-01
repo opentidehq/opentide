@@ -531,7 +531,7 @@ proof fn check_untied(cols: Layout, rows: Seq<Record>, name: Text)
 }
 
 /// `min(_time)`, `sum(b)` or `avg(b)`, with a name of its own.
-spec fn is_of(item: Item, word: Text, of: Text, alias: Text) -> bool {
+pub(in crate::spl) open spec fn is_of(item: Item, word: Text, of: Text, alias: Text) -> bool {
     &&& item.same is Some
     &&& item.asks matches Some(a) && {
         &&& a.function@ == word

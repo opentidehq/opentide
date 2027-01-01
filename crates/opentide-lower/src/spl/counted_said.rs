@@ -26,6 +26,7 @@ use super::counted_gives::{
     some_texts,
 };
 use super::counted_lists::{is_listed, is_single, list_well};
+use super::counted_range::is_ranged;
 use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
@@ -97,11 +98,14 @@ pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
 }
 
 /// Whether an aggregate of a `stats` is proved: one that reads no order of the rows, as a
-/// percentile ([`is_shared`]) does not, or one that
+/// percentile ([`is_shared`]) and `range` ([`is_ranged`]) do not, or one that
 /// goes by the order of the table, which [`turns_known`](super::counted_turns::turns_known) asks
 /// for.
 pub(in crate::spl) open spec fn is_said(cols: Layout, a: Asked) -> bool {
-    is_told(cols, a) || is_turned(a) || is_listed(cols, a) || is_shared(cols, a)
+    is_told(cols, a) || is_turned(a) || is_listed(cols, a) || is_shared(cols, a) || is_ranged(
+        cols,
+        a,
+    )
 }
 
 /// Whether the keys and the aggregates of a table are such that it is proved: without keys one
@@ -409,7 +413,7 @@ pub(in crate::spl) open spec fn reads_amounts(
 }
 
 /// What is there of two lists.
-proof fn lemma_present_add(a: Seq<Value>, b: Seq<Value>)
+pub(in crate::spl) proof fn lemma_present_add(a: Seq<Value>, b: Seq<Value>)
     ensures
         opentide_semantics::function::present(a + b) == opentide_semantics::function::present(a)
             + opentide_semantics::function::present(b),

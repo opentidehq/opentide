@@ -138,7 +138,7 @@ pub(in crate::spl) open spec fn is_over(j: formal::Json, of: formal::Json) -> bo
 // ---- One plan
 /// A plan stops where the one that it reads does.
 #[verifier::spinoff_prover]
-proof fn lemma_over_fails(w: World, p: means::Plan)
+pub(in crate::spl) proof fn lemma_over_fails(w: World, p: means::Plan)
     requires
         input_of(p) matches Some(input) && fails(w, input),
     ensures

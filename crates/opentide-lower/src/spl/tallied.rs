@@ -2832,6 +2832,7 @@ fn has_each(asks: &[Counting<'_>]) -> bool {
                         Counted::Count
                             | Counted::Least
                             | Counted::Greatest
+                            | Counted::Range
                             | Counted::Earliest
                             | Counted::Latest
                     )
