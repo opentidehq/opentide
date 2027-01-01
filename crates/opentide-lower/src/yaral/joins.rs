@@ -52,7 +52,7 @@ use super::meaning::stages::groups::instant_of;
 #[cfg(verus_keep_ghost)]
 use super::named::Names;
 #[cfg(verus_keep_ghost)]
-use super::overlapped::{said, three_worth};
+use super::overlapped::{is_time_value, part_of_time, said, said_of, three_worth};
 #[cfg(verus_keep_ghost)]
 use super::page::keeps_case;
 use super::paired::join_on;
@@ -2855,31 +2855,6 @@ pub(super) open spec fn is_unset(r: Predicate, value: Term) -> bool {
 /// An end of an entity's interval as its record has it.
 pub(super) open spec fn end_of(entity: Record, end: Text) -> Value {
     looked(Value::Map(entity), "metadata.interval."@ + end)
-}
-
-/// The seconds or the nanoseconds of a time that is a message.
-pub(super) open spec fn part_of_time(v: Value, name: Text) -> Value {
-    match v {
-        Value::Map(entries) => value_at(entries, name),
-        _ => Value::Missing,
-    }
-}
-
-/// What `instant_of` gives of a time of a record: the instant, or nothing.
-pub(super) open spec fn said_of(v: Value) -> Value {
-    match instant_of(v) {
-        Some(t) => Value::Time(t),
-        None => Value::Missing,
-    }
-}
-
-/// Whether a value of a time field is one that the terms of it read as the meaning does: a time,
-/// its text, or its seconds and nanoseconds, each within what a time holds, or nothing.
-pub(super) open spec fn is_time_value(v: Value) -> bool {
-    match instant_of(v) {
-        Some(t) => said(v, part_of_time(v, "seconds"@), part_of_time(v, "nanos"@)) == Some(t),
-        None => (v is Missing || v is Map) && part_of_time(v, "seconds"@) is Missing,
-    }
 }
 
 /// Whether the three columns of one end of the interval hold what the record holds.
