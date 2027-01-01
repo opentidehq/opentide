@@ -7,8 +7,12 @@
 //! [`stages::query`](super::stages) reads of a `STATS` (`last_named`, `given_fields`).
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Field, Stats};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::Json;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::columns_proof::tidy;
 use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, keeps};
@@ -19,7 +23,11 @@ use super::stages::{Flow, Told, given_fields, last_named, title};
 use super::stats::REPLACED;
 use super::stats_over::same_field;
 #[cfg(verus_keep_ghost)]
+use super::stats_over_proof::{alike_cols, singles_bounded};
+#[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{covers_over, named, over_ready, over_step};
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::stats_cols;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{stats_ready, stats_step};
 #[cfg(verus_keep_ghost)]
@@ -36,6 +44,78 @@ broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
 pub(super) open spec fn all_named(text: Seq<char>, of: Stats) -> bool {
     &&& forall|i: int| 0 <= i < of.by@.len() ==> named(text, #[trigger] of.by@[i]) is Some
     &&& forall|i: int| 0 <= i < of.gives@.len() ==> named(text, #[trigger] of.gives@[i]) is Some
+}
+
+/// What [`Lower::stats`] says of the plan it makes: `kept` are the fields that nothing
+/// shadows, and it gives what `stages::stats_command` says of them. Where each is one
+/// aggregate the rows are those of `stats_step`; where one computes with what its aggregate
+/// gives they are those of `over_step`. Either way they are `tidy`, which the next command
+/// asks.
+pub(super) open spec fn stats_lowered(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    of: Stats,
+    kept: Stats,
+    r: Option<Plan>,
+) -> bool {
+    &&& all_named(before.text@, of) ==> kept_so(before.text@, of, kept)
+    &&& forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(before.env), series, may)]
+        all_named(before.text@, of) && is_open_to(before, h) && gives(
+            input,
+            h,
+            cols_of(before.env),
+            series,
+            may,
+        ) && stats_ready(h.t, cols_of(before.env), kept) && quiet_keys(
+            h.t,
+            cols_of(before.env),
+            kept,
+        ) && covers_stats(input, h, cols_of(before.env), kept) ==> stats_given(
+            after,
+            h,
+            then(may, stats_step(h.t, kept)),
+            r,
+        ) && cols_of(after.env) == stats_cols(h.t, cols_of(before.env), kept)
+    &&& forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(before.env), series, may)]
+        all_named(before.text@, of) && is_open_to(before, h) && gives(
+            input,
+            h,
+            cols_of(before.env),
+            series,
+            may,
+        ) && over_ready(h.t, cols_of(before.env), kept) && covers_over(
+            input,
+            h,
+            cols_of(before.env),
+            kept,
+            may,
+        ) ==> stats_given(after, h, then(may, over_step(h.t, kept)), r) && alike_cols(
+            cols_of(after.env),
+            stats_cols(h.t, cols_of(before.env), kept),
+        ) && singles_bounded(h.t, cols_of(before.env), kept, cols_of(after.env))
+}
+
+/// Whether a stage can be added to a query that is told so: no `STATS` is being read, and its
+/// rows are no time series.
+pub(super) open spec fn is_open_to(l: Lower<'_>, h: How) -> bool {
+    &&& l.aggs is None && !l.env.series
+    &&& h.t.text == l.text@ && h.named == l.s.named()
+}
+
+/// Whether there is a plan, which gives one of the tables of `may`, and they are tidy.
+pub(super) open spec fn stats_given(
+    after: Lower<'_>,
+    h: How,
+    may: spec_fn(Flow) -> bool,
+    r: Option<Plan>,
+) -> bool {
+    let more = How { t: h.t, named: after.s.named() };
+    &&& !after.env.series && r is Some
+    &&& gives(r->Some_0.formal(), more, cols_of(after.env), false, may)
+    &&& tidy(r->Some_0.formal(), more, cols_of(after.env))
 }
 
 /// Whether the fields of a `STATS` are those of another that nothing shadows.
@@ -326,37 +406,8 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             old(self).aggs is None ==> final(self).aggs is None,
-            exists|kept: Stats, flags: Seq<bool>| #![trigger kept.by@.len(), flags.len()]
-                (all_named(old(self).text@, *stats) ==> kept_so(old(self).text@, *stats, kept))
-                && (forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
-                all_named(old(self).text@, *stats) && old(self).aggs is None && !old(self).env.series
-                    && h.t.text == old(self).text@ && h.named == old(self).s.named()
-                    && gives(plan.formal(), h, cols_of(old(self).env), series, may)
-                    && stats_ready(h.t, cols_of(old(self).env), kept)
-                    && quiet_keys(h.t, cols_of(old(self).env), kept)
-                    && covers_stats(plan.formal(), h, cols_of(old(self).env), kept)
-                    ==> !final(self).env.series && r is Some && gives(
-                        r->Some_0.formal(),
-                        How { t: h.t, named: final(self).s.named() },
-                        cols_of(final(self).env),
-                        false,
-                        then(may, stats_step(h.t, kept)),
-                    ))
-                && (forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
-                all_named(old(self).text@, *stats) && old(self).aggs is None && !old(self).env.series
-                    && h.t.text == old(self).text@ && h.named == old(self).s.named()
-                    && gives(plan.formal(), h, cols_of(old(self).env), series, may)
-                    && over_ready(h.t, cols_of(old(self).env), kept)
-                    && covers_over(plan.formal(), h, cols_of(old(self).env), kept, flags, may)
-                    ==> !final(self).env.series && r is Some && gives(
-                        r->Some_0.formal(),
-                        How { t: h.t, named: final(self).s.named() },
-                        cols_of(final(self).env),
-                        false,
-                        then(may, over_step(h.t, kept)),
-                    )),
+            exists|kept: Stats| #[trigger]
+                stats_lowered(*old(self), *final(self), plan.formal(), *stats, kept, r),
     )]
     pub(super) fn stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
         proof_decl! {
@@ -365,10 +416,10 @@ impl Lower<'_> {
         let Some(kept) = self.unshadowed(stats) else {
             let r = self.split_stats(plan, stats, at);
             proof! {
-                let flags: Seq<bool> = Seq::empty();
-                assert(flags.len() == 0);
                 assert(!all_named(start.text@, *stats));
-                assert(stats.by@.len() >= 0);
+                assert(stats_lowered(
+                    start, *self, plan.formal(), *stats, *stats, r,
+                ));
             }
             return r;
         };
@@ -381,23 +432,8 @@ impl Lower<'_> {
         }
         let r = self.split_stats(plan, &kept, at);
         proof! {
-            assert(kept.by@.len() >= 0);
             assert(mid.env == start.env && mid.s.named() == start.s.named());
-            let flags = choose|flags: Seq<bool>| #![trigger flags.len()] (forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                #![trigger gives(input, h, cols_of(mid.env), series, may)]
-                mid.aggs is None && !mid.env.series
-                    && h.t.text == mid.text@ && h.named == mid.s.named()
-                    && gives(input, h, cols_of(mid.env), series, may)
-                    && over_ready(h.t, cols_of(mid.env), kept)
-                    && covers_over(input, h, cols_of(mid.env), kept, flags, may)
-                    ==> !self.env.series && r is Some && gives(
-                        r->Some_0.formal(),
-                        How { t: h.t, named: self.s.named() },
-                        cols_of(self.env),
-                        false,
-                        then(may, over_step(h.t, kept)),
-                    ));
-            assert(flags.len() >= 0);
+            assert(stats_lowered(start, *self, input, *stats, kept, r));
         }
         r
     }

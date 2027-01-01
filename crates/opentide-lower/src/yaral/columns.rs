@@ -46,6 +46,8 @@ use super::own::typed_as;
 use super::spelled::{
     Said, all_said, below_root, ends_repeated, own_name, read_name, without_graph, written_as,
 };
+#[cfg(verus_keep_ghost)]
+use super::variables::zero_typed;
 use super::{Ctx, Lowering};
 use crate::cast::count;
 #[cfg(verus_keep_ghost)]
@@ -192,6 +194,11 @@ impl Lowering<'_, '_> {
                 typed.timed,
                 source_root(old(self).inputs@[input as int].source, path.steps@),
                 below_root(path.steps@),
+            )),
+            expr.is matches Kind::Field(path) ==> (r matches Some((_, typed)) ==> zero_typed(
+                *old(self),
+                path,
+                typed.zero,
             )),
             expr.is matches Kind::Column(table, name) ==> match r {
                 Some((input, typed)) => input_of(*old(self), "%"@ + table@) == Some(input as int)

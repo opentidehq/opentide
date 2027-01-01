@@ -62,7 +62,7 @@ proof fn lemma_escaped_read(t: Text, rest: Text)
 }
 
 /// A `\` before a letter that is neither `Q` nor `E` is kept with it.
-proof fn lemma_unquoted_escape(c: char, rest: Text)
+pub(super) proof fn lemma_unquoted_escape(c: char, rest: Text)
     requires
         c != 'Q',
         c != 'E',

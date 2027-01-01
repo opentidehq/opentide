@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::{get, member};
-use opentide_semantics::env::{Crumb, Fate, Scope, Stop, Table, Tuple, each, each_row};
+use opentide_semantics::env::{Fate, Scope, Stop, Table, Tuple, each, each_row};
 use opentide_semantics::equation::map_is;
 use opentide_semantics::json as formal;
 use opentide_semantics::json::Json;
@@ -32,7 +32,6 @@ use crate::made::nodes::{is_node, lemma_map_says, lemma_ref_says};
 use crate::made::{dressed, lemma_absent, lemma_dressed_plan, lemma_there, says_plan, says_term};
 use crate::made::{each_pair, pair};
 use crate::session::refers;
-use crate::told::rows::lemma_ref_tells;
 use crate::told::worth;
 use crate::told::{gives as term_gives, lemma_each};
 use opentide_esql::reading::{Expr, Field};
@@ -71,12 +70,7 @@ pub(super) proof fn lemma_gives_more(
         series,
         may,
     ) by {
-        assert forall|i: int| 0 <= i < h.named.len() implies w.module.plans.contains_key(
-            (#[trigger] h.named[i]).0,
-        ) && says_plan(h.named[i].1, w.module.plans[h.named[i].0]) by {
-            assert(more.named[i] == h.named[i]);
-        }
-        assert(is_read(h, w));
+        super::staged::lemma_read_less(h, more, w);
         assert(super::staged::gives_so(p, h, w, at, cols, series, may));
     }
 }
@@ -131,14 +125,8 @@ pub(super) proof fn lemma_gives_named(
         let last = h.named.len() as int;
         assert(named[last] == (name, j));
         assert(w.module.plans.contains_key(name) && says_plan(j, w.module.plans[name]));
-        lemma_ref_tells(w, p, at);
-        let below = Scope { site: at.site.at(Crumb::Plan(name)), ..at };
-        assert forall|i: int| 0 <= i < h.named.len() implies w.deeper().module.plans.contains_key(
-            (#[trigger] h.named[i]).0,
-        ) && says_plan(h.named[i].1, w.deeper().module.plans[h.named[i].0]) by {
-            assert(named[i] == h.named[i]);
-        }
-        assert(is_read(h, w.deeper()));
+        super::staged::lemma_read_deeper(h, (name, j), w);
+        let below = super::staged::lemma_named_read(w, p, name, at);
         assert(super::staged::gives_so(
             w.module.plans[name],
             h,
@@ -787,14 +775,8 @@ pub(super) proof fn lemma_evals_named(
         let last = h.named.len() as int;
         assert(more.named[last] == (name, j_k));
         assert(w.module.plans.contains_key(name) && says_plan(j_k, w.module.plans[name]));
-        lemma_ref_tells(w, p, at);
-        let below = Scope { site: at.site.at(Crumb::Plan(name)), ..at };
-        assert forall|i: int| 0 <= i < h.named.len() implies w.deeper().module.plans.contains_key(
-            (#[trigger] h.named[i]).0,
-        ) && says_plan(h.named[i].1, w.deeper().module.plans[h.named[i].0]) by {
-            assert(more.named[i] == h.named[i]);
-        }
-        assert(is_read(h, w.deeper()));
+        super::staged::lemma_read_deeper(h, (name, j_k), w);
+        let below = super::staged::lemma_named_read(w, p, name, at);
         let inner = w.module.plans[name];
         assert(says_plan(j_k, inner));
         assert(evals_at(j_in, h0, cols, fields, flags, k, inner, w.deeper(), below));
@@ -843,12 +825,7 @@ pub(super) proof fn lemma_evals_more(
         w,
         at,
     ) by {
-        assert forall|i: int| 0 <= i < h.named.len() implies w.module.plans.contains_key(
-            (#[trigger] h.named[i]).0,
-        ) && says_plan(h.named[i].1, w.module.plans[h.named[i].0]) by {
-            assert(more.named[i] == h.named[i]);
-        }
-        assert(is_read(h, w));
+        super::staged::lemma_read_less(h, more, w);
     }
 }
 
@@ -1379,7 +1356,7 @@ pub(super) proof fn lemma_eval_start(start: Lower<'_>, input: Json, fields: Seq<
 }
 
 /// What one more flag says of the flags before it.
-proof fn lemma_take_push(f: Seq<bool>, flags: Seq<bool>, flag: bool, i: nat)
+pub(super) proof fn lemma_take_push(f: Seq<bool>, flags: Seq<bool>, flag: bool, i: nat)
     requires
         f.len() > i,
         flags.len() == i,

@@ -26,8 +26,8 @@ use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     Literal, address_written, asked_parts, can_read, cols_of, const_agrees, double_negated,
-    double_written, doubles_order, held, in_of_casing, is_a_condition, keeps, literal_of,
-    numbers_order, order_holds, proved, read_at, says_true, seen_ask_one, seen_asks, seen_beside,
+    double_written, doubles_order, held, is_a_condition, keeps, literal_of, numbers_order,
+    order_holds, proved, read_at, says_true, seen_ask_one, seen_asks, seen_beside,
     seen_cannot_stand, seen_constant, seen_constant_of, seen_contradiction, seen_gather_one,
     seen_gather_parts, seen_gone, seen_holds, seen_is_null_constant, seen_lone, seen_neutral,
     seen_null, seen_number, seen_one_text, seen_order, seen_plain, seen_read, seen_read_as,
@@ -1397,7 +1397,6 @@ impl Lower<'_> {
         if has_in && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
                 proof! {
-                    assert(in_of_casing(*expr));
                     lemma_in_waits(*expr);
                 }
                 return of;
