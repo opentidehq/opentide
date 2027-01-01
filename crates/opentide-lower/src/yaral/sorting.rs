@@ -12,9 +12,12 @@
 //! A line that reads the fields of an input is a filter of that input alone, and a key is of the
 //! inputs whose fields its sides read ([`reads_right`]).
 //!
-//! Not proved: the inputs that a line of placeholders alone is said of (`Lowering::said_of`,
-//! `reads_of`), when a line that may lack an event is a filter (`needs_of`, `settles`, `may_key`),
-//! and what `definitions` does with the others.
+//! A filter stands on an input that is there, also where its line reads placeholders alone
+//! ([`lands`]).
+//!
+//! Not proved: that the input of such a line has each of its placeholders, when a line that may
+//! lack an event is a filter (`needs_of`, `settles`, `may_key`), and what `definitions` does with
+//! the others.
 
 use std::collections::BTreeSet;
 
@@ -30,14 +33,16 @@ use super::expr::{
     lemma_still, ready, test_ready,
 };
 #[cfg(verus_keep_ghost)]
-use super::fits::lemma_same_input;
-#[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::fits::{lemma_input_named, lemma_same_input};
 use super::given::{both, listed};
 #[cfg(verus_keep_ghost)]
 use super::given::{reads_input, some_reads};
 #[cfg(verus_keep_ghost)]
 use super::linked::{Chained, Said, input_at, shows, sides_told};
+#[cfg(verus_keep_ghost)]
+use super::marked::{all_had, each_read, has_all_of, lemma_one_has_all, names_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -264,6 +269,31 @@ pub(super) open spec fn placed_on(l: Lowering, part: Part, on: Seq<usize>) -> bo
     forall|i: usize| #[trigger] some_reads(l, preorder(part), i) ==> on == seq![i]
 }
 
+/// Whether the lowering has an input, and each placeholder is of some of its inputs.
+pub(super) open spec fn lands_all(l: Lowering) -> bool {
+    0 < l.inputs@.len() <= usize::MAX && all_had(l.placeholders.entries(), l.inputs@.len() as int)
+}
+
+/// Whether a filter stands on an input, the first of some.
+pub(super) open spec fn lands(l: Lowering, on: Seq<usize>) -> bool {
+    lands_all(l) ==> on.len() > 0 && on[0] < l.inputs@.len()
+}
+
+/// The input that a part reads is one of the lowering's.
+proof fn lemma_reads_below(l: Lowering, parts: Seq<Part>, i: usize)
+    ensures
+        some_reads(l, parts, i) ==> i < l.inputs@.len(),
+{
+    if some_reads(l, parts, i) {
+        let k = choose|k: int| 0 <= k < parts.len() && reads_input(l, #[trigger] parts[k], i);
+        match parts[k].is {
+            Kind::Field(path) => lemma_input_named(l, path.of@),
+            Kind::Column(table, _) => lemma_input_named(l, "%"@ + table@),
+            _ => {},
+        }
+    }
+}
+
 /// Whether each side of a line reads only the input that a key has for it.
 pub(super) open spec fn sides_only(l: Lowering, pair: Pair, part: Part) -> bool {
     part.is matches Kind::Compare(left, _, right, _) && reads_only(l, *left, pair.left)
@@ -281,7 +311,7 @@ pub(super) open spec fn reads_right(
 ) -> bool {
     &&& forall|i: int|
         0 <= i < by.places.len() ==> ((#[trigger] by.places[i]) matches Place::Below(on)
-            ==> placed_on(l, *lines[i], on))
+            ==> placed_on(l, *lines[i], on) && lands(l, on))
     &&& forall|g: int|
         0 <= g < by.pairs.len() ==> sides_only(
             l,
@@ -342,7 +372,7 @@ proof fn lemma_reads_more(
         a.places.len() == n,
         now.pairs@.len() == had.pairs@.len() + a.pairs.len(),
         b.places == a.places.push(b.places[n]),
-        b.places[n] matches Place::Below(on) ==> placed_on(from, *lines[n], on),
+        b.places[n] matches Place::Below(on) ==> placed_on(from, *lines[n], on) && lands(from, on),
         (b.pairs == a.pairs && then.pairs == now.pairs) || (b.pairs == a.pairs.push(n)
             && then.pairs@.len() == now.pairs@.len() + 1 && then.pairs@.drop_last() == now.pairs@
             && sides_only(from, then.pairs@.last(), *lines[n])),
@@ -355,7 +385,10 @@ proof fn lemma_reads_more(
         lemma_reads_still(was, from, preorder(*right));
     }
     assert forall|i: int| 0 <= i < b.places.len() implies ((
-    #[trigger] b.places[i]) matches Place::Below(on) ==> placed_on(was, *lines[i], on)) by {
+    #[trigger] b.places[i]) matches Place::Below(on) ==> placed_on(was, *lines[i], on) && lands(
+        was,
+        on,
+    )) by {
         if i < n {
             assert(b.places[i] == a.places[i]);
         }
@@ -896,7 +929,7 @@ impl Lowering<'_, '_> {
     /// Where a line that is no definition goes.
     #[verus_spec(r =>
         ensures
-            r.below ==> placed_on(*self, *expr, r.on@),
+            r.below ==> placed_on(*self, *expr, r.on@) && lands(*self, r.on@),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -916,7 +949,8 @@ impl Lowering<'_, '_> {
                 fields.insert(input);
             }
         }
-        let reads = both(&self.reads_of(expr), &fields);
+        let own = self.reads_of(expr);
+        let reads = both(&own, &fields);
         let needs = self.needs_with(expr, &fields);
         let first = listed(&fields);
         let on = if first.is_empty() {
@@ -936,6 +970,32 @@ impl Lowering<'_, '_> {
                 assert(fields@.contains(first@[0]));
                 assert(reads@.contains(i) && reads@.contains(first@[0]));
                 lemma_fewer(reads@, i, first@[0]);
+            }
+            if below && lands_all(*self) {
+                if first@.len() > 0 {
+                    assert(first@.contains(first@[0]));
+                    assert(fields@.contains(first@[0]));
+                    lemma_reads_below(*self, preorder(*expr), first@[0]);
+                } else {
+                    let names = names_in(preorder(*expr));
+                    assert forall|a: usize, b: usize| #[trigger] reads@.contains(a) && #[trigger] reads@.contains(b) implies a == b by {
+                        lemma_fewer(reads@, a, b);
+                    }
+                    assert(each_read(*self, names, names.len() as int, reads@)) by {
+                        assert forall|k: int| 0 <= k < names.len() implies (self.placeholders.at(#[trigger] names[k]) matches Some(of)
+                            ==> exists|i: usize| #[trigger] of.inputs@.contains(i) && reads@.contains(i)) by {
+                            if let Some(of) = self.placeholders.at(names[k]) {
+                                let i = choose|i: usize| #[trigger] of.inputs@.contains(i) && own@.contains(i);
+                                assert(of.inputs@.contains(i) && reads@.contains(i));
+                            }
+                        }
+                    }
+                    if on@.len() == 0 {
+                        let none = choose|none: Seq<usize>| #[trigger] has_all_of(*self, names, names.len() as int, none) && none.len() == 0;
+                        lemma_one_has_all(*self, names, none, reads@);
+                    }
+                    assert(on@.contains(on@[0]));
+                }
             }
         }
         Placed {

@@ -404,6 +404,35 @@ pub open spec fn first<V>(all: Seq<(String, V)>, name: Seq<char>) -> Option<V>
     }
 }
 
+/// The value of a name is that of an entry.
+pub(super) proof fn lemma_at_there<V>(of: Named<V>, name: Seq<char>)
+    ensures
+        of.at(name) matches Some(v) ==> exists|k: int|
+            0 <= k < of.entries().len() && (#[trigger] of.entries()[k]).1 == v,
+{
+    lemma_first_there(of.all@, name);
+    if let Some(v) = of.at(name) {
+        let k = choose|k: int| 0 <= k < of.all@.len() && (#[trigger] of.all@[k]).1 == v;
+        assert(of.entries()[k].1 == v);
+    }
+}
+
+proof fn lemma_first_there<V>(all: Seq<(String, V)>, name: Seq<char>)
+    ensures
+        first(all, name) matches Some(v) ==> exists|k: int|
+            0 <= k < all.len() && (#[trigger] all[k]).1 == v,
+    decreases all.len(),
+{
+    if all.len() > 0 && all[0].0@ != name {
+        let rest = all.drop_first();
+        lemma_first_there(rest, name);
+        if let Some(v) = first(rest, name) {
+            let k = choose|k: int| 0 <= k < rest.len() && (#[trigger] rest[k]).1 == v;
+            assert(all[k + 1] == rest[k]);
+        }
+    }
+}
+
 /// A name that no entry has, has no value.
 proof fn lemma_first_none<V>(all: Seq<(String, V)>, name: Seq<char>)
     requires

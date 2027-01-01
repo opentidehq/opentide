@@ -18,7 +18,7 @@
 
 use opentide_core::ByteSpan;
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::Part;
+use opentide_yaral::reading::{Kind, Part};
 use vstd::prelude::*;
 
 use super::expr::{covered, covered_truth, gives_truth, gives_value};
@@ -104,6 +104,201 @@ pub(super) open spec fn marks(
         )
     &&& forall|k: int, name: Text, i: usize|
         k < n && #[trigger] gives_to(sides, steps, k, name, i) ==> has_mark(all, name, i)
+}
+
+/// Whether a placeholder has an input, and each is one of so many.
+pub(super) open spec fn had_by(of: Placeholder, many: int) -> bool {
+    &&& exists|i: usize| #[trigger] of.inputs@.contains(i)
+    &&& forall|i: usize| #[trigger] of.inputs@.contains(i) ==> i < many
+}
+
+/// Whether that is so of each.
+pub(super) open spec fn all_had(all: Seq<(String, Placeholder)>, many: int) -> bool {
+    forall|a: int| 0 <= a < all.len() ==> had_by((#[trigger] all[a]).1, many)
+}
+
+pub(super) proof fn lemma_same_had(
+    a: Seq<(String, Placeholder)>,
+    b: Seq<(String, Placeholder)>,
+    many: int,
+)
+    requires
+        all_had(a, many),
+        same_marks(a, b),
+    ensures
+        all_had(b, many),
+{
+    assert forall|k: int| 0 <= k < b.len() implies had_by((#[trigger] b[k]).1, many) by {
+        assert(had_by(a[k].1, many));
+        let i = choose|i: usize| #[trigger] a[k].1.inputs@.contains(i);
+        assert(b[k].1.inputs@.contains(i));
+        assert forall|i: usize| #[trigger] b[k].1.inputs@.contains(i) implies i < many by {
+            assert(a[k].1.inputs@.contains(i));
+        }
+    }
+}
+
+/// One input more, of one that is there or of a new one.
+pub(super) proof fn lemma_one_had(
+    had: Seq<(String, Placeholder)>,
+    mid: Seq<(String, Placeholder)>,
+    now: Seq<(String, Placeholder)>,
+    a: int,
+    input: usize,
+    many: int,
+)
+    requires
+        all_had(had, many),
+        0 <= a < mid.len(),
+        mid == had || (a <= had.len() && mid == had.insert(a, mid[a]) && mid[a].1.inputs@.len()
+            == 0),
+        now == mid.update(a, now[a]),
+        now[a].1.inputs@ == mid[a].1.inputs@.push(input),
+        input < many,
+    ensures
+        all_had(now, many),
+{
+    assert forall|k: int| 0 <= k < now.len() implies had_by((#[trigger] now[k]).1, many) by {
+        if k == a {
+            let inputs = now[a].1.inputs@;
+            assert(inputs[inputs.len() - 1] == input);
+            assert(inputs.contains(input));
+            assert forall|i: usize| #[trigger] inputs.contains(i) implies i < many by {
+                let m = choose|m: int| 0 <= m < inputs.len() && inputs[m] == i;
+                if m < mid[a].1.inputs@.len() {
+                    assert(mid[a].1.inputs@[m] == i);
+                    assert(mid[a].1.inputs@.contains(i));
+                    assert(had_by(had[a].1, many));
+                }
+            }
+        } else {
+            assert(now[k] == mid[k]);
+            let b = if mid == had || k < a {
+                k
+            } else {
+                k - 1
+            };
+            assert(mid[k] == had[b]);
+            assert(had_by(had[b].1, many));
+        }
+    }
+}
+
+// ---- Which inputs have all placeholders of a part
+/// The variables of some parts that are no fields.
+pub(super) open spec fn names_in(parts: Seq<Part>) -> Seq<Text>
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        Seq::empty()
+    } else if let Kind::Variable(name) = parts.last().is {
+        names_in(parts.drop_last()).push(name@)
+    } else {
+        names_in(parts.drop_last())
+    }
+}
+
+/// Whether one of the first `n` names is a placeholder.
+pub(super) open spec fn some_known(l: Lowering, names: Seq<Text>, n: int) -> bool {
+    exists|k: int| 0 <= k < n && l.placeholders.at(#[trigger] names[k]) is Some
+}
+
+/// Whether an input has each of the first `n` names that is a placeholder.
+pub(super) open spec fn has_each(l: Lowering, names: Seq<Text>, n: int, i: usize) -> bool {
+    forall|k: int|
+        0 <= k < n ==> (l.placeholders.at(#[trigger] names[k]) matches Some(of)
+            ==> of.inputs@.contains(i))
+}
+
+/// Whether, for each of the first `n` names that is a placeholder, some input of a set has it.
+pub(super) open spec fn each_read(
+    l: Lowering,
+    names: Seq<Text>,
+    n: int,
+    reads: Set<usize>,
+) -> bool {
+    forall|k: int|
+        0 <= k < n ==> (l.placeholders.at(#[trigger] names[k]) matches Some(of) ==> (exists|
+            i: usize,
+        | #[trigger]
+            of.inputs@.contains(i) && reads.contains(i)))
+}
+
+/// Whether some inputs are those that a line of placeholders alone may be said of.
+pub(super) open spec fn has_all_of(l: Lowering, names: Seq<Text>, n: int, on: Seq<usize>) -> bool {
+    forall|i: usize| #[trigger]
+        on.contains(i) <==> has_each(l, names, n, i) && (some_known(l, names, n) || i
+            < l.inputs@.len())
+}
+
+/// The placeholder of a name has an input, and each is one of the lowering's.
+pub(super) proof fn lemma_known_had(l: Lowering, name: Text)
+    requires
+        all_had(l.placeholders.entries(), l.inputs@.len() as int),
+    ensures
+        l.placeholders.at(name) matches Some(of) ==> had_by(of, l.inputs@.len() as int),
+{
+    super::named::lemma_at_there(l.placeholders, name);
+}
+
+/// An input that has all of them is one of the lowering's.
+pub(super) proof fn lemma_all_below(l: Lowering, names: Seq<Text>, on: Seq<usize>, i: usize)
+    requires
+        all_had(l.placeholders.entries(), l.inputs@.len() as int),
+        has_all_of(l, names, names.len() as int, on),
+        on.contains(i),
+    ensures
+        i < l.inputs@.len(),
+{
+    let n = names.len() as int;
+    if some_known(l, names, n) {
+        let k = choose|k: int| 0 <= k < n && l.placeholders.at(#[trigger] names[k]) is Some;
+        lemma_known_had(l, names[k]);
+        assert(has_each(l, names, n, i));
+        assert(l.placeholders.at(names[k])->Some_0.inputs@.contains(i));
+    }
+}
+
+/// Where a line of placeholders alone reads fewer than two inputs, one input has all of them.
+pub(super) proof fn lemma_one_has_all(
+    l: Lowering,
+    names: Seq<Text>,
+    on: Seq<usize>,
+    reads: Set<usize>,
+)
+    requires
+        l.inputs@.len() > 0,
+        l.inputs@.len() <= usize::MAX,
+        has_all_of(l, names, names.len() as int, on),
+        each_read(l, names, names.len() as int, reads),
+        forall|a: usize, b: usize| #[trigger]
+            reads.contains(a) && #[trigger] reads.contains(b) ==> a == b,
+    ensures
+        on.len() > 0,
+{
+    let n = names.len() as int;
+    let i = if some_known(l, names, n) {
+        let k = choose|k: int| 0 <= k < n && l.placeholders.at(#[trigger] names[k]) is Some;
+        choose|i: usize| #[trigger]
+            l.placeholders.at(names[k])->Some_0.inputs@.contains(i) && reads.contains(i)
+    } else {
+        0
+    };
+    assert(has_each(l, names, n, i)) by {
+        assert forall|m: int| 0 <= m < n implies (l.placeholders.at(
+            #[trigger] names[m],
+        ) matches Some(of) ==> of.inputs@.contains(i)) by {
+            if let Some(of) = l.placeholders.at(names[m]) {
+                assert(some_known(l, names, n));
+                let j = choose|j: usize| #[trigger] of.inputs@.contains(j) && reads.contains(j);
+                let k = choose|k: int| 0 <= k < n && l.placeholders.at(#[trigger] names[k]) is Some;
+                assert(l.placeholders.at(names[k])->Some_0.inputs@.contains(i) && reads.contains(
+                    i,
+                ));
+            }
+        }
+    }
+    assert(on.contains(i));
 }
 
 /// Whether two lists have the same placeholders, each on the same inputs by the same conditions.
@@ -888,7 +1083,7 @@ pub(super) open spec fn defined_by(
         sides,
         steps,
         steps.len() as int,
-    )
+    ) && all_had(mid.placeholders.entries(), was.inputs@.len() as int)
     &&& writes(sides, steps, steps.len() as int, had, now, by)
     &&& steps_covered(mid, lines, sides, steps) ==> writes_told(
         mid,

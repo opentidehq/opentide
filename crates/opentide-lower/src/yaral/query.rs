@@ -28,7 +28,7 @@ use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::lines::assigned;
 #[cfg(verus_keep_ghost)]
-use super::marked::definitions_told;
+use super::marked::{definitions_told, names_in};
 use super::named::Named;
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
@@ -264,6 +264,7 @@ impl Lowering<'_, '_> {
 #[verus_spec(r =>
     ensures
         part.is is Field ==> r@.len() == 0,
+        r@.map_values(|name: String| name@) == names_in(preorder(*part)),
 )]
 pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
     let mut parts = Vec::new();
@@ -283,15 +284,22 @@ pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
             n <= parts@.len(),
             pointed(parts@) == preorder(*part),
             part.is is Field ==> preorder(*part) == seq![*part] && names@.len() == 0,
+            names@.map_values(|name: String| name@) =~= names_in(preorder(*part).take(n as int)),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
+        proof! {
+            let all = preorder(*part);
+            assert(all.take(n + 1).drop_last() =~= all.take(n as int));
+            assert(all.take(n + 1).last() == all[n as int]);
+        }
         proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
         if let Kind::Variable(name) = &parts[n].is {
             names.push(name.clone());
         }
         n += 1;
     }
+    proof! { assert(preorder(*part).take(n as int) =~= preorder(*part)); }
     names
 }
 

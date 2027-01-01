@@ -42,9 +42,11 @@ use super::joins::kept_well;
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::marked::{
-    Writing, defined_by, definitions_told, lemma_column_told, lemma_no_mark, lemma_none_written,
-    lemma_one_column, lemma_one_mark, lemma_one_test, lemma_room, lemma_same_marks,
-    lemma_test_told, marks, same_marks, steps_covered, writes, writes_told,
+    Writing, all_had, defined_by, definitions_told, each_read, has_all_of, has_each,
+    lemma_all_below, lemma_column_told, lemma_known_had, lemma_no_mark, lemma_none_written,
+    lemma_one_column, lemma_one_had, lemma_one_mark, lemma_one_test, lemma_room, lemma_same_had,
+    lemma_same_marks, lemma_test_told, marks, names_in, same_marks, some_known, steps_covered,
+    writes, writes_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::preorder;
@@ -56,8 +58,13 @@ impl Lowering<'_, '_> {
     /// Gives the variables to the inputs, and finds the events that may be absent.
     #[verus_spec(
         requires
-            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len(),
+            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len()
+                && steps@[k].input < old(self).inputs@.len(),
         ensures
+            old(self).placeholders.entries().len() == 0 ==> all_had(
+                final(self).placeholders.entries(),
+                old(self).inputs@.len() as int,
+            ),
             *final(self) == (Lowering {
                 placeholders: final(self).placeholders,
                 optional: final(self).optional,
@@ -79,6 +86,7 @@ impl Lowering<'_, '_> {
         proof! {
             if none {
                 lemma_same_marks(first, second, sides@, steps@, steps@.len() as int);
+                lemma_same_had(first, second, self.inputs@.len() as int);
             }
         }
         self.optional = self.optional_of(parts);
@@ -87,6 +95,7 @@ impl Lowering<'_, '_> {
         proof! {
             if none {
                 lemma_same_marks(second, third, sides@, steps@, steps@.len() as int);
+                lemma_same_had(second, third, self.inputs@.len() as int);
             }
         }
         let apart = self.apart_of(parts, sides);
@@ -94,6 +103,7 @@ impl Lowering<'_, '_> {
         proof! {
             if none {
                 lemma_same_marks(third, self.placeholders.entries(), sides@, steps@, steps@.len() as int);
+                lemma_same_had(third, self.placeholders.entries(), self.inputs@.len() as int);
             }
         }
     }
@@ -115,8 +125,13 @@ impl Lowering<'_, '_> {
     /// Gives each variable to the inputs that a step gives it to.
     #[verus_spec(
         requires
-            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len(),
+            forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len()
+                && steps@[k].input < old(self).inputs@.len(),
         ensures
+            old(self).placeholders.entries().len() == 0 ==> all_had(
+                final(self).placeholders.entries(),
+                old(self).inputs@.len() as int,
+            ),
             *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
             old(self).placeholders.entries().len() == 0 ==> marks(
                 final(self).placeholders.entries(),
@@ -130,7 +145,12 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 k <= steps@.len(),
-                forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len(),
+                forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k]).side < sides@.len()
+                    && steps@[k].input < old(self).inputs@.len(),
+                old(self).placeholders.entries().len() == 0 ==> all_had(
+                    self.placeholders.entries(),
+                    old(self).inputs@.len() as int,
+                ),
                 *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
                 old(self).placeholders.entries().len() == 0 ==> marks(
                     self.placeholders.entries(),
@@ -160,6 +180,7 @@ impl Lowering<'_, '_> {
                     if old(self).placeholders.entries().len() == 0 {
                         lemma_room(had, mid, side.name@, n as int, sides@, steps@, k as int);
                         lemma_one_mark(mid, self.placeholders.entries(), n as int, sides@, steps@, k as int);
+                        lemma_one_had(had, mid, self.placeholders.entries(), n as int, step.input, self.inputs@.len() as int);
                     }
                 }
             }
@@ -420,6 +441,12 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             btree_set_inv(&r),
+            all_had(self.placeholders.entries(), self.inputs@.len() as int) ==> each_read(
+                *self,
+                names_in(preorder(*part)),
+                names_in(preorder(*part)).len() as int,
+                r@,
+            ),
             forall|i: usize| #[trigger] some_reads(*self, preorder(*part), i) ==> r@.contains(i),
     )]
     pub(super) fn reads_of(&self, part: &Part) -> BTreeSet<usize> {
@@ -430,45 +457,196 @@ impl Lowering<'_, '_> {
             assert forall|i: usize| #[trigger] some_reads(*self, preorder(*part), i) implies all@.contains(i) by {
                 assert(fields@.contains(i));
             }
+            let names = names_in(preorder(*part));
+            if all_had(self.placeholders.entries(), self.inputs@.len() as int) {
+                assert forall|k: int| 0 <= k < names.len() implies (self.placeholders.at(#[trigger] names[k]) matches Some(of)
+                    ==> exists|i: usize| #[trigger] of.inputs@.contains(i) && all@.contains(i)) by {
+                    if let Some(of) = self.placeholders.at(names[k]) {
+                        let i = choose|i: usize| #[trigger] of.inputs@.contains(i) && others@.contains(i);
+                        assert(of.inputs@.contains(i) && all@.contains(i));
+                    }
+                }
+            }
         }
         all
     }
 
-    /// The inputs that an expression reads variables of, beside those of its fields.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// The inputs that an expression reads variables of, and those of its fields.
+    #[verus_spec(r =>
+        requires
+            btree_set_inv(fields),
+        ensures
+            btree_set_inv(&r),
+            all_had(self.placeholders.entries(), self.inputs@.len() as int) ==> each_read(
+                *self,
+                names_in(preorder(*part)),
+                names_in(preorder(*part)).len() as int,
+                r@,
+            ),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+    )]
     fn reads_beside(&self, part: &Part, fields: &BTreeSet<usize>) -> BTreeSet<usize> {
-        let mut reads = fields.clone();
-        let names = placeholder_names(part);
-        if reads.is_empty()
-            && names
-                .iter()
-                .any(|name| self.placeholders.contains_key(name))
-        {
-            let one = self.having_all(part).into_iter().next();
-            reads.extend(one.filter(|input| self.settles(*input, part)));
-        }
-        for found in names.iter().filter_map(|name| self.placeholders.get(name)) {
-            if !found.inputs.iter().any(|input| reads.contains(input)) {
-                reads.extend(found.inputs.first());
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+            assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+                reveal(vstd::laws_cmp::obeys_cmp_ord);
             }
+        }
+        let mut reads = both(fields, &BTreeSet::new());
+        let names = placeholder_names(part);
+        proof_decl! { let ghost said = names_in(preorder(*part)); }
+        if reads.is_empty() && self.knows_some(names.as_slice()) {
+            let all = self.having_all(part);
+            if !all.is_empty() && self.settles(all[0], part) {
+                reads.insert(all[0]);
+            }
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                said == names@.map_values(|name: String| name@),
+                btree_set_inv(&reads),
+                vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+                all_had(self.placeholders.entries(), self.inputs@.len() as int) ==> each_read(
+                    *self, said, n as int, reads@),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
+            proof_decl! { let ghost was = reads@; }
+            proof! {
+                assert(said[n as int] == names@[n as int]@);
+                if all_had(self.placeholders.entries(), self.inputs@.len() as int) {
+                    lemma_known_had(*self, said[n as int]);
+                }
+            }
+            if let Some(found) = self.placeholders.get(names[n].as_str()) {
+                if !some_in(found.inputs.as_slice(), &reads) && !found.inputs.is_empty() {
+                    reads.insert(found.inputs[0]);
+                    proof! { assert(found.inputs@.contains(found.inputs@[0]) && reads@.contains(found.inputs@[0])); }
+                }
+            }
+            proof! {
+                if all_had(self.placeholders.entries(), self.inputs@.len() as int) {
+                    assert forall|k: int| 0 <= k < n + 1 implies (self.placeholders.at(#[trigger] said[k]) matches Some(of)
+                        ==> exists|i: usize| #[trigger] of.inputs@.contains(i) && reads@.contains(i)) by {
+                        if k < n {
+                            if let Some(of) = self.placeholders.at(said[k]) {
+                                let i = choose|i: usize| #[trigger] of.inputs@.contains(i) && was.contains(i);
+                                assert(of.inputs@.contains(i) && reads@.contains(i));
+                            }
+                        }
+                    }
+                }
+            }
+            n += 1;
         }
         reads
     }
 
+    /// Whether one of some names is a variable of `events`.
+    fn knows_some(&self, names: &[String]) -> bool {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            if self.placeholders.contains_key(names[n].as_str()) {
+                return true;
+            }
+            n += 1;
+        }
+        false
+    }
+
     /// The inputs that a condition which reads no field is said of: one that has
     /// to be there, or else each that it can be said of.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            all_had(self.placeholders.entries(), self.inputs@.len() as int) ==> forall|i: usize|
+                #[trigger] r@.contains(i) ==> i < self.inputs@.len(),
+            r@.len() == 0 ==> exists|on: Seq<usize>| #[trigger] has_all_of(
+                *self,
+                names_in(preorder(*part)),
+                names_in(preorder(*part)).len() as int,
+                on,
+            ) && on.len() == 0,
+    )]
     pub(super) fn said_of(&self, part: &Part) -> Vec<usize> {
         let mut on = self.having_all(part);
-        if on
-            .first()
-            .is_some_and(|first| !self.optional.contains(first))
-        {
+        proof_decl! { let ghost all = on@; }
+        proof! {
+            if all_had(self.placeholders.entries(), self.inputs@.len() as int) {
+                assert forall|i: usize| #[trigger] all.contains(i) implies i < self.inputs@.len() by {
+                    lemma_all_below(*self, names_in(preorder(*part)), all, i);
+                }
+            }
+        }
+        if !on.is_empty() && !self.optional.contains(&on[0]) {
             on.truncate(1);
+            proof! {
+                assert forall|i: usize| #[trigger] on@.contains(i) implies all.contains(i) by {
+                    assert(i == all[0]);
+                }
+            }
         }
         on
+    }
+
+    /// The inputs that have every variable a part reads, those that have to be
+    /// there first. Every input, where it reads none.
+    #[verus_spec(r =>
+        ensures
+            has_all_of(*self, names_in(preorder(*part)), names_in(preorder(*part)).len() as int, r@),
+    )]
+    fn having_all(&self, part: &Part) -> Vec<usize> {
+        let names = placeholder_names(part);
+        proof_decl! { let ghost said = names_in(preorder(*part)); }
+        let mut on: Vec<usize> = Vec::new();
+        let mut known = false;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                said == names@.map_values(|name: String| name@),
+                known == some_known(*self, said, n as int),
+                known ==> forall|i: usize| #[trigger] on@.contains(i) <==> has_each(*self, said, n as int, i),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            proof! { assert(said[n as int] == names@[n as int]@); }
+            proof! {
+                assert forall|i: usize| #[trigger] has_each(*self, said, n + 1, i) == (has_each(*self, said, n as int, i)
+                    && (self.placeholders.at(said[n as int]) matches Some(of) ==> of.inputs@.contains(i))) by {}
+                assert(some_known(*self, said, n + 1) == (some_known(*self, said, n as int)
+                    || self.placeholders.at(said[n as int]) is Some)) by {
+                    if some_known(*self, said, n as int) {
+                        let k = choose|k: int| 0 <= k < n && self.placeholders.at(#[trigger] said[k]) is Some;
+                        assert(self.placeholders.at(said[k]) is Some);
+                    }
+                }
+            }
+            if let Some(found) = self.placeholders.get(names[n].as_str()) {
+                on = if known {
+                    in_both(on.as_slice(), found.inputs.as_slice())
+                } else {
+                    in_both(found.inputs.as_slice(), found.inputs.as_slice())
+                };
+                known = true;
+            }
+            n += 1;
+        }
+        if known {
+            return on;
+        }
+        let all = all_below(self.inputs.len());
+        there_first(all.as_slice(), &self.optional)
     }
 }
 
@@ -510,24 +688,6 @@ impl Lowering<'_, '_> {
         found
     }
 
-    /// The inputs that have every variable a part reads, those that have to be
-    /// there first. Every input, where it reads none.
-    // unproved(pending #5246)
-    fn having_all(&self, part: &Part) -> Vec<usize> {
-        let names = placeholder_names(part);
-        let mut found = names.iter().filter_map(|name| self.placeholders.get(name));
-        let Some(first) = found.next() else {
-            let mut all: Vec<usize> = (0..self.inputs.len()).collect();
-            all.sort_by_key(|input| self.optional.contains(input));
-            return all;
-        };
-        let mut on = first.inputs.clone();
-        for found in found {
-            on.retain(|input| found.inputs.contains(input));
-        }
-        on
-    }
-
     /// The inputs that a part has to have an event of to have a value, one of each
     /// set: that of a field, and any that has the variable.
     // unproved(pending #5246)
@@ -550,6 +710,7 @@ impl Placeholder {
         ensures
             kept_well(r),
             r.by@ == Map::<usize, usize>::empty(),
+            r.inputs@.len() == 0,
     )]
     fn none() -> Self {
         proof! {
@@ -571,6 +732,7 @@ impl Placeholder {
     #[verus_spec(
         ensures
             kept_well(*old(self)) ==> kept_well(*final(self)) && final(self).by@ == old(self).by@.insert(input, by),
+            final(self).inputs@ == old(self).inputs@.push(input),
     )]
     fn give(&mut self, input: usize, by: usize) {
         proof! {
@@ -692,6 +854,122 @@ fn there_first(inputs: &[usize], optional: &BTreeSet<usize>) -> Vec<usize> {
         }
     }
     there
+}
+
+/// Every input.
+#[verus_spec(r =>
+    ensures
+        forall|i: usize| #[trigger] r@.contains(i) <==> i < many,
+)]
+fn all_below(many: usize) -> Vec<usize> {
+    let mut all: Vec<usize> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= many,
+            all@.len() == n,
+            forall|k: int| 0 <= k < n ==> #[trigger] all@[k] == k,
+        decreases many - n,
+    ))]
+    while n < many {
+        all.push(n);
+        n += 1;
+    }
+    proof! {
+        assert forall|i: usize| i < many implies #[trigger] all@.contains(i) by {
+            assert(all@[i as int] == i);
+        }
+    }
+    all
+}
+
+/// The inputs of one list that are in the other, in their order.
+#[verus_spec(r =>
+    ensures
+        forall|i: usize| #[trigger] r@.contains(i) <==> one@.contains(i) && other@.contains(i),
+)]
+fn in_both(one: &[usize], other: &[usize]) -> Vec<usize> {
+    let mut all: Vec<usize> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= one@.len(),
+            forall|k: int| 0 <= k < n && other@.contains(#[trigger] one@[k]) ==> all@.contains(one@[k]),
+            forall|k: int| 0 <= k < all@.len() ==> one@.contains(#[trigger] all@[k]) && other@.contains(all@[k]),
+        decreases one@.len() - n,
+    ))]
+    while n < one.len() {
+        proof_decl! { let ghost was = all@; }
+        if is_in(other, one[n]) {
+            all.push(one[n]);
+            proof! {
+                assert(all@[was.len() as int] == one@[n as int]);
+                assert forall|k: int| 0 <= k < n + 1 && other@.contains(#[trigger] one@[k]) implies all@.contains(one@[k]) by {
+                    if k < n {
+                        let m = choose|m: int| 0 <= m < was.len() && was[m] == one@[k];
+                        assert(all@[m] == one@[k]);
+                    }
+                }
+            }
+        }
+        n += 1;
+    }
+    all
+}
+
+/// Whether an input is in a list.
+#[verus_spec(r =>
+    ensures
+        r == all@.contains(input),
+)]
+fn is_in(all: &[usize], input: usize) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            forall|k: int| 0 <= k < n ==> #[trigger] all@[k] != input,
+        decreases all@.len() - n,
+    ))]
+    while n < all.len() {
+        if all[n] == input {
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
+/// Whether one of some inputs is in a set.
+#[verus_spec(r =>
+    requires
+        btree_set_inv(set),
+    ensures
+        r ==> exists|i: usize| #[trigger] all@.contains(i) && set@.contains(i),
+)]
+fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+            reveal(vstd::laws_cmp::obeys_cmp_ord);
+        }
+    }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            btree_set_inv(set),
+            vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+        decreases all@.len() - n,
+    ))]
+    while n < all.len() {
+        proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
+        if set.contains(&all[n]) {
+            proof! { assert(all@.contains(all@[n as int])); }
+            return true;
+        }
+        n += 1;
+    }
+    false
 }
 
 /// The column of a variable.

@@ -8,7 +8,8 @@
 //! assigns that one, and a filter of such a line stands on an input that has it
 //! ([`lemma_given_lines`]). That is the part `stood::has_lines` of the premise `stood::handed`, but
 //! for the zero values, from `query::are_sorted` and where the joins have what the lowering wrote
-//! ([`gives_of`], `stood::lines_of`).
+//! ([`gives_of`], `stood::lines_of`). A line of placeholders alone is a filter of an input that is
+//! there, as each placeholder has one ([`lemma_lands_all`], `sorting::lands`).
 //!
 //! Left out: the other part, `stood::says_lines`, that what the joins read of a row is what
 //! those lines say of the events; and that there is a filter for each zero value asked for.
@@ -27,12 +28,13 @@ use super::given::{
 };
 use super::linked::{Chained, given_to};
 use super::marked::{
-    Writing, condition_of, defined_by, given_up_to, gives_to, has_mark, lemma_line_marked, test_on,
+    Writing, condition_of, defined_by, given_up_to, gives_to, has_mark, lemma_line_marked,
+    steps_covered, test_on,
 };
 use super::meaning::stages::events::Ctx;
 use super::meaning::stages::reads::sides as sides_of;
 use super::query::Events;
-use super::sorting::{Place, Sorting, just_those, sorts};
+use super::sorting::{Place, Sorting, just_those, lands, lands_all, reads_right, sorts};
 use super::stood::{
     Lines, Sifts, asks_zero, assigns, defined, defines, gives_at, has_lines, is_joined, is_line,
     is_test, lemma_sorted_lines, line_at, lines_of, one_each, plain_lines, sifted_by, sorts_query,
@@ -263,9 +265,36 @@ pub(super) proof fn lemma_given_lines(
     }
 }
 
+/// What `definitions` leaves has an input for each filter: each placeholder is of some input, so a
+/// line of placeholders alone is said of one that is there.
+pub(super) proof fn lemma_lands_all(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    sides: Seq<Side>,
+    steps: Seq<Step>,
+    by: Writing,
+)
+    requires
+        defined_by(was, mid, is, lines, had, now, sides, steps, by),
+        steps_covered(mid, lines, sides, steps),
+        was.placeholders.entries().len() == 0,
+        was.inputs@.len() > 0,
+    ensures
+        lands_all(is),
+{
+    assert(is.placeholders == mid.placeholders);
+    assert(is.inputs@.len() == was.inputs@.len());
+    assert(is.inputs.len() == is.inputs@.len());
+}
+
 /// No line is left out of the joins: `stood::has_lines`, where each zero value that `match` asks for
 /// is a filter.
 pub(super) proof fn lemma_has_lines(
+    from: Lowering,
     l: Lowering,
     ctx: Ctx,
     lines: Seq<&Part>,
@@ -282,9 +311,9 @@ pub(super) proof fn lemma_has_lines(
     requires
         sorts_query(ctx.query, lines, at, used),
         sorts(lines, used, lines.len() as int, had, now, sorting),
-        forall|n: int|
-            0 <= n < lines.len() ==> (#[trigger] sorting.places[n] matches Place::Below(on)
-                ==> on.len() > 0 && on[0] < had.filters@.len()),
+        reads_right(from, lines, had, now, sorting),
+        lands_all(from),
+        had.filters@.len() == from.inputs@.len(),
         forall|k: usize| k < had.filters@.len() ==> #[trigger] is_joined(chain, k),
         feds.len() == chain.len(),
         lines_of(of, sorting, at, chain, feds, had, now),
@@ -294,6 +323,13 @@ pub(super) proof fn lemma_has_lines(
     ensures
         has_lines(l, now, ctx, chain, feds, of),
 {
+    assert forall|n: int| 0 <= n < lines.len() implies (
+    #[trigger] sorting.places[n] matches Place::Below(on) ==> on.len() > 0 && on[0]
+        < had.filters@.len()) by {
+        if let Place::Below(on) = sorting.places[n] {
+            assert(lands(from, on));
+        }
+    }
     assert forall|i: int| #[trigger] is_test(ctx.query, i) implies {
         ||| sifted_by(feds, of, Sifts::Line(i))
         ||| exists|m: int| 0 <= m < now.pairs@.len() && #[trigger] (of.pairs)(m) == i
