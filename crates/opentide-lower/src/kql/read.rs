@@ -15,6 +15,7 @@ use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
+use super::copies::mark_copied;
 use super::kinds::Kinds;
 use super::tree::{self, Body, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
@@ -731,7 +732,8 @@ impl Reader<'_> {
                 is: no_table("a table"),
             },
         };
-        let stages = self.stages(of.tabular_operators());
+        let mut stages = self.stages(of.tabular_operators());
+        mark_copied(&source, &mut stages);
         tree::Tabular {
             at,
             source: Box::new(source),
@@ -1208,6 +1210,7 @@ impl Reader<'_> {
             index,
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
+            copied: true,
         }
     }
 
@@ -1227,6 +1230,7 @@ impl Reader<'_> {
             index,
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
+            copied: true,
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());

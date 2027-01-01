@@ -213,6 +213,27 @@ fn a_union_of_other_columns_names_them_as_kusto_does() {
     );
 }
 
+/// `withsource` has the name of a table, or the number of one that has none, in a column before
+/// the others. The table before a `union` has the number 0.
+#[test]
+fn a_union_says_which_table_a_row_is_of() {
+    let named = |query: &str| {
+        let made = module(query);
+        made.split("[\"t\",{\"const\":\"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named("union withsource=t SigninLogs, (SigninLogs | take 1), AuditLogs"),
+        ["SigninLogs", "union_arg1", "AuditLogs"]
+    );
+    assert_eq!(
+        named("SigninLogs | union withsource=t AuditLogs, (SigninLogs | take 1)"),
+        ["union_arg0", "AuditLogs", "union_arg2"]
+    );
+}
+
 /// No module says a column with no name, so a `union` that asks for one is a box: over the rows
 /// before it, or alone where a query begins with it.
 #[test]
@@ -428,4 +449,52 @@ fn the_least_text_is_made_after_the_group() {
     ] {
         assert!(made.contains(part), "{part}: {made}");
     }
+}
+
+/// `mv-expand` makes a row of each element of its lists, side by side, under the names that the
+/// query gives them. A row whose list is null stays, and one whose list is empty goes.
+#[test]
+fn an_expand_reads_its_lists_by_their_columns() {
+    let made = module(
+        "SigninLogs | mv-expand with_itemindex=i p = ConditionalAccessPolicies, DeviceDetail",
+    );
+    assert!(
+        made.contains(
+            "\"columns\":[[\"ConditionalAccessPolicies\",\"p\"],[\"DeviceDetail\",\"DeviceDetail\"]],\"index\":\"i\",\"missing\":\"keep\",\"empty\":\"drop\",\"maps\":\"entries\""
+        ),
+        "{made}"
+    );
+    assert!(!made.contains("\"node\":\"map\""), "{made}");
+}
+
+/// A column that is a copy of another is spread from the one that it is a copy of.
+#[test]
+fn an_expand_of_a_copy_reads_what_it_is_a_copy_of() {
+    for copy in [
+        "extend b = ConditionalAccessPolicies",
+        "project b = ConditionalAccessPolicies, ConditionalAccessPolicies",
+    ] {
+        let made = module(&format!("SigninLogs | {copy} | mv-expand b"));
+        assert!(
+            made.contains("\"columns\":[[\"ConditionalAccessPolicies\",\"b\"]]"),
+            "{made}"
+        );
+    }
+}
+
+/// An element that is asked as a type is made that after its row is there, by the profile's row
+/// of the type, and as any type it stays what it is.
+#[test]
+fn an_expand_makes_its_elements_the_types_that_are_asked() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(long), DeviceDetail to typeof(dynamic)",
+    );
+    let (_, after) = made
+        .split_once("\"maps\":\"entries\"")
+        .expect("an `expand`");
+    assert!(
+        after.contains("\"set\":[[\"ConditionalAccessPolicies\",{"),
+        "{made}"
+    );
+    assert!(!after.contains("[\"DeviceDetail\""), "{made}");
 }

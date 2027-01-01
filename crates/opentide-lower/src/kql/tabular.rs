@@ -22,6 +22,8 @@ use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
+use super::spread::lemma_spread;
+#[cfg(verus_keep_ghost)]
 use super::staged::{
     lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
     lemma_same_rows, lemma_walked, lemma_where_stage, so_far, walks_stage_by, walks_stages,
@@ -44,6 +46,7 @@ mod distinct;
 mod expand;
 mod grouped;
 mod join;
+mod lists;
 mod narrowed;
 mod parse;
 mod renamed;
@@ -305,6 +308,10 @@ impl Kql<'_> {
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 6nat,
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
+    )]
     fn rows_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
         let at = of.at;
@@ -371,6 +378,20 @@ impl Kql<'_> {
                 let r = self.joined(table, join, at);
                 proof! {
                     lemma_join_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Expand(expand) => {
+                let Some(pairs) = lists::lists_by_name(&table, expand) else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                };
+                let then = lists::casts_of(self.s.followed(), expand, &pairs);
+                let r = lists::spread(table, expand, pairs, then);
+                proof! {
+                    lemma_spread(*self, was, r, *expand, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
                 r
