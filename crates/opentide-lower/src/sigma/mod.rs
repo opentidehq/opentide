@@ -120,11 +120,16 @@ pub struct Context<'c> {
 ///
 /// # Errors
 ///
-/// When it does not parse, or has no rule to run.
+/// When it does not parse, or has no rule to run, and with [`Refused::Long`]
+/// where there is no module of it to say places in.
 #[verus_spec(r =>
     ensures
-        // It refuses only a file that does not parse, has no rule to run or is too long.
+        // It refuses only a file that does not parse, one with no rule of its own, and one
+        // of which there is no module to say places in (the error `Long`).
         r matches Err(why) ==> tree_of(source@, context.dialect) is None || why is Empty || why is Long,
+        r matches Err(why) ==> why is Empty ==> (tree_of(source@, context.dialect) matches Some(
+            own,
+        ) ==> holds_no_rule(own)),
         tree_of(source@, context.dialect) is None ==> r is Err,
         tree_of(source@, context.dialect) matches Some(own) ==> (r matches Ok(it)
             ==> it.as_drafted && it.unread@.len() == 0 ==> says_of_file(
@@ -213,6 +218,14 @@ fn regexes(of: Dialect) -> Regex {
 }
 
 verus! {
+
+/// Whether a file has no rule of its own: each of its documents is a filter, and no part of
+/// a collection of Sigma 1.
+pub open spec fn holds_no_rule(own: File) -> bool {
+    forall|i: int|
+        0 <= i < own.documents@.len() ==> (#[trigger] own.documents@[i]).action is None
+            && own.documents@[i].what is Filter
+}
 
 /// What `opentide_sigma::rule` reads a text as: `None` where it does not parse.
 pub uninterp spec fn tree_of(source: Seq<char>, dialect: Dialect) -> Option<File>;

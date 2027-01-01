@@ -165,8 +165,9 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
 #[verus_spec(r =>
     ensures
         tree_of(query@) is None ==> r is Err,
-        // `Syntax` is also what a broken profile would be refused with.
-        r matches Err(why) ==> why is Long || why is Syntax || tree_of(query@) is None,
+        // A `Syntax` without a place is what a broken profile would be refused with.
+        r matches Err(why) ==> why is Long || why matches Refused::Syntax(None, _)
+            || tree_of(query@) is None,
         tree_of(query@) matches Some(read) ==> (r matches Ok(it) ==> it.as_drafted
             && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
@@ -359,6 +360,7 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
         final(session).named() == old(session).named(),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+// unproved(pending #5731): that its loop ends
 fn aside(of: &Part, session: &mut Session<'_>) {
     proof_decl! { let ghost named = session.named(); }
     let mut open = vec![of];

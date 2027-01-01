@@ -124,6 +124,8 @@ use opentide_semantics::meaning::{World, reached, table};
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as MeansValue};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -286,11 +288,11 @@ pub enum Shape {
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug)]
-pub enum Read {
-    /// A text of white space alone.
-    Blank,
-    /// A query: what the session is told of it, and what it is made of.
-    Written(Vec<Said>, Shape),
+pub struct Read {
+    /// What the session is told of the query.
+    pub said: Vec<Said>,
+    /// What it is made of.
+    pub shape: Shape,
 }
 
 /// Lowers a query: a correlation rule's (`Runs::Rule`), which is a filter, or
@@ -298,18 +300,37 @@ pub enum Read {
 ///
 /// # Errors
 ///
-/// [`Refused`] for a text the parser does not read, for a rule with no query,
-/// and for one too long to say places in.
+/// [`Refused`] for a text the parser does not read and for a rule with no query,
+/// and [`Refused::Long`] for a text of more bytes than a module can say places
+/// in, or of which not even a box is a module.
 #[verus_spec(r =>
     ensures
-        tree_of(query@, runs) is None ==> r is Err,
+        trimmed(query@).len() != 0 && tree_of(query@, runs) is None ==> r is Err,
         // A rule needs a query.
-        tree_of(query@, runs) == Some(Read::Blank) && runs is Rule ==> r is Err,
-        // `Syntax` is also what a broken profile would be refused with.
-        r matches Err(why) ==> why is Long || why is Syntax || tree_of(query@, runs) is None || (why
-            is Empty && runs is Rule && tree_of(query@, runs) == Some(Read::Blank)),
-        tree_of(query@, runs) matches Some(read) ==> (r matches Ok(it) ==> it.as_drafted
-            && it.unread@.len() == 0 ==> answers(it.module@, query@, runs, read)),
+        trimmed(query@).len() == 0 && runs is Rule ==> r is Err,
+        // No module can say places in a text of more bytes.
+        query.len() > u32::MAX ==> r is Err,
+        // A `Syntax` without a place is what a broken profile would be refused with.
+        r matches Err(why) ==> {
+            ||| why is Long
+            ||| why matches Refused::Syntax(None, _)
+            ||| trimmed(query@).len() != 0 && tree_of(query@, runs) is None
+            ||| why is Empty && runs is Rule && trimmed(query@).len() == 0
+        },
+        // An empty search returns every event.
+        trimmed(query@).len() == 0 ==> (r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0
+            ==> {
+            &&& runs is Search
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& keeps(it.module@.plans["main"@], query@, runs, None)
+        }),
+        trimmed(query@).len() != 0 ==> (tree_of(query@, runs) matches Some(read) ==> (
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> answers(
+            it.module@,
+            query@,
+            runs,
+            read,
+        ))),
 )]
 pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     let profile = match profile() {
@@ -319,19 +340,17 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     if query.len() > u32::MAX as usize {
         return Err(Refused::Long);
     }
-    let read = parsed(query, runs)?;
-    let mut session = Session::new(profile, query);
-    let (said, shape) = match read {
-        Read::Blank => {
-            // An empty search returns every event; a rule needs a query.
-            if matches!(runs, Runs::Rule) {
-                return Err(Refused::Empty);
-            }
-            let none: Vec<Table> = Vec::new();
-            return searched(session, query, runs, None, none.as_slice());
+    if query.trim().is_empty() {
+        // An empty search returns every event; a rule needs a query.
+        if matches!(runs, Runs::Rule) {
+            return Err(Refused::Empty);
         }
-        Read::Written(said, shape) => (said, shape),
-    };
+        let session = Session::new(profile, query);
+        let none: Vec<Table> = Vec::new();
+        return searched(session, query, runs, None, none.as_slice());
+    }
+    let Read { said, shape } = parsed(query, runs)?;
+    let mut session = Session::new(profile, query);
     tell(&mut session, said.as_slice());
     let mut lowering = Lowering {
         session,
@@ -395,7 +414,7 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     }
 }
 
-/// The tree of a text, for where it runs.
+/// The tree of a text that is not blank, for where it runs.
 // unproved(library): `opentide_exabeam` reads a `rowan` tree
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -407,9 +426,6 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
 )]
 fn parsed(query: &str, runs: Runs) -> Result<Read, Refused> {
     let written = query.trim_start();
-    if written.is_empty() {
-        return Ok(Read::Blank);
-    }
     if written.starts_with('/') {
         let at = query.len() - written.len();
         return Err(Refused::Syntax(
@@ -431,7 +447,7 @@ fn parsed(query: &str, runs: Runs) -> Result<Read, Refused> {
             Shape::More(first, stages)
         }
     };
-    Ok(Read::Written(said, shape))
+    Ok(Read { said, shape })
 }
 
 /// Tells the session what the tree says that the query has.
@@ -822,12 +838,14 @@ pub open spec fn boxes_whole(p: means::Plan, query: Text) -> bool {
 
 /// What the module of a query that is read has to be.
 pub open spec fn answers(m: means::Module, query: Text, runs: Runs, read: Read) -> bool {
-    m.plans.dom().contains("main"@) && match read {
-        // An empty search returns every event; a rule has no module without a query.
-        Read::Blank => runs is Search && keeps(m.plans["main"@], query, runs, None),
-        Read::Written(_, Shape::Alone(found)) => (found is Some ==> declared(m.tokenizers))
-            && keeps(m.plans["main"@], query, runs, lent(found)),
-        Read::Written(_, Shape::More(first, stages)) => match runs {
+    m.plans.dom().contains("main"@) && match read.shape {
+        Shape::Alone(found) => (found is Some ==> declared(m.tokenizers)) && keeps(
+            m.plans["main"@],
+            query,
+            runs,
+            lent(found),
+        ),
+        Shape::More(first, stages) => match runs {
             Runs::Rule => boxes_whole(m.plans["main"@], query),
             Runs::Search => answers_search(m, query, listed(first), stages@),
         },

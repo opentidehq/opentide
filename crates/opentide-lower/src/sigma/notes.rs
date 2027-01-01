@@ -1,8 +1,8 @@
 //! What the session is told of a rule beside its module: the connectives and stages that its text
 //! has, which `seal` looks for in the module, and what the module leaves out and why.
 //!
-//! What is proved: telling it leaves the session's plans as they were. The rest is out of scope
-//! (rule 4): sentences for a person, and places that `seal` checks.
+//! What is proved: telling it leaves the session's plans as they were, and each place told of is
+//! the one its part of the text has.
 
 use opentide_core::ByteSpan;
 use opentide_sigma::rule::{Condition, Correlation, Document, Expr, Of, Search, What, Word};
@@ -207,12 +207,16 @@ fn tell_search(session: &mut Session<'_>, what: &Of) {
 }
 
 /// Whether the modifiers of an entry have `all`.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < modifiers@.len() && (#[trigger] modifiers@[i]).text@ == "all"@,
+)]
 fn has_all(modifiers: &[Word]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= modifiers@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] modifiers@[k]).text@ != "all"@,
         decreases modifiers@.len() - i,
     ))]
     while i < modifiers.len() {
@@ -224,8 +228,42 @@ fn has_all(modifiers: &[Word]) -> bool {
     false
 }
 
+verus! {
+
+/// Where an expression is: `Expr::at`, which is not verified.
+spec fn expr_place(of: Expr) -> ByteSpan {
+    match of {
+        Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) | Expr::Unread(at) => at,
+        Expr::Selector { at, .. } => at,
+        Expr::Name(word) => word.at,
+    }
+}
+
+/// Where a part of a search is: `Of::at`, which is not verified.
+spec fn of_place(of: Of) -> ByteSpan {
+    match of {
+        Of::Every(at, _) | Of::Either(at, _) | Of::Keywords(at, _) | Of::Unread(at) => at,
+    }
+}
+
+/// Where the predicate of a search says it is: a map or a list of one is that one.
+spec fn told_place(of: Of) -> ByteSpan
+    decreases of,
+{
+    match of {
+        Of::Every(_, fields) if fields@.len() == 1 => fields@[0].at,
+        Of::Either(_, items) if items@.len() == 1 => told_place(items@[0]),
+        other => of_place(other),
+    }
+}
+
+} // verus!
+
 /// Where an expression is.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == expr_place(*of),
+)]
 fn expr_at(of: &Expr) -> ByteSpan {
     match of {
         Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) | Expr::Unread(at) => *at,
@@ -235,15 +273,20 @@ fn expr_at(of: &Expr) -> ByteSpan {
 }
 
 /// Where a part of a search is.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == of_place(*of),
+)]
 fn of_at(of: &Of) -> ByteSpan {
     match of {
         Of::Every(at, _) | Of::Either(at, _) | Of::Keywords(at, _) | Of::Unread(at) => *at,
     }
 }
 
-/// Where the predicate of a search says it is: a map or a list of one is that one.
-#[verus_spec(
+/// Where the predicate of a search says it is ([`told_place`]).
+#[verus_spec(r =>
+    ensures
+        r == told_place(*of),
     decreases *of,
 )]
 fn place(of: &Of) -> ByteSpan {

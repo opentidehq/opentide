@@ -90,14 +90,18 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 ///
 /// # Errors
 ///
-/// When the query does not parse, holds no clause, or is too long.
+/// When the query does not parse or holds no clause, and with [`Refused::Long`]
+/// for one of more bytes than a module can say places in, or of which not even a
+/// box is a module.
 #[verus_spec(r =>
     ensures
         // A text that does not parse, and one without a clause, have no module.
         tree_of(query@) is None || tree_of(query@) == Some(None::<Part>) ==> r is Err,
-        // `Syntax` is also what a broken profile would be refused with.
-        r matches Err(why) ==> why is Long || why is Syntax || tree_of(query@) is None || (why
-            is Empty && tree_of(query@) == Some(None::<Part>)),
+        // Nor has one of more bytes than a module can say places in.
+        query.len() > u32::MAX ==> r is Err,
+        // A `Syntax` without a place is what a broken profile would be refused with.
+        r matches Err(why) ==> why is Long || why matches Refused::Syntax(None, _)
+            || tree_of(query@) is None || (why is Empty && tree_of(query@) == Some(None::<Part>)),
         tree_of(query@) matches Some(Some(part)) ==> (r matches Ok(it) ==> it.as_drafted
             && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
@@ -392,7 +396,6 @@ fn connected(s: &mut Session<'_>, name: Option<&str>, value: &Written) {
         proof! {
             lemma_value(*of, iter.index() as int);
             assert(*below == of@[iter.index() as int]);
-            // A list is within what says it, which is within the value.
         }
         connected(s, name, below);
     }

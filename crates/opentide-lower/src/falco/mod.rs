@@ -199,14 +199,16 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 /// long to say places in.
 #[verus_spec(r =>
     ensures
-        // It refuses a text that is blank, does not parse or is too long, and
-        // any text where the profile is wrong.
+        // It refuses a text that is blank or does not parse, and any text where
+        // the profile is wrong. `Long` is the error of a text of which there is no
+        // module to say places in; no length is claimed of it.
         r matches Err(why) ==> {
             ||| why is Empty && trimmed(query@).len() == 0
             ||| condition_in(*definitions, query@) is None
             ||| why is Long
             ||| why matches Refused::Syntax(None, _)
         },
+        trimmed(query@).len() == 0 ==> r is Err,
         condition_in(*definitions, query@) is None ==> r is Err,
         r matches Ok(it) ==> within_the_limits(*definitions, query@) && it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
