@@ -42,6 +42,7 @@ mod keyed_test;
 mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod named_tables;
 mod names;
 mod numbers;
 mod passing;

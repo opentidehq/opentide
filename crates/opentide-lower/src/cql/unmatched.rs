@@ -18,7 +18,9 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::{merged, staying, unbacked};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, in_order, over, value_at};
+use opentide_semantics::records::lemma_texts;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, column, over, place, texts, value_at, with};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case as Folding, KeepTies, PastKeep};
 
@@ -33,9 +35,7 @@ use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::says;
 #[cfg(verus_keep_ghost)]
-use crate::told::applied::{
-    is_run_of, lemma_column_there, lemma_with_in_order, lemma_with_map, passed_in,
-};
+use crate::told::applied::{is_run_of, passed_in};
 #[cfg(verus_keep_ghost)]
 use crate::told::joined::{laid, lemma_apply_known};
 #[cfg(verus_keep_ghost)]
@@ -280,38 +280,72 @@ proof fn lemma_only_mark(
     assert(over(left, added) =~= mark());
 }
 
+/// The place of a name is one of the record's.
+proof fn lemma_place_in(r: Record, name: Text)
+    ensures
+        place(r, name) < r.len(),
+    decreases r.len(),
+{
+    reveal_with_fuel(place, 2);
+    if r.len() > 0 && r.last().0 != name {
+        lemma_place_in(r.drop_last(), name);
+    }
+}
+
+/// A column that is set is read from where it was set, whatever order the names
+/// of the record stand in.
+proof fn lemma_set_is_read(r: Record, name: Text, v: Value)
+    ensures
+        opentide_semantics::value::holds(with(r, name, v), name),
+        value_at(with(r, name, v), name) == v,
+    decreases r.len(),
+{
+    let all = with(r, name, v);
+    reveal_with_fuel(place, 2);
+    if r.len() > 0 && texts(r.last().0, name) is After {
+        lemma_set_is_read(r.drop_last(), name, v);
+        lemma_texts(r.last().0, name);
+        assert(r.last().0 != name);
+        assert(all.drop_last() =~= with(r.drop_last(), name, v));
+        let rest = all.drop_last();
+        lemma_place_in(rest, name);
+        assert(place(all, name) == place(rest, name));
+        assert(all[place(rest, name)] == rest[place(rest, name)]);
+    } else {
+        assert(all.last() == (name, v));
+        assert(place(all, name) == all.len() - 1);
+    }
+}
+
 /// A row that a mark is laid over has it.
 proof fn lemma_has_mark(row: Record)
-    requires
-        in_order(row),
     ensures
         !unmet(merged(row, mark())),
 {
     let m = mark();
     let wins = |c: (Text, Value)|
         !(value_at(m, c.0) is Missing) || !opentide_semantics::value::holds(row, c.0);
-    reveal_with_fuel(opentide_semantics::value::place, 2);
-    assert(opentide_semantics::value::place(m, "$hit"@) == 0);
+    reveal_with_fuel(place, 2);
+    assert(place(m, "$hit"@) == 0);
     assert(value_at(m, "$hit"@) == Value::Bool(true));
     assert(wins(m[0]));
     broadcast use vstd::seq_lib::group_filter_ensures;
 
     reveal_with_fuel(Seq::filter, 2);
     assert(m.filter(wins) =~= m);
-    reveal_with_fuel(opentide_semantics::value::over, 2);
+    reveal_with_fuel(over, 2);
     assert(m.drop_last() =~= Seq::<(Text, Value)>::empty());
-    let made = opentide_semantics::value::with(row, "$hit"@, Value::Bool(true));
+    let made = with(row, "$hit"@, Value::Bool(true));
     assert(merged(row, m) == made);
-    lemma_with_map(row, "$hit"@, Value::Bool(true));
-    lemma_with_in_order(row, "$hit"@, Value::Bool(true));
-    lemma_column_there(made, "$hit"@);
+    lemma_set_is_read(row, "$hit"@, Value::Bool(true));
+    reveal(column);
+    assert(column(Value::Map(made), "$hit"@) == Value::Bool(true));
 }
 
 /// What one row of the input leaves behind the apply and the filter: itself where
 /// no row was found for it, and else nothing.
 proof fn lemma_one_left(one: Tuple, found: bool)
     requires
-        in_order(one.row),
         unmet(one.row),
     ensures
         kept(
@@ -356,8 +390,7 @@ proof fn lemma_one_left(one: Tuple, found: bool)
 /// Row by row: of what is laid for each, the rows for which none was found stay.
 proof fn lemma_all_left(rows: Table, found: spec_fn(Record) -> bool)
     requires
-        forall|i: int|
-            0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row) && unmet(rows[i].row),
+        forall|i: int| 0 <= i < rows.len() ==> unmet((#[trigger] rows[i]).row),
     ensures
         kept(
             Seq::new(
@@ -404,7 +437,7 @@ proof fn lemma_all_left(rows: Table, found: spec_fn(Record) -> bool)
         assert(each(rows) =~= each(rest).push(each(rows).last()));
         each(rest).lemma_flatten_push(each(rows).last());
         Seq::filter_distributes_over_add(each(rest).flatten(), each(rows).last(), pred);
-        assert(in_order(rows[rows.len() - 1].row));
+        assert(unmet(rows[rows.len() - 1].row));
         lemma_one_left(last, found(last.row));
         assert(rows =~= rest + seq![last]);
         Seq::filter_distributes_over_add(rest, seq![last], other);
@@ -441,12 +474,12 @@ pub proof fn lemma_unmatched(
                 &&& keys_alike(cond, params[0].0, column)
                 &&& marks(w, *plan, cond, file)
                 &&& forall|here: Scope|
-                    within(here, at.part(0)) && in_order(here.row) && unmet(here.row) && one_string(
-                        key(here.row),
-                    ) ==> #[trigger] gives(w, params[0].1, here, key(here.row))
+                    within(here, at.part(0)) && unmet(here.row) && one_string(key(here.row))
+                        ==> #[trigger] gives(w, params[0].1, here, key(here.row))
                 &&& table(w, *read, at.part(0).part(0)) matches Ok(rows) ==> forall|i: int|
-                    0 <= i < rows.len() ==> in_order((#[trigger] rows[i]).row) && unmet(rows[i].row)
-                        && one_string(key(rows[i].row))
+                    0 <= i < rows.len() ==> unmet((#[trigger] rows[i]).row) && one_string(
+                        key(rows[i].row),
+                    )
             }
         },
         forall|i: int|
@@ -469,7 +502,7 @@ pub proof fn lemma_unmatched(
     let params = apply->Apply_params;
     let plan = *apply->Apply_plan;
     let name = params[0].0;
-    let good = |row: Record| in_order(row) && unmet(row) && one_string(key(row));
+    let good = |row: Record| unmet(row) && one_string(key(row));
     let values = |row: Record| seq![key(row)];
     let inner = |given: Record| marked(w, file, column, given[0].1);
     let place = at.part(0);
