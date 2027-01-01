@@ -195,6 +195,13 @@ proof fn lemma_counted_ready(g: Ground, whole: Whole, of: Pipeline)
         check_bare(of.stages@[0], tstats);
         check_ready(g, whole, of.stages@[0], tstats);
     }
+    assert(!super::whole::has_box(of)) by {
+        assert forall|i: int| 0 <= i < of.stages@.len() implies !super::boxed::is_boxed(
+            #[trigger] of.stages@[i],
+        ) by {
+            assert(i == 0 || i == 1);
+        }
+    }
 }
 
 /// What is known of the run is so of its ground.

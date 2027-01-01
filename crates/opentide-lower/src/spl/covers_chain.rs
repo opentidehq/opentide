@@ -393,6 +393,15 @@ proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
     lemma_chain_later(g, whole, of);
     lemma_chain_no_list(g, whole, of);
     lemma_chain_no_stream(g, whole, of);
+    assert(!super::whole::has_box(of)) by {
+        reveal(is_eval);
+        reveal(is_stats);
+        assert forall|i: int| 0 <= i < of.stages@.len() implies !super::boxed::is_boxed(
+            #[trigger] of.stages@[i],
+        ) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3);
+        }
+    }
 }
 
 /// Some run meets what the theorem takes for granted of this search, for any module.

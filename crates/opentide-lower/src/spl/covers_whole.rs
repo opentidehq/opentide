@@ -680,6 +680,14 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
         reveal(is_it);
         super::whole::lemma_no_stream(g, whole, of);
     }
+    assert(!super::whole::has_box(of)) by {
+        reveal(is_it);
+        assert forall|i: int| 0 <= i < of.stages@.len() implies !super::boxed::is_boxed(
+            #[trigger] of.stages@[i],
+        ) by {
+            assert(i == 0 || i == 1);
+        }
+    }
 }
 
 /// Some environment answers as Splunk does, in the zone UTC and with no file.
