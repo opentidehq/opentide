@@ -10,6 +10,7 @@
 //!
 //! Verus: pending #5245
 
+mod added;
 mod aggregate;
 mod among;
 mod array;
