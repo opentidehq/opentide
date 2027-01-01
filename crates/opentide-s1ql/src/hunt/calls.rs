@@ -1,16 +1,16 @@
 //! The calls of a hunt: its aggregates, what is of the whole table, the functions of
 //! an array and of its elements.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
+//! Verus: what decides is proved; what reads a `rowan` tree answers above its function
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
 use vstd::prelude::*;
 
-use super::context::{Cx, Kind, Lists};
+use super::context::{Cx, Kind, Lists, copy_of};
 #[cfg(verus_keep_ghost)]
-use super::kinds::listing;
+use super::kinds::{aggregate_holds, column_put, listing, whole_named, window_put};
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;
 use crate::reading::{
@@ -18,10 +18,12 @@ use crate::reading::{
 };
 use crate::syntax::SyntaxKind as K;
 
+#[verus_verify]
 impl Cx {
     /// A call of a hunt. `on` reads what it is called on, where `method` says it is
     /// called on something.
     // unproved(library): it reads a `rowan` tree or the catalogue
+    #[verus_verify(external)]
     pub(crate) fn call(
         &mut self,
         name: String,
@@ -81,6 +83,7 @@ impl Cx {
     /// function of one element, and one inside another, which SentinelOne does not take,
     /// is a call that no module computes.
     // unproved(library): it reads a `rowan` tree or the catalogue
+    #[verus_verify(external)]
     fn over(
         &mut self,
         over: Over,
@@ -123,6 +126,7 @@ impl Cx {
     /// given as it takes it is a call that SentinelOne answers.
     // unproved(library): it reads a `rowan` tree or the catalogue
     #[expect(clippy::too_many_arguments, reason = "the parts of one call")]
+    #[verus_verify(external)]
     fn aggregate(
         &mut self,
         name: String,
@@ -169,58 +173,72 @@ impl Cx {
     }
 
     /// What an aggregate gives: one that picks a value gives what it picks.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_spec(r => ensures r == aggregate_holds(*self, name@, args@))]
     fn aggregate_kind(&self, name: &str, args: &[Part]) -> Option<Kind> {
-        match name {
-            "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" | "min_by"
-            | "max_by" => args.first().and_then(|of| self.kind(of)),
-            "any_true" | "all_true" => Some(Kind::Bool),
-            "array_agg" | "array_agg_distinct" => Some(Kind::List),
-            _ => Some(Kind::Number),
+        if name == "min"
+            || name == "max"
+            || name == "any"
+            || name == "first"
+            || name == "last"
+            || name == "newest"
+            || name == "oldest"
+            || name == "min_by"
+            || name == "max_by"
+        {
+            match args.first() {
+                Some(of) => self.kind(of),
+                None => None,
+            }
+        } else if name == "any_true" || name == "all_true" {
+            Some(Kind::Bool)
+        } else if name == "array_agg" || name == "array_agg_distinct" {
+            Some(Kind::List)
+        } else {
+            Some(Kind::Number)
         }
     }
 
     /// `running_sum(x)`, `overall_count()`, `percent_of_total(x)` and their like: a
     /// column of the whole table. `None` where the command takes none.
-    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    #[verus_spec(r =>
+        ensures
+            window_put(*old(self), *final(self), name@, at, args@, r),
+    )]
     fn window(&mut self, name: &str, at: ByteSpan, args: &[Part]) -> Option<Says> {
         let windows = self.windows.as_mut()?;
-        let (gives, so_far) = match (name, args.len()) {
-            ("running_count", 0) => (Whole::Count, true),
-            ("overall_count", 0) => (Whole::Count, false),
-            ("running_sum", 1) => (Whole::Sum, true),
-            ("overall_sum", 1) => (Whole::Sum, false),
-            ("overall_min", 1) => (Whole::Min, false),
-            ("overall_max", 1) => (Whole::Max, false),
-            ("overall_avg" | "overall_mean" | "overall_average", 1) => (Whole::Mean, false),
-            ("percent_of_total" | "running_percent", 1) => {
-                let value = args.first()?;
-                let part_of = if name == "running_percent" {
-                    Part {
-                        at,
-                        says: column_of(windows, name, Whole::Sum, Some(value.clone()), true),
-                    }
-                } else {
-                    value.clone()
-                };
-                let whole = Part {
-                    at,
-                    says: column_of(windows, name, Whole::Sum, Some(value.clone()), false),
-                };
-                return Some(Says::Call(
-                    Function::Percent,
-                    name.to_owned(),
-                    vec![part_of, whole],
-                ));
-            }
-            _ => return None,
+        proof_decl! { let ghost before = windows@; }
+        if let Some((gives, so_far)) = whole_of(name, args.len()) {
+            let of = args.first().map(copy_of);
+            return Some(column_of(windows, name, gives, of, so_far));
+        }
+        let running = name == "running_percent";
+        if !(running || name == "percent_of_total") || args.len() != 1 {
+            return None;
+        }
+        let value = &args[0];
+        let part_of = if running {
+            let says = column_of(windows, name, Whole::Sum, Some(copy_of(value)), true);
+            Part { at, says }
+        } else {
+            copy_of(value)
         };
-        let of = args.first().cloned();
-        Some(column_of(windows, name, gives, of, so_far))
+        proof_decl! { let ghost between = windows@; }
+        let says = column_of(windows, name, Whole::Sum, Some(copy_of(value)), false);
+        let whole = Part { at, says };
+        proof! {
+            assert(running ==> between.drop_last() == before);
+            assert(windows@.drop_last() == between);
+        }
+        Some(Says::Call(
+            Function::Percent,
+            name.to_owned(),
+            vec![part_of, whole],
+        ))
     }
 
     /// `x.expand()` and `expand(x)` in a `let`: the array, where the value is one.
     // unproved(library): it reads a `rowan` tree or the catalogue
+    #[verus_verify(external)]
     pub(super) fn array_of(&mut self, of: &ast::Expr, levels: u32) -> Option<Part> {
         let ast::Expr::Call(call) = of else {
             return None;
@@ -252,8 +270,44 @@ impl Cx {
     }
 }
 
-/// The column of an aggregate over the table that is put with the others.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+/// Which aggregate over the table a name is with so many arguments, and whether it is of the
+/// rows up to each.
+#[verus_spec(r => ensures r == whole_named(name@, count as nat))]
+fn whole_of(name: &str, count: usize) -> Option<(Whole, bool)> {
+    if count == 0 {
+        if name == "running_count" {
+            Some((Whole::Count, true))
+        } else if name == "overall_count" {
+            Some((Whole::Count, false))
+        } else {
+            None
+        }
+    } else if count == 1 {
+        if name == "running_sum" {
+            Some((Whole::Sum, true))
+        } else if name == "overall_sum" {
+            Some((Whole::Sum, false))
+        } else if name == "overall_min" {
+            Some((Whole::Min, false))
+        } else if name == "overall_max" {
+            Some((Whole::Max, false))
+        } else if name == "overall_avg" || name == "overall_mean" || name == "overall_average" {
+            Some((Whole::Mean, false))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// The column of an aggregate over the table that is put with the others. `format!` has no
+/// spec: what is proved is that the command reads the column by the name that the window has.
+#[verus_spec(r =>
+    ensures
+        column_put(old(windows)@, final(windows)@, name@, gives, so_far, r),
+        final(windows)@.last().of == of,
+)]
 fn column_of(
     windows: &mut Vec<Window>,
     name: &str,
@@ -269,8 +323,13 @@ fn column_of(
         of,
         so_far,
     });
+    proof! { assert(windows@.drop_last() =~= old(windows)@); }
     let held = Held {
-        what: matches!(gives, Whole::Count).then_some(What::Number),
+        what: if matches!(gives, Whole::Count) {
+            Some(What::Number)
+        } else {
+            None
+        },
         own: false,
     };
     Says::Column(column, held)
@@ -308,7 +367,9 @@ fn over(name: &str) -> Option<Over> {
 
 /// The function a name is in a hunt, given so many arguments: a hunt has arrays and the
 /// edges of its time range. `len` of a list is told by what it is given.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): which function a name is, as SentinelOne's PowerQuery pages say;
+// `a_hunt_has_arrays_and_functions_of_their_elements` and
+// `the_length_of_one_of_two_lists_counts_elements` hold it
 fn hunt_function(name: &str, count: usize) -> Function {
     match name {
         "querystart" => Function::Start,
@@ -380,7 +441,8 @@ pub(super) fn gives_list(name: &str) -> bool {
 }
 
 /// The aggregates of a `group`.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): which functions SentinelOne's `group` page lists as aggregates;
+// `a_name_of_an_aggregate_of_a_group_is_told` holds it
 pub(super) fn is_aggregate(name: &str) -> bool {
     matches!(
         name,
@@ -418,7 +480,9 @@ pub(super) fn is_aggregate(name: &str) -> bool {
 
 /// What an aggregate gives of these arguments; `None` for one that is not given what it
 /// takes.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+// unproved(vendor): what each aggregate takes and gives, as SentinelOne's `group` page says;
+// `a_group_reads_its_aggregates_from_columns` and
+// `an_aggregate_that_is_not_given_what_it_takes_is_unread_under_its_name` hold it
 fn gives(name: &str, args: &[Part]) -> Option<Gives> {
     let digits = |of: &Part| match &of.says {
         Says::Literal(Literal::Number(digits)) => Some(digits.clone()),

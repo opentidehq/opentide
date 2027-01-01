@@ -625,10 +625,7 @@ impl Cx {
                 return Says::Field(name);
             }
             let held = Held {
-                what: match catalogued(&name) {
-                    Some(kind) => Some(of_what_kind(kind)),
-                    None => None,
-                },
+                what: catalogued(&name).map(of_what_kind),
                 own: false,
             };
             let column = if name.as_str() == "timestamp" {
@@ -639,10 +636,7 @@ impl Cx {
             return Says::Column(column, held);
         }
         let held = Held {
-            what: match self.scope.kinds.get(&name) {
-                Some(kind) => kind.what(),
-                None => None,
-            },
+            what: self.scope.kinds.get(&name).copied().and_then(Kind::what),
             own: !self.strict && has_text(&self.scope.copied, &name),
         };
         Says::Column(name, held)
@@ -680,10 +674,7 @@ impl Cx {
         match self.lists(of) {
             Lists::All => Some(Kind::List),
             Lists::Some => Some(Kind::Mixed),
-            Lists::None | Lists::Null => match kind_of(of) {
-                Some(what) => Some(of_what(what)),
-                None => None,
-            },
+            Lists::None | Lists::Null => kind_of(of).map(of_what),
         }
     }
 
@@ -757,7 +748,7 @@ impl Cx {
                             tested(at, asked[i], null, #[trigger] tests@[i]),
                     decreases fields@.len(),
                 ))]
-                while fields.len() > 0 {
+                while !fields.is_empty() {
                     let field = fields.remove(0);
                     let test = if matches!(field.says, Says::Shortcut) {
                         field
@@ -1169,11 +1160,7 @@ fn parts_of(of: &Part) -> u32 {
             .saturating_add(parts_of(of))
             .saturating_add(parts_of(with)),
         Says::Compare(of, _, Against::List(values)) => {
-            let listed = if values.len() <= u32::MAX as usize {
-                values.len() as u32
-            } else {
-                u32::MAX
-            };
+            let listed = u32::try_from(values.len()).unwrap_or(u32::MAX);
             one.saturating_add(listed).saturating_add(parts_of(of))
         }
         _ => one,
