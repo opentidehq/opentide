@@ -4,7 +4,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Ask, Reply};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::{admits, nowhere};
+use opentide_semantics::formed::{admits, may_answer, must_agree, nowhere};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::kept_columns::lemma_over;
 #[cfg(verus_keep_ghost)]
@@ -434,12 +434,13 @@ pub open spec fn one_row(m: Module) -> opentide_semantics::env::Env {
     }
 }
 
-/// With what a flow takes for granted of the vendor, no box at all is met by the events
-/// as they were, also one that names no columns: so a flow without the stage is no flow
-/// behind it.
+/// In an environment that a module admits, and with what a flow takes for granted of the
+/// vendor, no box at all is met by the events as they were, also one that names no columns:
+/// so a flow without the stage is no flow behind it.
 pub proof fn lemma_a_box_is_not_nothing(m: Module) -> (w: World)
     ensures
         w.module == m,
+        admits(m, w.env),
         vendors(ground(w)),
         logged_fields(ground(w)),
         text_files(ground(w)),
@@ -453,6 +454,17 @@ pub proof fn lemma_a_box_is_not_nothing(m: Module) -> (w: World)
     let e = one_event();
     let row: Record = seq![("a"@, Value::Str("x"@))];
     lemma_the_column();
+    assert(admits(m, w.env)) by {
+        assert forall|a: Ask, b: Ask|
+            #![trigger (g.env.boxes)(a), (g.env.boxes)(b)]
+            must_agree(a, b) implies (g.env.boxes)(a) == (g.env.boxes)(b) by {
+            assert((answering(m).boxes)(a) == (answering(m).boxes)(b));
+        }
+        assert forall|a: Ask| #[trigger]
+            (g.env.boxes)(a) matches Reply::Gives(v) ==> may_answer(m, a.call.holds, v) by {
+            assert((answering(m).boxes)(a) is Gives);
+        }
+    }
     assert(a_row(row)) by {
         reveal_strlit("a");
     }
