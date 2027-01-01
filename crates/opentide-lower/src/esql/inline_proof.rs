@@ -11,7 +11,7 @@ use opentide_semantics::json::Json;
 use opentide_semantics::keys::{Group, as_keys};
 use opentide_semantics::module as means;
 use opentide_semantics::function::present;
-use opentide_semantics::value::{Record, Value, listed, one, over};
+use opentide_semantics::value::{Record, Text, Value, in_order, listed, one, over, value_at};
 use vstd::prelude::*;
 
 use super::expr::Lower;
@@ -22,16 +22,19 @@ use super::stages::{
     Flow, Told, field_is, group_values, inline_command, key_columns, keyed_row, on, put_all,
     stats_groups, titles, in_any_order, of_its_groups, read_values, reordered, shaped,
 };
-use super::stats_over_proof::reads_alike;
+use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
+use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::stats_proof::{
-    call_in, differs, estimates_ok, key_values, lemma_field_is, lemma_groups, stats_ready,
+    call_in, differs, estimates_ok, key_values, lemma_field_is, lemma_groups, is_key, rendered, stats_ready,
     stats_row_ok,
 };
 use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{covers_stats, quiet_keys};
+use super::value::doubled;
 use crate::told::groups::each::beside::{is_beside, is_of_groups};
 use crate::told::groups::each::is_told;
 use crate::told::groups::{counted, has_key, is_grouped, keys_by};
+use crate::told::rows::set_on;
 use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
 
@@ -331,6 +334,134 @@ pub(super) proof fn lemma_in_one_group(
     assert(is_order(places, read.len()));
     assert(read =~= places.map_values(|n: int| read[n]));
     assert(reordered(read, read));
+}
+
+/// Whether one of the columns that a `map` sets has this name and reads as this value.
+pub(super) open spec fn set_to(
+    set: Seq<(Text, means::Term)>,
+    vals: Seq<Value>,
+    name: Text,
+    v: Value,
+) -> bool {
+    exists|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0 == name && one(vals[j]) == one(v)
+}
+
+/// The `map` after the window: a row reads like the input's row with the keys and then the
+/// fields put on it, where it sets each field, sets each key or finds it there already, and
+/// drops the columns of the aggregates.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_window_mapped(
+    r: Record,
+    more: Seq<Text>,
+    said: Seq<Value>,
+    set: Seq<(Text, means::Term)>,
+    vals: Seq<Value>,
+    drop: means::Naming,
+    by: Seq<Text>,
+    own: Seq<Value>,
+    gives: Seq<Text>,
+    values: Seq<Value>,
+)
+    requires
+        in_order(r),
+        by.len() == own.len(),
+        gives.len() == values.len(),
+        set.len() == vals.len(),
+        more.len() == said.len(),
+        forall|i: int, j: int| 0 <= i < j < more.len() ==> #[trigger] more[i] != #[trigger] more[j],
+        forall|i: int, j: int|
+            0 <= i < j < set.len() ==> (#[trigger] set[i]).0 != (#[trigger] set[j]).0,
+        forall|i: int, j: int|
+            0 <= i < j < by.len() ==> doubled(#[trigger] by[i]) != doubled(#[trigger] by[j]),
+        forall|i: int, j: int|
+            0 <= i < j < gives.len() ==> doubled(#[trigger] gives[i]) != doubled(
+                #[trigger] gives[j],
+            ),
+        forall|b: int, k: int|
+            0 <= b < by.len() && 0 <= k < gives.len() ==> doubled(#[trigger] by[b]) != doubled(
+                #[trigger] gives[k],
+            ),
+        forall|k: int|
+            0 <= k < gives.len() ==> set_to(set, vals, doubled(#[trigger] gives[k]), values[k]),
+        forall|b: int|
+            0 <= b < by.len() ==> set_to(set, vals, doubled(#[trigger] by[b]), own[b]) || {
+                &&& forall|j: int| 0 <= j < set.len() ==> (#[trigger] set[j]).0 != doubled(by[b])
+                &&& one(value_at(r, doubled(by[b]))) == one(own[b])
+                &&& !drop.names.contains(doubled(by[b]))
+            },
+        forall|j: int|
+            0 <= j < set.len() ==> (exists|b: int|
+                0 <= b < by.len() && doubled(#[trigger] by[b]) == (#[trigger] set[j]).0) || (exists|
+                k: int,
+            | 0 <= k < gives.len() && doubled(#[trigger] gives[k]) == set[j].0),
+        drop.like.len() == 0,
+        forall|i: int| 0 <= i < more.len() ==> drop.names.contains(#[trigger] more[i]),
+        forall|s: Text| #[trigger]
+            drop.names.contains(s) ==> value_at(r, s) is Missing && (forall|b: int|
+                0 <= b < by.len() ==> doubled(#[trigger] by[b]) != s) && (forall|k: int|
+                0 <= k < gives.len() ==> doubled(#[trigger] gives[k]) != s),
+    ensures
+        reads_alike(
+            set_on(
+                over(r, Seq::new(more.len(), |k: int| (more[k], said[k]))),
+                set,
+                None,
+                drop,
+                vals,
+            ),
+            put_all(put_all(r, by, own), gives, values),
+            Seq::empty(),
+        ),
+{
+    let beside = over(r, Seq::new(more.len(), |k: int| (more[k], said[k])));
+    let mapped = set_on(beside, set, None, drop, vals);
+    let meant = put_all(put_all(r, by, own), gives, values);
+    let names = Seq::new(set.len(), |j: int| set[j].0);
+    assert forall|s: Text| #[trigger]
+        one(value_at(mapped, s)) == one(value_at(rendered(meant, Seq::empty()), s)) by {
+        lemma_rendered_at(meant, Seq::empty(), s);
+        assert(!is_key(Seq::empty(), s));
+        lemma_over_at(r, more, said, s);
+        lemma_based_at(beside, names, vals, drop.names, set, drop, s);
+        lemma_put_all_at(r, by, own, s);
+        lemma_put_all_at(put_all(r, by, own), gives, values, s);
+        if exists|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0 == s {
+            let j = choose|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0 == s;
+            assert(names[j] == s);
+            assert(value_at(mapped, s) == vals[j]);
+            if exists|k: int| 0 <= k < gives.len() && doubled(#[trigger] gives[k]) == s {
+                let k = choose|k: int| 0 <= k < gives.len() && doubled(#[trigger] gives[k]) == s;
+                assert(set_to(set, vals, doubled(gives[k]), values[k]));
+                assert(value_at(meant, s) == values[k]);
+            } else {
+                let b = choose|b: int| 0 <= b < by.len() && doubled(#[trigger] by[b]) == set[j].0;
+                assert(set_to(set, vals, doubled(by[b]), own[b]));
+                assert(value_at(meant, s) == own[b]);
+            }
+        } else {
+            assert forall|j: int| 0 <= j < names.len() implies #[trigger] names[j] != s by {
+                assert(set[j].0 != s);
+            }
+            assert forall|k: int| 0 <= k < gives.len() implies doubled(#[trigger] gives[k])
+                != s by {
+                assert(set_to(set, vals, doubled(gives[k]), values[k]));
+            }
+            if exists|b: int| 0 <= b < by.len() && doubled(#[trigger] by[b]) == s {
+                let b = choose|b: int| 0 <= b < by.len() && doubled(#[trigger] by[b]) == s;
+                assert(!set_to(set, vals, doubled(by[b]), own[b]));
+                assert(!drop.names.contains(s));
+                assert(value_at(meant, s) == own[b]);
+                assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] != s by {
+                    assert(drop.names.contains(more[i]));
+                }
+            } else if drop.names.contains(s) {
+            } else {
+                assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] != s by {
+                    assert(drop.names.contains(more[i]));
+                }
+            }
+        }
+    }
 }
 
 } // verus!

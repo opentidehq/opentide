@@ -13,7 +13,7 @@ mod found;
 #[cfg(verus_keep_ghost)]
 mod given;
 #[cfg(verus_keep_ghost)]
-mod looked;
+pub(in crate::esql) mod looked;
 #[cfg(verus_keep_ghost)]
 mod written;
 
