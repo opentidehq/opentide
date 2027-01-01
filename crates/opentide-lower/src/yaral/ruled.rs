@@ -419,6 +419,26 @@ pub(super) open spec fn groups_all_asked(
         )
 }
 
+/// Whether the rows of a rule of one event fit it, read by the lowering and before `outcome`.
+pub(super) open spec fn one_fits(
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    made: Made,
+    lines: Lines,
+    join: Joining,
+) -> bool {
+    &&& read_matches(
+        Lowering { rows: false, ..made.first },
+        ctx,
+        w,
+        at,
+        own_of(f, ctx, lines, join),
+    )
+    &&& rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join))
+}
+
 /// Whether each joined row reads what `match` asks of its events (`row_keys::reads_match`): of
 /// several inputs from what `aboved::rows_read` asks (`aboved::lemma_joined_matches`), of one it is
 /// asked as it is. And whether the
@@ -440,13 +460,7 @@ pub(super) open spec fn is_grouped(
     &&& in_turn(ctx.query.outcome@, g.m)
     &&& made.by || g.m == ctx.query.outcome@.len()
     &&& none_too_large(join.l)
-    &&& join.links.len() == 1 ==> read_matches(
-        Lowering { rows: false, ..made.first },
-        ctx,
-        w,
-        at,
-        own_of(f, ctx, lines, join),
-    ) && rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join))
+    &&& join.links.len() == 1 ==> one_fits(f, ctx, w, at, made, lines, join)
     &&& 1 < join.links.len() ==> rows_read(f, ctx, w, at, made, lines, join)
     &&& ends_fit(ctx)
     &&& arguments_ready(steps, ctx, g.m, own_of(f, ctx, lines, join))
@@ -561,6 +575,102 @@ proof fn lemma_by_keys(
     }
 }
 
+/// Of what [`is_grouped`] says, the order of the lines, and that nothing was too large.
+#[verifier::spinoff_prover]
+proof fn lemma_grouped_turn(
+    g: Grouped,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+    ensures
+        in_turn(ctx.query.outcome@, g.m),
+        none_too_large(join.l),
+{
+    hide(own_of);
+    hide(rows_read);
+    hide(ends_fit);
+    hide(groups_all_asked);
+    hide(arguments_ready);
+    hide(one_fits);
+    hide(in_turn);
+}
+
+/// Of what [`is_grouped`] says, what the arguments of the aggregates read.
+#[verifier::spinoff_prover]
+proof fn lemma_grouped_ready(
+    g: Grouped,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+    ensures
+        arguments_ready(steps, ctx, g.m, own_of(f, ctx, lines, join)),
+{
+    hide(own_of);
+    hide(rows_read);
+    hide(ends_fit);
+    hide(groups_all_asked);
+    hide(arguments_ready);
+    hide(one_fits);
+    hide(in_turn);
+}
+
+/// Of what [`is_grouped`] says, what is asked of the names of a row.
+#[verifier::spinoff_prover]
+proof fn lemma_grouped_asked(
+    g: Grouped,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+    ensures
+        groups_all_asked(
+            steps,
+            of.l,
+            made.last,
+            of.bounds,
+            ctx,
+            g.m,
+            w,
+            at,
+            made.keys,
+            own_of(f, ctx, lines, join),
+        ),
+{
+    hide(own_of);
+    hide(rows_read);
+    hide(ends_fit);
+    hide(groups_all_asked);
+    hide(arguments_ready);
+    hide(one_fits);
+    hide(in_turn);
+}
+
 /// What is asked of a group by itself, as `is_grouped` says it.
 proof fn lemma_grouped_rest(
     g: Grouped,
@@ -593,13 +703,15 @@ proof fn lemma_grouped_rest(
             own_of(f, ctx, lines, join),
         ),
 {
-    hide(own_of);
-    hide(read_matches);
-    hide(rows_read);
-    hide(ends_fit);
-    hide(groups_all_asked);
+    hide(is_grouped);
+    hide(none_too_large);
     hide(arguments_ready);
+    hide(groups_all_asked);
     hide(in_turn);
+    hide(own_of);
+    lemma_grouped_turn(g, f, ctx, w, at, of, made, steps, lines, join);
+    lemma_grouped_ready(g, f, ctx, w, at, of, made, steps, lines, join);
+    lemma_grouped_asked(g, f, ctx, w, at, of, made, steps, lines, join);
 }
 
 /// Whether the aggregates of a `group` are those of the lines of `outcome` alone, in a lowering that
@@ -1361,26 +1473,8 @@ pub(super) open spec fn is_fed_so<'a, 's, 'p>(
             ) && within(at, f.s)
 }
 
-/// Whether an ordinary rule with a window is one of which the rows are proved: what `assemble`
-/// gives of it, what its lines are, what stays asked of the lowering where its code is not proved,
-/// and what the source gives.
-pub(super) open spec fn is_asked<'a, 's, 'p>(
-    before: Lowering<'a, 's>,
-    of: Whole<'a, 's>,
-    made: Made<'a, 's>,
-    j: formal::Json,
-    ctx: Pages,
-    read: Read<'p>,
-    asked: Matched,
-    w: World,
-    at: Scope,
-) -> bool {
-    // What `assemble` gives.
-    &&& is_plan_of(of, made, j, ctx.query)
-    &&& has_joins(before, of, made, ctx.query, read)
-    // `condition` counts nothing (`#e`).
-    &&& of.counted.len() == 0
-    // The query.
+/// What is asked of the query and of the pages it is read by, for the rows of a rule with a window.
+pub(super) open spec fn query_asked(ctx: Pages, asked: Matched) -> bool {
     &&& !ctx.base.search
     &&& may_lack(ctx.query) == Set::<Text>::empty()
     &&& groups_read(ctx.query).len() == 0
@@ -1395,12 +1489,9 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& names_stand_apart(ctx.query)
     &&& totals_alone(ctx.query)
     &&& zeros_plain(ctx)
-    &&& zeros_typed(ctx)
     &&& values_plain(ctx)
-    &&& values_typed(ctx)
     &&& match_by(ctx.query).len() > 0
     &&& match_by(ctx.query)[0].is is Variable
-    &&& are_lines(made.first, ctx.query.outcome@, true)
     &&& lines_covered(
         ctx.query.condition@,
     )
@@ -1409,14 +1500,53 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& asks_each(
         ctx.query,
     )
-    // A window of `match` that is tumbling or hopping, and inputs with a time and no stage.
+    // A window of `match` that is tumbling or hopping.
     &&& asked.kind is Tumbling || asked.kind is Hop
     &&& asked.seconds matches Some(n) && n > 0
-    &&& timed_unsplit(made.first)
-    &&& is_new(before)
-    &&& !says_values(of.l, ctx.query)
-    // The world.
     &&& spans_of(ctx, asked).len() > 0
+}
+
+/// What the plan of such a rule is made of: what `assemble` gives, in a lowering that reads the lines
+/// of `outcome`, and whose inputs have a time and no stage.
+pub(super) open spec fn plan_asked<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    read: Read<'p>,
+) -> bool {
+    &&& is_plan_of(of, made, j, query)
+    &&& has_joins(before, of, made, query, read)
+    // `condition` counts nothing (`#e`).
+    &&& of.counted.len() == 0
+    &&& are_lines(made.first, query.outcome@, true)
+    &&& timed_unsplit(made.first)
+    &&& !says_values(of.l, query)
+}
+
+/// Whether an ordinary rule with a window is one of which the rows are proved: what `assemble`
+/// gives of it, what its lines are, what stays asked of the lowering where its code is not proved,
+/// and what the source gives.
+pub(super) open spec fn is_asked<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+) -> bool {
+    &&& plan_asked(before, of, made, j, ctx.query, read)
+    &&& query_asked(ctx, asked)
+    &&& is_new(
+        before,
+    )
+    // The events and the world.
+    &&& zeros_typed(ctx)
+    &&& values_typed(ctx)
     &&& w.env == ctx.base.env
     &&& is_fed_so(of, made, ctx, asked, w, at)
 }
