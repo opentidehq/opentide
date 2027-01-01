@@ -25,11 +25,14 @@ use super::texts::{
     text_test,
 };
 #[cfg(verus_keep_ghost)]
+use super::times::{run_moved, starts_a_bin};
+#[cfg(verus_keep_ghost)]
 use super::values::{
     both_of, brought, by_box, by_row, compared, compared_sides, compared_to, converted, dated,
     either_revived, element, guid_like, held_as, indexed, left_as, low_bits, low_of, nearest_int,
     pair, property, read_constant, readings, real_ticks, related, revived, right_as, sum, test_of,
     text_box, text_read, ticks_of, timed_value, unlike, whole_text, written, written_text,
+    year_one,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -42,17 +45,19 @@ use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, just, told_truth};
+use crate::told::outcomes::{Comes, as_truth, as_value, just, told_truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::cast;
+use opentide_semantics::number::{Operation, bin, cast};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{contains, digits_at, find, fold, read_number, split, starts};
+use opentide_semantics::text::{
+    contains, digits_at, find, fits, fold, read_number, second, split, starts,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
@@ -61,6 +66,8 @@ use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 use opentide_semantics::value::{Text, Value, column, key, one, two_to, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Fraction, Kind, WordPart};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse};
 use vstd::prelude::*;
 
 verus! {
@@ -632,6 +639,7 @@ proof fn lemma_null_beside_members(q: Asked, lc: Option<Value>)
 /// `D | where n in (5, int(null))`: a null `n` is in no list, not even one with
 /// a null, and the row is dropped.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: Expr)
     requires
         e.says matches Says::Among(op, a, Set::Listed(of)) && op@ == "in"@ && *a == x && of@.len()
@@ -1116,6 +1124,7 @@ proof fn lemma_min_in_admin(q: Asked)
 /// `D | project i, x=s contains "MIN"` is true of "admin", and
 /// `x=s contains_cs "MIN"` false.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_contains_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
     requires
         compares(e, "contains"@, x, y) || compares(e, "contains_cs"@, x, y),
@@ -1150,6 +1159,7 @@ proof fn lemma_contains_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
 
 /// `D | project i, x=s startswith "ad"`: true of "ADMIN-x y", in any case.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_starts_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
     requires
         compares(e, "startswith"@, x, y),
@@ -2146,6 +2156,7 @@ proof fn lemma_converted_by_row(q: Asked, a: Comes, to_long: bool, v: Value)
 /// `D | project i, x=tostring(n)` and `x=tolong(r)`: a conversion gives its
 /// argument to the row from the argument's type to its own.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, to_long: bool)
     requires
         calls_of(
@@ -2201,6 +2212,25 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
+/// A `bool` is what it is as a test.
+proof fn lemma_as_test(v: Value)
+    requires
+        v is Bool,
+    ensures
+        super::calls::as_test(just(v)) == just(v),
+{
+    let may = super::calls::as_test(just(v));
+    assert(may =~= just(v)) by {
+        let f: Fate<Value> = Ok(v);
+        let t = as_truth(f);
+        assert(as_value(t) == f);
+        assert(told_truth(just(v))(t)) by {
+            assert(just(v)(f));
+        }
+        assert(may(f));
+    }
+}
+
 /// `D | project i, x=isnull(s)` is answered by the row for a `string`, and
 /// `x=isnull(n)` by the row for any other type.
 proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type, v: Value)
@@ -2217,8 +2247,13 @@ proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type
             } else {
                 "isnull::other"@
             },
-            seq![just(held)],
+            if ty == Type::Str {
+                Seq::empty()
+            } else {
+                seq![just(held)]
+            },
         ) == just(v),
+        v is Bool,
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
@@ -2226,6 +2261,7 @@ proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type
     lemma_names();
     lemma_not_special("isnull"@);
     lemma_builtin(q, e, "isnull"@, seq![of], seq![just(held)], seq![ty]);
+    lemma_as_test(v);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
@@ -2244,6 +2280,7 @@ proof fn lemma_isnotnull_denies(q: Asked, e: Expr, of: Expr, held: Value, null: 
     lemma_names();
     lemma_not_special("isnotnull"@);
     lemma_builtin(q, e, "isnotnull"@, seq![of], seq![just(held)], seq![Type::Time]);
+    lemma_as_test(Value::Bool(null));
     lemma_mapped(Value::Bool(null), |v: Value| super::calls::denied(v));
     assert(value(q, e) == just(Value::Bool(!null)));
     assert(just(Value::Bool(!null))(Ok::<Value, Stop>(Value::Bool(!null))));
@@ -2256,6 +2293,7 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
         value(q, of) == just(held),
         type_of(q, of) == Type::Dyn,
         by_row(q, "conversion"@, "isempty::dynamic"@, seq![just(held)]) == just(v),
+        v is Bool,
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
@@ -2263,6 +2301,7 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
     lemma_names();
     lemma_not_special("isempty"@);
     lemma_builtin(q, e, "isempty"@, seq![of], seq![just(held)], seq![Type::Dyn]);
+    lemma_as_test(v);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
@@ -2290,6 +2329,7 @@ proof fn lemma_iff_built(
 /// and `z=iff(true,1,2)`: the second argument where the first is true, else the
 /// third, so also where it is null.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_iff(
     q: Asked,
     e: Expr,
@@ -2931,6 +2971,64 @@ proof fn lemma_result_shapes()
     assert(seq!['1', '.', '0'].take(1) =~= seq!['1']);
     assert(((-17int) / 5) * -5 == 20) by (nonlinear_arith);
     assert((17int / 5) * -5 == -15) by (nonlinear_arith);
+}
+
+/// The bins of a time are the same whichever start of one they are counted from
+/// (`calls::binned_from`).
+proof fn lemma_same_bins(t: int, at: int, k: int)
+    requires
+        k > 0,
+        starts_a_bin(at, Value::Duration(k)),
+    ensures
+        bin(Value::Time(t), Value::Duration(k), Value::Time(at)) == bin(
+            Value::Time(t),
+            Value::Duration(k),
+            Value::Time(year_one()),
+        ),
+{
+    let first = year_one();
+    let n = (at - first) / k;
+    let (steps, rest) = ((t - first) / k, (t - first) % k);
+    lemma_fundamental_div_mod(at - first, k);
+    lemma_fundamental_div_mod(t - first, k);
+    assert(at - first == k * n) by {
+        if at == first {
+            lemma_fundamental_div_mod_converse(0, k, 0, 0);
+        }
+    }
+    assert(t - at == (steps - n) * k + rest) by (nonlinear_arith)
+        requires
+            at - first == k * n,
+            t - first == k * steps + rest,
+    ;
+    lemma_fundamental_div_mod_converse(t - at, k, steps - n, rest);
+    assert(at + (steps - n) * k == first + steps * k) by (nonlinear_arith)
+        requires
+            at - first == k * n,
+    ;
+}
+
+/// `ago` of a null that the query writes is the time of the run, and of one that a row has
+/// null; `bin(t, 7d)` is the Monday, whose first is that of the year 1.
+proof fn lemma_run_moved(now: int, hour: int)
+    requires
+        hour == 3600 * second(),
+        fits(now - hour),
+    ensures
+        ({
+            let ago = |d: Value, c: Option<Value>| run_moved(now, Operation::Subtract, just(d), c);
+            &&& ago(Value::Missing, Some(Value::Missing)) == just(Value::Time(now))
+            &&& ago(Value::Missing, None)(Ok(Value::Missing))
+            &&& ago(Value::Duration(hour), Some(Value::Duration(hour)))(Ok(Value::Time(now - hour)))
+        }),
+        // Monday 29 December 1969.
+        starts_a_bin(-3 * 86400 * second(), Value::Duration(7 * 86400 * second())),
+{
+    let null = just(Value::Missing);
+    assert(null(Ok::<Value, Stop>(Value::Missing)));
+    let one_hour = just(Value::Duration(hour));
+    assert(one_hour(Ok::<Value, Stop>(Value::Duration(hour))));
+    assert((-3 * 86400 * second() - year_one()) % (7 * 86400 * second()) == 0) by (compute);
 }
 
 /// `* has "4625.0"` may find a `real` column that holds it, and no `long` one.
