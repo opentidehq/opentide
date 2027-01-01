@@ -98,7 +98,7 @@ pub open spec fn key_says(by: Text) -> spec_fn(Asked) -> Value {
 }
 
 /// What a term that is worth something at every row of a flow is worth at one.
-proof fn lemma_there(
+pub(in crate::cql) proof fn lemma_there(
     w: World,
     names: Names,
     query: Text,
@@ -1181,7 +1181,17 @@ proof fn lemma_side(
 
 /// The stage of an inner join of one field.
 pub open spec fn inner_stage(query: Text, sub: Stage, field_: Text, by: Text) -> Stage {
-    joined(searched(query, first_layout()), sub, seq![field_], seq![by], Seq::empty(), 1, 100000, false, false)
+    joined(
+        searched(query, first_layout()),
+        sub,
+        seq![field_],
+        seq![by],
+        Seq::empty(),
+        1,
+        100000,
+        false,
+        false,
+    )
 }
 
 /// What the module's `join` node says.
@@ -2167,7 +2177,7 @@ proof fn lemma_unmade(g: Ground, query: Text, cols: Layout, row: Record, new: Re
 
 /// Two values that are one string each have one key exactly when they are one value, and
 /// the text of one is nothing exactly where it is.
-proof fn lemma_keys_of_texts(a: Value, b: Value)
+pub(in crate::cql) proof fn lemma_keys_of_texts(a: Value, b: Value)
     requires
         one_string(a),
         one_string(b),
