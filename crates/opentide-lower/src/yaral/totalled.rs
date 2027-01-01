@@ -11,10 +11,10 @@ use opentide_semantics::env::{Scope, Table, Tuple};
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value};
-use opentide_yaral::reading::{Call, Kind, Line, Part, Path};
+use opentide_yaral::reading::{Call, Kind, Line, Part, Path, Query};
 use vstd::prelude::*;
 
-use super::aggs_read::{is_total_but, lemma_total_asked, reads_one};
+use super::aggs_read::{is_total_but, leaves_none, lemma_total_asked, reads_one};
 use super::depths::shallow;
 use super::ended::is_end_name;
 use super::entire::rows_of_members;
@@ -27,7 +27,7 @@ use super::fits::{
 use super::found_groups::reads_placed;
 use super::group_row::{in_turn, lemma_steps_before};
 use super::grouped::{Aim, is_read, reads_aim, value_read};
-use super::lines::{Steps, assigned, steps_through};
+use super::lines::{Steps, are_lines, assigned, is_bare, steps_through, totals_somewhere};
 use super::meaning::fields::{looked, record, seen};
 use super::meaning::held;
 use super::meaning::stages::events::{Ctx as Pages, Member, asked_of};
@@ -106,6 +106,77 @@ spec fn read_there(
                 is_of(ctx, own, row, span, mem);
             value_read(ctx, mem, call)
         }
+}
+
+/// Whether each line of `outcome` is an aggregate alone, whose argument does not stand too deep, or
+/// calls none.
+pub(super) open spec fn totals_alone(query: Query) -> bool {
+    forall|k: int|
+        0 <= k < query.outcome@.len() ==> (assigned(#[trigger] query.outcome@[k]) matches Some(
+            (_, of),
+        ) && if is_bare(of) {
+            of.is matches Kind::Call(call) && (argument(call, 0) matches Some(arg) ==> shallow(
+                arg,
+                1,
+            ))
+        } else {
+            !totals_somewhere(of)
+        })
+}
+
+/// Such lines are in no order here: the aggregates stand first where `in_turn` says so, and are all
+/// that the `group` has.
+pub(super) proof fn lemma_no_more(steps: Steps, query: Query, m: int, n: int)
+    requires
+        steps_through(steps, query.outcome@, true, true),
+        in_turn(query.outcome@, m),
+        totals_alone(query),
+        m <= n <= query.outcome@.len(),
+    ensures
+        steps.made[n].aggregates.len() == m,
+    decreases n,
+{
+    let lines = query.outcome@;
+    if n == m {
+        lemma_first_ones(steps, lines, m, n);
+    } else {
+        lemma_no_more(steps, query, m, n - 1);
+        assert(!is_bare((assigned(lines[n - 1])->0).1));
+        assert(super::lines::line_makes(
+            steps.at[n - 1],
+            steps.mid[n - 1],
+            steps.at[n],
+            steps.made[n - 1],
+            steps.made[n],
+            lines[n - 1],
+            true,
+            true,
+        ));
+    }
+}
+
+/// The aggregates of a query that is proved are, where each event has to be there.
+pub(super) proof fn lemma_are_proved(steps: Steps, query: Query, m: int)
+    requires
+        steps_through(steps, query.outcome@, true, true),
+        in_turn(query.outcome@, m),
+        totals_alone(query),
+        are_lines(steps.at[0], query.outcome@, true),
+        leaves_none(steps.at[0]),
+    ensures
+        are_proved(steps, query.outcome@, m),
+{
+    let lines = query.outcome@;
+    assert forall|k: int| 0 <= k < m implies {
+        let call = call_in(lines, k);
+        &&& reads_one(call, 1)
+        &&& shallow(argument(call, 0)->0, 1)
+        &&& reads_every(#[trigger] steps.at[k], argument(call, 0)->0)
+    } by {
+        assert(assigned(lines[k]) is Some);
+        lemma_steps_before(steps, lines, true, true, 0, k);
+        assert(steps.at[k].optional == steps.at[0].optional);
+    }
 }
 
 /// The aggregate of a line that is one alone is still the `k`th when all lines are read.

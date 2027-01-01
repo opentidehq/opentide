@@ -32,13 +32,13 @@ verus! {
 /// `outcome` assigns a variable of its own, without a dot, and none that `match` lists or a name
 /// that a bound of the window has; no aggregate is written where another is; and no field that
 /// `match` lists is written as a variable of `events`.
-pub(super) open spec fn names_stand_apart(query: Query, m: int) -> bool {
+pub(super) open spec fn names_stand_apart(query: Query) -> bool {
     let (by, lines) = (match_by(query), query.outcome@);
     &&& forall|k: int| 0 <= k < lines.len() ==> is_own_name(name_in(#[trigger] lines[k]))
     &&& forall|i: int, j: int|
         0 <= i < j < lines.len() ==> name_in(#[trigger] lines[i]) != name_in(#[trigger] lines[j])
     &&& forall|i: int, j: int|
-        0 <= i < j < m ==> part_in(#[trigger] lines[i]).at != part_in(#[trigger] lines[j]).at
+        0 <= i < j < lines.len() ==> part_in(#[trigger] lines[i]).at != part_in(#[trigger] lines[j]).at
     &&& forall|c: int, v: Text|
         0 <= c < by.len() && #[trigger] may_name(by[c], v) ==> !is_bound(v) && (by[c].is is Variable
             ==> is_flat(v)) && (by[c].is is Field ==> !assigns(query, v)) && forall|k: int|
@@ -111,7 +111,7 @@ proof fn lemma_named_whence(l: Lowering, query: Query, m: int, name: Text) -> (r
 ))
     requires
         in_turn(query.outcome@, m),
-        names_stand_apart(query, m),
+        names_stand_apart(query),
         outcomes_said(l, query),
         keys_said(l, query),
         l.placeholders.at(name) is Some ==> assigns(query, name),
@@ -164,7 +164,7 @@ pub(super) proof fn lemma_group_named(
     requires
         0 < match_by(ctx.query).len(),
         in_turn(ctx.query.outcome@, m),
-        names_stand_apart(ctx.query, m),
+        names_stand_apart(ctx.query),
         outcomes_said(l, ctx.query),
         keys_said(l, ctx.query),
         forall|name: Text| #[trigger]
