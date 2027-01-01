@@ -330,7 +330,7 @@ pub open spec fn tree(name: Text) -> Tree {
     )
 }
 
-proof fn lemma_sound(ms: Seq<(bool, char)>)
+pub(super) proof fn lemma_sound(ms: Seq<(bool, char)>)
     requires
         forall|i: int| 0 <= i < ms.len() ==> sound(#[trigger] ms[i]),
         forall|i: int|
@@ -777,7 +777,7 @@ proof fn lemma_keys_part(q: Quoted, i: nat, met: Met)
 }
 
 /// One part of a text: a pair or a word.
-proof fn lemma_part_part(q: Quoted, i: nat, met: Met)
+pub(super) proof fn lemma_part_part(q: Quoted, i: nat, met: Met)
     requires
         has_at(q, i, part_text()),
     ensures
@@ -1456,7 +1456,7 @@ pub open spec fn marked(t: Text) -> bool {
             + 1] != 'E'
 }
 
-proof fn lemma_join(a: Text, b: Text)
+pub(super) proof fn lemma_join(a: Text, b: Text)
     requires
         marked(a),
         marked(b),
@@ -1478,7 +1478,7 @@ proof fn lemma_join(a: Text, b: Text)
 }
 
 /// A character in front that is no `\`.
-proof fn lemma_front(c: char, t: Text)
+pub(super) proof fn lemma_front(c: char, t: Text)
     requires
         c != '\\',
         marked(t),
@@ -1489,7 +1489,7 @@ proof fn lemma_front(c: char, t: Text)
     lemma_join(seq![c], t);
 }
 
-proof fn lemma_unquoted(t: Text)
+pub(super) proof fn lemma_unquoted(t: Text)
     requires
         marked(t),
     ensures
@@ -1607,7 +1607,7 @@ proof fn lemma_class_marked(negated: bool, ms: Seq<(bool, char)>)
     }
 }
 
-proof fn lemma_classes_marked()
+pub(super) proof fn lemma_classes_marked()
     ensures
         marked(class_text(false, space_ms())),
         marked(class_text(true, word_ms())),
@@ -1714,7 +1714,7 @@ proof fn lemma_given_marked()
     );
 }
 
-proof fn lemma_part_marked()
+pub(super) proof fn lemma_part_marked()
     ensures
         marked(part_text()),
 {
@@ -1888,7 +1888,7 @@ proof fn lemma_pattern_marked(name: Text)
     lemma_join(seq!['(', '?', 's', ')'], seq!['^'] + (cs + (seq!['*'] + t2)));
 }
 
-proof fn lemma_kept(names: Seq<(Text, nat)>, t: Tree)
+pub(super) proof fn lemma_kept(names: Seq<(Text, nat)>, t: Tree)
     ensures
         keeping(Kept::All, names, t) == t,
     decreases t,
@@ -1914,7 +1914,7 @@ pub open spec fn known(t: Tree, groups: nat, least: nat) -> bool {
     agreed(jv(), t) && captures(t) == groups && narrowest(t) == least
 }
 
-proof fn lemma_known_row(a: Tree, b: Tree, g: nat, n: nat, h: nat, m: nat)
+pub(super) proof fn lemma_known_row(a: Tree, b: Tree, g: nat, n: nat, h: nat, m: nat)
     requires
         known(a, g, n),
         known(b, h, m),
@@ -1923,7 +1923,7 @@ proof fn lemma_known_row(a: Tree, b: Tree, g: nat, n: nat, h: nat, m: nat)
 {
 }
 
-proof fn lemma_known_either(a: Tree, b: Tree, g: nat, n: nat, h: nat, m: nat)
+pub(super) proof fn lemma_known_either(a: Tree, b: Tree, g: nat, n: nat, h: nat, m: nat)
     requires
         known(a, g, n),
         known(b, h, m),
@@ -1992,7 +1992,7 @@ proof fn lemma_known_quoted(c: char, number: nat)
     lemma_known_row(q, row(group, single(q)), 0, 1, 1, 1);
 }
 
-proof fn lemma_known_repeat(a: Tree, n: nat, least: nat)
+pub(super) proof fn lemma_known_repeat(a: Tree, n: nat, least: nat)
     requires
         known(a, 0, n),
         n > 0,
@@ -2004,7 +2004,7 @@ proof fn lemma_known_repeat(a: Tree, n: nat, least: nat)
     assert(may_repeat(jv(), a, least, None, How::Greedy));
 }
 
-proof fn lemma_known_leaf(t: Tree)
+pub(super) proof fn lemma_known_leaf(t: Tree)
     requires
         t is Empty || t is At || t is One,
     ensures
@@ -2021,7 +2021,7 @@ proof fn lemma_known_leaf(t: Tree)
 }
 
 /// One character, then the end of its row.
-proof fn lemma_known_single(t: Tree, g: nat, n: nat)
+pub(super) proof fn lemma_known_single(t: Tree, g: nat, n: nat)
     requires
         known(t, g, n),
     ensures
@@ -2071,7 +2071,7 @@ proof fn lemma_known_raw()
     lemma_known_row(repetition(one, 1), row(repetition(more, 0), single(behind)), 0, 1, 0, 0);
 }
 
-proof fn lemma_known_part()
+pub(super) proof fn lemma_known_part()
     ensures
         known(part_tree(), 0, 1),
 {
@@ -2239,7 +2239,7 @@ proof fn lemma_members(ms: Seq<(bool, char)>)
 }
 
 /// The classes are those of [`value_classes`] and [`more_classes`].
-proof fn lemma_same_classes()
+pub(super) proof fn lemma_same_classes()
     ensures
         members(space_ms()) == value_classes().ends.parts,
         members(word_ms()) == more_classes().word.parts,
@@ -2285,7 +2285,7 @@ proof fn lemma_same_classes()
     assert(seq![item('\'')] =~= value_classes().single.parts);
 }
 
-proof fn lemma_same_part()
+pub(super) proof fn lemma_same_part()
     ensures
         lean(part_tree()) == lean(super::kv_part::part(value_classes(), more_classes(), false)),
 {
