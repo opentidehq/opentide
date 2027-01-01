@@ -63,7 +63,7 @@ verus! {
 
 /// Whether a stage is `tstats count where index=main a=b by h`, of a data model or not, and with
 /// `summariesonly=t` or without.
-spec fn is_it(of: Stage, tstats: Tstats) -> bool {
+pub(in crate::spl) open spec fn is_it(of: Stage, tstats: Tstats) -> bool {
     &&& quiet(of)
     &&& !tstats.has_macro && !(tstats.source is Other) && is_one(source_of(tstats))
     &&& tstats.terms matches Some(search) && is_first(search)
@@ -73,7 +73,7 @@ spec fn is_it(of: Stage, tstats: Tstats) -> bool {
 
 /// Something is said of it.
 #[verifier::spinoff_prover]
-proof fn check_told(of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_told(of: Stage, tstats: Tstats)
     requires
         is_it(of, tstats),
     ensures
@@ -165,7 +165,7 @@ proof fn lemma_counts_rows(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: S
 
 /// The run is within what it is proved for.
 #[verifier::spinoff_prover]
-proof fn check_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
     requires
         is_it(of, tstats),
         g.run == its_run(),
@@ -214,7 +214,7 @@ proof fn check_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
 
 /// A stage without an option is one of them, and reads the events.
 #[verifier::spinoff_prover]
-proof fn check_bare(of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn check_bare(of: Stage, tstats: Tstats)
     requires
         of.options@.len() == 0,
         tstats.source is Events,

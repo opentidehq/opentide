@@ -55,7 +55,7 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
     NOTES.take();
     let lowered = lower(search, &Context::default()).ok()?;
     let mut all = NOTES.take();
-    if !matches!(of.stages[0].does, Does::Search(Some(_))) {
+    if !matches!(of.stages[0].does, Does::Search(Some(_)) | Does::Tstats(_)) {
         all.push(format!("begins with: {}", of.stages[0].name));
     }
     let between = of.stages.len().saturating_sub(1).max(1);
@@ -111,7 +111,7 @@ fn the_measured_cases() {
     let all: Vec<String> = (cases.iter())
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(355, &all);
+    at_least(377, &all);
 }
 
 #[test]
@@ -133,5 +133,32 @@ fn the_corpus() {
         })
         .collect();
     all.sort();
-    at_least(45, &all);
+    at_least(48, &all);
+}
+
+/// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
+/// each has a macro that nobody gave as a stage, and the message says what else keeps it out.
+#[test]
+fn the_detection_rules() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/conformance/external/spl");
+    let all: Vec<String> = (std::fs::read_dir(folder).expect("the rules"))
+        .filter_map(|entry| {
+            let path = entry.expect("an entry").path();
+            let name = path.file_name()?.to_str()?;
+            if !name.contains(".spl") || name.contains(".broken") {
+                return None;
+            }
+            Some(std::fs::read_to_string(&path).expect("a rule"))
+        })
+        .collect();
+    let begin = (all.iter())
+        .filter(|rule| {
+            opentide_spl::syntax_tree(rule)
+                .and_then(|tree| read::query(&tree, None))
+                .is_some_and(|of| matches!(of.stages[0].does, Does::Tstats(_)))
+        })
+        .count();
+    println!("{begin} of {} rules begin with tstats", all.len());
+    assert!(begin > 0, "no rule begins with tstats");
+    at_least(0, &all);
 }

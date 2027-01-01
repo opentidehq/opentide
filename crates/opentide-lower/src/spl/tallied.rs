@@ -283,6 +283,17 @@ pub(in crate::spl) closed spec fn sets_out(me: Lowering) -> bool {
     &&& !me.loose
 }
 
+/// What a lowering is where it is as before the first stage.
+pub(in crate::spl) proof fn lemma_sets_out(me: Lowering)
+    requires
+        me.elements() == Map::<Text, Text>::empty(),
+        !me.negated,
+        !me.loose,
+    ensures
+        sets_out(me),
+{
+}
+
 /// What the first stage promises where it is a `tstats`.
 pub(in crate::spl) open spec fn tallied_so(
     was: Lowering,
@@ -298,7 +309,7 @@ pub(in crate::spl) open spec fn tallied_so(
             texts_of(tstats.by->0@),
             all_asked(tstats.items@),
             cols_of(to),
-        )
+        ) && to.order is By
         &&& cut_free(me, was) && (forall|g: Ground| #[trigger]
             (was.whole().runs)(g) ==> tally_ready(g, was.whole(), of, tstats)) ==> flows(
             me,
@@ -1672,6 +1683,7 @@ proof fn lemma_its_columns(
         grouped_as(me, from, to, by, asks, keys, terms),
     ensures
         grouped_cols(cols_of(from), by, asks, cols_of(to)),
+        to.order is By,
 {
 }
 

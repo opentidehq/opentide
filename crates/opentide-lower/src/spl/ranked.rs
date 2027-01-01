@@ -1386,6 +1386,7 @@ proof fn lemma_reached_may(
 
 /// What is said of the shares is what the stage promises.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 proof fn lemma_top_shared(
     was: Lowering,
     me: Lowering,
@@ -1419,17 +1420,7 @@ proof fn lemma_top_shared(
     lemma_told_part(cols, of, words@);
     lemma_goes_on_same(me, was);
     if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
-        let asks = ranked(of, words@)->0;
-        super::ranked_share::lemma_share_layout(
-            was,
-            from,
-            me,
-            to,
-            asks,
-            of.name@ == "rare"@,
-            by,
-        );
-        lemma_laid_share(from, to, of, words);
+        lemma_shared_laid(was, me, from, to, of, words, by);
     }
     if cut_free(me, was) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
@@ -1441,6 +1432,45 @@ proof fn lemma_top_shared(
             lemma_reached_may(was, me, from, to, of, first, words, by, may);
         }
     }
+}
+
+/// A table that is made so has the columns that the search says.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_shared_laid(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    to: Table,
+    of: Stage,
+    words: Vec<Word>,
+    by: Way,
+)
+    requires
+        of.does == Does::Top(words),
+        (ranked(of, words@)->0).has_percent,
+        is_part(cols_of(from), ranked(of, words@)->0),
+        cut_free(me, was),
+        was.elements() == Map::<Text, Text>::empty(),
+        is_made_so(was, from, me, to, ranked(of, words@)->0, of.name@ == "rare"@, by),
+    ensures
+        super::laid::laid(from, to, of),
+{
+    hide(ranked);
+    hide(cols_of);
+    hide(is_part);
+    hide(super::laid::laid);
+    hide(super::laid::share_layout);
+    super::ranked_share::lemma_share_layout(
+        was,
+        from,
+        me,
+        to,
+        ranked(of, words@)->0,
+        of.name@ == "rare"@,
+        by,
+    );
+    lemma_laid_share(from, to, of, words);
 }
 
 /// A table with the share has the columns that the search says.
@@ -1952,6 +1982,10 @@ pub(super) fn cut(asks: &Asks, top: bool, mid: Table) -> Table {
                     && cut_free(*final(me), *old(me)) ==> carries(*old(me), table, *final(me), to)),
             Err(from) => from == table && !(of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@)) && *final(me) == *old(me),
         },
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "most of them are its proof")
 )]
 pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Table, Table> {
     proof! { reveal(told_top); }

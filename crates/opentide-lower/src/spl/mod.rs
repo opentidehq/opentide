@@ -75,6 +75,8 @@ mod covers_stats;
 #[cfg(verus_keep_ghost)]
 mod covers_tallied;
 #[cfg(verus_keep_ghost)]
+mod covers_tallied_whole;
+#[cfg(verus_keep_ghost)]
 mod covers_whole;
 mod cuts;
 mod deduped;

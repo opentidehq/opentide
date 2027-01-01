@@ -991,6 +991,16 @@ pub(in crate::spl) closed spec fn starts(me: Lowering) -> bool {
     &&& me.timed@.len() == 0
 }
 
+/// So a `tstats` may be the first stage there.
+pub(in crate::spl) proof fn lemma_starts_out(me: Lowering)
+    requires
+        starts(me),
+    ensures
+        super::tallied::sets_out(me),
+{
+    super::tallied::lemma_sets_out(me);
+}
+
 /// No list function is being looked into there.
 pub(in crate::spl) proof fn lemma_starts_alone(me: Lowering)
     requires

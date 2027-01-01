@@ -402,6 +402,21 @@ proof fn lemma_one_number(
     assert(of == rows);
     assert(super::meaning::stages::statistics::gives(s, cols, rows, false, ask, v));
     assert(super::meaning::stages::statistics::counts_rows(s, cols, rows, ask.of, v));
+    lemma_that_many(v, rows.len() as int);
+}
+
+/// A whole number that is as many as these is their number.
+proof fn lemma_that_many(v: Value, n: int)
+    requires
+        v is Int,
+        super::meaning::stages::statistics::is_number(v, (n, 1)),
+    ensures
+        v == Value::Int(n),
+{
+    let m = v->Int_0;
+    assert(m * (n, 1int).1 == (n, 1int).0);
+    assert(m * 1 == m) by (nonlinear_arith);
+    assert(m == n);
 }
 
 /// What stands in a row of such a table.
@@ -862,10 +877,8 @@ proof fn lemma_part_few(whole: Whole, cols: Layout, of: Ranked, may: spec_fn(Gro
         ),
 {
     hide(beside_cols);
-    hide(have_all);
-    hide(every_has);
-    hide(texts_found);
     hide(rows_in);
+    hide(asks_of);
     hide(super::counted_table::few_texts);
     hide(super::counted_table::all_ready);
     hide(super::counted_tests::rows_reached);
@@ -883,14 +896,59 @@ proof fn lemma_part_few(whole: Whole, cols: Layout, of: Ranked, may: spec_fn(Gro
         f.rows,
     ) && super::counted_table::all_ready(asks_of(g, whole), to, of.fields, asks, f.rows)
         && super::counted_tests::rows_reached(asks_of(g, whole), to, asks, f.rows) by {
-        let s = asks_of(g, whole);
-        let before = lemma_numbered(whole, cols, of, may, g, f);
-        let n = before.rows.filter(|row: Record| are_there(before.cols, row, of.fields)).len();
-        assert(every_has(s, to, f.rows, Of::Field(of.percent), n as int)) by {
-            reveal(have_all);
-        }
-        lemma_part_ready(s, to, of, f.rows, n as int);
+        lemma_one_few(whole, cols, of, may, g, f);
     }
+}
+
+/// One table with the number is one that can be counted.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_one_few(
+    whole: Whole,
+    cols: Layout,
+    of: Ranked,
+    may: spec_fn(Ground, Flow) -> bool,
+    g: Ground,
+    f: Flow,
+)
+    requires
+        is_part(cols, of),
+        cols.elements == Map::<Text, Text>::empty(),
+        numbered_of(whole, cols, of, may)(g, f),
+    ensures
+        super::counted_table::few_texts(asks_of(g, whole), f.cols, part_asks(of), f.rows),
+        super::counted_table::all_ready(
+            asks_of(g, whole),
+            f.cols,
+            of.fields,
+            part_asks(of),
+            f.rows,
+        ),
+        super::counted_tests::rows_reached(asks_of(g, whole), f.cols, part_asks(of), f.rows),
+{
+    hide(have_all);
+    hide(super::counted_table::few_texts);
+    hide(super::counted_table::all_ready);
+    hide(super::counted_tests::rows_reached);
+    hide(numbered_of);
+    hide(part_asks);
+    hide(is_part);
+    hide(asks_of);
+    let before = lemma_numbered(whole, cols, of, may, g, f);
+    let n = lemma_every_number(asks_of(g, whole), before, of, f);
+    lemma_part_ready(asks_of(g, whole), f.cols, of, f.rows, n);
+}
+
+/// Each row of it has the number.
+proof fn lemma_every_number(s: Searched, before: Flow, of: Ranked, f: Flow) -> (n: int)
+    requires
+        have_all(s, before, of, f),
+    ensures
+        every_has(s, f.cols, f.rows, Of::Field(of.percent), n),
+{
+    hide(every_has);
+    hide(cells_of);
+    before.rows.filter(|row: Record| are_there(before.cols, row, of.fields)).len() as int
 }
 
 /// The tables with the number, of those that are allowed.
@@ -1549,12 +1607,7 @@ pub(in crate::spl) proof fn lemma_share_layout(
     hide(all_asks);
     hide(is_beside_node);
     reveal(is_made_so);
-    super::laid::lemma_stats_layout(
-        cols_of(by.beside),
-        of.fields,
-        part_asks(of),
-        cols_of(to),
-    );
+    super::laid::lemma_stats_layout(cols_of(by.beside), of.fields, part_asks(of), cols_of(to));
 }
 
 /// It stops where the rows before it do, if the groups do.

@@ -17,8 +17,9 @@
 //! `stopped::stops_on` names each stage.
 //!
 //! Left out, by name:
-//! - a search that does not begin with `search`, and one with a stage that `staged::told_stage`
-//!   does not name;
+//! - a search that begins with neither `search` nor `tstats`, and one with a stage that
+//!   `staged::told_stage` does not name;
+//! - a run whose window Splunk refuses, of a search that begins with `tstats`;
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
 //!   known (`laid::runs_at`);
 //! - what the reader makes of the text, and the rows of a `list` whose order Splunk leaves open
@@ -43,6 +44,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 #[cfg(verus_keep_ghost)]
+use super::columns::texts_of;
+#[cfg(verus_keep_ghost)]
 use super::counted_lists::lists_settled;
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
@@ -57,7 +60,8 @@ use super::flows::{
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
-    cols_at, laid_to, lemma_order_more, lemma_runs_for, order_at, order_kind, runs_at,
+    cols_at, laid_to, lemma_order_more, lemma_runs_for, lemma_stats_layout, order_at, order_kind,
+    runs_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
@@ -69,7 +73,7 @@ use super::meaning::stages::{
     nothing, of_events, pipeline, run, whole_search,
 };
 #[cfg(verus_keep_ghost)]
-use super::plain::{Counts, Item, Search};
+use super::plain::{Counts, Item, Search, Tstats};
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
@@ -81,6 +85,8 @@ use super::stopped::{
     lemma_first_stops, lemma_last_stops, refusals, stops, stops_on,
 };
 use super::table::Table;
+#[cfg(verus_keep_ghost)]
+use super::tallied::{tallied_so, tallies, tally_ready, told_tstats};
 #[cfg(verus_keep_ghost)]
 use super::words::{lemma_none_spelled, spelled, well_spelled};
 use super::{Lowering, Made, unioned, woven};
@@ -100,11 +106,15 @@ verus! {
 // ---- What is said
 /// Whether something is said of the stage at a place, by the columns and the order that the search
 /// itself says it begins with ([`cols_at`], [`order_at`]). The first is a `search` that reads the
-/// index.
+/// index, or a `tstats`.
 pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
     let stage = of.stages@[i];
     if i == 0 {
-        stage.does matches Does::Search(Some(search)) && told_first(search)
+        match stage.does {
+            Does::Search(Some(search)) => told_first(search),
+            Does::Tstats(tstats) => told_tstats(stage, tstats),
+            _ => false,
+        }
     } else {
         &&& told_stage(cols_at(of, i as nat), stage)
         &&& runs_at(order_at(of, i as nat), stage)
@@ -144,7 +154,11 @@ proof fn lemma_clean(me: Lowering, was: Lowering)
 
 /// Whether a run is within what its first stage is proved for.
 pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage) -> bool {
-    of.does matches Does::Search(Some(search)) ==> first_ready(g, whole, search)
+    match of.does {
+        Does::Search(Some(search)) => first_ready(g, whole, search),
+        Does::Tstats(tstats) => tally_ready(g, whole, of, tstats),
+        _ => true,
+    }
 }
 
 /// Whether the rows that each stage may give are within what the next is proved for.
@@ -307,9 +321,11 @@ pub(in crate::spl) open spec fn first_of(of: Pipeline) -> Search {
     }
 }
 
-/// Whether the first `n` stages are of kinds whose plan stops where the one before it does.
+/// Whether the first stage is a `search`, and each of the first `n` after it is of a kind whose plan
+/// stops where the one before it does. Of a `tstats` whose window is refused nothing is said.
 pub(in crate::spl) open spec fn stages_stop(of: Pipeline, n: nat) -> bool {
-    forall|i: int| 0 < i < n ==> stops_on(#[trigger] of.stages@[i])
+    &&& of.stages@[0].does matches Does::Search(Some(_))
+    &&& forall|i: int| 0 < i < n ==> stops_on(#[trigger] of.stages@[i])
 }
 
 /// Whether a lowering is one that has read nothing yet, of SPL's profile.
@@ -372,6 +388,25 @@ pub(in crate::spl) open spec fn refusal_said(m: means::Module, whole: Whole, of:
 }
 
 // ---- The walk
+/// Whether a run is within what its first stage is proved for does not go by the runs that a proof
+/// is of.
+#[verifier::spinoff_prover]
+proof fn lemma_first_elsewhere(g: Ground, one: Whole, other: Whole, of: Stage)
+    requires
+        asks_of(g, one) == asks_of(g, other),
+    ensures
+        first_within(g, one, of) == first_within(g, other, of),
+{
+    hide(asks_of);
+    hide(super::begun::window_ready);
+    hide(super::begun::terms_ready);
+    hide(super::tallied::window_ready);
+    hide(super::counted_table::few_texts);
+    hide(super::counted_table::all_ready);
+    hide(super::counted_tests::rows_reached);
+    hide(super::meaning::stages::statistics::tstats_reads);
+}
+
 /// Whether a run is within what a search is proved for goes by its zone and its text alone.
 proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
     requires
@@ -379,9 +414,11 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
     ensures
         sees(me, of),
 {
+    hide(first_within);
     let (bare, whole) = (Whole { zone, read, runs: |g: Ground| false }, me.whole());
     assert forall|g: Ground| #[trigger] (whole.runs)(g) == ready(g, whole, of) by {
         assert(asks_of(g, bare) == asks_of(g, whole));
+        lemma_first_elsewhere(g, bare, whole, of.stages@[0]);
         assert forall|f: Flow| #[trigger] rows_in(g, bare, f) == rows_in(g, whole, f) by {
             assert forall|i: int| 0 <= i < f.rows.len() implies super::flows::is_row(
                 g,
@@ -448,6 +485,126 @@ proof fn lemma_known_runs(
     }
 }
 
+/// What the first stage gives of no table is what the first stage of a search may give.
+#[verifier::spinoff_prover]
+proof fn lemma_first_run(s: Searched, of: Pipeline, f: Flow)
+    requires
+        of.stages@.len() > 0,
+        command(s, of.stages@[0], true, nothing(), f),
+    ensures
+        run(s, of, 1, f),
+{
+    hide(command);
+    lemma_step_as_it_is(s, of, 0, nothing(), f);
+    assert(run(s, of, 0, nothing())) by {
+        let start = seq![nothing()];
+        assert(super::meaning::stages::through(start, 0) && super::meaning::stages::chained(
+            s,
+            of,
+            start,
+        ) && start.last() == nothing());
+    }
+    lemma_one_more(s, of, 0, nothing(), f);
+}
+
+/// What a `tstats` may give is what the first stage of a search may give.
+#[verifier::spinoff_prover]
+proof fn lemma_tally_flows(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        me.whole() == was.whole(),
+        flows(me, table, tallies(was.whole(), of.stages@[0])),
+    ensures
+        flows(me, table, after(was.whole(), of, 1)),
+{
+    hide(command);
+    hide(run);
+    hide(rows_in);
+    hide(cols_of);
+    hide(asks_of);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    let (may, more) = (tallies(whole, stage), after(whole, of, 1));
+    assert forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols_of(table) && rows_in(g, whole, f) && (whole.runs)(
+            g,
+        ) implies more(g, f) by {
+        assert(command(asks_of(g, whole), stage, true, nothing(), f));
+        lemma_first_run(asks_of(g, whole), of, f);
+    }
+    lemma_known_runs(me, table, may, more);
+}
+
+/// The runs that a search is proved for are ones that its `tstats` is.
+#[verifier::spinoff_prover]
+proof fn lemma_runs_tallied(was: Lowering, of: Pipeline, tstats: Tstats)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == Does::Tstats(tstats),
+        sees(was, of),
+    ensures
+        forall|g: Ground| #[trigger]
+            (was.whole().runs)(g) ==> tally_ready(g, was.whole(), of.stages@[0], tstats),
+{
+    hide(tally_ready);
+    hide(later_within);
+    assert forall|g: Ground| #[trigger] (was.whole().runs)(g) implies tally_ready(
+        g,
+        was.whole(),
+        of.stages@[0],
+        tstats,
+    ) by {
+        assert(ready(g, was.whole(), of));
+    }
+}
+
+/// After a first stage that is a `tstats`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_first_tallied(
+    was: Lowering,
+    of: Pipeline,
+    me: Lowering,
+    table: Table,
+    tstats: Tstats,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == Does::Tstats(tstats),
+        clean(me) ==> tallied_so(was, me, table, of.stages@[0], tstats),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(tally_ready);
+    hide(ready);
+    hide(sees);
+    hide(after);
+    hide(tallies);
+    hide(cols_of);
+    hide(goes_on);
+    hide(all_asked);
+    hide(super::laid::stats_layout);
+    hide(super::counted_said::grouped_cols);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        assert(told_at(of, 0));
+        super::begun::lemma_starts_out(was);
+        lemma_clean(me, was);
+        lemma_runs_tallied(was, of, tstats);
+        lemma_goes_on_same(me, was);
+        lemma_stats_layout(
+            of_events(),
+            texts_of(tstats.by->0@),
+            all_asked(tstats.items@),
+            cols_of(table),
+        );
+        assert(flows(me, table, tallies(whole, stage)));
+        lemma_tally_flows(was, of, me, table);
+    }
+}
+
 /// After the first stage.
 proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     requires
@@ -458,9 +615,22 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             table,
             search,
         )),
+        clean(me) ==> (of.stages@[0].does matches Does::Tstats(tstats) ==> tallied_so(
+            was,
+            me,
+            table,
+            of.stages@[0],
+            tstats,
+        )),
     ensures
         walked(was, of, 1, me, table),
 {
+    hide(tally_ready);
+    hide(tallied_so);
+    if let Does::Tstats(tstats) = of.stages@[0].does {
+        lemma_first_tallied(was, of, me, table, tstats);
+        return;
+    }
     reveal(walked);
     let whole = was.whole();
     if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
@@ -490,16 +660,7 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             ) implies more(g, f) by {
             let s = asks_of(g, whole);
             assert(command(s, stage, true, nothing(), f));
-            lemma_step_as_it_is(s, of, 0, nothing(), f);
-            assert(run(s, of, 0, nothing())) by {
-                let start = seq![nothing()];
-                assert(super::meaning::stages::through(start, 0) && super::meaning::stages::chained(
-                    s,
-                    of,
-                    start,
-                ) && start.last() == nothing());
-            }
-            lemma_one_more(s, of, 0, nothing(), f);
+            lemma_first_run(s, of, f);
         }
         lemma_known_runs(me, table, may, more);
     }
@@ -794,6 +955,24 @@ proof fn lemma_written(named: Seq<(Text, formal::Json)>, main: formal::Json, m: 
     }
 }
 
+/// Splunk does not refuse the window of a run that the first stage is proved for.
+#[verifier::spinoff_prover]
+proof fn lemma_not_refused(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        0 < of.stages@.len(),
+        told_at(of, 0),
+        first_within(g, whole, of.stages@[0]),
+    ensures
+        !fails(asks_of(g, whole), of),
+{
+    hide(super::begun::terms_ready);
+    hide(super::meaning::terms::window_fails);
+    hide(super::counted_table::few_texts);
+    hide(super::counted_table::all_ready);
+    hide(super::counted_tests::rows_reached);
+    hide(super::meaning::stages::statistics::tstats_reads);
+}
+
 /// The module of a search says the search.
 #[verifier::spinoff_prover]
 proof fn lemma_search_said(
@@ -861,7 +1040,7 @@ proof fn lemma_search_said(
             let f = flow_in(cols_of(table), rows, found);
             lemma_pipeline_as_it_is(asks_of(g, whole), of, f);
             assert(told_at(of, 0));
-            assert(!fails(asks_of(g, whole), of));
+            lemma_not_refused(g, whole, of);
             assert(whole_search(asks_of(g, whole), of, f));
         }
     }
@@ -1153,6 +1332,13 @@ impl Lowering<'_> {
                 *final(self),
                 r.table,
                 search,
+            )),
+            i == 0 ==> (stage.does matches Does::Tstats(tstats) ==> tallied_so(
+                *old(self),
+                *final(self),
+                r.table,
+                *stage,
+                tstats,
             )),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage),

@@ -109,11 +109,7 @@ pub(in crate::spl) open spec fn stats_layout(
 /// The columns after a `top` or a `rare` that shows the share: the values, their count and their
 /// share, which stands for a while as how many rows there are.
 pub(in crate::spl) open spec fn share_layout(cols: Layout, asks: Ranked) -> Layout {
-    stats_layout(
-        beside_cols(cols, Seq::empty(), all_asks(asks), 1),
-        asks.fields,
-        part_asks(asks),
-    )
+    stats_layout(beside_cols(cols, Seq::empty(), all_asks(asks), 1), asks.fields, part_asks(asks))
 }
 
 /// The columns after a stage that [`lays_out`] names, where those before it are `cols`.
@@ -316,24 +312,47 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
 }
 
 // ---- A whole search
+/// The columns after the first stage: those of the events, or the groups and the aggregates of a
+/// `tstats`.
+pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
+    match of.does {
+        Does::Tstats(tstats) => stats_layout(
+            of_events(),
+            texts_of(tstats.by->0@),
+            all_asked(tstats.items@),
+        ),
+        _ => of_events(),
+    }
+}
+
+/// What is known of the order after the first stage: the events come newest first, and the groups
+/// of a `tstats` by their keys.
+pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
+    if of.does is Tstats {
+        1
+    } else {
+        2
+    }
+}
+
 /// The columns before the stage at `n`, as the search alone says them, where [`lays_out`] names
 /// each stage between the first and it.
 pub(in crate::spl) open spec fn cols_at(of: Pipeline, n: nat) -> Layout
     decreases n,
 {
     if n <= 1 {
-        of_events()
+        cols_first(of.stages@[0])
     } else {
         cols_next(cols_at(of, (n - 1) as nat), of.stages@[n - 1])
     }
 }
 
-/// What is known of the order there: the events come newest first.
+/// What is known of the order there.
 pub(in crate::spl) open spec fn order_at(of: Pipeline, n: nat) -> nat
     decreases n,
 {
     if n <= 1 {
-        2
+        order_first(of.stages@[0])
     } else {
         order_next(order_at(of, (n - 1) as nat), of.stages@[n - 1])
     }
