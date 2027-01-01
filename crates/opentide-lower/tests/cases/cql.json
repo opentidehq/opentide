@@ -28308,5 +28308,60 @@
     "y": "1970"
    }
   ]
+ },
+ {
+  "name": "split of a list keeps the time that the event came in",
+  "query": "splitString(by=\",\", as=a) | split(a) | select([@ingesttimestamp, a])",
+  "covers": [
+   "function::split"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/data-analysis/functions-split.html",
+  "events": [
+   {
+    "arrived": "2026-01-01T00:00:09Z",
+    "fields": {
+     "@rawstring": "p,q"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "p",
+    "@ingesttimestamp": 1767225609000
+   },
+   {
+    "a": "q",
+    "@ingesttimestamp": 1767225609000
+   }
+  ]
+ },
+ {
+  "name": "split of elements keeps the time that the event came in",
+  "query": "split(a) | select([@ingesttimestamp, a])",
+  "covers": [
+   "function::split"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/data-analysis/functions-split.html",
+  "events": [
+   {
+    "arrived": "2026-01-01T00:00:09Z",
+    "fields": {
+     "a[0]": "p",
+     "a[1]": "q"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "p",
+    "@ingesttimestamp": 1767225609000
+   },
+   {
+    "a": "q",
+    "@ingesttimestamp": 1767225609000
+   }
+  ]
  }
 ]
