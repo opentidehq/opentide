@@ -1,6 +1,7 @@
 //! What is said of a `tstats` is said of some: `told_tstats` has `tstats count where index=main
 //! a=b by h`, with `fillnull_value="N/A"` or without, and `tstats count min(_time) as firstTime
-//! max(_time) as lastTime where index=main a=b by h`, and the run of [`covers_whole`](super::covers_whole), with its one event, is within
+//! max(_time) as lastTime where index=main a=b by h`, `told_spans` has `tstats count where index=main
+//! a=b by _time span=1h` and the same by `_time, h`, and the run of [`covers_whole`](super::covers_whole), with its one event, is within
 //! what that is proved for.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -19,6 +20,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::begun::{first_ready, terms_ready};
 #[cfg(verus_keep_ghost)]
+use super::binned::cut_reached;
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted::is_plain_item;
@@ -29,7 +32,7 @@ use super::counted_table::{all_ready, few_texts};
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::rows_reached;
 #[cfg(verus_keep_ghost)]
-use super::covers_stats::{is_count, lemma_its_count};
+use super::covers_stats::{is_count, lemma_its_count, lemma_one_run};
 #[cfg(verus_keep_ghost)]
 use super::covers_whole::{
     is_first, its_event, its_now, its_run, lemma_first_ready, lemma_its_terms,
@@ -39,11 +42,11 @@ use super::flows::asks_of;
 #[cfg(verus_keep_ghost)]
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{at, option_says};
+use super::meaning::stages::rows::{at, field_of, option_says};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
-    Asked, Function, Of, all_asked, asked, function, held_in, names_of, read_of, said_again,
-    texts_in, tstats_has, tstats_reads, values_of,
+    Asked, Function, Of, Span, all_asked, asked, function, held_in, members, names_of, read_of,
+    said_again, texts_in, time_span, tstats_has, tstats_reads, values_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Searched, of_events, on_row};
@@ -56,10 +59,13 @@ use super::plain::{Item, Reads, Search, Stage, Tstats};
 #[cfg(verus_keep_ghost)]
 use super::tallied::{
     events_ready, filling, is_answered, is_one, lemma_event_cells, quiet, says_summarised,
-    source_of, tally_ready, told_tstats, window_ready,
+    source_of, span_said, spanning, spans_ready, tally_ready, told_parts, told_spans, told_tstats,
+    window_ready,
 };
 #[cfg(verus_keep_ghost)]
 use super::tallied_fill::{fill_ready, reads_no_key};
+#[cfg(verus_keep_ghost)]
+use super::tallied_span::{span_ready, start_at, told_cut};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 
@@ -94,7 +100,7 @@ spec fn asks_times(asks: Seq<Asked>) -> bool {
 /// last time, of a data model or not, with `summariesonly=t` or without, and with a text in
 /// `fillnull_value` or without.
 spec fn is_it(of: Stage, tstats: Tstats) -> bool {
-    &&& quiet(of)
+    &&& quiet(of) && spanning(of) is None
     &&& !tstats.has_macro && !(tstats.source is Other) && is_one(source_of(tstats))
     &&& tstats.terms matches Some(search) && is_first(search)
     &&& tstats.items@.len() == 1 && is_count(tstats.items@[0]) || with_times(tstats.items@)
@@ -244,6 +250,7 @@ proof fn check_told(of: Stage, tstats: Tstats)
     hide(said_again);
     hide(reads_no_key);
     reveal(told_tstats);
+    reveal(told_parts);
     lemma_its_items(tstats.items@);
     lemma_its_terms(tstats.terms->0);
 }
@@ -341,7 +348,7 @@ proof fn lemma_one_event(
         tstats_reads(asks_of(g, whole), tstats, some, rows, places),
     ensures
         rows.len() <= 1,
-        rows.len() == 1 ==> at(rows[0], "$time"@) is Time,
+        rows.len() == 1 ==> at(rows[0], "$time"@) == Value::Time(its_event().time),
 {
     let s = asks_of(g, whole);
     assert(s.events.len() == 1);
@@ -351,6 +358,32 @@ proof fn lemma_one_event(
     if rows.len() == 1 {
         lemma_event_cells(its_event());
         assert(s.events[places[0]] == event_row(its_event()));
+    }
+}
+
+/// The window and the terms are, of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_run_ready(g: Ground, whole: Whole, search: Search)
+    requires
+        is_first(search),
+        g.run == its_run(),
+    ensures
+        events_ready(g, whole, search),
+{
+    hide(terms_ready);
+    hide(window_ready);
+    hide(is_first);
+    let s = asks_of(g, whole);
+    lemma_first_ready(g, whole, search);
+    lemma_its_window(on_row(s, of_events(), Seq::empty()), search);
+    lemma_its_window(on_row(s, of_events(), event_row(its_event())), search);
+    assert(events_ready(g, whole, search)) by {
+        assert forall|i: int| 0 <= i < g.run.events.len() implies {
+            let on = on_row(s, of_events(), event_row(#[trigger] g.run.events[i]));
+            window_ready(on, search) && terms_ready(g, on, search)
+        } by {
+            assert(g.run.events[i] == its_event());
+        }
     }
 }
 
@@ -384,17 +417,7 @@ proof fn check_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
     hide(with_times);
     let s = asks_of(g, whole);
     let search = tstats.terms->0;
-    lemma_first_ready(g, whole, search);
-    lemma_its_window(on_row(s, of_events(), Seq::empty()), search);
-    lemma_its_window(on_row(s, of_events(), event_row(its_event())), search);
-    assert(events_ready(g, whole, search)) by {
-        assert forall|i: int| 0 <= i < g.run.events.len() implies {
-            let on = on_row(s, of_events(), event_row(#[trigger] g.run.events[i]));
-            window_ready(on, search) && terms_ready(g, on, search)
-        } by {
-            assert(g.run.events[i] == its_event());
-        }
-    }
+    lemma_run_ready(g, whole, search);
     let some = option_says(of, "summariesonly"@);
     let asks = all_asked(tstats.items@);
     lemma_its_items(tstats.items@);
@@ -410,6 +433,184 @@ proof fn check_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
     }
 }
 
+// ---- By the hour
+/// Whether a stage is `tstats count where index=main a=b by _time span=1h`, or that by `_time, h`.
+spec fn is_hourly(of: Stage, tstats: Tstats) -> bool {
+    &&& quiet(of) && filling(of) is None && spanning(of) == Some(seq!['1', 'h'])
+    &&& !tstats.has_macro && !(tstats.source is Other) && is_one(source_of(tstats))
+    &&& tstats.terms matches Some(search) && is_first(search)
+    &&& tstats.items@.len() == 1 && is_count(tstats.items@[0])
+    &&& tstats.by matches Some(by) && is_by_time(texts_of(by@))
+}
+
+/// Whether the keys are `_time`, or `_time` and `h`.
+spec fn is_by_time(by: Seq<Text>) -> bool {
+    by == seq!["_time"@] || by == seq!["_time"@, "h"@]
+}
+
+/// A stage with `span=1h` alone has such options.
+#[verifier::spinoff_prover]
+proof fn check_hour(of: Stage)
+    requires
+        of.options@.len() == 1,
+        !of.options@[0].joins,
+        of.options@[0].name@ == "span"@,
+        of.options@[0].value@ == seq!['1', 'h'],
+    ensures
+        quiet(of),
+        filling(of) is None,
+        spanning(of) == Some(seq!['1', 'h']),
+        !option_says(of, "summariesonly"@),
+{
+    reveal_strlit("span");
+    reveal_strlit("fillnull_value");
+    reveal_strlit("summariesonly");
+    let few = seq![
+        "summariesonly"@,
+        "allow_old_summaries"@,
+        "local"@,
+        "include_reduced_buckets"@,
+        "chunk_size"@,
+        "fillnull_value"@,
+        "span"@,
+    ];
+    assert(few[6] == "span"@);
+    assert(few.contains(of.options@[0].name@));
+}
+
+/// The count is proved beside these keys.
+#[verifier::spinoff_prover]
+proof fn lemma_told_hours(items: Seq<Item>, by: Seq<Text>)
+    requires
+        items.len() == 1 && is_count(items[0]),
+        is_by_time(by),
+    ensures
+        ({
+            let all = all_asked(items);
+            &&& told_cut(by, all) && asks_times(all)
+            &&& is_plain_item(items[0])
+            &&& !said_again(all, 0) && tstats_has(all[0])
+            &&& all.len() == 1 && all[0].function is Count
+        }),
+{
+    hide(known);
+    hide(is_plain_item);
+    hide(all_asked);
+    lemma_its_asks(items);
+    let all = all_asked(items);
+    reveal_strlit("h");
+    reveal_strlit("count");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("h"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    assert("_time"@[0] == '_' && "count"@[0] == 'c');
+    assert(by[0] == "_time"@ && (by.len() == 2 ==> by[1] == "h"@));
+    assert(by.contains("_time"@));
+    assert(by.no_duplicates());
+    assert(names_of(all) =~= seq!["count"@]);
+}
+
+/// Something is said of it.
+#[verifier::spinoff_prover]
+proof fn check_told_hours(of: Stage, tstats: Tstats)
+    requires
+        is_hourly(of, tstats),
+    ensures
+        told_spans(of, tstats),
+        span_said(of) == Span::Fixed(3600 * terms::nanos()),
+{
+    hide(known);
+    hide(is_plain_item);
+    hide(is_count);
+    hide(super::meaning::stages::statistics::asked);
+    hide(super::begun::told_first);
+    hide(told_cut);
+    hide(tstats_has);
+    hide(said_again);
+    hide(time_span);
+    reveal(told_spans);
+    reveal(told_parts);
+    lemma_told_hours(tstats.items@, texts_of(tstats.by->0@));
+    lemma_its_terms(tstats.terms->0);
+    lemma_one_run(seq!['1', 'h']);
+}
+
+/// The one event is in reach of an hour.
+#[verifier::spinoff_prover]
+proof fn lemma_hour_ready(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: Seq<Record>)
+    requires
+        asks_times(asks),
+        rows.len() <= 1,
+        rows.len() == 1 ==> at(rows[0], "$time"@) == Value::Time(its_event().time),
+    ensures
+        span_ready(s, by, Span::Fixed(3600 * terms::nanos()), asks, rows),
+{
+    hide(held_in);
+    hide(super::counted_sums::sum_fits);
+    hide(few_texts);
+    hide(members);
+    let span = Span::Fixed(3600 * terms::nanos());
+    lemma_reads_times(s, by, asks, rows);
+    assert forall|i: int| 0 <= i < rows.len() implies cut_reached(
+        s,
+        of_events(),
+        span,
+        #[trigger] rows[i],
+    ) by {
+        let v = field_of(s, of_events(), rows[i], "_time"@);
+        assert(v == at(rows[0], "$time"@));
+    }
+    if rows.len() == 1 {
+        let start = start_at(s, span, rows, 0);
+        if start is Time {
+            super::counted_clock::lemma_same_text(terms::text_of(start)->0);
+        }
+    }
+}
+
+/// The run is within what it is proved for.
+#[verifier::spinoff_prover]
+proof fn check_hours_ready(g: Ground, whole: Whole, of: Stage, tstats: Tstats)
+    requires
+        is_hourly(of, tstats),
+        g.run == its_run(),
+        option_says(of, "summariesonly"@) ==> is_answered(g.env, event_row(its_event())),
+    ensures
+        spans_ready(g, whole, of, tstats),
+{
+    hide(span_ready);
+    hide(terms_ready);
+    hide(window_ready);
+    hide(is_first);
+    hide(is_count);
+    hide(super::meaning::stages::statistics::asked);
+    hide(tstats_reads);
+    hide(quiet);
+    hide(is_answered);
+    hide(asks_times);
+    hide(told_cut);
+    hide(tstats_has);
+    hide(said_again);
+    let s = asks_of(g, whole);
+    let search = tstats.terms->0;
+    let (by, asks) = (texts_of(tstats.by->0@), all_asked(tstats.items@));
+    lemma_run_ready(g, whole, search);
+    lemma_told_hours(tstats.items@, by);
+    check_told_hours(of, tstats);
+    let some = option_says(of, "summariesonly"@);
+    assert forall|rows: Seq<Record>, places: Seq<int>| #[trigger]
+        tstats_reads(s, tstats, some, rows, places) implies span_ready(
+        s,
+        by,
+        span_said(of),
+        asks,
+        rows,
+    ) by {
+        lemma_one_event(g, whole, tstats, some, rows, places);
+        lemma_hour_ready(s, by, asks, rows);
+    }
+}
+
 /// A stage without an option is one of them, and reads the events.
 #[verifier::spinoff_prover]
 proof fn check_bare(of: Stage, tstats: Tstats)
@@ -421,6 +622,7 @@ proof fn check_bare(of: Stage, tstats: Tstats)
         is_one(source_of(tstats)),
         !option_says(of, "summariesonly"@),
         filling(of) is None,
+        spanning(of) is None,
 {
     reveal_strlit("events");
 }
@@ -438,8 +640,10 @@ proof fn check_filled(of: Stage)
         filling(of) == Some("N/A"@),
         "N/A"@.len() > 0,
         !option_says(of, "summariesonly"@),
+        spanning(of) is None,
 {
     reveal_strlit("N/A");
+    reveal_strlit("span");
     reveal_strlit("fillnull_value");
     reveal_strlit("summariesonly");
     let few = seq![
@@ -449,6 +653,7 @@ proof fn check_filled(of: Stage)
         "include_reduced_buckets"@,
         "chunk_size"@,
         "fillnull_value"@,
+        "span"@,
     ];
     assert(few[5] == "fillnull_value"@);
     assert(few.contains(of.options@[0].name@));
