@@ -2400,13 +2400,17 @@ impl Lower<'_> {
     fn command_open(&mut self, plan: Plan, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             // `INLINE STATS`: the other is taken before.
+            // The rows keep their `$sort.` columns, and so their order. Nothing says so
+            // of the box that stands for one that is not lowered.
             Does::Stats(of) => {
-                self.carried.clear();
-                pipe.order.clear();
                 let again = plan.again();
                 match self.inline_stats(plan, of, step.at) {
                     Some(made) => made,
-                    None => self.stats_asked(step.at, of, again),
+                    None => {
+                        self.carried.clear();
+                        pipe.order.clear();
+                        self.stats_asked(step.at, of, again)
+                    }
                 }
             }
             Does::Grok(of) => self.grok(plan, step.at, of),
