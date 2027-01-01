@@ -27,6 +27,8 @@ use crate::kql::computed_plan::{computed_values, is_listed, lemma_computed_stage
 #[cfg(verus_keep_ghost)]
 use crate::kql::cut::{keeps_so_many, written_count};
 #[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::rows::has_column;
+#[cfg(verus_keep_ghost)]
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
@@ -247,6 +249,45 @@ fn reads_a_text(table: &Table, call: &Call) -> bool {
         return false;
     };
     matches!(one.stands, Stands::Nothing) && matches!(table.find(&one.text), Some(Type::Str))
+}
+
+/// Whether they are such lists, and no column is called as one that a list is set in, which
+/// would go with it.
+#[verus_spec(r =>
+    ensures
+        r ==> meant_computed(known(table.columns@), *of),
+        meant_computed(known(table.columns@), *of) && (forall|k: int|
+            0 <= k < of.lists@.len() ==> !has_column(
+                known(table.columns@),
+                #[trigger] hides_as(*of, k),
+            )) ==> r,
+)]
+pub(super) fn are_computed_apart(table: &Table, of: &Expand) -> bool {
+    if !are_computed(table, of) {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.lists@.len(),
+            meant_computed(known(table.columns@), *of),
+        decreases of.lists@.len() - i,
+    ))]
+    while i < of.lists.len() {
+        proof! { assert(is_computed(known(table.columns@), of.lists@[i as int])); }
+        if let Some((name, _)) = named_value(&of.lists[i].0) {
+            let hidden = as_hidden(name);
+            proof! {
+                lemma_found_has(known(table.columns@), as_list(name@));
+                assert(hides_as(*of, i as int) == as_list(name@));
+            }
+            if table.find(&hidden).is_some() {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The name of the column that has a list until its elements are out.

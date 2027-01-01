@@ -489,7 +489,7 @@ impl Kql<'_> {
             }
             Does::Expand(expand) => {
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
-                    if computed::are_computed(&table, expand) {
+                    if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
                         proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                         return r;
