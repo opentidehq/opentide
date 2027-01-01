@@ -32,6 +32,7 @@ use super::ordinary::{
     made_right, ordinary_lines, own_ask, var_of,
 };
 use super::paired::{spine, vars_of};
+use super::plans::zeros_put;
 use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
@@ -42,7 +43,6 @@ use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
     Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, linked_as, says_values,
 };
-use super::plans::zeros_put;
 use super::{Ctx, Lowering};
 use crate::told::true_when;
 use opentide_semantics::env::Scope;
