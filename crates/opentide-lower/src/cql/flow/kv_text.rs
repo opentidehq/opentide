@@ -7,7 +7,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::pattern::{How, Place, State, Tree, captures, narrowest, outcomes, widest};
+use opentide_semantics::pattern::{
+    How, Place, State, Tree, captures, fresh, is_place, narrowest, outcomes, widest,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::perl::{
     Flags, Kept, Met, Quoted, agreed, alternatives, alternatives_is, at, keeping, may_repeat, part,
@@ -20,15 +22,17 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::stages::parsed::kv_key;
+use super::super::stages::parsed::{kv_key, kv_plain, kv_read};
 #[cfg(verus_keep_ghost)]
 use super::kv_classes::{
     blank, class, item, key_ends, lemma_fits, more_classes, plain_ends, value_classes, word_ends,
 };
 #[cfg(verus_keep_ghost)]
-use super::kv_found::{a_key, whole};
+use super::kv_found::{a_key, holds_value, lemma_found, whole};
 #[cfg(verus_keep_ghost)]
 use super::kv_lean::{lean, lemma_lean};
+#[cfg(verus_keep_ghost)]
+use super::kv_named::last_of;
 #[cfg(verus_keep_ghost)]
 use super::kv_part::{literal, quoted_text};
 #[cfg(verus_keep_ghost)]
@@ -38,6 +42,8 @@ use super::kv_reads::{
     lemma_group, lemma_last_alternative, lemma_place, lemma_plain_group, lemma_repeat, lemma_step,
     lemma_unrepeated, meant, members, repetition, sound, spell, spelled,
 };
+#[cfg(verus_keep_ghost)]
+use super::kv_regex::angle_free;
 
 verus! {
 
@@ -2401,6 +2407,39 @@ pub proof fn lemma_reads(name: Text)
         lemma_lean(tree(name), s, st);
         lemma_lean(w, s, st);
     }
+}
+
+/// The first outcome of the expression that `read_perl` reads holds, in one of its three
+/// groups, the value of the key's last pair, and there is none where the key has no pair.
+pub proof fn lemma_finds(name: Text, s: Text, pairs: Seq<(Text, Text)>)
+    requires
+        kv_plain(s),
+        angle_free(s),
+        a_key(name),
+        kv_read(s, '=') == Some(pairs),
+    ensures
+        read_perl(jv(), pattern(name), given_flags(), true) matches Some(p) && p.groups == 3 && ({
+            let from = fresh(0, 3);
+            let found = outcomes(p.tree, s, from);
+            match last_of(pairs, name) {
+                Some(v) => found.len() > 0 && holds_value(found[0], from, s, v),
+                None => found.len() == 0,
+            }
+        }),
+{
+    lemma_reads(name);
+    lemma_fits();
+    reveal(is_place);
+    lemma_found(
+        value_classes(),
+        more_classes(),
+        name,
+        Place::LastLineEnd,
+        false,
+        s,
+        fresh(0, 3),
+        pairs,
+    );
 }
 
 } // verus!
