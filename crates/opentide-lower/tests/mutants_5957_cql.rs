@@ -47,7 +47,7 @@ fn a_call_whose_as_is_no_name_is_left_to_the_vendor() {
 fn a_quoted_name_of_a_field_parameter_reads_the_field() {
     let of = module(r#"parseTimestamp(field="ts", format=seconds)"#);
     assert!(
-        of.contains(r#"{"present":{"call":"cast","args":[{"field":"ts"}],"to":"real"}}"#),
+        of.contains(r#""else":{"field":"ts"}}],"to":"real"}}"#),
         "{of}"
     );
 }

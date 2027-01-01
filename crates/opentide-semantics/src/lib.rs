@@ -93,6 +93,8 @@ pub mod provenance;
 pub mod quiet;
 pub mod reading;
 pub mod records;
+#[cfg(verus_keep_ghost)]
+pub mod regular;
 pub mod same;
 pub mod same_case;
 #[cfg(verus_keep_ghost)]

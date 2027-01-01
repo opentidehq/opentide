@@ -6,7 +6,7 @@
 //!
 //! Left out, by name ([`told_sort`], [`counted`]):
 //! - a field of which nothing is known but that it may be a text: `sort` goes by the number that a
-//!   text starts with, or by the four of an address ([`natural`], which no proof covers);
+//!   text starts with, or by the four of an address ([`mixed`](super::mixed), which no proof covers);
 //! - a function around a field but `auto`, and a number that a `keep` cannot hold;
 //! - rows where such a field has several values, which are one text to `sort`; where its number,
 //!   written as a text and read again, is another; and where its time is no whole second, which
@@ -20,7 +20,7 @@ use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{leading, read_number, split};
+use opentide_semantics::text::{leading, read_number, split, unsigned};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, Text, Value, key, one};
 #[cfg(verus_keep_ghost)]
@@ -31,7 +31,6 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::cells::{cell, lemma_one_twice, lemma_reads_itself};
-use super::expression::lines::in_lines;
 #[cfg(verus_keep_ghost)]
 use super::extracted_said::lemma_field_cell;
 #[cfg(verus_keep_ghost)]
@@ -46,9 +45,10 @@ use super::headed::{count_of, limit_of, limited};
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
-    blanks, field_of, first_rows, goes_down, in_order, key_order, number_length, number_start,
-    octets, option, options_in, picks, rearranged, rows_order, same_rows, sign_before, sort_count,
-    sort_keys as sort_keys_said, sort_text, sorts, text_order, whole,
+    blanks, field_of, first_rows, goes_down, in_order, is_hex, key_order, number_length,
+    number_start, octets, option, options_in, picks, rearranged, rows_order, same_rows,
+    sign_before, sort_count, sort_keys as sort_keys_said, sort_number, sort_text, sorts,
+    text_order, whole,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, Searched, command};
@@ -61,7 +61,6 @@ use super::plain::Does;
 use super::plain::{Sort, SortKey, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
-use super::stages::natural;
 #[cfg(verus_keep_ghost)]
 use super::stopped::carries;
 #[cfg(verus_keep_ghost)]
@@ -80,7 +79,7 @@ use crate::told::rows::stands as how_they_stand;
 
 /// What `sort` keeps when it is given no number.
 #[verus_verify]
-const MOST_SORTED: u32 = 10_000;
+pub(super) const MOST_SORTED: u32 = 10_000;
 
 verus! {
 
@@ -133,17 +132,26 @@ pub(in crate::spl) open spec fn keys_in_reach(
 }
 
 // ---- A number as `sort` reads its text
-/// A text that is a number starts with that number, and is no address.
+/// A text that is a number starts with that number, has nothing after it, and is no address.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_number_text(t: Text)
     requires
         read_number(t) is Some,
     ensures
         number_start(t) == Some(t),
+        sort_number(t) == Some((read_number(t)->0, true)),
         octets(t) is None,
 {
     assert(blanks(t) == 0);
     assert(t.skip(0) =~= t);
+    let body = unsigned(t);
+    if is_hex(body) {
+        assert(body.skip(1)[0] == body[1]);
+        assert(leading(body.skip(1)) == 0);
+        assert(leading(body) == 1);
+        assert(body.skip(1)[0] != '.' && body.skip(1)[0] != 'e' && body.skip(1)[0] != 'E');
+        assert(false);
+    }
     assert(t.take(t.len() as int) =~= t);
     assert(number_length(t, t.len()) == t.len());
     let parts = split(t, "."@);
@@ -524,36 +532,7 @@ pub(in crate::spl) proof fn lemma_sorts(
 } // verus!
 
 // ---- The code
-/// The keys that `sort` compares a field by, where nothing is said of them.
-// unproved(pending #5244)
-#[verus_verify(external_body)]
-fn other_keys(item: &SortKey, table: &Table) -> Option<Vec<Term>> {
-    #[cfg(test)]
-    super::untold::note("sort by", "a field of no known kind");
-    let read = table.read(&item.name);
-    let kind = table.column(&item.name).kind;
-    let how = item.how.as_deref().unwrap_or("auto");
-    if matches!(kind, Kind::Time) {
-        return Some(vec![read]);
-    }
-    // Several values are one text, a line feed between them.
-    let text = || {
-        let list = table.column(&item.name).list;
-        let field = read.again();
-        if list { in_lines(field) } else { field }
-    };
-    Some(match how {
-        "num" if matches!(kind, Kind::Num) => vec![read],
-        "num" => super::stages::numeric(&text()).into(),
-        "str" => vec![text()],
-        "ip" => vec![Term::call("cast", vec![text()]).with("to", "ip")],
-        "auto" => natural(&text()).into(),
-        _ => return None,
-    })
-}
-
-/// The keys of a sort. A text is a number or an address where it reads as one; `""` comes before
-/// numbers, those before addresses and those before other texts.
+/// The keys of a sort. None where a field may be a text, which [`mixed`](super::mixed) puts in order.
 #[verus_spec(r =>
     ensures
         told_keys(cols_of(*table), items@) ==> (r matches Some(keys) && keys_read(
@@ -613,17 +592,7 @@ pub(super) fn sort_keys(
         if auto && matches!(known.kind, Kind::Num | Kind::Time) {
             keys.push((table.read(name), down));
         } else {
-            let of = other_keys(item, table)?;
-            let mut k = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    k <= of@.len(),
-                decreases of@.len() - k,
-            ))]
-            while k < of.len() {
-                keys.push((of[k].again(), down));
-                k += 1;
-            }
+            return None;
         }
         i += 1;
     }

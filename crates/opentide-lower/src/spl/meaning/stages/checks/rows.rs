@@ -943,6 +943,9 @@ pub(in crate::spl) proof fn check_sort_by_number()
     ensures
         text_order("5 a"@, "10 a"@) is Before,
         texts("10 a"@, "5 a"@) is Before,
+        // Of the same number, the one that is a number and nothing else is before, as a text.
+        text_order("10"@, "10 a"@) is Before,
+        text_order("10"@, "10"@) is Tied,
 {
     reveal_strlit("5 a");
     reveal_strlit("5 ");
@@ -960,13 +963,49 @@ pub(in crate::spl) proof fn check_sort_by_number()
     lemma_no_octets("5 a"@);
     assert(number_start("5 a"@) == Some("5"@));
     assert(number_start("10 a"@) == Some("10"@));
+    assert(blanks("10"@) == 0);
+    assert("10"@.skip(0) =~= "10"@);
+    lemma_no_octets("10"@);
+    lemma_no_octets("10 a"@);
+    assert(number_start("10"@) == Some("10"@));
+    assert(!is_hex("5 a"@) && !is_hex("10 a"@) && !is_hex("10"@));
     lemma_two_to(1074);
     let t = opentide_semantics::value::two_to(1074) as int;
     assert(5 * t < 10 * t) by (nonlinear_arith)
         requires
             t >= 1,
     ;
-    reveal_with_fuel(texts, 2);
+    reveal_with_fuel(texts, 4);
+    assert(texts("10"@, "10 a"@) is Before);
+    assert(sort_number("10"@) == Some((Value::Int(10), true)));
+    assert(sort_number("10 a"@) == Some((Value::Int(10), false)));
+}
+
+/// `0x1A` is 26 to `sort`, and `0xg` no more than the 0 it starts with (Splunk: `sort 0 v` of 27,
+/// `0x1A`, 25 gives 25, `0x1A`, 27).
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn check_sort_hexadecimal()
+    ensures
+        sort_number("0x1A"@) == Some((Value::Int(26), true)),
+        !is_hex("0xg"@),
+{
+    reveal_strlit("0x1A");
+    reveal_strlit("0xg");
+    let t = "0x1A"@;
+    assert(blanks(t) == 0);
+    assert(t.skip(0) =~= t);
+    let digits = t.skip(2);
+    assert(digits =~= seq!['1', 'A']);
+    assert(digits.skip(1) =~= seq!['A']);
+    assert(digits.skip(1).skip(1) =~= Seq::<char>::empty());
+    reveal_with_fuel(hex_length, 3);
+    assert(hex_length(digits) == 2);
+    assert(digits.take(2) =~= digits);
+    assert(digits.drop_last() =~= seq!['1']);
+    assert(digits.drop_last().drop_last() =~= Seq::<char>::empty());
+    reveal_with_fuel(hex_value, 3);
+    assert(hex_value(digits) == 26);
+    assert("0xg"@.skip(2)[0] == 'g');
 }
 
 /// `-` goes before 1 as a text (Splunk: `sort 0 v` of `-`, 1, a, `~` keeps them so).
@@ -1521,7 +1560,7 @@ proof fn lemma_number_digit(c: char)
 proof fn lemma_number_letter(c: char)
     requires
         read_number(seq![c]) is None,
-        c != ' ' && c != '\t',
+        !is_blank(c),
     ensures
         number_text(Value::Str(seq![c])) is None,
 {
