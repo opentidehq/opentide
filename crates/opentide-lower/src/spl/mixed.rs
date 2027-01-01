@@ -41,7 +41,7 @@ const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
 const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
 
 /// What a number that is less than 0 starts with.
-const NEGATIVE: &str = r"^[\t-\r ]*-(?:[0.]*[1-9]|0[xX]0*[1-9a-fA-F])";
+const NEGATIVE: &str = r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]0*[1-9a-fA-F])";
 
 /// A number that is too large for a double, which Splunk has as infinite: `1e400`, and a hash that
 /// starts with `7e8901`.
@@ -50,12 +50,16 @@ const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?
 /// A text that starts as the word for an infinite number, which `num()` reads as one.
 const INFINITE: &str = r"^[iI][nN][fF]";
 
-/// Another spelling of `inf` and `Infinity`, which are tied with a [`HUGE`] number.
-const SPELLED: &str = r"^(?!inf\z|Infinity\z)[iI][nN][fF](?:[iI][nN][iI][tT][yY])?\z";
+/// The spellings of the word for an infinite number, which is tied with a [`HUGE`] one.
+const SPELLED: [&str; 5] = ["inf", "INF", "Inf", "Infinity", "INFINITY"];
+
+/// Another spelling of it.
+const MISSPELLED: &str =
+    r"^(?!(?:inf|INF|Inf|Infinity|INFINITY)\z)[iI][nN][fF](?:[iI][nN][iI][tT][yY])?\z";
 
 /// A start that puts a text before the same number in [`PLAIN`] digits: a blank, a sign, a point or
-/// a 0.
-const EARLY: &str = r"^(?:[\t-\r +.]|-0|0(?:[0.]*[1-9]|[xX]0*[1-9a-fA-F]))";
+/// a 0. `0.0.1` starts with the number 0, so it has none.
+const EARLY: &str = r"^(?:[\t-\r +.]|-[0.]|0(?:0*(?:\.0*)?[1-9]|[xX]0*[1-9a-fA-F]))";
 
 /// The start of a number that a text without one may stand beside: a blank, a plus or a point, and a
 /// zero with a minus.
@@ -64,7 +68,7 @@ const SIGNED: &str =
 
 /// A number that is not read here: hexadecimal with a point or a power (`0x1p3` is 8), infinite or none
 /// with a sign or a blank before it (`-info`, `+nan`), and one too large below 0.
-const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-[0.]*[1-9][0-9.]*[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
+const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
 
 /// A part of a text that a pattern finds.
 fn part(of: &Term, pattern: &str, group: u32) -> Term {
@@ -123,7 +127,7 @@ fn sorting_number(of: &Term) -> Term {
 ///
 /// - `address`: 10.2.0.1, and `padded address`: 010.2.0.1;
 /// - `whole`: 10, and `number`: one that is written another way, `10.0`, `1e1`, `010`, `0xA`;
-/// - `huge`: one that is too large, `1e400`, with which `inf` and `infinity` are tied;
+/// - `huge`: one that is too large, `1e400`, with which the five of [`SPELLED`] are tied;
 /// - `started`: what starts with a number and goes on, `10 a`, `10.2.0.1:80`;
 /// - `signed`: a number that starts with a blank, a plus or a point; `signed started` one that goes on;
 /// - `unread`: one that is not read here ([`UNREAD`]), which goes with none;
@@ -134,6 +138,9 @@ fn kind(of: &Term) -> Term {
     let a = |word: &str| Term::text(word);
     let digits = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
     let signed = Term::choose(vec![(has(ALONE), a("signed"))], Some(a("signed started")));
+    let words = SPELLED.iter().map(|word| a(word)).collect();
+    let spelled =
+        Predicate::test(of.again(), Op::Eq(None), words, Truth::False).with("case", Case::Exact);
     let whole = Term::choose(vec![(has(PLAIN), a("whole"))], Some(a("number")));
     let padded = vec![(has(r"^0\d"), a("padded address"))];
     let address = Term::choose(padded, Some(a("address")));
@@ -150,9 +157,8 @@ fn kind(of: &Term) -> Term {
             (has(r"^\d+\z"), whole),
             (has(PLAIN), Term::constant(Constant::Missing)),
             (has(UNREAD), a("unread")),
-            (has(SPELLED), a("unread")),
-            (has(r"^inf\z"), a("inf")),
-            (has(r"^Infinity\z"), a("infinity")),
+            (has(MISSPELLED), a("unread")),
+            (spelled, of.again()),
             (has(ADDRESS), address),
             (Predicate::present(numbered(of.again(), 1)), started),
             (digits, a("early")),
@@ -172,7 +178,12 @@ fn mixes(kinds: &Term) -> Predicate {
     };
     let both = |one: &str, others: &[&str]| Predicate::all(vec![has(&[one]), has(others)]);
     let besides = ["number", "huge", "started", "signed", "signed started"];
-    Predicate::some_of(vec![
+    // A text may stand between `1e400` and `inf`, or between `INF` and `inf`, which are tied.
+    let tied = SPELLED.iter().enumerate().map(|(at, word)| {
+        let others = [&SPELLED[at + 1..], &["huge", "signed"]].concat();
+        both(word, &others)
+    });
+    let circles = vec![
         has(&["unread"]),
         both("address", &besides),
         both("padded address", &besides),
@@ -181,10 +192,8 @@ fn mixes(kinds: &Term) -> Predicate {
         both("started", &["number", "huge", "signed", "signed started"]),
         both("early", &["signed", "signed started"]),
         both("signed started", &["number", "huge", "signed"]),
-        // A text may stand between `1e400` and `inf`, and the two are tied.
-        both("inf", &["infinity", "huge", "signed"]),
-        both("infinity", &["huge", "signed"]),
-    ])
+    ];
+    Predicate::some_of(circles.into_iter().chain(tied).collect())
 }
 
 /// The place of a text in an order that is not known: the same for the same text.
@@ -267,11 +276,11 @@ fn numeric(of: &Term) -> [Term; 3] {
     };
     let size = Term::choose(vec![(infinite(), whole(1))], Some(whole(0)));
     let place = Term::choose(
-        vec![(has(UNREAD), whole(0)), (counts(), size)],
+        vec![(has(UNREAD), unknown_place(of)), (counts(), size)],
         Some(Term::constant(Constant::Missing)),
     );
     let size = Term::choose(
-        vec![(has(UNREAD), unknown_place(of))],
+        vec![(has(UNREAD), Term::constant(Constant::Missing))],
         Some(sorting_number(of)),
     );
     let text = Term::choose(vec![(counts(), Term::text(""))], Some(of.again()));
