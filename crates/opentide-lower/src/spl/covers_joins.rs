@@ -9,7 +9,9 @@ use super::flattened::flat_cols;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::joined::{Joining, is_file, joining, pair};
+use super::meaning::stages::Flow;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::joined::{Joining, is_file, joining, pair, woven as is_woven};
 #[cfg(verus_keep_ghost)]
 use super::paired::{is_joint, joined_column, times_apart};
 #[cfg(verus_keep_ghost)]
@@ -21,7 +23,7 @@ use super::staged::{stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::table::{Column, Kind, any_text, one_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text};
 use vstd::prelude::*;
 
 verus! {
@@ -162,6 +164,20 @@ proof fn check_times(a: Layout, b: Layout)
     reveal_strlit("_time");
     reveal_strlit("_indextime");
     assert("t"@[0] == 't' && "_indextime"@[0] == '_' && "_time"@[0] == '_');
+}
+
+/// The rows of two tables that say nothing of a column are woven, whatever their order.
+proof fn check_woven(a: Record, b: Record, cols: Layout)
+    requires
+        cols.clock is Gone,
+    ensures
+        ({
+            let both = seq![Flow { rows: seq![a], cols }, Flow { rows: seq![b], cols }];
+            is_woven(both, cols, seq![b, a], seq![(1int, 0int), (0int, 0int)])
+        }),
+{
+    let whence = seq![(1int, 0int), (0int, 0int)];
+    assert(whence[0] == (1int, 0int) && whence[1] == (0int, 0int));
 }
 
 } // verus!

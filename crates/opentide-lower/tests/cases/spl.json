@@ -9850,5 +9850,83 @@
       {"id": "1", "h": "a", "v": "2", "x": "mine", "y": "none"},
       {"id": "2", "h": "b", "x": "mine", "y": "none"}
     ]
+  },
+  {
+    "name": "append: streamed events are one search, newest first",
+    "query": "index=main h=a | append [search index=main h!=a | eval more=\"yes\"] | head 3 | table id more",
+    "covers": ["command::search", "command::append", "command::eval", "option::eval:assignment", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `append_streams` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "a"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "b"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "a"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "b"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "b"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "a"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "7", "more": "yes"},
+      {"id": "6"},
+      {"id": "5", "more": "yes"}
+    ]
+  },
+  {
+    "name": "append: behind rows that do not stream come those of the subsearch",
+    "query": "index=main h=a | head 1 | append [search index=main h!=a | head 2] | table id",
+    "covers": ["command::search", "command::head", "command::append", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `append_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "a"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "b"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "a"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "b"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "b"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "a"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "6"},
+      {"id": "7"},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "append: times beside texts are their seconds",
+    "query": "index=main kind=l | eval t=_time | table id t | append [search index=main kind=r | table id t] | eval u=t.\"!\" | table id t u",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table", "command::append"],
+    "says": "hand",
+    "source": "rows by hand, from what `mixed_cols` and `same_field` of the meaning say",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1"}, "time": "2026-01-01T00:00:00Z"},
+      {"fields": {"index": "main", "kind": "r", "id": "2", "t": "late"}}
+    ],
+    "rows": [
+      {"id": "1", "t": 1767225600.0, "u": "1767225600!"},
+      {"id": "2", "t": "late", "u": "late!"}
+    ]
+  },
+  {
+    "name": "multisearch: three searches, newest first",
+    "query": "| multisearch [search index=main h=a] [search index=main h=b] [search index=main h=c] | head 3 | table id",
+    "covers": ["command::search", "command::multisearch", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `multisearch_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "b"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "c"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "a"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "b"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "c"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "a"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "7"},
+      {"id": "6"},
+      {"id": "5"}
+    ]
   }
 ]

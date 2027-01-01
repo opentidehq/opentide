@@ -15,6 +15,7 @@ use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
+use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
@@ -436,7 +437,7 @@ impl Lowering<'_> {
                     return Err(table);
                 }
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
-                union(tables)
+                union(tables, true)
             }
             "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
@@ -715,7 +716,7 @@ impl Lowering<'_> {
                 let order = inner.running(self.session.profile);
                 let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
                 let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
-                Ok(union(vec![table, inner]))
+                Ok(union(vec![table, inner], false))
             }
             Does::Join(Some(pipeline), names) => self.join(of, pipeline, names, table),
             _ => Err(table),
@@ -920,87 +921,6 @@ fn option<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
 // unproved(pending #5244)
 pub(super) fn says(of: &Word, word: &str) -> bool {
     of.text.to_lowercase() == word
-}
-
-/// The rows of several tables.
-// unproved(pending #5244)
-fn union(tables: Vec<Table>) -> Table {
-    let tables: Vec<Table> = if tables.iter().all(Table::is_known) {
-        tables.into_iter().map(Table::all_known).collect()
-    } else {
-        tables
-    };
-    let tables = match <[Table; 2]>::try_from(tables) {
-        Ok([one, other]) => match super::appended::appended(one, other) {
-            Ok(both) => return both,
-            Err(two) => vec![two.0, two.1],
-        },
-        Err(tables) => tables,
-    };
-    let mut columns = Columns::new();
-    let closed = tables.iter().all(|t| t.closed);
-    let clocks: Vec<Clock> = tables.iter().map(|t| t.clock).collect();
-    // Rows with the event's own time beside rows with a column of that name have
-    // the column alone.
-    let own_time = clocks.iter().all(|c| *c == Clock::Own);
-    // So with the time of indexing, beside rows that lost it or have a column of that name.
-    let arrival = tables
-        .iter()
-        .all(|t| t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime"));
-    let mut plans = Vec::new();
-    let mut times = Vec::new();
-    for mut table in tables {
-        if !own_time && table.clock == Clock::Own {
-            let time = table.read("_time");
-            table = put(table, "_time", time, Column::one(Kind::Time));
-        }
-        if !arrival && table.is_arrival("_indextime") {
-            let time = table.read("_indextime");
-            table = put(table, "_indextime", time, Column::one(Kind::Time));
-        }
-        if table.clock == Clock::Column {
-            times.push(table.column("_time").kind);
-        }
-        for name in table.columns.names() {
-            let Some(column) = table.columns.get(name) else {
-                continue;
-            };
-            let both = columns.get(name);
-            let made = match both {
-                Some(both) if both.kind != column.kind => Column::TEXT,
-                Some(both) => Column {
-                    list: both.list || column.list,
-                    evaluated: both.evaluated && column.evaluated,
-                    ..column
-                },
-                None if closed => column,
-                None => Column::TEXT,
-            };
-            columns.insert(name, made);
-        }
-        plans.push(table.plan);
-    }
-    let clock = if own_time {
-        Clock::Own
-    } else if clocks.iter().all(|c| *c == Clock::Gone) {
-        Clock::Gone
-    } else {
-        Clock::Column
-    };
-    if clock == Clock::Column {
-        let time = times.first().copied();
-        let same = time.filter(|t| times.iter().all(|other| other == t));
-        columns.insert("_time", Column::one(same.unwrap_or(Kind::Text)));
-    }
-    Table {
-        plan: Plan::union(plans),
-        columns,
-        closed,
-        clock,
-        arrival,
-        order: Running::Unknown,
-        listed: None,
-    }
 }
 
 /// The number that a text starts with, after the blanks at its start.
