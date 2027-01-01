@@ -35,6 +35,7 @@ use crate::form::{Aggregate, Frame, Keys, Order, Plan, Term, under};
 use crate::words::MissingKey;
 
 /// The names that some aggregates are written under.
+#[expect(clippy::collapsible_if, reason = "the form the proof reads")]
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -149,9 +150,7 @@ impl Lower<'_> {
             keys: Vec::new(),
         }));
         let given = self.aggregates_of(&stats.gives, keys.env);
-        let Some(aggs) = self.aggs.take() else {
-            return None;
-        };
+        let aggs = self.aggs.take()?;
         self.env = given.env;
         let aggs = aggs.made;
         let place = self.s.place(at);

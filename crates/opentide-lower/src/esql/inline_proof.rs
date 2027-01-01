@@ -1,6 +1,8 @@
 //! What an `INLINE STATS` of which no key is a list gives: the statement that
 //! [`Lower::inline_window`](super::expr::Lower::inline_window) owes, and what it asks. Not proved
-//! yet: the function is trusted with it, and nothing proved calls it.
+//! yet: `one_window`, which it calls, is trusted with it, and nothing proved calls either. As
+//! stated it is false of a `COUNT_DISTINCT`, whose estimate the module's `window` takes at a
+//! site of each row.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
