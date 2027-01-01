@@ -174,7 +174,10 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& !made.first.outcomes.has(ip)
     &&& has_function(made.first, "count"@)
     &&& timed_unsplit(made.first)
-    &&& !says_values(of.l, ctx.query)
+    &&& !says_values(
+        of.l,
+        ctx.query,
+    )
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
     &&& !second(ctx.base.env, "yaral:same_event"@)

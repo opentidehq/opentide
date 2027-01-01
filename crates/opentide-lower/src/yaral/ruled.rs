@@ -904,10 +904,7 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& asked.seconds matches Some(n) && n > 0
     &&& timed_unsplit(made.first)
     &&& is_new(before)
-    &&& !says_values(
-        of.l,
-        ctx.query,
-    )
+    &&& !says_values(of.l, ctx.query)
     // The world.
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env

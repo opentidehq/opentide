@@ -1013,10 +1013,7 @@ pub(super) open spec fn is_asked_apart<'a, 's, 'p>(
     &&& lowers_window(ctx.query)
     &&& timed_unsplit(made.first)
     &&& is_new(before)
-    &&& !says_values(
-        of.l,
-        ctx.query,
-    )
+    &&& !says_values(of.l, ctx.query)
     // The world.
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
