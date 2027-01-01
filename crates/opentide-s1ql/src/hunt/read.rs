@@ -7,14 +7,27 @@ use std::collections::HashSet;
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
+use vstd::prelude::*;
 
 use super::combine::{join, lookup, named, read_columns, source_text, union};
 use super::context::{Collected, Cx, Kind};
+#[cfg(verus_keep_ghost)]
+use super::seen_to::read_hunt;
+use super::seen_to::seen_to;
 use super::{Does, Flag, Gives, Group, Hunt, Piece, Set, Stage, Start, Top, Unread};
 use crate::ast;
 use crate::reading::{Literal, MOST_LEVELS, Part, field_name, literal, part, spanned, strip};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// A query's tree, opaque: only `gathered` reads it.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExQuery(ast::Query);
+
+} // verus!
 /// The pipelines inside one another that are read: a join's queries, a union's and a
 /// subquery's.
 const MOST_PIPELINES: u32 = 4;
@@ -29,9 +42,35 @@ const FORMAT_MOST: usize = 2000;
 const FIELDS_MOST: usize = 32;
 
 /// What a hunt says; `None` where it has neither a filter nor a command.
-// unproved(library): it reads a `rowan` tree or the catalogue
 #[must_use]
+#[verus_spec(r => ensures r matches Some(hunt) ==> read_hunt(hunt))]
 pub fn read(query: &ast::Query) -> Option<Hunt> {
+    match gathered(query) {
+        Some(hunt) => {
+            if seen_to(&hunt) {
+                Some(hunt)
+            } else {
+                // No hunt that the reader makes comes here.
+                let unread = Unread {
+                    name: "query",
+                    closed: false,
+                };
+                Some(Hunt {
+                    at: hunt.at,
+                    start: Start::Unread(unread, hunt.at),
+                    stages: Vec::new(),
+                    unlimited: hunt.unlimited,
+                })
+            }
+        }
+        None => None,
+    }
+}
+
+/// The hunt as its tree has it.
+// unproved(library): it reads a `rowan` tree; `read` checks what it gives
+#[verus_verify(external_body)]
+fn gathered(query: &ast::Query) -> Option<Hunt> {
     let initial = query.expr();
     let stages: Vec<ast::Stage> = query.stages().collect();
     if initial.is_none() && stages.is_empty() {
