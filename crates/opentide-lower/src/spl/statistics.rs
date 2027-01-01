@@ -357,9 +357,9 @@ impl Lowering<'_> {
             ],
             OnEmpty::None,
         );
-        // The greatest value is first among those as frequent.
+        // Among those as frequent the greatest value is first in `top`, the least in `rare`.
         let mut order = vec![(hits(), top)];
-        order.extend(names.iter().map(|n| (read(n), true)));
+        order.extend(names.iter().map(|n| (read(n), top)));
         let running = super::table::ordered(order);
         let plan = match limit {
             Some(limit) => plan.keep(
