@@ -4,20 +4,18 @@ use opentide_mir::Kind as Is;
 use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
+use super::super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::agg_numbers_told::{counted_above, is_draft, lemma_members, lemma_not_put};
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
 use super::ends_told::lemma_pushes_end;
 #[cfg(verus_keep_ghost)]
-use crate::made::Reads as _;
-#[cfg(verus_keep_ghost)]
-use super::agg_numbers_told::{counted_above, is_draft, lemma_members, lemma_not_put};
-#[cfg(verus_keep_ghost)]
-use super::order_told::lemma_field_read;
-#[cfg(verus_keep_ghost)]
 use super::flows::{
-    Knows, Ordering, after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes,
-    may_be_put, meets, names_of, neat, orders, reads_written, starts, windows_read,
+    Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
+    hunting, is_plain, knows, makes, may_be_put, meets, names_of, neat, orders, plain,
+    reads_written, starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
@@ -32,24 +30,35 @@ use super::grouped_told::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::groups::is_sure;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Flow, is_box};
+use super::meaning::{Flow, cell, is_box, on};
+#[cfg(verus_keep_ghost)]
+use super::node_told::{group_members, lemma_before_node, lemma_grouped_plan};
+#[cfg(verus_keep_ghost)]
+use super::order_told::lemma_field_read;
+#[cfg(verus_keep_ghost)]
+use super::whole::read_stage;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::lookup::lemma_above_zero;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::aggregate_json;
+use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    constant_says, dressed, lemma_dressed, lemma_dressed_term,
-    each, lemma_usual, says, says_term,
+    Reads as _, constant_says, dressed, each, each_pair, lemma_dressed, lemma_dressed_term,
+    lemma_usual, says, says_term,
 };
 #[cfg(verus_keep_ghost)]
 use crate::tested::{lemma_made_so_tells, made_so};
 #[cfg(verus_keep_ghost)]
 use crate::told::passing::usual_how;
 #[cfg(verus_keep_ghost)]
+use crate::told::plans::ground;
+#[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::hunt::Does;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -57,15 +66,9 @@ use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
+use opentide_semantics::value::{Value, Value as Means, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, one};
-#[cfg(verus_keep_ghost)]
-use super::meaning::cell;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_s1ql::hunt::Does;
+use opentide_semantics::{json as formal, module as means};
 use vstd::prelude::*;
 
 use crate::form::{
@@ -81,6 +84,7 @@ use super::rows::named_once;
 use super::{Keys, Known, Making, Refused};
 
 /// The most rows a `group` keeps where no `nolimit` raises it.
+#[verus_verify]
 const MOST_GROUPS: u32 = 100_000;
 
 /// What an aggregate of numbers gives where there is no number.
@@ -158,12 +162,29 @@ fn sure(of: &Part) -> bool {
 
 /// The keys of a `group`. A null is a key of its own, and the several values of a
 /// field are one key.
-// unproved(no-decision): how keys are compared
+#[verus_spec(r =>
+    ensures
+        r.of() == keys@,
+        r is None <==> keys@.len() == 0,
+        r.options() == if keys@.len() == 0 {
+            Seq::empty()
+        } else {
+            seq![
+                ("missing_key"@, MissingKey::Same.formal()),
+                ("list_key"@, ListKey::Whole.formal()),
+            ]
+        },
+)]
 fn grouped(keys: Vec<(String, Term)>) -> Per<(String, Term)> {
     if keys.is_empty() {
+        proof! { assert(keys@ =~= Seq::empty()); }
         return Per::None;
     }
-    Per::By(keys, MissingKey::Same.into(), Some(ListKey::Whole.into()))
+    Per::By(
+        keys,
+        Choice::of(MissingKey::Same),
+        Some(Choice::of(ListKey::Whole)),
+    )
 }
 
 #[cfg(verus_keep_ghost)]
@@ -257,7 +278,6 @@ impl Making<'_, '_> {
     /// A plan up to a `group` node: what the command reads of the whole table, the columns
     /// `values`, and the node by these keys, which keeps at most 100,000 groups where it is
     /// `limited`.
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -289,14 +309,86 @@ impl Making<'_, '_> {
         found: &[Term],
     ) -> Plan {
         let at = stage.at;
+        proof_decl! {
+            let ghost from = plan.formal();
+            let ghost k0 = knows(*known);
+            let ghost (set, named, made) = (values@, keys@, aggs@);
+            let ghost of = hunting(*self);
+            let ghost names = names_of(*self);
+            let ghost most = if limited { Some(MOST_GROUPS) } else { None::<u32> };
+        }
+        proof! {
+            assert forall|b: int, w: World, here: Scope, values: Seq<Means>|
+                0 <= b < by@.len() && carries(w, names) && plain(here) && #[trigger] found_at(
+                    w,
+                    found@,
+                    values,
+                ) implies #[trigger] worth(
+                w,
+                named[b].1,
+                here,
+                meaning::kept(on(hunted(ground(w), of), here.row, values), by@[b].value),
+            ) by {
+                assert(gives_kept(*old(self), found@, named[b].1, by@[b].value));
+            }
+        }
         let plan = self.windowed(plan, known, stage, found);
+        proof_decl! {
+            let ghost wide = plan.formal();
+            let ghost k1 = knows(*known);
+        }
         let plan = self.with(plan, values, at);
+        proof_decl! { let ghost mid = plan.formal(); }
+        proof! {
+            assert(names_of(*self) == names);
+            lemma_before_node(mid, wide, from, names, of, found@, stage.windows@, k0, k1, set);
+        }
         // Measured: no rows give no row.
         let mut plan = plan.group(grouped(keys), aggs, OnEmpty::None);
+        proof_decl! { let ghost first = plan.formal(); }
+        proof! {
+            assert(is_node(first, "group"@, group_members(mid, named, made))) by {
+                let members = group_members(mid, named, made);
+                if named.len() == 0 {
+                    assert(named =~= Seq::empty());
+                    assert(seq![("input"@, mid), ("keys"@, each_pair(named))] + Seq::empty() + seq![
+                        ("aggs"@, each(made)),
+                    ] + seq![("on_empty"@, OnEmpty::None.formal())] =~= members);
+                } else {
+                    assert(seq![("input"@, mid), ("keys"@, each_pair(named))] + seq![
+                        ("missing_key"@, MissingKey::Same.formal()),
+                        ("list_key"@, ListKey::Whole.formal()),
+                    ] + seq![("aggs"@, each(made))] + Seq::empty() =~= members);
+                }
+            }
+        }
         if limited {
             plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
         }
-        plan.at(self.session.place(at), self.session.via())
+        proof_decl! { let ghost bare = plan.formal(); }
+        let r = plan.at(self.session.place(at), self.session.via());
+        proof! {
+            assert(names_of(*self) == names);
+            lemma_grouped_plan(
+                r.formal(),
+                first,
+                bare,
+                mid,
+                from,
+                names,
+                of,
+                found@,
+                stage.windows@,
+                by@,
+                k0,
+                k1,
+                named,
+                set,
+                made,
+                most,
+            );
+        }
+        r
     }
 
     /// `group a = count() by b`.
@@ -430,7 +522,9 @@ impl Making<'_, '_> {
             }
         }
         proof_decl! { let ghost (from, set, drafted_aggs) = (plan.formal(), values@, aggs@); }
-        let plan = self.grouped_by(plan, known, stage, &of.by, keys, values, aggs, limited, found);
+        let plan = self.grouped_by(
+            plan, known, stage, &of.by, keys, values, aggs, limited, found,
+        );
         proof_decl! {
             let ghost node = plan.formal();
             let ghost k = knows(*known);
@@ -495,8 +589,9 @@ impl Making<'_, '_> {
             aggs = estimated;
         }
         let limited = !self.nolimit;
-        let mut plan =
-            self.grouped_by(plan, known, stage, &of.by, keys, values, aggs, limited, found);
+        let mut plan = self.grouped_by(
+            plan, known, stage, &of.by, keys, values, aggs, limited, found,
+        );
         if let Some(term) = made {
             plan = plan
                 .map(vec![(of.score.column.clone(), term)])

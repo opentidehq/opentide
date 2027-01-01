@@ -40,6 +40,8 @@ mod lookup_told;
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
 mod named_told;
+#[cfg(verus_keep_ghost)]
+mod node_told;
 mod order;
 #[cfg(verus_keep_ghost)]
 mod order_told;

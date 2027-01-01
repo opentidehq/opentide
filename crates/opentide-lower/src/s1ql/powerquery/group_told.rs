@@ -277,6 +277,8 @@ pub open spec fn node_gave(
 }
 
 /// A `group` node by these keys, each under its name, gives what [`node_gave`] says.
+// TEMP: not so past `max_groups`, where `some_of` gives the rows that stay in the engine's order,
+// which need not go up as `rows_of` asks. `node_told::lemma_group_took` proves the rest.
 #[verifier::external_body]  // TEMP
 pub proof fn lemma_group_node(
     w: World,
