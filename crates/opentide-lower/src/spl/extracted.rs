@@ -105,6 +105,8 @@ use super::renamed::lemma_known_held;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own};
 use super::time::characters;
@@ -671,7 +673,7 @@ fn groups(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
+            Ok(to) => carries(*me, table, *me, to) && forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
                 (of.does matches Does::Rex(Some(p)) && p@ == inside@) ==> stage_said(*me, table, *me, to, *of, first),
             Err(from) => from == table && !told_rex(cols_of(table), *of, inside@),
         },
@@ -733,6 +735,8 @@ pub(super) fn extracted(
     };
     proof! {
         lemma_maps(r.plan.formal(), pinned.plan.formal(), made);
+        lemma_goes_on_itself(*me);
+        super::stopped::lemma_carries_through(*me, from, pinned, *me, r);
         let terms = made.map_values(|one: (String, Term)| one.1);
         let reads = Reads { source: source@, pattern: pattern@, all };
         assert forall|first: bool| #![trigger stage_said(*me, from, *me, r, *of, first)]

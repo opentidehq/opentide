@@ -28,6 +28,18 @@ pub fn corpus_in(folders: &[&str], extension: &str, at_least: usize) -> Vec<Path
     files
 }
 
+/// The name and the text of each file of [`corpus_in`].
+pub fn texts_in(folders: &[&str], extension: &str, at_least: usize) -> Vec<(String, String)> {
+    (corpus_in(folders, extension, at_least).iter())
+        .map(|path| {
+            let text = std::fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let name = path.file_name().unwrap_or_default();
+            (name.to_string_lossy().into_owned(), text)
+        })
+        .collect()
+}
+
 fn walk(folder: &Path, extension: &str, files: &mut Vec<PathBuf>) {
     let entries =
         std::fs::read_dir(folder).unwrap_or_else(|error| panic!("{}: {error}", folder.display()));

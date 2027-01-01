@@ -21,7 +21,7 @@ pub(in crate::spl) mod choose;
 mod chosen_said;
 mod conditions;
 mod connected;
-mod covers;
+pub(in crate::spl) mod covers;
 #[cfg(verus_keep_ghost)]
 mod covers_lists;
 mod covers_numbers;
@@ -872,6 +872,8 @@ impl Lowering<'_> {
     #[verus_spec]
     // unproved(no-promise): a part this does not lower, of which nothing is said.
     fn unknown(&self, of: &Expr, table: &Table) -> Val {
+        #[cfg(test)]
+        crate::spl::untold::note("expression", "a part that is not lowered");
         // A box is called by what its part begins with.
         let name = match &of.says {
             Says::Chain(first, _) | Says::Like(first, _) => self.written(first).to_lowercase(),

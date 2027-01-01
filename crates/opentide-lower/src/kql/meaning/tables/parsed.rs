@@ -22,14 +22,18 @@
 //! `int` of eleven nines gives nine of them. A `guid` is 32 hexadecimal digits, or 8, 4, 4, 4
 //! and 12 of them with a `-` between, bare or in braces. A `guid`
 //! takes no white space in front of it, and none behind it when it is last. Where the texts
-//! behind are one space, the white space behind has no U+0020. The value is the token's.
+//! behind are one space, the white space behind has no U+0020.
+//!
+//! The token is exact. The value of the column is not: it is whatever a conversion of the
+//! token may be, as this meaning says of `tolong` and its like everywhere. Where such a
+//! conversion may stop, so may the row.
 //!
 //! A pattern that begins with a scanned column matches at the start of the text only:
 //! `x:long ";" y` has no match in `a5;6`.
 //!
 //! With `kind=relaxed` such a column that is not scanned is cut out as a `string` is, with
-//! the same two conditions before spaces. Its value is that of its text without the white
-//! space around it (of a `guid`, of its text as it is), null where that does not read.
+//! the same two conditions before spaces. Its value is whatever a conversion of its text
+//! without the white space around it may be (of a `guid`, of its text as it is).
 //!
 //! A column of another type reads its text as that type. Where it can't, there is no match,
 //! or with `kind=relaxed` a null.
@@ -57,7 +61,9 @@ use super::super::super::tree::{Does, Expr, Parse, Piece, Stage};
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::super::values::{converted, has_room, written_text};
+use super::super::values::read_constant;
+#[cfg(verus_keep_ghost)]
+use super::super::values::{as_written, converted, has_room, written_text};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, type_of, value};
 #[cfg(verus_keep_ghost)]
@@ -468,29 +474,35 @@ pub(in crate::kql) open spec fn has_match(text: Text, parts: Seq<Piece>, relaxed
     exists|p: Text, o: Seq<Text>| #[trigger] is_match(text, parts, relaxed, p, o)
 }
 
-/// The value of a column of a match. Of a `string` it is the text. Of a scanned type it is
-/// the value of the token, which is the text without the white space around it; a `guid`
-/// that is `cut` out reads its text as it is. Of another type the text is read. It is null
-/// where that does not read.
-pub(in crate::kql) open spec fn read_piece(ty: Type, cut: bool, s: Text) -> Value {
-    if ty == Type::Str {
-        Value::Str(s)
-    } else if scanned_type(ty) {
-        let tok = if ty == Type::Guid && cut {
-            s
-        } else {
-            trimmed_back(trimmed_front(s))
-        };
-        if scans(ty, tok) {
-            written_text(ty, tok)->0
-        } else {
-            Value::Missing
-        }
+/// The text that the value of a scanned or cut column is converted from: its token, which
+/// is the text without the white space around it; a `guid` that is `cut` out reads its
+/// text as it is.
+pub(in crate::kql) open spec fn token_read(ty: Type, cut: bool, s: Text) -> Text {
+    if ty == Type::Guid && cut {
+        s
     } else {
-        match written_text(ty, s) {
-            Some(v) => v,
-            None => Value::Missing,
-        }
+        trimmed_back(trimmed_front(s))
+    }
+}
+
+/// What the value of a column of a match may be. Of a `string` it is the text. Of a scanned
+/// type it is what a conversion of its token to the type may be. Of another type the text
+/// is read, and it is null where that does not read.
+pub(in crate::kql) open spec fn read_piece(q: Asked, ty: Type, cut: bool, s: Text) -> spec_fn(
+    Fate<Value>,
+) -> bool {
+    if ty == Type::Str {
+        just(Value::Str(s))
+    } else if scanned_type(ty) {
+        let tok = Value::Str(token_read(ty, cut, s));
+        as_written(converted(q, just(tok), Type::Str, ty), Type::Str, ty, Some(tok))
+    } else {
+        just(
+            match written_text(ty, s) {
+                Some(v) => v,
+                None => Value::Missing,
+            },
+        )
     }
 }
 
@@ -500,6 +512,22 @@ pub(in crate::kql) open spec fn read_nothing(ty: Type) -> Value {
         Value::Str(Seq::empty())
     } else {
         Value::Missing
+    }
+}
+
+/// Whether a column may take `got`: a value that its piece of a match may be, or what it
+/// takes of a text with no match.
+pub(in crate::kql) open spec fn takes(
+    q: Asked,
+    parts: Seq<Piece>,
+    relaxed: bool,
+    of: Option<Seq<Text>>,
+    n: nat,
+    got: Value,
+) -> bool {
+    parts[n - 1] matches Piece::Column(_, read, _) && match of {
+        Some(of) => read_piece(q, read, is_cut(parts, n - 1, relaxed), of[n - 1])(Ok(got)),
+        None => got == read_nothing(read),
     }
 }
 
@@ -515,19 +543,17 @@ pub(in crate::kql) open spec fn sets_piece(
     before: Record,
     out: Record,
 ) -> bool {
-    parts[n - 1] matches Piece::Column(name, read, declared) && sets_read(
-        q,
-        t,
-        read,
-        declared,
-        name@,
-        match of {
-            Some(of) => read_piece(read, is_cut(parts, n - 1, relaxed), of[n - 1]),
-            None => read_nothing(read),
-        },
-        before,
-        out,
-    )
+    parts[n - 1] matches Piece::Column(name, read, declared) && exists|got: Value| #[trigger]
+        takes(q, parts, relaxed, of, n, got) && sets_read(
+            q,
+            t,
+            read,
+            declared,
+            name@,
+            got,
+            before,
+            out,
+        )
 }
 
 /// Whether a row is another with a column set to what was read, as the type that the column
@@ -642,6 +668,19 @@ pub(in crate::kql) open spec fn parses(
     }
 }
 
+/// Whether a column of a match may stop: a conversion of its token does.
+pub(in crate::kql) open spec fn column_stops(
+    q: Asked,
+    parts: Seq<Piece>,
+    relaxed: bool,
+    of: Seq<Text>,
+    stop: Stop,
+) -> bool {
+    exists|i: int|
+        0 <= i < parts.len() && (#[trigger] parts[i] matches Piece::Column(_, read, _)
+            && read_piece(q, read, is_cut(parts, i, relaxed), of[i])(Err(stop)))
+}
+
 /// The same of a text.
 pub(in crate::kql) open spec fn parses_text(
     q: Asked,
@@ -653,7 +692,7 @@ pub(in crate::kql) open spec fn parses_text(
 ) -> bool {
     let parts = p.parts@;
     if has_match(text, parts, p.relaxed) {
-        exists|pre: Text, of: Seq<Text>, out: Record|
+        ||| exists|pre: Text, of: Seq<Text>, out: Record|
             #![trigger is_match(text, parts, p.relaxed, pre, of), with_pieces(q, t, parts, p.relaxed, row, Some(of), parts.len(), out)]
             is_match(text, parts, p.relaxed, pre, of) && with_pieces(
                 q,
@@ -665,6 +704,10 @@ pub(in crate::kql) open spec fn parses_text(
                 parts.len(),
                 out,
             ) && g == Ok::<Seq<Record>, Stop>(seq![out])
+        ||| exists|pre: Text, of: Seq<Text>, stop: Stop|
+            #![trigger is_match(text, parts, p.relaxed, pre, of), column_stops(q, parts, p.relaxed, of, stop)]
+            is_match(text, parts, p.relaxed, pre, of) && column_stops(q, parts, p.relaxed, of, stop)
+                && g == Err::<Seq<Record>, Stop>(stop)
     } else if p.only {
         g == Ok::<Seq<Record>, Stop>(Seq::empty())
     } else {
@@ -694,7 +737,7 @@ pub(in crate::kql) open spec fn parse_at(
                 value(on_row(q, t, rows[i]), e),
                 type_of(on_row(q, t, rows[i]), e),
                 Type::Str,
-            )(v) && #[trigger] parses(q, t, p, rows[i], v, g)
+            )(v) && #[trigger] parses(on_row(q, t, rows[i]), t, p, rows[i], v, g)
 }
 
 /// What `parse` makes of rows, row by row.
@@ -738,6 +781,18 @@ pub(in crate::kql) open spec fn parsed(q: Asked, before: Tabled, s: Stage) -> Ta
 }
 
 // ------------------------------------------------------------------ the measured answers
+/// A scanned column may be what its token reads as.
+proof fn check_the_token_s_value_is_allowed(q: Asked, ty: Type, cut: bool, s: Text)
+    requires
+        scanned_type(ty),
+        scans(ty, token_read(ty, cut, s)),
+    ensures
+        read_piece(q, ty, cut, s)(Ok(written_text(ty, token_read(ty, cut, s))->0)),
+{
+    let tok = token_read(ty, cut, s);
+    assert(read_constant(Type::Str, ty, Value::Str(tok)) == Some(written_text(ty, tok)->0));
+}
+
 /// Three texts as one, and what stands before each.
 proof fn lemma_three(of: Seq<Text>)
     requires
@@ -860,8 +915,8 @@ proof fn check_the_longest_token(parts: Seq<Piece>)
             let text = seq!['n', '=', '5', '5', 'x'];
             &&& has_match(text, parts, false)
             &&& forall|pre: Text, of: Seq<Text>| #[trigger]
-                is_match(text, parts, false, pre, of) ==> read_piece(Type::Long, false, of[1])
-                    == Value::Int(55)
+                is_match(text, parts, false, pre, of) ==> token_read(Type::Long, false, of[1])
+                    == seq!['5', '5']
         }),
 {
     reveal_with_fuel(may_stop, 3);
@@ -915,14 +970,16 @@ proof fn check_the_longest_token(parts: Seq<Piece>)
     assert(reads(parts, of, false));
     assert(is_match(text, parts, false, pre, of));
     assert forall|p: Text, o: Seq<Text>| #[trigger]
-        is_match(text, parts, false, p, o) implies read_piece(Type::Long, false, o[1])
-        == Value::Int(55) by {
+        is_match(text, parts, false, p, o) implies token_read(Type::Long, false, o[1]) == seq![
+        '5',
+        '5',
+    ] by {
         assert(trimmed_front(token) == token);
         assert(trimmed_back(token) == token);
     }
 }
 
-/// `n= 5 ;` with `"n=" x:long ";"` gives 5.
+/// `n= 5 ;` with `"n=" x:long ";"` takes the token `5`.
 proof fn check_white_around_a_token(parts: Seq<Piece>)
     requires
         asks_n(parts),
@@ -935,8 +992,8 @@ proof fn check_white_around_a_token(parts: Seq<Piece>)
             let text = seq!['n', '=', ' ', '5', ' ', ';'];
             &&& has_match(text, parts, false)
             &&& forall|pre: Text, of: Seq<Text>| #[trigger]
-                is_match(text, parts, false, pre, of) ==> read_piece(Type::Long, false, of[1])
-                    == Value::Int(5)
+                is_match(text, parts, false, pre, of) ==> token_read(Type::Long, false, of[1])
+                    == seq!['5']
         }),
 {
     reveal_with_fuel(may_stop, 3);
@@ -1004,8 +1061,9 @@ proof fn check_white_around_a_token(parts: Seq<Piece>)
     }
     assert(is_match(text, parts, false, pre, of));
     assert forall|p: Text, o: Seq<Text>| #[trigger]
-        is_match(text, parts, false, p, o) implies read_piece(Type::Long, false, o[1])
-        == Value::Int(5) by {
+        is_match(text, parts, false, p, o) implies token_read(Type::Long, false, o[1]) == seq![
+        '5',
+    ] by {
         assert(taken.skip(1) =~= seq!['5', ' ']);
         assert(seq!['5', ' '].drop_last() =~= token);
         reveal_with_fuel(trimmed_front, 2);
@@ -1015,7 +1073,7 @@ proof fn check_white_around_a_token(parts: Seq<Piece>)
     }
 }
 
-/// `n=a;n=5;` with the same gives 5: the search goes on to the next `n=`.
+/// `n=a;n=5;` with the same takes the token `5`: the search goes on to the next `n=`.
 proof fn check_the_search_goes_on(parts: Seq<Piece>)
     requires
         asks_n(parts),
@@ -1028,8 +1086,8 @@ proof fn check_the_search_goes_on(parts: Seq<Piece>)
             let text = seq!['n', '=', 'a', ';', 'n', '=', '5', ';'];
             &&& has_match(text, parts, false)
             &&& forall|pre: Text, of: Seq<Text>| #[trigger]
-                is_match(text, parts, false, pre, of) ==> read_piece(Type::Long, false, of[1])
-                    == Value::Int(5)
+                is_match(text, parts, false, pre, of) ==> token_read(Type::Long, false, of[1])
+                    == seq!['5']
         }),
 {
     reveal_with_fuel(may_stop, 3);
@@ -1111,8 +1169,9 @@ proof fn check_the_search_goes_on(parts: Seq<Piece>)
     }
     assert(is_match(text, parts, false, pre, of));
     assert forall|p: Text, o: Seq<Text>| #[trigger]
-        is_match(text, parts, false, p, o) implies read_piece(Type::Long, false, o[1])
-        == Value::Int(5) by {
+        is_match(text, parts, false, p, o) implies token_read(Type::Long, false, o[1]) == seq![
+        '5',
+    ] by {
         assert(trimmed_front(token) == token);
         assert(trimmed_back(token) == token);
     }

@@ -20,7 +20,7 @@ use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
 use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
-use super::picked::{greatest_of, picked_by};
+use super::picked::{greatest_of, picked_by, shown_of};
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
@@ -44,6 +44,7 @@ use crate::words::BoxRows;
 
 mod added;
 pub(in crate::kql) mod after;
+mod alone;
 mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
@@ -59,6 +60,7 @@ mod lists;
 mod narrowed;
 mod parse;
 mod parse_regex;
+mod parse_typed;
 pub(in crate::kql) mod picked;
 mod printed;
 mod renamed;
@@ -371,10 +373,11 @@ impl Kql<'_> {
                                     &&& was.copies.keeps_none() && was.order@.len() == 0 ==> picked::makes_picked(
                                         was,
                                         r,
-                                        made.drop_last().map_values(|m: (Term, Type)| m.0),
+                                        picked::per_of(made, shown_of(aggs@)),
                                         made.last().0,
                                         greatest_of(aggs@),
                                         picked_by(keys@, aggs@),
+                                        shown_of(aggs@),
                                     )
                                 };
                             lemma_picked(*old(self), was, row0, *self, row1, *of, made, r);
@@ -450,6 +453,9 @@ impl Kql<'_> {
                     lemma_walked(ordered, *old(self), was, *self, was, *of);
                 }
                 table
+            }
+            Does::Search(exact, asks) => {
+                self.search_stage(of, table, *exact, asks.as_ref(), ordered)
             }
             Does::As(name, number) => {
                 let r = self.named_as(at, name, *number, table);

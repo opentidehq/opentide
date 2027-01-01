@@ -7,9 +7,9 @@ use opentide_kql::ast::{DynamicLiteral, JsonValue, Literal};
 use opentide_kql::{SyntaxKind, SyntaxToken, string_token_value};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode as _;
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::verus_spec;
 use vstd::prelude::verus_verify;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{View, verus_spec};
 
 use super::types::Type;
 use crate::form::{Constant, Duration, Json, boolean, int, list, object, text};
@@ -64,8 +64,12 @@ fn number(written: &str) -> Option<(Constant, Type)> {
 /// find a `real` and no whole number, which one test of the row can't tell apart,
 /// so they are none.
 // unproved(library): it parses a text with std's readers, which Verus does not specify.
-// Trusted: claims nothing.
+// Trusted: it is none exactly where what `number_searched` names is none.
 #[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r is None <==> super::meaning::texts::number_searched(text@) is None,
+))]
 pub(super) fn searched(text: &str) -> Option<Constant> {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
     if text.starts_with("0x") || text.starts_with("0X") {

@@ -28,10 +28,12 @@ use super::expr_proof::lemma_bare_plain;
 use super::fits::{all_proved, bare, calls, gives_bare, gives_call, int_of, keeps, textual};
 use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
+use super::ordered_proof::is_a;
+#[cfg(verus_keep_ghost)]
 use super::texts_proof::{
     Located, Replaced, algorithm_of, begins, converts, cut_args, flag_of, is_one, lemma_add_call,
-    lemma_by_chars, lemma_coalesce_call, lemma_from_the_end, lemma_greatest_call, lemma_hash,
-    lemma_hash_made, lemma_held_nothing, lemma_index_call, lemma_locate, lemma_replace,
+    lemma_by_chars, lemma_coalesce_call, lemma_element_is, lemma_from_the_end, lemma_greatest_call,
+    lemma_hash, lemma_hash_made, lemma_held_nothing, lemma_index_call, lemma_locate, lemma_replace,
     lemma_replace_made, lemma_sized_one, lemma_substring, lemma_substring_guarded,
     lemma_substring_plain, lemma_substring_refused, located, taken_as, unflagged,
 };
@@ -50,7 +52,7 @@ use crate::made::{plainly, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_present_tells, tells};
+use crate::told::{gives, lemma_present_tells, tells};
 use crate::words::{Case, Dialect, Kind, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::listed;
@@ -434,11 +436,15 @@ impl Lower<'_> {
     /// text, whatever the event had, and an object is no value. A fraction keeps
     /// the text of the event (`1.0`, `1.50`, `1e-05`), which its value does not
     /// say.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    ///
+    /// The value of a call is in no theorem: it waits (`fits::unproved_code`). What is proved
+    /// is that the call leaves the lowering as it was, and that it gives a text that may be a
+    /// list, which the types of what stands around it rest on.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> v.ty == Ty::Text && !v.one && plainly(v.term.formal()),
     )]
     pub(super) fn field_extract(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -543,11 +549,42 @@ fn single(of: &Val) -> Predicate {
     }
 }
 
-/// Whether the element at hand is of a type.
-// unproved(pending #5242)
-pub(super) fn element_is(ty: &str) -> Predicate {
-    let of = Term::call("type_of", vec![Term::element("v")]);
-    Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
+/// Whether the element at hand is of a type, by the module's name of it.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, p: means::Predicate|
+            #![trigger gives(w, means::Term::Element("v"@), at, v), says(r.formal(), p)]
+            gives(w, means::Term::Element("v"@), at, v) && says(r.formal(), p) ==> tells(
+                w,
+                p,
+                at,
+                is_a(v, ty@),
+            ),
+)]
+fn element_is(ty: &str) -> Predicate {
+    let element = Term::element("v");
+    proof_decl! { let ghost read = element; }
+    let args = vec![element];
+    proof_decl! { let ghost given = args@; }
+    let of = Term::call("type_of", args);
+    proof_decl! { let ghost kind = of; }
+    let name = Term::text(ty);
+    proof_decl! { let ghost word = name; }
+    let values = vec![name];
+    proof_decl! { let ghost words = values@; }
+    let r = Predicate::test(of, Op::Eq(None), values, Truth::False);
+    proof! {
+        assert(given =~= seq![read]);
+        assert(words =~= seq![word]);
+        assert forall|w: World, at: Scope, v: Value, p: means::Predicate|
+            #![trigger gives(w, means::Term::Element("v"@), at, v), says(r.formal(), p)]
+            gives(w, means::Term::Element("v"@), at, v) && says(r.formal(), p)
+            implies tells(w, p, at, is_a(v, ty@)) by {
+            assert(worth(w, read, at, v));
+            lemma_element_is(w, at, r, kind, read, word, v, ty@, p);
+        }
+    }
+    r
 }
 
 /// Whether `index_of` is to read a value as a text. The other functions of
