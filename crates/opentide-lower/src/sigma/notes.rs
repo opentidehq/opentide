@@ -1,10 +1,11 @@
 //! What the session is told of a rule beside its module: the connectives and stages that its text
 //! has, which `seal` looks for in the module, and what the module leaves out and why.
 //!
-//! Verus: out of scope (rule 4): sentences for a person, and places that `seal` checks
+//! What is proved: telling it leaves the session's plans as they were, and each place told of is
+//! the one its part of the text has.
 
 use opentide_core::ByteSpan;
-use opentide_sigma::rule::{Condition, Correlation, Document, Expr, Of, Search, What};
+use opentide_sigma::rule::{Condition, Correlation, Document, Expr, Of, Search, What, Word};
 use vstd::prelude::*;
 
 use super::detection::{Added, for_rule, is_for, too_many};
@@ -14,7 +15,12 @@ use crate::session::Session;
 
 /// Tells the session what the file's text has: each condition and correlation is a stage, and each
 /// operator a connective.
-// unproved(pending #5454)
+#[verus_spec(
+    ensures
+        final(session).named() == old(session).named(),
+        final(session).alone() == old(session).alone(),
+        final(session).cuts() == old(session).cuts(),
+)]
 pub(super) fn tell_document(session: &mut Session<'_>, document: &Document) {
     if document.action.is_some() {
         // It is one box.
@@ -29,8 +35,17 @@ pub(super) fn tell_document(session: &mut Session<'_>, document: &Document) {
             return;
         }
     };
-    for search in searches {
-        tell_search(session, &search.of);
+    proof_decl! { let ghost start = *session; }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= searches@.len(),
+            session.keeps(start),
+        decreases searches@.len() - i,
+    ))]
+    while i < searches.len() {
+        tell_search(session, &searches[i].of);
+        i += 1;
     }
     // A filter of several conditions is one question, about no one of them: `condition` as a
     // whole is its stage.
@@ -39,64 +54,246 @@ pub(super) fn tell_document(session: &mut Session<'_>, document: &Document) {
             session.stage(at);
         }
         _ => {
-            for condition in &conditions.of {
-                session.stage(condition.at);
-                tell(session, &condition.expr);
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= conditions.of@.len(),
+                    session.keeps(start),
+                decreases conditions.of@.len() - i,
+            ))]
+            while i < conditions.of.len() {
+                session.stage(conditions.of[i].at);
+                tell(session, &conditions.of[i].expr);
+                i += 1;
             }
         }
     }
 }
 
 /// Tells the session every connective of an expression.
+#[verus_spec(
+    ensures
+        final(session).keeps(*old(session)),
+    decreases *expr,
+)]
 fn tell(session: &mut Session<'_>, expr: &Expr) {
-    let (what, parts): (_, &[Expr]) = match expr {
-        Expr::Or(_, of) => (Connective::Any, of),
-        Expr::And(_, of) => (Connective::All, of),
-        Expr::Not(_, of) => (Connective::Not, std::slice::from_ref(of)),
-        Expr::Selector { .. } | Expr::Name(_) | Expr::Unread(_) => return,
-    };
-    let places: Vec<ByteSpan> = parts.iter().map(Expr::at).collect();
-    session.connective(expr.at(), what, &places);
-    for part in parts {
-        tell(session, part);
+    match expr {
+        Expr::Or(_, of) => tell_chain(session, expr, Connective::Any, of.as_slice()),
+        Expr::And(_, of) => tell_chain(session, expr, Connective::All, of.as_slice()),
+        Expr::Not(_, of) => {
+            let places = vec![expr_at(of)];
+            session.connective(expr_at(expr), Connective::Not, places.as_slice());
+            tell(session, of);
+        }
+        Expr::Selector { .. } | Expr::Name(_) | Expr::Unread(_) => {}
+    }
+}
+
+/// Tells it those of a chain of one operator.
+#[verus_spec(
+    requires
+        (*expr matches Expr::Or(_, of) && of@ == parts@) || (*expr matches Expr::And(_, of) && of@ == parts@),
+    ensures
+        final(session).keeps(*old(session)),
+    decreases *expr, 0nat,
+)]
+fn tell_chain(session: &mut Session<'_>, expr: &Expr, what: Connective, parts: &[Expr]) {
+    let mut places: Vec<ByteSpan> = Vec::with_capacity(parts.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        places.push(expr_at(&parts[i]));
+        i += 1;
+    }
+    session.connective(expr_at(expr), what, places.as_slice());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            session.keeps(*old(session)),
+            (*expr matches Expr::Or(_, of) && of@ == parts@) || (*expr matches Expr::And(_, of) && of@ == parts@),
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        tell(session, &parts[i]);
+        i += 1;
     }
 }
 
 /// Tells it those of a search: a map is an AND, a list of maps an OR, and `|all` an AND of the
 /// values.
+#[verus_spec(
+    ensures
+        final(session).keeps(*old(session)),
+    decreases *what,
+)]
 fn tell_search(session: &mut Session<'_>, what: &Of) {
     match what {
         Of::Every(at, fields) => {
             if fields.len() > 1 {
-                let places: Vec<ByteSpan> = fields.iter().map(|f| f.at).collect();
-                session.connective(*at, Connective::All, &places);
-            }
-            for field in fields {
-                if field.values.len() > 1 && field.modifiers.iter().any(|m| m.text == "all") {
-                    let places: Vec<ByteSpan> = field.values.iter().map(|v| v.at).collect();
-                    session.connective(field.at, Connective::All, &places);
+                let mut places: Vec<ByteSpan> = Vec::with_capacity(fields.len());
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= fields@.len(),
+                    decreases fields@.len() - i,
+                ))]
+                while i < fields.len() {
+                    places.push(fields[i].at);
+                    i += 1;
                 }
+                session.connective(*at, Connective::All, places.as_slice());
+            }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= fields@.len(),
+                    session.keeps(*old(session)),
+                decreases fields@.len() - i,
+            ))]
+            while i < fields.len() {
+                let field = &fields[i];
+                if field.values.len() > 1 && has_all(&field.modifiers) {
+                    let mut places: Vec<ByteSpan> = Vec::with_capacity(field.values.len());
+                    let mut k = 0;
+                    #[cfg_attr(verus_keep_ghost, verus_spec(
+                        invariant
+                            k <= field.values@.len(),
+                        decreases field.values@.len() - k,
+                    ))]
+                    while k < field.values.len() {
+                        places.push(field.values[k].at);
+                        k += 1;
+                    }
+                    session.connective(field.at, Connective::All, places.as_slice());
+                }
+                i += 1;
             }
         }
         Of::Either(at, items) => {
             if items.len() > 1 {
-                let places: Vec<ByteSpan> = items.iter().map(place).collect();
-                session.connective(*at, Connective::Any, &places);
+                let mut places: Vec<ByteSpan> = Vec::with_capacity(items.len());
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= items@.len(),
+                    decreases items@.len() - i,
+                ))]
+                while i < items.len() {
+                    places.push(place(&items[i]));
+                    i += 1;
+                }
+                session.connective(*at, Connective::Any, places.as_slice());
             }
-            for item in items {
-                tell_search(session, item);
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= items@.len(),
+                    session.keeps(*old(session)),
+                    *what matches Of::Either(_, of) && of@ == items@,
+                decreases items@.len() - i,
+            ))]
+            while i < items.len() {
+                tell_search(session, &items[i]);
+                i += 1;
             }
         }
         Of::Keywords(..) | Of::Unread(_) => {}
     }
 }
 
+/// Whether the modifiers of an entry have `all`.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < modifiers@.len() && (#[trigger] modifiers@[i]).text@ == "all"@,
+)]
+fn has_all(modifiers: &[Word]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= modifiers@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] modifiers@[k]).text@ != "all"@,
+        decreases modifiers@.len() - i,
+    ))]
+    while i < modifiers.len() {
+        if modifiers[i].text.as_str() == "all" {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+verus! {
+
+/// Where an expression is: `Expr::at`, which is not verified.
+spec fn expr_place(of: Expr) -> ByteSpan {
+    match of {
+        Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) | Expr::Unread(at) => at,
+        Expr::Selector { at, .. } => at,
+        Expr::Name(word) => word.at,
+    }
+}
+
+/// Where a part of a search is: `Of::at`, which is not verified.
+spec fn of_place(of: Of) -> ByteSpan {
+    match of {
+        Of::Every(at, _) | Of::Either(at, _) | Of::Keywords(at, _) | Of::Unread(at) => at,
+    }
+}
+
 /// Where the predicate of a search says it is: a map or a list of one is that one.
+spec fn told_place(of: Of) -> ByteSpan
+    decreases of,
+{
+    match of {
+        Of::Every(_, fields) if fields@.len() == 1 => fields@[0].at,
+        Of::Either(_, items) if items@.len() == 1 => told_place(items@[0]),
+        other => of_place(other),
+    }
+}
+
+} // verus!
+
+/// Where an expression is.
+#[verus_spec(r =>
+    ensures
+        r == expr_place(*of),
+)]
+fn expr_at(of: &Expr) -> ByteSpan {
+    match of {
+        Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) | Expr::Unread(at) => *at,
+        Expr::Selector { at, .. } => *at,
+        Expr::Name(word) => word.at,
+    }
+}
+
+/// Where a part of a search is.
+#[verus_spec(r =>
+    ensures
+        r == of_place(*of),
+)]
+fn of_at(of: &Of) -> ByteSpan {
+    match of {
+        Of::Every(at, _) | Of::Either(at, _) | Of::Keywords(at, _) | Of::Unread(at) => *at,
+    }
+}
+
+/// Where the predicate of a search says it is ([`told_place`]).
+#[verus_spec(r =>
+    ensures
+        r == told_place(*of),
+    decreases *of,
+)]
 fn place(of: &Of) -> ByteSpan {
     match of {
-        Of::Every(_, fields) if fields.len() == 1 => fields.first().map_or(of.at(), |f| f.at),
-        Of::Either(_, items) if items.len() == 1 => items.first().map_or(of.at(), place),
-        other => other.at(),
+        Of::Every(_, fields) if fields.len() == 1 => fields[0].at,
+        Of::Either(_, items) if items.len() == 1 => place(&items[0]),
+        other => of_at(other),
     }
 }
 

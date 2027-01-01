@@ -1944,8 +1944,10 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Summarize(aggs, keys) => {
             if super::grouped::tells_groups(keys@, aggs@) {
                 super::grouped::lemma_same_groups(q, was, before, stage);
-            } else {
+            } else if super::picked::picks_rows(keys@, aggs@) {
                 super::picked::lemma_same_picked(q, was, before, stage);
+            } else {
+                super::picked::beside::lemma_same_beside(q, was, before, stage);
             }
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
