@@ -6,7 +6,7 @@
 use vstd::prelude::*;
 
 use super::asks::{
-    Asks, More, Which, asks_of, completed, gives_type, last_hidden, plainly_made, suits,
+    Asks, More, Which, asks_of, completed, gives_type, plainly_made, read_by, suits,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -19,8 +19,9 @@ use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
     Made, aggregate_name, all_differ, all_names, all_suit, columns_so, counts, group_members,
-    is_agg, is_base, key_name, lemma_groups, lemma_is_agg, lemma_one_more_call, made_type,
-    makes_groups, names_first, own_name, said, suits_made, tells_groups, walks_calls, which_of,
+    is_agg, is_base, is_text, key_name, lemma_groups, lemma_is_agg, lemma_one_more_call, made_type,
+    makes_groups, names_first, own_name, reads_from, said, suits_made, tells_groups, walks_calls,
+    which_of,
 };
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Expr, Gives, Item, Of, Says, Stage, Stands};
@@ -379,26 +380,25 @@ impl Kql<'_> {
                     Some((_, ty)) => *ty,
                     None => Type::Unknown,
                 };
+                proof_decl! { let ghost mut from: Option<Term> = None; }
                 let gathers = matches!(asks.which, Which::List | Which::Set);
                 let (agg, ty) = if suits(asks.which, ty) && (table.order.is_empty() || !gathers) {
-                    let of = match value {
-                        Some((of, _)) => Some(of),
-                        None => None,
-                    };
-                    let agg = plainly_made(asks.which, name, of, asks.most, asks.stated);
+                    let text = matches!(ty, Type::Str);
+                    let of = read_by(asks.which, value);
+                    proof_decl! { let ghost read = of; }
+                    let agg = plainly_made(asks.which, name, text, of, asks.most, asks.stated);
+                    proof! { from = read; }
                     if gathers {
                         more.lists.push(name.to_owned());
                     }
                     (agg, gives_type(asks.which, ty))
                 } else {
-                    let bare = meets.is_some() || keys.is_empty();
                     more.shaped(
                         (self.s.followed(), self.s.place(asks.call.at), self.s.via()),
                         &asks,
-                        (name, n),
+                        name,
                         value,
                         &table.order,
-                        bare,
                     )
                 };
                 proof_decl! { let ghost base = agg.formal(); }
@@ -414,15 +414,15 @@ impl Kql<'_> {
                     assert forall|j: int| 0 <= j < n implies calls[j] == #[trigger] sofar[j] by {}
                     assert(calls[n as int] == one);
                     if plain && suits_made(one, aggs@[n as int]) {
-                        let of = match one.value { Some(of) => Some(of.0), None => None };
-                        assert(is_base(base, name@, asks.which, of, asks.said().most));
+                        assert(reads_from(asks.which, one, from));
+                        assert(is_base(base, name@, asks.which, is_text(one), from, asks.said().most));
                         assert(dressed(agg.formal(), dressed_of));
                         if let Some(p) = one.meets {
                             assert(put_in(base, "where"@, p.formal(), dressed_of));
                         } else {
                             assert(base == dressed_of);
                         }
-                        lemma_is_agg(base, dressed_of, agg.formal(), name@, e, one);
+                        lemma_is_agg(base, dressed_of, agg.formal(), name@, e, one, from);
                     }
                     if forall|j: int| 0 <= j < n + 1 ==> suits_made(#[trigger] calls[j], aggs@[j]) {
                         assert forall|j: int| 0 <= j < n implies suits_made(#[trigger] sofar[j], aggs@[j]) by {
@@ -440,12 +440,11 @@ impl Kql<'_> {
             let ghost (given, typed) = (by@, columns@);
             let ghost told = each_of@.map_values(|a: Aggregate| a.formal());
         }
-        let More { set, hidden, lists } = more;
-        let each_of = last_hidden(each_of, &hidden);
+        let More { set, lists } = more;
         let plan = table
             .plan
             .group(Keys::by(by, MissingKey::Same), each_of, OnEmpty::Row);
-        let plan = completed(plan, set, &hidden);
+        let plan = completed(plan, set);
         let mut r = Table::new(plan, columns, false);
         proof_decl! { let ghost bare = r; }
         let mut i = 0;

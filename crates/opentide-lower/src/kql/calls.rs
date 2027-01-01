@@ -1729,6 +1729,65 @@ proof fn lemma_coalesce_blank(
     lemma_comes_through(w, x, next_f, given, at, parts, more);
 }
 
+/// A value, but null for the empty text.
+pub(in crate::kql) open spec fn no_empty(v: Value) -> Value {
+    if v == Value::Str(Seq::empty()) {
+        Value::Missing
+    } else {
+        v
+    }
+}
+
+/// The same of what may come.
+pub(in crate::kql) open spec fn without_empty(may: Comes) -> Comes {
+    |f: Fate<Value>|
+        exists|g: Fate<Value>| #[trigger]
+            may(g) && f == match g {
+                Ok(v) => Ok::<Value, Stop>(no_empty(v)),
+                Err(stop) => Err(stop),
+            }
+}
+
+/// Whether a term is another but for the empty text, of which it is null.
+pub(in crate::kql) open spec fn passes_over(r: Term, of: Term) -> bool {
+    forall|w: World, at: Scope, may: Comes| #[trigger]
+        worth_any(w, of, at, may) ==> worth_any(w, r, at, without_empty(may))
+}
+
+/// `coalesce` of one value, that skips texts of nothing.
+proof fn lemma_passes_over(w: World, r: Term, a: Term, at: Scope, may: Comes)
+    requires
+        made_call(r, coalescing(true), seq![a]),
+        worth_any(w, a, at, may),
+    ensures
+        worth_any(w, r, at, without_empty(may)),
+{
+    let f = coalescing(true);
+    let (all, more) = (seq![may], without_empty(may));
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(all, called(w.env, f, false))(out) implies more(out) by {
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(all, fates) && out == match in_order(fates) {
+                Ok(values) => called(w.env, f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        lemma_each(fates.len(), |i: int| fates[i]);
+        assert(all[0](fates[0]));
+        assert(may(fates[0]));
+        if let Ok(values) = in_order(fates) {
+            assert(fates[0] == Ok::<Value, Stop>(values[0]));
+            lemma_coalesced_value(w.env, values, true);
+            lemma_kept_step(values, true);
+            assert(values.drop_first() =~= Seq::<Value>::empty());
+            lemma_kept_of_none(true);
+        } else {
+            reveal_with_fuel(opentide_semantics::env::each, 2);
+        }
+    }
+    assert forall|i: int| 0 <= i < 1 implies worth_any(w, #[trigger] seq![a][i], at, all[i]) by {}
+    lemma_comes_through(w, r, f, seq![a], at, all, more);
+}
+
 /// A call of `coalesce`.
 proof fn lemma_made_coalesce(r: Term, args: Seq<Term>)
     requires
@@ -2336,6 +2395,29 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
     } else {
         of
     }
+}
+
+/// A value, or none where it is the empty text, which `min` passes over.
+#[verus_spec(r =>
+    ensures
+        passes_over(r, of),
+)]
+pub(super) fn unless_empty(of: Term) -> Term {
+    proof_decl! { let ghost a = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let named = Term::call("coalesce", args);
+    proof_decl! { let ghost first = named; }
+    let r = named.with("empty", true);
+    proof! {
+        assert(given =~= seq![a]);
+        lemma_made_coalesce_empty(first, r, given);
+        assert forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, a, at, may)
+            implies worth_any(w, r, at, without_empty(may)) by {
+            lemma_passes_over(w, r, a, at, may);
+        }
+    }
+    r
 }
 
 /// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic

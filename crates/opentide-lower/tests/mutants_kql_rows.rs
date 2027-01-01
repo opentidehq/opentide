@@ -96,14 +96,13 @@ fn only_the_least_of_strings_passes_over_the_empty_one() {
 /// keys. Nothing else is read that way.
 #[test]
 fn a_string_of_no_row_is_empty() {
-    let twice = r#"{"call":"coalesce","args":[{"call":"coalesce""#;
-    for (query, doubled) in [
-        ("T | summarize m = max(tostring(a))", true),
-        ("T | summarize m = max(tostring(a)) by k", false),
-        ("T | summarize m = maxif(tostring(a), b) by k", true),
+    for query in [
+        "T | summarize m = max(tostring(a))",
+        "T | summarize m = max(tostring(a)) by k",
+        "T | summarize m = maxif(tostring(a), b) by k",
     ] {
         let made = module(query);
-        assert_eq!(made.contains(twice), doubled, "{query}: {made}");
+        assert!(made.contains(r#","empty":"""#), "{query}: {made}");
     }
     let number = module("T | summarize s = strlen(tostring(count()))");
     assert!(

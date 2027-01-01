@@ -346,7 +346,8 @@ pub(in crate::kql) open spec fn one_value(
             },
         )
     } else if name == "min"@ || name == "minif"@ || name == "max"@ || name == "maxif"@ {
-        let of = if ty == Type::Str {
+        // The empty text is the least, so that the greatest is the same with it or without.
+        let of = if ty == Type::Str && (name == "min"@ || name == "minif"@) {
             filled_at(xs, rows)
         } else {
             values

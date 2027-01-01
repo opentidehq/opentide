@@ -291,6 +291,11 @@ pub(super) proof fn lemma_told_rows(
                 rows_at(bare_rows(rows), groups[g].rows),
                 #[trigger] said[g][k],
             ),
+        forall|g: int, k: int|
+            0 <= g < groups.len() && 0 <= k < own.len() && item_type(
+                on_row(q, t, Seq::empty()),
+                aggregates_of(s)[k],
+            ) == Type::Str ==> !(one(#[trigger] said[g][k]) is Missing),
         forall|g: int|
             0 <= g < groups.len() ==> (#[trigger] out[g]).row == told_row(
                 all_names(keys_of(s), aggregates_of(s)).take(keys_of(s).len() as int),
@@ -391,6 +396,9 @@ pub(super) proof fn lemma_told_row(
                 aggregates_of(s),
             )[keys_of(s).len() + k],
         said.len() == own.len(),
+        forall|k: int|
+            0 <= k < own.len() && item_type(on_row(q, t, Seq::empty()), aggregates_of(s)[k])
+                == Type::Str ==> !(one(#[trigger] said[k]) is Missing),
         keyed.len() == rows.len(),
         forall|i: int| 0 <= i < rows.len() ==> is_good(q, t, keys_of(s))(#[trigger] rows[i].row),
         forall|i: int|
@@ -451,19 +459,27 @@ pub(super) proof fn lemma_told_row(
         (mine + said)[c],
     ) is Missing) by {
         if c >= keys.len() {
-            lemma_no_text(q, t, s, c - keys.len());
+            let k = c - keys.len();
+            assert(u.columns[c].1 == item_type(on_row(q, t, Seq::empty()), aggs[k]));
+            assert((mine + said)[c] == said[k]);
         }
     }
     lemma_row_fits(q, u, names, mine + said);
 }
 
-/// What an aggregate gives of a value of a type that suits it is no text.
-proof fn lemma_no_text(q: Asked, t: Tabled, s: Stage, n: int)
+/// An aggregate is given values of a type that suits it, and gives a text only of texts.
+proof fn lemma_suited(q: Asked, t: Tabled, s: Stage, n: int)
     requires
         covers_groups(q, t, keys_of(s), aggregates_of(s)),
         0 <= n < aggregates_of(s).len(),
     ensures
-        item_type(on_row(q, t, Seq::empty()), aggregates_of(s)[n]) != Type::Str,
+        item_type(on_row(q, t, Seq::empty()), aggregates_of(s)[n]) == Type::Str ==> reads_texts(
+            q,
+            t,
+            item_value(aggregates_of(s)[n]),
+        ) && (said(item_value(aggregates_of(s)[n]))->0.which is Min || said(
+            item_value(aggregates_of(s)[n]),
+        )->0.which is Max),
         fits_type(
             said(item_value(aggregates_of(s)[n]))->0.which,
             read_type(on_row(q, t, Seq::empty()), item_value(aggregates_of(s)[n])),
@@ -740,6 +756,7 @@ proof fn lemma_one_given(
         read[n] == reads_what(q, t, item_value(aggregates_of(s)[n])),
         whole[n] == reads_where(q, t, item_value(aggregates_of(s)[n])),
         is_read(own[n], item_value(aggregates_of(s)[n]), made),
+        is_text(made) == reads_texts(q, t, item_value(aggregates_of(s)[n])),
         is_whole(made, item_value(aggregates_of(s)[n])),
         forall|i: int|
             0 <= i < rows.len() ==> has_its_own(
@@ -758,6 +775,9 @@ proof fn lemma_one_given(
             rows_at(bare_rows(rows), of.rows),
             values_told(w, rows, few, own, read, whole, of, out)[n],
         ),
+        item_type(on_row(q, t, Seq::empty()), aggregates_of(s)[n]) == Type::Str ==> !(one(
+            values_told(w, rows, few, own, read, whole, of, out)[n],
+        ) is Missing),
 {
     lemma_values_told(w, rows, few, own, read, whole, of, out);
     let v = values_told(w, rows, few, own, read, whole, of, out)[n];
@@ -786,6 +806,12 @@ proof fn lemma_rows_given(
         sees(q, w),
         own.len() == aggregates_of(s).len(),
         calls.len() == own.len(),
+        forall|k: int|
+            0 <= k < calls.len() ==> is_text(#[trigger] calls[k]) == reads_texts(
+                q,
+                t,
+                item_value(aggregates_of(s)[k]),
+            ),
         read == Seq::new(own.len(), |k: int| reads_what(q, t, item_value(aggregates_of(s)[k]))),
         whole == Seq::new(own.len(), |k: int| reads_where(q, t, item_value(aggregates_of(s)[k]))),
         forall|k: int|
@@ -864,7 +890,9 @@ proof fn lemma_rows_given(
         items[n],
         rows_at(bare_rows(rows), groups[g].rows),
         #[trigger] told[g][n],
-    ) by {
+    ) && (item_type(on_row(q, t, Seq::empty()), items[n]) == Type::Str ==> !(one(
+        told[g][n],
+    ) is Missing)) by {
         lemma_members_are(w, by, values, rows, groups, g);
         lemma_own_of(q, t, rows, items, n);
         lemma_one_given(q, t, s, calls[n], w, few, own, read, whole, rows, groups[g], out[g], n);
@@ -915,6 +943,12 @@ proof fn lemma_out_given(
         same_table(row0, rowb),
         had_room(k0, after),
         made.len() == keys_of(s).len(),
+        forall|k: int|
+            0 <= k < calls.len() ==> is_text(#[trigger] calls[k]) == reads_texts(
+                q,
+                t,
+                item_value(aggregates_of(s)[k]),
+            ),
         sees(q, w),
         bare(at),
         by.terms.len() == made.len(),
@@ -993,6 +1027,68 @@ proof fn lemma_out_given(
     lemma_rows_given(q, t, s, calls, w, by, own, read, whole, rows, groups, out);
 }
 
+/// The walk knows which aggregates read texts, whatever rows there are.
+proof fn lemma_texts_known(
+    k0: Kql,
+    row0: Row,
+    mid: Kql,
+    row1: Row,
+    rowb: Row,
+    after: Kql,
+    row2: Row,
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    made: Seq<(Term, Type)>,
+    calls: Seq<Made>,
+    w: World,
+)
+    requires
+        covers_groups(q, t, keys_of(s), aggregates_of(s)),
+        walks_terms(k0, row0, mid, row1, values_in(keys_of(s)), made),
+        walks_calls(mid, rowb, after, row2, values_in(aggregates_of(s)), calls),
+        same_table(row0, rowb),
+        reads_table(k0, row0, q, t),
+        had_room(k0, after),
+        sees(q, w),
+    ensures
+        forall|k: int|
+            0 <= k < calls.len() ==> is_text(#[trigger] calls[k]) == reads_texts(
+                q,
+                t,
+                item_value(aggregates_of(s)[k]),
+            ),
+{
+    let (keys, items) = (keys_of(s), aggregates_of(s));
+    let shape = on_row(q, t, Seq::empty());
+    let row = choose|row: Record|
+        fits_row(q, t, row) && #[trigger] covers_row(on_row(q, t, row), shape, keys, items);
+    let here = Scope {
+        row,
+        of: Map::empty(),
+        params: Map::empty(),
+        elements: Map::empty(),
+        site: opentide_semantics::env::Site { run: arbitrary(), way: Seq::empty() },
+    };
+    lemma_keys_mean(k0, row0, mid, row1, keys, made, q, t, row, w, here);
+    lemma_calls_mean(mid, rowb, after, row2, items, calls, q, t, row, w, here);
+    assert forall|k: int| 0 <= k < calls.len() implies is_text(#[trigger] calls[k]) == reads_texts(
+        q,
+        t,
+        item_value(items[k]),
+    ) by {
+        let e = item_value(items[k]);
+        assert(values_in(items)[k] == e);
+        assert(is_whole(calls[k], values_in(items)[k]));
+        assert(means_call(calls[k], on_row(q, t, row), w, here, values_in(items)[k]));
+        assert(covers_call(on_row(q, t, row), shape, values_in(items)[k]));
+        if let Some(x) = read_of(e) {
+            assert(covers_read(on_row(q, t, row), shape, said(e)->0.which, x));
+            assert(crate::kql::frame::means_term(calls[k].value->0, on_row(q, t, row), w, here, x));
+        }
+    }
+}
+
 /// Such a `group` gives what the stage allows, at one place.
 pub(super) proof fn lemma_groups_here(
     k0: Kql,
@@ -1044,6 +1140,7 @@ pub(super) proof fn lemma_groups_here(
     if let means_as::Plan::Group { input, names: said, keys: by, aggs: own, on_empty, .. } = p {
         let read = Seq::new(own.len(), |k: int| reads_what(q, t, item_value(items[k])));
         let whole = Seq::new(own.len(), |k: int| reads_where(q, t, item_value(items[k])));
+        lemma_texts_known(k0, row0, mid, row1, rowb, after, row2, q, t, s, made, calls, w);
         lemma_calls_read(
             k0,
             row0,
@@ -1191,6 +1288,7 @@ proof fn lemma_groups_said(
         0 <= n < aggregates_of(s).len(),
         sees(q, w),
         is_read(a, item_value(aggregates_of(s)[n]), made),
+        is_text(made) == reads_texts(q, t, item_value(aggregates_of(s)[n])),
         is_whole(made, item_value(aggregates_of(s)[n])),
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
         forall|i: int|
@@ -1210,9 +1308,12 @@ proof fn lemma_groups_said(
         ),
     ensures
         may_say(q, t, aggregates_of(s)[n], rows_at(bare_rows(rows), members), v),
+        item_type(on_row(q, t, Seq::empty()), aggregates_of(s)[n]) == Type::Str ==> !(one(
+            v,
+        ) is Missing),
 {
     let items = aggregates_of(s);
-    lemma_no_text(q, t, s, n);
+    lemma_suited(q, t, s, n);
     assert(aggregate_name(items[n]) is Some);
     lemma_covered_said(items[n]);
     lemma_said_of(q, t, items[n], a, made, rows, members, v);

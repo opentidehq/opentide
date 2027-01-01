@@ -5,22 +5,23 @@
 
 use vstd::prelude::*;
 
-use super::columns::list_of;
-use super::summarize::named_as;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::Via;
 use crate::form::{Agg, Aggregate, Constant, From, Json, Limit, Plan, Term, under};
-use crate::kql::aggregate::{always_text, made_of};
+use crate::kql::aggregate::made_of;
+use crate::kql::calls::unless_empty;
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    argument_at, collects, fits_type, is_base, is_most, limit_at, most_held, result_type, said,
-    which_of,
+    Made, argument_at, collects, fits_type, is_base, is_most, limit_at, most_held, reads_from,
+    result_type, said, which_of,
 };
 use crate::kql::tree::{Argument, Call, Expr, Of, Says, Stands};
 use crate::kql::types::Type;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{by_whom, lemma_count};
+#[cfg(verus_keep_ghost)]
+use crate::made::put_in;
 use crate::profile::Profile;
 use crate::words::{Dir, Place};
 use opentide_core::ByteSpan;
@@ -234,7 +235,7 @@ pub(in crate::kql) fn suits(which: Which, ty: Type) -> bool {
         Which::List | Which::Set => !ty.is_loose(),
         Which::Sum => ty.is_number(),
         Which::Min | Which::Max => {
-            ty.is_number() || matches!(ty, Type::Time) || matches!(ty, Type::Span)
+            ty.is_number() || matches!(ty, Type::Time | Type::Span | Type::Str)
         }
     }
 }
@@ -299,11 +300,12 @@ pub(in crate::kql) fn off_by(percent: f64) -> Json {
     requires
         which is Rows == value is None,
     ensures
-        is_base(r.formal(), column@, which, value, most as nat),
+        is_base(r.formal(), column@, which, text, value, most as nat),
 )]
 pub(in crate::kql) fn plainly_made(
     which: Which,
     column: &str,
+    text: bool,
     value: Option<Term>,
     most: u32,
     stated: bool,
@@ -320,19 +322,52 @@ pub(in crate::kql) fn plainly_made(
         Which::List => Aggregate::new(column, Agg::List(of)).with("max", limited(most, stated)),
         Which::Set => Aggregate::new(column, Agg::Set(of)).with("max", limited(most, stated)),
         Which::Sum => Aggregate::new(column, Agg::Sum(of)).with("empty", 0_u32),
-        Which::Min => Aggregate::new(column, Agg::Min(of)),
-        Which::Max => Aggregate::new(column, Agg::Max(of)),
+        Which::Min => or_no_text(Aggregate::new(column, Agg::Min(of)), text),
+        Which::Max => or_no_text(Aggregate::new(column, Agg::Max(of)), text),
     }
 }
 
-/// What a `summarize` has beside its aggregates, where one of them asks for more: a value of
-/// it that the stage makes after the group, of a column that no one sees.
+/// An aggregate that gives the empty text where it has no value, if it is of texts.
+#[verus_spec(r =>
+    ensures
+        if text {
+            put_in(agg.formal(), "empty"@, opentide_semantics::json::Json::Str(Seq::empty()), r.formal())
+        } else {
+            r == agg
+        },
+)]
+fn or_no_text(agg: Aggregate, text: bool) -> Aggregate {
+    if text {
+        proof! {
+            reveal_strlit("");
+            assert(""@ =~= Seq::<char>::empty());
+        }
+        agg.with("empty", "")
+    } else {
+        agg
+    }
+}
+
+/// What an aggregate reads of its value: the least of texts passes over the empty ones.
+#[verus_spec(r =>
+    ensures
+        reads_from(which, Made { meets: None, value }, r),
+)]
+pub(in crate::kql) fn read_by(which: Which, value: Option<(Term, Type)>) -> Option<Term> {
+    let (of, ty) = value?;
+    Some(if matches!(which, Which::Min) && matches!(ty, Type::Str) {
+        unless_empty(of)
+    } else {
+        of
+    })
+}
+
+/// What a `summarize` has beside its aggregates, where one of them asks for more: a column that
+/// the stage makes after the group of what it gives.
 #[verus_verify]
 pub(in crate::kql) struct More {
     /// The columns made after the group.
     pub(in crate::kql) set: Vec<(String, Term)>,
-    /// The aggregates that they read, which the stage drops.
-    pub(in crate::kql) hidden: Vec<String>,
     /// The columns that have a list as it came.
     pub(in crate::kql) lists: Vec<String>,
 }
@@ -347,7 +382,6 @@ impl More {
     pub(in crate::kql) fn none() -> Self {
         Self {
             set: Vec::new(),
-            hidden: Vec::new(),
             lists: Vec::new(),
         }
     }
@@ -360,66 +394,40 @@ impl More {
         &mut self,
         (profile, place, via): (&Profile, ByteSpan, &[Via]),
         asks: &Asks<'_>,
-        (column, number): (&str, usize),
+        column: &str,
         value: Option<(Term, Type)>,
         order: &[(String, Dir, Place)],
-        bare: bool,
     ) -> (Aggregate, Type) {
         let value = value.unwrap_or_else(|| (Term::row(), Type::Unknown));
         let most = Some(limited(asks.most, asks.stated));
-        let hidden = format!("agg::{}", number + 1);
-        let (agg, term, ty) = made_of(profile, asks.which, &hidden, value, most, order);
-        let term = always_text(term, ty, bare);
+        let (agg, term, ty) = made_of(profile, asks.which, column, value, most, order);
         if under(term.draft(), "field").is_some() {
             if matches!(asks.which, Which::List | Which::Set) {
                 self.lists.push(column.to_owned());
             }
-            return (agg.with("name", column), ty);
+            return (agg, ty);
         }
         self.set.push((column.to_owned(), term.at(place, via)));
-        self.hidden.push(hidden);
         (agg, ty)
     }
 }
 
-/// The aggregates with the hidden ones at the end.
-#[verus_spec(r =>
-    ensures
-        hidden@.len() == 0 ==> r@ == aggs@,
-)]
-pub(in crate::kql) fn last_hidden(aggs: Vec<Aggregate>, hidden: &[String]) -> Vec<Aggregate> {
-    if hidden.is_empty() {
-        return aggs;
-    }
-    apart(aggs, hidden)
-}
-
-// unproved(pending #5243)
-#[verus_verify(external_body)]
-fn apart(aggs: Vec<Aggregate>, hidden: &[String]) -> Vec<Aggregate> {
-    let (last, mut first): (Vec<_>, Vec<_>) = aggs
-        .into_iter()
-        .partition(|agg| hidden.iter().any(|name| named_as(agg, name)));
-    first.extend(last);
-    first
-}
-
-/// The group with the columns that are made after it, and without those it hides.
+/// The group with the columns that are made of it after, in their place.
 #[verus_spec(r =>
     ensures
         set@.len() == 0 ==> r.formal() == plan.formal(),
 )]
-pub(in crate::kql) fn completed(plan: Plan, set: Vec<(String, Term)>, hidden: &[String]) -> Plan {
+pub(in crate::kql) fn completed(plan: Plan, set: Vec<(String, Term)>) -> Plan {
     if set.is_empty() {
         return plan;
     }
-    filled(plan, set, hidden)
+    filled(plan, set)
 }
 
 // unproved(pending #5243)
 #[verus_verify(external_body)]
-fn filled(plan: Plan, set: Vec<(String, Term)>, hidden: &[String]) -> Plan {
-    plan.map(set).with("drop", list_of(hidden))
+fn filled(plan: Plan, set: Vec<(String, Term)>) -> Plan {
+    plan.map(set)
 }
 
 verus! {
@@ -427,7 +435,7 @@ verus! {
 impl More {
     /// Whether the aggregates say it all.
     pub(in crate::kql) open spec fn is_none(self) -> bool {
-        self.set@.len() == 0 && self.hidden@.len() == 0
+        self.set@.len() == 0
     }
 }
 

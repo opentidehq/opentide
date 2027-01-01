@@ -433,22 +433,14 @@ fn an_aggregate_has_its_value_its_test_and_its_limit() {
     assert!(!aggs("count_distinct(AppId)").contains("estimate"));
 }
 
-/// Of a key, the least of no text is the empty text, which the stage makes after its group. It reads the
-/// least from an aggregate of its own, last in the group, that no one sees.
+/// Of a key, the least of no text is the empty text, and the aggregate says so itself.
 #[test]
-fn the_least_text_is_made_after_the_group() {
+fn the_least_text_is_made_by_the_group_alone() {
     let made = module("SigninLogs | summarize x = min(AppId), n = count() by UserId");
-    let (n, hidden) = (
-        made.find("\"name\":\"n\""),
-        made.find("\"name\":\"agg::1\""),
-    );
-    assert!(n.is_some() && n < hidden, "{made}");
-    for part in [
-        "\"set\":[[\"x\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"agg::1\"},{\"const\":\"\"}],\"at\":[27,37]}]]",
-        "\"drop\":[\"agg::1\"]",
-    ] {
-        assert!(made.contains(part), "{part}: {made}");
-    }
+    let least = r#"{"name":"x","agg":"min","of":{"call":"coalesce","args":[{"field":"AppId","at":[31,36]}],"empty":true},"empty":"""#;
+    assert!(made.contains(least), "{made}");
+    assert!(!made.contains("agg::"), "{made}");
+    assert!(!made.contains(r#"[["x","#), "{made}");
 }
 
 /// `mv-expand` makes a row of each element of its lists, side by side, under the names that the

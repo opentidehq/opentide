@@ -33,6 +33,7 @@ use super::super::types::Type;
 use super::told::is_good;
 use super::*;
 use crate::form::{Agg, Constant, Predicate, Term, Value as _};
+use crate::kql::calls::{no_empty, passes_over, without_empty};
 use crate::made::nodes::{aggregate_json, lemma_aggregate_says, says_aggregate};
 use crate::made::{dressed, put_in, says, says_term};
 use crate::told::exact::{comes_to, may_be};
@@ -219,7 +220,8 @@ pub(in crate::kql) open spec fn fits_type(which: Which, ty: Type) -> bool {
         Which::Rows | Which::Distinct | Which::Near => true,
         Which::List | Which::Set => !loose(ty),
         Which::Sum => number_type(ty),
-        Which::Min | Which::Max => number_type(ty) || ty == Type::Time || ty == Type::Span,
+        Which::Min | Which::Max => number_type(ty) || ty == Type::Time || ty == Type::Span || ty
+            == Type::Str,
     }
 }
 
@@ -532,12 +534,33 @@ pub(super) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
     }
 }
 
+/// Whether an aggregate reads texts, by the columns alone.
+pub(super) open spec fn reads_texts(q: Asked, t: Tabled, e: Expr) -> bool {
+    read_type(on_row(q, t, Seq::empty()), e) == Type::Str
+}
+
+/// A value as it reads it: the least of texts passes over the empty ones.
+pub(super) open spec fn read_as(which: Which, text: bool, v: Value) -> Value {
+    if which is Min && text {
+        no_empty(v)
+    } else {
+        v
+    }
+}
+
 /// What it reads of each.
 pub(super) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
     spec_fn(Record) -> Value,
 > {
     match read_of(e) {
-        Some(x) => Some(|row: Record| value_at(q, t, said(e)->0.which, x, row)),
+        Some(x) => Some(
+            |row: Record|
+                read_as(
+                    said(e)->0.which,
+                    reads_texts(q, t, e),
+                    value_at(q, t, said(e)->0.which, x, row),
+                ),
+        ),
         None => None,
     }
 }
@@ -653,7 +676,7 @@ pub(super) proof fn lemma_value_given(
         covers_call(on_row(q, t, here.row), on_row(q, t, Seq::empty()), e),
         means_call(made, on_row(q, t, here.row), w, here, e),
         read_of(e) is Some,
-        made.value matches Some(of) && says_term(of.0.formal(), x),
+        reads_term(said(e)->0.which, made, x),
     ensures
         reads_what(q, t, e) matches Some(f) && term_gives(w, x, here, f(here.row)),
         ({
@@ -673,16 +696,46 @@ pub(super) proof fn lemma_value_given(
     assert(gives_one(which, may, v));
     assert(means_term(made.value->0, here_q, w, here, of));
     assert(worth_any(w, (made.value->0).0, here, may));
-    assert(comes(w, x, here, may));
+    let text = reads_texts(q, t, e);
+    assert((made.value->0).1 == read_type(on_row(q, t, Seq::empty()), e));
+    let from = choose|from: Term| #[trigger]
+        reads_from(which, made, Some(from)) && says_term(from.formal(), x);
+    let more = if which is Min && text {
+        without_empty(may)
+    } else {
+        may
+    };
+    assert(worth_any(w, from, here, more));
+    assert(comes(w, x, here, more));
+    let u0 = read_as(which, text, v);
+    assert forall|f: Fate<Value>| #[trigger] more(f) implies f == Ok::<Value, Stop>(u0) by {
+        if which is Min && text {
+            let g = choose|g: Fate<Value>| #[trigger]
+                may(g) && f == match g {
+                    Ok(v) => Ok::<Value, Stop>(no_empty(v)),
+                    Err(stop) => Err(stop),
+                };
+            assert(may(g));
+        }
+    }
     reveal(comes);
     reveal(term_gives);
     assert forall|there: Scope| #[trigger] alike(there, here) implies (term(w, x, there) matches Ok(
         u,
-    ) && u == v) by {
-        assert(may(term(w, x, there)));
+    ) && u == u0) by {
+        assert(more(term(w, x, there)));
     }
     assert(alike(here, here));
-    assert(may(term(w, x, here)));
+    assert(more(term(w, x, here)));
+    if which is Min && text {
+        let f = term(w, x, here);
+        let g = choose|g: Fate<Value>| #[trigger]
+            may(g) && f == match g {
+                Ok(v) => Ok::<Value, Stop>(no_empty(v)),
+                Err(stop) => Err(stop),
+            };
+        assert(may(g));
+    }
 }
 
 // ------------------------------------------------------------------ what a module says
@@ -713,6 +766,7 @@ pub(in crate::kql) open spec fn is_base(
     j: formal::Json,
     column: Text,
     which: Which,
+    text: bool,
     value: Option<Term>,
     most: nat,
 ) -> bool {
@@ -722,32 +776,59 @@ pub(in crate::kql) open spec fn is_base(
         Which::List | Which::Set => exists|v: formal::Json|
             is_most(v, most) && #[trigger] put_in(base, "max"@, v, j),
         Which::Sum => put_in(base, "empty"@, formal::Json::Int(0), j),
+        Which::Min | Which::Max => if text {
+            put_in(base, "empty"@, formal::Json::Str(Seq::empty()), j)
+        } else {
+            j == base
+        },
         _ => j == base,
     }
 }
 
-/// The value that one made so reads, where it reads one.
-pub(in crate::kql) open spec fn value_of(made: Made) -> Option<Term> {
-    match made.value {
-        Some(of) => Some(of.0),
-        None => None,
+/// Whether what the walk made of its value is a text.
+pub(in crate::kql) open spec fn is_text(made: Made) -> bool {
+    made.value matches Some(of) && of.1 == Type::Str
+}
+
+/// Whether a term is what one made so reads: its value, where it has one, and of the least of
+/// texts that value but for the empty text.
+pub(in crate::kql) open spec fn reads_from(which: Which, made: Made, from: Option<Term>) -> bool {
+    match (made.value, from) {
+        (Some(of), Some(from)) => if which is Min && of.1 == Type::Str {
+            passes_over(from, of.0)
+        } else {
+            from == of.0
+        },
+        (None, None) => true,
+        _ => false,
     }
+}
+
+/// The same of the term of a module.
+pub(in crate::kql) open spec fn reads_term(which: Which, made: Made, x: means_as::Term) -> bool {
+    exists|from: Term| #[trigger] reads_from(which, made, Some(from)) && says_term(from.formal(), x)
+}
+
+/// What one so made is before its condition and its place.
+pub(in crate::kql) open spec fn is_first(
+    j: formal::Json,
+    column: Text,
+    e: Expr,
+    made: Made,
+) -> bool {
+    let s = said(e)->0;
+    exists|from: Option<Term>| #[trigger]
+        reads_from(s.which, made, from) && is_base(j, column, s.which, is_text(made), from, s.most)
 }
 
 /// The same with its condition, where it has one, and with its place.
 pub(in crate::kql) open spec fn is_agg(j: formal::Json, column: Text, e: Expr, made: Made) -> bool {
-    let s = said(e)->0;
-    let value = value_of(made);
     match made.meets {
         None => exists|base: formal::Json| #[trigger]
-            is_base(base, column, s.which, value, s.most) && dressed(j, base),
+            is_first(base, column, e, made) && dressed(j, base),
         Some(p) => exists|base: formal::Json, bare: formal::Json| #[trigger]
-            is_base(base, column, s.which, value, s.most) && #[trigger] put_in(
-                base,
-                "where"@,
-                p.formal(),
-                bare,
-            ) && dressed(j, bare),
+            is_first(base, column, e, made) && #[trigger] put_in(base, "where"@, p.formal(), bare)
+                && dressed(j, bare),
     }
 }
 
@@ -759,9 +840,11 @@ pub(in crate::kql) proof fn lemma_is_agg(
     column: Text,
     e: Expr,
     made: Made,
+    from: Option<Term>,
 )
     requires
-        is_base(base, column, said(e)->0.which, value_of(made), said(e)->0.most),
+        reads_from(said(e)->0.which, made, from),
+        is_base(base, column, said(e)->0.which, is_text(made), from, said(e)->0.most),
         match made.meets {
             Some(p) => put_in(base, "where"@, p.formal(), bare),
             None => bare == base,
@@ -770,8 +853,7 @@ pub(in crate::kql) proof fn lemma_is_agg(
     ensures
         is_agg(j, column, e, made),
 {
-    let s = said(e)->0;
-    assert(is_base(base, column, s.which, value_of(made), s.most));
+    assert(is_first(base, column, e, made));
     if let Some(p) = made.meets {
         assert(put_in(base, "where"@, p.formal(), bare) && dressed(j, bare));
     }
@@ -807,9 +889,15 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
     }
     &&& collects(s.which) ==> a.max == Some(means_as::Choice::Set(s.most)) && a.empty is None
     &&& s.which is Sum ==> a.empty == Some(Value::Int(0))
-    &&& s.which is Min || s.which is Max ==> a.empty == Some(Value::Missing)
+    &&& s.which is Min || s.which is Max ==> a.empty == Some(
+        if is_text(made) {
+            Value::Str(Seq::empty())
+        } else {
+            Value::Missing
+        },
+    )
     &&& match (made.value, a.of) {
-        (Some(of), Some(x)) => says_term(of.0.formal(), x),
+        (Some(_), Some(x)) => reads_term(s.which, made, x),
         (None, None) => true,
         _ => false,
     }
@@ -883,13 +971,13 @@ pub(super) proof fn lemma_agg_read(
     letters!["count" "distinct" "list" "set" "sum" "min" "max" "avg" "stdev" "variance"
         "percentile" "first" "last" "any" "missing"];
     let s = said(e)->0;
-    let value = value_of(made);
-    let agg = agg_of(s.which, value);
-    lemma_base_has(column, agg);
     lemma_aggregate_says(j, a);
+    assert(Seq::<char>::empty() != "missing"@) by {
+        assert("missing"@.len() == 7);
+    }
     reveal(form::agg);
     let base = choose|base: formal::Json| #[trigger]
-        is_base(base, column, s.which, value, s.most) && match made.meets {
+        is_first(base, column, e, made) && match made.meets {
             None => dressed(j, base),
             Some(p) => exists|bare: formal::Json| #[trigger]
                 put_in(base, "where"@, p.formal(), bare) && dressed(j, bare),
@@ -899,6 +987,17 @@ pub(super) proof fn lemma_agg_read(
         Some(p) => choose|bare: formal::Json| #[trigger]
             put_in(base, "where"@, p.formal(), bare) && dressed(j, bare),
     };
+    let value = choose|from: Option<Term>| #[trigger]
+        reads_from(s.which, made, from) && is_base(
+            base,
+            column,
+            s.which,
+            is_text(made),
+            from,
+            s.most,
+        );
+    let agg = agg_of(s.which, value);
+    lemma_base_has(column, agg);
     let first = aggregate_json(column, agg);
     assert(get(base, "name"@) == get(first, "name"@));
     assert(get(base, "agg"@) == get(first, "agg"@));
