@@ -17,9 +17,11 @@
 //!
 //! Of [`handed`], that no line is left out ([`has_lines`]) is proved of the lowering in
 //! `yaral::handing`, but for the zero values; and so is what [`says_lines`] says of the
-//! placeholders, where each column holds what its line gives of one event. Not proved: the rest of
-//! [`says_lines`], that what the joins read of a row by the filters, the keys and the conditions is
-//! what the lines say of the events. Left out: a line that is an `and` (`$e1.a = "x" and $e1.b = "y"`; the same on two
+//! placeholders, where each column holds what its line gives of one event. For a query whose lines
+//! each assign a placeholder from a field or compare one field with a literal, all of it is
+//! (`yaral::ordinary`). Not proved: the rest of [`says_lines`] for other lines, that a filter, a
+//! key and a condition are worth what their lines say of the events. Left out: a line that is an
+//! `and` (`$e1.a = "x" and $e1.b = "y"`; the same on two
 //! lines is in); a placeholder that is assigned from a function, a data table's column, another
 //! placeholder, or a field without a variable; a search whose setting ignores case; a field that
 //! has no value; entities, which their intervals hold (`times_fit`); one event for two variables
@@ -216,7 +218,7 @@ proof fn lemma_defined(part: Part)
 }
 
 /// A field has its value and its type whatever the placeholders hold.
-proof fn lemma_aside(ctx: Ctx, p: Picks, h: Held, path: Path)
+pub(super) proof fn lemma_aside(ctx: Ctx, p: Picks, h: Held, path: Path)
     ensures
         field_value(asked_at(ctx, p, Map::empty(), h), path) == field_value(bare_ask(ctx, p), path),
         path_type(asked_at(ctx, p, Map::empty(), h), path) == path_type(bare_ask(ctx, p), path),
@@ -342,7 +344,7 @@ proof fn lemma_bind_step(ctx: Ctx, p: Picks, h: Held, n: int) -> (then: Held)
 }
 
 /// A part that is a field is worth the field's value.
-proof fn lemma_field_worth(q: Asked, part: Part, path: Path, depth: nat)
+pub(super) proof fn lemma_field_worth(q: Asked, part: Part, path: Path, depth: nat)
     requires
         part.is == Kind::Field(path),
         of_event(path),
@@ -428,7 +430,7 @@ proof fn lemma_bindings(ctx: Ctx, p: Picks, rounds: nat)
 /// A line that assigns holds, as a test, exactly where the field is one key with what the
 /// placeholder holds.
 #[verifier::spinoff_prover]
-proof fn lemma_again(ctx: Ctx, p: Picks, h: Held, i: int, x: Text)
+pub(super) proof fn lemma_again(ctx: Ctx, p: Picks, h: Held, i: int, x: Text)
     requires
         defines(ctx.query, i, x),
         keeps_case(ctx),
@@ -1602,6 +1604,8 @@ proof fn lemma_places(query: Query, n: int)
             0 <= k < places_of(query, n).len() ==> is_line(query, #[trigger] places_of(query, n)[k])
                 && line_at(query, places_of(query, n)[k]) == all_conjuncts(query.events@, n)[k],
         forall|e: int| #[trigger] is_line(query, e) && e < n ==> places_of(query, n).contains(e),
+        forall|k: int| 0 <= k < places_of(query, n).len() ==> #[trigger] places_of(query, n)[k] < n,
+        places_of(query, n).no_duplicates(),
     decreases n,
 {
     if n > 0 {
@@ -1660,6 +1664,29 @@ pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query,
         had: Events,
     | #[trigger]
         sorted_from(l, mid, is, query.events@, lines, used, had, r);
+    let at = lemma_sorted_query(l, mid, is, query, lines, used, had, r);
+    assert(sorts_query(query, lines, at, used));
+}
+
+/// The lines are those of the query, and `definitions` used just those that assign a placeholder.
+pub(super) proof fn lemma_sorted_query(
+    l: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    query: Query,
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    had: Events,
+    r: Events,
+) -> (at: Seq<int>)
+    requires
+        sorted_from(l, mid, is, query.events@, lines, used, had, r),
+        plain_lines(query),
+        one_each(l, query),
+    ensures
+        sorts_query(query, lines, at, used),
+        at.no_duplicates(),
+{
     let n = query.events@.len() as int;
     let at = places_of(query, n);
     lemma_places(query, n);
@@ -1690,7 +1717,7 @@ pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query,
             assert(gives_field(l, *lines[k], x, input));
         }
     }
-    assert(sorts_query(query, lines, at, used));
+    at
 }
 
 /// The rule of two events that share an address, one of them a login: `$e1.principal.ip = $ip`,
@@ -1699,7 +1726,14 @@ pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query,
 /// and one condition ([`one_each`]), where the two events are inputs and `$ip` is neither an input
 /// nor an outcome, and the third alone is a test. The other premises of the theorems, [`handed`]
 /// first, are not shown of it.
-proof fn lemma_ordinary(l: Lowering, query: Query, a: Path, b: Path, login: Part, ip: Text)
+pub(super) proof fn lemma_ordinary(
+    l: Lowering,
+    query: Query,
+    a: Path,
+    b: Path,
+    login: Part,
+    ip: Text,
+)
     requires
         query.events@.len() == 3,
         forall|i: int| 0 <= i < 3 ==> (#[trigger] query.events@[i]).says is Part,

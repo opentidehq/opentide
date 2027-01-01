@@ -101,6 +101,8 @@ impl Lowering<'_, '_> {
     #[verus_spec(
         ensures
             only_filters(*old(events), *final(events)),
+            parts.matched@.len() == 0 ==> *final(events) == *old(events) && *final(self)
+                == *old(self),
     )]
     pub(super) fn zero_filters(&mut self, parts: &Query, events: &mut Events) {
         let tests = self.zero_tests(parts);
@@ -109,6 +111,7 @@ impl Lowering<'_, '_> {
             invariant
                 n <= tests@.len(),
                 only_filters(*old(events), *events),
+                tests@.len() == 0 ==> *events == *old(events),
             decreases tests@.len() - n,
         ))]
         while n < tests.len() {
@@ -130,9 +133,21 @@ impl Lowering<'_, '_> {
 
     /// The test of each match variable that its value is not the zero value, with the inputs
     /// that it is a filter of.
+    #[verus_spec(r =>
+        ensures
+            parts.matched@.len() == 0 ==> r@.len() == 0 && *final(self) == *old(self),
+    )]
+    fn zero_tests(&mut self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
+        if parts.matched.is_empty() {
+            return Vec::new();
+        }
+        self.match_tests(parts)
+    }
+
+    /// The same where there is a `match`.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    fn zero_tests(&mut self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
+    fn match_tests(&mut self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
         let mut tests = Vec::new();
         if self.search {
             return tests;
@@ -364,6 +379,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             only_filters(events, r),
+            parts.matched@.len() == 0 ==> r == events && *final(self) == *old(self),
     )]
     fn with_zeros<'p>(&mut self, parts: &Query, mut events: Events<'p>) -> Events<'p> {
         self.zero_filters(parts, &mut events);

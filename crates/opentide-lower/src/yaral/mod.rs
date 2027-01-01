@@ -108,6 +108,8 @@ mod node_rows;
 mod numbers;
 #[cfg(verus_keep_ghost)]
 mod opened;
+#[cfg(verus_keep_ghost)]
+mod ordinary;
 mod overlapped;
 #[cfg(verus_keep_ghost)]
 mod own;
