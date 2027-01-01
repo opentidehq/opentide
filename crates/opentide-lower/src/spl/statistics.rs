@@ -208,7 +208,13 @@ impl Lowering<'_> {
             if !table.may_have(name) || names.is_empty() && made.always(name) {
                 continue;
             }
-            if was.kind == Kind::Time {
+            // A time beside what an event may have in that field stays a time: of the two
+            // together nothing could be counted.
+            let timed = made
+                .columns
+                .iter()
+                .any(|(n, column)| n == name && column.kind == Kind::Time);
+            if was.kind == Kind::Time || timed && !table.columns.contains_key(name) {
                 self.guess(at);
             } else {
                 made.keep_old(name, Term::field(&own(name), None), was);

@@ -10177,6 +10177,36 @@
     ]
   },
   {
+    "name": "eventstats: the newest event of each key",
+    "query": "index=main | eventstats max(_time) as latest by u | where _time=latest | sort 0 id | table id",
+    "covers": ["command::search", "command::eventstats", "aggregate::max", "option::eventstats:by", "command::where", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "the rows by hand, from what `eventstats_command` of the meaning says",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"time": "2026-12-24T16:00:00Z", "fields": {"index": "main", "id": "1", "u": "bob"}},
+      {"time": "2026-12-24T17:00:00Z", "fields": {"index": "main", "id": "2", "u": "bob"}},
+      {"time": "2026-12-24T18:00:00Z", "fields": {"index": "main", "id": "3", "u": "eve"}},
+      {"time": "2026-12-24T19:00:00Z", "fields": {"index": "main", "id": "4"}}
+    ],
+    "rows": [{"id": "2"}, {"id": "3"}]
+  },
+  {
+    "name": "streamstats: the seconds since the first event",
+    "query": "index=main | sort 0 _time | streamstats min(_time) as first by u | eval d=_time-first | sort 0 id | table id d",
+    "covers": ["command::search", "command::sort", "command::streamstats", "aggregate::min", "option::streamstats:by", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "the rows by hand, from what `streamstats_command` of the meaning says",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"time": "2026-12-24T16:00:00Z", "fields": {"index": "main", "id": "1", "u": "bob"}},
+      {"time": "2026-12-24T17:00:00Z", "fields": {"index": "main", "id": "2", "u": "bob"}},
+      {"time": "2026-12-24T18:00:00Z", "fields": {"index": "main", "id": "3", "u": "eve"}},
+      {"time": "2026-12-24T19:00:00Z", "fields": {"index": "main", "id": "4"}}
+    ],
+    "rows": [{"id": "1", "d": 0.0}, {"id": "2", "d": 3600.0}, {"id": "3", "d": 0.0}, {"id": "4"}]
+  },
+  {
     "name": "eventstats: over the field that the rows stand by",
     "query": "index=main | sort 0 - num(n) | eventstats min(n) as n | head 1 | table id n",
     "covers": ["command::search", "command::sort", "command::eventstats", "aggregate::min", "command::head", "command::table"],
