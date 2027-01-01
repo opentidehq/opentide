@@ -193,7 +193,8 @@ impl Lowerer<'_> {
             let many = u32::try_from(values.len()).unwrap_or(u32::MAX);
             // One without a value is skipped, as a list does.
             let list = self.at(Term::call("list", values), at);
-            let write = ("array:append", Written::AtGap(many));
+            let asked = self.boxed_term(call.at, "array:append", Why::Unsupported, &flow.cols);
+            let write = (asked, Written::AtGap(many));
             return self.write_fields(flow, (&name, &name), list, write, at);
         }
         let Some((name, list)) = self.array_value(call, &flow.cols) else {

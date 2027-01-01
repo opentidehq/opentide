@@ -169,13 +169,28 @@ pub open spec fn split_string_args(call: Call) -> Option<Text> {
     }
 }
 
+/// Whether an event is another with parts written to an array from its start. Two things
+/// are not said: whether the elements past the parts stay, and what a field named `a[]`
+/// holds, as "Array Syntax" has that name for the array as a whole (syntax-array).
+pub open spec fn parts_written(x: Event, y: Event, to: Text, parts: Seq<Value>) -> bool {
+    exists|stays: bool|
+        forall|name: Text|
+            name != to + seq!['[', ']'] ==> #[trigger] y(name) == (#[trigger] rows::written(
+                x,
+                to,
+                0,
+                parts,
+                stays,
+            ))(name)
+}
+
 /// What `splitString()` makes of one event: "Splits a string using a regular expression
 /// into an array of values" ([`split_string_given`]), "part[0], part[1], and part[2]"
 /// (functions-splitstring). No page says whether the elements past the parts that an
 /// array of that name had stay, so either may. The field the array is named after is
 /// another field, and stays. An event without the field writes no parts, and no page says
-/// whether the elements that an array of that name had stay, so either may. Where the parts are the vendor's (an empty part at an end,
-/// a match of nothing), so are the elements.
+/// whether the elements that an array of that name had stay, so either may. Where the parts
+/// are the vendor's (an empty part at an end, a match of nothing), so are the elements.
 pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: Text) -> spec_fn(
     Ground,
     Event,
@@ -184,10 +199,8 @@ pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: T
     |g: Ground, x: Event, y: Option<Event>|
         exists|q: meaning::Asked| #[trigger]
             row_asked(g, query, cols, x, q) && match split_string_given(q, args_of(call)) {
-                Some(Value::List(items)) => y == Some(rows::written(x, to, 0, items, true)) || y
-                    == Some(rows::written(x, to, 0, items, false)),
-                Some(Value::Missing) => y == Some(rows::written(x, to, 0, Seq::empty(), true)) || y
-                    == Some(rows::written(x, to, 0, Seq::empty(), false)),
+                Some(Value::List(items)) => y matches Some(e) && parts_written(x, e, to, items),
+                Some(Value::Missing) => y matches Some(e) && parts_written(x, e, to, Seq::empty()),
                 _ => y matches Some(e) ==> but_for_array(x, e, to),
             }
 }
@@ -527,8 +540,9 @@ pub open spec fn array_append_means(
     depth: nat,
     stage: Stage,
 ) -> bool {
-    append_args(call) matches Some((array, values)) && exists|at: ByteSpan|
-        stage == #[trigger] each_by(append_does(query, before, depth, array, values, at))
+    append_args(call) matches Some((array, values)) && stage == each_by(
+        append_does(query, before, depth, array, values, call.at),
+    )
 }
 
 // ---- array:sort()
@@ -581,8 +595,9 @@ pub open spec fn sort_args(call: Call) -> Option<(Text, bool, bool, Text)> {
 /// type and order"; "if the target array has more entries than the source array, the
 /// array:sort() does not remove additional entries" ([`rows::array_sort`]).
 pub open spec fn array_sort_means(query: Text, before: Layout, call: Call, stage: Stage) -> bool {
-    sort_args(call) matches Some((array, number, down, to)) && exists|at: ByteSpan|
-        stage == #[trigger] each_by(sort_does(query, before, array, number, down, to, at))
+    sort_args(call) matches Some((array, number, down, to)) && stage == each_by(
+        sort_does(query, before, array, number, down, to, call.at),
+    )
 }
 
 /// What `array:sort()` makes of one event.

@@ -127,7 +127,8 @@ impl Lowerer<'_> {
         let values = self.all_elements(&name, &flow.cols, at);
         let sorted = self.sorted(values, order, number, at);
         if !flow.cols.lists.contains(&name) && !flow.cols.lists.contains(&out) {
-            let write = ("array:sort", Written::OverStart);
+            let asked = self.boxed_term(call.at, "array:sort", Why::Unsupported, &flow.cols);
+            let write = (asked, Written::OverStart);
             return self.write_fields(flow, (&name, &out), sorted, write, at);
         }
         if out == name {
@@ -140,13 +141,14 @@ impl Lowerer<'_> {
 
     /// Writes values to the fields of an array, for an event's array that is fields
     /// and stays so: each element that no value lands on is left as it is. Where the
-    /// array read has more elements than are read, the array as a whole is LogScale's.
+    /// array read has more elements than are read, the array as a whole is LogScale's:
+    /// `asked`.
     pub(super) fn write_fields(
         &mut self,
         flow: &mut Flow,
         (name, out): (&str, &str),
         values: Term,
-        (form, written_how): (&str, Written),
+        (asked, written_how): (Term, Written),
         at: ByteSpan,
     ) {
         self.bounded();
@@ -161,7 +163,6 @@ impl Lowerer<'_> {
             .collect();
         let first = Term::choose(starts, Some(self.whole(past.into(), at)));
         let first = self.at(first, at);
-        let asked = self.boxed_term(at, form, Why::Unsupported, &flow.cols);
         self.node(flow, at, |plan| plan.map(vec![(FIRST.to_owned(), first)]));
         let first = self.at(Term::field(FIRST, None), at);
         let more = self.holds(first.again(), Op::Eq(None), self.whole(past.into(), at), at);
