@@ -35,7 +35,7 @@ use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, fits_row, gives,
     gives_so, kept_of, lemma_sifted_rows, runs, sees, stands, walks_stage,
 };
-use super::starred::{is_told, is_told_row, is_word, of_plain};
+use super::starred::{has_texts, is_told, is_told_row, is_word, of_plain};
 use super::tagged::{is_map, lemma_tag_first};
 use super::tree::{Argument, Call, Called, Does, Expr, Gives, Item, Says, Set, Stage};
 use super::types::{Table, Type};
@@ -154,12 +154,12 @@ pub(in crate::kql) open spec fn sees_all(q: Asked, from: Tabled, stages: Seq<Sta
         )
 }
 
-/// A second `search` is not covered after one that left open what `$table` holds.
+/// A second `search` is not covered after one that added `$table` and left open what it holds.
 proof fn check_a_second_search_is_left_out(q: Asked, from: Tabled, stages: Seq<Stage>)
     requires
         stages.len() == 2,
         stages[0].is is Search && stages[1].is is Search,
-        !tags(q),
+        !tags(q) && !has_column(from.columns, "$table"@),
     ensures
         !sees_all(q, from, stages),
 {
@@ -175,8 +175,8 @@ pub(in crate::kql) open spec fn word_says(
     r: Predicate,
 ) -> bool {
     forall|q: Asked, w: World, at: Scope|
-        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && is_word(alone_by(exact), s)
-            ==> may_be(
+        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && has_texts(q.columns)
+            && is_word(alone_by(exact), s) ==> may_be(
             w,
             r,
             at,
@@ -199,10 +199,8 @@ pub(in crate::kql) proof fn lemma_word_says_dressed(
         word_says(rows, exact, s, of),
 {
     assert forall|q: Asked, w: World, at: Scope|
-        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && is_word(
-            alone_by(exact),
-            s,
-        ) implies may_be(
+        q.rows == rows && #[trigger] asks(q, w, at) && of_plain(q) && has_texts(q.columns)
+            && is_word(alone_by(exact), s) implies may_be(
         w,
         of,
         at,
@@ -286,6 +284,7 @@ proof fn lemma_kept_here(
                 let one = on_row(q, t, of[i]);
                 assert(of[i] == rows[i].row);
                 assert(of_plain(one));
+                assert(has_texts(one.columns));
                 assert(asks(one, w, here));
                 assert(may_be(w, meets, here, may(i)));
             }

@@ -65,7 +65,8 @@ use super::own::{constant_in, constant_text};
 use super::rows::{given, made};
 #[cfg(verus_keep_ghost)]
 use super::starred::{
-    is_row, is_told as told_column, is_told_row, is_word, lemma_star, of_plain, row_shaped,
+    has_texts, is_row, is_told as told_column, is_told_row, is_word, lemma_star, of_plain,
+    row_shaped,
 };
 use super::types::Type;
 use crate::called::in_simple_lower_case;
@@ -1466,7 +1467,7 @@ pub(super) fn word_anywhere(profile: &Profile, word: &str, exact: bool) -> Predi
     proof! {
         lemma_constant_read(of, needle_term.formal());
         assert forall|q: Asked, w: World, at: Scope|
-            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && of_plain(q) && is_word(
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && of_plain(q) && has_texts(q.columns) && is_word(
                 alone_by(exact),
                 word@,
             ) implies may_be(
@@ -1751,9 +1752,9 @@ pub(super) open spec fn looks_as(op: TextOp, written: Text) -> bool {
 spec fn row_finds(rows: RowsSay, written: Text, value: Term, r: Predicate) -> bool {
     forall|q: Asked, w: World, at: Scope, s: Text|
         #![trigger asks(q, w, at), needle(w, value, at, s)]
-        q.rows == rows && asks(q, w, at) && needle(w, value, at, s) && of_plain(q) && constant_in(
-            value,
-        ) == Some(Value::Str(s)) && is_word(written, s) ==> may_be(
+        q.rows == rows && asks(q, w, at) && needle(w, value, at, s) && of_plain(q) && has_texts(
+            q.columns,
+        ) && constant_in(value) == Some(Value::Str(s)) && is_word(written, s) ==> may_be(
             w,
             r,
             at,
@@ -1865,6 +1866,7 @@ pub(super) proof fn lemma_row_says(
         asks(q, w, at),
         needle(w, value.0, at, s),
         of_plain(q),
+        has_texts(q.columns),
     ensures
         may_be(w, r, at, star(q, written, just(Value::Str(s)), Type::Str, Some(Value::Str(s)))),
 {
@@ -1898,9 +1900,9 @@ proof fn lemma_row_finds(
 {
     assert forall|q: Asked, w: World, at: Scope, t: Text|
         #![trigger asks(q, w, at), needle(w, value, at, t)]
-        q.rows == rows && asks(q, w, at) && needle(w, value, at, t) && of_plain(q) && constant_in(
-            value,
-        ) == Some(Value::Str(t)) && is_word(written, t) implies may_be(
+        q.rows == rows && asks(q, w, at) && needle(w, value, at, t) && of_plain(q) && has_texts(
+            q.columns,
+        ) && constant_in(value) == Some(Value::Str(t)) && is_word(written, t) implies may_be(
         w,
         r,
         at,
