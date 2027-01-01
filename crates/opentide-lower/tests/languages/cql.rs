@@ -2309,8 +2309,9 @@ fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
             lowered.contains("\"box\":\"parseTimestamp\""),
             "{format}: {lowered}"
         );
+        // The year's first and last month tell whether its dates fit.
         assert!(
-            lowered.contains("\"call\":\"modulo\""),
+            lowered.contains("\"format\":\"%Y%m\""),
             "{format}: {lowered}"
         );
     }
