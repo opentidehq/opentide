@@ -30,7 +30,7 @@ use super::rows::{boxed_table, has_column, names_of, refused, refused_table, set
 #[cfg(verus_keep_ghost)]
 use super::{
     after, columns_of, count_of, fewer, fills_rows, fitting, let_asks, on_row, range_type, renamed,
-    search_tag, workspace,
+    reordered, search_tag, workspace,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;

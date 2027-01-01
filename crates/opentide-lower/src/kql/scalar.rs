@@ -2222,7 +2222,7 @@ impl Kql<'_> {
             r is None && table.columns@.len() > 0 ==> final(self).s.large().len() > old(
                 self,
             ).s.large().len(),
-            r matches Some(v) ==> table.columns@.len() > 0 && (table.order@.len() == 0
+            r matches Some(v) ==> table.columns@.len() > 0 && is_part(v) && (table.order@.len() == 0
                 ==> reads_first(*old(self), *final(self), table, v)),
     )]
     pub(super) fn scalar(&mut self, table: Table, at: ByteSpan) -> Option<Expressed> {

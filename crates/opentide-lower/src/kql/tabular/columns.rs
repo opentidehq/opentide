@@ -118,6 +118,7 @@ pub(super) fn like(pattern: &str, name: &str) -> bool {
 /// What `project-reorder` sorts the name of a column by, as Kusto was seen to: signs before
 /// digits before letters, upper and lower case alike. With `numbers`, a run of digits is a
 /// number, the shorter first of two that are the same, and it ends the text before it.
+// unproved(pending #5243): what a pattern of `project-reorder` gives
 fn rank_of(name: &str, numbers: bool) -> Vec<(u8, u128, usize, String)> {
     let name = name.to_lowercase();
     if !numbers {
@@ -579,6 +580,7 @@ impl Kql<'_> {
 
     /// `project-reorder`: the columns of each name and pattern in turn, then the others. A
     /// column that a name is of is of no pattern, and the first pattern has a column.
+    // unproved(pending #5243): what a pattern of `project-reorder` gives
     pub(super) fn ranked(mut table: Table, of: &[Column], ranks: &[Option<Ranks>]) -> Table {
         let mut rest = std::mem::take(&mut table.columns);
         for one in of {

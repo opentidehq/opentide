@@ -850,7 +850,10 @@ pub(in crate::kql) proof fn lemma_narrowed(
 /// `project-reorder` as the meaning does.
 pub(in crate::kql) open spec fn are_there(columns: Seq<(Text, Type)>, of: Seq<Column>) -> bool {
     forall|i: int|
-        0 <= i < of.len() ==> ((#[trigger] of[i]) matches Column::Named(n) && found(columns, n@) is Some)
+        0 <= i < of.len() ==> ((#[trigger] of[i]) matches Column::Named(n) && found(
+            columns,
+            n@,
+        ) is Some)
 }
 
 /// One name alone.
@@ -935,13 +938,7 @@ pub(in crate::kql) proof fn lemma_reordered(
         super::staged::lemma_at_work_on(k, after, from, q, t);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
-            super::staged::lemma_more_named(
-                from.plan.formal(),
-                k.s.named(),
-                after.s.named(),
-                q,
-                t,
-            );
+            super::staged::lemma_more_named(from.plan.formal(), k.s.named(), after.s.named(), q, t);
             lemma_found_everywhere(q, t, u, from.plan.formal(), after.s.named(), of);
         }
     }

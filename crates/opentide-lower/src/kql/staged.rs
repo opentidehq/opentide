@@ -1155,10 +1155,8 @@ pub(in crate::kql) proof fn lemma_open(
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
-        of.is is Serialize || of.is is Render || (of.is matches Does::As(
-            _,
-            number,
-        ) && number is None) || of.is is Sort,
+        of.is is Serialize || of.is is Render || (of.is matches Does::As(_, number)
+            && number is None) || of.is is Sort,
         goes_on(k, after),
     ensures
         walks_stage(k, table, after, table, of),

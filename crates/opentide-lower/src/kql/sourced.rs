@@ -2239,8 +2239,9 @@ proof fn lemma_untagged(
 #[verifier::spinoff_prover]
 proof fn lemma_same_others(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
-        stage.is is Where || stage.is is Serialize || stage.is is Render || stage.is is Take || stage.is is Top || stage.is is Sort || (
-        stage.is matches Does::As(_, number) && number is None),
+        stage.is is Where || stage.is is Serialize || stage.is is Render || stage.is is Take
+            || stage.is is Top || stage.is is Sort || (stage.is matches Does::As(_, number)
+            && number is None),
         was.columns == before.columns,
         was.open == before.open,
         was.stored == before.stored,
