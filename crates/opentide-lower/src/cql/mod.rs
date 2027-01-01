@@ -122,6 +122,19 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     PROFILE.as_ref()
 }
 
+/// The stages of a query that parses. It gives the reading of the text a name,
+/// `read_as`, which the meaning of a table's name asks. It parses the text itself, so
+/// that the name says nothing of what a caller passes.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(p) ==> p == stages::read::joins::read_as(query@),
+)]
+fn read_written(query: &str) -> Option<Pipeline> {
+    let (tree, _) = opentide_cql::parser::parse(query);
+    reading::pipeline(query, &tree)
+}
+
 /// A CQL query as a module. A call of a saved search that `definitions` has is
 /// read as the stages of that search.
 ///
@@ -135,7 +148,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         let at = ByteSpan::new(usize::from(error.gap.start()), usize::from(error.gap.end()));
         return Err(Refused::Syntax(Some(at), error.message.clone()));
     }
-    let Some(pipeline) = reading::pipeline(query, &tree) else {
+    let Some(pipeline) = read_written(query) else {
         return Err(Refused::Empty);
     };
     if pipeline.steps.is_empty() {
@@ -1351,6 +1364,26 @@ impl<'q> Lowerer<'q> {
 mod tests {
     use super::*;
     use crate::form::{list, object, text};
+
+    /// A table's name stands for the `defineTable()` that is one of the query's own
+    /// stages, so those are stages of the reading, in their order, and one inside a
+    /// subquery is not.
+    #[test]
+    fn a_reading_has_the_querys_own_define_tables_as_its_stages() {
+        let query = "defineTable(query={a=1}, name=\"t\", include=[a]) \
+                     | join(query={defineTable(query={b=1}, name=\"u\", include=[b])}, field=a)";
+        assert!(opentide_cql::parser::parse(query).1.errors.is_empty());
+        let read = read_written(query).expect("stages");
+        let calls: Vec<&str> = read
+            .steps
+            .iter()
+            .filter_map(|step| match &step.is {
+                Stage::Call(call) => Some(call.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, ["defineTable", "join"]);
+    }
 
     /// A plan is deep from the 21st plan that nests in one, through whichever member
     /// a node holds what is under it.
