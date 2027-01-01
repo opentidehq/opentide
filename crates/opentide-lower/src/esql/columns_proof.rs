@@ -20,7 +20,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::nodes::{fits_name, names_it, staying};
 use opentide_semantics::value::{
     Record, Text, Value, below, column, columns, gathered, holds, listed, one, over, own, place,
-    value_at,
+    value_at, with,
 };
 use vstd::prelude::*;
 
@@ -368,10 +368,73 @@ proof fn lemma_filter_none(of: Seq<Value>, f: spec_fn(Value) -> bool)
     }
 }
 
+/// Whether each column of a row is flat but for those of the aggregates beside it.
+pub(super) open spec fn flat_beside(row: Record) -> bool {
+    forall|i: int|
+        0 <= i < row.len() ==> flat((#[trigger] row[i]).1) || "$agg."@.is_prefix_of(row[i].0)
+}
+
+/// One more aggregate beside a row leaves the others as they were.
+proof fn lemma_with_beside(r: Record, name: Text, v: Value)
+    requires
+        flat_beside(r),
+        "$agg."@.is_prefix_of(name),
+    ensures
+        flat_beside(with(r, name, v)),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let less = r.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies flat((#[trigger] less[i]).1)
+            || "$agg."@.is_prefix_of(less[i].0) by {
+            assert(less[i] == r[i]);
+        }
+        assert(flat(r[r.len() - 1].1) || "$agg."@.is_prefix_of(r[r.len() - 1].0));
+        lemma_with_beside(less, name, v);
+    }
+}
+
+/// A flat row with aggregates beside it.
+pub(super) proof fn lemma_over_beside(row: Record, added: Record)
+    requires
+        flat_row(row),
+        forall|i: int| 0 <= i < added.len() ==> "$agg."@.is_prefix_of((#[trigger] added[i]).0),
+    ensures
+        flat_beside(over(row, added)),
+    decreases added.len(),
+{
+    if added.len() > 0 {
+        let less = added.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies "$agg."@.is_prefix_of(
+            (#[trigger] less[i]).0,
+        ) by {
+            assert(less[i] == added[i]);
+        }
+        lemma_over_beside(row, less);
+        assert("$agg."@.is_prefix_of(added[added.len() - 1].0));
+        lemma_with_beside(over(row, less), added.last().0, added.last().1);
+    }
+}
+
+/// Such a row reads the name of no aggregate from the column of that name.
+pub(super) proof fn lemma_beside_reads(row: Record, name: Text)
+    requires
+        flat_beside(row),
+        !"$agg."@.is_prefix_of(name),
+    ensures
+        column(Value::Map(row), name) == value_at(row, name),
+{
+    reveal(column);
+    lemma_place(row, name);
+    if !holds(row, name) {
+        lemma_below_flat(row, name, name.len());
+    }
+}
+
 /// Below the names of a flat row there is nothing.
 proof fn lemma_below_flat(row: Record, name: Text, most: nat)
     requires
-        flat_row(row),
+        flat_row(row) || flat_beside(row) && !"$agg."@.is_prefix_of(name),
     ensures
         below(Value::Map(row), name, most) is Missing,
     decreases most,
@@ -381,7 +444,13 @@ proof fn lemma_below_flat(row: Record, name: Text, most: nat)
         let at = most - 1;
         let i = place(row, name.take(at));
         if name[at] == '.' && 0 <= i < row.len() {
-            assert(flat(row[i].1));
+            lemma_place(row, name.take(at));
+            assert(flat(row[i].1)) by {
+                if "$agg."@.is_prefix_of(row[i].0) {
+                    let n = "$agg."@.len() as int;
+                    assert(name.take(at).take(n) =~= name.take(n));
+                }
+            }
             lemma_nothing_under(row[i].1, name.skip(at + 1));
             assert(below(Value::Map(row), name, most) == column(row[i].1, name.skip(at + 1)));
         } else {

@@ -64,8 +64,9 @@ pub(super) open spec fn event_alike(q: Asked, r: Asked, of: Expr) -> bool {
                 },
                 None => true,
             }
-            &&& c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at)
-                ==> !is_own(at))
+            &&& c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !is_own(
+                at,
+            ))
         },
         _ => true,
     }
@@ -209,9 +210,7 @@ proof fn lemma_called_alike(
 )
     requires
         alike_rows(q, r),
-        c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !is_own(
-            at,
-        )),
+        c.name@ == "field_extract"@ ==> (extracted(q.cols, c) matches Some(at) ==> !is_own(at)),
     ensures
         meaning::called(q, c, args, types, ids) == meaning::called(r, c, args, types, ids),
 {
@@ -3283,7 +3282,6 @@ pub(super) proof fn lemma_beside_value(
         more.len() == said.len(),
         forall|i: int, j: int| 0 <= i < j < more.len() ==> #[trigger] more[i] != #[trigger] more[j],
         forall|i: int| 0 <= i < more.len() ==> "$agg."@.is_prefix_of(#[trigger] more[i]),
-        forall|i: int| 0 <= i < said.len() ==> super::columns_proof::flat(#[trigger] said[i]),
         proved(of),
         events_alike(
             asked(t, cols, row),
@@ -3301,20 +3299,13 @@ pub(super) proof fn lemma_beside_value(
         assert("$agg."@.is_prefix_of(more[i]));
         super::columns_proof::lemma_sort_own(more[i]);
     }
-    assert(super::columns_proof::flat_row(added)) by {
-        assert forall|i: int| 0 <= i < added.len() implies super::columns_proof::flat(
-            (#[trigger] added[i]).1,
-        ) by {
-            assert(super::columns_proof::flat(said[i]));
-        }
-    }
-    super::columns_proof::lemma_over_flat(row, added);
+    super::columns_proof::lemma_over_beside(row, added);
     assert(alike_rows(q, r)) by {
         reveal(alike_rows);
         assert forall|s: Text| !is_own(s) implies column(Value::Map(beside), s)
             == #[trigger] column(Value::Map(row), s) by {
             lemma_flat_reads(row, s);
-            lemma_flat_reads(beside, s);
+            super::columns_proof::lemma_beside_reads(beside, s);
             assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] != s by {
                 assert("$agg."@.is_prefix_of(more[i]));
             }

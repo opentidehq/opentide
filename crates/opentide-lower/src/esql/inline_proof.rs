@@ -6,7 +6,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5242
-use opentide_esql::reading::{Field, Stats};
+use opentide_esql::reading::{Call, Field, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, is_order, taken};
 use opentide_semantics::function::present;
 use opentide_semantics::json::Json;
@@ -35,9 +35,11 @@ use super::stages::{
 };
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
 use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
+use super::stats_proof::ends::gives_one;
 use super::stats_proof::{
-    among, call_in, differs, estimates_ok, is_key, key_ready, key_values, lemma_field_is,
-    lemma_groups, only_of, reads_one, rendered, rows_cols, stats_ready, stats_row_ok, value_of,
+    among, call_in, differs, estimates_ok, flags, is_key, key_ready, key_values, lemma_field_is,
+    lemma_groups, only_of, reads_one, rendered, rows_cols, shown, stats_ready, stats_row_ok,
+    value_of,
 };
 use super::stats_whole::wide::{is_of_field, lemma_wide_reads};
 use super::stats_whole::{
@@ -116,6 +118,14 @@ pub(super) open spec fn window_ready(h: How, l: Lower<'_>, input: Json, of: Stat
     &&& counts_once(h.t, of)
 }
 
+/// What an aggregate of a field says: no map and no list in a list, a list only where the
+/// field's column is not said to hold none, and a number of what is compared with 0.
+pub(super) open spec fn said_well(cols: Columns, c: Call, v: Value) -> bool {
+    &&& flat(v)
+    &&& v is List ==> !gives_one(cols, c)
+    &&& flags(c) ==> v is Int
+}
+
 /// One row of the window: the groups of its partition are those of the `STATS`, and what
 /// stands beside a row is what the fields say of a group that holds it.
 #[verifier::spinoff_prover]
@@ -180,14 +190,24 @@ pub(super) proof fn lemma_window_row(
             of.by@,
             of.gives@,
             groups[r.0],
-            Seq::new(of.gives@.len(), |n: int| one(r.1[place[n]])),
+            Seq::new(
+                of.gives@.len(),
+                |n: int| one(shown(call_in(of.gives@[n].value), r.1[place[n]])),
+            ),
         ),
-        forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() ==> flat(r.1[place[n]]),
+        forall|n: int|
+            #![trigger place[n]]
+            0 <= n < of.gives@.len() ==> said_well(
+                cols,
+                call_in(of.gives@[n].value),
+                r.1[place[n]],
+            ),
 {
     hide(stats_ready);
     hide(estimates_ok);
     hide(stats_row_ok);
     hide(is_told);
+    hide(field_is);
     let values = key_values(t, cols, of.by@);
     let keys = if of.by@.len() == 0 {
         means::Keyed { terms: partition.terms, missing: None, list: partition.list }
@@ -228,10 +248,28 @@ pub(super) proof fn lemma_window_row(
     }
     let key_row = put_all(Seq::empty(), titles(t, of.by@), group.values);
     let members = group.rows.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row));
-    let got = Seq::new(of.gives@.len(), |n: int| one(said[place[n]]));
+    let got = Seq::new(
+        of.gives@.len(),
+        |n: int| one(shown(call_in(of.gives@[n].value), said[place[n]])),
+    );
+    let kc = key_columns(t, cols, of.by@, false, cols);
+    assert forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() implies field_is(
+        t,
+        kc,
+        of.by@,
+        of.gives@[n],
+        members,
+        key_row,
+        got[n],
+    ) && said_well(cols, call_in(of.gives@[n].value), said[place[n]]) by {
+        let m = place[n];
+        assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
+        assert(is_told(e, aggs[m], rows, counted(rows, group.rows, onlys[m]), reads[m], said[m]));
+        lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
+    }
     assert forall|n: int| 0 <= n < of.gives@.len() implies field_is(
         t,
-        key_columns(t, cols, of.by@, false, cols),
+        kc,
         of.by@,
         of.gives@[n],
         members,
@@ -239,17 +277,6 @@ pub(super) proof fn lemma_window_row(
         #[trigger] got[n],
     ) by {
         let m = place[n];
-        assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
-        assert(is_told(e, aggs[m], rows, counted(rows, group.rows, onlys[m]), reads[m], said[m]));
-        lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
-    }
-    assert forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() implies flat(
-        said[place[n]],
-    ) by {
-        let m = place[n];
-        assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
-        assert(is_told(e, aggs[m], rows, counted(rows, group.rows, onlys[m]), reads[m], said[m]));
-        lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
     }
     (g, said)
 }

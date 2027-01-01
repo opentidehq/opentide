@@ -1729,6 +1729,26 @@ fn agg_name(n: usize) -> String {
 #[cfg(verus_keep_ghost)]
 verus! {
 
+/// Each item of a constant list, and each step of a constant chain, is a constant.
+proof fn lemma_folded_item(of: Expr, i: int)
+    ensures
+        super::stages::is_folded(of) ==> match of.says {
+            Says::List(items) => 0 <= i < items@.len() ==> super::stages::is_folded(items@[i].1),
+            Says::Chain(_, rest) => 0 <= i < rest@.len() ==> super::stages::is_folded(rest@[i].1),
+            _ => true,
+        },
+{
+    match of.says {
+        Says::List(items) => {
+            let it = items@[i];
+        },
+        Says::Chain(first, rest) => {
+            let it = rest@[i];
+        },
+        _ => {},
+    }
+}
+
 /// Whether a term written so says of a count what the call does.
 pub(super) open spec fn says_flag(of: Written, c: Call, name: Text) -> bool {
     forall|x: means::Term| #[trigger] says_term(of, x) ==> is_flag(x, c, name)
@@ -2797,7 +2817,7 @@ pub(super) fn is_folded(of: &Expr) -> bool {
             ))]
             while i < items.len() {
                 if !is_folded(&items[i].1) {
-                    proof! { assert(!super::stages::is_folded(items@[i as int].1)); }
+                    proof! { lemma_folded_item(*of, i as int); }
                     return false;
                 }
                 i += 1;
@@ -2819,7 +2839,7 @@ pub(super) fn is_folded(of: &Expr) -> bool {
             ))]
             while i < rest.len() {
                 if !is_folded(&rest[i].1) {
-                    proof! { assert(!super::stages::is_folded(rest@[i as int].1)); }
+                    proof! { lemma_folded_item(*of, i as int); }
                     return false;
                 }
                 i += 1;

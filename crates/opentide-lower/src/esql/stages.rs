@@ -2742,6 +2742,9 @@ pub open spec fn keyed_row(
 /// `INLINE STATS`: each row, in its order, with its keys as columns and the
 /// aggregates of its groups; one of a name a column has replaces it
 /// (`inline-stats-by.md`).
+///
+/// A group of no row, which an `INLINE STATS` without `BY` has of an empty table, gives its
+/// aggregates to no row, so what they are is not asked.
 pub open spec fn inline_command(
     t: Told,
     by: Seq<Field>,
@@ -2763,7 +2766,7 @@ pub open spec fn inline_command(
             &&& #[trigger] stats_groups(t, before.cols, before.rows, by, gives, groups)
             &&& #[trigger] said.len() == groups.len()
             &&& forall|g: int|
-                0 <= g < groups.len() ==> group_values(
+                0 <= g < groups.len() && groups[g].rows.len() > 0 ==> group_values(
                     t,
                     before.cols,
                     before.rows,
