@@ -132,8 +132,8 @@ pub(in crate::kql) open spec fn has_texts(columns: Seq<(Text, Type)>) -> bool {
 }
 
 /// Whether the module's row has a column, with no more and no less than a search finds in it: of
-/// a searched type, and with a name that is the query's own (the lowering keeps the column
-/// `$table` of a `search` under that name, which is the module's).
+/// a searched type, and with a name that does not begin with `$`, as the module's own do. One of
+/// the query's that does (`$table`) is looked through by its name.
 pub(in crate::kql) open spec fn is_told(name: Text, ty: Type) -> bool {
     is_searched_type(ty) && !begins_with(name, "$"@)
 }

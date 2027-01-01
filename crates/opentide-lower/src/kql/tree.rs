@@ -4,7 +4,9 @@
 //! It holds no answer about KQL: what is here is what the text says, with the
 //! parentheses gone, the chains of one connective in one list, and each name with
 //! the definition that `read` found for it. A name may still be a column: only the
-//! rows it is read in say so, and a column comes first.
+//! rows it is read in say so, and a column comes first. So each that may be one is written as a
+//! module has a column of it: one that begins with `$` has a second one before it. The name of
+//! a function, a member, a table of the workspace or an `as` is as the query writes it.
 use std::collections::BTreeSet;
 use std::rc::Rc;
 

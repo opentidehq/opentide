@@ -27,6 +27,7 @@ use super::tree::{Argument, Body, Call, Expr, Function, Of, Parameter, Stands, T
 use super::types::{Table, Type};
 use super::wording;
 use super::{Held, Ignored, Kql, leave_unread, rows};
+use crate::esql::value::stored;
 use crate::form::{Agg, Boxed, Predicate, Term, Why};
 use crate::profile::{Given, Lowers, Row as ProfileRow, asks};
 
@@ -305,7 +306,7 @@ impl Kql<'_> {
             return None;
         }
         let (name, _) = self.term(args[0], row);
-        let name = text_of(&name)?.to_owned();
+        let name = stored(text_of(&name)?);
         if let Some(ty) = row.find(&name) {
             return Some(Expressed::Value(Term::field(&name, row.side), ty));
         }

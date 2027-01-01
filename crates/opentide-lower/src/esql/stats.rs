@@ -535,7 +535,7 @@ impl Lower<'_> {
         let aggs = self.aggs.take();
         let env = std::mem::take(&mut self.env);
         let carried = std::mem::take(&mut self.carried);
-        let plan = self.subquery(sub);
+        let (plan, _) = self.subquery(sub);
         let inner = std::mem::replace(&mut self.env, env);
         self.carried = carried;
         self.aggs = aggs;

@@ -66,6 +66,7 @@ mod distinct;
 mod expand;
 pub(super) mod grouped;
 mod join;
+mod keyed;
 mod lists;
 mod narrowed;
 mod parse;
@@ -93,9 +94,13 @@ pub(super) struct Item {
     pub(super) plain: bool,
 }
 
-/// The column of a `search` that says which table a row is of.
+/// The column of a `search` that says which table a row is of: `$table`, which its result has.
 #[verus_verify]
-pub(super) const TABLE: &str = "$table";
+pub(super) const TABLE: &str = "$$table";
+
+/// The same while the rows are still looked through, and for a `find`, which gives it under
+/// another name: a column of the module's own, in which no search of a whole row looks.
+pub(super) const SEARCHED: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
 pub(super) fn field_of(term: &Term) -> Option<&str> {
@@ -277,6 +282,10 @@ impl Kql<'_> {
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 7nat,
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
         let at = of.at;
@@ -367,6 +376,14 @@ impl Kql<'_> {
                 }
                 r
             }
+            Does::ParseKv(given) => {
+                let r = self.keyed(table, given, at);
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             Does::Extend(_) | Does::Project(_) | Does::Fewer(..) => {
                 let r = self.other_stage(of, table);
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
@@ -382,6 +399,7 @@ impl Kql<'_> {
             !(of.is is Extend),
             !(of.is is Project),
             !(of.is is Parse),
+            !(of.is is ParseKv),
             !(of.is is Fewer),
             !(of.is is Rename),
             !(of.is is Where),
@@ -593,7 +611,9 @@ impl Kql<'_> {
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Render | Does::Parse(_) => table,
+            Does::Where(_) | Does::Serialize | Does::Render | Does::Parse(_) | Does::ParseKv(_) => {
+                table
+            }
             Does::Reorder(columns, ranks) => Self::ranked(table, columns, ranks),
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
@@ -624,15 +644,6 @@ impl Kql<'_> {
             Does::Join(join) => self.joined(table, join, at),
             Does::Expand(lists) => self.expanded_rows(table, lists, at),
             Does::Apply(lists, stages, names) => self.applied(table, lists, stages, names, at),
-            Does::ParseKv(given) => {
-                let names: Vec<String> = given.iter().map(|(n, _)| n.clone()).collect();
-                let mut table = self.unlowered("parse-kv", at, table, BoxRows::Each);
-                table.plan = table.plan.sets(names);
-                for (name, ty) in given {
-                    table.set(name, *ty);
-                }
-                self.never_missing(table)
-            }
             Does::Search(exact, predicate, called) => {
                 self.any_search_stage(table, predicate.as_ref(), *exact, called, at)
             }
