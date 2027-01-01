@@ -2,7 +2,8 @@
 //! all rows at once (#5243).
 //!
 //! [`lemma_applied_allows`]: of a pipeline of `where` and `extend`, every outcome of the rows
-//! after `mv-expand` and the stages is one of `mv-apply`'s, where [`fits`] holds. Said of rows,
+//! after `mv-expand` and the stages is one of `mv-apply`'s, where [`fits`] and
+//! [`gives_back`] hold. Said of rows,
 //! not of columns.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -286,18 +287,19 @@ pub(in crate::kql) open spec fn gives_back(
         )
 }
 
-/// What the proof needs of an `mv-apply` of `t`.
-pub(in crate::kql) open spec fn fits(q: Asked, t: Tabled, s: Stage) -> bool {
+/// What the proof needs of an `mv-apply` of `t` and of stages `of`, which need not be its
+/// own: of `s` it reads the lists alone. What is given back of the rows that `of` make is
+/// [`gives_back`].
+pub(in crate::kql) open spec fn fits(q: Asked, t: Tabled, s: Stage, of: Seq<Stage>) -> bool {
     match s.is {
-        Does::Apply(x, stages, _) => {
+        Does::Apply(x, ..) => {
             &&& well_listed(t, x)
             &&& !x.as_arrays
-            &&& plain_stages(q, t, x, stages@)
-            &&& alone(q, t, x, stages@)
-            &&& quiet(q, t, x, stages@)
-            &&& lively(q, t, x, stages@)
+            &&& plain_stages(q, t, x, of)
+            &&& alone(q, t, x, of)
+            &&& quiet(q, t, x, of)
+            &&& lively(q, t, x, of)
             &&& quiet_lists(q, t, s)
-            &&& gives_back(q, t, s, x, stages@)
         },
         _ => false,
     }
@@ -394,7 +396,7 @@ proof fn lemma_same_picks(
 }
 
 /// One stage more is its step over each outcome of those before it.
-proof fn lemma_one_step(
+pub(in crate::kql) proof fn lemma_one_step(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -405,8 +407,8 @@ proof fn lemma_one_step(
     f: Fate<Seq<Record>>,
 )
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         0 < n <= of.len(),
     ensures
         from(q, t, x, of, may, n)(f) == exists|g: Fate<Seq<Record>>| #[trigger]
@@ -458,7 +460,7 @@ proof fn lemma_one_step(
 }
 
 /// Over rows, the outcomes of the stages are those over each outcome of the rows.
-proof fn lemma_from(
+pub(in crate::kql) proof fn lemma_from(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -469,8 +471,8 @@ proof fn lemma_from(
     f: Fate<Seq<Record>>,
 ) -> (g: Fate<Seq<Record>>)
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         n <= of.len(),
         from(q, t, x, of, may, n)(f),
     ensures
@@ -547,8 +549,8 @@ proof fn lemma_next(
     p: Fate<Seq<Record>>,
 ) -> (f: Fate<Seq<Record>>)
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         0 < n <= of.len(),
         from(q, t, x, of, may, (n - 1) as nat)(p),
     ensures
@@ -586,8 +588,8 @@ proof fn lemma_ends(
     f: Fate<Seq<Record>>,
 )
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         n <= of.len(),
         run(q, t, x, of, n, rows)(f),
     ensures
@@ -614,7 +616,7 @@ proof fn lemma_ends(
 }
 
 /// Some outcome of the stages over rows.
-proof fn lemma_some(
+pub(in crate::kql) proof fn lemma_some(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -624,8 +626,8 @@ proof fn lemma_some(
     rows: Seq<Record>,
 ) -> (f: Fate<Seq<Record>>)
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         n <= of.len(),
     ensures
         run(q, t, x, of, n, rows)(f),
@@ -652,8 +654,8 @@ proof fn lemma_run_split(
     f: Fate<Seq<Record>>,
 ) -> (parts: (Fate<Seq<Record>>, Fate<Seq<Record>>))
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         n <= of.len(),
         run(q, t, x, of, n, a + b)(f),
     ensures
@@ -707,8 +709,8 @@ proof fn lemma_run_empty(
     f: Fate<Seq<Record>>,
 )
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         n <= of.len(),
         run(q, t, x, of, n, Seq::empty())(f),
     ensures
@@ -754,8 +756,8 @@ proof fn lemma_run_rows(
     f: Fate<Seq<Record>>,
 ) -> (made: spec_fn(int) -> Fate<Seq<Record>>)
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         each_row(count, pick) is Ok,
         run(q, t, x, of, of.len(), each_row(count, pick)->Ok_0)(f),
     ensures
@@ -805,16 +807,15 @@ proof fn lemma_run_rows(
     }
 }
 
-/// What `fits` says of the stages, of the stops and of what is given back.
-proof fn lemma_parts(q: Asked, t: Tabled, s: Stage, x: Expand, of: Seq<Stage>)
+/// What `fits` says of the stages and of the stops.
+pub(in crate::kql) proof fn lemma_parts(q: Asked, t: Tabled, s: Stage, x: Expand, of: Seq<Stage>)
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
     ensures
         well_listed(t, x),
         !x.as_arrays,
         plain_stages(q, t, x, of),
-        gives_back(q, t, s, x, of),
         quiet_lists(q, t, s),
 {
 }
@@ -930,7 +931,7 @@ proof fn lemma_row_applies(
 
 /// What the stages make of each row's expansion, such that together it is what they make of all.
 #[verifier::spinoff_prover]
-proof fn lemma_made(
+pub(in crate::kql) proof fn lemma_made(
     q: Asked,
     t: Tabled,
     s: Stage,
@@ -942,8 +943,8 @@ proof fn lemma_made(
     f: Fate<Seq<Record>>,
 ) -> (made: spec_fn(int) -> Fate<Seq<Record>>)
     requires
-        fits(q, t, s),
-        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        fits(q, t, s, of),
+        s.is matches Does::Apply(y, _, _) && y == x,
         (t.may)(Ok(rows)),
         g == each_row(rows.len(), pick),
         forall|i: int| 0 <= i < rows.len() ==> expands(q, t, s, rows[i], #[trigger] pick(i)),
@@ -1011,8 +1012,9 @@ proof fn lemma_over_rows(
     f: Fate<Seq<Record>>,
 ) -> (given: Fate<Seq<Record>>)
     requires
-        fits(q, t, s),
+        fits(q, t, s, of),
         s.is matches Does::Apply(y, stages, _) && y == x && stages@ == of,
+        gives_back(q, t, s, x, of),
         (t.may)(Ok(rows)),
         g == each_row(rows.len(), pick),
         forall|i: int| 0 <= i < rows.len() ==> expands(q, t, s, rows[i], #[trigger] pick(i)),
@@ -1051,7 +1053,13 @@ pub(in crate::kql) proof fn lemma_applied_allows(
     f: Fate<Seq<Record>>,
 )
     requires
-        fits(q, t, s),
+        s.is matches Does::Apply(x, stages, _) && fits(q, t, s, stages@) && gives_back(
+            q,
+            t,
+            s,
+            x,
+            stages@,
+        ),
         s.is matches Does::Apply(_, stages, _) && (after_stages(
             q,
             expanded(q, t, s),

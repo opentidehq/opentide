@@ -171,6 +171,7 @@ pub(in crate::kql) proof fn lemma_covered_apply(q: Asked, t: Tabled, s: Stage, f
         ).columns,
 {
     lemma_gives_back(q, t, s);
+    assert(s.is matches Does::Apply(_, stages, _) && fits(q, t, s, stages@));
     lemma_applied_allows(q, t, s, f);
     lemma_applied_columns(q, t, s);
 }
@@ -656,7 +657,13 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, new: 
         is_where_beside(t, s, b, l, new),
         stays_on(q, t, s),
     ensures
-        fits(q, t, s),
+        s.is matches Does::Apply(x, stages, _) && fits(q, t, s, stages@) && gives_back(
+            q,
+            t,
+            s,
+            x,
+            stages@,
+        ),
 {
     if let Does::Apply(x, stages, _) = s.is {
         let of = stages@;
