@@ -76,7 +76,7 @@ proof fn lemma_order_has(s: Seq<int>, n: nat, one: int)
     assert(s.no_duplicates());
     s.unique_seq_to_set();
     assert(s.to_set().subset_of(below)) by {
-        assert forall|x: int| s.to_set().contains(x) implies below.contains(x) by {
+        assert forall|x: int| s.to_set().contains(x) implies #[trigger] below.contains(x) by {
             let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
             assert(0 <= s[i] < n);
         }

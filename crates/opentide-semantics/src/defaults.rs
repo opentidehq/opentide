@@ -15,14 +15,6 @@ use crate::module::Choice;
 #[cfg(verus_keep_ghost)]
 use crate::words::*;
 
-/// The words of an option, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
 verus! {
 
 /// `time` for a `Clock`.
