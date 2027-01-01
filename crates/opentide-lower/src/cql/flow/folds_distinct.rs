@@ -30,9 +30,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::field;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::aggregates::{held, held_in, listing};
+use super::super::stages::aggregates::{counted, estimated, held, held_in, listing};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::{Events, text_of, there};
+use super::super::stages::{Asked as Stated, Event, Events, text_of, there};
 #[cfg(verus_keep_ghost)]
 use super::aggregates::groups::text_said;
 #[cfg(verus_keep_ghost)]
@@ -70,6 +70,38 @@ pub open spec fn says_distinct(f: Text) -> Said {
             listing(d, held_in(read, f)) && (v == Value::Int(d.len() as int) || exists|site: Site|
              #[trigger]
                 (e.estimates)(site, Value::Int(d.len() as int)) == v)
+}
+
+/// What is said of the aggregate is what the count may say.
+pub proof fn lemma_distinct_counted(q: Stated, read: Events, of: Option<Text>, v: Value)
+    requires
+        of is Some,
+        says_distinct(of->0)(q.env, read, v),
+    ensures
+        counted(q, read, of, true, v),
+{
+    let d = choose|d: Seq<Text>| #[trigger]
+        listing(d, held_in(read, of->0)) && (v == Value::Int(d.len() as int) || exists|site: Site|
+         #[trigger]
+            (q.env.estimates)(site, Value::Int(d.len() as int)) == v);
+    assert(estimated(q, d.len(), v));
+    assert(listing(d, held_in(read, of->0)) && estimated(q, d.len(), v));
+}
+
+/// No events have no texts, so their count may say none.
+pub proof fn lemma_none_counted(q: Stated, of: Option<Text>)
+    requires
+        of is Some,
+    ensures
+        counted(q, Seq::empty(), of, true, Value::Int(0)),
+{
+    let none = Seq::<Event>::empty();
+    let d = Seq::<Text>::empty();
+    assert(listing(d, held_in(none, of->0))) by {
+        assert forall|t: Text| d.contains(t) <==> #[trigger] held_in(none, of->0)(t) by {}
+    }
+    assert(estimated(q, d.len(), Value::Int(0)));
+    assert(listing(d, held_in(none, of->0)) && estimated(q, d.len(), Value::Int(0)));
 }
 
 /// Of texts, the ones "without repeats" are each text once.

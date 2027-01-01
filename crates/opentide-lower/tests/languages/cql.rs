@@ -1088,6 +1088,7 @@ fn count_of_different_values_in_a_list_is_a_distinct_aggregate_of_the_texts() {
         "groupBy(u, function=count(n, distinct=true))",
         "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
         "[count(), count(n, distinct=true, as=d)]",
+        "count(n, distinct=true)",
     ] {
         let written = module(query);
         assert!(
