@@ -1971,4 +1971,77 @@ proof fn lemma_after(l: Looked, cols: Columns)
     }
 }
 
+// The premises are not empty ---------------------------------------------------------------
+/// The premises of a join of the column `u` that reads `o`, of one index row and one row.
+pub(super) open spec fn premises_meet(index: Text, mark: Text, e: Env, row: Record) -> bool {
+    let l = Looked { index, on: seq!["u"@], read: seq!["o"@], mark };
+    let cols = super::stages::closed(Map::empty());
+    &&& is_named(l, cols)
+    &&& is_answered(e, l)
+    &&& is_index(e, l)
+    &&& (e.references)(index).len() == 1
+    &&& holds(row, "u"@)
+    &&& lookup_row_ok(e, l, cols, row)
+}
+
+/// What a join asks of the engine, of the index and of a row can hold together: an index
+/// with a row of the column of `ON`, a column that is read and that it lacks or has, and a row
+/// of the input. The mapping of the index says only that it has the column of `ON`.
+pub(super) proof fn lemma_lookup_premises_meet(index: Text, mark: Text)
+    requires
+        lookup_columns(index).contains("u"@),
+        "$lookup."@.is_prefix_of(mark),
+    ensures
+        exists|e: Env, row: Record| #[trigger] premises_meet(index, mark, e, row),
+{
+    reveal_strlit("u");
+    reveal_strlit("o");
+    reveal_strlit("$lookup.");
+    reveal_strlit("@timestamp");
+    let l = Looked { index, on: seq!["u"@], read: seq!["o"@], mark };
+    let cols = super::stages::closed(Map::empty());
+    let row: Record = seq![("u"@, Value::Bool(true))];
+    let nth: nat = if lookup_columns(index).contains("o"@) {
+        0
+    } else {
+        1
+    };
+    let e = Env {
+        references: |i: Text| seq![row],
+        opened: |id: Text| opentide_semantics::env::Pick { nth, value: Value::Missing },
+        ..arbitrary::<Env>()
+    };
+    reveal_with_fuel(place, 2);
+    assert("u"@ != "o"@) by {
+        assert("u"@[0] != "o"@[0]);
+    }
+    assert(doubled("u"@) == "u"@ && doubled("o"@) == "o"@);
+    assert forall|name: Text| !mark.is_prefix_of(#[trigger] stored(cols, name)) by {
+        let s = stored(cols, name);
+        assert(s == doubled(name));
+        if mark.is_prefix_of(s) {
+            assert(mark.take(8) == "$lookup."@);
+            assert(s[0] == mark[0] && s[1] == mark[1]);
+            assert(mark[0] == '$' && mark[1] == 'l') by {
+                assert(mark.take(8)[0] == mark[0] && mark.take(8)[1] == mark[1]);
+            }
+        }
+    }
+    assert(is_named(l, cols));
+    assert(is_answered(e, l));
+    assert(holds(row, "u"@));
+    assert forall|c: Text| #[trigger] holds(row, c) implies c == "u"@ by {}
+    assert(in_order(row) && flat_row(row));
+    assert(is_index(e, l));
+    assert forall|c: Text| mark.is_prefix_of(c) implies #[trigger] value_at(row, c) is Missing by {
+        assert(c != "u"@) by {
+            assert(mark.take(8)[0] == mark[0]);
+            assert(c[0] == mark[0]);
+            assert(mark[0] == '$');
+        }
+    }
+    assert(lookup_row_ok(e, l, cols, row));
+    assert(premises_meet(index, mark, e, row));
+}
+
 } // verus!

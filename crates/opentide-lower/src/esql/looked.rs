@@ -10,6 +10,8 @@ use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::decimal as decimal_text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
@@ -161,6 +163,11 @@ pub(super) open spec fn is_looked(
         ) && tidy(r, h, looked_columns(cols, l))
 }
 
+/// Whether a text is the mark of a join: `$lookup.`, a number and a dot.
+pub(super) open spec fn is_mark(mark: Text) -> bool {
+    exists|n: nat| mark == "$lookup."@ + #[trigger] decimal_text(n) + "."@
+}
+
 /// Whether this is how the lowering reads the join: its index and the columns of its `ON`, and
 /// what the later commands name.
 pub(super) open spec fn is_look_of(l: Looked, text: Text, join: Join, later: Seq<Text>) -> bool {
@@ -168,6 +175,7 @@ pub(super) open spec fn is_look_of(l: Looked, text: Text, join: Join, later: Seq
         && l.on == texts_in(lookup.on@)
     &&& reads_later(l.read, l.on, later)
     &&& "$lookup."@.is_prefix_of(l.mark)
+    &&& is_mark(l.mark)
 }
 
 /// The names that some commands write, of those of the query.
@@ -421,6 +429,7 @@ fn under_mark(names: &[String], mark: &str) -> Vec<(String, Term)> {
 #[verus_spec(r =>
     ensures
         "$lookup."@.is_prefix_of(r@),
+        is_mark(r@),
 )]
 fn mark_of(n: usize) -> String {
     let mut mark = String::new();
@@ -428,6 +437,8 @@ fn mark_of(n: usize) -> String {
     decimal(n as u64, &mut mark);
     mark.push('.');
     proof! {
+        reveal_strlit(".");
+        assert(mark@ =~= "$lookup."@ + decimal_text(n as u64 as nat) + "."@);
         let head = "$lookup."@;
         assert(mark@.take(head.len() as int) =~= head);
     }
