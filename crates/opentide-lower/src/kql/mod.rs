@@ -95,6 +95,8 @@ mod renamed;
 mod reparsed;
 mod rows;
 mod scalar;
+#[cfg(verus_keep_ghost)]
+mod scanned;
 mod searched;
 #[cfg(verus_keep_ghost)]
 mod sorted;
