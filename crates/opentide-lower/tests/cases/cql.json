@@ -24908,5 +24908,15 @@
   "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
   "events": [{"fields": {"k": "1", "f": "{\"a\":[{\"b\":1},\"\",{\"b\":1}]}"}}],
   "rows": [{"k": "1", "_index": 0}]
+ },
+ {
+  "name": "match by a column whose name begins with a dollar sign",
+  "query": "match(\"n.csv\", field=k, column=\"$k\", include=[x]) | table([k, x])",
+  "covers": ["function::match"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [{"fields": {"k": "1"}}, {"fields": {"k": "2"}}],
+  "environment": {"references": {"n.csv": [{"$k": "1", "x": "one"}, {"$k": "3", "x": "three"}]}},
+  "rows": [{"k": "1", "x": "one"}]
  }
 ]

@@ -85,6 +85,8 @@ pub mod flags;
 #[cfg(verus_keep_ghost)]
 pub mod folds;
 #[cfg(verus_keep_ghost)]
+pub mod folds_collect;
+#[cfg(verus_keep_ghost)]
 pub mod folds_count;
 #[cfg(verus_keep_ghost)]
 pub mod folds_distinct;
@@ -102,6 +104,8 @@ pub mod folds_mean;
 pub mod folds_noughts;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
+#[cfg(verus_keep_ghost)]
+pub mod folds_sum;
 #[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]

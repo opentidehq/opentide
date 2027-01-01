@@ -12,9 +12,13 @@
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::told::answer;
+#[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_network;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
@@ -25,6 +29,8 @@ use opentide_semantics::test::in_network;
 use opentide_semantics::text::{Piece, fold, glob};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
     Order, Record, Text, Value, key, keys, scaled, texts, two_to, value_at,
@@ -675,6 +681,69 @@ pub open spec fn match_event(q: Asked, rows: Events, t: Lookup, e: Event, made: 
         } else {
             made =~= at.map_values(|j: int| enriched(e, rows[j], t))
         }
+}
+
+// ---- A key with more rows than are taken
+/// What LogScale is told of such an event: the text of the call, the column that is added,
+/// and the event's fields of the key.
+pub open spec fn row_inputs(written: Text, column: Text, e: Event, fields: Seq<Text>) -> Seq<
+    Value,
+> {
+    seq![Value::Str(written), Value::Str(column)] + fields.map_values(|name: Text| e(name))
+}
+
+/// What an included column holds where the event's key has more rows than `nrows`: what
+/// LogScale answers. The page says which row is taken ("the function will use the last
+/// matching row in the file", functions-match), and the rows of a plan's reference have no
+/// places, so a module cannot tell which one that is.
+pub open spec fn row_answer(
+    vendor: Env,
+    written: Text,
+    column: Text,
+    e: Event,
+    fields: Seq<Text>,
+) -> Value {
+    one(answer(vendor, "match row"@, row_inputs(written, column, e, fields)))
+}
+
+/// Whether more rows meet the event than are taken.
+pub open spec fn crowded(q: Asked, rows: Events, t: Lookup, e: Event) -> bool {
+    exists|at: Seq<int>| #[trigger]
+        at.no_duplicates() && at.len() > t.nrows && forall|i: int|
+            0 <= i < at.len() ==> 0 <= #[trigger] at[i] < rows.len() && row_meets(
+                q,
+                t,
+                e,
+                rows[at[i]],
+            )
+}
+
+/// The event with each included column as LogScale answers it.
+pub open spec fn answered(e: Event, t: Lookup, asked: spec_fn(Text) -> Value) -> Event {
+    |name: Text|
+        if taken_column(t, name) {
+            asked(name)
+        } else {
+            e(name)
+        }
+}
+
+/// What `match()` of one row makes of one event, where a module cannot place the rows: the
+/// event with what LogScale answers where the key has more rows than one, and else as
+/// [`match_event`].
+pub open spec fn match_event_counted(
+    q: Asked,
+    rows: Events,
+    t: Lookup,
+    e: Event,
+    made: Events,
+    asked: spec_fn(Text) -> Value,
+) -> bool {
+    if crowded(q, rows, t, e) {
+        made =~= seq![answered(e, t, asked)]
+    } else {
+        match_event(q, rows, t, e, made)
+    }
 }
 
 /// `match(file|table, …)`: `rows` are the file's in its order, or those of the

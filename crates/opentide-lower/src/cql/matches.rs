@@ -212,7 +212,7 @@ impl Lowerer<'_> {
         let mut set = Vec::new();
         for name in made {
             let asked = self.asked_row(call, flow, name, fields, true, at);
-            let more = self.more_rows(most, at);
+            let more = self.more_rows(MATCHED, most, at);
             let value = self.at(Term::field(name, None), at);
             set.push((name.clone(), self.at(chosen_if(more, asked, value), at)));
         }

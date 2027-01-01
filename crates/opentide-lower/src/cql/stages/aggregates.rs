@@ -25,7 +25,7 @@ use opentide_semantics::number::{
     Operation, RealFunction, arithmetic, down, fraction, real_call, real_value,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value, key, keys};
+use opentide_semantics::value::{Order, Text, Value, key, keys, scaled, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{OfOne, Over};
 use vstd::prelude::*;
@@ -239,16 +239,43 @@ pub open spec fn exact_sums(xs: Seq<Value>) -> bool {
 /// What a sum of numbers may be. No page says how LogScale adds them, nor how it rounds
 /// (decision 6 of #5245): where all are whole and every sum of them stays within ±2^53,
 /// any way of adding them gives the exact sum, the one answer. Elsewhere the exact sum
-/// rounded once, or another double that adding them one by one in some order makes. Whole
-/// numbers whose sum is past 64 bits have one too: the page names no limit (#6033).
+/// rounded once, or another double that adding them one by one in some order makes. Where
+/// the values are past 2^1022 in all, no value too: adding them in some order may leave
+/// the range of a double, and no page says what is given then. Whole numbers whose sum is
+/// past 64 bits have one too: the page names no limit (#6033).
 pub open spec fn summed(xs: Seq<Value>, x: Value) -> bool {
     ||| x == total(xs) && !(x is Missing && whole_numbers(xs))
-    ||| !exact_sums(xs) && x is Real
+    ||| !exact_sums(xs) && (x is Real || (x is Missing && past_doubles(xs)))
 }
 
 /// Whether all of some values are whole numbers.
 pub open spec fn whole_numbers(xs: Seq<Value>) -> bool {
     forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Int
+}
+
+/// How far the numbers are from 0 in all, in units of 2^-1074.
+pub open spec fn magnitude(xs: Seq<Value>) -> int
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        0
+    } else {
+        let units = match xs.last() {
+            Value::Int(n) => n * two_to(1074),
+            Value::Real(r) => scaled(r),
+            _ => 0,
+        };
+        magnitude(xs.drop_last()) + if units < 0 {
+            -units
+        } else {
+            units
+        }
+    }
+}
+
+/// Whether the numbers are past 2^1022 in all.
+pub open spec fn past_doubles(xs: Seq<Value>) -> bool {
+    magnitude(xs) >= two_to(2096)
 }
 
 /// What a mean of numbers may be: the exact sum divided once is the one answer where the

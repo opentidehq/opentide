@@ -358,7 +358,7 @@ proof fn lemma_nearest_units(n: int, d: int, total: int, many: int)
 }
 
 /// So the same of the size of the double.
-proof fn lemma_size_scaled(n: nat, d: nat, k: nat)
+pub(super) proof fn lemma_size_scaled(n: nat, d: nat, k: nat)
     requires
         d > 0,
         k > 0,
