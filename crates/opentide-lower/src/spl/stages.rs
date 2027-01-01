@@ -10,8 +10,9 @@ use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
 use super::pins::put;
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
+use super::plain::{Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
 use super::read::unescaped;
+use super::spread::spread;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
@@ -21,7 +22,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
-use crate::words::{BoxRows, Case, Dialect, DropKeep, Maps, OnEmpty, Truth};
+use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
@@ -415,12 +416,16 @@ impl Lowering<'_> {
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
             "mvexpand" => {
-                let limit = option("limit");
-                let most = limit.map_or(Ok(0), str::parse::<i64>);
-                let (Does::Mvexpand(Some(field)), Ok(most @ 0..)) = (&of.does, most) else {
+                let Does::Mvexpand(Some(field)) = &of.does else {
                     return Err(table);
                 };
-                self.mvexpand(field, most, &of.at, table)
+                let table = spread(self, of, field, table)?;
+                self.note(
+                    "megabytes of an mvexpand",
+                    500,
+                    "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
+                );
+                table
             }
             // Splunk: "The 'append' command cannot be the first command in a search".
             "append" | "join" if first => return Err(table),
@@ -648,64 +653,6 @@ impl Lowering<'_> {
         };
         let order = table.running(self.session.profile);
         Ok(table.with(|plan| plan.keep(limit, Keys::None, order)))
-    }
-
-    /// A row for each value of a field, the first `most` of them where it is not 0.
-    // unproved(pending #5244): its rows run by the keys before it and then by the place of the value, so
-    // of two rows that tie the values may mix, which the meaning keeps apart.
-    fn mvexpand(&mut self, name: &str, most: i64, at: &At, table: Table) -> Table {
-        if name == "_time" && table.clock == Clock::Own || table.is_arrival(name) {
-            // The event's own time is one value.
-            return table.with(|plan| plan.map(Vec::new()));
-        }
-        let field = own(name);
-        let known = table.knows(name);
-        let mut table = pinned(table, |read| read == field);
-        let index = self.fresh("$index").replace("::", "");
-        let kind = table.column(name).kind;
-        table.set(name, Column::one(kind));
-        // A row without the field stays, with an empty text where other rows
-        // have one.
-        let empty = if known {
-            Term::text("")
-        } else {
-            Term::open(
-                &self.session.profile.unknown("mvexpand"),
-                Term::constant(Constant::Missing),
-                Term::text(""),
-            )
-        };
-        let filled = Term::call("coalesce", vec![Term::field(&field, None), empty]);
-        if let Running::By(keys) = &mut table.order {
-            keys.push((Term::field(&index, None), false));
-        }
-        self.note(
-            "megabytes of an mvexpand",
-            500,
-            "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
-        );
-        let (span, via) = (at.span, &at.via);
-        let place = Term::field(&index, None);
-        table.with(|plan| {
-            let all = plan
-                .expand(
-                    vec![(field.clone(), field.clone())],
-                    DropKeep::Keep,
-                    DropKeep::Drop,
-                    Maps::One,
-                )
-                .with("index", index.as_str())
-                .at(span, via);
-            let some = if most == 0 {
-                all
-            } else {
-                let there = Predicate::present(place.again());
-                let within = is(place, Op::Lt, whole(most));
-                all.filter(Predicate::some_of(vec![Predicate::not(there), within]))
-                    .at(span, via)
-            };
-            some.map(vec![(field, filled)]).at(span, via)
-        })
     }
 
     // unproved(pending #5244)
