@@ -1447,7 +1447,6 @@ proof fn lemma_one_key_stays(key: Seq<Value>)
     assert(seq![key].drop_last() =~= none);
     assert(none.push(key) =~= seq![key]);
 }
-}
 
 /// The key of a row where a list is one value: the values, if the row is read.
 #[verifier::spinoff_prover]
