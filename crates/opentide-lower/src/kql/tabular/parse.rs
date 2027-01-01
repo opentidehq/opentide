@@ -185,6 +185,7 @@ fn tested(of: &Written, text: &Term) -> Predicate {
         r.open == table.open,
         r.order == table.order,
         table.copies.keeps_none() ==> r.copies.keeps_none(),
+        r.split == table.split,
 )]
 fn with_columns(
     table: Table,

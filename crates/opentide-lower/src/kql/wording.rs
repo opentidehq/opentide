@@ -14,7 +14,8 @@ use super::compared::lemma_const_str;
 use super::convert::{converted, text_of, whole_of};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, had_room, is_part, lemma_settled_value, means_term, values_of, walks_terms,
+    asked, covered, had_room, is_part, lemma_settled_value, means_term, reads_alike, values_of,
+    walks_terms,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
@@ -996,6 +997,7 @@ proof fn lemma_word_made(
         walks_terms(k, row0, k1, row1, of, made),
         made.len() == of.len(),
         after.s == k1.s && after.work == k1.work,
+        reads_alike(k1, after),
         r matches Worded::Without(t, ..) ==> x == Expressed::Value(t, word_type(word)),
         is_the_word(k1.s.follows().says().rows, word, made, r),
         r matches Worded::Is(t) ==> x == Expressed::Value(t, word_type(word)),

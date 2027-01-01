@@ -1907,6 +1907,7 @@ pub(in crate::kql) open spec fn is_parsed(
     &&& to.open == from.open
     &&& to.order == from.order
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
 }
 
 /// The columns of a pattern, one after the other, are those of its pieces.
@@ -2089,6 +2090,7 @@ proof fn lemma_parsed_for(
     if had_room(k, after) {
         lemma_piece_columns(t.columns, parts, known(columns), parts.len());
         assert(parts.take(parts.len() as int) =~= parts);
+        super::sourced::lemma_knows_on(k, after, q);
         assert(at_work(after, to, q, u));
         if stands(k, from, q, t) {
             let plans = k.s.named();

@@ -716,6 +716,7 @@ pub(in crate::kql) open spec fn is_renamed(from: Table, to: Table, of: Pairs) ->
     &&& to.open == from.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& exists|set: Seq<(String, Term)>, drop: Seq<String>|
         #![trigger sets_names(set, of), goes(drop, of)]
         sets_names(set, of) && goes(drop, of) && is_node(
