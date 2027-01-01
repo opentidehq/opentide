@@ -3636,6 +3636,37 @@
     ]
   },
   {
+    "name": "estimate-distinct-counts-an-empty-list-once",
+    "query": "| group d = estimate_distinct(v)",
+    "covers": [
+      "aggregate::estimate_distinct"
+    ],
+    "says": "hand",
+    "source": "https://app.scalyr.com/help/power-queries#aggFx (\"null and NaN count as values\"). An empty list is one value, and no null.",
+    "events": [
+      {
+        "fields": {
+          "v": "x"
+        }
+      },
+      {
+        "fields": {
+          "v": []
+        }
+      },
+      {
+        "fields": {
+          "v": []
+        }
+      }
+    ],
+    "rows": [
+      {
+        "d": 2
+      }
+    ]
+  },
+  {
     "name": "array-agg-keeps-repeats",
     "query": "| group a = array_agg(v), b = array_agg_distinct(v), c = array_agg(v, 2)",
     "covers": [
@@ -3909,6 +3940,41 @@
       {
         "a": "a",
         "b": "b"
+      }
+    ]
+  },
+  {
+    "name": "min-by-and-max-by-keep-an-empty-list",
+    "query": "| group a = max_by(n, v), b = min_by(n, v)",
+    "covers": [
+      "aggregate::max_by",
+      "aggregate::min_by"
+    ],
+    "says": "hand",
+    "source": "https://app.scalyr.com/help/power-queries#aggFx (\"Rows where x or y are null are ignored\"). An empty list is no null.",
+    "events": [
+      {
+        "fields": {
+          "n": [],
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "n": 3,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "v": 7
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": [],
+        "b": 3
       }
     ]
   },
