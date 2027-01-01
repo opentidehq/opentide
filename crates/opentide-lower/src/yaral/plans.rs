@@ -56,7 +56,7 @@ use super::expr::lemma_placed_worth;
 use super::fields::Input;
 use super::fields::{self, Source};
 #[cfg(verus_keep_ghost)]
-use super::fits::{count_column, grows, proved_in, read_term};
+use super::fits::{count_column, grows, has_own, proved_in, read_term};
 #[cfg(verus_keep_ghost)]
 use super::found::{lemma_sifted_alike, sets_of, stands_over};
 use super::funcs::duration;
@@ -578,10 +578,27 @@ fn is_other(value: &Term, zero: Term, at: ByteSpan) -> Predicate {
     same.negated().at(at, &[])
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// What tells the event or the row of an input from every other one, also in
     /// its copies.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            reads(
+                r,
+                read_term(
+                    *self,
+                    input as int,
+                    if input < self.inputs@.len() && !has_own(self.inputs@[input as int].source) {
+                        ROW@
+                    } else {
+                        "$id"@
+                    },
+                    Ctx::Above,
+                ),
+            ),
+    )]
     pub(super) fn identity(&self, input: usize) -> Term {
         let name = if self.has_no_id(input) { ROW } else { "$id" };
         self.named(input, name, Ctx::Above)
@@ -673,14 +690,14 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a `select` has a column twice.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing; `selects_twice` keeps a `BTreeMap` of borrows.
     #[verus_verify(external_body)]
     fn shows_twice(&mut self, parts: &Query, grouped: bool) -> bool {
         (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
     }
 
     /// The same of the events and the sections after them.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing; it reads the inputs and lines by iterators.
     #[verus_verify(external_body)]
     fn refused_events(
         &self,
@@ -729,7 +746,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of `outcome`.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing; `twice` takes an iterator.
     #[verus_verify(external_body)]
     fn refused_outcome(
         &self,
@@ -1070,7 +1087,7 @@ proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
 
 } // verus!
 /// Whether a line of `events` has a variable equal to a call.
-// unproved(pending #5246): it claims nothing
+// unproved(pending #5246): it claims nothing; `is_assigned` walks the lines by iterators.
 #[verus_verify(external_body)]
 fn is_function(parts: &Query, name: &str) -> bool {
     is_assigned(parts, name, &|of| matches!(of, Kind::Call(_)))
@@ -1924,7 +1941,10 @@ pub(super) fn places(of: &crate::form::Json) -> Option<ByteSpan> {
 }
 
 /// Whether a name is that of a column a window adds.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r == (name@ == "window_start"@ || name@ == "window_end"@),
+)]
 fn is_bound(name: &str) -> bool {
     name == "window_start" || name == "window_end"
 }
@@ -1937,9 +1957,17 @@ pub(super) fn twice(mut names: impl Iterator<Item = String>) -> bool {
 }
 
 /// The variable an outcome statement assigns.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(name) => super::lines::assigned(*statement) matches Some((x, _)) && name@ == x,
+            None => super::lines::assigned(*statement) is None,
+        },
+)]
 fn assigned(statement: &Line) -> Option<String> {
     let (left, sign, _) = assignment(statement)?;
-    (sign == Sign::Eq).then_some(())?;
+    if !matches!(sign, Sign::Eq) {
+        return None;
+    }
     bare_variable(left)
 }
