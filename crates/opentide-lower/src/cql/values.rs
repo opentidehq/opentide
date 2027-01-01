@@ -25,7 +25,6 @@ use vstd::prelude::*;
 use crate::called::all_worth;
 use crate::form::{Predicate, Term, Why};
 use crate::placed;
-use crate::profile::Lowers;
 #[cfg(verus_keep_ghost)]
 use crate::told::{true_when, worth};
 
@@ -85,7 +84,7 @@ mod param;
 /// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
 /// of that type too.
 pub(super) fn kind_of(name: &str) -> Ty {
-    let number = (name.len() > 5 && name.starts_with("math:"))
+    let number = name.starts_with("math:")
         || matches!(
             name,
             "time:year"
@@ -839,17 +838,7 @@ impl Lowerer<'_> {
         if let Claim::Mine(made) = self.timed(call, cols) {
             return made;
         }
-        if self.by_row(call) {
-            return self.row_value(call, cols);
-        }
         None
-    }
-
-    /// Whether the profile writes the function as one expression.
-    pub(super) fn by_row(&self, call: &Call) -> bool {
-        self.profile
-            .row("function", &call.name)
-            .is_some_and(|row| matches!(row.lowers, Lowers::Term(_)))
     }
 
     /// A value made of a call, at the call's place.
@@ -857,19 +846,13 @@ impl Lowerer<'_> {
         made.map(|(term, ty)| (self.at(term, call.at), ty))
     }
 
-    /// An argument that names a field, or is an expression.
-    pub(super) fn field_or_value(&mut self, value: &Arg, cols: &Columns, parameter: &str) -> Term {
-        let named = matches!(parameter, "field" | "string");
-        match (named, value.literal()) {
-            (true, Some(name)) => self.read(&name, cols, value.at).0,
-            _ => self.arg_value(value, cols).0,
-        }
-    }
-
     /// The value of a parameter that names a field, or is an expression.
     pub(super) fn input(&mut self, call: &Call, cols: &Columns, parameter: &str) -> Option<Term> {
         let value = call.get(parameter)?.clone();
-        Some(self.field_or_value(&value, cols, parameter))
+        Some(match value.literal() {
+            Some(name) => self.read(&name, cols, value.at).0,
+            None => self.arg_value(&value, cols).0,
+        })
     }
 
     /// The box of a call, for where its value is not said.

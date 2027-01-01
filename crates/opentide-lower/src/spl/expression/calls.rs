@@ -1,6 +1,6 @@
 //! A call of a function: the profile's row, or the code of a function that has one.
 
-use super::{DEEP, Made, Types, Val, levels, reads};
+use super::{DEEP, Made, Val, levels, reads};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said, value_said};
 use crate::form::{Argument, Constant, Predicate, Term};
@@ -86,9 +86,6 @@ impl Lowering<'_> {
             return None;
         }
         let mut given = Vec::with_capacity(args.len());
-        let mut kinds = Vec::with_capacity(args.len());
-        let mut types: Option<Types> = None;
-        let mut lists = false;
         for (i, arg) in args.iter().enumerate() {
             let takes = row.takes.get(i).or(row.takes.last()).map_or("any", |t| t);
             if takes == "test" {
@@ -98,15 +95,7 @@ impl Lowering<'_> {
                 });
                 continue;
             }
-            let value = self.value(arg, table);
-            lists |= value.list;
-            kinds.push(value.kind);
-            types = Some(types.map_or(value.types, |t| t.or(value.types)));
-            let term = match takes {
-                "time" if value.kind != Kind::Time => crate::spl::table::moment(value.term),
-                "time" => value.term,
-                _ => value.plain(),
-            };
+            let term = self.value(arg, table).plain();
             given.push(Given { term, test: None });
         }
         let filled = row.fill(&given)?;
@@ -126,20 +115,6 @@ impl Lowering<'_> {
                 },
                 Some("time") => Val::made(of, Kind::Time),
                 Some("list") => Val::made(of, Kind::Text).listed(true),
-                Some("each") => Val::made(of, Kind::Str).listed(lists),
-                Some("any") => {
-                    let one = kinds.first().copied();
-                    let same = one.filter(|k| kinds.iter().all(|other| other == k));
-                    let kind = match same {
-                        Some(Kind::Num) => Kind::Num,
-                        Some(Kind::Str) => Kind::Str,
-                        _ => Kind::Text,
-                    };
-                    Val {
-                        types: types.unwrap_or(Types::of(kind)),
-                        ..Val::made(of, kind).listed(lists)
-                    }
-                }
                 _ => Val::made(of, Kind::Str),
             }
             .into(),
