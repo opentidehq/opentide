@@ -7,9 +7,9 @@
 //! an expression (`filter`), and each has a profile of its own, which
 //! `data/catalogs/s1ql/mir/` writes.
 //!
-//! What is proved: the module of a rule body's filter (`alerting`) gives an event
-//! exactly when the filter holds for it, as `meaning` defines that, where the module
-//! is the draft as it was made. The stages of a hunt (`powerquery`) are not, and
+//! What is proved: the module of a rule body (`lower`) gives an event exactly when
+//! its filter holds for it, as `meaning` defines that, where the module is the
+//! draft as it was made. The stages of a hunt (`powerquery`) are not, and
 //! what they give is what `crate::seal`, which is proved, lets through.
 
 mod calls;
@@ -30,6 +30,7 @@ mod shared;
 
 use std::sync::LazyLock;
 
+use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use opentide_s1ql::ast;
 use opentide_s1ql::reading::{self, Against, Literal, Part, Says};
@@ -55,6 +56,7 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed_plan, module_says, says_plan};
 use crate::profile::{Profile, Wrong};
+use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_within, within};
@@ -67,6 +69,10 @@ use crate::words::Clock;
 use meaning::{Asked, holds, steady};
 use never::{NO_NULL, nothing};
 use outline::{outline, spanned};
+
+/// A connective that a query writes: where it is, which it is, and where its
+/// parts are.
+type Told = (ByteSpan, Connective, Vec<ByteSpan>);
 
 /// The source of a rule or a hunt that names none.
 #[verus_verify]
@@ -97,6 +103,8 @@ static S1QL: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
 /// # Errors
 ///
 /// What is wrong with its text, which a test finds.
+// unproved(library): std reads a profile when it is first asked for
+#[verus_verify(external_body)]
 pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     S1QL.as_ref()
 }
@@ -154,10 +162,40 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
 /// # Errors
 ///
 /// A query that does not parse, or has no expression.
-// unproved(library): it hands the tree of a text to `alerting`, and tells the session what
-// the tree has
+#[verus_spec(r =>
+    ensures
+        tree_of(query@) is None ==> r is Err,
+        // `Syntax` is also what a broken profile would be refused with.
+        r matches Err(why) ==> why is Long || why is Syntax || tree_of(query@) is None,
+        tree_of(query@) matches Some(read) ==> (r matches Ok(it) ==> it.as_drafted
+            && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& keeps(it.module@.plans["main"@], query, read.1)
+        }),
+)]
 pub fn lower(query: &str) -> Result<Lowered, Refused> {
-    let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
+    let profile = match profile() {
+        Ok(profile) => profile,
+        Err(wrong) => return Err(Refused::Syntax(None, wrong.0.clone())),
+    };
+    let (told, part) = parsed(query)?;
+    let mut session = Session::new(profile, query);
+    tell(&mut session, &told);
+    aside(&part, &mut session);
+    alerting(session, query, &part)
+}
+
+/// The tree of a rule body: the connectives that it writes, and its expression.
+// unproved(library): `opentide_s1ql` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(read) => tree_of(query@) == Some(read),
+            Err(_) => tree_of(query@) is None,
+        },
+)]
+fn parsed(query: &str) -> Result<(Vec<Told>, Part), Refused> {
     let (root, error) = opentide_s1ql::tree(query, false);
     if let Some((_, says, at)) = error {
         return Err(Refused::Syntax(Some(at), says));
@@ -165,17 +203,33 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let Some(filter) = ast::Query::cast(root.clone()).and_then(|query| query.expr()) else {
         return Err(Refused::Empty);
     };
-    let mut session = Session::new(profile, query);
-    outline(&root, &mut session);
-    let part = reading::read(&filter);
-    aside(&part, &mut session);
-    alerting(session, query, &part)
+    Ok((outline::connectives(&root), reading::read(&filter)))
+}
+
+/// Tells the session of connectives, in their order.
+#[verus_spec(
+    ensures
+        final(session).named() == old(session).named(),
+)]
+fn tell(session: &mut Session<'_>, told: &[Told]) {
+    proof_decl! { let ghost named = session.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            session.named() == named,
+    ))]
+    for one in told {
+        session.connective(one.0, one.1, one.2.as_slice());
+    }
 }
 
 verus! {
 
+/// What `opentide_s1ql` reads a rule body as: its connectives and its
+/// expression. `None` where it does not parse or has no expression.
+pub uninterp spec fn tree_of(query: Seq<char>) -> Option<(Vec<Told>, Part)>;
+
 /// What a filter is asked of an event in a module.
-spec fn asked_of(w: World, query: &str, here: Scope, row: Record) -> Asked {
+pub open spec fn asked_of(w: World, query: &str, here: Scope, row: Record) -> Asked {
     Asked {
         env: w.env,
         own: w.module.tokenizers,
@@ -189,7 +243,7 @@ spec fn asked_of(w: World, query: &str, here: Scope, row: Record) -> Asked {
 }
 
 /// Whether a plan gives, in every run, the events that meet a filter, in their order.
-spec fn keeps(p: means::Plan, query: &str, part: Part) -> bool {
+pub open spec fn keeps(p: means::Plan, query: &str, part: Part) -> bool {
     p matches means::Plan::Filter { input, .. } && reads_all(*input) && forall|w: World, at: Scope|
         admits(w.module, w.env) && steady(w.env) ==> #[trigger] table(w, p, at) == match table(
             w,
@@ -204,9 +258,31 @@ spec fn keeps(p: means::Plan, query: &str, part: Part) -> bool {
 }
 
 /// Whether a plan gives every event.
-spec fn reads_all(p: means::Plan) -> bool {
+pub open spec fn reads_all(p: means::Plan) -> bool {
     p matches means::Plan::Source { names, clock, window } && names == seq!["events"@] && clock
         == means::Choice::Set(Clock::Time) && window is Run
+}
+
+/// The contract of a rule body has one answer: two plans that both keep it give
+/// the same table in every run. A contract that a wrong plan also meets would not
+/// show that.
+proof fn lemma_one_answer(
+    query: &str,
+    part: Part,
+    one: means::Plan,
+    other: means::Plan,
+    w: World,
+    at: Scope,
+)
+    requires
+        keeps(one, query, part),
+        keeps(other, query, part),
+        admits(w.module, w.env),
+        steady(w.env),
+    ensures
+        table(w, one, at) == table(w, other, at),
+{
+    assert(*one->Filter_input == *other->Filter_input);
 }
 
 /// One plan is found by its name.
@@ -222,6 +298,7 @@ proof fn lemma_one_plan(name: Seq<char>, of: formal::Json)
 /// The module of a filter that is read: the events that meet it.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], query, *part)
@@ -277,37 +354,57 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
 
 /// Tells the session the parts of a filter that match nothing whatever the event has,
 /// which a module says as `false`.
-// unproved(pending #5731): it only records; which parts, `nothing` is proved to say
+#[verus_spec(
+    ensures
+        final(session).named() == old(session).named(),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
 fn aside(of: &Part, session: &mut Session<'_>) {
+    proof_decl! { let ghost named = session.named(); }
     let mut open = vec![of];
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            session.named() == named,
+    ))]
     while let Some(next) = open.pop() {
         if let Some(because) = nothing(next) {
             session.leave_out(next.at, because);
             continue;
         }
         if let Says::Compare(_, _, Against::List(values)) = &next.says {
-            for (value, at) in values {
-                if matches!(value, Literal::Null) {
-                    session.leave_out(*at, NO_NULL);
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    session.named() == named,
+            ))]
+            for one in values {
+                if matches!(one.0, Literal::Null) {
+                    session.leave_out(one.1, NO_NULL);
                 }
             }
         }
-        open.extend(inside(next));
+        let mut below = inside(next);
+        open.append(&mut below);
     }
 }
 
 /// The parts right inside a part.
 // unproved(pending #5731): it gives the parts of each form
+#[verus_spec]
 fn inside(of: &Part) -> Vec<&Part> {
     match &of.says {
         Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
-            parts.iter().collect()
+            let mut all: Vec<&Part> = Vec::new();
+            #[cfg_attr(verus_keep_ghost, verus_spec())]
+            for part in parts {
+                all.push(part);
+            }
+            all
         }
-        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => vec![of],
-        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => vec![a, b],
-        Says::Choose(when, a, b) => vec![when, a, b],
-        Says::Compare(of, _, Against::Part(with)) => vec![of, with],
-        Says::Compare(of, _, Against::List(_)) => vec![of],
+        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => vec![&**of],
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => vec![&**a, &**b],
+        Says::Choose(when, a, b) => vec![&**when, &**a, &**b],
+        Says::Compare(of, _, Against::Part(with)) => vec![&**of, &**with],
+        Says::Compare(of, _, Against::List(_)) => vec![&**of],
         _ => Vec::new(),
     }
 }
