@@ -100,6 +100,8 @@ mod slashed;
 mod sorted;
 mod spread;
 #[cfg(verus_keep_ghost)]
+mod spread_said;
+#[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;
 mod statistics;
