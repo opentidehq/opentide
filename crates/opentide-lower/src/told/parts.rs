@@ -1449,6 +1449,7 @@ proof fn lemma_one_key_stays(key: Seq<Value>)
 }
 
 /// The key of a row where a list is one value: the values, if the row is read.
+#[verifier::spinoff_prover]
 proof fn lemma_whole_key(by: KeyedBy, values: Seq<Value>)
     requires
         by.list is Whole,

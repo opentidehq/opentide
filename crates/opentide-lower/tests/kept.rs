@@ -1766,3 +1766,113 @@ fn spl_boxes_a_rex_of_too_many_groups() {
         assert!(module.len() < 2_000_000, "{many}: {}", module.len());
     }
 }
+
+/// What the meaning has no answer for is left out by the name of its command.
+#[test]
+fn spl_leaves_out_an_option_it_has_no_reading_of() {
+    for (command, name) in [
+        ("mvexpand a limit=\"+2\"", "mvexpand"),
+        ("convert timeformat=\"\" ctime(a)", "convert"),
+        ("dedup a consecutive=F", "dedup"),
+    ] {
+        let lowered = lower("spl", &format!("index=main | {command}"));
+        assert!(lowered.as_drafted, "{command}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(r#""box""#) && module.contains(name),
+            "{command}: {module}"
+        );
+    }
+}
+
+/// Splunk keeps a row without `v` after `where NOT v<3`, which the meaning does not say: left out.
+#[test]
+fn spl_leaves_out_a_file_s_rows_that_are_not_in_an_order() {
+    for (terms, boxed) in [
+        ("NOT v<3", true),
+        ("NOT (k=a OR v>=3)", true),
+        ("k=a NOT (NOT v>3)", true),
+        ("NOT v=3", false),
+        ("v<3 NOT k=a", false),
+    ] {
+        let lowered = lower("spl", &format!("| inputlookup f.csv where {terms}"));
+        let module = lowered.module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{terms}: {module}");
+    }
+}
+
+/// A command that orders or changes rows is kept whole with thousands of keys or fields, and an
+/// order that is turned round again and again does not grow without end.
+#[test]
+fn spl_keeps_an_order_of_many_keys() {
+    let all = |one: &dyn Fn(usize) -> String, between: &str| {
+        (0..1_000).map(one).collect::<Vec<_>>().join(between)
+    };
+    for command in [
+        format!("sort 0 {}", all(&|i| format!("num(a{i})"), " ")),
+        format!("dedup {}", all(&|i| format!("a{i}"), " ")),
+        format!("convert {}", all(&|i| format!("ctime(a{i})"), " ")),
+        all(&|i| format!("makemv delim=\",\" a{i}"), " | "),
+        all(&|i| format!("nomv a{i}"), " | "),
+        format!("{} | head 5", all(&|_| "reverse".to_owned(), " | ")),
+    ] {
+        let lowered = lower("spl", &format!("index=main | {command}"));
+        assert!(
+            lowered.as_drafted && lowered.large.is_empty(),
+            "{command:.20}: {:?}",
+            lowered.gave_up
+        );
+        let module = lowered.module.write();
+        assert!(module.len() < 4_000_000, "{command:.20}: {}", module.len());
+    }
+}
+
+/// What Splunk refuses of the commands that bring in other rows is a box, and so is what of a
+/// lookup file is not proved.
+#[test]
+fn spl_boxes_what_brings_no_rows() {
+    for (query, boxed) in [
+        ("index=main | append [search index=web]", false),
+        ("| append [search index=web]", true),
+        ("index=main | append maxout=5 [search index=web]", true),
+        (
+            "index=main | join type=LEFT h [search index=web | table h st]",
+            false,
+        ),
+        (
+            "index=main | join type=right h [search index=web | table h st]",
+            true,
+        ),
+        (
+            "index=main | join h h [search index=web | table h st]",
+            true,
+        ),
+        ("| join h [search index=web | table h st]", true),
+        (
+            "| multisearch [search index=main] [search index=web]",
+            false,
+        ),
+        (
+            "| multisearch [search index=main | head 3] [search index=web]",
+            true,
+        ),
+        (
+            "| multisearch [search index=main] [inputlookup labx.csv]",
+            true,
+        ),
+        ("index=main | lookup labx.csv k as h OUTPUT v", false),
+        (
+            "index=main | lookup labx.csv k as h OUTPUT v local=t",
+            false,
+        ),
+        (
+            "index=main | lookup labx.csv k as h OUTPUT v as _time",
+            true,
+        ),
+        ("| inputlookup labx.csv where v>2", false),
+        ("| inputlookup labx.csv where web1", true),
+    ] {
+        let module = lower("spl", query).module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
+    }
+}

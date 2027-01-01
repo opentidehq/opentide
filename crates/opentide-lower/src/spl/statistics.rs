@@ -8,7 +8,7 @@ use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
 use super::stages::says;
 use super::table::{Column, Kind, Running, Table, number, own, whole};
-use super::{Lowering, plan, time};
+use super::{Lowering, plan};
 use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
     Term, Why, int,
@@ -30,29 +30,35 @@ fn by(of: Option<&[String]>) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// A value as a key. Splunk compares keys as texts: a column of one type is
-/// compared so already.
+/// A value as a key. Splunk compares keys as texts; a time stays one.
+// unproved(pending #5244)
 fn key(of: &super::expression::Val) -> Term {
-    of.term.again()
+    if of.kind == Kind::Time {
+        of.term.again()
+    } else {
+        super::counted::texts(of)
+    }
+}
+
+/// What is known of a key's column after.
+// unproved(pending #5244)
+fn key_column(of: Column) -> Column {
+    let kind = match of.kind {
+        Kind::Num => Kind::Text,
+        kind => kind,
+    };
+    Column {
+        kind,
+        list: false,
+        ..of
+    }
 }
 
 /// The rows of a stats command by its keys, as texts.
 // unproved(pending #5244)
-fn sorted(keys: &[String], columns: &Columns) -> Running {
-    Running::By(
-        keys.iter()
-            .map(|name| {
-                let of = Term::field(&own(name), None);
-                let number = columns.get(name).is_some_and(|c| c.kind == Kind::Num);
-                let of = if number {
-                    Term::call("cast", vec![of]).with("to", "string")
-                } else {
-                    of
-                };
-                (of, false)
-            })
-            .collect(),
-    )
+fn sorted(keys: &[String]) -> Running {
+    let read = |name: &String| (Term::field(&own(name), None), false);
+    Running::By(keys.iter().map(read).collect())
 }
 
 /// The rows with what the aggregates are computed into.
@@ -99,7 +105,7 @@ impl Lowering<'_> {
         let mut columns = Columns::new();
         for name in names {
             let of = table.column(name);
-            columns.insert(name, Column { list: false, ..of });
+            columns.insert(name, key_column(of));
         }
         for (name, column) in &made.columns {
             columns.insert(name, *column);
@@ -118,11 +124,11 @@ impl Lowering<'_> {
         let aggs = std::mem::take(&mut made.all);
         let aggs = aggs.into_iter().map(named).collect();
         let plan = finished(table.plan.group(keys, aggs, empty), made);
-        let order = sorted(names, &columns);
+        let order = sorted(names);
         Table::of(plan, columns, order)
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): what `counted` leaves: aggregates that read an order, percentiles and spreads
     pub(super) fn stats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let name = of.name.as_str();
         let Does::Counts(counts) = &of.does else {
@@ -148,7 +154,7 @@ impl Lowering<'_> {
         }) {
             return Err(table);
         }
-        let Some(made) = self.aggregates(&counts.items, &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table, false) else {
             return Err(table);
         };
         let mut after = self.grouped(&names, made, table);
@@ -158,7 +164,7 @@ impl Lowering<'_> {
         Ok(after)
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
     pub(super) fn eventstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -169,20 +175,21 @@ impl Lowering<'_> {
         if of.options.iter().any(|o| flag(&o.value) != Some(false)) {
             return Err(table);
         }
-        let Some(made) = self.aggregates(&counts.items, &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table, false) else {
             return Err(table);
         };
-        Ok(self.windowed(&names, Frame::All, made, table))
+        Ok(self.windowed(&names, Frame::All, made, table, of.at.span))
     }
 
     /// Aggregates beside each row. A row without a key has none.
-    // unproved(pending #5244)
+    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
     fn windowed(
         &mut self,
         names: &[String],
         frame: Frame,
         made: Aggregates,
         table: Table,
+        at: opentide_core::ByteSpan,
     ) -> Table {
         let keys: Vec<Term> = names
             .iter()
@@ -194,6 +201,20 @@ impl Lowering<'_> {
         };
         let mut made = made;
         let mut table = table;
+        let written: Vec<String> = made.columns.iter().map(|(n, _)| n.clone()).collect();
+        for name in &written {
+            let was = table.column(name);
+            // A row without a key, and an aggregate of nothing, leave the field as it was.
+            if was.kind == Kind::Time || names.is_empty() && made.always(name) {
+                continue;
+            }
+            if table.columns.contains_key(name) {
+                made.keep_old(name, Term::field(&own(name), None), was);
+            } else if !table.closed {
+                // An event may have a field of that name.
+                self.guess(at);
+            }
+        }
         for (name, column) in &made.columns {
             table.set(name, *column);
         }
@@ -209,7 +230,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows up to one
     pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -226,7 +247,8 @@ impl Lowering<'_> {
                 ("global", Some(says)) => global = says,
                 ("allnum", Some(false)) => {}
                 ("window", _) => match option.value.parse::<i64>() {
-                    Ok(n @ 0..=1_000_000) => rows = n,
+                    // Splunk: "maximum size = 10000".
+                    Ok(n @ 0..=10_000) => rows = n,
                     _ => return Err(table),
                 },
                 _ => return Err(table),
@@ -237,20 +259,26 @@ impl Lowering<'_> {
             // frames in one.
             return Err(table);
         }
-        let Some(made) = self.aggregates(&counts.items, &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table, rows > 0) else {
             return Err(table);
         };
         let last = if current { 0 } else { -1 };
         let from = (rows > 0).then(|| last - rows + 1);
-        Ok(self.windowed(&names, Frame::Rows(from, Some(last)), made, table))
+        Ok(self.windowed(
+            &names,
+            Frame::Rows(from, Some(last)),
+            made,
+            table,
+            of.at.span,
+        ))
     }
 
     /// `top` and `rare`: the values that are there most, or least.
     #[expect(
         clippy::too_many_lines,
-    // unproved(pending #5244)
         reason = "the options, the counts and their columns"
     )]
+    // unproved(pending #5244): a window of all rows, then groups cut to the first of each
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
@@ -303,7 +331,7 @@ impl Lowering<'_> {
         let mut columns = Columns::new();
         for name in names.iter().chain(&per) {
             let of = table.column(name);
-            columns.insert(name, Column { list: false, ..of });
+            columns.insert(name, key_column(of));
         }
         let keys: Vec<String> = per.iter().chain(&names).cloned().collect();
         let read = |name: &String| Term::field(&own(name), None);
@@ -314,7 +342,7 @@ impl Lowering<'_> {
             .iter()
             .map(|n| Predicate::present(self.field(n, &table).plain()));
         let there = there.collect();
-        let whole_of = per.iter().map(|n| self.field(n, &table).plain()).collect();
+        let whole_of = per.iter().map(|n| key(&self.field(n, &table))).collect();
         let keys = self.keys(&keys, &table);
         let plan = table.plan.window(
             Keys::by(whole_of, MissingKey::Alone),
@@ -356,9 +384,6 @@ impl Lowering<'_> {
                 ],
             )
             .with("result", "real");
-            let part = Term::call("round", vec![part])
-                .with("digits", int(6))
-                .with("half", "up");
             set.push((own(&percent), part));
             columns.insert(&percent, Column::one(Kind::Num));
         }
@@ -369,7 +394,7 @@ impl Lowering<'_> {
 
     /// `tstats`: a `stats` over a data model, or over what the index holds of
     /// each event.
-    // unproved(pending #5244)
+    // unproved(pending #5244): its events are a source of their own, whose window has no lemma beside `search`'s
     pub(super) fn tstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Tstats(tstats) = &of.does else {
             return Err(table);
@@ -431,7 +456,7 @@ impl Lowering<'_> {
             }
         }
         // An aggregate of `_time` reads the time itself, not the span it is in.
-        let Some(made) = self.aggregates(&tstats.items, &events) else {
+        let Some(made) = self.aggregates(&tstats.items, &events, false) else {
             return Err(table);
         };
         if names.iter().any(|n| n == "_time") {
@@ -446,18 +471,9 @@ impl Lowering<'_> {
         Ok(self.grouped(&names, made, events))
     }
 
-    /// The start of the span a time is in.
-    // unproved(pending #5244)
-    fn cut(&self, of: Term, span: &str) -> Option<Term> {
-        let (width, days) = time::span(span)?;
-        if !days {
-            return Some(Term::call("bin", vec![of]).with("width", width));
-        }
-        // Days begin where the user is.
-        (width == crate::form::Duration::seconds(86_400)).then(|| self.day(of, "%Y-%m-%d"))
-    }
-
-    // unproved(pending #5244)
+    /// `bin` of a number, and of a time that is not `_time`: [`binned`](super::binned) has the
+    /// rest.
+    // unproved(pending #5244): the text of a range of numbers has no lemma yet
     pub(super) fn bin(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let [option] = of.options.as_slice() else {
             return Err(table);

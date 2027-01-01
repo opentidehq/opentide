@@ -55,11 +55,17 @@ impl Lowerer<'_> {
 
     /// Stated and not proved yet: `split()`.
     ///
-    /// Two things keep this contract from the code. `rows::split` has the events of one
-    /// event stand together, in the order of the events, and an `expand` node over rows
-    /// that stand in no order is a flow of that only in any order
-    /// (`flow::arrays::expands`). And a field inside an element (`a[0].b`) stays in the
-    /// rows where the query does not name one, as no term can list it.
+    /// `flow::arrays::expands` has the step over the `expand` node
+    /// (`lemma_expand_behind`). What is missing is that the runs of the lowered nodes are
+    /// the pieces that `rows::split` states, in the fields that the query names. Two
+    /// places are known where they may not be: an array of objects that the query names
+    /// no field of is counted by its nested names in the meaning and by `a[0]`, `a[1]`
+    /// in the module; and the module reads 16 fields of an array, where the meaning reads
+    /// it to its first gap and an open `split_longer` may keep a longer one.
+    ///
+    /// Two wrong answers of the lowering are in the way of the proof: a sort's order is
+    /// still gone by after `split()` (#6030), and `split()` of an array of objects gives
+    /// other events than the vendor's (#6031).
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
