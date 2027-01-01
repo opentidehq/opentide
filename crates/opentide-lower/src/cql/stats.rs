@@ -1049,30 +1049,29 @@ impl Lowerer<'_> {
                 (column, aggregate)
             }
         };
-        let aggregate = self.at(aggregate.estimate(None), at);
-        let mut folds = Folds::default();
-        folds.aggs.push(aggregate);
-        folds.column(&column, true);
-        folds.counts = true;
         let pairs: Vec<(String, Term)> = keys
             .iter()
             .map(|name| (stored(name), self.key(name, &flow.cols, at)))
             .collect();
-        let aggs = folds.aggs;
-        self.node(flow, at, |plan| {
-            plan.group(Keys::by(pairs, MissingKey::Drop), aggs, OnEmpty::None)
-        });
-        if let Some((label, most)) = &rest {
-            self.top_rest(flow, at, &keys, (&column, *most), label);
-            self.s.bound(
-                "values of top()",
-                limit,
-                "top() gives this many values, and one row for the rest of them.",
-            );
+        if folded.is_none() && rest.is_none() {
+            self.top_counted(flow, at, pairs, &column, limit);
         } else {
-            let greatest = self.at(Term::field(&stored(&column), None), at);
-            let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
-            self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
+            let aggs = vec![self.at(aggregate.estimate(None), at)];
+            self.node(flow, at, |plan| {
+                plan.group(Keys::by(pairs, MissingKey::Drop), aggs, OnEmpty::None)
+            });
+            if let Some((label, most)) = &rest {
+                self.top_rest(flow, at, &keys, (&column, *most), label);
+                self.s.bound(
+                    "values of top()",
+                    limit,
+                    "top() gives this many values, and one row for the rest of them.",
+                );
+            } else {
+                let greatest = self.at(Term::field(&stored(&column), None), at);
+                let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
+                self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
+            }
         }
         self.closes(&flow.cols);
         flow.cols = Columns {
