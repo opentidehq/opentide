@@ -32,6 +32,12 @@ mod exception;
 #[cfg(verus_keep_ghost)]
 pub(crate) mod excluded;
 mod field;
+#[cfg(verus_keep_ghost)]
+mod fnmatch;
+#[cfg(verus_keep_ghost)]
+pub mod found;
+#[cfg(verus_keep_ghost)]
+mod globbed;
 mod host;
 #[cfg(verus_keep_ghost)]
 mod limit;
@@ -42,6 +48,8 @@ mod number;
 mod operator;
 mod part;
 mod pattern;
+#[cfg(verus_keep_ghost)]
+pub mod posix;
 #[cfg(verus_keep_ghost)]
 mod sift;
 mod stand;
