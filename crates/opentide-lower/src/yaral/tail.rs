@@ -22,6 +22,9 @@ use vstd::prelude::*;
 use opentide_semantics::{env::Scope, meaning::World, value::Value};
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+
+#[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 use super::carried::under;
 #[cfg(verus_keep_ghost)]
@@ -43,12 +46,13 @@ use super::fits::{located, read_term};
 #[cfg(verus_keep_ghost)]
 use super::gathering::repeats_in;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::after::{is_kept_field, sorts};
+use super::meaning::stages::after::{is_kept_field, listed_of, sorts};
 #[cfg(verus_keep_ghost)]
 use super::page::{
     dedup_step, first_or_last, is_missing_place, is_the_order, lemma_grows_aside, lemma_limits_on,
-    lemma_one_key_more, lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered,
-    no_repeated_key, order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
+    lemma_no_terms, lemma_one_key_more, lemma_one_more, lemma_sorts_to, lemma_worth_on,
+    limits_steps, list_covered, no_repeated_key, order_covered, order_terms, repeated_key,
+    sorted_parts, sorts_to, terms_worth,
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::{
@@ -449,27 +453,272 @@ impl Lowering<'_, '_> {
     /// combinations" of a repeated field's variable with others, so copies that
     /// show different values are a row each. An outcome counts also where
     /// `select` leaves it out, as `select` only changes what is displayed.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r@.len() >= old(self).defined.entries().len(),
+            forall|k: int| 0 <= k < old(self).defined.entries().len() ==> reads(
+                #[trigger] r@[k],
+                means::Term::Field(old(self).defined.entries()[k].0@, None),
+            ),
+            exists|held: Seq<bool>|
+                #![trigger unheld(selected(*old(self), *parts), held)]
+                {
+                    let listed = selected(*old(self), *parts);
+                    let all = unheld(listed, held) + sent(parts.export@);
+                    let n = old(self).defined.entries().len() as int;
+                    &&& held.len() == listed.len()
+                    &&& forall|k: int| 0 <= k < listed.len() ==> contained(
+                        *old(self),
+                        listed[k],
+                        #[trigger] held[k],
+                    )
+                    &&& r@.len() == n + all.len()
+                    &&& proved_in(*old(self)) && list_covered(all) ==> grows(*old(self), *final(self))
+                        && terms_worth(
+                        *old(self),
+                        *final(self),
+                        ctx,
+                        r@.subrange(n, r@.len() as int),
+                        all,
+                        false,
+                    )
+                },
+    )]
     fn shown_of_a_copy(&mut self, parts: &Query, ctx: Ctx, place: ByteSpan) -> Vec<Term> {
-        let mut per: Vec<Term> = (self.defined.iter())
-            .map(|(name, _)| Term::field(name, None).at(place, &[]))
-            .collect();
+        let mut per: Vec<Term> = Vec::new();
+        let defined = self.defined.all();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= defined@.len(),
+                per@.len() == i,
+                forall|k: int| 0 <= k < i ==> reads(
+                    #[trigger] per@[k],
+                    means::Term::Field(defined@[k].0@, None),
+                ),
+            decreases defined@.len() - i,
+        ))]
+        while i < defined.len() {
+            let made = Term::field(defined[i].0.as_str(), None);
+            let placed = made.again().at(place, &[]);
+            proof! { lemma_placed(placed, made, means::Term::Field(defined@[i as int].0@, None)); }
+            per.push(placed);
+            i += 1;
+        }
         // What a stage shows changes no row of it.
         let staged = self.staged;
-        let selected = parts.select.iter().filter(|_| !staged);
-        let selected: Vec<&Part> = selected
-            .flat_map(|section| &section.of)
-            .filter(|part| self.container(part).is_none())
-            .collect();
-        let sent = parts.export.iter().filter_map(|line| match &line.says {
-            Says::Part(Part {
+        let mut listed: Vec<&Part> = Vec::new();
+        let mut s = 0;
+        proof_decl! {
+            let ghost first = *self;
+            let ghost mut held: Seq<bool> = Seq::empty();
+            let ghost mut gone: Seq<Part> = Seq::empty();
+        }
+        proof! {
+            assert(parts.select@.take(0) =~= Seq::empty());
+            lemma_listed_none(parts.select@.take(0));
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                s <= parts.select@.len(),
+                *self == first,
+                staged == first.staged,
+                gone == (if staged { Seq::<Part>::empty() } else { listed_of(parts.select@.take(s as int)) }),
+                held.len() == gone.len(),
+                forall|k: int| 0 <= k < gone.len() ==> contained(first, gone[k], #[trigger] held[k]),
+                listed@.map_values(|p: &Part| *p) == unheld(gone, held),
+            decreases parts.select@.len() - s,
+        ))]
+        while s < parts.select.len() && !staged {
+            let section = &parts.select[s];
+            let mut p = 0;
+            proof_decl! { let ghost done = listed_of(parts.select@.take(s as int)); }
+            proof! { assert(done + section.of@.take(0) =~= done); }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    p <= section.of@.len(),
+                    *self == first,
+                    gone == done + section.of@.take(p as int),
+                    held.len() == gone.len(),
+                    forall|k: int| 0 <= k < gone.len() ==> contained(first, gone[k], #[trigger] held[k]),
+                    listed@.map_values(|p: &Part| *p) == unheld(gone, held),
+                decreases section.of@.len() - p,
+            ))]
+            while p < section.of.len() {
+                let part = &section.of[p];
+                let whole = self.container(part).is_some();
+                proof_decl! { let ghost (had, before, flags) = (listed@, gone, held); }
+                if !whole {
+                    listed.push(part);
+                }
+                proof! {
+                    gone = before.push(*part);
+                    held = flags.push(whole);
+                    assert(gone.drop_last() =~= before);
+                    assert(held.drop_last() =~= flags);
+                    assert(listed@.map_values(|p: &Part| *p) =~= unheld(gone, held));
+                    assert(gone =~= done + section.of@.take(p + 1));
+                    assert forall|k: int| 0 <= k < gone.len() implies contained(first, gone[k], #[trigger] held[k]) by {
+                        if k < before.len() {
+                            assert(held[k] == flags[k] && gone[k] == before[k]);
+                        }
+                    }
+                }
+                p += 1;
+            }
+            proof! {
+                assert(section.of@.take(p as int) =~= section.of@);
+                assert(parts.select@.take(s + 1) =~= parts.select@.take(s as int).push(*section));
+                lemma_listed_more(parts.select@.take(s as int), *section);
+            }
+            s += 1;
+        }
+        proof! {
+            if !staged {
+                assert(parts.select@.take(s as int) =~= parts.select@);
+            }
+            assert(gone == selected(first, *parts));
+        }
+        let mut shown: Vec<Term> = Vec::new();
+        let mut i = 0;
+        proof_decl! {
+            let ghost mine = listed@.map_values(|p: &Part| *p);
+            let ghost whole = mine + sent(parts.export@);
+            let ghost proved = proved_in(first) && list_covered(whole);
+            let ghost mut read: Seq<Part> = Seq::empty();
+        }
+        proof! {
+            lemma_grows_aside(first, *self);
+            lemma_no_terms(first, first, ctx, false);
+            assert(shown@ =~= Seq::<Term>::empty());
+            assert(mine.take(0) =~= read);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= listed@.len(),
+                mine == listed@.map_values(|p: &Part| *p),
+                whole == mine + sent(parts.export@),
+                proved == (proved_in(first) && list_covered(whole)),
+                read == mine.take(i as int),
+                shown@.len() == i,
+                proved ==> grows(first, *self) && proved_in(*self)
+                    && terms_worth(first, *self, ctx, shown@, read, false),
+            decreases listed@.len() - i,
+        ))]
+        while i < listed.len() {
+            let part: &Part = listed[i];
+            proof_decl! { let ghost (was, terms) = (*self, shown@); }
+            let term = self.value(part, ctx, 0);
+            proof_decl! { let ghost made = term; }
+            shown.push(term);
+            proof! {
+                assert(mine[i as int] == *part);
+                if proved {
+                    assert(whole[i as int] == *part);
+                    assert(covered(whole[i as int], 0));
+                    lemma_one_more(first, was, *self, ctx, terms, read, made, made, *part, false);
+                }
+                read = read.push(*part);
+                assert(read =~= mine.take(i + 1));
+            }
+            i += 1;
+        }
+        let mut n = 0;
+        proof! {
+            assert(mine.take(i as int) =~= mine);
+            assert(parts.export@.take(0) =~= Seq::empty());
+            assert(mine + sent(parts.export@.take(0)) =~= mine);
+            assert(parts.export@.take(parts.export@.len() as int) =~= parts.export@);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.export@.len(),
+                whole == mine + sent(parts.export@),
+                proved == (proved_in(first) && list_covered(whole)),
+                read == mine + sent(parts.export@.take(n as int)),
+                shown@.len() == read.len(),
+                proved ==> grows(first, *self) && proved_in(*self)
+                    && terms_worth(first, *self, ctx, shown@, read, false),
+            decreases parts.export@.len() - n,
+        ))]
+        while n < parts.export.len() {
+            let line = &parts.export[n];
+            proof_decl! { let ghost done = mine + sent(parts.export@.take(n as int)); }
+            proof! {
+                assert(parts.export@.take(n + 1).drop_last() =~= parts.export@.take(n as int));
+                assert(parts.export@.take(n + 1).last() == *line);
+                lemma_sent_within(parts.export@, n + 1);
+            }
+            if let Says::Part(Part {
                 is: Kind::Write(call),
                 ..
-            }) => Some(call.args.iter().filter_map(|a| a.value.as_ref())),
-            _ => None,
-        });
-        for part in selected.into_iter().chain(sent.flatten()) {
-            per.push(self.value(part, ctx, 0));
+            }) = &line.says
+            {
+                let mut a = 0;
+                proof! {
+                    assert(call.args@.take(0) =~= Seq::empty());
+                    assert(done + values_of(call.args@.take(0)) =~= done);
+                }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        a <= call.args@.len(),
+                        n < parts.export@.len(),
+                        whole == mine + sent(parts.export@),
+                        proved == (proved_in(first) && list_covered(whole)),
+                        done + values_of(call.args@) == mine + sent(parts.export@.take(n + 1)),
+                        (mine + sent(parts.export@.take(n + 1))).len() <= whole.len(),
+                        forall|k: int| 0 <= k < (mine + sent(parts.export@.take(n + 1))).len()
+                            ==> #[trigger] whole[k] == (mine + sent(parts.export@.take(n + 1)))[k],
+                        read == done + values_of(call.args@.take(a as int)),
+                        shown@.len() == read.len(),
+                        proved ==> grows(first, *self) && proved_in(*self)
+                            && terms_worth(first, *self, ctx, shown@, read, false),
+                    decreases call.args@.len() - a,
+                ))]
+                while a < call.args.len() {
+                    let argument = &call.args[a];
+                    proof! {
+                        assert(call.args@.take(a + 1).drop_last() =~= call.args@.take(a as int));
+                        assert(call.args@.take(a + 1).last() == *argument);
+                        lemma_valued_within(call.args@, a + 1);
+                    }
+                    if let Some(value) = argument.value.as_ref() {
+                        proof_decl! { let ghost (was, terms) = (*self, shown@); }
+                        let term = self.value(value, ctx, 0);
+                        proof_decl! { let ghost made = term; }
+                        shown.push(term);
+                        proof! {
+                            assert(values_of(call.args@.take(a + 1)) =~= values_of(call.args@.take(a as int)).push(*value));
+                            let at = read.len() as int;
+                            assert(values_of(call.args@)[values_of(call.args@.take(a as int)).len() as int] == *value);
+                            assert((done + values_of(call.args@))[at] == *value);
+                            assert(whole[at] == *value);
+                            if proved {
+                                assert(covered(whole[at], 0));
+                                lemma_one_more(first, was, *self, ctx, terms, read, made, made, *value, false);
+                            }
+                            read = read.push(*value);
+                            assert(read =~= done + values_of(call.args@.take(a + 1)));
+                        }
+                    } else {
+                        proof! {
+                            assert(values_of(call.args@.take(a + 1)) =~= values_of(call.args@.take(a as int)));
+                        }
+                    }
+                    a += 1;
+                }
+                proof! { assert(call.args@.take(a as int) =~= call.args@); }
+            }
+            n += 1;
+        }
+        proof_decl! { let ghost (terms, defines) = (shown@, per@); }
+        per.append(&mut shown);
+        proof! {
+            assert(read == whole);
+            let nd = defines.len() as int;
+            assert(per@.subrange(nd, per@.len() as int) =~= terms);
+            assert(unheld(selected(first, *parts), held) == mine);
         }
         per
     }
@@ -891,6 +1140,7 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == *old(self),
             !(e.is is Field || e.is is Column) ==> r is None,
+            contained(*old(self), *e, r is Some),
             r matches Some((input, whole)) ==> input < old(self).inputs@.len() && !(
             old(self).inputs@[input as int].source is Stage
                 || old(self).inputs@[input as int].source is Table) && exists|typed: Seq<Step>|
@@ -901,13 +1151,6 @@ impl Lowering<'_, '_> {
                 ) && (e.is matches Kind::Field(path) ==> located(*old(self), path) == Some(
                     (input as int, all_said(typed)),
                 )),
-            r is None ==> (e.is matches Kind::Field(path) ==> (located(*old(self), path) matches Some(
-                (input, said),
-            ) ==> old(self).inputs@[input].source is Stage || old(self).inputs@[input].source is Table
-                || exists|typed: Seq<Step>, whole: fields::Path|
-                #![trigger all_said(typed), reads_part(typed, whole)]
-                all_said(typed) == said && is_whole_of(old(self).inputs@[input].source, typed, whole)
-                    && !reads_part(typed, whole))),
     )]
     fn container(&mut self, e: &Part) -> Option<(usize, fields::Path)> {
         // `locate` finds nothing for any other part.
@@ -1839,6 +2082,130 @@ pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
     exists|columns: Seq<Seq<char>>|
         #[trigger] columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
             0 <= k < of.len() ==> names_column(l, of[k], #[trigger] columns[k])
+}
+
+/// Whether `held` is an answer to whether a listed part is shown whole: of a field it is read
+/// of an event or an entity, a part of a map or of a repeated field, and of any other part no.
+pub(super) open spec fn contained(l: Lowering, e: Part, held: bool) -> bool {
+    if held {
+        &&& e.is is Field || e.is is Column
+        &&& e.is matches Kind::Field(path) ==> (located(l, path) matches Some((input, said))
+            && !(l.inputs@[input].source is Stage || l.inputs@[input].source is Table)
+            && exists|typed: Seq<Step>, whole: fields::Path|
+            #![trigger all_said(typed), reads_part(typed, whole)]
+            all_said(typed) == said && is_whole_of(l.inputs@[input].source, typed, whole)
+                && reads_part(typed, whole))
+    } else {
+        e.is matches Kind::Field(path) ==> (located(l, path) matches Some((input, said))
+            ==> l.inputs@[input].source is Stage || l.inputs@[input].source is Table
+            || exists|typed: Seq<Step>, whole: fields::Path|
+            #![trigger all_said(typed), reads_part(typed, whole)]
+            all_said(typed) == said && is_whole_of(l.inputs@[input].source, typed, whole)
+                && !reads_part(typed, whole))
+    }
+}
+
+/// What `select` lists where it changes the rows: nothing in a stage.
+pub(super) open spec fn selected(l: Lowering, parts: Query) -> Seq<Part> {
+    if l.staged {
+        Seq::empty()
+    } else {
+        listed_of(parts.select@)
+    }
+}
+
+/// The parts that are not held, in order.
+pub(super) open spec fn unheld(parts: Seq<Part>, held: Seq<bool>) -> Seq<Part>
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        Seq::empty()
+    } else if held.last() {
+        unheld(parts.drop_last(), held.drop_last())
+    } else {
+        unheld(parts.drop_last(), held.drop_last()).push(parts.last())
+    }
+}
+
+/// The values of the arguments of a call that have one.
+pub(super) open spec fn values_of(args: Seq<opentide_yaral::reading::Argument>) -> Seq<Part> {
+    valued(args).map_values(|a: opentide_yaral::reading::Argument| a.value->0)
+}
+
+/// What the lines of `export` that write send.
+pub(super) open spec fn sent(lines: Seq<Line>) -> Seq<Part>
+    decreases lines.len(),
+{
+    if lines.len() == 0 {
+        Seq::empty()
+    } else {
+        sent(lines.drop_last()) + match lines.last().says {
+            Says::Part(Part { at, is: Kind::Write(call) }) => values_of(call.args@),
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// No section lists nothing.
+proof fn lemma_listed_none(sections: Seq<Listed>)
+    requires
+        sections.len() == 0,
+    ensures
+        listed_of(sections) == Seq::<Part>::empty(),
+{
+    assert(sections.map_values(|s: Listed| s.of@) =~= Seq::empty());
+    assert(listed_of(sections) =~= Seq::<Part>::empty());
+}
+
+/// What one section more lists.
+proof fn lemma_listed_more(sections: Seq<Listed>, more: Listed)
+    ensures
+        listed_of(sections.push(more)) == listed_of(sections) + more.of@,
+{
+    let of = sections.map_values(|s: Listed| s.of@);
+    assert(sections.push(more).map_values(|s: Listed| s.of@) =~= of.push(more.of@));
+    of.lemma_flatten_push(more.of@);
+}
+
+/// What the first lines send is the start of what all send.
+proof fn lemma_sent_within(lines: Seq<Line>, n: int)
+    requires
+        0 <= n <= lines.len(),
+    ensures
+        sent(lines.take(n)).len() <= sent(lines).len(),
+        forall|k: int| 0 <= k < sent(lines.take(n)).len() ==> #[trigger] sent(lines)[k] == sent(lines.take(n))[k],
+    decreases lines.len(),
+{
+    if n == lines.len() {
+        assert(lines.take(n) =~= lines);
+    } else {
+        let rest = lines.drop_last();
+        lemma_sent_within(rest, n);
+        assert(rest.take(n) =~= lines.take(n));
+    }
+}
+
+/// The values of the first arguments are the start of the values of all.
+proof fn lemma_valued_within(args: Seq<opentide_yaral::reading::Argument>, n: int)
+    requires
+        0 <= n <= args.len(),
+    ensures
+        values_of(args.take(n)).len() <= values_of(args).len(),
+        forall|k: int| 0 <= k < values_of(args.take(n)).len() ==> #[trigger] values_of(args)[k] == values_of(args.take(n))[k],
+    decreases args.len(),
+{
+    if n == args.len() {
+        assert(args.take(n) =~= args);
+    } else {
+        let rest = args.drop_last();
+        lemma_valued_within(rest, n);
+        assert(rest.take(n) =~= args.take(n));
+        assert forall|k: int| 0 <= k < values_of(rest).len() implies #[trigger] values_of(args)[k] == values_of(rest)[k] by {
+            if args.last().value is Some {
+                assert(valued(args) == valued(rest).push(args.last()));
+            }
+        }
+    }
 }
 
 /// The names of the fields of some steps before the first key.
