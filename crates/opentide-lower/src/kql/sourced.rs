@@ -1939,6 +1939,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Fewer(..) => lemma_same_fewer(q, was, before, stage),
         Does::Rename(_) => lemma_same_rename(q, was, before, stage),
         Does::Parse(_) => lemma_same_parse(q, was, before, stage),
+        Does::ParseKv(_) => lemma_same_keyed(q, was, before, stage),
         Does::Count(_) => lemma_same_count(q, was, before, stage),
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
@@ -2076,6 +2077,23 @@ proof fn lemma_same_parse(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         stage.is is Parse,
         covers_stage(q, before, stage),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `parse-kv`.
+proof fn lemma_same_keyed(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is ParseKv,
         was.columns == before.columns,
         was.open == before.open,
         was.stored == before.stored,

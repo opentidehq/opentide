@@ -156,6 +156,16 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
 
+/// `parse-kv` writes only the columns that it declares, so a table whose columns are all known
+/// stays so, and `distinct *` after it is still a group.
+#[test]
+fn a_parse_kv_of_a_closed_table_leaves_it_closed() {
+    let made = module("SigninLogs | project AppId | parse-kv AppId as (k:string) | distinct *");
+    assert!(made.contains("\"box\":\"parse-kv\""), "{made}");
+    assert!(!made.contains("\"box\":\"distinct\""), "{made}");
+    assert!(made.contains("[\"k\",{\"field\":\"k\"}]"), "{made}");
+}
+
 /// A `datatable` is the rows that it writes, as Kusto takes them: whole rows of columns that each
 /// have a name of their own, or nothing at all. It refuses any other, so that is a box.
 #[test]
@@ -271,7 +281,8 @@ fn a_union_that_names_its_tables_in_a_column_of_no_name_is_a_box() {
     assert_eq!(made.matches("\"node\":\"source\"").count(), 0, "{made}");
 }
 
-/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too.
+/// A `union` keeps a column under the name it has in each table, one with a `.` or a `$` too,
+/// which a module writes twice.
 #[test]
 fn a_union_keeps_a_column_of_an_odd_name() {
     let made = module(
@@ -285,12 +296,12 @@ fn a_union_keeps_a_column_of_an_odd_name() {
         "SigninLogs | project ['$a'] = AppId | union (SigninLogs | project ['$a'] = AppId) | where ['$a'] == 'x'",
     );
     assert_eq!(
-        made.matches("\"set\":[[\"$a\",{\"field\":\"AppId\"")
+        made.matches("\"set\":[[\"$$a\",{\"field\":\"AppId\"")
             .count(),
         2,
         "{made}"
     );
-    assert!(made.contains("\"test\":{\"field\":\"$a\""), "{made}");
+    assert!(made.contains("\"test\":{\"field\":\"$$a\""), "{made}");
 }
 
 /// A `join` that keeps the rows of one side reads the other for its keys alone. The side that is

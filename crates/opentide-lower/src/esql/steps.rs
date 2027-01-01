@@ -111,7 +111,7 @@ use super::flags_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::forked::{
-    Before, Branch, fork_ready, fork_rel, is_forked, kept_behind, lemma_forked_eased,
+    Before, Branch, fork_ready, fork_rel, is_forked, is_unordered, kept_behind, lemma_forked_eased,
 };
 #[cfg(verus_keep_ghost)]
 use super::limited_proof::{covers_limit, limit_by_step};
@@ -925,7 +925,7 @@ pub(super) ghost struct Parts<'q> {
 
 /// What the `FORK` was lowered from.
 pub(super) open spec fn forked_from<'q>(parts: Parts<'q>) -> Before<'q> {
-    Before { first: parts.mid, name: parts.name, input: parts.input }
+    Before { first: parts.mid, name: parts.name, input: parts.input, turns: parts.pipe.turns() }
 }
 
 /// Where the walk behind the `FORK` at command `k` starts: at what the union of the branches
@@ -1041,9 +1041,14 @@ proof fn lemma_fork_given(
             parts.after,
             parts.made,
         ),
-        pipe.turns().len() == 0,
+        is_unordered(
+            forked_from(parts),
+            fork_branches(of.steps@[k as int].does),
+            parts.runs,
+            parts.after,
+            pipe,
+        ),
         pipe.most is None,
-        parts.after.carried@.len() == 0,
     ensures
         is_given(parts.after, pipe, parts.made, fork_start(first, most, of, k, parts)),
 {
@@ -1763,9 +1768,9 @@ proof fn lemma_leads_first(
 /// wherever the start's premise holds, and no `SORT` is before. The start says the same for
 /// whatever flags: no command of the walk is before it.
 pub(super) open spec fn is_given(first: Lower<'_>, pipe: Pipe, input: Json, start: Start) -> bool {
-    &&& first.carried@.len() == 0
-    &&& pipe.turns().len() == 0
     &&& pipe.most == start.most
+    &&& forall|t: Told| #[trigger]
+        is_for(t, first, start) ==> first.carried@.len() == 0 && pipe.turns().len() == 0
     &&& forall|t: Told, flags: Seq<bool>|
         #![trigger is_for(t, first, start), (start.may)(t, flags)]
         is_for(t, first, start) ==> {
@@ -1803,8 +1808,6 @@ pub(super) proof fn lemma_leads_given<'q>(
     broadcast use {lemma_extends_refl, lemma_extends_trans};
 
     let from = start.from;
-    assert(pipe.turns() =~= Seq::empty());
-    assert(texts_in(first.carried@) =~= Seq::empty());
     assert forall|t: Told| #[trigger]
         all_ready(t, from, steps, been, from) && is_for(t, first, start) implies {
         let h = How { t, named: first.s.named() };
@@ -1824,6 +1827,8 @@ pub(super) proof fn lemma_leads_given<'q>(
     } by {
         let flags = start_flags(start, been);
         assert(is_for(t, first, start));
+        assert(pipe.turns() =~= Seq::empty());
+        assert(texts_in(first.carried@) =~= Seq::empty());
         let _ = (start.may)(t, flags);
     }
 }
@@ -1900,13 +1905,11 @@ impl Lower<'_> {
                 let ghost had = *pipe;
                 let ghost so_far = plan->0.formal();
             }
+            let rest = slice_subrange(of.steps.as_slice(), n + 1, of.steps.len());
+            proof! { assert(rest@ =~= of.steps@.skip((n + 1) as int)); }
             let made = match plan {
-                None => self.source(step, pipe),
-                Some(plan) => {
-                    let rest = slice_subrange(of.steps.as_slice(), n + 1, of.steps.len());
-                    proof! { assert(rest@ =~= of.steps@.skip((n + 1) as int)); }
-                    self.command(plan, step, rest, pipe)
-                }
+                None => self.source(step, rest, pipe),
+                Some(plan) => self.command(plan, step, rest, pipe),
             };
             proof_decl! {
                 let ghost mid = *self;
@@ -1978,7 +1981,9 @@ impl Lower<'_> {
                     if one_fork(of.steps@, n as int) {
                         let branches = fork_branches(step.does);
                         let (name, runs) = choose|name: Text, runs: Seq<Branch<'_>>| #[trigger] is_forked(
-                            Before { first: before, name, input: so_far }, branches, runs, mid, bare,
+                            Before { first: before, name, input: so_far, turns: had.turns() }, branches, runs, mid, bare,
+                        ) && is_unordered(
+                            Before { first: before, name, input: so_far, turns: had.turns() }, branches, runs, mid, *pipe,
                         );
                         parts = Parts {
                             been, mid: before, pipe: had, input: so_far, name, runs, after: *self, made: eased.formal(),
@@ -2043,11 +2048,13 @@ impl Lower<'_> {
                     r.formal(),
                 ),
             step.does is Fork && fork_branches(step.does).len() > 0 ==> {
-                &&& final(pipe).turns() =~= Seq::empty()
                 &&& final(pipe).most is None
-                &&& final(self).carried@.len() == 0
                 &&& exists|name: Text, runs: Seq<Branch<'_>>| #[trigger] is_forked(
-                    Before { first: *old(self), name, input: plan.formal() }, fork_branches(step.does), runs, *final(self), r.formal(),
+                    Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
+                    fork_branches(step.does), runs, *final(self), r.formal(),
+                ) && is_unordered(
+                    Before { first: *old(self), name, input: plan.formal(), turns: old(pipe).turns() },
+                    fork_branches(step.does), runs, *final(self), *final(pipe),
                 )
             },
     )]
@@ -2305,7 +2312,7 @@ impl Lower<'_> {
                 }
                 r
             }
-            Does::Fork(branches) => self.fork(plan, branches, pipe),
+            Does::Fork(branches) => self.fork(plan, step.at, branches, rest, pipe),
             _ => self.command_open(plan, step, pipe),
         };
         proof! {
