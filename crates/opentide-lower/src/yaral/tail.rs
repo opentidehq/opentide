@@ -19,16 +19,29 @@ use opentide_yaral::reading::{Kind, Line, Listed, Part, Query, Says};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::{env::Scope, meaning::World, value::Value};
+
+#[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 use super::carried::under;
+#[cfg(verus_keep_ghost)]
+use super::catalogue::meant;
 use super::clauses::written_of;
+#[cfg(verus_keep_ghost)]
+use super::columns::{lemma_placed, reads};
 use super::compare::one_of_reference;
 use super::exists::ROW;
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_placed_worth;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value};
 use super::fields::{self, Raw, Source, Step};
 #[cfg(verus_keep_ghost)]
 use super::fits::{carried_name, grows, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::fits::{located, read_term};
+#[cfg(verus_keep_ghost)]
+use super::gathering::repeats_in;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::after::{is_kept_field, sorts};
 #[cfg(verus_keep_ghost)]
@@ -45,6 +58,9 @@ use super::shows::{
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, said};
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use super::spelled::{walked, written_as};
+#[cfg(verus_keep_ghost)]
 use super::steps::{
     is_over, is_step, keep_members, listed_names, map_members, names_of, set_members, texts_of,
     write_members,
@@ -58,6 +74,8 @@ use crate::made::each;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 use crate::session::Session;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, worth};
 use crate::words::{BoxRows, Dir, MissingKey, Place};
 
 /// A step after the rows of a query, with what it reads.
@@ -868,14 +886,34 @@ impl Lowering<'_, '_> {
 
     /// The input and the path of the whole map or repeated field that a field
     /// of an event or an entity reads a part of, or nothing where it reads none.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_verify]
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
             !(e.is is Field || e.is is Column) ==> r is None,
+            r matches Some((input, whole)) ==> input < old(self).inputs@.len() && !(
+            old(self).inputs@[input as int].source is Stage
+                || old(self).inputs@[input as int].source is Table) && exists|typed: Seq<Step>|
+                #![trigger all_said(typed)]
+                is_whole_of(old(self).inputs@[input as int].source, typed, whole) && reads_part(
+                    typed,
+                    whole,
+                ) && (e.is matches Kind::Field(path) ==> located(*old(self), path) == Some(
+                    (input as int, all_said(typed)),
+                )),
+            r is None ==> (e.is matches Kind::Field(path) ==> (located(*old(self), path) matches Some(
+                (input, said),
+            ) ==> old(self).inputs@[input].source is Stage || old(self).inputs@[input].source is Table
+                || exists|typed: Seq<Step>, whole: fields::Path|
+                #![trigger all_said(typed), reads_part(typed, whole)]
+                all_said(typed) == said && is_whole_of(old(self).inputs@[input].source, typed, whole)
+                    && !reads_part(typed, whole))),
     )]
     fn container(&mut self, e: &Part) -> Option<(usize, fields::Path)> {
+        // `locate` finds nothing for any other part.
+        if !matches!(e.is, Kind::Field(_) | Kind::Column(..)) {
+            return None;
+        }
         let (input, path) = self.locate(e)?;
         let source = &self.inputs.get(input)?.source;
         // A column of a stage or a table is no list, whatever an event has by
@@ -883,23 +921,71 @@ impl Lowering<'_, '_> {
         if matches!(source, Source::Stage(_) | Source::Table(_)) {
             return None;
         }
-        let names: Vec<Raw> = path
-            .steps
-            .iter()
-            .take_while(|s| !matches!(s, Step::Label(_) | Step::Key(_)))
-            .filter_map(|s| match s {
-                Step::Field { name, .. } => Some(Raw::Name(name.clone())),
-                _ => None,
-            })
-            .collect();
+        let mut names: Vec<Raw> = Vec::new();
+        let mut i = 0;
+        proof! { assert(path.steps@.skip(0) =~= path.steps@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= path.steps@.len(),
+                names_raw(names@, names_before_key(path.steps@.take(i as int))),
+                forall|k: int| 0 <= k < i ==> (#[trigger] path.steps@[k] is Field || path.steps@[k] is Index),
+                names_before_key(path.steps@) == names_before_key(path.steps@.take(i as int))
+                    + names_before_key(path.steps@.skip(i as int)),
+            invariant_except_break
+                true,
+            ensures
+                names_raw(names@, names_before_key(path.steps@)),
+            decreases path.steps@.len() - i,
+        ))]
+        while i < path.steps.len() {
+            proof! {
+                assert(path.steps@.skip(i as int)[0] == path.steps@[i as int]);
+                assert(path.steps@.skip(i as int).skip(1) =~= path.steps@.skip(i + 1));
+            }
+            if matches!(path.steps[i], Step::Label(_) | Step::Key(_)) {
+                proof! {
+                    assert(names_before_key(path.steps@.skip(i as int)) =~= Seq::<Text>::empty());
+                    assert(names_before_key(path.steps@) =~= names_before_key(path.steps@.take(i as int)));
+                }
+                break;
+            }
+            proof! {
+                assert forall|k: int| 0 <= k < i implies (#[trigger] path.steps@.take(i as int)[k] is Field
+                    || path.steps@.take(i as int)[k] is Index) by {
+                    assert(path.steps@.take(i as int)[k] == path.steps@[k]);
+                }
+                lemma_names_push(path.steps@.take(i as int), path.steps@[i as int]);
+                assert(path.steps@.take(i as int).push(path.steps@[i as int]) =~= path.steps@.take(i + 1));
+            }
+            if let Step::Field { name, .. } = &path.steps[i] {
+                names.push(Raw::Name(name.clone()));
+            }
+            i += 1;
+            proof! {
+                if i == path.steps@.len() {
+                    assert(path.steps@.take(i as int) =~= path.steps@);
+                }
+                assert(names_before_key(path.steps@) =~= names_before_key(path.steps@.take(i as int))
+                    + names_before_key(path.steps@.skip(i as int)));
+            }
+        }
+        proof! {
+            if path.steps@.len() == 0 {
+                assert(path.steps@.take(0) =~= path.steps@);
+            }
+        }
         let root = match source {
             Source::Graph => fields::Root::Entity,
             Source::Detections => fields::Root::Detection,
             _ => fields::Root::Event,
         };
-        let whole = fields::walk(root, &names);
+        let whole = fields::walk(root, names.as_slice());
         let part = whole.steps.len() != path.steps.len() || whole.repeats();
-        part.then_some((input, whole))
+        proof! {
+            assert(is_whole_of(*source, path.steps@, whole));
+            assert(part == reads_part(path.steps@, whole));
+        }
+        if part { Some((input, whole)) } else { None }
     }
 
     /// `%table.write_row(column: value)`: the rows, with the values beside them
@@ -1548,8 +1634,20 @@ impl Lowering<'_, '_> {
     /// Of a map and of a repeated field the page returns the whole, also where
     /// one key or place is written, and what is shown changes no search. So it
     /// is read of the event itself and not of a copy with one element.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r.0@ == written_as(all_said(path.steps@)),
+            final(self).inputs@.len() == old(self).inputs@.len(),
+            forall|k: int| 0 <= k < old(self).inputs@.len() && k != input ==> #[trigger] final(self).inputs@[k]
+                == old(self).inputs@[k],
+            input < old(self).inputs@.len() ==> final(self).inputs@[input as int].sets(
+                "$whole."@ + r.0@,
+            ) && reads(r.1, read_term(*final(self), input as int, "$whole."@ + r.0@, ctx)),
+            input >= old(self).inputs@.len() ==> final(self).inputs == old(self).inputs && forall|
+                w: World,
+                s: Scope,
+            | #[trigger] worth(w, r.1, s, Value::Missing),
+    )]
     fn shown_whole(
         &mut self,
         e: &Part,
@@ -1558,17 +1656,29 @@ impl Lowering<'_, '_> {
         ctx: Ctx,
     ) -> (String, Term) {
         let place = self.session.place(e.at);
-        let value = match self.inputs.get_mut(input) {
-            Some(one) => {
-                if one.source == Source::Graph {
-                    one.table.insert(one_of_reference(path));
-                }
-                let column = one.whole(path, place);
-                self.named(input, &column, ctx)
+        let value = if input < self.inputs.len() {
+            let one = &mut self.inputs[input];
+            if matches!(one.source, Source::Graph) {
+                one.table.insert(one_of_reference(path));
             }
-            None => Term::constant(Constant::Missing),
+            proof_decl! { let ghost asked = *one; }
+            let column = one.whole(path, place);
+            let made = self.named(input, column.as_str(), ctx);
+            let placed = made.again().at(place, &[]);
+            proof! { lemma_placed(placed, made, read_term(*self, input as int, column@, ctx)); }
+            placed
+        } else {
+            let made = Term::constant(Constant::Missing);
+            let placed = made.again().at(place, &[]);
+            proof! {
+                assert forall|w: World, s: Scope| #[trigger] worth(w, placed, s, Value::Missing) by {
+                    lemma_constant_worth(w, Constant::Missing, made, s);
+                    lemma_placed_worth(w, placed, made, s, Value::Missing);
+                }
+            }
+            placed
         };
-        (fields::written(&path.steps), value.at(place, &[]))
+        (fields::written(path.steps.as_slice()), value)
     }
 
     /// The column that `select` and `unselect` name.
@@ -1729,6 +1839,93 @@ pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
     exists|columns: Seq<Seq<char>>|
         #[trigger] columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
             0 <= k < of.len() ==> names_column(l, of[k], #[trigger] columns[k])
+}
+
+/// The names of the fields of some steps before the first key.
+pub(super) open spec fn names_before_key(steps: Seq<Step>) -> Seq<Text>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Seq::empty()
+    } else {
+        match steps[0] {
+            Step::Field { name, .. } => seq![name@] + names_before_key(steps.skip(1)),
+            Step::Index(_) => names_before_key(steps.skip(1)),
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// Whether written steps are these names.
+pub(super) open spec fn names_raw(raw: Seq<Raw>, names: Seq<Text>) -> bool {
+    &&& raw.len() == names.len()
+    &&& forall|k: int|
+        0 <= k < names.len() ==> ((#[trigger] raw[k]) matches Raw::Name(n) && n@ == names[k])
+}
+
+/// The root that the fields of an input are read from.
+pub(super) open spec fn root_of_source(source: Source) -> fields::Root {
+    match source {
+        Source::Graph => fields::Root::Entity,
+        Source::Detections => fields::Root::Detection,
+        _ => fields::Root::Event,
+    }
+}
+
+/// Whether a path is that of the whole that holds what `typed` reads: the names before the
+/// first key, typed by the catalogue.
+pub(super) open spec fn is_whole_of(source: Source, typed: Seq<Step>, whole: fields::Path) -> bool {
+    exists|raw: Seq<Raw>|
+        #[trigger] names_raw(raw, names_before_key(typed)) && all_said(whole.steps@) == walked(
+            meant(root_of_source(source)),
+            raw,
+        ).steps
+}
+
+/// Whether `typed` reads a part of a map or of a repeated field.
+pub(super) open spec fn reads_part(typed: Seq<Step>, whole: fields::Path) -> bool {
+    whole.steps@.len() != typed.len() || repeats_in(whole.steps@)
+}
+
+/// The names of the steps before the first key, of one step more behind steps without a key.
+proof fn lemma_names_push(steps: Seq<Step>, step: Step)
+    requires
+        forall|k: int| 0 <= k < steps.len() ==> (#[trigger] steps[k] is Field || steps[k] is Index),
+        step is Field || step is Index,
+    ensures
+        names_before_key(steps.push(step)) == names_before_key(steps) + (if let Step::Field {
+            name,
+            ..
+        } = step {
+            seq![name@]
+        } else {
+            Seq::empty()
+        }),
+    decreases steps.len(),
+{
+    let all = steps.push(step);
+    let more = if let Step::Field { name, .. } = step {
+        seq![name@]
+    } else {
+        Seq::<Text>::empty()
+    };
+    if steps.len() == 0 {
+        assert(all.skip(1) =~= Seq::<Step>::empty());
+        assert(names_before_key(all.skip(1)) =~= Seq::<Text>::empty());
+        assert(all[0] == step);
+        assert(names_before_key(all) =~= names_before_key(steps) + more);
+    } else {
+        let rest = steps.skip(1);
+        assert forall|k: int| 0 <= k < rest.len() implies (#[trigger] rest[k] is Field
+            || rest[k] is Index) by {
+            assert(rest[k] == steps[k + 1]);
+        }
+        lemma_names_push(rest, step);
+        assert(all.skip(1) =~= rest.push(step));
+        assert(all[0] == steps[0]);
+        assert(steps[0] is Field || steps[0] is Index);
+        assert(names_before_key(all) =~= names_before_key(steps) + more);
+    }
 }
 
 /// Whether some names have one.
