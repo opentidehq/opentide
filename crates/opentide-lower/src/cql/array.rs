@@ -11,13 +11,22 @@ use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
 use crate::esql::value::stored;
-use crate::form::{Choice, Predicate, Term};
+use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{DropKeep, Maps, Truth};
 
 use super::elements::{ELEMENTS, field_at};
 use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer};
+
+/// What an event splits into: a list of the elements' values.
+const PIECES: &str = "$pieces";
+
+/// One of them.
+const PIECE: &str = "$piece";
+
+/// Its place.
+const PLACE: &str = "$place";
 
 impl Lowerer<'_> {
     /// A pipeline over one element, which goes by the name `var`.
@@ -168,15 +177,17 @@ impl Lowerer<'_> {
         if !call.only(&["field", "strip"])
             || call.flag("strip", false) != Some(false)
             || field.is_empty()
+            // A pattern has no way to write a `*` of a name.
+            || field.contains('*')
             // A field that is no name would be read as `_events`.
             || (call.get("field").is_some() && call.literal("field").is_none())
             || self.of_objects(&field)
         {
             return self.box_call(call, flow, at);
         }
-        let list = self.all_elements(&field, &flow.cols, at);
         // No page says what order the rows of split() stand in (functions-split),
         // so no later stage may go by one that a `sort()` gave before it.
+        let before = flow.cols.clone();
         flow.cols.unsorted();
         // A row without the array is one that the vendor says nothing of.
         let empty = Choice::open(
@@ -184,64 +195,107 @@ impl Lowerer<'_> {
             DropKeep::Drop,
             DropKeep::Keep,
         );
-        let before = flow.cols.clone();
-        let fields = !before.lists.contains(&field);
-        if fields {
-            self.split_no_longer(flow, at, &field);
-        }
-        self.expanded(flow, at, &field, list, empty);
-        if fields {
-            self.without_elements(flow, at, &field);
-        } else {
+        let list = self.all_elements(&field, &before, at);
+        // `@id` has the event's identity with the place of the element.
+        let id = !before.changed && !before.made.contains("@id") && self.mentions("@id");
+        if before.lists.contains(&field) {
+            self.expanded(flow, at, &field, list, empty);
             // Its elements are the rows now.
             let gone = vec![listed(&field)];
             self.node(flow, at, |plan| plan.without(gone));
             flow.cols.no_list(&field);
+            if id {
+                let place = self.at(Term::field("_index", None), at);
+                let id = self.id_of_piece(place, at);
+                self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
+            }
+        } else {
+            self.split_fields(flow, at, &field, list, empty, id);
         }
-        if !before.changed && !before.made.contains("@id") && self.mentions("@id") {
-            // Each has the event's identity with its place.
-            let id = self.at(Term::field("$id", None), at);
-            let index = self.at(Term::field("_index", None), at);
-            let parts = vec![id, self.at(Term::text("__"), at), index];
-            let id = self.at(Term::call("concat", parts), at);
-            self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
+        if id {
             flow.cols.set("@id", false);
         }
     }
 
-    /// The module reads [`ELEMENTS`] fields of an array. An event that has one
-    /// more has rows that it does not say, so whether it keeps its place is the
-    /// vendor's.
-    fn split_no_longer(&mut self, flow: &mut Flow, at: ByteSpan, field: &str) {
-        let next = self.read(&field_at(field, ELEMENTS), &flow.cols, at).0;
-        let there = self.at(Predicate::present(next), at);
-        let absent = self.at(Predicate::not(there), at);
-        let why = self.profile.unknown("split_longer");
-        let every = self.at(Predicate::literal(Truth::True), at);
-        let read = self.at(Predicate::open(&why, every, absent), at);
-        self.node(flow, at, |plan| plan.filter(read));
+    /// The identity of an event of `split()`: "the @id field is split ... with the string
+    /// __ and the index number appended" (functions-split).
+    fn id_of_piece(&self, place: Term, at: ByteSpan) -> Term {
+        let id = self.at(Term::field("$id", None), at);
+        let parts = vec![id, self.at(Term::text("__"), at), place];
+        self.at(Term::call("concat", parts), at)
     }
 
-    /// "It copies ALL fields, except the array that is split" (functions-split):
-    /// the fields of its elements are not in the rows it makes. An event that is
-    /// kept as it is, for want of the array, is one without `a[0]`, and keeps them.
-    ///
-    /// A field inside an element (`a[0].b`) cannot be listed, so a query that
-    /// names one is a box ([`Self::of_objects`]).
-    fn without_elements(&mut self, flow: &mut Flow, at: ByteSpan, field: &str) {
-        let first = stored(&field_at(field, 0));
-        let mut set = Vec::new();
-        // The first element last: the others ask whether it is there.
-        for k in (0..=ELEMENTS).rev() {
-            let name = stored(&field_at(field, k));
-            let one = self.at(Term::field(&first, None), at);
-            let split = self.at(Predicate::present(one), at);
-            let kept = self.at(Predicate::not(split), at);
-            let held = self.at(Term::field(&name, None), at);
-            let value = self.at(Term::choose(vec![(kept, held)], None), at);
-            set.push((name, value));
+    /// `split()` of an array that is a field for each element. The module has the values
+    /// of an event with `a[0]` and no more than [`ELEMENTS`] of them. An event without
+    /// `a[0]` may have elements that are objects, as the fields `a[0].b`, and a module
+    /// cannot ask whether a row has a field of an unknown name. What such an event, and
+    /// one with more elements, splits into is the vendor's: a list of each element's
+    /// value, or a null for an object.
+    fn split_fields(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        field: &str,
+        list: Term,
+        empty: Choice<DropKeep>,
+        id: bool,
+    ) {
+        let there = |of: &mut Self, k: u32, cols: &Columns| {
+            let element = of.read(&field_at(field, k), cols, at).0;
+            of.at(Predicate::present(element), at)
+        };
+        let (first, more) = (
+            there(self, 0, &flow.cols),
+            there(self, ELEMENTS, &flow.cols),
+        );
+        let no_more = self.at(Predicate::not(more), at);
+        let plain = self.at(Predicate::all(vec![first, no_more]), at);
+        let asked = self.boxed_term(at, "split", Why::Unsupported, &flow.cols);
+        let pieces = self.at(Term::choose(vec![(plain, list)], Some(asked)), at);
+        self.node(flow, at, |plan| plan.map(vec![(PIECES.to_owned(), pieces)]));
+        let pair = vec![(PIECES.to_owned(), PIECE.to_owned())];
+        self.node(flow, at, |plan| {
+            plan.expand(pair, DropKeep::Drop, empty, Maps::One)
+                .with("index", PLACE)
+        });
+
+        let of = |name: &str| self.at(Term::field(name, None), at);
+        // An event that is kept as it is, for want of the array, keeps all its fields.
+        let split = || {
+            let size = self.at(Term::call("size", vec![of(PIECES)]), at);
+            self.holds(size, Op::Gt, self.whole(0, at), at)
+        };
+        let if_split = |made: Option<Term>, old: Term| {
+            let none = || self.at(Term::constant(Constant::Missing), at);
+            let made = made.unwrap_or_else(none);
+            self.at(Term::choose(vec![(split(), made)], Some(old)), at)
+        };
+        let name = stored(field);
+        // An object has no value of its own, and then `a` is the event's.
+        let value = Term::call("coalesce", vec![of(PIECE), of(&name)]);
+        let mut set = vec![
+            (name.clone(), self.at(value, at)),
+            ("_index".to_owned(), if_split(Some(of(PLACE)), of("_index"))),
+        ];
+        if id {
+            let made = self.id_of_piece(of(PLACE), at);
+            set.push(("@id".to_owned(), if_split(Some(made), of("$id"))));
         }
-        self.node(flow, at, |plan| plan.map(set));
+        for k in 0..=ELEMENTS {
+            let element = stored(&field_at(field, k));
+            let old = of(&element);
+            set.push((element, if_split(None, old)));
+        }
+        // "It copies ALL fields, except the array that is split" (functions-split): no field
+        // of an element stays, whatever its name, `a[0].b` and `a[17]` too.
+        let gone = [PIECES, PIECE, PLACE].map(str::to_owned).to_vec();
+        let like = crate::form::list(vec![crate::form::text(&format!("{name}[*"))]);
+        self.node(flow, at, |plan| {
+            plan.replace(set, gone).with("drop_like", like)
+        });
+        flow.cols.set(field, false);
+        flow.cols.set("_index", false);
+        flow.cols.changed = true;
     }
 
     /// A row for each element of a list, which goes to a column.

@@ -13171,11 +13171,6 @@
     }
    }
   ],
-  "environment": {
-   "open": {
-    "cql:json_null": 0
-   }
-  },
   "rows": [
    {
     "service": "userService",
@@ -13202,11 +13197,6 @@
     }
    }
   ],
-  "environment": {
-   "open": {
-    "cql:json_null": 0
-   }
-  },
   "rows": [
    {
     "user.email": "foo@test.com",
@@ -13252,11 +13242,6 @@
     }
    }
   ],
-  "environment": {
-   "open": {
-    "cql:json_null": 1
-   }
-  },
   "rows": [
    {
     "_count": 1
@@ -14241,12 +14226,7 @@
     "t[1].n": "y",
     "_count": 1
    }
-  ],
-  "environment": {
-   "open": {
-    "cql:json_null": 0
-   }
-  }
+  ]
  },
  {
   "name": "parseJson keeps the time of an event whose object has none",
@@ -24620,5 +24600,144 @@
     "v": "3"
    }
   ]
+ },
+ {
+  "name": "split of an array of objects gives an event for each",
+  "query": "split(a) | count()",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0].b": "x", "a[1].b": "y"}}],
+  "environment": {"boxes": {"split": {"else": [null, null]}}},
+  "rows": [{"_count": 2}]
+ },
+ {
+  "name": "split of an array of objects keeps the other fields of the event",
+  "query": "split(a) | select([k, a, _index])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0].b": "x", "a[1].b": "y", "a": "own", "k": "1"}}, {"fields": {"a[0]": "v", "k": "2"}}],
+  "environment": {"boxes": {"split": {"else": [null, null]}}},
+  "rows": [{"k": "1", "a": "own", "_index": 0}, {"k": "1", "a": "own", "_index": 1}, {"k": "2", "a": "v", "_index": 0}]
+ },
+ {
+  "name": "split of more elements than are read gives an event for each",
+  "query": "split(a) | groupBy(a)",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "p", "a[1]": "p", "a[2]": "p", "a[3]": "p", "a[4]": "p", "a[5]": "p", "a[6]": "p", "a[7]": "p", "a[8]": "p", "a[9]": "p", "a[10]": "p", "a[11]": "p", "a[12]": "p", "a[13]": "p", "a[14]": "p", "a[15]": "p", "a[16]": "p", "a[17]": "p"}}],
+  "environment": {"boxes": {"split": {"else": ["p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p", "p"]}}},
+  "rows": [{"a": "p", "_count": 18}]
+ },
+ {
+  "name": "split copies no field of the array",
+  "query": "split(a)",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "p", "a[0].b": "x", "a[17]": "q", "a[0][1]": "z", "ab[0]": "k", "a.b": "l", "_index": "old"}}],
+  "rows": [{"a": "p", "_index": 0, "ab[0]": "k", "a.b": "l"}]
+ },
+ {
+  "name": "split keeps an event without the array as it is, or drops it",
+  "query": "split(a)",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "_index": "old", "a[1]": "q"}}],
+  "environment": {"boxes": {"split": {"else": []}}, "open": {"cql:split_empty": 1}},
+  "rows": [{"k": "1", "_index": "old", "a[1]": "q"}]
+ },
+ {
+  "name": "parseJson leaves a field whose key the object does not have",
+  "query": "parseJson(f) | select([x, y, z])",
+  "covers": ["function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [{"fields": {"f": "{\"y\": 1}", "x": "old"}}, {"fields": {"f": "{\"y\": null, \"x\": null}", "x": "old"}}, {"fields": {"f": "{\"x.y\": null}"}}],
+  "rows": [{"x": "old", "y": "1"}, {"x": "null", "y": "null"}, {}]
+ },
+ {
+  "name": "parseJson gives an empty text for a null alone when it is told to",
+  "query": "parseJson(f, handleNull=empty) | select([x, a.b, a.c, t[1], t[2]])",
+  "covers": ["function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [{"fields": {"f": "{\"a\": {\"b\": null}, \"t\": [\"u\", null]}", "x": "old", "a.c": "old", "t[2]": "old"}}],
+  "rows": [{"x": "old", "a.b": "", "a.c": "old", "t[1]": "", "t[2]": "old"}]
+ },
+ {
+  "name": "parseJson finds the null of a key with signs of its own",
+  "query": "parseJson(f) | select([\"a\\\"b\", \"é\", \"$x\"])",
+  "covers": ["function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [{"fields": {"f": "{\"a\\\"b\":null,\"\\u00e9\":null,\"$x\":1}", "$$x": "old"}}],
+  "rows": [{"a\"b": "null", "é": "null", "$$x": "1"}]
+ },
+ {
+  "name": "parseJson of an array names no field without its index",
+  "query": "parseJson(f) | select([b])",
+  "covers": ["function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [{"fields": {"f": "[{\"b\":\"x\"}]", "b": "old"}}],
+  "rows": [{"b": "old"}]
+ },
+ {
+  "name": "parseJson may replace a field that starts with an at sign by a null",
+  "query": "parseJson(f) | select([x, \"@y\"])",
+  "covers": ["function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [{"fields": {"f": "{\"x\":\"1\"}", "@y": "old"}}],
+  "rows": [{"x": "1", "@y": "old"}]
+ },
+ {
+  "name": "sum of computed whole numbers past 64 bits is a number",
+  "query": "x := 9223372036854775807 | sum(x, as=s)",
+  "covers": ["function::sum"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [{"fields": {}}, {"fields": {}}],
+  "rows": [{"s": 1.8446744073709552e+19}]
+ },
+ {
+  "name": "sum of computed whole numbers keeps every digit",
+  "query": "x := 9007199254740993 | sum(x, as=s)",
+  "covers": ["function::sum"],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [{"fields": {}}],
+  "rows": [{"s": 9007199254740993}]
+ },
+ {
+  "name": "sum of computed whole numbers in groups and beside others",
+  "query": "x := 9223372036854775807 | groupBy(k, function=[sum(x), {n=* | sum(x, as=t)}])",
+  "covers": ["function::sum"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [{"fields": {"k": "1", "n": "1"}}, {"fields": {"k": "1"}}, {"fields": {"k": "2", "n": "1"}}],
+  "rows": [{"k": "1", "_sum": 1.8446744073709552e+19, "t": 9223372036854775807}, {"k": "2", "_sum": 9223372036854775807, "t": 9223372036854775807}]
+ },
+ {
+  "name": "join adds a field whose name begins with a dollar sign",
+  "query": "join({b:=1 | \"$x\":=v}, field=k, include=[\"$x\"]) | select([k, \"$x\"])",
+  "covers": ["function::join"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [{"fields": {"k": "1", "v": "z"}}],
+  "rows": [{"k": "1", "$$x": "z"}]
+ },
+ {
+  "name": "top of a field whose name begins with a dollar sign",
+  "query": "top(\"$x\", as=\"$n\")",
+  "covers": ["function::top"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [{"fields": {"$$x": "1"}}, {"fields": {"$$x": "1"}}],
+  "rows": [{"$$x": "1", "$$n": 2}]
  }
 ]

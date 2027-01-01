@@ -1141,7 +1141,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-sort.ht
 [[row]]
 of = "function"
 names = ["split"]
-code = "a row for each element, with its place in `_index`. An array of objects is a box: its elements are fields such as `a[0].b`, and no node says how many of them an event has; so is an empty `field`. `strip=true` is a box: the page has no example of the names that it leaves"
+code = "a row for each element, with its place in `_index`. An array of objects is a box where the query names a field or an array of an element: its elements are fields such as `a[0].b`, and no node says how many of them an event has. Else what an event without `a[0]`, or with more than 16 elements, splits into is asked of the vendor, as a list of the elements' values, with a null for an object; the fields `a.b` of such a row are not in the module. An empty `field` is a box. `strip=true` is a box: the page has no example of the names that it leaves"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-split.html"
 
@@ -1191,7 +1191,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-subnet.
 [[row]]
 of = "function"
 names = ["sum"]
-code = "the sum aggregate over the values that are numbers"
+code = "the sum aggregate over the values that are numbers; a sum of whole numbers past 64 bits is the one of their reals"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sum.html"
 

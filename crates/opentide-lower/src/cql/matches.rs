@@ -9,7 +9,7 @@ use crate::form::{Agg, Aggregate, Frame, Keys, Limit, Op, Order, Plan, Predicate
 use crate::words::OnEmpty;
 
 use super::elements::flat;
-use super::join::MATCHED;
+use super::join::{MATCHED, has_dollar};
 use super::texts::chosen_if;
 use super::{Flow, Lowerer};
 use opentide_cql::reading::Call;
@@ -115,6 +115,9 @@ impl Lowerer<'_> {
         } else {
             include
         };
+        if has_dollar(columns.iter().chain(&include)) {
+            return false;
+        }
         let mut needed = columns.clone();
         needed.extend(include.iter().filter(|c| !columns.contains(c)).cloned());
         let Some(table) = self.table_rows(&file, needed, at) else {

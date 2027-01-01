@@ -577,20 +577,22 @@ impl Lowerer<'_> {
         Some(())
     }
 
-    /// The column named by `field`, as a number.
-    fn number_of(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
+    /// The column named by `field`, as a number, and whether the query computed it: such a
+    /// one may be a whole number.
+    fn number_of(&mut self, call: &Call, cols: &Columns) -> Option<(Term, bool)> {
         let field = call.literal("field").filter(|field| !field.is_empty())?;
         let (read, numeric) = self.read(&field, cols, call.at);
-        Some(if numeric {
+        let number = if numeric {
             read
         } else {
             self.at(Term::call("cast", vec![read]).with("to", "real"), call.at)
-        })
+        };
+        Some((number, numeric))
     }
 
-    /// The column `sum`, or what a sum of nothing is where it says that it
-    /// read none.
-    fn of_nothing(&self, sum: &str, at: ByteSpan) -> Term {
+    /// The column `sum`, or `wide` where that is missing, or what a sum of nothing is
+    /// where it says that it read none.
+    fn of_nothing(&self, sum: &str, wide: Option<&str>, at: ByteSpan) -> Term {
         let read = |of: &Self| of.at(Term::field(sum, None), at);
         let none = self.at(Term::text(NOTHING), at);
         let none = self.holds(read(self), Op::Eq(None), none, at);
@@ -598,7 +600,38 @@ impl Lowerer<'_> {
         let missing = self.at(Term::constant(Constant::Missing), at);
         let open = Term::open(&self.profile.unknown("sum_empty"), zero, missing);
         let open = self.at(open, at);
-        self.at(Term::choose(vec![(none, open)], Some(read(self))), at)
+        let total = self.or_wide(sum, wide, at);
+        self.at(Term::choose(vec![(none, open)], Some(total)), at)
+    }
+
+    /// The column `sum`, or the column `wide` where that is missing.
+    fn or_wide(&self, sum: &str, wide: Option<&str>, at: ByteSpan) -> Term {
+        let read = |name: &str| self.at(Term::field(name, None), at);
+        match wide {
+            Some(wide) => self.at(Term::call("coalesce", vec![read(sum), read(wide)]), at),
+            None => read(sum),
+        }
+    }
+
+    /// The sum of numbers that the query computed. Whole numbers are added as such, which
+    /// keeps every digit, and a sum of them past 64 bits is missing. So they are added as
+    /// reals too, as an event's own fields are, for that case: "Calculates the sum for a
+    /// field" (functions-sum) names no limit. Gives the column of that other sum.
+    fn wide_sum(
+        &mut self,
+        of: &Term,
+        only: Option<&Predicate>,
+        folds: &mut Folds,
+        at: ByteSpan,
+    ) -> String {
+        let wide = self.name("sum");
+        let real = Term::call("cast", vec![of.again()]).with("to", "real");
+        let real = self.at(real, at);
+        let stage = folds.stage;
+        self.push(folds, Aggregate::new(&wide, Agg::Sum(real)), only, at);
+        folds.stage = stage;
+        folds.scratch.push(wide.clone());
+        wide
     }
 
     fn numbers(&mut self, call: &Call, from: &Source<'_>, folds: &mut Folds) -> Option<()> {
@@ -606,7 +639,7 @@ impl Lowerer<'_> {
             return None;
         }
         let name = call.output()?;
-        let of = self.number_of(call, from.cols)?;
+        let (of, computed) = self.number_of(call, from.cols)?;
         match call.name.as_str() {
             "range" => {
                 let (low, high) = (self.name("low"), self.name("high"));
@@ -622,19 +655,28 @@ impl Lowerer<'_> {
                 folds.scratch.extend([low, high]);
             }
             kind => {
+                let wide = (kind == "sum" && computed)
+                    .then(|| self.wide_sum(&of, from.only, folds, call.at));
+                let wide = wide.as_deref();
                 let aggregate = match kind {
                     // In an aggregation of `correlate()` a sum of nothing
                     // is 0.
                     "sum" if folds.a_row => {
-                        Aggregate::new(&stored(&name), Agg::Sum(of)).with("empty", int(0))
+                        let sum = wide.map_or_else(|| stored(&name), |_| self.name("sum"));
+                        if wide.is_some() {
+                            let total = self.or_wide(&sum, wide, call.at);
+                            folds.after.push((stored(&name), total));
+                            folds.scratch.push(sum.clone());
+                        }
+                        Aggregate::new(&sum, Agg::Sum(of)).with("empty", int(0))
                     }
                     // What a sum of nothing is, is open. The `empty` of an
                     // aggregate holds a plain value only, so the sum says that
                     // it read none, and a term after it puts the open value
-                    // there. A sum that does not fit stays missing.
+                    // there.
                     "sum" => {
                         let sum = self.name("sum");
-                        let of_nothing = self.of_nothing(&sum, call.at);
+                        let of_nothing = self.of_nothing(&sum, wide, call.at);
                         folds.after.push((stored(&name), of_nothing));
                         folds.scratch.push(sum.clone());
                         folds.nothings.push(sum.clone());
@@ -694,7 +736,7 @@ impl Lowerer<'_> {
             // A whole number up to a hundred: one with a fraction has no reading.
             let number = int(whole(percent).filter(|p| *p <= 100)?.into());
             let column = format!("{name}_{percent}");
-            let of = self.number_of(call, from.cols)?;
+            let (of, _) = self.number_of(call, from.cols)?;
             let method = Choice::open(
                 &self.profile.unknown("percentile_method"),
                 Method::Nearest,
@@ -988,7 +1030,7 @@ impl Lowerer<'_> {
         let (column, aggregate) = match folded {
             None => {
                 let column = named("_count");
-                let count = Aggregate::new(&column, Agg::Rows);
+                let count = Aggregate::new(&stored(&column), Agg::Rows);
                 (column, count)
             }
             Some((column, field)) => {
@@ -1003,7 +1045,7 @@ impl Lowerer<'_> {
                     Agg::Max(number)
                 };
                 let column = named(column);
-                let aggregate = Aggregate::new(&column, agg);
+                let aggregate = Aggregate::new(&stored(&column), agg);
                 (column, aggregate)
             }
         };
@@ -1014,7 +1056,7 @@ impl Lowerer<'_> {
         folds.counts = true;
         let pairs: Vec<(String, Term)> = keys
             .iter()
-            .map(|name| (name.clone(), self.key(name, &flow.cols, at)))
+            .map(|name| (stored(name), self.key(name, &flow.cols, at)))
             .collect();
         let aggs = folds.aggs;
         self.node(flow, at, |plan| {
@@ -1028,7 +1070,7 @@ impl Lowerer<'_> {
                 "top() gives this many values, and one row for the rest of them.",
             );
         } else {
-            let greatest = self.at(Term::field(&column, None), at);
+            let greatest = self.at(Term::field(&stored(&column), None), at);
             let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
             self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
         }

@@ -7,6 +7,7 @@
 
 use opentide_core::ByteSpan;
 
+use crate::esql::value::stored;
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Case, Truth};
 
@@ -88,7 +89,13 @@ impl Lowerer<'_> {
         }
 
         let read = self.read(&field, &flow.cols, at).0;
-        let object = Term::call("parse_json", vec![read]).with("on_fail", "missing");
+        let parsed = Term::call("parse_json", vec![read]).with("on_fail", "missing");
+        let parsed = self.at(parsed, at);
+        // The fields of an array are `[0].b` and so on, names that are not read here. A
+        // column of a list of one would read as its element, so a text stands for it.
+        let array = self.is_array(parsed.again(), at);
+        let instead = self.at(Term::text("array"), at);
+        let object = Term::choose(vec![(array, instead)], Some(parsed));
         let object = self.at(object, at);
         self.node(flow, at, |plan| plan.map(vec![(OBJECT.to_owned(), object)]));
         // What is not JSON may drop the event.
@@ -108,10 +115,13 @@ impl Lowerer<'_> {
             // A field of the event that starts with `@` may or may not give
             // way to a key of the object of its name.
             let value = if name.starts_with('@') {
-                let has: Vec<Predicate> = paths
+                let mut has: Vec<Predicate> = paths
                     .iter()
                     .map(|path| self.at(Predicate::present(self.value_at(path, at)), at))
                     .collect();
+                if !matches!(null, Null::Discard) {
+                    has.extend(paths.iter().filter_map(|path| self.key_there(path, at)));
+                }
                 let has = self.at(Predicate::some_of(has), at);
                 let either = self.at(Term::any(&self.profile.unknown("json_at")), at);
                 Term::choose(vec![(has, either)], Some(old))
@@ -119,7 +129,7 @@ impl Lowerer<'_> {
                 values.push(old);
                 Term::call("coalesce", values)
             };
-            set.push((name.clone(), self.at(value, at)));
+            set.push((stored(name), self.at(value, at)));
         }
         if !set.is_empty() {
             self.node(flow, at, |plan| plan.map(set));
@@ -145,6 +155,15 @@ impl Lowerer<'_> {
             })
     }
 
+    /// Whether a value is an array, one of a single element too: `type_of` takes such a
+    /// list for its element, and `to_json` does not.
+    fn is_array(&self, value: Term, at: ByteSpan) -> Predicate {
+        let json = self.at(Term::call("to_json", vec![value]), at);
+        let opens = vec![self.at(Term::text("["), at)];
+        let exact = Op::Prefix(Case::Exact.into());
+        self.at(Predicate::test(json, exact, opens, Truth::False), at)
+    }
+
     /// The text of the value at a path of the object.
     fn json_text(&self, path: &[Key], null: &Null, no_empty: bool, at: ByteSpan) -> Term {
         let value_at = |path: &[Key]| self.value_at(path, at);
@@ -158,16 +177,12 @@ impl Lowerer<'_> {
         let kind = |names: &[&str]| is(value(), names);
         let none = || self.at(Term::constant(Constant::Missing), at);
         let mut cases = Vec::new();
-        // The elements of an array have names of their own, `a[0].b`. `type_of`
-        // takes a list of one value for that value, and `to_json` does not.
-        // A key is looked up in a map, and an index in an array.
-        let on_the_way = (0..=path.len())
+        // The elements of an array have names of their own, `a[0].b`. A key is looked up
+        // in a map, and an index in an array.
+        let on_the_way = (1..=path.len())
             .filter_map(|n| Some((path.get(..n)?, path.get(n))))
             .map(|(above, next)| {
-                let json = self.at(Term::call("to_json", vec![value_at(above)]), at);
-                let opens = vec![self.at(Term::text("["), at)];
-                let exact = Op::Prefix(Case::Exact.into());
-                let list = self.at(Predicate::test(json, exact, opens, Truth::False), at);
+                let list = self.is_array(value_at(above), at);
                 if matches!(next, Some(Key::At(_))) {
                     let list = self.at(Predicate::settle(list), at);
                     self.at(Predicate::not(list), at)
@@ -191,18 +206,52 @@ impl Lowerer<'_> {
         let unsaid = Term::any(&self.profile.unknown("json_text"));
         cases.push((kind(&["bool"]), self.at(unsaid, at)));
         cases.push((kind(&["map", "list"]), none()));
-        // A module does not tell a null from a key that is not there.
+        // What has no value is a null where its key is there, and else no field at all.
         let gives = match null {
             Null::Keep => Some("null"),
             Null::Empty => Some(""),
             Null::Discard => None,
         };
-        let otherwise = gives.map(|text| {
-            let text = self.at(Term::text(text), at);
-            let unknown = self.profile.unknown("json_null");
-            self.at(Term::open(&unknown, none(), text), at)
-        });
-        self.at(Term::choose(cases, otherwise), at)
+        if let Some(text) = gives
+            && let Some(there) = self.key_there(path, at)
+        {
+            cases.push((there, self.at(Term::text(text), at)));
+        }
+        self.at(Term::choose(cases, None), at)
+    }
+
+    /// Whether the last key of a path, which has no value, is there with a null: an
+    /// object has a member `{"key":null}`, or an array is longer than the index.
+    fn key_there(&self, path: &[Key], at: ByteSpan) -> Option<Predicate> {
+        let (last, above) = path.split_last()?;
+        let above = self.value_at(above, at);
+        let there = match last {
+            Key::Name(name) => {
+                let element = || self.at(Term::element("member"), at);
+                let member = self.at(Term::call("to_json", vec![element()]), at);
+                let members = self.at(Term::call("entries", vec![above]), at);
+                let members = Term::call("list_map", vec![members])
+                    .with("as", "member")
+                    .with("do", member);
+                let members = self.at(members, at);
+                let key = self.at(Term::text(name), at);
+                let key = self.at(Term::call("to_json", vec![key]), at);
+                let parts = vec![
+                    self.at(Term::text("{"), at),
+                    key,
+                    self.at(Term::text(":null}"), at),
+                ];
+                let null = self.at(Term::call("concat", parts), at);
+                let place = self.at(Term::call("index_of", vec![members, null]), at);
+                Predicate::present(place)
+            }
+            Key::At(index) => {
+                let size = self.at(Term::call("size", vec![above]), at);
+                let index = self.at(Term::constant(Constant::Int(*index)), at);
+                Predicate::test(size, Op::Gt, vec![index], Truth::False)
+            }
+        };
+        Some(self.at(there, at))
     }
 }
 

@@ -239,9 +239,16 @@ pub open spec fn exact_sums(xs: Seq<Value>) -> bool {
 /// What a sum of numbers may be. No page says how LogScale adds them, nor how it rounds
 /// (decision 6 of #5245): where all are whole and every sum of them stays within ±2^53,
 /// any way of adding them gives the exact sum, the one answer. Elsewhere the exact sum
-/// rounded once, or another double that adding them one by one in some order makes.
+/// rounded once, or another double that adding them one by one in some order makes. Whole
+/// numbers whose sum is past 64 bits have one too: the page names no limit (#6033).
 pub open spec fn summed(xs: Seq<Value>, x: Value) -> bool {
-    x == total(xs) || (!exact_sums(xs) && x is Real)
+    ||| x == total(xs) && !(x is Missing && whole_numbers(xs))
+    ||| !exact_sums(xs) && x is Real
+}
+
+/// Whether all of some values are whole numbers.
+pub open spec fn whole_numbers(xs: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Int
 }
 
 /// What a mean of numbers may be: the exact sum divided once is the one answer where the

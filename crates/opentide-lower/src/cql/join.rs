@@ -14,6 +14,8 @@ use crate::words::{
     Wildcards,
 };
 
+use crate::esql::value::stored;
+
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
@@ -47,6 +49,14 @@ pub(super) struct Table {
     /// `None` for a table of a call that is not lowered.
     pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
+}
+
+/// Whether one of these is the name of a column that a module would keep under another
+/// name: one with a `$` before it ([`stored`]). A stage that names the columns of a table
+/// or of a match leaves such a query to the vendor.
+// unproved(library): the standard library reads the first character.
+pub(super) fn has_dollar<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
+    names.any(|name| name.starts_with('$'))
 }
 
 /// The pipeline of a `{ ... }` argument.
@@ -194,7 +204,7 @@ impl Lowerer<'_> {
             let (read, numeric) = self.read(name, &sub.cols, at);
             let empty = self.at(Term::text(""), at);
             let value = self.at(Term::call("coalesce", vec![read, empty]), at);
-            set.push((name.clone(), value));
+            set.push((stored(name), value));
             columns.push((name.clone(), numeric));
         }
         // A negated join is a `not` of the query: it is kept as one, over
@@ -438,7 +448,9 @@ impl Lowerer<'_> {
     /// `defineTable()` with a window of its own: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let name = call.literal("name");
-        let include = self.included(call).filter(|i| !i.is_empty());
+        let include = self
+            .included(call)
+            .filter(|i| !i.is_empty() && !has_dollar(i.iter()));
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
         let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
@@ -563,6 +575,9 @@ impl Lowerer<'_> {
                     None => return false,
                 },
             };
+            if has_dollar(all.iter()) {
+                return false;
+            }
             made.extend(&all);
             open |= !known;
             let Some(plan) = self.table_rows(&file, all, at) else {
@@ -743,6 +758,9 @@ impl Lowerer<'_> {
                 return false;
             }
             open = !known;
+        }
+        if has_dollar(columns.iter().chain(&include)) {
+            return false;
         }
         let mut needed = columns.clone();
         needed.extend(include.iter().filter(|c| !columns.contains(c)).cloned());
