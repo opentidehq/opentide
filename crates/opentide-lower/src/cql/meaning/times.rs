@@ -9,7 +9,7 @@ use opentide_semantics::dated::{Piece, day_name, month_name, parse_time, pieces,
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{TextUnit, between, date_part, length};
+use opentide_semantics::function::{between, date_part, length};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
@@ -25,6 +25,8 @@ use opentide_semantics::text::{
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::DatePart;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::TextUnit;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::{ahead, shown_at};
 use vstd::prelude::*;
@@ -933,7 +935,7 @@ pub open spec fn width(p: Piece) -> Option<int> {
 
 /// The four characters of a text where a format has its year, counted from the
 /// start, else from the end; none where the format has it at no fixed place.
-pub open spec fn year_text(ps: Seq<Piece>, s: Text) -> Option<Text> {
+pub open spec fn written_year(ps: Seq<Piece>, s: Text) -> Option<Text> {
     match (before_year(ps), after_year(ps)) {
         (Some(b), _) => Some(between(s, TextUnit::Char, b, b + 4)),
         (None, Some(a)) => {
@@ -956,7 +958,7 @@ pub open spec fn near_year(year: Text) -> bool {
 /// outside 1678 to 2261.
 pub open spec fn far_year(f: Text, s: Text) -> bool {
     match pieces(f) {
-        Some(ps) => match year_text(ps, s) {
+        Some(ps) => match written_year(ps, s) {
             Some(year) => held_number(Value::Str(year)) is Some && !near_year(year),
             None => true,
         },
