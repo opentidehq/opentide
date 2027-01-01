@@ -129,6 +129,8 @@ pub mod json_prefixed;
 #[cfg(verus_keep_ghost)]
 pub mod json_stage;
 #[cfg(verus_keep_ghost)]
+pub mod json_terms;
+#[cfg(verus_keep_ghost)]
 pub mod json_top;
 #[cfg(verus_keep_ghost)]
 pub mod json_written;

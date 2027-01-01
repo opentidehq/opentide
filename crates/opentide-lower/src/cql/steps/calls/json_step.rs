@@ -22,6 +22,10 @@ use super::super::super::flow::json_stage::{
     of_the_query, unchanged,
 };
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::json_terms::{
+    bracketed, lemma_bracket_test, lemma_written_worth, written_value,
+};
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::maps::{lemma_drops, lemma_sets, says_map};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sets::lemma_as_flows;
@@ -112,20 +116,9 @@ spec fn parsed_value(v: Value) -> Value {
     }
 }
 
-/// What `to_json` gives of it.
-spec fn written_value(p: Value) -> Value {
-    if p is Missing {
-        Value::Missing
-    } else {
-        Value::Str(json_text(shown(p)))
-    }
-}
-
 /// Whether the text of what was read starts with `[`.
 spec fn opens(v: Value) -> bool {
-    !(parsed_value(v) is Missing) && json_text(shown(parsed_value(v))).len() > 0 && json_text(
-        shown(parsed_value(v)),
-    )[0] == '['
+    bracketed(parsed_value(v))
 }
 
 /// What the module's column holds of an event: a text stands for an array.
@@ -134,86 +127,6 @@ spec fn object_value(v: Value) -> Value {
         Value::Str("array"@)
     } else {
         parsed_value(v)
-    }
-}
-
-/// What the test of a text for its bracket says.
-proof fn lemma_bracket(e: Env, own: Map<Text, Text>, t: Text)
-    ensures
-        opentide_semantics::test::compare(
-            e,
-            own,
-            crate::told::plain(means::Op::Prefix, opentide_semantics::words::Case::Exact),
-            Value::Str(t),
-            Value::Str("["@),
-        ) is True <==> t.len() > 0 && t[0] == '[',
-{
-    reveal_strlit("[");
-    reveal(opentide_semantics::test::on_texts);
-    let (u, bracket) = (Value::Str(t), Value::Str("["@));
-    assert(one(u) == u && one(bracket) == bracket) by {
-        reveal_with_fuel(one, 2);
-    }
-    if t.len() > 0 && t[0] == '[' {
-        assert(t.take(1) =~= "["@);
-    }
-    if t.len() >= 1 && t.take(1) == "["@ {
-        assert(t.take(1)[0] == t[0]);
-    }
-    assert(opentide_semantics::text::starts(t, "["@) <==> t.len() > 0 && t[0] == '[');
-    let p = crate::told::plain(means::Op::Prefix, opentide_semantics::words::Case::Exact);
-    assert(taken(e, p.case) == opentide_semantics::words::Case::Exact);
-    assert(opentide_semantics::test::conversion(
-        p.op,
-        opentide_semantics::env::taken_if(e, p.convert),
-    ) is None);
-    assert(opentide_semantics::test::converted(None, u, bracket) == Some((u, bracket)));
-    assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Exact, t) == t);
-    assert(opentide_semantics::text::fold(opentide_semantics::words::Case::Exact, "["@) == "["@);
-    assert(opentide_semantics::test::on_texts(
-        e,
-        own,
-        means::Op::Prefix,
-        opentide_semantics::words::Case::Exact,
-        t,
-        "["@,
-    ) == opentide_semantics::test::said(opentide_semantics::text::starts(t, "["@)));
-    assert(opentide_semantics::test::compare(e, own, p, u, bracket)
-        == opentide_semantics::test::on_texts(
-        e,
-        own,
-        means::Op::Prefix,
-        opentide_semantics::words::Case::Exact,
-        t,
-        "["@,
-    ));
-}
-
-/// The test of the text of what was read is [`opens`].
-proof fn lemma_opens(e: Env, own: Map<Text, Text>, v: Value)
-    ensures
-        one_meets(
-            e,
-            own,
-            means::Op::Prefix,
-            opentide_semantics::words::Case::Exact,
-            written_value(parsed_value(v)),
-            seq![Value::Str("["@)],
-        ) == opens(v),
-{
-    let u = written_value(parsed_value(v));
-    let values = seq![Value::Str("["@)];
-    let p = crate::told::plain(means::Op::Prefix, opentide_semantics::words::Case::Exact);
-    assert(values[0] == Value::Str("["@));
-    assert(one(u) == u) by {
-        reveal_with_fuel(one, 2);
-    }
-    assert(opentide_semantics::value::listed(u) =~= seq![u]);
-    assert(opentide_semantics::value::listed(one(u))[0] == u);
-    if parsed_value(v) is Missing {
-        assert(!(opentide_semantics::test::compare(e, own, p, u, values[0]) is True));
-    } else {
-        lemma_bracket(e, own, json_text(shown(parsed_value(v))));
     }
 }
 
@@ -330,114 +243,6 @@ proof fn lemma_parse_call(
     reveal(function);
     assert(seq![v].map_values(|x: Value| one(x)) =~= seq![v]);
     assert(seq![v][0] == v);
-}
-
-/// `to_json` is worth the text of what it is given.
-proof fn lemma_written_worth(w: World, r: Term, of: Term, at: Scope, p: Value)
-    requires
-        r.formal() == call_json("to_json"@, each(seq![of])),
-        worth(w, of, at, p),
-    ensures
-        worth(w, r, at, written_value(p)),
-{
-    let args = seq![of];
-    let u = written_value(p);
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
-        w,
-        x,
-        at,
-        u,
-    ) by {
-        reveal_strlit("to_json");
-        reveal_strlit("parse_json");
-        reveal_strlit("cast");
-        reveal_strlit("call");
-        reveal_strlit("args");
-        reveal_strlit("lists");
-        reveal_strlit("field");
-        reveal_strlit("const");
-        lemma_calls("to_json"@, each(args));
-        let deep = lemma_called(r.formal(), "to_json"@, each(args), x);
-        let f = x->Call_0;
-        let xs = x->Call_1;
-        reveal(form::function_form);
-        assert(f == means::Function::ToJson);
-        lemma_arguments_give(w, args, xs, at, seq![p]);
-        assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies call(
-            w.env,
-            f,
-            seq![p],
-            false,
-            opentide_semantics::spelled::inner_of(w, f, here),
-        ) == Ok::<Value, Stop>(u) by {
-            lemma_to_json_call(w.env, p, opentide_semantics::spelled::inner_of(w, f, here));
-        }
-        lemma_call_gives(w, f, xs, at, seq![p], u);
-    }
-}
-
-proof fn lemma_to_json_call(
-    e: Env,
-    p: Value,
-    inner: spec_fn(int, Value) -> opentide_semantics::env::Fate<Value>,
-)
-    ensures
-        call(e, means::Function::ToJson, seq![p], false, inner) == Ok::<Value, Stop>(
-            written_value(p),
-        ),
-{
-    reveal(call);
-    reveal(function);
-    assert(seq![p][0] == p);
-}
-
-/// The test for the bracket holds where the text of what was read opens with it.
-proof fn lemma_bracket_test(
-    w: World,
-    written: Term,
-    placed: Term,
-    opening: Term,
-    r: Predicate,
-    op: Op,
-    shown: Term,
-    at: Scope,
-    v: Value,
-)
-    requires
-        written.formal() == call_json("to_json"@, each(seq![shown])),
-        forall|y: means::Term| #[trigger]
-            says_term(placed.formal(), y) ==> says_term(written.formal(), y),
-        forall|y: means::Term| #[trigger]
-            says_term(opening.formal(), y) ==> y == means::Term::Const(Value::Str("["@)),
-        op matches Op::Prefix(case) && case.formal() == Case::Exact.formal(),
-        forall|p: means::Predicate| #[trigger]
-            says_predicate(r.formal(), p) ==> tests(p, placed, op, seq![opening]),
-        worth(w, shown, at, parsed_value(v)),
-    ensures
-        true_when(w, r, at, opens(v)),
-{
-    let pv = parsed_value(v);
-    lemma_written_worth(w, written, shown, at, pv);
-    let u = written_value(pv);
-    assert(worth(w, placed, at, u)) by {
-        assert forall|y: means::Term| #[trigger] says_term(placed.formal(), y) implies gives(
-            w,
-            y,
-            at,
-            u,
-        ) by {
-            assert(says_term(written.formal(), y));
-        }
-    }
-    let bracket = Value::Str("["@);
-    lemma_text_worth(w, opening, at, "["@);
-    lemma_opens(w.env, w.module.tokenizers, v);
-    Reads::lemma_reads(Case::Exact);
-    assert forall|p: means::Predicate| #[trigger]
-        says_predicate(r.formal(), p) implies crate::told::tells(w, p, at, opens(v)) by {
-        assert(tests(p, placed, op, seq![opening]));
-        lemma_tests_tell(w, p, placed, op, seq![opening], at, u, seq![bracket]);
-    }
 }
 
 /// The first term whose predicate is true: the text for an array, and else what was read.
@@ -793,7 +598,7 @@ impl Lowerer<'_> {
             assert forall|w: World, here: Scope, v: Value|
                 #![trigger worth(w, shown_term, here, parsed_value(v)), true_when(w, r, here, opens(v))]
                 worth(w, shown_term, here, parsed_value(v)) implies true_when(w, r, here, opens(v)) by {
-                lemma_bracket_test(w, written_call, written_placed, opening_term, r, asked_op, shown_term, here, v);
+                lemma_bracket_test(w, written_call, written_placed, opening_term, r, asked_op, shown_term, here, parsed_value(v));
             }
         }
         r
