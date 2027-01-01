@@ -549,7 +549,7 @@ fn digits(raw: &str) -> bool {
     ensures
         r == unicode_space(c),
 )]
-fn is_space(c: char) -> bool {
+pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace()
 }
 
