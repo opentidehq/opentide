@@ -1,15 +1,18 @@
-//! The test of one key of `match()`: exact, in the letter case that is written.
+//! The key test of `match()` and the filter of `!match()`.
 //!
 //! What is proved: for a row of the table and the value passed in, both one
 //! string, the test is true exactly when the value meets the row's cell as the
 //! meaning of `match()` says ([`meets_cell`]): both are there and hold one
-//! text, "exact string matching" (functions-match).
+//! text, "exact string matching" (functions-match). And a filter by what
+//! `no_hit` makes keeps exactly the rows without the mark of a row found, in
+//! their order ([`lemma_unmet_rows`]). The apply over the reference that sets
+//! the mark is not proved.
 
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Scope};
+use opentide_semantics::env::{Env, Scope, Stop, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -17,7 +20,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column, lemma_one_is_settled, one};
+use opentide_semantics::value::{Record, Text, Value, column, lemma_one_is_settled, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as Folding;
 
@@ -40,10 +43,19 @@ use crate::tested::{asking, lemma_made_so_tells, made_so, passes};
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_param_gives;
 #[cfg(verus_keep_ghost)]
+use crate::told::kept;
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::{lemma_filter_within, within};
+#[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_plain_gives, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_not_tells, lemma_present_tells, there};
 #[cfg(verus_keep_ghost)]
 use crate::words::As;
 use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::table;
 
 verus! {
 
@@ -229,6 +241,139 @@ impl Lowerer<'_> {
                 assert(says_term(param_made.formal(), x));
             }
             lemma_key_tested(r, tested_so, tested_term, value, all, param@, name@);
+        }
+        r
+    }
+}
+
+// ----- !match(): the events for which no row was found -----
+/// Whether a row has no mark of a row found.
+pub open spec fn unmet(row: Record) -> bool {
+    !there(cell_of(row, "$hit"@))
+}
+
+/// Whether a predicate is true exactly of the rows without that mark.
+#[verifier::opaque]
+pub open spec fn keeps_unmet(r: Predicate) -> bool {
+    forall|w: World, s: Scope|
+        #![trigger true_when(w, r, s, unmet(s.row))]
+        true_when(w, r, s, unmet(s.row))
+}
+
+/// A filter by such a predicate keeps, of the rows its input gives, those
+/// without the mark, each once and in the input's order.
+pub proof fn lemma_unmet_rows(w: World, p: means::Plan, at: Scope, r: Predicate)
+    requires
+        keeps_unmet(r),
+        p matches means::Plan::Filter { condition, .. } && says(r.formal(), condition),
+    ensures
+        p matches means::Plan::Filter { input, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| unmet(row))),
+        },
+{
+    let holds = |row: Record| unmet(row);
+    let condition = p->Filter_condition;
+    assert forall|here: Scope| within(here, at) implies #[trigger] tells(
+        w,
+        condition,
+        here,
+        holds(here.row),
+    ) by {
+        reveal(keeps_unmet);
+        assert(true_when(w, r, here, unmet(here.row)));
+    }
+    lemma_filter_within(w, p, at, holds);
+}
+
+/// A predicate that is not a settled `present` of the mark keeps the unmet rows.
+proof fn lemma_keeps_unmet(
+    r: Predicate,
+    not: Predicate,
+    settled: Predicate,
+    there_: Predicate,
+    present: Predicate,
+    hit: Term,
+)
+    requires
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(not.formal(), p),
+        forall|p: means::Predicate| #[trigger]
+            says(not.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                settled.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(settled.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                there_.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(there_.formal(), p) ==> says(present.formal(), p),
+        forall|p: means::Predicate| #[trigger]
+            says(present.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(hit.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(hit.formal(), x) ==> x == means::Term::Field("$hit"@, None),
+    ensures
+        keeps_unmet(r),
+{
+    reveal(keeps_unmet);
+    assert forall|w: World, s: Scope|
+        #![trigger true_when(w, r, s, unmet(s.row))]
+        true_when(w, r, s, unmet(s.row)) by {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            unmet(s.row),
+        ) by {
+            assert(says(not.formal(), p));
+            let q = *p->Not_0;
+            assert(says(settled.formal(), q));
+            let inner = *q->Settle_0;
+            assert(says(there_.formal(), inner));
+            assert(says(present.formal(), inner));
+            let x = inner->Present_0;
+            let v = cell_of(s.row, "$hit"@);
+            lemma_plain_gives(w, x, s, v);
+            lemma_present_tells(w, x, s, v);
+            lemma_not_tells(w, inner, s, there(v));
+        }
+    }
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `not` over whether a row was found: what `!match()` keeps.
+    #[verus_spec(r =>
+        ensures
+            keeps_unmet(r),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(super) fn no_hit(&self, call: ByteSpan, written: ByteSpan) -> Predicate {
+        let made = Term::field("$hit", None);
+        proof_decl! { let ghost field_made = made; }
+        let hit = placed::term(&self.s, made, call);
+        proof_decl! { let ghost hit_term = hit; }
+        let present = Predicate::present(hit);
+        proof_decl! { let ghost present_made = present; }
+        let found = placed::put(&self.s, present, call);
+        proof_decl! { let ghost found_made = found; }
+        let settled = Predicate::settle(found);
+        let settled = placed::put(&self.s, settled, call);
+        proof_decl! { let ghost settled_made = settled; }
+        let not = Predicate::not(settled);
+        proof_decl! { let ghost not_made = not; }
+        let r = placed::put(&self.s, not, written);
+        proof! {
+            assert forall|x: means::Term| #[trigger] says_term(hit_term.formal(), x) implies x == means::Term::Field("$hit"@, None) by {
+                assert(says_term(field_made.formal(), x));
+            }
+            lemma_keeps_unmet(r, not_made, settled_made, found_made, present_made, hit_term);
         }
         r
     }
