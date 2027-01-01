@@ -31,6 +31,8 @@ mod applied_plan;
 #[cfg(verus_keep_ghost)]
 mod applied_project;
 #[cfg(verus_keep_ghost)]
+mod applied_project_plan;
+#[cfg(verus_keep_ghost)]
 mod applied_rows;
 #[cfg(verus_keep_ghost)]
 mod applied_sparse;

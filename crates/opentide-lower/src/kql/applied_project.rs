@@ -1593,6 +1593,13 @@ pub(in crate::kql) proof fn lemma_projected_allows(
 }
 
 // ------------------------------------------------------------------ the two tables' columns
+/// Whether a column stays where the names that `gone` says go.
+pub(in crate::kql) open spec fn stays_of(gone: spec_fn(Text) -> bool) -> spec_fn(
+    (Text, Type),
+) -> bool {
+    |c: (Text, Type)| !gone(c.0)
+}
+
 /// The table of the stages and the items beside them.
 pub(in crate::kql) open spec fn beside_of(
     q: Asked,
@@ -1753,7 +1760,7 @@ pub(in crate::kql) proof fn lemma_projected_columns(q: Asked, t: Tabled, s: Stag
             let e = Stage { is: Does::Extend(of), at: stages@.last().at };
             let gone = dropped(t, x, adds, of@);
             &&& applied(q, t, s).columns == beside_of(q, t, s, adds, e).columns.filter(
-                |c: (Text, Type)| !gone(c.0),
+                stays_of(gone),
             )
             &&& applied(q, t, s).stored == t.stored
             &&& applied(q, t, s).given == t.given
@@ -1797,9 +1804,8 @@ proof fn lemma_filtered(
         given_in_place(t, x, adds, items),
         forall|name: Text| #[trigger] has_column(more, name) == given(items, name),
     ensures
-        set_columns(columns, more, more.len()).filter(
-            |c: (Text, Type)| !dropped(t, x, adds, items)(c.0),
-        ) == set_columns(
+        set_columns(columns, more, more.len()).filter(stays_of(dropped(t, x, adds, items)))
+            == set_columns(
             t.columns.filter(|c: (Text, Type)| !is_listed(t, x, c.0) || has_column(more, c.0)),
             more,
             more.len(),
@@ -1807,7 +1813,7 @@ proof fn lemma_filtered(
 {
     let set = |name: Text| touched(t, x, adds, name);
     let gone = dropped(t, x, adds, items);
-    let stays = |c: (Text, Type)| !gone(c.0);
+    let stays = stays_of(gone);
     assert forall|name: Text| #[trigger] has_column(t.columns, name) implies set(name) == is_listed(
         t,
         x,
