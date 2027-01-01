@@ -27,6 +27,7 @@ use super::by_told::{lemma_pushes_by, says_there};
 #[cfg(verus_keep_ghost)]
 use super::distinct_told::{
     adds_null, lemma_estimated, lemma_meets_again, lemma_pushes_distinct, lemma_says_nothing,
+    lemma_settles,
     one_more, says_nothing,
 };
 #[cfg(verus_keep_ghost)]
@@ -35,9 +36,9 @@ use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, le
 use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
-    hunting, is_plain, knows, makes, may_be_put, meets, names_of, neat, nth_name, orders, plain,
-    reads_written, speaks_of, starts, windows_read,
+    Hunting, Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
+    hunting, is_plain, knows, lemma_asked, lemma_placed, makes, may_be_put, meets, names_of, neat, nth_name, orders, plain,
+    reads_written, score_keys, speaks_of, starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
@@ -56,7 +57,9 @@ use super::lookup_read_told::{
     lemma_called_worth, lemma_chosen_worth, lemma_dressed_worth, lemma_plain_functions,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::groups::{is_sure, nan, or_nan, percentage as is_percentage};
+use super::meaning::groups::{
+    is_sure, may_be_nan, nan, nan_place, or_nan, percentage as is_percentage, top_names,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, cell, is_box, on};
 #[cfg(verus_keep_ghost)]
@@ -68,7 +71,15 @@ use super::numbers_told::{
     reads_part, reckons, set_once, tells_part, told_by,
 };
 #[cfg(verus_keep_ghost)]
-use super::order_told::lemma_field_read;
+use super::order_told::{
+    firsts_as_they_are, lemma_count_stated, lemma_field_read, lemma_keep_as_they_are,
+};
+#[cfg(verus_keep_ghost)]
+use super::scored_told::{for_node, lemma_score_fits, lemma_scored, lemma_top_names};
+#[cfg(verus_keep_ghost)]
+use super::top_told::{
+    lemma_marked, lemma_ranked, lemma_top_makes, ranked, sets_place, top_knows,
+};
 #[cfg(verus_keep_ghost)]
 use super::whole::read_stage;
 #[cfg(verus_keep_ghost)]
@@ -83,11 +94,11 @@ use crate::made::{
     lemma_usual, says, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
-use crate::tested::{lemma_made_so_tells, made_so};
+use crate::tested::{lemma_made_so_tells, lemma_there_if_empty_tells, made_so};
 #[cfg(verus_keep_ghost)]
 use crate::told::passing::usual_how;
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::ground;
+use crate::told::plans::{Names, ground};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, lemma_text_worth, tells, true_when, worth};
 #[cfg(verus_keep_ghost)]
@@ -252,6 +263,139 @@ spec fn plain_columns(of: Group) -> bool {
             of.aggs@[a].column@,
             "$agg"@,
         )
+}
+
+/// What the code says of the table of a `top` is what the proof does.
+proof fn lemma_known_ranked(ranked: Known, top: Top)
+    requires
+        ranked.fresh && ranked.sorted && ranked.capped,
+        ranked.defined@.len() == 0,
+        ranked.keys matches Keys::Columns(keys) && keys@.map_values(
+            |k: (String, Dir)| (k.0@, k.1),
+        ) =~= score_keys(top),
+    ensures
+        knows(ranked) == top_knows(top),
+{
+    let (a, b) = (knows(ranked), top_knows(top));
+    assert(ranked.defined@.map_values(|name: String| name@) =~= Seq::empty());
+    assert(a.defined =~= b.defined);
+    assert(a.keys->By_0 =~= b.keys->By_0);
+}
+
+/// Nothing that the lowering names is the column that a `top` is in the order of.
+proof fn lemma_top_neat(k: Knows, top: Top)
+    requires
+        is_plain(top.score.column@),
+    ensures
+        neat(after_knows(k, Does::Top(top))),
+{
+    reveal_strlit("$keep");
+    reveal_strlit("$nan");
+    reveal_strlit("$value");
+    reveal_strlit("$lookup");
+    let nan = "$nan"@;
+    assert(nan[1] == 'n' && "$keep"@[1] == 'k' && "$value"@[1] == 'v' && "$lookup"@[1] == 'l');
+    assert forall|what: Seq<char>| what.len() > 1 && what[1] != 'n' implies !#[trigger] starts(
+        nan,
+        what,
+    ) by {
+        if starts(nan, what) {
+            assert(nan.take(what.len() as int)[1] == what[1]);
+        }
+    }
+    assert(!nan.contains('.')) by {
+        assert(nan[0] != '.' && nan[1] != '.' && nan[2] != '.' && nan[3] != '.');
+    }
+    let name = top.score.column@;
+    let keep = "$keep"@;
+    assert(!starts(name, keep)) by {
+        if starts(name, keep) {
+            assert(name.take(keep.len() as int)[0] == keep[0]);
+        }
+    }
+}
+
+/// The `keep` of a `top`.
+proof fn lemma_kept_top(
+    kept: formal::Json,
+    bare: formal::Json,
+    groups: formal::Json,
+    names: Names,
+    terms: Seq<Term>,
+    of: Hunting,
+    top: Top,
+    count: formal::Json,
+    order: Order,
+)
+    requires
+        dressed(kept, bare),
+        is_node(
+            bare,
+            "keep"@,
+            seq![("input"@, groups), ("n"@, count), ("per"@, each(Per::<Term>::None.of()))]
+                + Per::<Term>::None.options() + seq![("order"@, order.formal())],
+        ),
+        forall|c: means::Choice<nat>| #[trigger]
+            form::count(count) == Some(c) ==> c == means::Choice::Set(top.n as nat),
+        orders(order, names, of, top_knows(top)),
+    ensures
+        makes(kept, groups, names, terms, firsts_as_they_are(of, top_knows(top), top.n as nat)),
+{
+    assert(Per::<Term>::None.of() =~= Seq::empty());
+    assert(seq![("input"@, groups), ("n"@, count), ("per"@, each(Per::<Term>::None.of()))]
+        + Per::<Term>::None.options() + seq![("order"@, order.formal())] =~= seq![
+        ("input"@, groups),
+        ("n"@, count),
+        ("per"@, each(Seq::<Term>::empty())),
+        ("order"@, order.formal()),
+    ]);
+    lemma_keep_as_they_are(
+        bare, groups, names, terms, of, top_knows(top), count, top.n as nat, order,
+    );
+    lemma_placed(
+        kept, bare, groups, names, terms, firsts_as_they_are(of, top_knows(top), top.n as nat),
+    );
+}
+
+/// The `window` of a `top`.
+proof fn lemma_window_top(
+    to: formal::Json,
+    bare: formal::Json,
+    kept: formal::Json,
+    names: Names,
+    terms: Seq<Term>,
+    of: Hunting,
+    top: Top,
+    order: Order,
+    rank: Aggregate,
+)
+    requires
+        dressed(to, bare),
+        is_node(
+            bare,
+            "window"@,
+            seq![("input"@, kept), ("partition"@, each(Per::<Term>::None.of()))]
+                + Per::<Term>::None.options() + seq![("order"@, order.formal())] + seq![
+                ("frame"@, Frame::All.formal()),
+            ] + seq![("aggs"@, each(seq![rank]))],
+        ),
+        rank.formal() == aggregate_json("rank"@, Agg::RowNumber),
+        orders(order, names, of, top_knows(top)),
+    ensures
+        makes(to, kept, names, terms, ranked(of, top_knows(top))),
+{
+    assert(Per::<Term>::None.of() =~= Seq::empty());
+    assert(seq![("input"@, kept), ("partition"@, each(Per::<Term>::None.of()))]
+        + Per::<Term>::None.options() + seq![("order"@, order.formal())] + seq![
+        ("frame"@, Frame::All.formal()),
+    ] + seq![("aggs"@, each(seq![rank]))] =~= seq![
+        ("input"@, kept),
+        ("partition"@, each(Seq::<Term>::empty())),
+        ("order"@, order.formal()),
+        ("frame"@, Frame::All.formal()),
+        ("aggs"@, each(seq![rank])),
+    ]);
+    lemma_ranked(to, bare, kept, names, of, terms, top_knows(top), order, rank);
 }
 
 } // verus!
@@ -610,8 +754,6 @@ impl Making<'_, '_> {
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -643,56 +785,206 @@ impl Making<'_, '_> {
         of: &Top,
         found: &[Term],
     ) -> Result<Plan, Refused> {
-        // Its columns: the keys, the score and the rank.
-        let mut names = Vec::with_capacity(of.by.len());
-        for key in &of.by {
-            names.push(key.name.clone());
+        proof! {
+            assert(of.names@.map_values(|n: String| n@) =~= top_names(*of));
         }
-        names.push(of.score.column.clone());
-        names.push("rank".to_string());
-        if !named_once(&names) {
+        if !named_once(&of.names) {
             return Err((plan, "top", Why::Unsupported));
         }
+        proof! { lemma_top_names(*of); }
         let at = stage.at;
         let keys = self.keys(&of.by, found);
         let mut aggs = Vec::new();
         let mut values = Vec::new();
-        let made = self.aggregate(&of.score, 0, known, found, &mut values, &mut aggs);
-        if of.estimated {
-            // Only the score is one: how many texts are among its values is a count of its own.
-            let mut estimated = Vec::with_capacity(aggs.len());
-            let mut first = true;
-            for agg in aggs {
-                estimated.push(if first { agg.estimate(None) } else { agg });
-                first = false;
-            }
-            aggs = estimated;
+        proof_decl! {
+            let ghost top = *of;
+            let ghost names = names_of(*self);
+            let ghost hunt = hunting(*self);
+            let ghost terms = found@;
+            let ghost k0 = knows(*known);
+            let ghost from = plan.formal();
         }
-        let limited = !self.nolimit;
-        let mut plan = self.grouped_by(
+        let score = self.aggregate(&of.score, 0, known, found, &mut values, &mut aggs);
+        proof_decl! { let ghost (set, drafts_of) = (values@, aggs@); }
+        proof! {
+            assert(values@.skip(0) =~= set);
+            assert(aggs@.skip(0) =~= drafts_of);
+        }
+        if of.estimated && !aggs.is_empty() {
+            // Only the score is one: how many texts are among its values is a count of its own.
+            let first = aggs.remove(0).estimate(None);
+            aggs.insert(0, first);
+        }
+        proof_decl! { let ghost used = aggs@; }
+        proof! {
+            assert(for_node(top, drafts_of, used));
+            lemma_score_fits(names, hunt, terms, k0, top, set, drafts_of, used, score);
+        }
+        let limited = !keys.is_empty() && !self.nolimit;
+        let plan = self.grouped_by(
             plan, known, stage, &of.by, keys, values, aggs, limited, found,
         );
-        if let Some(term) = made {
-            plan = plan
-                .map(vec![(of.score.column.clone(), term)])
-                .at(self.session.place(at), self.session.via());
+        proof_decl! {
+            let ghost node = plan.formal();
+            let ghost k = knows(*known);
+            let ghost given = score;
         }
+        let made = match score {
+            Some(term) => vec![(of.score.column.clone(), term)],
+            None => Vec::new(),
+        };
+        proof_decl! { let ghost then = made@; }
+        let plan = self.with(plan, made, at);
+        proof_decl! { let ghost groups = plan.formal(); }
+        let unsure = match &of.score.gives {
+            Gives::Count => false,
+            Gives::Sum(x) => !sure(x),
+            _ => true,
+        };
+        let column = (of.score.column.clone(), Dir::Desc);
+        let (places, keys) = if unsure {
+            let place = self.place_of_nan(&of.score.column, at);
+            (
+                vec![("$nan".to_string(), place)],
+                vec![("$nan".to_string(), Dir::Desc), column],
+            )
+        } else {
+            (Vec::new(), vec![column])
+        };
+        proof_decl! { let ghost (marks, bare_groups) = (places@, groups); }
+        let plan = self.with(plan, places, at);
+        proof_decl! { let ghost groups = plan.formal(); }
         let ranked = Known {
             fresh: true,
             defined: Vec::new(),
-            keys: Keys::Columns(vec![(of.score.column.clone(), Dir::Desc)]),
+            keys: Keys::Columns(keys),
             sorted: true,
             capped: true,
         };
+        proof! {
+            let most = if limited {
+                Some(100_000nat)
+            } else {
+                None::<nat>
+            };
+            assert(is_with(bare_groups, node, then));
+            lemma_scored(
+                bare_groups, node, from, names, terms, hunt, stage.windows@, top, k0, k, set,
+                drafts_of, used, given, then, most,
+            );
+            assert(unsure == may_be_nan(top));
+            assert(sets_place(names, hunt, top, marks));
+            assert(is_with(groups, bare_groups, marks));
+            lemma_marked(
+                groups, bare_groups, from, names, terms, hunt, stage.windows@, top, k0, marks,
+            );
+            lemma_known_ranked(ranked, top);
+        }
         let order = self.order(&ranked, at);
-        plan = plan
-            .keep(Limit::stated(of.n), Per::None, order)
-            .at(self.session.place(at), self.session.via());
+        let limit = Limit::stated(of.n);
+        proof_decl! { let ghost (by, count) = (order, limit.formal()); }
+        proof! { lemma_count_stated(of.n, count); }
+        let plan = plan.keep(limit, Per::None, order);
+        proof_decl! { let ghost bare = plan.formal(); }
+        let plan = plan.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost kept = plan.formal(); }
+        proof! {
+            lemma_kept_top(kept, bare, groups, names, terms, hunt, top, count, by);
+        }
         let rank = Aggregate::new("rank", Agg::RowNumber);
+        proof_decl! { let ghost place = rank; }
         let order = self.order(&ranked, at);
-        Ok(plan
-            .window(Per::None, order, Frame::All, vec![rank])
-            .at(self.session.place(at), self.session.via()))
+        proof_decl! { let ghost by = order; }
+        let ranks = vec![rank];
+        proof! { assert(ranks@ =~= seq![place]); }
+        let plan = plan.window(Per::None, order, Frame::All, ranks);
+        proof_decl! { let ghost bare = plan.formal(); }
+        let r = plan.at(self.session.place(at), self.session.via());
+        proof! {
+            lemma_window_top(r.formal(), bare, kept, names, terms, hunt, top, by, place);
+            lemma_top_makes(
+                r.formal(), kept, groups, from, names, hunt, terms, *stage, top, k0, k,
+            );
+            lemma_top_neat(k, top);
+        }
+        Ok(r)
+    }
+
+    /// Where a score stands before its own value is asked: whether the `NaN` of what has no number
+    /// comes after or before the numbers is open.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope|
+                carries(w, names_of(*self)) && plain(here) ==> #[trigger] worth(w, r, here,
+                    nan_place(hunted(ground(w), hunting(*self)), one(cell(here.row, column@)))),
+    )]
+    fn place_of_nan(&self, column: &str, at: ByteSpan) -> Term {
+        let field = Term::field(column, None);
+        proof_decl! { let ghost named = field.formal(); }
+        let read = self.term_at(field, at);
+        proof! { lemma_field_read(read, named, column@); }
+        proof_decl! { let ghost held = read; }
+        let lower = self.lower(&[]);
+        let again = read.again();
+        proof_decl! { let ghost twin = again; }
+        let text = lower.typed_text(again, at);
+        let some = self.there(read, at);
+        let unit = lower.constant(Constant::Int(1), at);
+        let nothing = lower.constant(Constant::Missing, at);
+        let first = lower.constant(Constant::Int(0), at);
+        let zero = lower.constant(Constant::Int(0), at);
+        proof_decl! {
+            let ghost (is_text, is_there) = (text, some);
+            let ghost (one_is, none_is, first_is, zero_is) = (unit, nothing, first, zero);
+        }
+        let cases = vec![(some, unit)];
+        proof_decl! { let ghost there_or = cases@; }
+        let choice = Term::choose(cases, Some(nothing));
+        proof_decl! { let ghost other_made = choice; }
+        let other = self.term_at(choice, at);
+        proof_decl! { let ghost other_is = other; }
+        let cases = vec![(text, zero)];
+        proof_decl! { let ghost text_or = cases@; }
+        let choice = Term::choose(cases, Some(other));
+        proof_decl! { let ghost last_made = choice; }
+        let last = self.term_at(choice, at);
+        proof_decl! { let ghost last_is = last; }
+        let r = lower.either_term("order-of-nan", first, last, at);
+        proof! {
+            let hunt = hunting(*self);
+            assert forall|w: World, here: Scope|
+                carries(w, names_of(*self)) && plain(here) implies #[trigger] worth(w, r, here,
+                    nan_place(hunted(ground(w), hunt), one(cell(here.row, column@)))) by {
+                let s = hunted(ground(w), hunt);
+                let v = one(cell(here.row, column@));
+                let none = Seq::<Means>::empty();
+                let q = on(s, here.row, none);
+                assert(found_at(w, lower.found@, none));
+                lemma_asked(lower, hunt, w, here, none);
+                assert(worth(w, held, here, v));
+                assert(worth(w, twin, here, v));
+                assert(true_when(w, is_text, here, v is Str));
+                assert(true_when(w, is_there, here, !(v is Missing))) by {
+                    assert forall|p: means::Predicate| #[trigger] says(is_there.formal(), p) implies tells(
+                        w, p, here, !(v is Missing)) by {
+                        lemma_there_if_empty_tells(w, p->Present_0, here, v);
+                    }
+                }
+                assert(worth(w, one_is, here, Means::Int(1)));
+                assert(worth(w, none_is, here, Means::Missing));
+                assert(worth(w, first_is, here, Means::Int(0)));
+                assert(worth(w, zero_is, here, Means::Int(0)));
+                let number = if v is Missing { Means::Missing } else { Means::Int(1) };
+                lemma_chosen_worth(w, other_made, there_or, none_is, here, !(v is Missing),
+                    Means::Int(1), Means::Missing, number);
+                lemma_dressed_worth(w, other_is, other_made, here, number);
+                let placed = if v is Str { Means::Int(0) } else { number };
+                lemma_chosen_worth(w, last_made, text_or, other_is, here, v is Str, Means::Int(0),
+                    number, placed);
+                lemma_dressed_worth(w, last_is, last_made, here, placed);
+            }
+        }
+        r
     }
 
     /// Adds an aggregate, saying where it is in the query.
@@ -779,7 +1071,7 @@ impl Making<'_, '_> {
             | Gives::Deviation(x) => {
                 self.reckoned(of, x, None, n, known, conditions, found, values, aggs)
             }
-            Gives::Distinct(x) => self.distinct(of, x, n, known, conditions, found, aggs),
+            Gives::Distinct(x) => self.distinct(of, x, n, known, conditions, found, values, aggs),
             Gives::List(x, most) => {
                 self.listed(of, x, false, *most, n, known, conditions, found, aggs)
             }
@@ -793,10 +1085,10 @@ impl Making<'_, '_> {
             Gives::Oldest(x) => self.ends(of, x, "oldest", n, known, conditions, found, aggs),
             Gives::Newest(x) => self.ends(of, x, "newest", n, known, conditions, found, aggs),
             Gives::MinBy(x, y) => {
-                self.beside_extreme(of, x, y, true, n, known, conditions, found, aggs)
+                self.beside_extreme(of, x, y, true, n, known, conditions, found, values, aggs)
             }
             Gives::MaxBy(x, y) => {
-                self.beside_extreme(of, x, y, false, n, known, conditions, found, aggs)
+                self.beside_extreme(of, x, y, false, n, known, conditions, found, values, aggs)
             }
         }
     }
@@ -1425,8 +1717,10 @@ impl Making<'_, '_> {
             of.gives == (if least { Gives::MinBy(*x, *y) } else { Gives::MaxBy(*x, *y) }),
         ensures
             goes_on(*final(self), *old(self)),
-            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
-                final(aggs)@, r),
+            final(values)@.len() >= old(values)@.len(),
+            final(values)@.take(old(values)@.len() as int) == old(values)@,
+            pushes(*final(self), found@, knows(*known), *of, n as nat,
+                final(values)@.skip(old(values)@.len() as int), old(aggs)@, final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
@@ -1443,10 +1737,11 @@ impl Making<'_, '_> {
         known: &Known,
         mut conditions: Vec<Predicate>,
         found: &[Term],
+        values: &mut Vec<(String, Term)>,
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
-        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
+        proof_decl! { let ghost (read, before, had) = (conditions@, aggs@, values@); }
         let value = self.kept(x, found);
         proof_decl! { let ghost given = value; }
         let by = self.kept(y, found);
@@ -1458,8 +1753,19 @@ impl Making<'_, '_> {
         conditions.push(has_value);
         conditions.push(has_by);
         let dir = if least { Dir::Asc } else { Dir::Desc };
+        // The order of an aggregate is asked where an element of a list is at hand, which the
+        // query did not write.
+        let by = self.aside(by, n, at, values);
+        proof_decl! {
+            let ghost placed = by;
+            let ghost set = values@.skip(had.len() as int);
+        }
+        proof! {
+            assert(set =~= seq![(values@.last().0, second)]);
+            assert(values@.take(had.len() as int) =~= had);
+        }
         let keys = vec![(by, dir)];
-        proof! { assert(keys@ =~= seq![(second, dir)]); }
+        proof! { assert(keys@ =~= seq![(placed, dir)]); }
         let order = self.order_of(keys);
         proof_decl! { let ghost way = order; }
         let made = Agg::First(value, Choice::of(order));
@@ -1471,7 +1777,7 @@ impl Making<'_, '_> {
             lemma_draft_kept(aggs@.last().formal(), drawn, of.column@, gives,
                 read.push(first).push(then));
             lemma_pushes_by(*self, found@, knows(*known), *of, n as nat, *x, *y, least, given,
-                second, way, gives, read, first, then, before, aggs@);
+                second, placed, set, way, gives, read, first, then, before, aggs@);
         }
         None
     }
@@ -1592,10 +1898,13 @@ impl Making<'_, '_> {
             is_plain(of.column@) || starts(of.column@, "$agg"@),
             conditions_are(*old(self), found@, conditions@, of.when@),
             of.gives == Gives::Distinct(*x),
+            reads_written(*x),
         ensures
             goes_on(*final(self), *old(self)),
-            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
-                final(aggs)@, r),
+            final(values)@.len() >= old(values)@.len(),
+            final(values)@.take(old(values)@.len() as int) == old(values)@,
+            pushes(*final(self), found@, knows(*known), *of, n as nat,
+                final(values)@.skip(old(values)@.len() as int), old(aggs)@, final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(
@@ -1610,12 +1919,37 @@ impl Making<'_, '_> {
         known: &Known,
         conditions: Vec<Predicate>,
         found: &[Term],
+        values: &mut Vec<(String, Term)>,
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
-        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
+        proof_decl! { let ghost (read, before, had) = (conditions@, aggs@, values@); }
         let value = self.computed(x, found);
-        proof_decl! { let ghost given = value; }
+        proof_decl! { let ghost whole_value = value; }
+        // A list of one null is a null, which a read of a column says and a value of a call does not.
+        let reads = matches!(x.says, Says::Field(_) | Says::Column(..))
+            && !matches!(kind_of(x), Some(Kind::Time));
+        let value = if reads {
+            value
+        } else {
+            self.aside(value, n, at, values)
+        };
+        proof_decl! {
+            let ghost given = value;
+            let ghost set = values@.skip(had.len() as int);
+        }
+        proof! {
+            assert(values@.take(had.len() as int) =~= had);
+            if reads {
+                assert(set =~= Seq::empty());
+            } else {
+                assert(set =~= seq![(values@.last().0, whole_value)]);
+            }
+            lemma_settles(*self, found@, set, whole_value, given, *x, n as nat);
+            assert(tells_part(names_of(*self), hunting(*self), found@, whole_value, *x, true));
+            lemma_set_once(names_of(*self), hunting(*self), found@, n as nat, set, whole_value, *x,
+                true);
+        }
         let column = numbered("$distinct", n);
         let absent = numbered("$null", n);
         let same = value.again();
@@ -1675,8 +2009,8 @@ impl Making<'_, '_> {
                     assert(worth(w, twice, here, v));
                 }
             }
-            lemma_pushes_distinct(*self, found@, knows(*known), *of, n as nat, *x, given, read,
-                again, nothing, before, first, aggs@, r);
+            lemma_pushes_distinct(*self, found@, knows(*known), *of, n as nat, *x, given, set,
+                read, again, nothing, before, first, aggs@, r);
         }
         Some(r)
     }

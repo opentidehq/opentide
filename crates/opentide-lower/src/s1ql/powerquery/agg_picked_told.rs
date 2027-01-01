@@ -174,7 +174,7 @@ proof fn lemma_times_once(members: Seq<int>, x: int)
 }
 
 /// The rows that an aggregate reads are among its members, each once.
-proof fn lemma_rows_read(rows: Tuples, members: Seq<int>, only: spec_fn(Record) -> bool)
+pub proof fn lemma_rows_read(rows: Tuples, members: Seq<int>, only: spec_fn(Record) -> bool)
     requires
         are_rows(members, rows.len()),
     ensures

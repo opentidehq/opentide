@@ -8,9 +8,9 @@ use opentide_semantics::aggregate::{
 };
 use opentide_semantics::canonical::{get, has_key};
 use opentide_semantics::env::{Scope, Site, Stop, Table as Tuples, each_row};
-use opentide_semantics::form;
+use opentide_semantics::form::{self, readers};
 use opentide_semantics::json as formal;
-use opentide_semantics::kept_columns::lemma_over;
+use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::meaning::{World, table as gives_table};
 use opentide_semantics::module as means;
 use opentide_semantics::reading::each_row_same;
@@ -45,7 +45,7 @@ use super::rows_told::lemma_nth;
 use super::top_told::{has_scores, scored, scored_row};
 use crate::form::{Aggregate, Term, Value as _};
 use crate::made::nodes::says_aggregate;
-use crate::made::{put_in, readers, says_plan, says_term};
+use crate::made::{put_in, says_plan, says_term};
 use crate::told::groups::are_rows;
 use crate::told::plans::{Names, ground};
 use crate::told::worth;
@@ -107,6 +107,11 @@ proof fn lemma_read_exactly(j: formal::Json, r: formal::Json, m: means::Aggregat
     assert(get(j, "written"@) == get(r, "written"@));
     assert(form::agg(j) == form::agg(r)) by {
         reveal(form::agg);
+    }
+    let keys = seq!["name"@, "agg"@, "of"@, "where"@, "elements"@, "skip_missing"@, "empty"@,
+        "over"@, "one"@, "p"@, "method"@, "order"@, "max"@, "offset"@, "estimate"@];
+    assert(form::only(r, keys) ==> form::only(j, keys)) by {
+        reveal(form::only);
     }
     assert(form::aggregate(readers(deep), j) == Some(exactly_said(m)));
 }
@@ -181,12 +186,35 @@ proof fn lemma_exact_or_not(
             _ => false,
         },
 {
+    hide(exact);
+    hide(values_in_turn);
+    hide(rows_in);
     let a = opentide_semantics::meaning::agg(w, m);
     let b = opentide_semantics::meaning::agg(w, exactly_said(m));
-    assert(a.of == b.of && a.order == b.order && a.condition == b.condition);
-    let own = own_scope(a.agg, at);
-    assert(own == own_scope(b.agg, at));
-    assert(rows_in(a, rows, some, own) == rows_in(b, rows, some, own));
+    assert(b == AggregateOf { agg: exactly_said(m), ..a } && a.agg == m) by {
+        reveal(opentide_semantics::meaning::agg);
+    }
+    lemma_exact_the_same(w, a, b, rows, some, turn, own_scope(m, at));
+}
+
+/// What an aggregate says of itself as an estimate is nothing that its value is made of.
+#[verifier::spinoff_prover]
+proof fn lemma_exact_the_same(
+    w: World,
+    a: AggregateOf,
+    b: AggregateOf,
+    rows: Tuples,
+    some: Seq<int>,
+    turn: Site,
+    own: Scope,
+)
+    requires
+        b == (AggregateOf { agg: exactly_said(a.agg), ..a }),
+    ensures
+        exact(w.env, a, rows, some, turn, own) == exact(w.env, b, rows, some, turn, own),
+{
+    hide(aggregated);
+    hide(items_of);
     assert forall|of: Seq<int>| #[trigger]
         values_in_turn(w.env, a, rows, of, turn, own) == values_in_turn(
             w.env,
@@ -202,8 +230,21 @@ proof fn lemma_exact_or_not(
         }
     }
     assert forall|every: Seq<Value>, read: Seq<Value>| #[trigger]
-        aggregated(w.env, a.agg, every, read) == aggregated(w.env, b.agg, every, read) by {}
-    assert(exact(w.env, a, rows, some, turn, own) == exact(w.env, b, rows, some, turn, own));
+        aggregated(w.env, a.agg, every, read) == aggregated(w.env, b.agg, every, read) by {
+        lemma_same_value(w.env, a.agg, every, read);
+    }
+}
+
+/// So its value of the values it reads.
+proof fn lemma_same_value(
+    e: opentide_semantics::env::Env,
+    a: means::Aggregate,
+    every: Seq<Value>,
+    read: Seq<Value>,
+)
+    ensures
+        aggregated(e, exactly_said(a), every, read) == aggregated(e, a, every, read),
+{
 }
 
 /// What an estimate is of, the exact aggregate gives.
@@ -381,7 +422,9 @@ proof fn lemma_drafts_of_score(
         assert(own_column(0, top.score.column@, all[i].name));
         assert(aggs_named(all)[i] == aggs_named(ms)[i]);
     }
-    assert(aggs_named(ms)[0] == ms[0].name);
+    if ms.len() > 0 {
+        assert(aggs_named(ms)[0] == ms[0].name);
+    }
 }
 
 /// The drafts of the score have what the node asks of them.
@@ -548,10 +591,10 @@ proof fn lemma_score(
         assert(has_name(set, column) && value_at(set, column) == said) by {
             reveal_with_fuel(opentide_semantics::value::place, 2);
             assert(set[0] == (column, said));
-            opentide_semantics::demand::lemma_place(set, column);
+            lemma_listed(set, column);
         }
         assert forall|name: Text| name != column implies !#[trigger] has_name(set, name) by {
-            opentide_semantics::demand::lemma_place(set, name);
+            lemma_listed(set, name);
         }
         assert forall|name: Text| #[trigger]
             value_at(other, name) == if name == column {

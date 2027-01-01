@@ -21,14 +21,15 @@ use super::agg_numbers_told::{is_draft, lemma_where};
 use super::agg_picked_told::{lemma_picked, picked_in, picks, turned_by};
 use super::agg_told::{rows_read, values_read};
 use super::flows::{
-    self, Knows, carries, flow_of, found_at, gives_kept, hunted, hunting, names_of, plain,
+    self, Knows, carries, flow_of, found_at, gives_kept, hunted, hunting, names_of, nth_name,
+    plain,
 };
 use super::group_told::{
-    aggs_named, aggs_say, always_gives, conditions_are, drafted, gave, gave_at, pushes, read_off,
-    read_rows, says_agg,
+    aggs_named, aggs_say, all_set, always_gives, conditions_are, drafted, gave, gave_at, has_set,
+    is_kept, pushes, read_off, read_rows, says_agg, says_written,
 };
 use super::meaning::groups::{allowed, as_it_is, by_of, copied_at, gives, has_both, in_this_turn};
-use super::meaning::{Hunted, second};
+use super::meaning::{Hunted, cell, second};
 use super::order_told::asked_ways;
 use super::said_told::{any_row, copied, lemma_read, met};
 use super::{Making, meaning};
@@ -256,6 +257,9 @@ proof fn lemma_said_by(
     y: Part,
     least: bool,
     place: Place,
+    by: Term,
+    n: nat,
+    set: Seq<(String, Term)>,
 )
     requires
         of.gives == if least {
@@ -282,18 +286,29 @@ proof fn lemma_said_by(
             at,
             copied(s, found, x),
             met_both(s, of.when@, found, x, y),
-            by_rank(s, found, y),
-            any_row(),
+            set_rank(n),
+            |row: Record| has_set(w, set, row),
+        ),
+        set_aside(set, by, n),
+        forall|here: Scope| plain(here) ==> #[trigger] worth(
+            w,
+            by,
+            here,
+            copied(s, found, y)(here.row),
         ),
     ensures
-        says_agg(w, s, k, of, found, Seq::empty(), seq![m], None),
+        says_agg(w, s, k, of, found, set, seq![m], None),
 {
     let ms = seq![m];
-    let set = Seq::<(String, Term)>::empty();
     let val = copied(s, found, x);
     let only = met_both(s, of.when@, found, x, y);
-    let spot = by_rank(s, found, y);
-    assert forall|rows: Tuples, i: int| 0 <= i < ms.len() implies #[trigger] always_gives(
+    let spot = set_rank(n);
+    let good = |row: Record| has_set(w, set, row);
+    assert forall|rows: Tuples, i: int| 0 <= i < ms.len() && all_set(
+        w,
+        set,
+        rows,
+    ) implies #[trigger] always_gives(
         w,
         ms[i],
         rows,
@@ -309,7 +324,7 @@ proof fn lemma_said_by(
             turn,
             here,
         ) is Ok by {
-            lemma_picked(w, m, at, rows, members, turn, here, val, only, spot, any_row());
+            lemma_picked(w, m, at, rows, members, turn, here, val, only, spot, good);
         }
     }
     assert forall|rows: Tuples, members: Seq<int>, row: Record| #[trigger]
@@ -329,8 +344,11 @@ proof fn lemma_said_by(
         assert(gave(w, ms[0], rows, members, value_at(row, ms[0].name)));
         let (turn, here) = choose|turn: Site, here: Scope| #[trigger]
             gave_at(w, ms[0], rows, members, turn, here, v);
-        let order = lemma_picked(w, m, at, rows, members, turn, here, val, only, spot, any_row());
+        let order = lemma_picked(w, m, at, rows, members, turn, here, val, only, spot, good);
         lemma_read(s, k, of.when@, found, rows, members, x);
+        lemma_turned_alike(
+            w, set, by, n, copied(s, found, y), directions(w.env, at), rows, members, only, order,
+        );
         lemma_by(w, s, m, of.when@, found, x, y, least, place, rows, members, order, v);
         let f = flow_of(s, k, rows);
         let read = rows_read(rows, members, met(s, of.when@, found));
@@ -339,6 +357,63 @@ proof fn lemma_said_by(
             |j: int| copied(s, found, y)(rows[read[j]].row),
         ));
         assert(super::group_told::becomes(w, None, of.column@, row, v));
+    }
+}
+
+/// Rows that stand by the column stand by the second argument.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_alike(
+    w: World,
+    set: Seq<(String, Term)>,
+    by: Term,
+    n: nat,
+    other: spec_fn(Record) -> Value,
+    ways: Seq<(Dir, Place)>,
+    rows: Tuples,
+    members: Seq<int>,
+    only: spec_fn(Record) -> bool,
+    turn: Seq<int>,
+)
+    requires
+        set_aside(set, by, n),
+        all_set(w, set, rows),
+        are_rows(members, rows.len()),
+        forall|here: Scope| plain(here) ==> #[trigger] worth(w, by, here, other(here.row)),
+        turned_by(ways, rows, rows_read(rows, members, only), set_rank(n), turn),
+    ensures
+        turned_by(
+            ways,
+            rows,
+            rows_read(rows, members, only),
+            |row: Record| seq![other(row)],
+            turn,
+        ),
+{
+    hide(stands);
+    let of = rows_read(rows, members, only);
+    let spot = |row: Record| seq![other(row)];
+    super::agg_picked_told::lemma_rows_read(rows, members, only);
+    assert forall|a: int| 0 <= a < turn.len() implies as_keys(
+        #[trigger] set_rank(n)(rows[of[turn[a]]].row),
+    ) == as_keys(spot(rows[of[turn[a]]].row)) by {
+        let i = of[turn[a]];
+        assert(0 <= turn[a] < of.len());
+        assert(0 <= i < rows.len());
+        assert(has_set(w, set, rows[i].row));
+        lemma_held(w, set, by, n, other, rows[i].row);
+    }
+    assert forall|a: int, b: int| 0 <= a < b < turn.len() implies !(stands(
+        ways,
+        as_keys(spot(rows[of[#[trigger] turn[b]]].row)),
+        as_keys(spot(rows[of[#[trigger] turn[a]]].row)),
+        ways.len(),
+    ) is Before) by {
+        assert(as_keys(set_rank(n)(rows[of[turn[a]]].row)) == as_keys(
+            spot(rows[of[turn[a]]].row),
+        ));
+        assert(as_keys(set_rank(n)(rows[of[turn[b]]].row)) == as_keys(
+            spot(rows[of[turn[b]]].row),
+        ));
     }
 }
 
@@ -610,23 +685,66 @@ proof fn lemma_copied_worth(
     }
 }
 
-/// The order of that aggregate is read as one key, which each row stands by as the meaning says.
+/// What a row stands by: the column that holds the second argument.
+pub open spec fn set_rank(n: nat) -> spec_fn(Record) -> Seq<Value> {
+    |row: Record| seq![one(cell(row, nth_name("$value"@, n)))]
+}
+
+/// Whether the second argument is set in a column before the node.
+pub open spec fn set_aside(set: Seq<(String, Term)>, by: Term, n: nat) -> bool {
+    set.len() == 1 && set[0].1 == by && set[0].0@ == nth_name("$value"@, n)
+}
+
+/// The column holds the second argument.
+proof fn lemma_held(
+    w: World,
+    set: Seq<(String, Term)>,
+    by: Term,
+    n: nat,
+    other: spec_fn(Record) -> Value,
+    row: Record,
+)
+    requires
+        set_aside(set, by, n),
+        has_set(w, set, row),
+        forall|here: Scope| plain(here) ==> #[trigger] worth(w, by, here, other(here.row)),
+    ensures
+        as_keys(set_rank(n)(row)) == as_keys(seq![other(row)]),
+{
+    let here = Scope {
+        row,
+        of: Map::empty(),
+        params: Map::empty(),
+        elements: Map::empty(),
+        site: arbitrary(),
+    };
+    let column = nth_name("$value"@, n);
+    assert(plain(here));
+    assert(super::group_told::is_read(set[0].1));
+    assert(worth(w, set[0].1, here, value_at(row, set[0].0@)));
+    assert(worth(w, by, here, other(row)));
+    super::agg_numbers_told::lemma_fed_row(w, by, row, n, other(row));
+    let held = one(cell(row, column));
+    lemma_one_is_the_same_key(held);
+    lemma_one_is_the_same_key(other(row));
+    assert(as_keys(seq![held]) =~= as_keys(seq![other(row)]));
+}
+
+/// The order of that aggregate is read as one key, the column.
 #[verifier::spinoff_prover]
 proof fn lemma_by_keys(
     w: World,
     me: Making<'_, '_>,
-    terms: Seq<Term>,
-    found: Seq<Value>,
-    y: Part,
+    n: nat,
     least: bool,
-    by: Term,
+    read: Term,
     order: Order,
     o: means::Choice<Seq<means::OrderKey>>,
 )
     requires
-        gives_kept(me, terms, by, y),
+        super::order_told::reads_column(read, nth_name("$value"@, n)),
         order.0@.len() == 1,
-        order.0@[0].0 == by,
+        order.0@[0].0 == read,
         forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
             #![trigger carries(w, names_of(me)), says_order(order.formal(), o)]
             carries(w, names_of(me)) && says_order(order.formal(), o) ==> (
@@ -634,7 +752,7 @@ proof fn lemma_by_keys(
                 hunted(ground(w), hunting(me)),
                 seq![
                     (
-                        by,
+                        read,
                         if least {
                             Dir::Asc
                         } else {
@@ -644,7 +762,6 @@ proof fn lemma_by_keys(
                 ],
             )),
         carries(w, names_of(me)),
-        found_at(w, terms, found),
         says_order(order.formal(), o),
     ensures
         o matches means::Choice::Set(at) && at.len() == 1 && directions(w.env, at) == seq![
@@ -664,16 +781,14 @@ proof fn lemma_by_keys(
                 ),
             ),
         ],
-        forall|here: Scope, v: Value, i: int|
-            plain(here) && any_row()(here.row) && 0 <= i < o->Set_0.len()
-                ==> #[trigger] crate::told::gives(
+        forall|here: Scope, i: int|
+            0 <= i < o->Set_0.len() ==> #[trigger] crate::told::gives(
                 w,
                 o->Set_0[i].by,
-                here.element(0, "value"@, v),
-                by_rank(hunted(ground(w), hunting(me)), found, y)(here.row)[i],
+                here,
+                set_rank(n)(here.row)[i],
             ),
 {
-    hide(gives_kept);
     let s = hunted(ground(w), hunting(me));
     lemma_order(order, o);
     let at = o->Set_0;
@@ -683,21 +798,15 @@ proof fn lemma_by_keys(
         Dir::Desc
     };
     let place = super::meaning::rows::null_place(s, dir);
-    assert(asked_ways(s, seq![(by, dir)]) =~= seq![(dir, place)]);
-    let other = copied(s, found, y);
-    let spot = by_rank(s, found, y);
-    lemma_copied_worth(w, me, terms, found, y, by);
-    assert forall|here: Scope, v: Value, i: int|
-        plain(here) && any_row()(here.row) && 0 <= i < at.len() implies #[trigger] crate::told::gives(
+    assert(asked_ways(s, seq![(read, dir)]) =~= seq![(dir, place)]);
+    assert forall|here: Scope, i: int| 0 <= i < at.len() implies #[trigger] crate::told::gives(
         w,
         at[i].by,
-        here.element(0, "value"@, v),
-        spot(here.row)[i],
+        here,
+        set_rank(n)(here.row)[i],
     ) by {
-        let there = here.element(0, "value"@, v);
-        assert(there.row == here.row);
         lemma_order_key(order.0@[i], at[i]);
-        assert(worth(w, by, there, other(there.row)));
+        assert(worth(w, read, here, one(cell(here.row, nth_name("$value"@, n)))));
     }
 }
 
@@ -715,6 +824,9 @@ proof fn lemma_one_by(
     least: bool,
     value: Term,
     by: Term,
+    read: Term,
+    n: nat,
+    set: Seq<(String, Term)>,
     order: Order,
     of: Agg,
     conditions: Seq<Predicate>,
@@ -735,7 +847,9 @@ proof fn lemma_one_by(
         says_there(first, value),
         says_there(then, by),
         order.0@.len() == 1,
-        order.0@[0].0 == by,
+        order.0@[0].0 == read,
+        super::order_told::reads_column(read, nth_name("$value"@, n)),
+        set_aside(set, by, n),
         forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
             #![trigger carries(w, names_of(me)), says_order(order.formal(), o)]
             carries(w, names_of(me)) && says_order(order.formal(), o) ==> (
@@ -743,7 +857,7 @@ proof fn lemma_one_by(
                 hunted(ground(w), hunting(me)),
                 seq![
                     (
-                        by,
+                        read,
                         if least {
                             Dir::Asc
                         } else {
@@ -765,7 +879,7 @@ proof fn lemma_one_by(
             k,
             agg,
             found,
-            Seq::empty(),
+            set,
             seq![m],
             None,
         ),
@@ -775,12 +889,11 @@ proof fn lemma_one_by(
     hide(says_there);
     hide(conditions_are);
     hide(gives_kept);
-    hide(is_draft);
     let all = conditions.push(first).push(then);
     let s = hunted(ground(w), hunting(me));
     lemma_first_reads(j, agg.column@, value, of, order.formal(), all, m);
     let o = m.order->Some_0;
-    lemma_by_keys(w, me, terms, found, y, least, by, order, o);
+    lemma_by_keys(w, me, n, least, read, order, o);
     let at = o->Set_0;
     let dir = if least {
         Dir::Asc
@@ -791,22 +904,49 @@ proof fn lemma_one_by(
     let val = copied(s, found, x);
     let other = copied(s, found, y);
     let only = met_both(s, agg.when@, found, x, y);
-    let spot = by_rank(s, found, y);
+    let spot = set_rank(n);
+    let good = |row: Record| has_set(w, set, row);
     lemma_copied_worth(w, me, terms, found, x, value);
     lemma_copied_worth(w, me, terms, found, y, by);
     lemma_both_read(
         w, me, terms, agg, found, x, y, value, by, conditions, first, then, j, m,
     );
     let e = m.of->Some_0;
-    assert forall|here: Scope| plain(here) && any_row()(
+    assert forall|here: Scope| plain(here) && good(
         here.row,
     ) implies #[trigger] crate::told::gives(w, e, here, val(here.row)) by {
         assert(worth(w, value, here, val(here.row)));
     }
-    assert(picks(w, m, at, val, only, spot, any_row())) by {
+    assert(picks(w, m, at, val, only, spot, good)) by {
         reveal(picks);
+        assert forall|here: Scope, v: Value, i: int|
+            plain(here) && good(here.row) && 0 <= i < at.len() implies #[trigger] crate::told::gives(
+            w,
+            at[i].by,
+            here.element(0, "value"@, v),
+            spot(here.row)[i],
+        ) by {
+            let there = here.element(0, "value"@, v);
+            assert(there.row == here.row);
+            assert(crate::told::gives(w, o->Set_0[i].by, there, set_rank(n)(there.row)[i]));
+        }
+        if m.condition is Some {
+            let c = m.condition->Some_0;
+            assert forall|here: Scope| plain(here) && good(
+                here.row,
+            ) implies #[trigger] crate::told::tells(w, c, here, only(here.row)) by {
+                assert(any_row()(here.row));
+            }
+        }
+        assert(m.condition is None ==> forall|row: Record| good(row) ==> #[trigger] only(row)) by {
+            if m.condition is None {
+                assert forall|row: Record| good(row) implies #[trigger] only(row) by {
+                    assert(any_row()(row));
+                }
+            }
+        }
     }
-    lemma_said_by(w, s, k, agg, found, m, at, x, y, least, place);
+    lemma_said_by(w, s, k, agg, found, m, at, x, y, least, place, by, n, set);
 }
 
 /// The one aggregate that `min_by` or `max_by` puts is what [`drafted`] says.
@@ -822,6 +962,8 @@ pub(in crate::s1ql) proof fn lemma_pushes_by(
     least: bool,
     value: Term,
     by: Term,
+    read: Term,
+    set: Seq<(String, Term)>,
     order: Order,
     of: Agg,
     conditions: Seq<Predicate>,
@@ -839,10 +981,13 @@ pub(in crate::s1ql) proof fn lemma_pushes_by(
         conditions_are(me, terms, conditions, agg.when@),
         gives_kept(me, terms, value, x),
         gives_kept(me, terms, by, y),
+        flows::reads_written(y),
         says_there(first, value),
         says_there(then, by),
         order.0@.len() == 1,
-        order.0@[0].0 == by,
+        order.0@[0].0 == read,
+        super::order_told::reads_column(read, nth_name("$value"@, n)),
+        set_aside(set, by, n),
         forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
             #![trigger carries(w, names_of(me)), says_order(order.formal(), o)]
             carries(w, names_of(me)) && says_order(order.formal(), o) ==> (
@@ -850,7 +995,7 @@ pub(in crate::s1ql) proof fn lemma_pushes_by(
                 hunted(ground(w), hunting(me)),
                 seq![
                     (
-                        by,
+                        read,
                         if least {
                             Dir::Asc
                         } else {
@@ -864,13 +1009,15 @@ pub(in crate::s1ql) proof fn lemma_pushes_by(
         after.take(before.len() as int) == before,
         is_draft(after.last().formal(), agg.column@, of, conditions.push(first).push(then)),
     ensures
-        pushes(me, terms, k, agg, n, Seq::empty(), before, after, None),
+        pushes(me, terms, k, agg, n, set, before, after, None),
 {
     let tail = after.skip(before.len() as int);
-    let set = Seq::<(String, Term)>::empty();
     let j = after.last().formal();
     let all = conditions.push(first).push(then);
     assert(tail =~= seq![after.last()]);
+    assert(says_written(names_of(me), hunting(me), terms, by)) by {
+        assert(is_kept(names_of(me), hunting(me), terms, by, y));
+    }
     assert forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
         #![trigger found_at(w, terms, found), aggs_say(tail, ms)]
         carries(w, names_of(me)) && found_at(w, terms, found) && aggs_say(tail, ms) implies {
@@ -887,7 +1034,7 @@ pub(in crate::s1ql) proof fn lemma_pushes_by(
         let m = ms[0];
         assert(says_aggregate(tail[0].formal(), m));
         lemma_one_by(
-            w, me, terms, k, found, agg, x, y, least, value, by, order, of, conditions, first, then,
+            w, me, terms, k, found, agg, x, y, least, value, by, read, n, set, order, of, conditions, first, then,
             j, m,
         );
         assert(ms =~= seq![m]);

@@ -30,7 +30,7 @@ use super::group_told::{
 use super::groups_told::{lemma_any, lemma_same_values, lemma_turn};
 use super::meaning::Flow;
 use super::meaning::groups::{
-    allowed, computed_at, copied_at, gives, in_size, in_this_turn, meets, nan, numbers, or_nan, percentile_of,
+    any_of,     allowed, computed_at, copied_at, gives, in_size, in_this_turn, meets, nan, numbers, or_nan, percentile_of,
     told_text,
 };
 use super::super::meaning::holds;
@@ -545,7 +545,7 @@ pub proof fn lemma_fed_row(w: World, value: Term, row: Record, n: nat, g: Value)
 }
 
 /// A value that a column holds gives it to what reads the column, once a list of one is that value.
-proof fn lemma_fed_set(
+pub proof fn lemma_fed_set(
     w: World,
     set: Seq<(String, Term)>,
     value: Term,
@@ -1462,7 +1462,113 @@ pub proof fn lemma_passes_on(
     }
 }
 
+/// Any of some values that are no lists of one is what the query may have, and no list of one.
+proof fn lemma_any_settled(e: Env, m: means::Aggregate, values: Seq<Value>, turn: Seq<int>, v: Value)
+    requires
+        given_in(e, m, values, turn, v),
+        m.agg is Any,
+        m.empty == Some(Value::Missing),
+        forall|i: int| 0 <= i < values.len() ==> one(#[trigger] values[i]) == values[i],
+    ensures
+        any_of(values, v),
+        one(v) == v,
+{
+    lemma_any(e, m, values, turn);
+    lemma_turned_settled(values, turn);
+    lemma_settled_gives(e, m, in_this_turn(values, turn));
+}
+
+/// The values that are copied are no lists of one.
+proof fn lemma_copied_settled(s: Hunted, found: Seq<Value>, wide: Flow, rows: Seq<int>, x: Part)
+    ensures
+        forall|i: int|
+            0 <= i < copied_at(s, found, wide, rows, x).len() ==> one(
+                #[trigger] copied_at(s, found, wide, rows, x)[i],
+            ) == copied_at(s, found, wide, rows, x)[i],
+{
+    assert forall|i: int| 0 <= i < copied_at(s, found, wide, rows, x).len() implies one(
+        #[trigger] copied_at(s, found, wide, rows, x)[i],
+    ) == copied_at(s, found, wide, rows, x)[i] by {
+        lemma_one_is_settled(
+            super::super::meaning::kept(on(s, wide.rows[rows[i]].cols, found), x),
+        );
+    }
+}
+
+/// What `any` gives on the row of a group is what the query asks for.
+#[verifier::spinoff_prover]
+proof fn lemma_any_row(
+    w: World,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    agg: hunt::Agg,
+    y: Part,
+    conditions: Seq<Predicate>,
+    j: formal::Json,
+    m: means::Aggregate,
+    set: Seq<(String, Term)>,
+    t: Term,
+    term: Option<Term>,
+    name: Text,
+    rows: Tuples,
+    members: Seq<int>,
+    row: Record,
+)
+    requires
+        carries(w, names),
+        found_at(w, terms, found),
+        agg.gives == Gives::Any(y),
+        is_draft(j, name, Agg::Any(t), conditions),
+        says_aggregate(j, m),
+        conditioned(names, of, terms, conditions, agg.when@),
+        fed(names, of, terms, set, t, y, false),
+        match term {
+            Some(term) => super::order_told::reads_column(term, name),
+            None => name == agg.column@,
+        },
+        all_set(w, set, rows),
+        are_rows(members, rows.len()),
+        gave(w, m, rows, members, value_at(row, name)),
+        has_name(row, name),
+    ensures
+        comes_to(w, hunted(ground(w), of), k, agg, found, rows, members, row, term),
+{
+    hide(conditioned);
+    hide(fed);
+    hide(is_draft);
+    hide(given_in);
+    hide(read_rows);
+    hide(copied_at);
+    hide(any_of);
+    hide(becomes);
+    let s = hunted(ground(w), of);
+    let draft = Agg::Any(t);
+    assert(draft.reads() == Some(t));
+    let v = value_at(row, name);
+    lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, rows);
+    let wide = flow_of(s, k, rows);
+    let read = read_rows(s, agg.when@, found, wide, members);
+    let values = copied_at(s, found, wide, read, y);
+    assert(gives_read(w, s, k, found, agg.when@, y, false, rows, members, m, v));
+    let turn = choose|turn: Seq<int>| #[trigger] given_in(w.env, m, values, turn, v);
+    assert(get(j, "agg"@) == get(aggregate_json(name, draft), "agg"@)) by {
+        reveal(is_draft);
+        reveal_strlit("agg");
+        lemma_not_put();
+    }
+    lemma_members(name, draft);
+    lemma_agg_plain(j, m.agg, "any"@);
+    lemma_copied_settled(s, found, wide, read, y);
+    lemma_any_settled(w.env, m, values, turn, v);
+    lemma_read_back(w, term, agg.column@, name, row, v, false);
+    assert(becomes(w, term, agg.column@, row, v));
+}
+
 /// `any`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_one_any(
     w: World,
     names: Names,
@@ -1495,9 +1601,15 @@ pub proof fn lemma_one_any(
     ensures
         one_says(w, hunted(ground(w), of), k, agg, found, set, m, term, name),
 {
+    hide(conditioned);
+    hide(fed);
+    hide(is_draft);
+    hide(comes_to);
     let s = hunted(ground(w), of);
     let draft = Agg::Any(t);
     assert(draft.reads() == Some(t));
+    assert(all_set(w, set, Seq::empty()));
+    lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, Seq::empty());
     assert forall|rows: Tuples| #[trigger] all_set(w, set, rows) implies always_gives(w, m, rows) by {
         lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, rows);
     }
@@ -1510,27 +1622,10 @@ pub proof fn lemma_one_any(
             value_at(row, name),
         ) && has_name(row, name) implies comes_to(w, s, k, agg, found, rows, members, row, term)
         by {
-        let v = value_at(row, name);
-        lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, rows);
-        let wide = flow_of(s, k, rows);
-        let read = read_rows(s, agg.when@, found, wide, members);
-        let values = copied_at(s, found, wide, read, y);
-        assert(gives_read(w, s, k, found, agg.when@, y, false, rows, members, m, v));
-        let turn = choose|turn: Seq<int>| #[trigger] given_in(w.env, m, values, turn, v);
-        assert(get(j, "agg"@) == get(aggregate_json(name, draft), "agg"@)) by {
-            reveal_strlit("agg");
-            lemma_not_put();
-        }
-        lemma_members(name, draft);
-        lemma_agg_plain(j, m.agg, "any"@);
-        lemma_any(w.env, m, values, turn);
-        assert forall|i: int| 0 <= i < values.len() implies one(#[trigger] values[i]) == values[i] by {
-            lemma_one_is_settled(values[i]);
-        }
-        lemma_turned_settled(values, turn);
-        lemma_settled_gives(w.env, m, in_this_turn(values, turn));
-        lemma_read_back(w, term, agg.column@, name, row, v, false);
-        assert(becomes(w, term, agg.column@, row, v));
+        lemma_any_row(
+            w, names, of, terms, k, found, agg, y, conditions, j, m, set, t, term, name, rows,
+            members, row,
+        );
     }
 }
 

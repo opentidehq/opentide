@@ -397,10 +397,10 @@ pub open spec fn text_at(w: World, text: Term, here: Scope, v: Value) -> bool {
 }
 
 /// The value of a field or of a column is no list of one.
-proof fn lemma_read_settled(s: super::meaning::Hunted, x: Part, found: Seq<Value>, computed: bool, row: Record)
+pub proof fn lemma_read_settled(s: super::meaning::Hunted, x: Part, found: Seq<Value>, computed: bool, row: Record)
     requires
         x.says is Field || x.says is Column,
-        !super::meaning::groups::is_sure(x),
+        super::super::meaning::kind_of(x) != Some(super::super::kind::Kind::Time),
     ensures
         one(value_of_part(s, x, found, computed)(row)) == value_of_part(s, x, found, computed)(row),
 {
@@ -1005,6 +1005,10 @@ pub proof fn lemma_drafted_unsure(
     let none_is_nan = !(agg.gives is Sum);
     let computed = computes(agg.gives);
     assert(agg.gives is Count ==> false) by {
+        reveal(draws);
+    }
+    assert(draft is Sum || draft is Avg || draft is Min || draft is Max || draft is Stdev
+        || draft is Percentile) by {
         reveal(draws);
     }
     super::agg_numbers_told::lemma_draft_exact(aggs[0].formal(), name, draft, conditions);

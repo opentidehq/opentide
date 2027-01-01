@@ -6,13 +6,13 @@ use opentide_s1ql::hunt::{Does, Stage, Top, Window};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Scope, Table as Tuples, is_order};
 use opentide_semantics::json as formal;
-use opentide_semantics::kept_columns::lemma_with;
+use opentide_semantics::kept_columns::{lemma_listed, lemma_over, lemma_with};
 use opentide_semantics::keys::as_keys;
 use opentide_semantics::meaning::{World, table as gives_table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{
-    Record, Text, Value, holds as has_name, key, lemma_one_is_the_same_key, one, turned, value_at,
-    with,
+    Record, Text, Value, holds as has_name, one, over, turned,
+    value_at, with,
 };
 use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
@@ -23,12 +23,14 @@ use super::flows::{
     makes, orders, plain, rank_of, ways_of,
 };
 use super::meaning::groups::{
-    covered, every_group, is_key, is_partial, one_of_each, ranking, ranks_before, rows_of_ranking,
-    score_ways, scores, shown_key, together, top_is_box, top_names, top_row, topped,
+    covered, every_group, is_key, is_partial, may_be_nan, nan_place, one_of_each, ranking,
+    ranks_before, rows_of_ranking, score_rank, score_ways, scores, shown_key, together, top_is_box, top_names, top_row, topped,
 };
 use super::meaning::rows::{unusable, widened};
 use super::meaning::{Flow, Hunted, a_table, cell, is_box, keys_of, seen};
-use super::order_told::{firsts_as_they_are, takes_first, turned_so};
+use super::grouped_told::{is_with, lemma_set_over, lemma_under, lemma_with_rows, set_rows};
+use super::order_told::{firsts_as_they_are, takes_first, turned_so, values_set};
+use super::scored_told::lemma_top_names;
 use crate::form::{Agg, Aggregate, Frame, Order, Term, Value as _};
 use crate::made::nodes::{
     aggregate_json, is_node, lemma_agg_plain, lemma_aggregate_says, lemma_order, lemma_order_key,
@@ -118,6 +120,233 @@ pub open spec fn scored(of: Hunting, windows: Seq<Window>, top: Top, k0: Knows) 
                 reps,
                 out,
             )
+}
+
+/// Whether a row has beside its score where that stands, if it may be `NaN`.
+pub open spec fn is_marked(s: Hunted, top: Top, row: Record) -> bool {
+    may_be_nan(top) ==> has_name(row, "$nan"@) && value_at(row, "$nan"@) == nan_place(
+        s,
+        one(value_at(row, top.score.column@)),
+    )
+}
+
+/// The same table with that of each row.
+pub open spec fn has_places(
+    s: Hunted,
+    windows: Seq<Window>,
+    of: Top,
+    found: Seq<Value>,
+    before: Flow,
+    wide: Flow,
+    reps: Seq<int>,
+    out: Tuples,
+) -> bool {
+    &&& has_scores(s, windows, of, found, before, wide, reps, out)
+    &&& forall|j: int| 0 <= j < out.len() ==> is_marked(s, of, (#[trigger] out[j]).row)
+}
+
+/// What a plan gives that has it.
+pub open spec fn placed(of: Hunting, windows: Seq<Window>, top: Top, k0: Knows) -> spec_fn(
+    World,
+    Seq<Value>,
+    Tuples,
+    Tuples,
+) -> bool {
+    |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+        exists|wide: Flow, reps: Seq<int>| #[trigger]
+            has_places(
+                hunted(ground(w), of),
+                windows,
+                top,
+                found,
+                flow_of(hunted(ground(w), of), k0, rows),
+                wide,
+                reps,
+                out,
+            )
+}
+
+/// Whether a `map` sets that column, where the score may be `NaN`.
+pub open spec fn sets_place(names: Names, of: Hunting, top: Top, set: Seq<(String, Term)>) -> bool {
+    &&& set.len() == if may_be_nan(top) {
+        1nat
+    } else {
+        0
+    }
+    &&& may_be_nan(top) ==> set[0].0@ == "$nan"@ && forall|w: World, here: Scope|
+        carries(w, names) && plain(here) ==> #[trigger] worth(
+            w,
+            set[0].1,
+            here,
+            nan_place(hunted(ground(w), of), one(cell(here.row, top.score.column@))),
+        )
+}
+
+/// A row with that column is the same to a query.
+proof fn lemma_marked_row(
+    s: Hunted,
+    of: Top,
+    found: Seq<Value>,
+    wide: Flow,
+    partial: bool,
+    rep: int,
+    set: Seq<(String, Term)>,
+    row: Record,
+    full: Record,
+)
+    requires
+        !top_is_box(of),
+        scored_row(s, of, found, wide, partial, rep, row),
+        set.len() == if may_be_nan(of) {
+            1nat
+        } else {
+            0
+        },
+        may_be_nan(of) ==> set[0].0@ == "$nan"@,
+        full == over(
+            row,
+            values_set(
+                set,
+                Seq::new(
+                    set.len(),
+                    |i: int| nan_place(s, one(cell(row, of.score.column@))),
+                ),
+            ),
+        ),
+    ensures
+        scored_row(s, of, found, wide, partial, rep, full),
+        is_marked(s, of, full),
+{
+    hide(scores);
+    hide(shown_key);
+    hide(nan_place);
+    let column = of.score.column@;
+    let values = Seq::new(set.len(), |i: int| nan_place(s, one(cell(row, column))));
+    let added = values_set(set, values);
+    lemma_top_names(of);
+    reveal_strlit("$nan");
+    reveal_strlit("$time");
+    assert("$nan"@[1] == 'n' && "$time"@[1] == 't');
+    assert("$nan"@ != column);
+    assert forall|name: Text| name != "$nan"@ || !may_be_nan(of) implies #[trigger] value_at(
+        full,
+        name,
+    ) == value_at(row, name) by {
+        lemma_set_over(row, set, values, name);
+    }
+    lemma_over(row, added, column);
+    assert(value_at(full, column) == value_at(row, column));
+    assert forall|b: int| 0 <= b < of.by@.len() implies value_at(
+        full,
+        (#[trigger] of.by@[b]).name@,
+    ) == value_at(row, of.by@[b].name@) by {
+        assert(of.by@[b].name@ != "$nan"@);
+    }
+    assert(!seen("$nan"@));
+    if may_be_nan(of) {
+        lemma_set_over(row, set, values, "$nan"@);
+        assert(set[0].0@ == "$nan"@);
+        assert(value_at(full, "$nan"@) == values[0]);
+        lemma_cell_one(row, column);
+        assert(has_name(added, "$nan"@)) by {
+            assert(added[0].0 == "$nan"@);
+            lemma_listed(added, "$nan"@);
+        }
+        lemma_over(row, added, "$nan"@);
+    }
+}
+
+/// The map that gives each row where its score stands.
+#[verifier::spinoff_prover]
+pub proof fn lemma_marked(
+    to: formal::Json,
+    scores_of: formal::Json,
+    from: formal::Json,
+    names: Names,
+    terms: Seq<Term>,
+    of: Hunting,
+    windows: Seq<Window>,
+    top: Top,
+    k0: Knows,
+    set: Seq<(String, Term)>,
+)
+    requires
+        makes(scores_of, from, names, terms, scored(of, windows, top, k0)),
+        is_with(to, scores_of, set),
+        sets_place(names, of, top, set),
+        !top_is_box(top),
+    ensures
+        makes(to, from, names, terms, placed(of, windows, top, k0)),
+{
+    hide(scored_row);
+    hide(top_is_box);
+    hide(is_marked);
+    hide(nan_place);
+    hide(widened);
+    hide(one_of_each);
+    hide(every_group);
+    reveal(makes);
+    let so = scored(of, windows, top, k0);
+    let does = placed(of, windows, top, k0);
+    assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, from, found, does) by {
+        let s = hunted(ground(w), of);
+        let (under, down) = lemma_under(to, scores_of, set, p, at);
+        assert(made_at(w, under, down, from, found, so));
+        let (q, here) = choose|q: means::Plan, here: Scope| #[trigger]
+            says_plan(from, q) && plain(here) && (#[trigger] gives_table(w, q, here) matches Ok(
+                rows,
+            ) ==> (gives_table(w, under, down) matches Ok(out) && so(w, found, rows, out)));
+        if gives_table(w, q, here) is Ok {
+            let rows = gives_table(w, q, here)->Ok_0;
+            let all = gives_table(w, under, down)->Ok_0;
+            assert(so(w, found, rows, all));
+            let before = flow_of(s, k0, rows);
+            let (wide, reps) = choose|wide: Flow, reps: Seq<int>| #[trigger]
+                has_scores(s, windows, top, found, before, wide, reps, all);
+            let values = |row: Record|
+                Seq::new(
+                    set.len(),
+                    |i: int| nan_place(s, one(cell(row, top.score.column@))),
+                );
+            let good = |row: Record| true;
+            assert forall|there: Scope, i: int|
+                plain(there) && good(there.row) && 0 <= i < set.len() implies #[trigger] worth(
+                w,
+                set[i].1,
+                there,
+                values(there.row)[i],
+            ) by {
+                assert(i == 0);
+            }
+            assert forall|i: int| 0 <= i < all.len() implies good(#[trigger] all[i].row) by {}
+            lemma_with_rows(
+                w, to, scores_of, set, p, at, under, down, values, good, all,
+            );
+            let out = set_rows(all, set, values);
+            let partial = is_partial(s, top.by@, found, wide, reps);
+            assert forall|j: int| 0 <= j < out.len() implies scored_row(
+                s,
+                top,
+                found,
+                wide,
+                partial,
+                reps[j],
+                (#[trigger] out[j]).row,
+            ) && is_marked(s, top, out[j].row) by {
+                let row = all[j].row;
+                assert(out[j].row == over(row, values_set(set, values(row))));
+                assert(scored_row(s, top, found, wide, partial, reps[j], all[j].row));
+                lemma_marked_row(s, top, found, wide, partial, reps[j], set, row, out[j].row);
+            }
+            assert(has_places(s, windows, top, found, before, wide, reps, out));
+        }
+        assert(says_plan(from, q) && gives_table(w, q, here) == gives_table(w, q, here));
+    }
 }
 
 // ---- The place of each row
@@ -426,35 +655,108 @@ pub open spec fn top_knows(of: Top) -> Knows {
     after_knows(arbitrary(), Does::Top(of))
 }
 
+/// What a row of that table stands by is what its score does.
+proof fn lemma_stands_by_score(s: Hunted, of: Top, row: Record)
+    requires
+        has_name(row, of.score.column@),
+        is_marked(s, of, row),
+    ensures
+        rank_of(s, top_knows(of), row) == score_rank(s, of, value_at(row, of.score.column@)),
+{
+    let score = value_at(row, of.score.column@);
+    lemma_cell_one(row, of.score.column@);
+    if may_be_nan(of) {
+        lemma_cell_one(row, "$nan"@);
+        opentide_semantics::value::lemma_one_is_settled(nan_place(s, one(score)));
+        assert(one(nan_place(s, one(score))) == nan_place(s, one(score)));
+    }
+    assert(rank_of(s, top_knows(of), row) =~= score_rank(s, of, score));
+}
+
 /// A row that stands no later than another does not score less.
 proof fn lemma_no_later(s: Hunted, of: Top, a: Record, b: Record)
     requires
         has_name(a, of.score.column@),
         has_name(b, of.score.column@),
+        is_marked(s, of, a),
+        is_marked(s, of, b),
         !(stands(
             ways_of(s, top_knows(of)),
             as_keys(rank_of(s, top_knows(of), a)),
             as_keys(rank_of(s, top_knows(of), b)),
-            1,
+            ways_of(s, top_knows(of)).len(),
         ) is After),
     ensures
-        !ranks_before(s, value_at(b, of.score.column@), value_at(a, of.score.column@)),
+        !ranks_before(s, of, value_at(b, of.score.column@), value_at(a, of.score.column@)),
 {
     let column = of.score.column@;
     let k = top_knows(of);
     let (x, y) = (value_at(a, column), value_at(b, column));
-    assert(ways_of(s, k) =~= score_ways(s));
-    assert forall|row: Record| has_name(row, column) implies #[trigger] as_keys(
-        rank_of(s, k, row),
-    ) =~= keys_of(seq![value_at(row, column)]) by {
-        lemma_cell_one(row, column);
-        lemma_one_is_the_same_key(cell(row, column));
-        lemma_one_is_the_same_key(value_at(row, column));
-        opentide_semantics::value::lemma_one_is_settled(cell(row, column));
+    assert(ways_of(s, k) =~= score_ways(s, of));
+    lemma_stands_by_score(s, of, a);
+    lemma_stands_by_score(s, of, b);
+    let (p, q) = (keys_of(score_rank(s, of, x)), keys_of(score_rank(s, of, y)));
+    assert(as_keys(rank_of(s, k, a)) =~= p && as_keys(rank_of(s, k, b)) =~= q);
+    lemma_stands_order(score_ways(s, of), p, q, q);
+}
+
+/// A row of a score with its place is a row of a `top`.
+proof fn lemma_top_row(
+    s: Hunted,
+    of: Top,
+    found: Seq<Value>,
+    wide: Flow,
+    partial: bool,
+    rep: int,
+    i: int,
+    row: Record,
+    rows: Tuples,
+)
+    requires
+        scored_row(s, of, found, wide, partial, rep, row),
+        is_marked(s, of, row),
+        !top_is_box(of),
+        0 <= i < rows.len(),
+        rows[i].row == with(row, "rank"@, Value::Int(i + 1)),
+    ensures
+        top_row(
+            s,
+            of,
+            found,
+            wide,
+            i,
+            rep,
+            value_at(row, of.score.column@),
+            flow_of(s, top_knows(of), rows).rows[i],
+        ),
+{
+    let column = of.score.column@;
+    let names = top_names(of);
+    assert(names[names.len() - 1] == "rank"@ && names[names.len() - 2] == column);
+    let full = with(row, "rank"@, Value::Int(i + 1));
+    assert(flow_of(s, top_knows(of), rows).rows[i].cols == full);
+    assert forall|name: Text| #[trigger]
+        value_at(full, name) == if name == "rank"@ {
+            Value::Int(i + 1)
+        } else {
+            value_at(row, name)
+        } by {
+        lemma_with(row, "rank"@, Value::Int(i + 1), name);
     }
-    let (p, q) = (keys_of(seq![x]), keys_of(seq![y]));
-    assert(as_keys(rank_of(s, k, a)) == p && as_keys(rank_of(s, k, b)) == q);
-    lemma_stands_order(score_ways(s), p, q, q);
+    lemma_with(row, "rank"@, Value::Int(i + 1), column);
+    assert(names[names.len() - 2] != names[names.len() - 1]);
+    assert forall|b: int| 0 <= b < of.by@.len() implies (#[trigger] of.by@[b]).name@
+        != "rank"@ by {
+        assert(names[b] == of.by@[b].name@);
+        assert(names[b] != names[names.len() - 1]);
+    }
+    assert(is_marked(s, of, full)) by {
+        reveal_strlit("$nan");
+        reveal_strlit("rank");
+        assert("$nan"@[0] != "rank"@[0]);
+        lemma_with(row, "rank"@, Value::Int(i + 1), "$nan"@);
+    }
+    lemma_stands_by_score(s, of, full);
 }
 
 /// The first rows by the score, each with its place among them, are a `top`.
@@ -472,13 +774,17 @@ pub proof fn lemma_topped(
     out: Tuples,
 )
     requires
-        has_scores(s, windows, of, found, before, wide, reps, all),
+        has_places(s, windows, of, found, before, wide, reps, all),
         takes_first(s, top_knows(of), all, of.n as nat, some),
         ranks(s, top_knows(of), some, out),
         !top_is_box(of),
     ensures
         topped(s, of, found, wide, flow_of(s, top_knows(of), out)),
 {
+    hide(ranks_before);
+    hide(scores);
+    hide(top_row);
+    hide(widened);
     let k = top_knows(of);
     let column = of.score.column@;
     let one_turn = choose|turn: Seq<int>| #[trigger]
@@ -507,9 +813,9 @@ pub proof fn lemma_topped(
         assert(0 <= turn[j] < many);
         assert(scored_row(s, of, found, wide, partial, reps[turn[j]], all[turn[j]].row));
     }
-    assert(ways_of(s, k).len() == 1);
     assert forall|j: int, l: int| 0 <= j < l < order.len() implies !ranks_before(
         s,
+        of,
         #[trigger] score_of[l],
         #[trigger] score_of[j],
     ) by {
@@ -517,6 +823,7 @@ pub proof fn lemma_topped(
         assert(0 <= turn[j] < many && 0 <= turn[l] < many);
         assert(scored_row(s, of, found, wide, partial, reps[turn[j]], all[turn[j]].row));
         assert(scored_row(s, of, found, wide, partial, reps[turn[l]], all[turn[l]].row));
+        assert(is_marked(s, of, all[turn[j]].row) && is_marked(s, of, all[turn[l]].row));
         if l < few {
             let (x, y) = (two_turn[j], two_turn[l]);
             assert(0 <= x < few && 0 <= y < few);
@@ -532,8 +839,6 @@ pub proof fn lemma_topped(
     }
     assert(ranking(s, of, found, wide, order, score_of));
     let after = flow_of(s, k, out);
-    let names = top_names(of);
-    assert(names[names.len() - 1] == "rank"@ && names[names.len() - 2] == column);
     assert forall|i: int| 0 <= i < after.rows.len() implies top_row(
         s,
         of,
@@ -550,29 +855,11 @@ pub proof fn lemma_topped(
         assert(some[x] == all[one_turn[x]] && turn[i] == one_turn[x]);
         assert(0 <= turn[i] < many);
         assert(scored_row(s, of, found, wide, partial, reps[turn[i]], all[turn[i]].row));
-        let full = with(row, "rank"@, Value::Int(i + 1));
-        assert(after.rows[i].cols == full);
-        assert forall|name: Text| #[trigger]
-            value_at(full, name) == if name == "rank"@ {
-                Value::Int(i + 1)
-            } else {
-                value_at(row, name)
-            } by {
-            lemma_with(row, "rank"@, Value::Int(i + 1), name);
-        }
-        lemma_with(row, "rank"@, Value::Int(i + 1), column);
-        assert(names[names.len() - 2] != names[names.len() - 1]);
-        assert forall|b: int| 0 <= b < of.by@.len() implies (#[trigger] of.by@[b]).name@
-            != "rank"@ by {
-            assert(names[b] == of.by@[b].name@);
-            assert(names[b] != names[names.len() - 1]);
-        }
-        lemma_cell_one(full, column);
-        assert(rank_of(s, k, full) =~= seq![one(value_at(row, column))]);
-        assert(after.rows[i].rank == seq![one(score_of[i])]);
+        assert(is_marked(s, of, all[turn[i]].row));
+        lemma_top_row(s, of, found, wide, partial, reps[turn[i]], i, row, out);
     }
     assert(rows_of_ranking(s, of, found, wide, order, score_of, which, after.rows));
-    assert(after.ways =~= score_ways(s));
+    assert(after.ways =~= score_ways(s, of));
 }
 
 /// The plan of a `top`, from that of its groups.
@@ -590,7 +877,7 @@ pub proof fn lemma_top_makes(
     k: Knows,
 )
     requires
-        makes(groups, from, names, terms, scored(of, stage.windows@, top, k0)),
+        makes(groups, from, names, terms, placed(of, stage.windows@, top, k0)),
         makes(kept, groups, names, terms, firsts_as_they_are(of, top_knows(top), top.n as nat)),
         makes(to, kept, names, terms, ranked(of, top_knows(top))),
         stage.does == Does::Top(top),
@@ -598,7 +885,7 @@ pub proof fn lemma_top_makes(
     ensures
         makes(to, from, names, terms, commands(of, stage, k0, after_knows(k, Does::Top(top)))),
 {
-    let first = scored(of, stage.windows@, top, k0);
+    let first = placed(of, stage.windows@, top, k0);
     let then = firsts_as_they_are(of, top_knows(top), top.n as nat);
     let last = ranked(of, top_knows(top));
     let few = |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
@@ -618,7 +905,7 @@ pub proof fn lemma_top_makes(
             first(w, found, rows, all) && then(w, found, all, some);
         let before = flow_of(s, k0, rows);
         let (wide, reps) = choose|wide: Flow, reps: Seq<int>| #[trigger]
-            has_scores(s, stage.windows@, top, found, before, wide, reps, all);
+            has_places(s, stage.windows@, top, found, before, wide, reps, all);
         lemma_topped(s, stage.windows@, top, found, before, wide, reps, all, some, out);
         assert(a_table(wide));
         assert(!is_box(stage, before));

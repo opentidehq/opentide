@@ -21,7 +21,7 @@
 pub use opentide_s1ql::hunt::seen_to::{
     each_reads_written, read_name, reads_written, starts, windows_read,
 };
-use opentide_s1ql::hunt::{self, Does, Stage, Window};
+use opentide_s1ql::hunt::{self, Does, Stage, Top, Window};
 use opentide_s1ql::reading::{Against, Part, Says};
 use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{
@@ -40,6 +40,7 @@ use vstd::prelude::*;
 use super::super::kind::Kind;
 use super::super::meaning::{self, column_of, steady};
 use super::super::place;
+use super::meaning::groups::may_be_nan;
 use super::meaning::rows::{
     column_names, filtered, is_window, made_in, null_place, one_step, rank_value, reads_window,
     set_in, set_names, stepped, widened,
@@ -1420,6 +1421,16 @@ pub open spec fn carried(of: Ordering) -> Seq<(Text, Dir)> {
 }
 
 /// What is known after a command that is no box.
+/// The columns that the rows of a `top` stand by: the score, and before it where a `NaN` stands.
+pub open spec fn score_keys(top: Top) -> Seq<(Text, Dir)> {
+    if may_be_nan(top) {
+        seq![("$nan"@, Dir::Desc), (top.score.column@, Dir::Desc)]
+    } else {
+        seq![(top.score.column@, Dir::Desc)]
+    }
+}
+
+/// What is known of a table after a command.
 pub open spec fn after_knows(of: Knows, does: Does) -> Knows {
     match does {
         Does::Filter(_) | Does::Unlimited => of,
@@ -1437,7 +1448,7 @@ pub open spec fn after_knows(of: Knows, does: Does) -> Knows {
             ..new_table(true)
         },
         Does::Top(top) => Knows {
-            keys: Ordering::By(seq![(top.score.column@, Dir::Desc)]),
+            keys: Ordering::By(score_keys(top)),
             sorted: true,
             ..new_table(true)
         },

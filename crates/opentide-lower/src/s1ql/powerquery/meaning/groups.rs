@@ -836,14 +836,57 @@ pub open spec fn grouped(s: Hunted, of: Group, found: Seq<Value>, wide: Flow, af
 }
 
 // ---- top
+/// Whether the score of a `top` may be the text `NaN`: a count is a number, a sum of numbers one too,
+/// and "the result is NaN if there are no eligible inputs" of the least and the greatest.
+pub open spec fn may_be_nan(of: Top) -> bool {
+    match of.score.gives {
+        Gives::Count => false,
+        Gives::Sum(x) => !is_sure(x),
+        _ => true,
+    }
+}
+
+/// Where a score stands before its own value is asked: whether `NaN` comes before or after the
+/// numbers is open, as in a `sort` ("order-of-nan"). A null stays where its own value puts it.
+pub open spec fn nan_place(s: Hunted, v: Value) -> Value {
+    if !second(s, "order-of-nan"@) {
+        Value::Int(0)
+    } else if v is Str {
+        Value::Int(0)
+    } else if v is Missing {
+        Value::Missing
+    } else {
+        Value::Int(1)
+    }
+}
+
+/// What a row of a `top` stands by.
+pub open spec fn score_rank(s: Hunted, of: Top, v: Value) -> Seq<Value> {
+    if may_be_nan(of) {
+        seq![nan_place(s, one(v)), one(v)]
+    } else {
+        seq![one(v)]
+    }
+}
+
 /// The order of the scores: the greatest first, a null by "null-order-descending".
-pub open spec fn score_ways(s: Hunted) -> Seq<(Dir, Place)> {
-    seq![(Dir::Desc, null_place(s, Dir::Desc))]
+pub open spec fn score_ways(s: Hunted, of: Top) -> Seq<(Dir, Place)> {
+    let way = (Dir::Desc, null_place(s, Dir::Desc));
+    if may_be_nan(of) {
+        seq![way, way]
+    } else {
+        seq![way]
+    }
 }
 
 /// Whether a score comes before another.
-pub open spec fn ranks_before(s: Hunted, a: Value, b: Value) -> bool {
-    stands(score_ways(s), keys_of(seq![a]), keys_of(seq![b]), 1) is Before
+pub open spec fn ranks_before(s: Hunted, of: Top, a: Value, b: Value) -> bool {
+    stands(
+        score_ways(s, of),
+        keys_of(score_rank(s, of, a)),
+        keys_of(score_rank(s, of, b)),
+        score_ways(s, of).len(),
+    ) is Before
 }
 
 /// Whether a score is what the engine gives at some site for the value of an aggregate. A list of one
@@ -904,7 +947,12 @@ pub open spec fn ranking(
             #[trigger] of_each[j],
         )
     &&& forall|j: int, k: int|
-        0 <= j < k < reps.len() ==> !ranks_before(s, #[trigger] of_each[k], #[trigger] of_each[j])
+        0 <= j < k < reps.len() ==> !ranks_before(
+            s,
+            of,
+            #[trigger] of_each[k],
+            #[trigger] of_each[j],
+        )
 }
 
 /// A row of a `top`: the keys, the score, and `rank`, its place from 1.
@@ -931,7 +979,7 @@ pub open spec fn top_row(
     &&& forall|name: Text|
         seen(name) && !is_key(of.by@, name) && name != of.score.column@ && name != "rank"@
             ==> #[trigger] value_at(row.cols, name) is Missing
-    &&& row.rank == seq![one(score)]
+    &&& row.rank == score_rank(s, of, score)
 }
 
 /// Whether the rows of `after` are the first of a ranking, each at some place of it.
@@ -966,7 +1014,7 @@ pub open spec fn rows_of_ranking(
 
 /// `top 10 count() by a`: "a group, the rows with the greatest score and their rank".
 pub open spec fn topped(s: Hunted, of: Top, found: Seq<Value>, wide: Flow, after: Flow) -> bool {
-    &&& after.ways == score_ways(s)
+    &&& after.ways == score_ways(s, of)
     &&& after.sorted
     &&& !after.events
     &&& !after.clock

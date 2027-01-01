@@ -2195,6 +2195,45 @@ proof fn lemma_spot(
     let b = d.whose[m];
 }
 
+/// The map after the node leaves every other column.
+proof fn lemma_made_elsewhere(
+    group: Group,
+    row: Record,
+    one_row: Record,
+    comes: spec_fn(int) -> Value,
+)
+    requires
+        holds_made(group, row, one_row, comes),
+    ensures
+        forall|name: Text|
+            !is_column(group.aggs@, name) ==> #[trigger] value_at(one_row, name) == value_at(
+                row,
+                name,
+            ),
+{
+}
+
+/// The row of a group holds no name but those of its keys and its aggregates.
+proof fn lemma_others_missing(
+    w: World,
+    names: Seq<Text>,
+    values: Seq<Value>,
+    ms: Seq<means::Aggregate>,
+    rows: Tuples,
+    members: Seq<int>,
+    row: Record,
+)
+    requires
+        group_holds(w, names, values, ms, rows, members, row),
+    ensures
+        forall|name: Text|
+            !names.contains(name) && !aggs_named(ms).contains(name) ==> #[trigger] value_at(
+                row,
+                name,
+            ) == Value::Missing,
+{
+}
+
 /// What a column becomes, its term is worth on the row.
 proof fn lemma_becomes_worth(
     w: World,
@@ -2211,6 +2250,10 @@ proof fn lemma_becomes_worth(
     ensures
         worth(w, term, there, v),
 {
+    let some = Some(term);
+    assert(some->Some_0 == term);
+    assert(plain(there) && there.row == row);
+    assert(worth(w, some->Some_0, there, v));
 }
 
 /// What a node gives of the group at `j`.
@@ -2389,6 +2432,12 @@ proof fn lemma_row_values(
         // One term on one row is worth one value.
         assert(says_term(made[m].1.formal(), built[m].1));
         let there = Scope { row, ..atm };
+        let column = group.aggs@[a].column@;
+        assert(plain(there));
+        lemma_comes_becomes(w, s, k0, group, found, d, mid, subs, nodes, a, i, there_value);
+        lemma_comes_becomes(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a));
+        lemma_becomes_worth(w, made[m].1, column, row, there, there_value);
+        lemma_becomes_worth(w, made[m].1, column, row, there, here_value(a));
         lemma_one_worth(w, made[m].1, built[m].1, there, there_value, here_value(a));
     }
     assert forall|a: int| 0 <= a < n && d.terms_of[a] is None implies #[trigger] here_value(a)
@@ -2576,6 +2625,10 @@ proof fn lemma_row(
     lemma_inner(
         w, names, of, terms, k0, k, group, values, aggs, made, d, found, mid, ms, subs[j], nodes,
         reps[j], j, partial, row, one_row, here_value,
+    );
+    lemma_made_elsewhere(group, row, one_row, here_value);
+    lemma_others_missing(
+        w, set_names(group.by@), read(mid[reps[j]].row), ms, mid, subs[j], row,
     );
     lemma_outer(
         s, names, of, terms, group, after, found, wide, ms, row, one_row, full, w, k0, values,
