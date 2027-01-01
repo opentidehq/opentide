@@ -19,8 +19,12 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+mod abreast;
 mod aggregate;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod beside;
 mod calling;
 mod calls;
 mod choosing;
@@ -50,15 +54,21 @@ mod kinds;
 mod listed;
 mod literal;
 #[cfg(verus_keep_ghost)]
+mod matched;
+#[cfg(verus_keep_ghost)]
 pub(super) mod meaning;
 #[cfg(verus_keep_ghost)]
 mod member;
 #[cfg(verus_keep_ghost)]
 mod minus;
 #[cfg(verus_keep_ghost)]
+mod naming;
+#[cfg(verus_keep_ghost)]
 mod narrowed;
 mod outline;
 mod own;
+#[cfg(verus_keep_ghost)]
+mod paired;
 mod parse;
 mod parted;
 #[cfg(verus_keep_ghost)]
@@ -85,6 +95,8 @@ mod topped;
 mod tree;
 mod types;
 #[cfg(verus_keep_ghost)]
+mod united;
+#[cfg(verus_keep_ghost)]
 mod unordered;
 #[cfg(verus_keep_ghost)]
 mod worded;
@@ -107,6 +119,8 @@ use crate::session::is_named;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, Dir, Place};
 use copies::Copies;
+#[cfg(verus_keep_ghost)]
+use frame::reads_alike;
 use kinds::Kinds;
 #[cfg(verus_keep_ghost)]
 use sorted::order_is_read;
@@ -200,6 +214,13 @@ const LARGEST: usize = 20_000;
 /// largest of the corpora makes 8,080.
 #[verus_verify]
 const MOST_WORK: usize = 2_000_000;
+
+/// How much it is to look for the columns of a table among those found before it.
+// unproved(no-promise): a count that a limit reads
+#[verus_verify(external_body)]
+fn looked_up(columns: usize, found: usize) -> usize {
+    columns * found.max(columns).div_ceil(64)
+}
 
 /// How many plans have a name, and how many parts those after the first `counted` have.
 // unproved(no-promise): a count that a limit reads
@@ -553,12 +574,6 @@ fn ignored_apart(
 }
 
 impl Kql<'_> {
-    fn made_of(&self, of: &Let) -> Option<&Made> {
-        let at = of.at.start;
-        let found = self.made.iter().find(|(one, _)| *one == at);
-        found.map(|(_, made)| made)
-    }
-
     fn held(&self, number: usize) -> Option<&Held> {
         let found = self.given.iter().find(|(one, _)| *one == number);
         found.map(|(_, held)| held)
@@ -586,12 +601,6 @@ impl Kql<'_> {
         leave_unread(&mut self.ignored, of, value, because);
     }
 
-    /// Counts the columns of a table that are looked for, one after another,
-    /// among those found before it and its own.
-    fn takes_looked_up(&mut self, columns: usize, found: usize) {
-        self.takes(columns * found.max(columns).div_ceil(64));
-    }
-
     /// The text of a part.
     fn text(&self, at: ByteSpan) -> &str {
         self.source.get(at.start..at.end).unwrap_or_default()
@@ -608,6 +617,17 @@ impl Kql<'_> {
     )]
     fn takes(&mut self, parts: usize) {
         self.work = self.work.saturating_add(parts);
+    }
+
+    /// Counts the columns of a table that are looked for, one after another,
+    /// among those found before it and its own.
+    #[verus_spec(
+        ensures
+            *final(self) == (Kql { work: final(self).work, ..*old(self) }),
+            final(self).work >= old(self).work,
+    )]
+    fn takes_looked_up(&mut self, columns: usize, found: usize) {
+        self.takes(looked_up(columns, found));
     }
 
     /// Says that a `let` is used.
@@ -694,6 +714,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn takes_all_of(&mut self, made: &Json) {
         self.takes_plans();
@@ -708,6 +729,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn takes_plans(&mut self) {
         let (plans, parts) = plans_after(&self.s, self.counted);
@@ -732,6 +754,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn whole_text(&mut self, at: ByteSpan) -> Vec<BoxArgument> {
         let text = text_in(self.source, at);
@@ -777,6 +800,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
         if self.is_too_much() {

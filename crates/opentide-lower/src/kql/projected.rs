@@ -1820,6 +1820,7 @@ pub(in crate::kql) open spec fn is_alone(
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
 }
 
 /// The walk of covered items goes on, whatever rows there are, and gives each its type.
