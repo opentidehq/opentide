@@ -444,7 +444,8 @@ impl Lowering<'_> {
             .collect()
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only `other_stage` calls it: for a stage that no proved function
+    // took, whose profile row says `Code`, and that writes the rows away or has only known options
     fn coded_stage(
         &mut self,
         name: &str,
@@ -549,7 +550,8 @@ impl Lowering<'_> {
         Ok(made.into())
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only a `rename` that `renamed::renamed` gives back comes here: a
+    // pair with a `*`, or pairs that meet
     fn rename(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Rename(Some(pairs)) = &of.does else {
             return Err(table);
@@ -592,7 +594,9 @@ impl Lowering<'_> {
     }
 
     /// `rex mode=sed`.
-    // unproved(pending #5244): what `replace` gives is not proved (`expression/texts.rs`).
+    // unproved(pending #5244): only `erex`, and a `rex` that `extracted::extracted` gives back: an
+    // option other than `field` and `max_match`, a `max_match` but 0 and 1, a pattern too long for
+    // its groups, a group that it cannot write, or an empty field name
     fn rex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Rex(Some(inside)) = &of.does else {
             return Err(table);
@@ -627,8 +631,9 @@ impl Lowering<'_> {
     }
 
     /// `fillnull` without names: every column, where the search says which there are.
-    // unproved(pending #5244): which columns it fills, and so what is known of them after it, is
-    // the environment's to say.
+    // unproved(pending #5244): only a `fillnull` that `filled::filled` does not take comes here:
+    // one without names, with an option but one `value`, or of an empty name, a `*`, `_time` or a
+    // column of times
     fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let with = option(of, "value").unwrap_or("0").to_owned();
         if !matches!(&of.does, Does::Fill(Some(names)) if names.is_empty()) {
@@ -660,7 +665,9 @@ impl Lowering<'_> {
     }
 
     /// `head` and `tail` of a number that the meaning leaves open: 0, and `+5`.
-    // unproved(pending #5244): the meaning says nothing of them.
+    // unproved(pending #5244): only what `headed::headed` and `turned::tailed` give back comes
+    // here: a condition, another option than `limit`, both a number and `limit`, 0, or no number
+    // that they read
     fn head(&mut self, head: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Head(cut) = &of.does else {
             return Err(table);
@@ -698,7 +705,8 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.keep(limit, Keys::None, order)))
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): reached by `append` and `join` after the first stage; an `append`
+    // that only streams, after stages that do, goes to `Lowering::woven_rows` instead
     fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         match &of.does {
             Does::Append(Some(pipeline)) if of.options.is_empty() => {
@@ -816,7 +824,8 @@ impl Lowering<'_> {
         Ok(table)
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only an `inputlookup` at the start of a search that
+    // `filed::of_file` gives back comes here
     fn inputlookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Inputlookup(Some(lookup)) = &of.does else {
             return Err(table);
@@ -841,7 +850,9 @@ impl Lowering<'_> {
         Ok(self.kept(table, lookup.terms.as_ref()))
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): only a `convert` that `converted::dated` gives back comes here: an
+    // option but `timeformat`, a format that a module writes otherwise, or functions that are not
+    // at most 16 `ctime` of names that are told
     fn convert(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let format = option(of, "timeformat").unwrap_or("%m/%d/%Y %H:%M:%S");
         let Some(format) = super::expression::format_of(format) else {
@@ -927,7 +938,7 @@ fn numbered(of: Term, group: u32) -> Term {
 }
 
 /// `num` of `convert`: of each value the number it starts with, as it is written.
-// unproved(pending #5244): it goes by a pattern.
+// unproved(pending #5244): only the old `convert` calls it
 fn leading_number(of: super::expression::Val) -> Term {
     if of.list {
         let one = numbered(Term::element("it"), 0);
@@ -974,7 +985,7 @@ pub(super) fn natural(of: &Term) -> [Term; 4] {
 
 /// Rows that stay where they are when the columns for which `lost` holds change: their keys
 /// become columns of the module's own.
-// unproved(pending #5244)
+// unproved(pending #5244): only `moved` calls it, so only the old `rename` reaches it
 fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
     let mut reads = Vec::new();
     if let Running::By(keys) = &table.order {
@@ -986,7 +997,7 @@ fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
     super::pins::pinned(table, &reads)
 }
 
-// unproved(pending #5244)
+// unproved(pending #5244): only the old `rename` calls it, for what `renamed::renamed` gives back
 fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Table {
     let mut table = pinned(table, |read| read == own(old) || read == own(new));
     let known = table.may_have(old);
@@ -1010,7 +1021,7 @@ fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Tabl
 /// `b`, and `a as b, c as a` works as written. The first holds only where some row of the results has
 /// a value in each of `a` and `b`, and a search does not say so: the answer is not known. No such rule
 /// holds for more pairs that meet this way.
-// unproved(pending #5244)
+// unproved(pending #5244): only the old `rename` calls it, for what `renamed::renamed` gives back
 fn renamed(pairs: Vec<(String, String)>, table: &Table) -> Option<Vec<(String, String)>> {
     let mut all: Vec<(String, String)> = Vec::new();
     for (old, new) in pairs {
@@ -1036,7 +1047,7 @@ fn renamed(pairs: Vec<(String, String)>, table: &Table) -> Option<Vec<(String, S
 }
 
 /// The columns a term reads.
-// unproved(pending #5244)
+// unproved(pending #5244): only `pinned` calls it, so only the old `rename` reaches it
 pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
     use opentide_mir::Kind as Is;
     match &of.kind {
@@ -1054,7 +1065,7 @@ pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
 }
 
 /// `s/a/b/g`: what is replaced, with what, and whether only once.
-// unproved(pending #5244)
+// unproved(pending #5244): only the old `rex` calls it
 fn sed(of: &str) -> Option<(String, String, bool)> {
     let rest = of.strip_prefix('s')?;
     let by = rest.chars().next().filter(|c| !c.is_alphanumeric())?;
@@ -1121,7 +1132,8 @@ pub(in crate::spl) fn goes_on(regex: &str, new: &str) -> bool {
 const LONG: usize = 2000;
 
 /// Whether every match has a character. A part that never matches is not said to.
-// unproved(pending #5244)
+// unproved(library): what it says is of `regex_syntax`'s tree of a pattern, which Verus does not
+// read
 fn takes_some(of: &regex_syntax::hir::Hir) -> bool {
     of.properties().minimum_len().is_some_and(|least| least > 0)
 }
@@ -1152,7 +1164,8 @@ fn simple_classes(regex: &str) -> bool {
 }
 
 /// Whether a pattern matches nothing at a place only where it matches nothing longer there.
-// unproved(pending #5244)
+// unproved(library): what it says is of `regex_syntax`'s tree of a pattern, which Verus does not
+// read
 fn nothing_last(of: &regex_syntax::hir::Hir) -> bool {
     use regex_syntax::hir::HirKind;
     match of.kind() {
