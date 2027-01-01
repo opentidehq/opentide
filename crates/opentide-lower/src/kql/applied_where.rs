@@ -27,10 +27,11 @@ use super::meaning::tables::named::{items_of, made_names};
 use super::meaning::tables::rows::{Rows, alike_rows, exactly, has_column, set_column};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::tables::{at_row, on_row};
-use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
+use super::meaning::{Asked, Tabled, found, test, type_of, value};
 use super::staged::after_stages;
 use super::tree::{Does, Expand, Gives, Says, Stage};
 use super::types::Type;
+use crate::esql::value::doubled;
 use crate::told::applied::{
     lemma_column_there, lemma_filter_in_order, lemma_less_map, lemma_same_columns,
     lemma_with_in_order, lemma_with_map, less,
@@ -474,7 +475,7 @@ pub(in crate::kql) open spec fn is_plain_where(t: Tabled, s: Stage, b: Text, l: 
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
-        &&& b != l && kept_as(Map::empty(), b) == b && kept_as(Map::empty(), l) == l
+        &&& b != l && doubled(b) == b && doubled(l) == l
         &&& dotless(b) && dotless(l)
         &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
         &&& t.stored == Map::<Text, Text>::empty() && !t.open
@@ -498,8 +499,8 @@ pub(in crate::kql) open spec fn is_where_beside(
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
-        &&& b != l && kept_as(Map::empty(), b) == b && b != new
-        &&& kept_as(Map::empty(), l) == l && kept_as(Map::empty(), new) == new
+        &&& b != l && doubled(b) == b && b != new
+        &&& doubled(l) == l && doubled(new) == new
         &&& dotless(b) && dotless(l) && dotless(new)
         &&& t.columns == seq![(b, Type::Bool), (l, Type::Dyn)]
         &&& t.stored == Map::<Text, Text>::empty() && !t.open

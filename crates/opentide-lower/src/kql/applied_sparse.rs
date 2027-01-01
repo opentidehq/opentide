@@ -26,6 +26,7 @@ use super::meaning::{Asked, Tabled, kept_as};
 use super::staged::after_stages;
 use super::tree::{Does, Expand, Stage};
 use super::types::Type;
+use crate::esql::value::doubled;
 use crate::told::applied::{lemma_keys, lemma_less_map, lemma_with_map, less};
 
 verus! {
@@ -134,8 +135,9 @@ proof fn lemma_alike_padded(stored: Map<Text, Text>, a: Record, b: Record)
 /// Columns that a query can write and read as they are: none with `$` in front or a `.`.
 pub(in crate::kql) open spec fn plain_columns(columns: Seq<(Text, Type)>) -> bool {
     forall|i: int|
-        0 <= i < columns.len() ==> kept_as(Map::empty(), #[trigger] columns[i].0) == columns[i].0
-            && dotless(columns[i].0)
+        0 <= i < columns.len() ==> doubled(#[trigger] columns[i].0) == columns[i].0 && dotless(
+            columns[i].0,
+        )
 }
 
 /// Whether `made` is `row` but for some of these columns.

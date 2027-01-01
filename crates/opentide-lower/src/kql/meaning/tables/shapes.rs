@@ -715,10 +715,10 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             columns: before.columns + columns_of(columns@),
             ..before
         },
-        Does::Search(..) => if has_column(before.columns, "$table"@) {
+        Does::Search(..) => if has_column(before.columns, "$$table"@) {
             before
         } else {
-            Tabled { columns: tag_first(before.columns, "$table"@), ..before }
+            Tabled { columns: tag_first(before.columns, "$$table"@), ..before }
         },
         Does::Invoke(_) => shape_invoked(q, before, s),
         Does::Unread(_, keeps) => match keeps {

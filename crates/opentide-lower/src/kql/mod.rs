@@ -243,7 +243,7 @@ pub fn lower_for(source: &str, dialect: Dialect, reads: &[&str]) -> Result<Lower
     let mut session = Session::new(profile, source);
     let query = read::query(&mut session, source, dialect, &catalog)?;
     let mut names = query.names.clone();
-    names.extend(reads.iter().map(|name| (*name).to_owned()));
+    names.extend(reads.iter().map(|name| crate::esql::value::stored(name)));
     let told = names.difference(&query.made).cloned().collect();
     match Kql::new(session, source, catalog, names, told).lower(&query) {
         Some(lowered) => lowered,
