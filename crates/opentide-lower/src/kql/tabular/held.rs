@@ -298,12 +298,9 @@ pub(super) fn read(term: &Term) -> Term {
 pub(super) fn with_lists(term: Term, copies: &Copies) -> (Term, bool) {
     let mut json = copy(term.draft());
     let names = as_held(&mut json);
-    // A copy that is wanted was read as it stands too, and one that is not has
-    // its value in the column it was read from.
-    let has_list = |name: &String| {
-        copies.has_list(name) && (copies.source(name) == name || copies.wants(name))
-    };
-    if names.is_empty() || !names.iter().all(has_list) {
+    // Every list is wanted, so a copy among them was read as it stands where
+    // it was set.
+    if names.is_empty() || !names.iter().all(|name| copies.has_list(name)) {
         return (term, false);
     }
     (Term::from_json(json), true)

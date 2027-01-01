@@ -1174,6 +1174,11 @@ mod tests {
         }
         let plain = marks(&format!("T | mv-expand e | {apply}"));
         assert!(plain.iter().all(|(copied, _)| !copied), "{plain:?}");
+        // An element stands under the name the item gives it, not that of its list.
+        let named = marks(&format!("T | mv-expand d=x | {apply}"));
+        assert!(named.last().unwrap().0, "{named:?}");
+        let other = marks(&format!("T | mv-expand e=d | {apply}"));
+        assert!(!other.last().unwrap().0, "{other:?}");
     }
 
     /// An expansion in a joined or united table knows who reads its elements
