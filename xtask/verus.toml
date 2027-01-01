@@ -300,6 +300,7 @@ unverified = [
 # `kql` took 17 minutes with more to come: its stages have a part of their own (#5243).
 # `falco` and `s1ql` grew until the rest took 19 minutes, and have a part of their own (#5249, #5247).
 # `cql` took 20 minutes: its flows and what numbers are have a part of their own (#5245).
+# `spl` took 20 minutes once more: its tallies, its charts and what it counts by a time have a part of their own (#5244).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -384,6 +385,7 @@ opentide-lower = [
     "spl::spread_told",
   ],
   [
+    "esql::branched",
     "esql::forked",
     "esql::forked_proof",
     "esql::looked",
@@ -436,6 +438,20 @@ opentide-lower = [
     "cql::kv_build",
     "cql::kv_value",
     "cql::numbers",
+  ],
+  [
+    "spl::beside_seen",
+    "spl::charted",
+    "spl::charted_order",
+    "spl::counted_clock",
+    "spl::counted_hours",
+    "spl::counted_percents",
+    "spl::counted_shares",
+    "spl::covers_tallied",
+    "spl::tallied",
+    "spl::tallied_fill",
+    "spl::tallied_span",
+    "spl::whole",
   ],
 ]
 

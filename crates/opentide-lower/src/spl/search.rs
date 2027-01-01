@@ -797,7 +797,7 @@ impl Lowering<'_> {
             self.timed.push((written.to_owned(), false));
             return unread(written, at);
         };
-        let inner = self.pipeline(pipeline).all_known();
+        let inner = self.pipeline(pipeline, true).all_known();
         let known = inner.columns.names();
         let when = known.iter().any(|n| is_when(n));
         let text = known.iter().any(|n| gives_text(n));

@@ -1066,6 +1066,7 @@ proof fn lemma_groups_of(
     requires
         groups_said(was, from, me, mid, counts),
         texts_of(counts.by->0@) == by,
+        !super::counted_said::has_clock(cols_of(from), by),
         all_asked(counts.items@) == all,
         super::counted_turns::turns_known(from.order, all),
         cut_free(me, was),
@@ -1149,6 +1150,9 @@ proof fn lemma_top_may(
     assert(super::counted_turns::turns_known(from.order, all)) by {
         reveal(counts_all);
     }
+    assert(!super::counted_said::has_clock(cols, asks.by + asks.fields)) by {
+        reveal(told_top);
+    }
     lemma_groups_of(was, me, from, mid, counts, asks.by + asks.fields, all, may);
     lemma_top_flow(me, cols, mid, to, of, first, words, text, keys, may);
 }
@@ -1201,6 +1205,7 @@ proof fn lemma_top(
         if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
             let asks = ranked(of, words@)->0;
             lemma_counting(counts, asks, text);
+            lemma_top_no_clock(cols_of(from), of, words@);
             super::laid::lemma_top_layout(cols_of(from), asks, text, cols_of(mid));
         }
     }
@@ -1210,6 +1215,20 @@ proof fn lemma_top(
             lemma_top_may(was, me, from, mid, to, of, first, words, counts, text, keys, may);
         }
     }
+}
+
+/// No key of it is a time.
+#[verifier::spinoff_prover]
+proof fn lemma_top_no_clock(cols: Layout, of: Stage, words: Seq<Word>)
+    requires
+        told_top(cols, of, words),
+    ensures
+        !super::counted_said::has_clock(
+            cols,
+            (ranked(of, words)->0).by + (ranked(of, words)->0).fields,
+        ),
+{
+    reveal(told_top);
 }
 
 /// What is read of a stage without `by` has fields, each once, and its columns are others.
@@ -1651,6 +1670,7 @@ proof fn lemma_each_may(
     assert(super::counted_turns::turns_known(from.order, all)) by {
         reveal(counts_all);
     }
+    lemma_top_no_clock(cols, of, words@);
     lemma_groups_of(was, me, from, mid, counts, by, all, may);
     lemma_plain_places(cols, by, all, cols_of(mid));
     let less = groups_of(whole, cols, by, all, may);
@@ -1709,6 +1729,7 @@ proof fn lemma_top_each(
             reveal(super::staged::told_stage);
             let asks = ranked(of, words@)->0;
             lemma_counting(counts, asks, text);
+            lemma_top_no_clock(cols_of(from), of, words@);
             super::laid::lemma_top_layout(cols_of(from), asks, text, cols_of(mid));
         }
     }

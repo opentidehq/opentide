@@ -16,6 +16,7 @@ mod arithmetic_proof;
 mod array_proof;
 #[cfg(verus_keep_ghost)]
 mod asked_proof;
+mod branched;
 mod call;
 #[cfg(verus_keep_ghost)]
 mod call_proof;
@@ -229,7 +230,9 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         named: 0,
         narrow: false,
         carried: Vec::new(),
-        last_cut: context.limit.unwrap_or(DEFAULT_ROWS),
+        // No more than any query gives: a `SORT` that is left out for a greater cut than the one
+        // at the end would be lost.
+        last_cut: context.limit.unwrap_or(DEFAULT_ROWS).min(MOST_ROWS),
     };
     let main = lower.whole(&query, context);
     // The result has these under the query's own names.

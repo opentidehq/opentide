@@ -12,6 +12,7 @@ use super::asks::{
 use crate::form::Value as _;
 use crate::form::{Aggregate, Constant, Keys, Term};
 use crate::kql::Kql;
+use crate::kql::convert::shown;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
 #[cfg(verus_keep_ghost)]
@@ -286,6 +287,7 @@ fn called(call: &Call, of: &str) -> String {
             unnamed.to_owned()
         };
     }
+    let of = &shown(of);
     let mut out = String::new();
     if name == "percentile" && call.args.len() == 2 {
         out.push_str("percentile_");

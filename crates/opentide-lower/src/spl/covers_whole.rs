@@ -155,6 +155,7 @@ pub(in crate::spl) open spec fn its_env(of: Env) -> Env {
     Env {
         opened: |name: Text| Pick { nth: 0, value: Value::Str("UTC"@) },
         references: |name: Text| Seq::empty(),
+        estimates: |at: opentide_semantics::env::Site, v: Value| v,
         ..of
     }
 }
@@ -674,6 +675,10 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
     assert(super::whole::lists_within(g, whole, of)) by {
         reveal(is_it);
         super::whole::lemma_no_list(g, whole, of);
+    }
+    assert(super::whole::untied_within(g, whole, of)) by {
+        reveal(is_it);
+        super::whole::lemma_no_stream(g, whole, of);
     }
 }
 
