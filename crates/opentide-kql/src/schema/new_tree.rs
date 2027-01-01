@@ -2113,6 +2113,25 @@ impl<'a> Pass<'a> {
         out
     }
 
+    /// The names that the lists of `mv-expand` or `mv-apply` have by themselves, and those of
+    /// them that are a name alone: columns of the input, also where the schema does not know
+    /// them.
+    fn listed_names(&self, items: &[ast::MvExpandItem]) -> (HashSet<String>, HashSet<String>) {
+        let (mut written, mut read) = (HashSet::default(), HashSet::default());
+        for item in items.iter().filter_map(ast::MvExpandItem::column_item) {
+            if let Some((names, _)) = assignment(item.syntax()) {
+                let names = names
+                    .iter()
+                    .map(|name| self.text(name.syntax()).to_string());
+                written.extend(names);
+            } else if let Some(ident) = simple_ident(item.syntax()) {
+                written.insert(self.text(&ident).to_string());
+                read.insert(self.text(&ident).to_string());
+            }
+        }
+        (written, read)
+    }
+
     fn mv_expand(
         &mut self,
         parts: MvParts,
@@ -2136,26 +2155,8 @@ impl<'a> Pass<'a> {
         // `mv-expand`, writes the input's column of the name again.
         let items: Vec<_> = parts.items.collect();
         let mut taken: HashSet<String> = input.columns.iter().map(|c| c.name.clone()).collect();
-        // A list that is a name alone is a column of the input, also where the schema does not
-        // know it.
-        let mut read = HashSet::default();
-        for item in items.iter().filter_map(ast::MvExpandItem::column_item) {
-            match assignment(item.syntax()) {
-                Some((names, _)) => {
-                    taken.extend(
-                        names
-                            .iter()
-                            .map(|name| self.text(name.syntax()).to_string()),
-                    );
-                }
-                None => {
-                    if let Some(ident) = simple_ident(item.syntax()) {
-                        taken.insert(self.text(&ident).to_string());
-                        read.insert(self.text(&ident).to_string());
-                    }
-                }
-            }
-        }
+        let (written, read) = self.listed_names(&items);
+        taken.extend(written);
         taken.extend(
             index
                 .as_ref()
