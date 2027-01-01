@@ -1110,10 +1110,12 @@ fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
     }
 }
 
-/// The same in a list without keys. Beside a count it is not proved yet.
+/// The same in a list without keys and as a stage. Beside a count it is not proved yet.
 #[test]
 fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
     for query in [
+        "collect(n)",
+        "collect([n], separator=\";\")",
         "[collect(n)]",
         "stats([collect([n], separator=\";\"), max(h)])",
     ] {
