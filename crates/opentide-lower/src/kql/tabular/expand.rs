@@ -96,8 +96,8 @@ impl Kql<'_> {
     }
 
     /// The columns of a table, and those of `names` that it has too: where not all of its columns
-    /// are known, a name that the query reads before the stage gives it, or in one of its lists,
-    /// shows that the table has the column, unless the column goes before the stage. One with a
+    /// are known, what the query reads of the same rows before the stage gives the name, or in one
+    /// of its lists, shows that the table has the column ([`crate::kql::shown`]). A name with a
     /// number after it shows nothing: the query may mean the column that this stage gives.
     // unproved(pending #5243)
     fn with_told<'n>(
@@ -108,7 +108,7 @@ impl Kql<'_> {
     ) -> Columns {
         let mut columns = table.columns.clone();
         for name in names {
-            let is_told = self.told.contains(name) && !of.gone.contains(name);
+            let is_told = self.told.contains(name) && of.shown.contains(name);
             if table.open && is_told && table.find(name).is_none() {
                 columns.push((name.clone(), Type::Dyn));
             }

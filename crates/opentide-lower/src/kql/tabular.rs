@@ -60,7 +60,7 @@ mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
-mod columns;
+pub(super) mod columns;
 mod computed;
 mod cut;
 mod distinct;

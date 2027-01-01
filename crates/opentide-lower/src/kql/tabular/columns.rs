@@ -95,7 +95,7 @@ fn numbered(items: Vec<Item>) -> impl Iterator<Item = (Item, String)> {
 }
 
 /// Whether a name is of a pattern, whose `*` is any text.
-pub(super) fn like(pattern: &str, name: &str) -> bool {
+pub(in crate::kql) fn like(pattern: &str, name: &str) -> bool {
     let mut parts = pattern.split('*');
     let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else {
         return false;

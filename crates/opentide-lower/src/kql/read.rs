@@ -17,6 +17,7 @@ use rowan::{NodeOrToken, WalkEvent};
 
 use super::copies::mark_copied;
 use super::kinds::Kinds;
+use super::shown::shown_before;
 use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
 use super::{literal, outline};
@@ -144,7 +145,7 @@ fn key_of(token: &SyntaxToken) -> String {
 }
 
 /// The name a token writes: `['my col']` is `my col`.
-fn name_of(token: &SyntaxToken) -> String {
+pub(super) fn name_of(token: &SyntaxToken) -> String {
     let text = token.text();
     let inner = text
         .strip_prefix('[')
@@ -238,36 +239,6 @@ fn made_by_lists(of: &SyntaxNode) -> BTreeSet<String> {
     made
 }
 
-/// The names of columns that go before a stage, in a `project-away` or as the old name of a
-/// `project-rename`, and that the query does not write again before it.
-fn gone_before(stage: &SyntaxNode) -> BTreeSet<String> {
-    let start = stage.text_range().start();
-    let mut gone = BTreeSet::new();
-    for token in stage.ancestors().last().iter().flat_map(tokens) {
-        if token.text_range().start() >= start {
-            break;
-        }
-        if is_name(&token) {
-            let name = name_of(&token);
-            if goes(&token) {
-                gone.insert(name);
-            } else {
-                gone.remove(&name);
-            }
-        }
-    }
-    gone
-}
-
-/// Whether a name is that of a column which its stage takes away.
-fn goes(name: &SyntaxToken) -> bool {
-    name.parent_ancestors().any(|of| {
-        let old = ast::RenameItem::cast(of.clone()).and_then(|item| item.old());
-        ast::ProjectAwayOperator::can_cast(of.kind())
-            || old.is_some_and(|old| old.syntax().text_range().contains_range(name.text_range()))
-    })
-}
-
 /// Whether a stage writes a name of nothing, `['']`. No column of a module has
 /// one, and Kusto refuses nearly all of them.
 fn nameless(node: &SyntaxNode) -> bool {
@@ -320,7 +291,10 @@ impl Read {
 }
 
 /// The value of an option, as text.
-fn option(options: impl Iterator<Item = ast::OperatorOption>, name: &str) -> Option<String> {
+pub(super) fn option(
+    options: impl Iterator<Item = ast::OperatorOption>,
+    name: &str,
+) -> Option<String> {
     let mut options = options.filter(|o| o.name().is_some_and(|t| t.text() == name));
     let value = options.next()?.value()?;
     let value = value.value()?;
@@ -1314,7 +1288,7 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
-            gone: gone_before(of.syntax()),
+            shown: shown_before(of.syntax()),
         }
     }
 
@@ -1335,7 +1309,7 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
-            gone: gone_before(of.syntax()),
+            shown: shown_before(of.syntax()),
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());

@@ -457,6 +457,16 @@ pub(super) fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
 }
 
+/// The same names, in a set of their own.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        names_of_query(r) == names_of_query(*names),
+)]
+pub(super) fn same_names(names: &BTreeSet<String>) -> BTreeSet<String> {
+    names.clone()
+}
+
 /// Whether a name of the query is this one, or this one with a number after it.
 // unproved(library): a set of the standard library
 #[verus_verify(external_body)]

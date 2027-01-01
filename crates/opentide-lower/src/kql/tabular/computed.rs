@@ -3,14 +3,13 @@
 //!
 //! Verus: pending #5243
 
-use std::collections::BTreeSet;
-
 use vstd::prelude::*;
 
 use super::cut::count_written;
 #[cfg(verus_keep_ghost)]
 use super::lists::_VERUS_VERIFIED_number_name;
 use super::lists::{casts_of, number_name, spread};
+use super::sources::same_names;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
@@ -406,7 +405,7 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
-        gone: BTreeSet::new(),
+        shown: same_names(&of.shown),
     }
 }
 
@@ -595,7 +594,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
-            gone: BTreeSet::new(),
+            shown: BTreeSet::new(),
         }
     }
 
