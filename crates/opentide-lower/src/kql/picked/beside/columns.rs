@@ -2,7 +2,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6100
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 

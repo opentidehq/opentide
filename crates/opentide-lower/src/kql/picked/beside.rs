@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6100
 use opentide_semantics::demand::read_from;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;

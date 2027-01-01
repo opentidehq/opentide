@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6100
 use super::super::super::frame::covered;
 use super::super::super::grouped::{covers_read, gives_one, tested};
 use super::super::super::meaning::tables::rows::any_order;

@@ -2,7 +2,7 @@
 //! of each group kept, then the columns as Kusto has them (#5243). What the proof is said of is
 //! in `kql::picked::beside`.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6100
 
 use vstd::prelude::*;
 

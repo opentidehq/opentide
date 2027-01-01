@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6100
 use opentide_semantics::env::{Fate, Stop, as_map};
 use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over};
 use vstd::prelude::*;
@@ -846,6 +846,63 @@ proof fn lemma_shown_each(
     }
 }
 
+/// The names of woven columns are their names, woven.
+#[verifier::spinoff_prover]
+proof fn lemma_names_woven(a: Seq<(Text, Type)>, b: Seq<(Text, Type)>, nk: int, p: int)
+    requires
+        0 <= nk <= a.len(),
+        0 <= p <= b.len(),
+    ensures
+        woven(a, b, nk, p).map_values(|c: (Text, Type)| c.0) == woven(
+            a.map_values(|c: (Text, Type)| c.0),
+            b.map_values(|c: (Text, Type)| c.0),
+            nk,
+            p,
+        ),
+{
+    let f = |c: (Text, Type)| c.0;
+    assert(woven(a, b, nk, p).map_values(f) =~= woven(a.map_values(f), b.map_values(f), nk, p));
+}
+
+/// What a stage names its columns is what its columns are named.
+#[verifier::spinoff_prover]
+proof fn lemma_names_of_columns(q: Asked, t: Tabled, s: Stage)
+    ensures
+        summary_columns(q, t, s).map_values(|c: (Text, Type)| c.0) == summary_names(t, s),
+{
+    assert(summary_columns(q, t, s).map_values(|c: (Text, Type)| c.0) =~= summary_names(t, s));
+}
+
+/// The columns beside a picked row are woven.
+#[verifier::spinoff_prover]
+proof fn lemma_beside_woven(
+    columns: Seq<(Text, Type)>,
+    by: Seq<Text>,
+    shown: Shown,
+    typed: Seq<(Text, Type)>,
+    p: int,
+)
+    requires
+        few_of(by, shown).len() <= picked_columns(columns, by, shown).len(),
+        0 <= p <= typed.len(),
+    ensures
+        beside_columns(columns, by, shown, typed, p) == woven(
+            picked_columns(columns, by, shown),
+            typed,
+            few_of(by, shown).len() as int,
+            p,
+        ),
+{
+    hide(picked_columns);
+    hide(few_of);
+    assert(beside_columns(columns, by, shown, typed, p) =~= woven(
+        picked_columns(columns, by, shown),
+        typed,
+        few_of(by, shown).len() as int,
+        p,
+    ));
+}
+
 /// The names given, the columns of the table after and the stage's names are the woven ones.
 #[verifier::spinoff_prover]
 proof fn lemma_shown_tables(
@@ -882,28 +939,20 @@ proof fn lemma_shown_tables(
         after_stage(q, t, s).columns == woven(picked_columns(t.columns, by, shown), theirs, nk, p),
         summary_names(t, s) == names,
 {
+    hide(after_stage);
     let ours = names_for(t, by, shown);
     let o = other_names(aggregates_of(s));
     let columns = picked_columns(t.columns, by, shown);
     let u = after_stage(q, t, s);
-    assert(names =~= woven(ours, o, nk, p)) by {
-        let listed = columns.map_values(|c: (Text, Type)| c.0);
-        assert(listed =~= ours);
-        assert(typed.len() == typed.map_values(|c: (Text, Type)| c.0).len());
-        assert(beside_columns(t.columns, by, shown, typed, p) =~= woven(columns, typed, nk, p));
-        assert(woven(columns, typed, nk, p).map_values(|c: (Text, Type)| c.0) =~= woven(
-            listed,
-            typed.map_values(|c: (Text, Type)| c.0),
-            nk,
-            p,
-        ));
-    }
-    assert(u.columns == woven(columns, theirs, nk, p)) by {
-        assert(beside_columns(t.columns, by, shown, theirs, p) =~= woven(columns, theirs, nk, p));
-    }
-    assert(summary_names(t, s) =~= names) by {
-        assert(summary_columns(q, t, s).map_values(|c: (Text, Type)| c.0) =~= summary_names(t, s));
-    }
+    let listed = columns.map_values(|c: (Text, Type)| c.0);
+    assert(listed =~= ours);
+    assert(typed.len() == typed.map_values(|c: (Text, Type)| c.0).len());
+    lemma_beside_woven(t.columns, by, shown, typed, p);
+    lemma_beside_woven(t.columns, by, shown, theirs, p);
+    lemma_names_woven(columns, typed, nk, p);
+    assert(names == woven(ours, o, nk, p));
+    assert(u.columns == woven(columns, theirs, nk, p));
+    lemma_names_of_columns(q, t, s);
 }
 
 /// So the row cut shows the row made of the woven values.

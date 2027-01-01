@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6100
 use opentide_semantics::env::{Scope, Stop, Table as Tuples, as_map};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means_as;
