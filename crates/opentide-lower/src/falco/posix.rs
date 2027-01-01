@@ -38,9 +38,10 @@ pub open spec fn is_hex(c: char) -> bool {
     is_digit(c) || 'a' <= c <= 'f' || 'A' <= c <= 'F'
 }
 
-/// A count of a repetition. RE2 takes no leading zero: `{01}` is characters.
+/// A count of a repetition. RE2 takes no leading zero and no more than nine
+/// digits: `{01}` and `{1000000000}` are characters.
 pub open spec fn is_count(t: Text) -> bool {
-    &&& t.len() > 0
+    &&& 0 < t.len() <= 9
     &&& forall|i: int| 0 <= i < t.len() ==> is_digit(#[trigger] t[i])
     &&& t[0] == '0' ==> t.len() == 1
 }
@@ -145,8 +146,33 @@ pub open spec fn longer(by: nat, of: Option<nat>) -> Option<nat> {
     }
 }
 
+/// The length of one character of a class: an escape or any other.
+pub open spec fn char_len(p: Text) -> Option<nat> {
+    if p.len() == 0 {
+        None
+    } else if p[0] == '\\' {
+        escape_len(p)
+    } else {
+        Some(1)
+    }
+}
+
+/// The length of a member of a class that is no named class: a character, or a
+/// range such as `a-z`.
+pub open spec fn range_len(p: Text) -> Option<nat> {
+    match char_len(p) {
+        Some(low) => if low + 1 < p.len() && p[low as int] == '-' && p[low + 1int] != ']' {
+            longer(low + 1, char_len(p.skip(low + 1int)))
+        } else {
+            Some(low)
+        },
+        None => None,
+    }
+}
+
 /// The length of the rest of a class, its `]` included. The `first` member may
-/// be a `]`.
+/// be a `]`. A `-` where a member starts is a character only in the first one or
+/// before the `]`: `[a-z-_]` is refused.
 pub open spec fn members_len(p: Text, first: bool) -> Option<nat>
     decreases p.len(),
 {
@@ -154,12 +180,8 @@ pub open spec fn members_len(p: Text, first: bool) -> Option<nat>
         None
     } else if p[0] == ']' && !first {
         Some(1)
-    } else if p[0] == '\\' {
-        if p.len() < 2 || !escapes(p[1], p.len() > 2 && is_octal(p[2])) {
-            None
-        } else {
-            longer(2, members_len(p.skip(2), false))
-        }
+    } else if p[0] == '-' && !first && !(p.len() > 1 && p[1] == ']') {
+        None
     } else if p[0] == '[' && p.len() > 1 && p[1] == ':' && name_end(p.skip(2)) is Some && name_end(
         p.skip(2),
     )->0 + 4 <= p.len() {
@@ -167,7 +189,14 @@ pub open spec fn members_len(p: Text, first: bool) -> Option<nat>
         let named = name_end(p.skip(2))->0 + 4;
         longer(named, members_len(p.skip(named as int), false))
     } else {
-        longer(1, members_len(p.skip(1), false))
+        match range_len(p) {
+            Some(n) => if 0 < n <= p.len() {
+                longer(n, members_len(p.skip(n as int), false))
+            } else {
+                None
+            },
+            None => None,
+        }
     }
 }
 

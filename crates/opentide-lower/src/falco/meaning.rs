@@ -1063,11 +1063,14 @@ pub open spec fn two_globbed(paths: Seq<Text>) -> bool {
 }
 
 /// A `regex` of Falco, which RE2 reads in its POSIX mode, as a module writes it
-/// for the default mode; `None` where RE2 refuses it. The two modes read a
-/// quantifier after a quantifier differently: `x+?` is `(x+)?` in the POSIX mode,
-/// which is how a POSIX pattern is meant, and a lazy `+` in the default one. So
-/// what is written is each item with its first quantifier, and each one more
-/// joined or put around `(?:...)` ([`posix::item`](super::posix::item)).
+/// for the default mode; `None` where the POSIX mode refuses what the default
+/// one takes. What both refuse, such as a count over 1,000 or `[b-a]`, is
+/// written through, and the module's pattern is then one that is not read. The
+/// two modes read a quantifier after a quantifier differently: `x+?` is `(x+)?`
+/// in the POSIX mode, which is how a POSIX pattern is meant, and a lazy `+` in
+/// the default one. So what is written is each item with its first quantifier,
+/// and each one more joined or put around `(?:...)`
+/// ([`posix::item`](super::posix::item)).
 pub open spec fn posix_regex(pattern: Text) -> Option<Text> {
     match super::posix::level(pattern) {
         Some((written, rest)) => if rest.len() == 0 {

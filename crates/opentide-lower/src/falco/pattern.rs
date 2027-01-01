@@ -1234,7 +1234,7 @@ fn count(of: &[char]) -> bool {
         }
         i += 1;
     }
-    !of.is_empty() && (of[0] != '0' || of.len() == 1)
+    !of.is_empty() && of.len() <= 9 && (of[0] != '0' || of.len() == 1)
 }
 
 /// The length of the quantifier at a place, 0 where there is none.
@@ -1393,6 +1393,49 @@ fn name_end(of: &[char], from: usize) -> Option<usize> {
     None
 }
 
+/// The length of the character of a class at a place: an escape or any other.
+#[verus_spec(r =>
+    requires
+        at <= of@.len(),
+    ensures
+        match posix::char_len(of@.skip(at as int)) {
+            Some(n) => r == Some(n as usize) && 0 < n && at + n <= of@.len(),
+            None => r is None,
+        },
+)]
+fn class_char(of: &[char], at: usize) -> Option<usize> {
+    if at >= of.len() {
+        None
+    } else if of[at] == '\\' {
+        escape(of, at)
+    } else {
+        Some(1)
+    }
+}
+
+/// The length of the character or the range of a class at a place.
+#[verus_spec(r =>
+    requires
+        at <= of@.len(),
+    ensures
+        match posix::range_len(of@.skip(at as int)) {
+            Some(n) => r == Some(n as usize) && 0 < n && at + n <= of@.len(),
+            None => r is None,
+        },
+)]
+fn range(of: &[char], at: usize) -> Option<usize> {
+    let low = class_char(of, at)?;
+    proof! { assert(of@.len() == of.len()); }
+    let next = at + low;
+    if of.len() - next > 1 && of[next] == '-' && of[next + 1] != ']' {
+        proof! { assert(of@.skip(at as int).skip(low + 1) =~= of@.skip(next + 1)); }
+        let high = class_char(of, next + 1)?;
+        Some(low + 1 + high)
+    } else {
+        Some(low)
+    }
+}
+
 /// Where the class whose members start at a place ends, after its `]`.
 #[verus_spec(r =>
     requires
@@ -1422,19 +1465,18 @@ fn posix_class_end(of: &[char], from: usize) -> Option<usize> {
         if c == ']' && !first {
             return Some(i + 1);
         }
-        let mut next = i + 1;
-        if c == '\\' {
-            let left = of.len() - i;
-            if left < 2 || !escapes(of[i + 1], left > 2 && octal(of[i + 2])) {
-                return None;
-            }
-            next = i + 2;
-        } else if c == '[' && of.len() - i > 1 && of[i + 1] == ':' {
-            proof! { assert(p.skip(2) =~= of@.skip(i + 2)); }
-            if let Some(end) = name_end(of, i + 2) {
-                next = end + 2;
-            }
+        if c == '-' && !first && !(of.len() - i > 1 && of[i + 1] == ']') {
+            return None;
         }
+        let mut named = None;
+        if c == '[' && of.len() - i > 1 && of[i + 1] == ':' {
+            proof! { assert(p.skip(2) =~= of@.skip(i + 2)); }
+            named = name_end(of, i + 2);
+        }
+        let next = match named {
+            Some(end) => end + 2,
+            None => i + range(of, i)?,
+        };
         proof! { assert(p.skip(next - i) =~= of@.skip(next as int)); }
         i = next;
         first = false;
@@ -2407,7 +2449,23 @@ mod tests {
     #[test]
     fn perl_syntax_is_beyond_posix() {
         for refused in [
-            r"\d+", r"[\d]", "(?i)a", r"\z", r"\pL", r"\1", "a)", "(a", "*a", "a|+", "[a", "a\\",
+            r"\d+",
+            r"[\d]",
+            "(?i)a",
+            r"\z",
+            r"\pL",
+            r"\1",
+            "[a-z-_]",
+            "[a-z0-9-.]",
+            "[a-b-c]",
+            "[[:alpha:]-z]",
+            r"[a-\x41-z]",
+            "a)",
+            "(a",
+            "*a",
+            "a|+",
+            "[a",
+            "a\\",
         ] {
             assert_eq!(of_posix(refused), None, "{refused}");
         }
@@ -2415,6 +2473,8 @@ mod tests {
             r"a\.\\d[0-9]+",
             "sha[(?]*1",
             "a{01}*b{1,02}",
+            "a{1000000000}",
+            "[-a][a-z0-9-][--z][[:alpha:]-]",
             "(a|b)*c{2}",
             "a{,2}",
             "[]a]?",
