@@ -18,7 +18,9 @@ Report the smallest step that fails, what you tried, and which fact or contract 
 the whole answer expected of a subagent that is stuck. A proof that "works" on a weaker contract is not.
 
 **One failure at a time.** Take the first error, not the last: the others often follow from it. Run
-with `--expand-errors` to see which conjunct failed. Put `assume(fact)` before the failing line to test
+with `--expand-errors` to see which conjunct failed (after the `--` of the `cargo verus` commands in
+section 3 of [the skill](../SKILL.md): `cargo xtask verify` takes no option of Verus. For `opentide-lower`
+add `--rlimit 30`, as it does). Put `assume(fact)` before the failing line to test
 whether `fact` is what is missing. If the proof then passes, prove `fact` and take the `assume` out.
 
 | It says | What is usually missing |
@@ -35,13 +37,16 @@ whether `fact` is what is missing. If the proof then passes, prove `fact` and ta
 
 Two collections with the same elements are not yet equal to the solver: something has to ask it to
 compare them (`=~=`). Verus reads `==` as `=~=` in some places only, and nothing says so when it does not.
+**When you mean "by elements", write `=~=`.** The table says why a proof with `==` fails.
 
 | Where `==` stands | Compared by elements |
 |-------------------|----------------------|
-| `assert`, `ensures`, `invariant`; also right of `==>`, under `forall`, inside `Some(..)` | yes |
+| `assert`, `ensures`, `invariant`; also right of `==>`, under `forall`, inside `Some(..)` | yes, but for the next two rows |
+| one side is the `@` of a `Ghost` or a `Tracked`, or behind a `&` or a `Box`, and the other a plain `Seq` | **no**, in an `assert` or `ensures` either: write `=~=` |
+| the elements are collections too (`Seq<Seq<_>>`, a `Map` of `Seq`) | only the outer level, with `=~=` as well: write `=~~=`, or show the elements equal first |
 | the body of a `spec fn` that the contract calls | **no**: write `=~=` there |
 | a callee's `requires` | **no**: write `=~=` there, or `assert(a == b)` before the call |
-| an `if`, a side of `<==>`, under `!`, a `let` | **no**: write `=~=` |
+| the condition of an `if`, a side of `<==>`, under `!`, a `let` | **no**: write `=~=` |
 | an argument, `f(a) == f(b)` | **no**: `assert(a == b)` first |
 | a field of a struct or an enum of ours | **no**: `assert` the fields equal first, or put `#[verifier::ext_equal]` on the type |
 
@@ -59,8 +64,9 @@ A `forall` is used only where a term of its trigger's shape stands in the proof.
 - **A `#[trigger]` covers the whole expression after it:** `(#[trigger] of[i]).name` marks `of[i]`. One
   behind a `&` is lost (`f(&#[trigger] s[k])`), and so is one on a term without the bound variable:
   write `#![trigger s[k]]` after the binder.
-- **Not taken as a trigger:** an enum's constructor (`Value::Str(s)`) and a `seq![..]` of two or more.
-  Name the value: pass it as an argument, or take it out with `if let`.
+- **Not taken as the whole trigger:** a constructor (`Value::Str(s)`, `Some(i)`). Mark the call around
+  it: `#[trigger] f(Value::Str(s))`. A `seq![..]` of two or more is refused inside a call too: name the
+  value, as an argument or with `if let`.
 - **`'if' cannot be used in patterns`,** from the solver, names no file. It dropped a trigger that holds
   a value bound by an `if`, a `match` or an arm `A(x) | B(x)`, and the quantifier may never be used.
   Put the quantifier in a `spec fn` of its own that takes the value, or write two arms.
@@ -74,9 +80,9 @@ A `forall` is used only where a term of its trigger's shape stands in the proof.
 | a closed term: a table, a constant, a recursion at a number | `by (compute_only)` |
 | it cannot be otherwise | `vstd::assert_by_contradiction!(!s.contains(x), { .. })` |
 
-**The first three see nothing of the proof around them**, only the types' ranges. Give them what they
-need: `assert(x & 7 == x) by (bit_vector) requires x < 8;`. `by (integer_ring)` is not in the release we
-pin.
+**None of the first three sees the proof around it**, only the types' ranges. Give `bit_vector` and
+`nonlinear_arith` what they need: `assert(x & 7 == x) by (bit_vector) requires x < 8;`. `compute_only`
+takes no `requires`: write the values into the term. `by (integer_ring)` is not in the release we pin.
 
 Look in the pinned `vstd` before you write a lemma about sequences, sets, maps or arithmetic:
 `rg -n "proof fn \w*mod" ~/.cargo/registry/src/*/vstd-*/arithmetic` (`seq_lib.rs`, `set_lib.rs` and
@@ -90,8 +96,8 @@ Look in the pinned `vstd` before you write a lemma about sequences, sets, maps o
 - **Close what the proof does not open:** `#[verifier::opaque]` on a large definition and `reveal` in
   the one `by` block that reads it, or `hide(f)` at the head of a proof that only passes `f` on.
 - **Split a proof** that shows two things of the same values.
-- **Try other seeds** before you call a slow proof done: `--smt-option smt.random_seed=7` after the
-  `--`. One that fails on some seed can fail in CI one day, in a change that never touched it.
+- **Try other seeds** before you call a slow proof done: `--smt-option smt.random_seed=7`, given
+  like `--expand-errors`. One that fails on some seed can fail in CI one day, in a change that never touched it.
 - **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
   loop fixes it.
 - **A `Vec` used as a stack** (the open folds in `opentide-lsp`'s `blocks.rs` `fold_ends`): vstd's
