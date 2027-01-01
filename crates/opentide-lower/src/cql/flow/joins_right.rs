@@ -321,7 +321,7 @@ proof fn lemma_carries(
 
 /// The values set on each row that is read.
 #[verifier::spinoff_prover]
-proof fn lemma_right_set(
+pub(in crate::cql) proof fn lemma_right_set(
     w: World,
     j_first: formal::Json,
     names: Names,
