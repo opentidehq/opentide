@@ -211,11 +211,11 @@ proof fn lemma_one(p: Pat, n: nat, seen: bool, s: Text, st: State)
             Pat::Class(negated, items) => {
                 let parts = items.map_values(|i: Item| part_of(i));
                 lemma_items(items, c);
-                assert forall|i: int| 0 <= i < items.len() implies
-                    opentide_semantics::pattern::in_part(#[trigger] parts[i], c) == item_has(
-                    items[i],
+                assert forall|i: int|
+                    0 <= i < items.len() implies opentide_semantics::pattern::in_part(
+                    #[trigger] parts[i],
                     c,
-                ) by {
+                ) == item_has(items[i], c) by {
                     lemma_part(items[i], c);
                 }
                 if items_have(items, c) {
@@ -408,13 +408,7 @@ proof fn lemma_item_ends(a: Pat, sign: Sign, n: nat, seen: bool, s: Text, st: St
         sign is Once || is_one(a) || (sign is Maybe && a is Plain),
         is_in(st, s, 0, st.groups.len()),
     ensures
-        ends(outcomes(signed(tree(a, n, seen), sign), s, st), j) == item_fits(
-            a,
-            sign,
-            s,
-            st.at,
-            j,
-        ),
+        ends(outcomes(signed(tree(a, n, seen), sign), s, st), j) == item_fits(a, sign, s, st.at, j),
     decreases a, 1nat,
 {
     let t = tree(a, n, seen);
@@ -467,8 +461,7 @@ proof fn lemma_then(a: Pat, sign: Sign, b: Pat, s: Text, i: nat, j: nat)
             middle(m) && item_fits(a, sign, s, i, m) && fits(b, s, m, j);
         assert(middle(m) && item_fits(a, sign, s, i, m) && fits(b, s, m, j));
     }
-    if exists|m: nat| #[trigger]
-        middle(m) && item_fits(a, sign, s, i, m) && fits(b, s, m, j) {
+    if exists|m: nat| #[trigger] middle(m) && item_fits(a, sign, s, i, m) && fits(b, s, m, j) {
         let m = choose|m: nat| #[trigger]
             middle(m) && item_fits(a, sign, s, i, m) && fits(b, s, m, j);
         assert(fits(p, s, i, j));
@@ -690,16 +683,7 @@ proof fn lemma_walk(p: Pat, n: nat, s: Text, st: State)
                     lemma_many(*a, n, true, s, false, st);
                     lemma_run(*a, s, st.at);
                     lemma_down(st.groups, st.at, run_to(*a, s, st.at), 0);
-                    assert(first == passes(
-                        tree(*a, n, true),
-                        s,
-                        0,
-                        None,
-                        false,
-                        false,
-                        false,
-                        st,
-                    ));
+                    assert(first == passes(tree(*a, n, true), s, 0, None, false, false, false, st));
                 },
                 Sign::Some => {
                     lemma_some(*a, n, true, s, st);
@@ -815,8 +799,8 @@ pub(in crate::spl) proof fn lemma_caught(p: Pat, s: Text)
             &&& matches_of(p, Asks::First, s)->0[0].groups.len() == groups(p) + 1
             &&& end.groups.len() == groups(p)
             &&& forall|k: int|
-                0 <= k < groups(p) ==> (#[trigger] matches_of(p, Asks::First, s)->0[0].groups[k + 1])
-                    == match end.groups[k] {
+                0 <= k < groups(p) ==> (#[trigger] matches_of(p, Asks::First, s)->0[0].groups[k
+                    + 1]) == match end.groups[k] {
                     Some((from, to)) => Some(s.subrange(from as int, to as int)),
                     None => None,
                 }

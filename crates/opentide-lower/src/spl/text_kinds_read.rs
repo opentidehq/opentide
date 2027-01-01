@@ -812,7 +812,9 @@ pub(in crate::spl) proof fn lemma_whole_amount(b: Text)
     assert(decimal_start(b)->0 =~= b);
     assert((sort_number(b)->0).0 == read_number(b)->0);
     if digits_value(b) <= 0x7fff_ffff_ffff_ffff {
-        assert(read_number(b) == Some(opentide_semantics::value::Value::Int(digits_value(b) as int)));
+        assert(read_number(b) == Some(
+            opentide_semantics::value::Value::Int(digits_value(b) as int),
+        ));
     }
 }
 

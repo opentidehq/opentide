@@ -349,7 +349,9 @@ pub open spec fn walk(p: Pat, n: nat, s: Text, st: State) -> Option<State>
         },
         Pat::Plain(a) => walk(*a, n, s, st),
         Pat::Held(a) => match walk(*a, n + 1, s, st) {
-            Some(x) => Some(State { at: x.at, groups: x.groups.update(n as int, Some((st.at, x.at))) }),
+            Some(x) => Some(
+                State { at: x.at, groups: x.groups.update(n as int, Some((st.at, x.at))) },
+            ),
             None => None,
         },
         Pat::Then(a, sign, b) => {

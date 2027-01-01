@@ -84,7 +84,8 @@ pub(in crate::spl) proof fn lemma_one_then_fits(a: Pat, b: Pat, t: Text, i: nat,
         ),
 {
     lemma_once_fits(a, b, t, i, j);
-    assert forall|m: nat| fits(a, t, i, m) <==> i < t.len() && m == i + 1 && has(a, t[i as int]) by {
+    assert forall|m: nat|
+        fits(a, t, i, m) <==> i < t.len() && m == i + 1 && has(a, t[i as int]) by {
         lemma_one_fits(a, t, i, m);
     }
     assert(i < t.len() && has(a, t[i as int]) && fits(b, t, i + 1, j) ==> fits(a, t, i, i + 1));
@@ -123,7 +124,8 @@ pub(in crate::spl) proof fn lemma_maybe_one_fits(a: Pat, b: Pat, t: Text, i: nat
         ) && fits(b, t, i + 1, j)),
 {
     lemma_maybe_fits(a, b, t, i, j);
-    assert forall|m: nat| fits(a, t, i, m) <==> i < t.len() && m == i + 1 && has(a, t[i as int]) by {
+    assert forall|m: nat|
+        fits(a, t, i, m) <==> i < t.len() && m == i + 1 && has(a, t[i as int]) by {
         lemma_one_fits(a, t, i, m);
     }
     assert(i < t.len() && has(a, t[i as int]) && fits(b, t, i + 1, j) ==> fits(a, t, i, i + 1));
@@ -158,7 +160,8 @@ pub(in crate::spl) proof fn lemma_one_leads(a: Pat, b: Pat, t: Text, i: nat)
         ),
 {
     lemma_once_leads(a, b, t, i);
-    assert forall|m: nat| fits(a, t, i, m) <==> i < t.len() && m == i + 1 && has(a, t[i as int]) by {
+    assert forall|m: nat|
+        fits(a, t, i, m) <==> i < t.len() && m == i + 1 && has(a, t[i as int]) by {
         lemma_one_fits(a, t, i, m);
     }
     assert(i < t.len() && has(a, t[i as int]) && leads(b, t, i + 1) ==> fits(a, t, i, i + 1));

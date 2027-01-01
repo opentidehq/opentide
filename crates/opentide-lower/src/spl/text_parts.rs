@@ -37,8 +37,8 @@ pub(in crate::spl) proof fn lemma_grouped_maybe(a: Pat, b: Pat, t: Text, i: nat)
         ) || (i < t.len() && has(a, t[i as int]) && leads(b, t, i + 1)),
 {
     let h = held(then(a, Sign::Maybe, Pat::Nothing));
-    assert forall|m: nat| #[trigger] fits(h, t, i, m) <==> m == i || (i < t.len() && m == i + 1
-        && has(a, t[i as int])) by {
+    assert forall|m: nat| #[trigger]
+        fits(h, t, i, m) <==> m == i || (i < t.len() && m == i + 1 && has(a, t[i as int])) by {
         lemma_grouped_fits(then(a, Sign::Maybe, Pat::Nothing), t, i, m);
         lemma_maybe_one_fits(a, Pat::Nothing, t, i, m);
         assert(fits(Pat::Nothing, t, i, m) <==> m == i);
@@ -54,8 +54,8 @@ pub(in crate::spl) proof fn lemma_grouped_maybe(a: Pat, b: Pat, t: Text, i: nat)
 /// `0[xX]` and a row.
 pub(in crate::spl) proof fn lemma_prefix_leads(b: Pat, t: Text, i: nat)
     ensures
-        leads(then(Pat::One('0'), Sign::Once, then(ex(), Sign::Once, b)), t, i) <==> i + 1
-            < t.len() && t[i as int] == '0' && (t[i + 1int] == 'x' || t[i + 1int] == 'X') && leads(
+        leads(then(Pat::One('0'), Sign::Once, then(ex(), Sign::Once, b)), t, i) <==> i + 1 < t.len()
+            && t[i as int] == '0' && (t[i + 1int] == 'x' || t[i + 1int] == 'X') && leads(
             b,
             t,
             i + 2,
@@ -110,7 +110,8 @@ pub(in crate::spl) proof fn lemma_nonzero_hex_leads(t: Text, i: nat)
     lemma_one_leads(ex(), tail, t, i);
     if i < t.len() {
         lemma_few_has(t[i as int]);
-        assert forall|m: nat| m < t.len() && has(Pat::One('0'), t[m as int]) implies !#[trigger] leads(
+        assert forall|m: nat|
+            m < t.len() && has(Pat::One('0'), t[m as int]) implies !#[trigger] leads(
             last,
             t,
             m,
@@ -156,8 +157,12 @@ pub(in crate::spl) proof fn lemma_nonzero_leads(t: Text, i: nat)
     let point = then(Pat::Escaped('.'), Sign::Once, then(zero, Sign::Many, Pat::Nothing));
     let last = just(one_to_nine());
     let tail = then(group(point), Sign::Maybe, last);
-    assert forall|m: nat, j: nat| #[trigger] fits(group(point), t, m, j) <==> m < t.len()
-        && t[m as int] == '.' && m + 1 <= j <= run_to(zero, t, m + 1) by {
+    assert forall|m: nat, j: nat| #[trigger]
+        fits(group(point), t, m, j) <==> m < t.len() && t[m as int] == '.' && m + 1 <= j <= run_to(
+            zero,
+            t,
+            m + 1,
+        ) by {
         lemma_grouped_fits(point, t, m, j);
         lemma_one_then_fits(Pat::Escaped('.'), then(zero, Sign::Many, Pat::Nothing), t, m, j);
         if m < t.len() {
@@ -166,8 +171,9 @@ pub(in crate::spl) proof fn lemma_nonzero_leads(t: Text, i: nat)
             assert(fits(Pat::Nothing, t, j, j));
         }
     }
-    assert forall|m: nat| #[trigger] leads(tail, t, m) <==> leads(last, t, m) || exists|j: nat|
-        #[trigger] fits(group(point), t, m, j) && leads(last, t, j) by {
+    assert forall|m: nat| #[trigger]
+        leads(tail, t, m) <==> leads(last, t, m) || exists|j: nat| #[trigger]
+            fits(group(point), t, m, j) && leads(last, t, j) by {
         if leads(tail, t, m) {
             let k = choose|k: nat| #[trigger] fits(tail, t, m, k);
             lemma_maybe_fits(group(point), last, t, m, k);
@@ -485,6 +491,7 @@ pub(in crate::spl) proof fn lemma_mantissa_fits(t: Text, m: nat, k: nat)
         lemma_some_fits(Pat::Digit, t, m + 1, k);
     }
     // a run that stops before `d` has a digit at its end, not a point
+
     assert forall|x: nat| m <= x < d implies t[x as int] != '.' by {
         assert(has(Pat::Digit, t[x as int]));
     }
@@ -638,10 +645,8 @@ pub(in crate::spl) proof fn lemma_no_more_leads(but: Seq<Item>, t: Text, i: nat)
     requires
         i <= t.len(),
     ensures
-        leads(no_more(but), t, i) <==> i == t.len() || (i < t.len() && items_have(
-            but,
-            t[i as int],
-        ) == false),
+        leads(no_more(but), t, i) <==> i == t.len() || (i < t.len() && items_have(but, t[i as int])
+            == false),
 {
     let c = Pat::Class(true, but);
     lemma_wrapped(either(just(Pat::End), just(c)), t, i);

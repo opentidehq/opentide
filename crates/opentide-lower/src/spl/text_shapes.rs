@@ -177,11 +177,14 @@ pub(in crate::spl) open spec fn in_double(t: Text) -> bool {
     &&& is_hex(body) ==> hex_value(body.skip(2).take(hex_length(body.skip(2)) as int))
         < 0x20_0000_0000_0000
     &&& octets(t) matches Some(four) ==> forall|i: int|
-        0 <= i < four.len() ==> #[trigger] four[i] < 0x10_0000_0000_0000
-    // A double has the first two numbers of an address as written: `1.5` is from 1 up to 2.
+        0 <= i < four.len() ==> #[trigger] four[i]
+            < 0x10_0000_0000_0000
+        // A double has the first two numbers of an address as written: `1.5` is from 1 up to 2.
     &&& octets(t) matches Some(four) ==> (decimal_start(t) matches Some(x) ==> (key(
         read_number(x)->0,
-    ) matches Key::Number(n) && four[0] * two_to(1074) <= n < (four[0] + 1) * two_to(1074)))
+    ) matches Key::Number(n) && four[0] * two_to(1074) <= n < (four[0] + 1) * two_to(
+        1074,
+    )))
     // Digits too many for 64 bits are a double beyond every number of an address.
     &&& all_digits(t) && digits_value(t) > 0x7fff_ffff_ffff_ffff ==> (key(
         read_number(t)->0,
@@ -335,11 +338,7 @@ pub(in crate::spl) open spec fn plain_pat() -> Pat {
 
 /// `0*(?:\.0*)?[1-9]`.
 pub(in crate::spl) open spec fn nonzero_pat() -> Pat {
-    let point = then(
-        Pat::Escaped('.'),
-        Sign::Once,
-        then(Pat::One('0'), Sign::Many, Pat::Nothing),
-    );
+    let point = then(Pat::Escaped('.'), Sign::Once, then(Pat::One('0'), Sign::Many, Pat::Nothing));
     then(Pat::One('0'), Sign::Many, then(group(point), Sign::Maybe, just(one_to_nine())))
 }
 
@@ -377,7 +376,9 @@ pub(in crate::spl) open spec fn signed_pat() -> Pat {
         either(
             just(Pat::End),
             either(
-                just(Pat::Class(true, seq![digits, Item::One('x'), Item::One('X'), Item::One('.')])),
+                just(
+                    Pat::Class(true, seq![digits, Item::One('x'), Item::One('X'), Item::One('.')]),
+                ),
                 point,
             ),
         ),
@@ -389,11 +390,7 @@ pub(in crate::spl) open spec fn signed_pat() -> Pat {
             then(zero, Sign::Some, just(end)),
             either(
                 then(zero, Sign::Once, then(zero, Sign::Some, just(ex()))),
-                then(
-                    zero,
-                    Sign::Once,
-                    then(ex(), Sign::Once, then(zero, Sign::Many, just(hex))),
-                ),
+                then(zero, Sign::Once, then(ex(), Sign::Once, then(zero, Sign::Many, just(hex)))),
             ),
         ),
     );
@@ -401,9 +398,7 @@ pub(in crate::spl) open spec fn signed_pat() -> Pat {
         Pat::Start,
         Sign::Once,
         just(
-            group(
-                either(just(first_mark()), then(Pat::One('-'), Sign::Once, just(group(minus)))),
-            ),
+            group(either(just(first_mark()), then(Pat::One('-'), Sign::Once, just(group(minus))))),
         ),
     )
 }

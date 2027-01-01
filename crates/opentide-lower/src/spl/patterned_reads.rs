@@ -399,10 +399,7 @@ proof fn lemma_class(q: Quoted, i: nat, negated: bool, ms: Seq<Item>, met: Met)
     lemma_at(q, start, tail, 0);
     lemma_pieces(q, start, ms, true);
     assert(opentide_semantics::perl::class(pc(), q, i + 1, fl()) == Some(
-        (
-            Tree::One(ms.map_values(|m: Item| part_of(m)), negated),
-            start + items_text(ms).len() + 1,
-        ),
+        (Tree::One(ms.map_values(|m: Item| part_of(m)), negated), start + items_text(ms).len() + 1),
     ));
     part_is(pc(), q, i, fl(), met);
 }
@@ -518,9 +515,7 @@ proof fn lemma_leaf(p: Pat, q: Quoted, i: nat, met: Met)
         p is Start || p is End || p is One || p is Escaped || p is Digit,
         has_at(q, i, written(p)),
     ensures
-        part(pc(), q, i, fl(), met) == Some(
-            (tree(p, met.groups, true), i + written(p).len(), met),
-        ),
+        part(pc(), q, i, fl(), met) == Some((tree(p, met.groups, true), i + written(p).len(), met)),
         i < q.len(),
         at(q, i) != Some('|'),
         at(q, i) != Some(')'),

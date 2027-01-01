@@ -59,7 +59,61 @@ pub(in crate::spl) proof fn lemma_number_written()
         from_start(number_pat()),
 {
     reveal_strlit(r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)");
-    assert(written(number_pat()) =~= seq!['^', '[', '\\', 't', '-', '\\', 'r', ' ', ']', '*', '(', '[', '+', '-', ']', '?', '(', '?', ':', '\\', 'd', '+', '\\', '.', '?', '\\', 'd', '*', '|', '\\', '.', '\\', 'd', '+', ')', '(', '?', ':', '[', 'e', 'E', ']', '[', '+', '-', ']', '?', '\\', 'd', '+', ')', '?', ')']) by (compute);
+    assert(written(number_pat()) =~= seq![
+        '^',
+        '[',
+        '\\',
+        't',
+        '-',
+        '\\',
+        'r',
+        ' ',
+        ']',
+        '*',
+        '(',
+        '[',
+        '+',
+        '-',
+        ']',
+        '?',
+        '(',
+        '?',
+        ':',
+        '\\',
+        'd',
+        '+',
+        '\\',
+        '.',
+        '?',
+        '\\',
+        'd',
+        '*',
+        '|',
+        '\\',
+        '.',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '(',
+        '?',
+        ':',
+        '[',
+        'e',
+        'E',
+        ']',
+        '[',
+        '+',
+        '-',
+        ']',
+        '?',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '?',
+        ')',
+    ]) by (compute);
     assert(written(number_pat()) =~= NUMBER@);
     assert(is_read(number_pat(), 2)) by (compute);
     assert(from_start(number_pat())) by (compute);
@@ -72,7 +126,83 @@ pub(in crate::spl) proof fn lemma_alone_written()
         from_start(alone_pat()),
 {
     reveal_strlit(r"^[\t-\r ]*[+-]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\z");
-    assert(written(alone_pat()) =~= seq!['^', '[', '\\', 't', '-', '\\', 'r', ' ', ']', '*', '[', '+', '-', ']', '?', '(', '?', ':', '0', '[', 'x', 'X', ']', '[', '0', '-', '9', 'a', '-', 'f', 'A', '-', 'F', ']', '+', '|', '(', '?', ':', '\\', 'd', '+', '\\', '.', '?', '\\', 'd', '*', '|', '\\', '.', '\\', 'd', '+', ')', '(', '?', ':', '[', 'e', 'E', ']', '[', '+', '-', ']', '?', '\\', 'd', '+', ')', '?', ')', '\\', 'z']) by (compute);
+    assert(written(alone_pat()) =~= seq![
+        '^',
+        '[',
+        '\\',
+        't',
+        '-',
+        '\\',
+        'r',
+        ' ',
+        ']',
+        '*',
+        '[',
+        '+',
+        '-',
+        ']',
+        '?',
+        '(',
+        '?',
+        ':',
+        '0',
+        '[',
+        'x',
+        'X',
+        ']',
+        '[',
+        '0',
+        '-',
+        '9',
+        'a',
+        '-',
+        'f',
+        'A',
+        '-',
+        'F',
+        ']',
+        '+',
+        '|',
+        '(',
+        '?',
+        ':',
+        '\\',
+        'd',
+        '+',
+        '\\',
+        '.',
+        '?',
+        '\\',
+        'd',
+        '*',
+        '|',
+        '\\',
+        '.',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '(',
+        '?',
+        ':',
+        '[',
+        'e',
+        'E',
+        ']',
+        '[',
+        '+',
+        '-',
+        ']',
+        '?',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '?',
+        ')',
+        '\\',
+        'z',
+    ]) by (compute);
     assert(written(alone_pat()) =~= ALONE@);
     assert(is_read(alone_pat(), 2)) by (compute);
     assert(from_start(alone_pat())) by (compute);
@@ -85,7 +215,44 @@ pub(in crate::spl) proof fn lemma_hex_written()
         from_start(hex_pat()),
 {
     reveal_strlit(r"^[\t-\r ]*([+-]?)0[xX]([0-9a-fA-F]+)");
-    assert(written(hex_pat()) =~= seq!['^', '[', '\\', 't', '-', '\\', 'r', ' ', ']', '*', '(', '[', '+', '-', ']', '?', ')', '0', '[', 'x', 'X', ']', '(', '[', '0', '-', '9', 'a', '-', 'f', 'A', '-', 'F', ']', '+', ')']) by (compute);
+    assert(written(hex_pat()) =~= seq![
+        '^',
+        '[',
+        '\\',
+        't',
+        '-',
+        '\\',
+        'r',
+        ' ',
+        ']',
+        '*',
+        '(',
+        '[',
+        '+',
+        '-',
+        ']',
+        '?',
+        ')',
+        '0',
+        '[',
+        'x',
+        'X',
+        ']',
+        '(',
+        '[',
+        '0',
+        '-',
+        '9',
+        'a',
+        '-',
+        'f',
+        'A',
+        '-',
+        'F',
+        ']',
+        '+',
+        ')',
+    ]) by (compute);
     assert(written(hex_pat()) =~= HEX@);
     assert(is_read(hex_pat(), 2)) by (compute);
     assert(from_start(hex_pat())) by (compute);
@@ -98,7 +265,37 @@ pub(in crate::spl) proof fn lemma_address_written()
         from_start(address_pat()),
 {
     reveal_strlit(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z");
-    assert(written(address_pat()) =~= seq!['^', '(', '\\', 'd', '+', ')', '\\', '.', '(', '\\', 'd', '+', ')', '\\', '.', '(', '\\', 'd', '+', ')', '\\', '.', '(', '\\', 'd', '+', ')', '\\', 'z']) by (compute);
+    assert(written(address_pat()) =~= seq![
+        '^',
+        '(',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '\\',
+        '.',
+        '(',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '\\',
+        '.',
+        '(',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '\\',
+        '.',
+        '(',
+        '\\',
+        'd',
+        '+',
+        ')',
+        '\\',
+        'z',
+    ]) by (compute);
     assert(written(address_pat()) =~= ADDRESS@);
     assert(is_read(address_pat(), 2)) by (compute);
     assert(from_start(address_pat())) by (compute);
@@ -111,7 +308,28 @@ pub(in crate::spl) proof fn lemma_plain_written()
         from_start(plain_pat()),
 {
     reveal_strlit(r"^(?:0|-?[1-9]\d*)?\z");
-    assert(written(plain_pat()) =~= seq!['^', '(', '?', ':', '0', '|', '-', '?', '[', '1', '-', '9', ']', '\\', 'd', '*', ')', '?', '\\', 'z']) by (compute);
+    assert(written(plain_pat()) =~= seq![
+        '^',
+        '(',
+        '?',
+        ':',
+        '0',
+        '|',
+        '-',
+        '?',
+        '[',
+        '1',
+        '-',
+        '9',
+        ']',
+        '\\',
+        'd',
+        '*',
+        ')',
+        '?',
+        '\\',
+        'z',
+    ]) by (compute);
     assert(written(plain_pat()) =~= PLAIN@);
     assert(is_read(plain_pat(), 2)) by (compute);
     assert(from_start(plain_pat())) by (compute);
@@ -124,7 +342,58 @@ pub(in crate::spl) proof fn lemma_negative_written()
         from_start(negative_pat()),
 {
     reveal_strlit(r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]0*[1-9a-fA-F])");
-    assert(written(negative_pat()) =~= seq!['^', '[', '\\', 't', '-', '\\', 'r', ' ', ']', '*', '-', '(', '?', ':', '0', '*', '(', '?', ':', '\\', '.', '0', '*', ')', '?', '[', '1', '-', '9', ']', '|', '0', '[', 'x', 'X', ']', '0', '*', '[', '1', '-', '9', 'a', '-', 'f', 'A', '-', 'F', ']', ')']) by (compute);
+    assert(written(negative_pat()) =~= seq![
+        '^',
+        '[',
+        '\\',
+        't',
+        '-',
+        '\\',
+        'r',
+        ' ',
+        ']',
+        '*',
+        '-',
+        '(',
+        '?',
+        ':',
+        '0',
+        '*',
+        '(',
+        '?',
+        ':',
+        '\\',
+        '.',
+        '0',
+        '*',
+        ')',
+        '?',
+        '[',
+        '1',
+        '-',
+        '9',
+        ']',
+        '|',
+        '0',
+        '[',
+        'x',
+        'X',
+        ']',
+        '0',
+        '*',
+        '[',
+        '1',
+        '-',
+        '9',
+        'a',
+        '-',
+        'f',
+        'A',
+        '-',
+        'F',
+        ']',
+        ')',
+    ]) by (compute);
     assert(written(negative_pat()) =~= NEGATIVE@);
     assert(is_read(negative_pat(), 2)) by (compute);
     assert(from_start(negative_pat())) by (compute);
@@ -136,8 +405,106 @@ pub(in crate::spl) proof fn lemma_signed_written()
         is_read(signed_pat(), 2),
         from_start(signed_pat()),
 {
-    reveal_strlit(r"^(?:[\t-\r +.]|-(?:\.|0+(?:\z|[^0-9xX.]|\.0*(?:\z|[^0-9]))|00+[xX]|0[xX]0*(?:\z|[^0-9a-fA-F])))");
-    assert(written(signed_pat()) =~= seq!['^', '(', '?', ':', '[', '\\', 't', '-', '\\', 'r', ' ', '+', '.', ']', '|', '-', '(', '?', ':', '\\', '.', '|', '0', '+', '(', '?', ':', '\\', 'z', '|', '[', '^', '0', '-', '9', 'x', 'X', '.', ']', '|', '\\', '.', '0', '*', '(', '?', ':', '\\', 'z', '|', '[', '^', '0', '-', '9', ']', ')', ')', '|', '0', '0', '+', '[', 'x', 'X', ']', '|', '0', '[', 'x', 'X', ']', '0', '*', '(', '?', ':', '\\', 'z', '|', '[', '^', '0', '-', '9', 'a', '-', 'f', 'A', '-', 'F', ']', ')', ')', ')']) by (compute);
+    reveal_strlit(
+        r"^(?:[\t-\r +.]|-(?:\.|0+(?:\z|[^0-9xX.]|\.0*(?:\z|[^0-9]))|00+[xX]|0[xX]0*(?:\z|[^0-9a-fA-F])))",
+    );
+    assert(written(signed_pat()) =~= seq![
+        '^',
+        '(',
+        '?',
+        ':',
+        '[',
+        '\\',
+        't',
+        '-',
+        '\\',
+        'r',
+        ' ',
+        '+',
+        '.',
+        ']',
+        '|',
+        '-',
+        '(',
+        '?',
+        ':',
+        '\\',
+        '.',
+        '|',
+        '0',
+        '+',
+        '(',
+        '?',
+        ':',
+        '\\',
+        'z',
+        '|',
+        '[',
+        '^',
+        '0',
+        '-',
+        '9',
+        'x',
+        'X',
+        '.',
+        ']',
+        '|',
+        '\\',
+        '.',
+        '0',
+        '*',
+        '(',
+        '?',
+        ':',
+        '\\',
+        'z',
+        '|',
+        '[',
+        '^',
+        '0',
+        '-',
+        '9',
+        ']',
+        ')',
+        ')',
+        '|',
+        '0',
+        '0',
+        '+',
+        '[',
+        'x',
+        'X',
+        ']',
+        '|',
+        '0',
+        '[',
+        'x',
+        'X',
+        ']',
+        '0',
+        '*',
+        '(',
+        '?',
+        ':',
+        '\\',
+        'z',
+        '|',
+        '[',
+        '^',
+        '0',
+        '-',
+        '9',
+        'a',
+        '-',
+        'f',
+        'A',
+        '-',
+        'F',
+        ']',
+        ')',
+        ')',
+        ')',
+    ]) by (compute);
     assert(written(signed_pat()) =~= SIGNED@);
     assert(is_read(signed_pat(), 2)) by (compute);
     assert(from_start(signed_pat())) by (compute);
@@ -346,8 +713,12 @@ pub(in crate::spl) proof fn lemma_plain_leads(t: Text)
     let n = t.len();
     lemma_start_leads(then(both, Sign::Maybe, end), t);
     assert(fits(Pat::Nothing, t, n, n));
-    assert forall|s: nat| #[trigger] fits(head, t, s, n) <==> s < t.len() && '1' <= t[s as int]
-        <= '9' && run_to(Pat::Digit, t, s + 1) == n by {
+    assert forall|s: nat| #[trigger]
+        fits(head, t, s, n) <==> s < t.len() && '1' <= t[s as int] <= '9' && run_to(
+            Pat::Digit,
+            t,
+            s + 1,
+        ) == n by {
         lemma_one_then_fits(one_to_nine(), digits, t, s, n);
         if s < t.len() {
             lemma_few_has(t[s as int]);
@@ -439,7 +810,9 @@ pub(in crate::spl) proof fn lemma_signed_leads(t: Text)
         either(
             just(Pat::End),
             either(
-                just(Pat::Class(true, seq![digits, Item::One('x'), Item::One('X'), Item::One('.')])),
+                just(
+                    Pat::Class(true, seq![digits, Item::One('x'), Item::One('X'), Item::One('.')]),
+                ),
                 point,
             ),
         ),
@@ -504,6 +877,7 @@ pub(in crate::spl) proof fn lemma_signed_leads(t: Text)
             }
         }
         // `0x`, zeros and no hexadecimal digit
+
         lemma_prefix_leads(then(zero, Sign::Many, just(hex)), t, m);
         if t.len() > 2 {
             assert forall|x: nat| x < t.len() && has(zero, t[x as int]) implies !#[trigger] leads(
@@ -527,6 +901,7 @@ pub(in crate::spl) proof fn lemma_signed_leads(t: Text)
             }
         }
         // what the predicate asks
+
         if t.len() > 1 {
             assert(u[0] == t[1]);
             lemma_zero_run(t, 1);
@@ -708,7 +1083,9 @@ pub(in crate::spl) proof fn lemma_hex_walks(t: Text)
             } else {
                 seq![r[0]]
             }
-            &&& t.subrange(at + 2int, to as int) == body.skip(2).take(hex_length(body.skip(2)) as int)
+            &&& t.subrange(at + 2int, to as int) == body.skip(2).take(
+                hex_length(body.skip(2)) as int,
+            )
             &&& walk(hex_pat(), 0, t, fresh(0, 2)) == Some(
                 State { at: to, groups: seq![Some((from, at)), Some((at + 2, to))] },
             )

@@ -567,8 +567,10 @@ pub(in crate::spl) proof fn lemma_address_and_number(a: Text, b: Text, has: spec
     lemma_address_kind(a, has);
     let padded = a.len() > 1 && a[0] == '0' && ascii_digit(a[1]);
     lemma_start(a);
-    assert(sort_number(a)->0 == (read_number(decimal_start(a)->0)->0, decimal_start(a)->0.len()
-        == rest(a).len()));
+    assert(sort_number(a)->0 == (
+        read_number(decimal_start(a)->0)->0,
+        decimal_start(a)->0.len() == rest(a).len(),
+    ));
     let four = octets(a)->0;
     let first = four[0] as int;
     assert(four[0] < 0x10_0000_0000_0000);
@@ -611,7 +613,9 @@ pub(in crate::spl) proof fn lemma_address_and_number(a: Text, b: Text, has: spec
         assert(decimal_start(b)->0 =~= b);
         assert((sort_number(b)->0).0 == read_number(b)->0);
         if value <= 0x7fff_ffff_ffff_ffff {
-            assert(read_number(b) == Some(opentide_semantics::value::Value::Int(value as i64 as int)));
+            assert(read_number(b) == Some(
+                opentide_semantics::value::Value::Int(value as i64 as int),
+            ));
             assert(n == value * unit);
             let v = value as int;
             assert(((2 * first + 1) * half < v * unit <==> first < v) && (2 * first + 1) * half != v
@@ -881,6 +885,7 @@ pub(in crate::spl) proof fn lemma_down_texts(a: Text, b: Text, has: spec_fn(Text
         assert(!(stand_by(x, y, 1, false) is Tied));
     }
     // The first two keys tell an address from all else.
+
     if (x[2] is Missing) != (y[2] is Missing) {
         if octets(a) is Some {
             lemma_address_apart(a, b, has);
@@ -891,8 +896,8 @@ pub(in crate::spl) proof fn lemma_down_texts(a: Text, b: Text, has: spec_fn(Text
         }
         assert(!(stand_by(x, y, 2, false) is Tied));
     }
-    assert forall|i: int| 0 <= i < 4 implies (#[trigger] x[i] is Missing <==> y[i] is Missing)
-        || !(stand_by(x, y, i as nat, false) is Tied) by {
+    assert forall|i: int| 0 <= i < 4 implies (#[trigger] x[i] is Missing <==> y[i] is Missing) || !(
+    stand_by(x, y, i as nat, false) is Tied) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3);
     }
     lemma_down(x, y, 4);
@@ -921,7 +926,8 @@ pub(in crate::spl) proof fn lemma_address_apart(a: Text, b: Text, has: spec_fn(T
         octets(a) is Some,
         octets(b) is None,
     ensures
-        !(one_way(natural_keys(a, goes_on(has))[0], natural_keys(b, goes_on(has))[0], false) is Tied && one_way(
+        !(one_way(natural_keys(a, goes_on(has))[0], natural_keys(b, goes_on(has))[0], false) is Tied
+            && one_way(
             natural_keys(a, goes_on(has))[1],
             natural_keys(b, goes_on(has))[1],
             false,

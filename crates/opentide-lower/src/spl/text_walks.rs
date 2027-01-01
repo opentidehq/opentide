@@ -131,9 +131,8 @@ pub(in crate::spl) proof fn lemma_part(t: Text, i: nat)
             &&& parts.len() >= 1
             &&& whole(parts[0]) is Some <==> i < d && (d == t.len() || t[d as int] == '.')
             &&& i < d && d == t.len() ==> parts == seq![t.subrange(i as int, d as int)]
-            &&& d < t.len() && t[d as int] == '.' ==> parts == seq![
-                t.subrange(i as int, d as int),
-            ] + split(t.skip((d + 1) as int), "."@)
+            &&& d < t.len() && t[d as int] == '.' ==> parts == seq![t.subrange(i as int, d as int)]
+                + split(t.skip((d + 1) as int), "."@)
         }),
 {
     reveal_strlit(".");
@@ -148,8 +147,9 @@ pub(in crate::spl) proof fn lemma_part(t: Text, i: nat)
     }
     let parts = split(u, "."@);
     // a part that goes past the run has what is no digit in it
-    assert forall|p: Text| p.len() > d - i && d < t.len() && t[d as int] != '.' && #[trigger] p[d
-        - i] == t[d as int] implies whole(p) is None by {
+    assert forall|p: Text|
+        p.len() > d - i && d < t.len() && t[d as int] != '.' && #[trigger] p[d - i]
+            == t[d as int] implies whole(p) is None by {
         lemma_leading_all(p);
         assert(has(Pat::Digit, t[d as int]) == false);
     }
@@ -250,7 +250,8 @@ pub(in crate::spl) proof fn lemma_dotted_parts(t: Text, i: nat, k: nat)
                     }
                 }
             }
-            if parts.len() == k && forall|x: int| 0 <= x < k ==> whole(#[trigger] parts[x]) is Some {
+            if parts.len() == k && forall|x: int|
+                0 <= x < k ==> whole(#[trigger] parts[x]) is Some {
                 assert(whole(parts[0]) is Some);
                 assert forall|x: int| 0 <= x < k - 1 implies whole(#[trigger] more[x]) is Some by {
                     assert(parts[x + 1] == more[x]);
@@ -331,7 +332,11 @@ pub(in crate::spl) proof fn lemma_start_walks(b: Pat, t: Text, st: State)
     lemma_once_walks(Pat::Start, b, 0, t, st, st);
 }
 
-pub(in crate::spl) proof fn lemma_behind_blanks_walks(more: Pat, t: Text, g: Seq<Option<(nat, nat)>>)
+pub(in crate::spl) proof fn lemma_behind_blanks_walks(
+    more: Pat,
+    t: Text,
+    g: Seq<Option<(nat, nat)>>,
+)
     ensures
         walk(behind_blanks(more), 0, t, State { at: 0, groups: g }) == walk(
             more,
@@ -408,11 +413,7 @@ pub(in crate::spl) proof fn lemma_hex_tail_walks(t: Text, at: nat, g: Seq<Option
     ensures
         ({
             let digits = then(hex_digits(), Sign::Some, Pat::Nothing);
-            let after = then(
-                Pat::One('0'),
-                Sign::Once,
-                then(ex(), Sign::Once, just(held(digits))),
-            );
+            let after = then(Pat::One('0'), Sign::Once, then(ex(), Sign::Once, just(held(digits))));
             let to = at + 2 + hex_length(t.skip((at + 2) as int));
             &&& to <= t.len()
             &&& walk(after, 1, t, State { at: at, groups: g }) == Some(
@@ -444,7 +445,12 @@ pub(in crate::spl) proof fn lemma_hex_tail_walks(t: Text, at: nat, g: Seq<Option
 }
 
 /// The sign before the digits, which the first group holds.
-pub(in crate::spl) proof fn lemma_hex_sign_walks(t: Text, b: nat, at: nat, g: Seq<Option<(nat, nat)>>)
+pub(in crate::spl) proof fn lemma_hex_sign_walks(
+    t: Text,
+    b: nat,
+    at: nat,
+    g: Seq<Option<(nat, nat)>>,
+)
     requires
         b < t.len(),
         at == b || (at == b + 1 && (t[b as int] == '+' || t[b as int] == '-')),
@@ -458,11 +464,7 @@ pub(in crate::spl) proof fn lemma_hex_sign_walks(t: Text, b: nat, at: nat, g: Se
             let after = then(
                 Pat::One('0'),
                 Sign::Once,
-                then(
-                    ex(),
-                    Sign::Once,
-                    just(held(then(hex_digits(), Sign::Some, Pat::Nothing))),
-                ),
+                then(ex(), Sign::Once, just(held(then(hex_digits(), Sign::Some, Pat::Nothing)))),
             );
             walk(then(held(sign), Sign::Once, after), 0, t, State { at: b, groups: g }) == walk(
                 after,
@@ -611,12 +613,8 @@ pub(in crate::spl) proof fn lemma_power_walks(t: Text, k: nat, g: Seq<Option<(na
         k <= t.len(),
     ensures
         k + power_length(t.skip(k as int)) <= t.len(),
-        walk(
-            then(group(power_pat()), Sign::Maybe, Pat::Nothing),
-            1,
-            t,
-            State { at: k, groups: g },
-        ) == Some(State { at: k + power_length(t.skip(k as int)), groups: g }),
+        walk(then(group(power_pat()), Sign::Maybe, Pat::Nothing), 1, t, State { at: k, groups: g })
+            == Some(State { at: k + power_length(t.skip(k as int)), groups: g }),
 {
     let e = class(seq![Item::One('e'), Item::One('E')]);
     let digits = then(Pat::Digit, Sign::Some, Pat::Nothing);
@@ -642,6 +640,7 @@ pub(in crate::spl) proof fn lemma_power_walks(t: Text, k: nat, g: Seq<Option<(na
         }
     }
     // whether there is a power
+
     lemma_one_leads(e, signed, t, k);
     if marked {
         lemma_maybe_one_leads(plus_minus(), digits, t, d);
