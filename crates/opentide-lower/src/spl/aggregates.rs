@@ -18,6 +18,8 @@ pub(super) struct Aggregates {
     pub after: Vec<(String, Term)>,
     pub columns: Vec<(String, Column)>,
     hidden: Vec<String>,
+    /// Whether they are asked of the last so many rows of a stream.
+    last_rows: bool,
 }
 
 impl Aggregates {
@@ -36,6 +38,53 @@ impl Aggregates {
         self.all.push(Aggregate::new(&name, Agg::Rows).only(meets));
         self.hidden.push(name.clone());
         Term::field(&name, None)
+    }
+
+    /// Whether an aggregate has a value of no row too: a count.
+    // unproved(pending #5244): the rows of a window have no lemma in SPL's proof yet
+    pub(super) fn always(&self, name: &str) -> bool {
+        let says = |a: &Aggregate, key: &str, of: &[&str]| {
+            matches!(
+                crate::form::under(a.draft(), key).map(|j| &j.kind),
+                Some(opentide_mir::Kind::Str(s)) if of.contains(&s.as_str())
+            )
+        };
+        (self.all.iter())
+            .any(|a| says(a, "name", &[name]) && says(a, "agg", &["count", "distinct"]))
+    }
+
+    /// What has its value where it has one, and else what the field had: Splunk writes no nothing
+    /// over a field.
+    // unproved(pending #5244): the rows of a window have no lemma in SPL's proof yet
+    pub(super) fn keep_old(&mut self, name: &str, old: Term, was: Column) {
+        let new = if let Some(at) = self.after.iter().position(|(n, _)| n == name) {
+            self.after.remove(at).1
+        } else {
+            let hidden = format!("$a{}", self.hidden.len());
+            let at = (self.all.iter()).position(|a| {
+                matches!(
+                    crate::form::under(a.draft(), "name").map(|j| &j.kind),
+                    Some(opentide_mir::Kind::Str(n)) if n == name
+                )
+            });
+            let Some(at) = at else {
+                return;
+            };
+            let agg = self.all.remove(at).with("name", hidden.as_str());
+            self.all.insert(at, agg);
+            self.hidden.push(hidden.clone());
+            Term::field(&hidden, None)
+        };
+        let new = Term::call("coalesce", vec![new, old]);
+        self.after.push((name.to_owned(), new));
+        for (n, column) in &mut self.columns {
+            if n == name {
+                if column.kind != was.kind {
+                    column.kind = Kind::Text;
+                }
+                column.list |= was.list;
+            }
+        }
     }
 
     pub(super) fn hidden(&self) -> &[String] {
@@ -107,8 +156,16 @@ impl Lowering<'_> {
     /// The aggregates of a stage; `None` where one of them has no lowering, so
     /// that the stage is a box.
     // unproved(pending #5244)
-    pub(super) fn aggregates(&mut self, items: &[Item], table: &Table) -> Option<Aggregates> {
-        let mut made = Aggregates::default();
+    pub(super) fn aggregates(
+        &mut self,
+        items: &[Item],
+        table: &Table,
+        last_rows: bool,
+    ) -> Option<Aggregates> {
+        let mut made = Aggregates {
+            last_rows,
+            ..Aggregates::default()
+        };
         let mut later: Vec<String> = items.iter().rev().map(same).collect();
         for item in items {
             // One function of one field, written twice, has only its last
@@ -123,9 +180,24 @@ impl Lowering<'_> {
                 );
                 continue;
             }
-            self.aggregate(item.asks.as_ref()?, table, &mut made)?;
+            let asks = item.asks.as_ref()?;
+            if last_rows && self.changes_place(asks, table) {
+                self.guess(item.at.span);
+            }
+            self.aggregate(asks, table, &mut made)?;
         }
         (!made.columns.is_empty()).then_some(made)
+    }
+
+    /// Whether an aggregate of the last so many rows copies one value of a field that may have
+    /// several: which one changes once a row has left the window.
+    // unproved(pending #5244): the rows of a window have no lemma in SPL's proof yet
+    fn changes_place(&self, asks: &Aggregation, table: &Table) -> bool {
+        let copies = matches!(
+            asks.function.to_lowercase().as_str(),
+            "first" | "earliest" | "latest"
+        );
+        copies && matches!(&asks.of, Some(Reads::Name(_, name)) if self.field(name, table).list)
     }
 
     // unproved(pending #5244)
@@ -238,9 +310,17 @@ impl Lowering<'_> {
         let of = read.of.as_ref()?;
         let value = || of.plain();
         let time = of.kind == Kind::Time;
+        // Of the last so many rows it is the value at a place.
+        let word = match word {
+            "p" | "perc" if made.last_rows => "exactperc",
+            word => word,
+        };
         match word {
-            "dc" | "distinct_count" => put(made, each(Agg::Distinct(value()))),
-            "estdc" => put(made, each(Agg::Distinct(value())).estimate(None)),
+            "dc" | "distinct_count" => put(made, each(Agg::Distinct(super::counted::texts(of)))),
+            "estdc" => put(
+                made,
+                each(Agg::Distinct(super::counted::texts(of))).estimate(None),
+            ),
             "sum" => put(made, each(Agg::Sum(value()))),
             "avg" | "mean" => put(made, each(Agg::Avg(value()))),
             "sumsq" => {
@@ -279,10 +359,9 @@ impl Lowering<'_> {
                 }
             }
             "p" | "perc" => {
-                // "If there are more than 1000 distinct values … an
-                // approximation."
+                // Exact of at most 100 values (measured: of the squares of 1 to 101 it is off).
                 let agg = each(Agg::Percentile(value(), p?, Choice::of(Method::Linear)));
-                put(made, agg.estimate(Some(("exact_up_to", int(1000)))));
+                put(made, agg.estimate(Some(("exact_up_to", int(100)))));
             }
             "median" => {
                 // Of whole numbers it is a whole number too, a half upwards.
@@ -315,10 +394,7 @@ impl Lowering<'_> {
                 made.after.push((name.to_owned(), of));
             }
             "values" => {
-                let text = Term::call("cast", vec![value()])
-                    .with("to", "string")
-                    .with("lists", "each");
-                let term = if of.kind == Kind::Text { value() } else { text };
+                let term = super::counted::texts(of);
                 let order = Order(vec![(
                     Term::element("value"),
                     Choice::of(Dir::Asc),

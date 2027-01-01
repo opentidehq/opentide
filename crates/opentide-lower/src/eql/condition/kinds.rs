@@ -46,6 +46,9 @@ use std::cmp::Ordering;
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::told::doubles::{lemma_two_to_above, lemma_two_to_add};
+
 use super::planned::{numbers_in_order, real};
 use super::shape::{
     calculation, divides_by_a_literal, is_minus_zero, literal_of, reads_a_field, written,
@@ -180,29 +183,6 @@ pub(super) fn is_zero(node: &Expr) -> bool {
         None => false,
     }
 }
-
-verus! {
-
-pub(super) proof fn lemma_two_to_add(a: nat, b: nat)
-    ensures
-        two_to(a + b) == two_to(a) * two_to(b),
-    decreases a,
-{
-    if a == 0 {
-        assert(a + b == b);
-        assert(two_to(0) == 1);
-    } else {
-        let before = (a - 1) as nat;
-        lemma_two_to_add(before, b);
-        assert((a + b - 1) as nat == before + b);
-        assert(two_to(a + b) == 2 * two_to(before + b));
-        assert(two_to(a) == 2 * two_to(before));
-        let (x, y) = (two_to(before), two_to(b));
-        assert(2 * (x * y) == (2 * x) * y) by (nonlinear_arith);
-    }
-}
-
-} // verus!
 
 /// Whether a literal is a number that is not whole.
 #[verus_spec(r =>
@@ -354,16 +334,6 @@ pub(super) fn rounded(x: f64) -> Option<i64> {
 }
 
 verus! {
-
-pub(super) proof fn lemma_two_to_above(n: nat)
-    ensures
-        two_to(n) > 0,
-    decreases n,
-{
-    if n > 0 {
-        lemma_two_to_above((n - 1) as nat);
-    }
-}
 
 /// Rounding halves up to no digits after the point is `half_up`.
 proof fn lemma_half_up(bits: u64)

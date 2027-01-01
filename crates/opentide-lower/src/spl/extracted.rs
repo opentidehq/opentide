@@ -66,8 +66,9 @@ use super::filled::own_all;
 use super::filled::{columns_of, is_filled};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    asks_of, cols_of, flows, is_among, is_given, is_row, is_run, lemma_asked, lemma_goes_on_itself,
-    lemma_mapped_flow, lemma_wider_flow, made_flow, names, names_field, rows_in,
+    asks_of, cols_of, flows, is_among, is_given, is_mapped, is_row, is_run, lemma_asked,
+    lemma_goes_on_itself, lemma_mapped_flow, lemma_wider_flow, made_flow, names, names_field,
+    rows_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::held::is_flat;
@@ -1448,18 +1449,27 @@ proof fn lemma_reached_row(
     }
 }
 
+/// The tables alike one that is allowed, each of whose rows is one that is read.
+spec fn read_tables(
+    me: Lowering,
+    cols: Layout,
+    reads: Reads,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, f: Flow|
+        loosely(may)(g, f) && (f.cols == cols ==> forall|i: int|
+            0 <= i < f.rows.len() ==> is_read_row(g, me, cols, reads, #[trigger] f.rows[i]))
+}
+
+/// The table that is read, with the columns that the groups write over kept aside, is one of those.
 #[verifier::spinoff_prover]
-proof fn lemma_extracted_flow(
+proof fn lemma_read_tables(
     me: Lowering,
     from: Table,
     pin: Table,
-    to: Table,
     of: Stage,
-    first: bool,
     inside: Text,
     reads: Reads,
-    terms: Seq<Term>,
-    set: Seq<(Text, formal::Json)>,
     may: spec_fn(Ground, Flow) -> bool,
 )
     requires
@@ -1469,114 +1479,85 @@ proof fn lemma_extracted_flow(
         told_rex(cols_of(from), of, inside),
         told_reads(cols_of(from), reads),
         rex_reads(of, inside) == Some(reads),
-        extracted_from(me, from, pin, reads, group_names(reads.pattern), terms, set, to),
+        pins(from, pin) || pin == from,
     ensures
-        flows(me, to, given(me.whole(), of, first, may)),
+        flows(me, pin, read_tables(me, cols_of(from), reads, may)),
 {
-    hide(command);
-    hide(rex_row);
-    hide(told_reads);
-    hide(rex_reads);
-    hide(row_in_reach);
-    hide(group_value);
+    let (whole, cols) = (me.whole(), cols_of(from));
+    let some = read_tables(me, cols, reads, may);
+    let near = loosely(may);
+    assert(flows(me, pin, near)) by {
+        if pins(from, pin) {
+            lemma_pinned_flow(me, from, pin, may);
+        } else {
+            assert forall|g: Ground, f: Flow| #[trigger]
+                may(g, f) && rows_in(g, whole, f) implies near(g, f) by {
+                assert(flow_alike(f, f));
+            }
+            lemma_wider_flow(me, pin, may, near);
+        }
+    }
+    assert forall|g: Ground, f: Flow| #[trigger] near(g, f) && rows_in(g, whole, f) implies some(
+        g,
+        f,
+    ) by {
+        if f.cols == cols {
+            let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(f, was);
+            assert forall|i: int| 0 <= i < f.rows.len() implies is_read_row(
+                g,
+                me,
+                cols,
+                reads,
+                #[trigger] f.rows[i],
+            ) by {
+                assert(row_alike(f.rows[i], was.rows[i]));
+                assert(in_reach(asks_of(g, whole), cols, of, was.rows[i]));
+                lemma_reached_row(g, me, cols, of, inside, reads, f.rows[i], was.rows[i]);
+            }
+        }
+    }
+    lemma_wider_flow(me, pin, near, some);
+}
+
+/// No key of the order names a column that the groups write.
+#[verifier::spinoff_prover]
+proof fn lemma_extracted_keys(
+    me: Lowering,
+    from: Table,
+    pin: Table,
+    to: Table,
+    reads: Reads,
+    terms: Seq<Term>,
+    set: Seq<(Text, formal::Json)>,
+    some: spec_fn(Ground, Flow) -> bool,
+    made: spec_fn(Ground, Record) -> Record,
+)
+    requires
+        forall|g: Ground, row: Record| #[trigger]
+            made(g, row) == made_at(cols_of(from), reads, set, row),
+        told_reads(cols_of(from), reads),
+        extracted_from(me, from, pin, reads, group_names(reads.pattern), terms, set, to),
+        forall|g: Ground, f: Flow, i: int|
+            #![trigger some(g, f), f.rows[i]]
+            some(g, f) && f.cols == cols_of(from) && 0 <= i < f.rows.len() ==> is_read_row(
+                g,
+                me,
+                cols_of(from),
+                reads,
+                f.rows[i],
+            ),
+    ensures
+        pin.order matches Running::By(keys) ==> forall|g: Ground, row: Record, k: int, n: Text|
+            is_given(me, pin, some, g, row) && 0 <= k < keys@.len() && names_field(
+                (#[trigger] keys@[k]).0.formal(),
+                n,
+            ) ==> column_at(Value::Map(#[trigger] made(g, row)), n) == #[trigger] column_at(
+                Value::Map(row),
+                n,
+            ),
+{
     let names = group_names(reads.pattern);
-    let (whole, cols, after) = (me.whole(), cols_of(from), cols_of(to));
-    // The tables alike one that is allowed, each of whose rows is one that is read.
-    let some = |g: Ground, f: Flow|
-        loosely(may)(g, f) && (f.cols == cols ==> forall|i: int|
-            0 <= i < f.rows.len() ==> is_read_row(g, me, cols, reads, #[trigger] f.rows[i]));
-    assert(me.elements() == Map::<Text, Text>::empty()) by {
-        reveal(flows);
-    }
-    assert(cols.elements == Map::<Text, Text>::empty());
-    assert(flows(me, pin, some)) by {
-        let near = loosely(may);
-        assert(flows(me, pin, near)) by {
-            if pins(from, pin) {
-                lemma_pinned_flow(me, from, pin, may);
-            } else {
-                assert forall|g: Ground, f: Flow| #[trigger]
-                    may(g, f) && rows_in(g, whole, f) implies near(g, f) by {
-                    assert(flow_alike(f, f));
-                }
-                lemma_wider_flow(me, pin, may, near);
-            }
-        }
-        assert forall|g: Ground, f: Flow| #[trigger]
-            near(g, f) && rows_in(g, whole, f) implies some(g, f) by {
-            if f.cols == cols {
-                let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(f, was);
-                assert forall|i: int| 0 <= i < f.rows.len() implies is_read_row(
-                    g,
-                    me,
-                    cols,
-                    reads,
-                    #[trigger] f.rows[i],
-                ) by {
-                    assert(row_alike(f.rows[i], was.rows[i]));
-                    assert(in_reach(asks_of(g, whole), cols, of, was.rows[i]));
-                    lemma_reached_row(g, me, cols, of, inside, reads, f.rows[i], was.rows[i]);
-                }
-            }
-        }
-        lemma_wider_flow(me, pin, near, some);
-    }
-    assert(cols_of(pin) == cols);
-    let values = |g: Ground, row: Record| group_values_at(cols, reads, row);
-    let made = |g: Ground, row: Record| made_at(cols, reads, set, row);
-    assert forall|w: World, here: Scope, i: int|
-        has_plans(w, super::flows::names(me)) && is_row(ground(w), whole, cols, here.row)
-            && is_among(some, ground(w), cols, here.row) && 0 <= i
-            < terms.len() implies #[trigger] worth(
-        w,
-        terms[i],
-        here,
-        values(ground(w), here.row)[i],
-    ) by {
-        let g = ground(w);
-        lemma_among_read(me, cols, reads, some, g, here.row);
-        lemma_read_names(g, me, cols, reads, here.row);
-        assert(stands_at(me, pin, reads, w, here));
-        assert(worth(w, terms[i], here, group_value(cols, reads, here.row, names[i])));
-    }
-    lemma_maps_made(me, pin, to, some, terms, set, None, no_names(), values, made);
-    assert forall|g: Ground, row: Record| is_given(me, pin, some, g, row) implies is_row(
-        g,
-        whole,
-        after,
-        #[trigger] made(g, row),
-    ) by {
-        lemma_among_read(me, cols, reads, some, g, row);
-        lemma_made_is_row(g, me, cols, reads, set, row);
-    }
-    let more = given(whole, of, first, may);
-    assert forall|g: Ground, f: Flow| #[trigger]
-        some(g, f) && f.cols == cols && is_run(me, g) && rows_in(g, whole, f) implies more(
-        g,
-        made_flow(g, made, after, f),
-    ) by {
-        let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(f, was);
-        let r = made_flow(g, made, after, f);
-        assert forall|i: int| 0 <= i < r.rows.len() implies rex_row(
-            asks_of(g, whole),
-            cols,
-            reads.source,
-            reads.pattern,
-            if reads.all {
-                0
-            } else {
-                1
-            },
-            #[trigger] was.rows[i],
-            r.rows[i],
-        ) by {
-            assert(row_alike(f.rows[i], was.rows[i]));
-            assert(is_read_row(g, me, cols, reads, f.rows[i]));
-            assert(r.rows[i] == made(g, f.rows[i]));
-            lemma_made_allowed(g, me, cols, reads, set, f.rows[i], was.rows[i]);
-        }
-        lemma_rex_command(asks_of(g, whole), of, first, inside, reads, was, r);
-    }
+    let cols = cols_of(from);
     if let Running::By(keys) = pin.order {
         assert forall|g: Ground, row: Record, k: int, n: Text|
             is_given(me, pin, some, g, row) && 0 <= k < keys@.len() && names_field(
@@ -1605,6 +1586,192 @@ proof fn lemma_extracted_flow(
             lemma_reads_itself(made(g, row), n);
         }
     }
+}
+
+/// What the groups make of a table that is read is a table that the command gives.
+#[verifier::spinoff_prover]
+proof fn lemma_extracted_given(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    inside: Text,
+    reads: Reads,
+    terms: Seq<Term>,
+    set: Seq<(Text, formal::Json)>,
+    may: spec_fn(Ground, Flow) -> bool,
+    made: spec_fn(Ground, Record) -> Record,
+)
+    requires
+        of.does matches Does::Rex(Some(p)) && p@ == inside,
+        told_rex(cols_of(from), of, inside),
+        told_reads(cols_of(from), reads),
+        rex_reads(of, inside) == Some(reads),
+        exists|pin: Table| #[trigger]
+            extracted_from(me, from, pin, reads, group_names(reads.pattern), terms, set, to),
+        forall|g: Ground, row: Record| #[trigger]
+            made(g, row) == made_at(cols_of(from), reads, set, row),
+    ensures
+        forall|g: Ground, f: Flow| #[trigger]
+            read_tables(me, cols_of(from), reads, may)(g, f) && f.cols == cols_of(from) && is_run(
+                me,
+                g,
+            ) && rows_in(g, me.whole(), f) ==> given(me.whole(), of, first, may)(
+                g,
+                made_flow(g, made, cols_of(to), f),
+            ),
+{
+    hide(command);
+    hide(rex_row);
+    hide(told_reads);
+    hide(rex_reads);
+    let (whole, cols, after) = (me.whole(), cols_of(from), cols_of(to));
+    let some = read_tables(me, cols, reads, may);
+    let more = given(whole, of, first, may);
+    assert forall|g: Ground, f: Flow| #[trigger]
+        some(g, f) && f.cols == cols && is_run(me, g) && rows_in(g, whole, f) implies more(
+        g,
+        made_flow(g, made, after, f),
+    ) by {
+        let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(f, was);
+        let r = made_flow(g, made, after, f);
+        assert forall|i: int| 0 <= i < r.rows.len() implies rex_row(
+            asks_of(g, whole),
+            cols,
+            reads.source,
+            reads.pattern,
+            if reads.all {
+                0
+            } else {
+                1
+            },
+            #[trigger] was.rows[i],
+            r.rows[i],
+        ) by {
+            assert(row_alike(f.rows[i], was.rows[i]));
+            assert(is_read_row(g, me, cols, reads, f.rows[i]));
+            assert(r.rows[i] == made(g, f.rows[i]));
+            lemma_made_allowed(g, me, cols, reads, set, f.rows[i], was.rows[i]);
+        }
+        lemma_rex_command(asks_of(g, whole), of, first, inside, reads, was, r);
+    }
+}
+
+/// Each row that is read is mapped to one with what its groups have, which is a row of the table
+/// after.
+#[verifier::spinoff_prover]
+proof fn lemma_extracted_rows(
+    me: Lowering,
+    from: Table,
+    pin: Table,
+    to: Table,
+    reads: Reads,
+    terms: Seq<Term>,
+    set: Seq<(Text, formal::Json)>,
+    some: spec_fn(Ground, Flow) -> bool,
+    made: spec_fn(Ground, Record) -> Record,
+)
+    requires
+        me.elements() == Map::<Text, Text>::empty(),
+        forall|g: Ground, row: Record| #[trigger]
+            made(g, row) == made_at(cols_of(from), reads, set, row),
+        extracted_from(me, from, pin, reads, group_names(reads.pattern), terms, set, to),
+        forall|g: Ground, f: Flow, i: int|
+            #![trigger some(g, f), f.rows[i]]
+            some(g, f) && f.cols == cols_of(from) && 0 <= i < f.rows.len() ==> is_read_row(
+                g,
+                me,
+                cols_of(from),
+                reads,
+                f.rows[i],
+            ),
+    ensures
+        forall|p: opentide_semantics::module::Plan| #[trigger]
+            crate::made::says_plan(to.plan.formal(), p) ==> is_mapped(me, pin, to, some, made, p),
+        forall|g: Ground, row: Record|
+            is_given(me, pin, some, g, row) ==> is_row(
+                g,
+                me.whole(),
+                cols_of(to),
+                #[trigger] made(g, row),
+            ),
+{
+    hide(told_reads);
+    hide(row_in_reach);
+    hide(group_value);
+    let names = group_names(reads.pattern);
+    let (whole, cols, after) = (me.whole(), cols_of(from), cols_of(to));
+    let values = |g: Ground, row: Record| group_values_at(cols, reads, row);
+    assert forall|w: World, here: Scope, i: int|
+        has_plans(w, super::flows::names(me)) && is_row(ground(w), whole, cols, here.row)
+            && is_among(some, ground(w), cols, here.row) && 0 <= i
+            < terms.len() implies #[trigger] worth(
+        w,
+        terms[i],
+        here,
+        values(ground(w), here.row)[i],
+    ) by {
+        let g = ground(w);
+        lemma_among_read(me, cols, reads, some, g, here.row);
+        lemma_read_names(g, me, cols, reads, here.row);
+        assert(stands_at(me, pin, reads, w, here));
+        assert(worth(w, terms[i], here, group_value(cols, reads, here.row, names[i])));
+    }
+    lemma_maps_made(me, pin, to, some, terms, set, None, no_names(), values, made);
+    assert forall|g: Ground, row: Record| is_given(me, pin, some, g, row) implies is_row(
+        g,
+        whole,
+        after,
+        #[trigger] made(g, row),
+    ) by {
+        lemma_among_read(me, cols, reads, some, g, row);
+        lemma_made_is_row(g, me, cols, reads, set, row);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_extracted_flow(
+    me: Lowering,
+    from: Table,
+    pin: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    inside: Text,
+    reads: Reads,
+    terms: Seq<Term>,
+    set: Seq<(Text, formal::Json)>,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        flows(me, from, may),
+        reached(me.whole(), cols_of(from), of, may),
+        of.does matches Does::Rex(Some(p)) && p@ == inside,
+        told_rex(cols_of(from), of, inside),
+        told_reads(cols_of(from), reads),
+        rex_reads(of, inside) == Some(reads),
+        extracted_from(me, from, pin, reads, group_names(reads.pattern), terms, set, to),
+    ensures
+        flows(me, to, given(me.whole(), of, first, may)),
+{
+    hide(command);
+    hide(told_reads);
+    hide(rex_reads);
+    hide(row_in_reach);
+    let (whole, cols) = (me.whole(), cols_of(from));
+    let some = read_tables(me, cols, reads, may);
+    assert(me.elements() == Map::<Text, Text>::empty()) by {
+        reveal(flows);
+    }
+    assert(cols.elements == Map::<Text, Text>::empty());
+    lemma_read_tables(me, from, pin, of, inside, reads, may);
+    assert(cols_of(pin) == cols);
+    let made = |g: Ground, row: Record| made_at(cols, reads, set, row);
+    lemma_extracted_rows(me, from, pin, to, reads, terms, set, some, made);
+    let more = given(whole, of, first, may);
+    lemma_extracted_given(me, from, to, of, first, inside, reads, terms, set, may, made);
+    lemma_extracted_keys(me, from, pin, to, reads, terms, set, some, made);
     lemma_mapped_flow(me, pin, to, made, some, more);
 }
 
