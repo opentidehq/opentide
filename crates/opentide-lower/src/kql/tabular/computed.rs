@@ -405,6 +405,7 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
+        later: Vec::new(),
         shown: same_names(&of.shown),
     }
 }
@@ -594,6 +595,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
             shown: BTreeSet::new(),
         }
     }
