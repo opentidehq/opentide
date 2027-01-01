@@ -85,12 +85,6 @@ use crate::told::rows::{
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_each, worth};
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a function is one of the two.

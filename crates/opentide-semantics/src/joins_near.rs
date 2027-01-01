@@ -124,8 +124,8 @@ proof fn matched_below(
         all_of(matched(left, right, left_keys, right_keys, condition, i, at), below(right.len())),
 {
     hide(share);
-    assert forall|j: int| 0 <= j < right.len() implies all(
-        #[trigger] seq![j],
+    assert forall|one: Seq<int>| one.len() == 1 && 0 <= one[0] < right.len() implies #[trigger] all(
+        one,
         below(right.len()),
     ) by {
         reveal(all);

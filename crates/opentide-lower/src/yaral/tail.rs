@@ -20,8 +20,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
+use super::carried::under;
 use super::clauses::written_of;
 use super::compare::one_of_reference;
+use super::exists::ROW;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value};
 use super::fields::{self, Raw, Source, Step};
@@ -31,9 +33,9 @@ use super::fits::{grows, proved_in};
 use super::meaning::stages::after::{is_kept_field, sorts};
 #[cfg(verus_keep_ghost)]
 use super::page::{
-    dedup_step, is_the_order, lemma_grows_aside, lemma_limits_on, lemma_one_key_more,
-    lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered, no_repeated_key,
-    order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
+    dedup_step, first_or_last, is_missing_place, is_the_order, lemma_grows_aside, lemma_limits_on,
+    lemma_one_key_more, lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered,
+    no_repeated_key, order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::{
@@ -377,6 +379,12 @@ impl Lowering<'_, '_> {
         }
         if ctx == Ctx::Above {
             self.keep_joined(&mut steps);
+            if parts.select.is_empty() {
+                let place = self.session.place(parts.at);
+                if let Some(own) = self.beside_tables() {
+                    self.shown_alone(own, place, &mut steps);
+                }
+            }
         }
         steps
     }
@@ -410,6 +418,44 @@ impl Lowering<'_, '_> {
             per.push(self.value(part, ctx, 0));
         }
         per
+    }
+
+    /// A search of events beside data tables, with no `select`, shows the fields of its
+    /// event under their own names, and the columns of the table that it reads: "the results
+    /// reference the data table rows that are linked to the matching events" (UDM search). So
+    /// the event's columns under its variable go, and of what `unselect` lists a field of the
+    /// event goes by its own name. One step does both, after what `export` writes, and once all
+    /// that the query reads is read.
+    // unproved(pending #5246)
+    fn shown_alone(&self, own: usize, at: ByteSpan, steps: &mut Vec<(After, ByteSpan)>) {
+        let prefix = under(&self.inputs[own], "");
+        let mut names = BTreeSet::new();
+        // Where the step stands without an `unselect`: before the options' boxes.
+        let mut place = steps
+            .iter()
+            .position(|(step, _)| matches!(step, After::Option(_) | After::Suppression(_)))
+            .unwrap_or(steps.len());
+        let mut span = at;
+        let mut i = 0;
+        while i < steps.len() {
+            let (After::Unselect(listed), said) = &steps[i] else {
+                i += 1;
+                continue;
+            };
+            let bare = listed
+                .iter()
+                .map(|name| name.strip_prefix(&prefix).unwrap_or(name).to_owned());
+            names.extend(bare);
+            (place, span) = (i, *said);
+            steps.remove(i);
+        }
+        for input in 0..self.inputs.len() {
+            let made = under(&self.inputs[input], ROW);
+            let columns = self.under_name(input, at).into_iter().map(|(name, _)| name);
+            names.extend(columns.filter(|name| input == own || *name == made));
+        }
+        let names = names.into_iter().collect();
+        steps.insert(place.min(steps.len()), (After::Unselect(names), span));
     }
 
     /// Says of each write which of its columns a join has made: after all that
@@ -905,10 +951,10 @@ impl Lowering<'_, '_> {
                 proof_decl! { let ghost made = term; }
                 let dir = if *down { Dir::Desc } else { Dir::Asc };
                 cut.0
-                    .push((term.again(), Choice::of(dir), Choice::of(Place::Last)));
+                    .push((term.again(), Choice::of(dir), self.missing_place(*down)));
                 order
                     .0
-                    .push((term, Choice::of(dir), Choice::of(Place::Last)));
+                    .push((term, Choice::of(dir), self.missing_place(*down)));
                 proof! {
                     if proved {
                         let one = section.by@[i as int];
@@ -972,6 +1018,23 @@ impl Lowering<'_, '_> {
             n += 1;
         }
         cut
+    }
+
+    /// Where a value that is missing stands in a key of `order`: last where the greatest
+    /// comes first. In an ascending order no page says it (open `missing_order`): first, as
+    /// GoogleSQL has it, or last.
+    #[verus_spec(r =>
+        ensures
+            is_missing_place(self.profile.says().language, r.formal(), down),
+    )]
+    fn missing_place(&self, down: bool) -> Choice<Place> {
+        if down {
+            return Choice::of(Place::Last);
+        }
+        let why = self.profile.unknown("missing_order");
+        let r = Choice::open(&why, Place::First, Place::Last);
+        proof! { assert(first_or_last(why) == r.formal()); }
+        r
     }
 
     /// `select` and `unselect`.

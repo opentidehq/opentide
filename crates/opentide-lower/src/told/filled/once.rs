@@ -24,11 +24,6 @@ use crate::form::{Term, Value as _};
 use crate::made::{call_json, lemma_one, lemma_there, lemma_under, one, plainly, says_term};
 use crate::told::{lemma_each, worth};
 
-/// The names of keys and functions, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What an object that calls a function is read as, where it has no key that

@@ -26,9 +26,17 @@ use crate::form::Value as _;
 use crate::form::{Predicate, Term};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
+use crate::kql::captured::regex::{lemma_regex_walks, test_says, walks_regex};
+#[cfg(verus_keep_ghost)]
+use crate::kql::captured::{
+    all_apart, lemma_are_apart, lemma_regex_parsed, walks_parse, written_regex,
+};
+#[cfg(verus_keep_ghost)]
 use crate::kql::captured::{has_mark, hidden, lemma_mark_read};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::Asked;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::parsed::regex_covered;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::parsed::{
     regex_case, regex_count, regex_flags, regex_front, regex_group, regex_of, regex_other,
@@ -56,8 +64,10 @@ use crate::kql::scalar::Row;
 use crate::kql::texts::first_group;
 use crate::kql::texts::groups;
 #[cfg(verus_keep_ghost)]
+use crate::kql::texts::groups_counted;
+#[cfg(verus_keep_ghost)]
 use crate::kql::texts::reads::{lemma_comes_through, lemma_text_worth, texts};
-use crate::kql::tree::{Parse, Piece};
+use crate::kql::tree::{Expr, Parse, Piece};
 use crate::kql::types::{Table, Type};
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, cases_say, each, each_says, says, says_term, terms_say};
@@ -101,6 +111,10 @@ use opentide_semantics::words::TextSide;
 /// Kusto refuses or that is not read.
 #[verus_spec(r =>
     ensures
+        regex_covered(parts@, flags@) && parts@.len() < 0x1_0000_0000 && (forall|i: int|
+            0 <= i < parts@.len() ==> (#[trigger] parts@[i] matches Piece::Text(t) ==> groups_counted(
+                t@,
+            ) matches Some(many) && many < 0x8000_0000)) ==> r is Some,
         r matches Some(made) ==> {
             &&& made.0.text@ == regex_of(parts@, flags@)
             &&& made.0.case == regex_case(flags@)
@@ -149,6 +163,12 @@ fn pattern(parts: &[Piece], flags: &str) -> Option<(Written, Vec<i64>)> {
     while i < marks.len() {
         let flag = marks[i];
         if !matches!(flag, 'i' | 'm' | 's' | 'U' | 'u' | 'x' | 'R') {
+            proof! {
+                reveal_strlit("imsUuxR");
+                let all = "imsUuxR"@;
+                assert(all =~= seq!['i', 'm', 's', 'U', 'u', 'x', 'R']);
+                assert(!all.contains(flags@[i as int]));
+            }
             return None;
         }
         proof! {
@@ -209,6 +229,10 @@ fn pattern(parts: &[Piece], flags: &str) -> Option<(Written, Vec<i64>)> {
             n <= parts@.len(),
             text@ == regex_front(flags@) + regex_parts(parts@, n as nat),
             number == regex_count(parts@, n as nat),
+            regex_covered(parts@, flags@) && parts@.len() < 0x1_0000_0000 && (forall|i: int|
+                0 <= i < parts@.len() ==> (#[trigger] parts@[i] matches Piece::Text(t) ==> groups_counted(
+                    t@,
+                ) matches Some(many) && many < 0x8000_0000)) ==> number <= n * 0x8000_0000,
             names_texts(columns@, parts@.take(n as int)),
             numbers@.len() == columns@.len(),
             forall|i: int|
@@ -295,21 +319,78 @@ const fn group_of(ty: Type) -> Option<&'static str> {
 #[verus_verify]
 impl Kql<'_> {
     /// `parse kind=regex`, and a `parse` with flags that is not, which Kusto refuses.
-    // unproved(pending #5243): that the terms and rows are what `parsed::parses_regex` says
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            of.regex || of.flags@.len() > 0,
+        ensures
+            walks_parse(*old(self), table, *final(self), r, *of),
+    )]
     pub(super) fn parsed_by_regex(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
-        let made = of.regex.then(|| pattern(&of.parts, &of.flags)).flatten();
-        let (Some(column), Some((written, numbers))) = (&of.of, made) else {
-            return self.unparsed(table, of, at);
+        proof_decl! { let ghost (k, from) = (*self, table); }
+        let made = if of.regex {
+            pattern(&of.parts, &of.flags)
+        } else {
+            None
         };
-        if !are_apart(&written.columns) {
-            return self.unparsed(table, of, at);
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if let (Some(column), Some((written, numbers))) = (&of.of, &made) {
+            if are_apart(&written.columns) {
+                let r = self.parsed_by_pattern(table, of, column, written, numbers);
+                proof! { lemma_regex_parsed(k, from, *self, r, *of); }
+                return r;
+            }
         }
+        let r = self.unparsed(table, of, at);
+        proof! {
+            if of.of is Some && of.regex && written_regex(*of) && regex_covered(of.parts@, of.flags@)
+                && all_apart(named(of.parts@)) {
+                lemma_are_apart(made->Some_0.0.columns@, of.parts@);
+            }
+            lemma_regex_parsed(k, from, *self, r, *of);
+        }
+        r
+    }
+
+    /// The same by an expression that is written.
+    #[verus_spec(r =>
+        requires
+            of.of == Some(*column),
+            names_texts(written.columns@, of.parts@),
+            written.text@ == regex_of(of.parts@, of.flags@),
+            written.case == regex_case(of.flags@),
+            numbers@.len() == written.columns@.len(),
+            forall|i: int|
+                0 <= i < of.parts@.len() && #[trigger] of.parts@[i] is Column ==> numbers@[named(
+                    of.parts@.take(i),
+                ).len() as int] == regex_count(of.parts@, i as nat) + 1,
+        ensures
+            walks_regex(*old(self), table, *final(self), r, *of),
+    )]
+    fn parsed_by_pattern(
+        &mut self,
+        table: Table,
+        of: &Parse,
+        column: &Expr,
+        written: &Written,
+        numbers: &[i64],
+    ) -> Table {
+        proof_decl! { let ghost (k, from) = (*self, table); }
         let mut row = Row::of(&table);
-        let (term, ty) = self.term(column, &mut row);
+        proof_decl! { let ghost row0 = row; }
+        let made = self.term(column, &mut row);
+        proof_decl! { let ghost (row1, was) = (row, made); }
+        let (term, ty) = made;
         let text = self.converted(term, ty, Type::Str);
-        let (fits, set) = self.regex_columns(&written, &numbers, &text);
-        with_columns(table, of.only, fits, set, &written.columns)
+        let (fits, set) = self.regex_columns(written, numbers, &text);
+        proof_decl! { let ghost (test, sets) = (fits, set@); }
+        let r = with_columns(table, of.only, fits, set, &written.columns);
+        proof! {
+            lemma_regex_walks(k, from, row0, *self, row1, *of, *column, was, text, test, sets, written.columns@, r);
+        }
+        r
     }
 
     /// The test of a text, and the columns that it gives: each term and each part of the
@@ -361,6 +442,8 @@ impl Kql<'_> {
                 i <= written.columns@.len(),
                 numbers@.len() == written.columns@.len(),
                 set@.len() == i,
+                whole@.len() > 0,
+                test_says(written.text@, written.case, *text, whole@[0]),
                 whole@.len() == 1 + typed_before(written.columns@, i as int),
                 forall|c: int| 0 <= c < i ==> {
                     &&& (#[trigger] set@[c]).0@ == written.columns@[c].0@
@@ -475,7 +558,7 @@ impl Kql<'_> {
             }
             proof! {
                 assert(set@.drop_last() =~= before);
-                assert forall|c: int| 0 <= c < i implies set@[c] == before[c] by {}
+                assert forall|c: int| 0 <= c < i implies set@[c] == #[trigger] before[c] by {}
                 assert forall|c: int| 0 <= c < i && (#[trigger] written.columns@[c]).1 != Type::Str && numbers@[c] >= 0
                     implies whole@[1 + typed_before(written.columns@, c)] == held[1 + typed_before(written.columns@, c)] by {}
             }
@@ -511,7 +594,7 @@ verus! {
 
 /// Whether the test of a row is all of `whole`, in which each column of another type has
 /// the part that says that its value is there.
-pub(super) open spec fn tells_test(
+pub(in crate::kql) open spec fn tells_test(
     rows: RowsSay,
     pattern: Text,
     case: Case,
@@ -522,6 +605,7 @@ pub(super) open spec fn tells_test(
     whole: Seq<Predicate>,
 ) -> bool {
     &&& all_hold(r, whole)
+    &&& test_says(pattern, case, text, whole[0])
     &&& whole.len() == 1 + typed_before(columns, columns.len() as int)
     &&& forall|c: int|
         0 <= c < columns.len() && (#[trigger] columns[c]).1 != Type::Str && numbers[c] >= 0
@@ -537,7 +621,7 @@ pub(super) open spec fn tells_test(
 }
 
 /// Whether a predicate is all of some, the only one by itself.
-pub(super) open spec fn all_hold(r: Predicate, whole: Seq<Predicate>) -> bool {
+pub(in crate::kql) open spec fn all_hold(r: Predicate, whole: Seq<Predicate>) -> bool {
     if whole.len() == 1 {
         r == whole[0]
     } else {
@@ -547,7 +631,7 @@ pub(super) open spec fn all_hold(r: Predicate, whole: Seq<Predicate>) -> bool {
 }
 
 /// How many of the first `n` columns are no `string`.
-pub(super) open spec fn typed_before(columns: Seq<(String, Type)>, n: int) -> int
+pub(in crate::kql) open spec fn typed_before(columns: Seq<(String, Type)>, n: int) -> int
     decreases n,
 {
     if n <= 0 {
@@ -579,12 +663,12 @@ proof fn lemma_typed_more(columns: Seq<(String, Type)>, i: int)
 }
 
 /// A text without the white space at its ends.
-pub(super) open spec fn trimmed_may(may: Comes) -> Comes {
+pub(in crate::kql) open spec fn trimmed_may(may: Comes) -> Comes {
     mapped(may, |v: Value| Value::Str(trimmed_back(trimmed_front(meant(v)))))
 }
 
 /// What a column of another type reads of a text: its group, trimmed and converted.
-pub(super) open spec fn read_of(
+pub(in crate::kql) open spec fn read_of(
     q: Asked,
     f: Fate<Value>,
     pattern: Text,
@@ -597,7 +681,7 @@ pub(super) open spec fn read_of(
 
 /// What a column of a row gives, where the row is marked with whether it has a match: a
 /// `string` column its group or `""`; another its value or nothing.
-pub(super) open spec fn gives_column(
+pub(in crate::kql) open spec fn gives_column(
     rows: RowsSay,
     pattern: Text,
     case: Case,
@@ -630,7 +714,7 @@ pub(super) open spec fn gives_column(
 }
 
 /// Whether a part of the test says that a column's value is there.
-pub(super) open spec fn has_value(
+pub(in crate::kql) open spec fn has_value(
     rows: RowsSay,
     pattern: Text,
     case: Case,
@@ -955,6 +1039,7 @@ proof fn lemma_trimmed(e: Env, v: Value)
     reveal(call);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_trim_function(e: Env, s: Text, inner: spec_fn(int, Value) -> Fate<Value>)
     ensures
         function(
@@ -964,8 +1049,6 @@ proof fn lemma_trim_function(e: Env, s: Text, inner: spec_fn(int, Value) -> Fate
             inner,
         ) == Ok::<Value, Stop>(Value::Str(trimmed_back(trimmed_front(s)))),
 {
-    hide(trimmed_start);
-    hide(trimmed_end);
     assert forall|of: spec_fn(char) -> bool|
         (forall|c: char| #[trigger] of(c) == unicode_space(c)) implies #[trigger] trimmed_end(
         trimmed_start(s, of),

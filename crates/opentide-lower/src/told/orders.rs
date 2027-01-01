@@ -57,7 +57,7 @@ pub proof fn lemma_turned_twice<T>(of: Seq<T>, first: Seq<int>, then: Seq<int>)
         assert(first[then[i]] != first[then[j]]);
     }
     assert(turned(of, both) =~= turned(turned(of, first), then)) by {
-        assert forall|i: int| 0 <= i < both.len() implies of[both[i]] == turned(
+        assert forall|i: int| 0 <= i < both.len() implies of[both[i]] == #[trigger] turned(
             turned(of, first),
             then,
         )[i] by {
@@ -156,7 +156,8 @@ pub proof fn lemma_turned_same<T>(of: Seq<T>, order: Seq<int>)
         }
         lemma_turned_same(fewer, rest);
         assert(turned(fewer, rest) =~= to.remove(last)) by {
-            assert forall|i: int| 0 <= i < rest.len() implies fewer[rest[i]] == to[i] by {
+            assert forall|i: int| 0 <= i < rest.len() implies fewer[rest[i]]
+                == #[trigger] to[i] by {
                 assert(0 <= order[i] < of.len() && order[i] != order[last]);
             }
         }
@@ -210,7 +211,7 @@ pub proof fn lemma_same_turned<T>(of: Seq<T>, to: Seq<T>) -> (order: Seq<int>)
             }
         }
         assert(turned(of, order) =~= to) by {
-            assert forall|i: int| 0 <= i < to.len() implies of[order[i]] == to[i] by {
+            assert forall|i: int| 0 <= i < to.len() implies of[order[i]] == #[trigger] to[i] by {
                 if i < last {
                     assert(0 <= rest[i] < fewer.len());
                     assert(turned(fewer, rest)[i] == to.remove(last)[i]);

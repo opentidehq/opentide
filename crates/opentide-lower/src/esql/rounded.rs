@@ -56,7 +56,7 @@ use crate::told::{asks, worth};
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 /// Letters that the names of roundings are told apart by.
 proof fn reveal_roundings()

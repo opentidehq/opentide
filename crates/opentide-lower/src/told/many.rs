@@ -28,12 +28,6 @@ use crate::made::{each as each_term, lemma_read, lemma_read_term, put_in, terms_
 #[cfg(verus_keep_ghost)]
 use crate::words::Dialect;
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- One of several
@@ -69,7 +63,7 @@ pub proof fn lemma_one_of_several(
         p matches means::Predicate::Open(o) && o.id == id && (o.candidates matches Some(ps)
             && each_says(of, ps)),
 {
-    spelled!["all" "any" "not" "settle" "lit" "present" "truth" "some" "every" "test" "open" "id" "reason"];
+    letters!["all" "any" "not" "settle" "lit" "present" "truth" "some" "every" "test" "open" "id" "reason"];
     let deep = lemma_read(j, p);
     reveal(form::predicate_form);
     reveal(says);
@@ -113,7 +107,7 @@ pub proof fn lemma_one_term_of_several(j: formal::Json, id: Text, of: Seq<Term>,
             == of.len() && forall|i: int|
             0 <= i < of.len() ==> says_term((#[trigger] of[i]).formal(), xs[i])),
 {
-    spelled!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
+    letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
         "box" "open" "id" "reason"];
     let deep = lemma_read_term(j, x);
     reveal(form::term_form);
@@ -266,7 +260,7 @@ pub proof fn lemma_is_call(
         x matches means::Term::Call(f, xs, l) && l == lists && terms_say(each_term(args), xs)
             && says_function(j, f),
 {
-    spelled!["field" "const" "call" "args" "lists" "each"];
+    letters!["field" "const" "call" "args" "lists" "each"];
     let deep = lemma_read_term(j, x);
     reveal(form::term_form);
     reveal(says_term);
@@ -322,7 +316,7 @@ pub proof fn lemma_plain_names(name: Text, args: formal::Json, f: means::Functio
         name == "list_concat"@ ==> f is ListConcat,
         name == "join"@ ==> f is Join,
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff" "date_part" "format_time" "parse_time" "format_number" "parse_json" "to_json" "get" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "args"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff" "date_part" "format_time" "parse_time" "format_number" "parse_json" "to_json" "get" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "args"];
     reveal(says_function);
     reveal(form::function_form);
     reveal_with_fuel(member, 3);
@@ -384,7 +378,7 @@ pub proof fn lemma_every_match(j: formal::Json, pattern: Text, f: means::Functio
     ensures
         f == every_match(pattern),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "pattern" "dialect" "case" "all" "flags" "group" "no_match" "max" "pcre" "exact"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "pattern" "dialect" "case" "all" "flags" "group" "no_match" "max" "pcre" "exact"];
     reveal(says_function);
     reveal(form::function_form);
     reveal(form::capture_form);

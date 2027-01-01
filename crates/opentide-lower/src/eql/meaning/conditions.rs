@@ -8,6 +8,13 @@
 //! event read differently under `not`, `or` and `== true`.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use super::constants::known_constant;
 #[cfg(verus_keep_ghost)]
@@ -1862,13 +1869,17 @@ pub open spec fn is_twice(whole: Expr, side: Expr) -> bool {
 
 /// The kind of number an expression gives, as a list takes it.
 pub ghost enum Kind {
+    /// A whole number: an `int` or a `long`.
     Whole,
+    /// A number of a `float` field, or computed from one and no `double`.
     Float,
+    /// A `double`.
     Double,
     /// The mapping of a field would say.
     Unknown,
 }
 
+/// The kind of number a value of a type is; other types leave it unknown.
 pub open spec fn kind_of_type(ty: Ty) -> Kind {
     match ty {
         Ty::Int | Ty::Long => Kind::Whole,

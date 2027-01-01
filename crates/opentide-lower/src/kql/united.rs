@@ -2951,8 +2951,10 @@ proof fn lemma_union_alike(
     ensures
         same_columns(unioned(q, a, inner, tags), unioned(q, b, inner, tags)),
 {
-    assert forall|i: int| 0 <= i < a.len() implies columns_in(a)[i] == columns_in(b)[i] && a[i].open
-        == b[i].open by {
+    assert forall|i: int|
+        #![trigger columns_in(a)[i]]
+        #![trigger columns_in(b)[i]]
+        0 <= i < a.len() implies columns_in(a)[i] == columns_in(b)[i] && a[i].open == b[i].open by {
         assert(same_columns(a[i], b[i]));
     }
     assert(columns_in(a) =~= columns_in(b));

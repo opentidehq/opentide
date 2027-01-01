@@ -1,0 +1,1 @@
+- **A PowerQuery subquery on a field that `let` overwrote is unknown** ([#6135](https://github.com/opentidehq/opentide/issues/6135)). `opentide explain query` said that it matches nothing, but SentinelOne tests the field's stored value.

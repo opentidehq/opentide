@@ -90,10 +90,6 @@ use crate::told::{
 };
 use crate::words::{JoinKind, MissingKey, Place};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // A plan that reads a named plan.
@@ -1211,7 +1207,7 @@ proof fn lemma_order_has(s: Seq<int>, n: nat, one: int)
     assert(s.no_duplicates());
     s.unique_seq_to_set();
     assert(s.to_set().subset_of(below)) by {
-        assert forall|x: int| s.to_set().contains(x) implies below.contains(x) by {
+        assert forall|x: int| s.to_set().contains(x) implies #[trigger] below.contains(x) by {
             let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
             assert(0 <= s[i] < n);
         }
@@ -1430,7 +1426,8 @@ pub(in crate::eql) proof fn lemma_reads_until(
             assert(a[i] == ev[k]);
         }
         assert forall|i: int| 0 <= i < b.len() implies id_of((#[trigger] b[i]).row) is Str by {
-            let k = choose|k: int| 0 <= k < ev.len() && b[0] == ev[k] && is_first_start(log, q, k);
+            let k = choose|k: int|
+                0 <= k < ev.len() && b[0] == #[trigger] ev[k] && is_first_start(log, q, k);
             assert(b[i] == ev[k]);
         }
         lemma_but_for(r.formal(), ends.formal(), first.formal(), p, w, at, a, b);
@@ -1455,7 +1452,7 @@ pub(in crate::eql) proof fn lemma_reads_until(
         assert forall|i: int| 0 <= i < ev.len() implies #[trigger] places(i) == want(i) by {
             if b.len() > 0 {
                 let k = choose|k: int|
-                    0 <= k < ev.len() && b[0] == ev[k] && is_first_start(log, q, k);
+                    0 <= k < ev.len() && b[0] == #[trigger] ev[k] && is_first_start(log, q, k);
                 if i != k {
                     assert(are_apart(log));
                     assert(log.events[i].behind != log.events[k].behind) by {

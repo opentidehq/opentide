@@ -40,12 +40,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 // The field that a condition reads.
 /// A field that an expression reads; none where it reads none, or has a macro or a name with
 /// points where it might be.
