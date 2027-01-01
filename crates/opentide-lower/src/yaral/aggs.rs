@@ -30,7 +30,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{
-    all_tables, for_sets, has_one_of, is_left_out, is_open_of, is_shared_open, is_table_input, kept_sets,
+    all_tables, for_sets, has_one_of, is_left_out, is_of_two, is_only, is_open_of, is_read, is_second, are_both, is_beside, reads_column, was_read, skips_zeros, lemma_both, lemma_column_read, lemma_beside, adds_greatest, adds_upper_median, lemma_second_aside, lemma_read_from, is_past_half, is_shared_open, is_table_input, kept_sets,
     left_sides, lemma_always, lemma_each_shared, lemma_is_open, lemma_one_set, lemma_one_taken,
     lemma_read_more, lemma_there_or_value, owned, read_by, says_left_out, shared, shared_have_ids,
     shared_there, there_is, worth_json, agg_column, all_covered, cut_down, half_more, is_moment, lemma_cut, lemma_either,
@@ -90,6 +90,12 @@ use crate::form::{
 use crate::eql::value::decimal;
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
+verus! {
+
+/// The percentile just past 50: the bits of `50.000_001`.
+pub(super) const PAST_HALF: u64 = 0x4049_0000_0863_7bd0;
+
+} // verus!
 /// The functions that make one value of many rows.
 pub(super) const AGGREGATES: &[&str] = &[
     "array",
@@ -1101,6 +1107,8 @@ impl Lowering<'_, '_> {
     /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
     #[verus_spec(r =>
         ensures
+            r is Some == skips_zeros(name@, args@),
+            final(self).aggregating == old(self).aggregating,
             args@.len() == 1 ==> r is None && *final(self) == *old(self),
     )]
     fn ignoring_zeros(
@@ -1236,9 +1244,16 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
-    /// The second aggregate of a function, of the rows that its first one reads.
-    // unproved(pending #5246)
+    /// The second aggregate of a function, of the rows that its first one reads: `made` with,
+    /// as its condition, that the value is no zero to be skipped and that the row is none left
+    /// out for an absent event, the two of which there are ([`is_second`]).
+    #[verus_spec(r =>
+        ensures
+            final(self).aggregating == old(self).aggregating,
+            is_second(*final(self), name@, args@, made.formal(), r.formal()),
+    )]
     fn second_only(
         &mut self,
         name: &str,
@@ -1246,61 +1261,165 @@ impl Lowering<'_, '_> {
         made: Aggregate,
         place: ByteSpan,
     ) -> Aggregate {
+        proof_decl! { let ghost base = made.formal(); }
         let zeros = self.ignoring_zeros(name, args, place);
         let there = self.without_absent(name, args, &made, place);
-        let mut of: Vec<Predicate> = zeros.into_iter().chain(there).collect();
-        match (of.pop(), of.pop()) {
-            (Some(there), Some(zeros)) => {
-                made.only(Predicate::all(vec![zeros, there]).at(place, &[]))
+        proof_decl! { let ghost (skip, left) = (zeros, there); }
+        let r = match (zeros, there) {
+            (Some(zeros), Some(there)) => {
+                let of = vec![zeros, there];
+                proof! { assert(of@ =~= seq![skip->0, left->0]); }
+                let both = Predicate::all(of);
+                proof_decl! { let ghost bare = both; }
+                let both = both.at(place, &[]);
+                proof_decl! { let ghost placed = both; }
+                let r = made.only(both);
+                proof! {
+                    lemma_both(placed, bare, skip->0, left->0);
+                    assert(is_only(r.formal(), base, skip, left)) by {
+                        assert(are_both(placed, skip->0, left->0));
+                    }
+                }
+                r
             }
-            (Some(one), None) => made.only(one),
-            _ => made,
+            (Some(one), None) | (None, Some(one)) => made.only(one),
+            (None, None) => made,
+        };
+        proof! {
+            assert(is_second(*self, name@, args@, base, r.formal())) by {
+                assert(is_of_two(*self, name@, args@, base, r.formal(), skip, left));
+            }
         }
+        r
     }
 
-    /// The greatest value, beside the least one.
-    // unproved(pending #5246)
+    /// The greatest value, beside the least one: one aggregate more, the last, under a column
+    /// of its own, of the greatest of the first argument over the rows that the first one
+    /// reads. Nothing only without an argument or outside an aggregation.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            args@.len() == 0 ==> r is None && *final(self) == *old(self),
+            args@.len() > 0 ==> r is Some == (old(self).aggregating is Some),
+            args@.len() > 0 && old(self).aggregating is Some ==> {
+                &&& final(self).aggregating matches Some(all)
+                &&& all@.len() == old(self).aggregating->0@.len() + 1
+                &&& all@.take(old(self).aggregating->0@.len() as int) == old(self).aggregating->0@
+                &&& r matches Some(term)
+                &&& adds_greatest(*old(self), *final(self), args@, term, all@.last().formal(), depth as nat)
+            },
+    )]
     fn greatest(
         &mut self,
         args: &[(Option<&str>, &Part)],
         place: ByteSpan,
         depth: u32,
     ) -> Option<Term> {
-        let (_, of) = args.first()?;
+        proof_decl! { let ghost was = *self; }
+        if args.is_empty() {
+            return None;
+        }
+        let of = args[0].1;
         let held = self.aggregating.take();
+        proof_decl! { let ghost taken = *self; }
         let of = self.value(of, Ctx::Above, depth + 1);
+        proof_decl! { let ghost (read, mid) = (of, *self); }
         self.aggregating = held;
         let column = self.own_column();
         self.made = self.made.saturating_add(1);
-        let aggregate = Aggregate::new(&column, Agg::Max(of)).at(place, self.session.via());
+        let agg = Agg::Max(of);
+        proof_decl! { let ghost given = agg; }
+        let bare = Aggregate::new(&column, agg);
+        let aggregate = bare.at(place, self.session.via());
+        proof_decl! { let ghost base = aggregate.formal(); }
         let aggregate = self.second_only("window.range", args, aggregate, place);
+        proof_decl! { let ghost (last, had, two) = (aggregate, self.aggregating, *self); }
         self.aggregating.as_mut()?.push(aggregate);
-        Some(Term::field(&column, None).at(place, self.session.via()))
+        let term = Term::field(&column, None);
+        proof_decl! { let ghost field = term; }
+        let r = term.at(place, self.session.via());
+        proof! {
+            assert(had == was.aggregating);
+            let all = self.aggregating->0@;
+            assert(all == had->0@.push(last));
+            assert(all.take(had->0@.len() as int) =~= had->0@);
+            lemma_column_read(r, field, column@);
+            lemma_second_aside(two, *self, "window.range"@, args@, base, last.formal());
+            lemma_beside(*self, "window.range"@, args@, column@, given, base, last.formal());
+            lemma_read_from(was, taken, mid, read, *args@[0].1, depth as nat + 1);
+            assert(reads_column(r, column@) && is_read(was, read, *args@[0].1, depth as nat + 1));
+            assert(adds_greatest(was, *self, args@, r, last.formal(), depth as nat));
+        }
+        Some(r)
     }
 
-    /// The other of the two middle values: the first past the half.
-    // unproved(pending #5246)
+    /// The other of the two middle values: the first past the half, by nearest rank, in one
+    /// aggregate more, the last, under a column of its own, over the rows that the first one
+    /// reads. Nothing only without an argument or outside an aggregation.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            args@.len() == 0 ==> r is None && *final(self) == *old(self),
+            args@.len() > 0 ==> r is Some == (old(self).aggregating is Some),
+            args@.len() > 0 && old(self).aggregating is Some ==> {
+                &&& final(self).aggregating matches Some(all)
+                &&& all@.len() == old(self).aggregating->0@.len() + 1
+                &&& all@.take(old(self).aggregating->0@.len() as int) == old(self).aggregating->0@
+                &&& r matches Some(term)
+                &&& adds_upper_median(*old(self), *final(self), args@, term, all@.last().formal(), depth as nat)
+            },
+    )]
     fn upper_median(
         &mut self,
         args: &[(Option<&str>, &Part)],
         place: ByteSpan,
         depth: u32,
     ) -> Option<Term> {
-        let (_, of) = args.first()?;
+        proof_decl! { let ghost was = *self; }
+        if args.is_empty() {
+            return None;
+        }
+        let of = args[0].1;
         let held = self.aggregating.take();
+        proof_decl! { let ghost taken = *self; }
         let of = self.value(of, Ctx::Above, depth + 1);
+        proof_decl! { let ghost (read, mid) = (of, *self); }
         self.aggregating = held;
         let past_half = Json {
             at: 0,
-            kind: opentide_mir::Kind::Real(50.000_001_f64.to_bits()),
+            kind: opentide_mir::Kind::Real(PAST_HALF),
         };
         let column = self.own_column();
         self.made = self.made.saturating_add(1);
-        let agg = Agg::Percentile(of, past_half, Choice::of(Method::Nearest));
-        let aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
+        let by = Choice::of(Method::Nearest);
+        proof_decl! { let ghost (half, method) = (past_half, by); }
+        let agg = Agg::Percentile(of, past_half, by);
+        proof_decl! { let ghost given = agg; }
+        let bare = Aggregate::new(&column, agg);
+        let aggregate = bare.at(place, self.session.via());
+        proof_decl! { let ghost base = aggregate.formal(); }
         let aggregate = self.second_only("window.median", args, aggregate, place);
+        proof_decl! { let ghost (last, had, two) = (aggregate, self.aggregating, *self); }
         self.aggregating.as_mut()?.push(aggregate);
-        Some(Term::field(&column, None).at(place, self.session.via()))
+        let term = Term::field(&column, None);
+        proof_decl! { let ghost field = term; }
+        let r = term.at(place, self.session.via());
+        proof! {
+            assert(had == was.aggregating);
+            let all = self.aggregating->0@;
+            assert(all == had->0@.push(last));
+            assert(all.take(had->0@.len() as int) =~= had->0@);
+            lemma_column_read(r, field, column@);
+            lemma_second_aside(two, *self, "window.median"@, args@, base, last.formal());
+            lemma_beside(*self, "window.median"@, args@, column@, given, base, last.formal());
+            lemma_read_from(was, taken, mid, read, *args@[0].1, depth as nat + 1);
+            assert(is_past_half(given, read, half, method));
+            assert(reads_column(r, column@) && is_read(was, read, *args@[0].1, depth as nat + 1));
+            assert(adds_upper_median(was, *self, args@, r, last.formal(), depth as nat));
+        }
+        Some(r)
     }
 
     /// Whether one is called anywhere in an expression.

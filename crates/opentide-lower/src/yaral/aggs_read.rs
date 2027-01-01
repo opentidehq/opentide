@@ -45,11 +45,17 @@ use super::having::{all_have, has_event, has_some, have_ids, is_owned, may_miss}
 #[cfg(verus_keep_ghost)]
 use super::kinds::without_fields;
 #[cfg(verus_keep_ghost)]
+use super::aggs::PAST_HALF;
+#[cfg(verus_keep_ghost)]
+use crate::form::{Choice, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::words::Method;
+#[cfg(verus_keep_ghost)]
 use crate::form::{Json, Predicate};
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
-use crate::made::lemma_dressed;
+use crate::made::{lemma_dressed, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{each_says, opens};
 #[cfg(verus_keep_ghost)]
@@ -430,6 +436,343 @@ pub(super) open spec fn is_shared_open(l: Lowering, r: Predicate, name: Text) ->
             &&& forall|w: World, s: Scope| #[trigger]
                 true_when(w, there, s, shared_there(l, s.row, name))
             &&& forall|w: World, s: Scope| #[trigger] true_when(w, always, s, true)
+        }
+}
+
+// ---- The second aggregate of a function
+/// Whether the second argument of a function says to leave zeros out.
+pub(super) open spec fn skips_zeros(name: Text, args: Seq<(Option<&str>, &Part)>) -> bool {
+    (name == "window.avg"@ || name == "window.median"@ || name == "window.range"@) && args.len() == 2
+        && args[1].1.is == Kind::Bool(true)
+}
+
+/// Whether a condition asks both of two.
+pub(super) open spec fn are_both(both: Predicate, one: Predicate, other: Predicate) -> bool {
+    forall|p: means::Predicate| #[trigger]
+        says(both.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+            seq![one, other],
+            ps,
+        ))
+}
+
+/// Whether an aggregate is `base` with, as its condition, what there is of two predicates.
+pub(super) open spec fn is_only(
+    r: formal::Json,
+    base: formal::Json,
+    zeros: Option<Predicate>,
+    there: Option<Predicate>,
+) -> bool {
+    match (zeros, there) {
+        (Some(zeros), Some(there)) => exists|both: Predicate|
+            #![trigger are_both(both, zeros, there)]
+            are_both(both, zeros, there) && put_in(base, "where"@, both.formal(), r),
+        (Some(one), None) => put_in(base, "where"@, one.formal(), r),
+        (None, Some(one)) => put_in(base, "where"@, one.formal(), r),
+        (None, None) => r == base,
+    }
+}
+
+/// The same, where the first says that no zero is read, there exactly where the function skips
+/// zeros, and the second that the row is none left out for an absent event.
+#[verifier::prophetic]
+pub(super) open spec fn is_of_two(
+    l: Lowering,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    base: formal::Json,
+    r: formal::Json,
+    zeros: Option<Predicate>,
+    there: Option<Predicate>,
+) -> bool {
+    &&& is_only(r, base, zeros, there)
+    &&& zeros is Some == skips_zeros(name, args)
+    &&& there matches Some(p) ==> says_left_out(l, p, base)
+    &&& leaves_none(l) ==> there is None
+}
+
+/// An aggregate that reads of the rows what the first one of its function reads.
+#[verifier::prophetic]
+pub(super) open spec fn is_second(
+    l: Lowering,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    base: formal::Json,
+    r: formal::Json,
+) -> bool {
+    exists|zeros: Option<Predicate>, there: Option<Predicate>| #[trigger]
+        is_of_two(l, name, args, base, r, zeros, there)
+}
+
+/// The same of what is written for a column and an aggregate, at its place.
+#[verifier::prophetic]
+pub(super) open spec fn is_beside(
+    l: Lowering,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    column: Text,
+    agg: Agg,
+    r: formal::Json,
+) -> bool {
+    exists|base: formal::Json|
+        #![trigger dressed(base, aggregate_json(column, agg))]
+        dressed(base, aggregate_json(column, agg)) && is_second(l, name, args, base, r)
+}
+
+/// Whether a term reads a column.
+pub(super) open spec fn reads_column(of: Term, column: Text) -> bool {
+    forall|x: means::Term| #[trigger]
+        says_term(of.formal(), x) ==> x == means::Term::Field(column, None)
+}
+
+/// Whether a term has the value of an argument that the pages give it on a joined row, as it
+/// was read by a lowering that went on from one to another.
+pub(super) open spec fn was_read(
+    was: Lowering,
+    is: Lowering,
+    of: Term,
+    part: Part,
+    depth: nat,
+) -> bool {
+    covered(part, depth) ==> gives_value(was, is, of, part, Level::Above, depth)
+}
+
+/// The same with the lowering that it left.
+pub(super) open spec fn is_read(was: Lowering, of: Term, part: Part, depth: nat) -> bool {
+    exists|is: Lowering| #[trigger] was_read(was, is, of, part, depth)
+}
+
+/// A condition of both, at its place, asks both.
+pub(super) proof fn lemma_both(placed: Predicate, bare: Predicate, one: Predicate, other: Predicate)
+    requires
+        dressed(placed.formal(), bare.formal()),
+        forall|p: means::Predicate| #[trigger]
+            says(bare.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![one, other],
+                ps,
+            )),
+    ensures
+        are_both(placed, one, other),
+{
+    assert forall|p: means::Predicate| #[trigger] says(placed.formal(), p) implies (
+    p matches means::Predicate::All(ps) && each_says(seq![one, other], ps)) by {
+        lemma_dressed(placed.formal(), bare.formal(), p);
+    }
+}
+
+/// A field at its place reads its column.
+pub(super) proof fn lemma_column_read(placed: Term, field: Term, column: Text)
+    requires
+        dressed(placed.formal(), field.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(column, None),
+    ensures
+        reads_column(placed, column),
+{
+    assert forall|x: means::Term| #[trigger] says_term(placed.formal(), x) implies x
+        == means::Term::Field(column, None) by {
+        lemma_dressed_term(placed.formal(), field.formal(), x);
+    }
+}
+
+/// An aggregate at its place, with the condition of a second one.
+pub(super) proof fn lemma_beside(
+    l: Lowering,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    column: Text,
+    agg: Agg,
+    base: formal::Json,
+    r: formal::Json,
+)
+    requires
+        dressed(base, aggregate_json(column, agg)),
+        is_second(l, name, args, base, r),
+    ensures
+        is_beside(l, name, args, column, agg, r),
+{
+}
+
+/// Whether an aggregate is the value just past half of the ranks, by nearest rank.
+pub(super) open spec fn is_past_half(
+    agg: Agg,
+    of: Term,
+    half: Json,
+    by: Choice<Method>,
+) -> bool {
+    &&& agg == Agg::Percentile(of, half, by)
+    &&& half.kind == opentide_mir::Kind::Real(PAST_HALF)
+    &&& by.formal() == Method::Nearest.formal()
+}
+
+/// Which columns are being made says nothing of what an aggregate reads of the rows.
+pub(super) proof fn lemma_second_aside(
+    was: Lowering,
+    is: Lowering,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    base: formal::Json,
+    r: formal::Json,
+)
+    requires
+        is_second(was, name, args, base, r),
+        is.optional == was.optional,
+        is.inputs == was.inputs,
+        is.profile == was.profile,
+    ensures
+        is_second(is, name, args, base, r),
+{
+    let (zeros, there) = choose|zeros: Option<Predicate>, there: Option<Predicate>| #[trigger]
+        is_of_two(was, name, args, base, r, zeros, there);
+    if let Some(p) = there {
+        let sets = choose|sets: Seq<BTreeSet<usize>>| #[trigger] for_sets(was, p, base, sets);
+        assert(for_sets(is, p, base, sets)) by {
+            let read = read_by(sets);
+            assert(kept_sets(is, sets) == kept_sets(was, sets));
+            assert(owned(is, read) == owned(was, read));
+            assert(all_tables(is, read) == all_tables(was, read));
+            if kept_sets(was, sets) && owned(was, read) && !all_tables(was, read) {
+                assert(is_left_out(was, p, base, read));
+                let (why, always, other) = choose|why: Unknown, always: Predicate, other: Predicate|
+                    #![trigger is_open_of(p, why, always, other)]
+                    {
+                        &&& is_open_of(p, why, always, other)
+                        &&& why.name() == was.profile.says().language + seq![':'] + "absent_values"@
+                        &&& forall|w: World, s: Scope| #[trigger] true_when(w, always, s, true)
+                        &&& left_sides(was, other, base, read)
+                    };
+                lemma_sides_aside(was, is, other, base, read);
+                assert(is_open_of(p, why, always, other));
+            }
+        }
+        assert(says_left_out(is, p, base));
+    }
+    assert(is_of_two(is, name, args, base, r, zeros, there));
+}
+
+/// The same of the side that leaves rows out.
+proof fn lemma_sides_aside(
+    was: Lowering,
+    is: Lowering,
+    other: Predicate,
+    total: formal::Json,
+    read: Set<usize>,
+)
+    requires
+        left_sides(was, other, total, read),
+        is.optional == was.optional,
+        is.inputs == was.inputs,
+    ensures
+        left_sides(is, other, total, read),
+{
+    assert forall|row: Record| #[trigger] has_one_of(is, row, read) == has_one_of(was, row, read) by {
+        assert(may_miss(is, read) == may_miss(was, read));
+        assert forall|i: usize| #[trigger] has_event(is, row, i as int) == has_event(
+            was,
+            row,
+            i as int,
+        ) by {}
+        assert(has_some(is, row, read) == has_some(was, row, read));
+    }
+    match get(total, "of"@) {
+        None => {
+            assert forall|w: World, s: Scope| #[trigger]
+                true_when(w, other, s, has_one_of(is, s.row, read)) by {
+                assert(true_when(w, other, s, has_one_of(was, s.row, read)));
+            }
+        },
+        Some(j) => {
+            let (of, nulled) = choose|of: Json, nulled: Json|
+                #![trigger call_ensures(without_fields, (&of,), nulled)]
+                json(of) == j && call_ensures(without_fields, (&of,), nulled) && forall|
+                    w: World,
+                    s: Scope,
+                    v: Value,
+                | #[trigger]
+                    worth_json(w, json(nulled), s, v) ==> true_when(
+                        w,
+                        other,
+                        s,
+                        has_one_of(was, s.row, read) || there_is(v),
+                    );
+            assert forall|w: World, s: Scope, v: Value| #[trigger]
+                worth_json(w, json(nulled), s, v) implies true_when(
+                w,
+                other,
+                s,
+                has_one_of(is, s.row, read) || there_is(v),
+            ) by {
+                assert(true_when(w, other, s, has_one_of(was, s.row, read) || there_is(v)));
+            }
+        },
+    }
+}
+
+/// A term read by a lowering that differs in what is being made is read by the one before too.
+pub(super) proof fn lemma_read_from(
+    was: Lowering,
+    taken: Lowering,
+    is: Lowering,
+    of: Term,
+    part: Part,
+    depth: nat,
+)
+    requires
+        grows(was, taken) && grows(taken, was),
+        covered(part, depth) ==> gives_value(taken, is, of, part, Level::Above, depth),
+        proved_in(was) == proved_in(taken),
+    ensures
+        is_read(was, of, part, depth),
+{
+    assert(was_read(was, is, of, part, depth)) by {
+        if covered(part, depth) && proved_in(was) {
+            lemma_grows_on(was, taken, is);
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(is, Level::Above, q, w, s), meant(q, part, depth, None)]
+                fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, part, depth)
+                    implies worth(w, of, s, meant(q, part, depth, None)) by {
+                lemma_same_ready(was, taken, Level::Above, q, part, depth);
+            }
+        }
+    }
+}
+
+/// What `window.range` adds: under a column of its own, which the term reads, the greatest of
+/// the first argument, over the rows that the first aggregate reads.
+#[verifier::prophetic]
+pub(super) open spec fn adds_greatest(
+    was: Lowering,
+    is: Lowering,
+    args: Seq<(Option<&str>, &Part)>,
+    term: Term,
+    made: formal::Json,
+    depth: nat,
+) -> bool {
+    exists|column: Text, of: Term|
+        #![trigger reads_column(term, column), is_read(was, of, *args[0].1, depth + 1)]
+        {
+            &&& is_beside(is, "window.range"@, args, column, Agg::Max(of), made)
+            &&& reads_column(term, column)
+            &&& is_read(was, of, *args[0].1, depth + 1)
+        }
+}
+
+/// What `window.median` adds: the same, of the value just past half of the ranks.
+#[verifier::prophetic]
+pub(super) open spec fn adds_upper_median(
+    was: Lowering,
+    is: Lowering,
+    args: Seq<(Option<&str>, &Part)>,
+    term: Term,
+    made: formal::Json,
+    depth: nat,
+) -> bool {
+    exists|column: Text, of: Term, half: Json, by: Choice<Method>, agg: Agg|
+        #![trigger reads_column(term, column), is_past_half(agg, of, half, by), is_read(was, of, *args[0].1, depth + 1)]
+        {
+            &&& is_past_half(agg, of, half, by)
+            &&& is_beside(is, "window.median"@, args, column, agg, made)
+            &&& reads_column(term, column)
+            &&& is_read(was, of, *args[0].1, depth + 1)
         }
 }
 
