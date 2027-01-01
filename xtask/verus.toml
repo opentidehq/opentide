@@ -286,7 +286,7 @@ unverified = [
 # that each module named is the crate's own and is in one part only. To rebalance, move a module
 # between the lists and record the parts' budgets and times again.
 [parts]
-# `opentide-lower`: 10,524 M of solver work on 31 December 2026, and growing (#5237). A part is a job
+# `opentide-lower`: 24,300 M of solver work on 1 January 2027, and growing (#5237). A part is a job
 # of its own, and a job has 30 minutes. Each language whose proofs still grow, and `eql`, has a
 # part, and the last is the rest: the other languages, the shared modules and the root.
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
@@ -301,6 +301,8 @@ unverified = [
 # `falco` and `s1ql` grew until the rest took 19 minutes, and have a part of their own (#5249, #5247).
 # `cql` took 20 minutes: its flows and what numbers are have a part of their own (#5245).
 # `spl` took 20 minutes once more: its tallies, its charts and what it counts by a time have a part of their own (#5244).
+# The two longest took 22 and 23 minutes, and are two each: what `esql`'s conditions come to, and SPL's meaning with
+# its ranks and percentiles, have parts of their own (#5237). `esql`'s arithmetic and calls went to its operands.
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -311,23 +313,24 @@ opentide-lower = [
   [
     "esql::among",
     "esql::among_proof",
+    "esql::arithmetic",
+    "esql::arithmetic_proof",
     "esql::asked_proof",
+    "esql::call",
+    "esql::call_proof",
     "esql::cased",
     "esql::cased_proof",
+    "esql::coded",
     "esql::compared",
     "esql::compared_proof",
     "esql::compared_said",
-    "esql::condition",
-    "esql::condition_proof",
     "esql::dates",
     "esql::dates_proof",
     "esql::expr",
     "esql::expr_proof",
     "esql::fits",
-    "esql::like_proof",
-    "esql::matched",
-    "esql::matched_proof",
-    "esql::ordered_proof",
+    "esql::networks",
+    "esql::rounded",
     "esql::same",
     "esql::texts",
     "esql::texts_proof",
@@ -373,16 +376,6 @@ opentide-lower = [
     "spl::counted_spreads",
     "spl::counted_sums",
     "spl::counted_table",
-    "spl::covers_ranked",
-    "spl::covers_stats",
-    "spl::meaning",
-    "spl::ranked",
-    "spl::ranked_flow",
-    "spl::ranked_said",
-    "spl::spread",
-    "spl::spread_read",
-    "spl::spread_said",
-    "spl::spread_told",
   ],
   [
     "esql::branched",
@@ -452,6 +445,26 @@ opentide-lower = [
     "spl::tallied_fill",
     "spl::tallied_span",
     "spl::whole",
+  ],
+  [
+    "esql::condition",
+    "esql::condition_proof",
+    "esql::like_proof",
+    "esql::matched",
+    "esql::matched_proof",
+    "esql::ordered_proof",
+  ],
+  [
+    "spl::covers_ranked",
+    "spl::covers_stats",
+    "spl::meaning",
+    "spl::ranked",
+    "spl::ranked_flow",
+    "spl::ranked_said",
+    "spl::spread",
+    "spl::spread_read",
+    "spl::spread_said",
+    "spl::spread_told",
   ],
 ]
 
