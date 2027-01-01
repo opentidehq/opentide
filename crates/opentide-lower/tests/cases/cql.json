@@ -18433,6 +18433,15 @@
   ]
  },
  {
+  "name": "split of an array that is a field for each element drops those fields",
+  "query": "split(a) | select([a, \"a[0]\", \"a[1]\", _index, k])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/data-analysis/functions-split.html",
+  "events": [{"fields": {"a[0]": "p", "a[1]": "q", "k": "v"}}],
+  "rows": [{"a": "p", "_index": 0, "k": "v"}, {"a": "q", "_index": 1, "k": "v"}]
+ },
+ {
   "name": "rows keep the order of a field that is then written over",
   "query": "sort(n, order=asc) | n := 0 | accumulate(sum(a))",
   "covers": [
