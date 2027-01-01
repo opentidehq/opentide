@@ -368,7 +368,7 @@ pub proof fn lemma_capture_gives(e: Env, pattern: Text, case: Case, group: nat, 
             }
             lemma_each(items.len(), each_of);
             let found = opentide_semantics::env::each(items.len(), each_of)->Ok_0;
-            assert forall|i: int| 0 <= i < items.len() implies found[i] == of_text(
+            assert forall|i: int| 0 <= i < items.len() implies #[trigger] found[i] == of_text(
                 pattern,
                 case,
                 group,

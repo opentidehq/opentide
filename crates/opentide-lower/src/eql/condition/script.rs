@@ -111,12 +111,6 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The texts of some strings.

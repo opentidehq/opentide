@@ -74,12 +74,6 @@ use super::super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::digit_texts::{lemma_read_digits, lemma_without_noughts};
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- A dotted address

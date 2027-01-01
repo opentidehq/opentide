@@ -25,17 +25,16 @@ use crate::made::Reads;
 
 macro_rules! words {
     ($($of:ident: $($word:ident $text:literal),+;)+) => {
-        $(#[verus_verify]
+        $(verus! {
         impl Value for $of {
-            verus! {
             open spec fn formal(self) -> formal::Json {
                 formal::Json::Str(match self { $($of::$word => $text@),+ })
             }
-            }
-            #[verus_spec]
+
             fn json(self) -> Json {
                 match self { $($of::$word => text($text)),+ }
             }
+        }
         }
         verus! {
         #[cfg(verus_keep_ghost)]
@@ -106,21 +105,17 @@ words! {
     WordPart: Whole "whole", Prefix "prefix", Suffix "suffix", Phrase "phrase", AllWords "all_words";
 }
 
-#[verus_verify]
+verus! {
+
 impl Value for Truth {
-    #[rustfmt::skip]
-    verus! {
-
-open spec fn formal(self) -> formal::Json {
-    match self {
-        Self::True => formal::Json::Bool(true),
-        Self::False => formal::Json::Bool(false),
-        Self::Unknown => formal::Json::Str("unknown"@),
+    open spec fn formal(self) -> formal::Json {
+        match self {
+            Self::True => formal::Json::Bool(true),
+            Self::False => formal::Json::Bool(false),
+            Self::Unknown => formal::Json::Str("unknown"@),
+        }
     }
-}
 
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         match self {
             Self::True => boolean(true),
@@ -130,8 +125,6 @@ open spec fn formal(self) -> formal::Json {
     }
 }
 
-verus! {
-
 #[cfg(verus_keep_ghost)]
 impl Reads for Truth {
     proof fn lemma_reads(self) {
@@ -139,21 +132,14 @@ impl Reads for Truth {
     }
 }
 
-} // verus!
-#[verus_verify]
 impl Value for OfOne {
-    #[rustfmt::skip]
-    verus! {
-
-open spec fn formal(self) -> formal::Json {
-    match self {
-        Self::Missing => formal::Json::Str("missing"@),
-        Self::Zero => formal::Json::Int(0),
+    open spec fn formal(self) -> formal::Json {
+        match self {
+            Self::Missing => formal::Json::Str("missing"@),
+            Self::Zero => formal::Json::Int(0),
+        }
     }
-}
 
-} // verus!
-    #[verus_spec]
     fn json(self) -> Json {
         match self {
             Self::Missing => text("missing"),
@@ -161,8 +147,6 @@ open spec fn formal(self) -> formal::Json {
         }
     }
 }
-
-verus! {
 
 #[cfg(verus_keep_ghost)]
 impl Reads for OfOne {

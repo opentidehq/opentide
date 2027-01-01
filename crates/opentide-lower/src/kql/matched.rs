@@ -54,10 +54,6 @@ use crate::told::rows::within;
 use crate::told::{gives as term_gives, kept};
 use crate::words::{JoinKind, MissingKey};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ what is covered

@@ -3,6 +3,14 @@
 //! it takes. [`lemma_regular`] says that the definition of a pattern in `re2`
 //! reads the text so and matches so, which spares a proof about a written pattern
 //! both the reader and the order of matches.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
+
 mod ends;
 mod reads;
 
@@ -19,6 +27,7 @@ verus! {
 
 /// A bound of a range in a class.
 pub ghost struct Bound {
+    /// The character that the bound is.
     pub of: char,
     /// Written as `\x` and two digits, small letters.
     pub hex: bool,
@@ -26,7 +35,9 @@ pub ghost struct Bound {
 
 /// From one character to another; the same bound twice is written once.
 pub ghost struct Span {
+    /// The first character.
     pub low: Bound,
+    /// The last character, itself included.
     pub high: Bound,
 }
 

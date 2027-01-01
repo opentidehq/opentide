@@ -313,6 +313,7 @@ proof fn lemma_last_place(set: Record, k: int)
 pub proof fn lemma_row_is(t: Tuple, o: Opening, i: int)
     ensures
         forall|name: Text|
+            #![trigger value_at( t.row, name, )]
             (forall|c: int| 0 <= c < o.columns.len() ==> (#[trigger] o.columns[c].1) != name)
                 && o.index != Some(name) ==> value_at(row_at(t, o, i).row, name) == value_at(
                 t.row,
@@ -335,6 +336,7 @@ pub proof fn lemma_row_is(t: Tuple, o: Opening, i: int)
     let set = set_at(t, o, i);
     let row = over(t.row, set);
     assert forall|name: Text|
+        #![trigger value_at(t.row, name)]
         (forall|c: int| 0 <= c < o.columns.len() ==> (#[trigger] o.columns[c].1) != name) && o.index
             != Some(name) implies value_at(row_at(t, o, i).row, name) == value_at(t.row, name) by {
         assert forall|c: int| 0 <= c < set.len() implies (#[trigger] set[c]).0 != name by {
@@ -501,7 +503,7 @@ pub open spec fn placed_at(rows: Table, o: Opening, j: int, i: int) -> bool {
 
 /// Whether the row of the node at place `k` is the row at some place of some input row.
 pub open spec fn from_one(rows: Table, o: Opening, k: int) -> bool {
-    exists|j: int, i: int|
+    exists|j: int, i: int| #[trigger]
         comes_from(rows, o, rows.len() as int, k, j, i) && spread(rows, o)[k] == row_at(
             rows[j],
             o,
@@ -777,7 +779,7 @@ proof fn lemma_example_expand(
     lemma_spread_whence(rows, o);
     assert forall|k: int| 0 <= k < 3 implies #[trigger] arises_but(rows, o, 3, k, 1) by {
         assert(from_one(rows, o, k));
-        let (j, i) = choose|j: int, i: int|
+        let (j, i) = choose|j: int, i: int| #[trigger]
             comes_from(rows, o, rows.len() as int, k, j, i) && out[k] == row_at(rows[j], o, i);
         assert(comes_from(rows, o, 3, k, j, i) && j != 1);
     }

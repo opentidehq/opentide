@@ -396,7 +396,10 @@ proof fn lemma_case_worth(
     let (whens, vals) = (tests_said(q, asked_first(of)), values_said(q, picked(of)));
     let (all, n) = (types.push(last.1), made.len() as int);
     assert(all =~= types_said(q, picked(of))) by {
-        assert forall|i: int| 0 <= i < all.len() implies all[i] == types_said(q, picked(of))[i] by {
+        assert forall|i: int| 0 <= i < all.len() implies #[trigger] all[i] == types_said(
+            q,
+            picked(of),
+        )[i] by {
             if i < n {
                 assert(means_case(made[i], types[i], q, w, at, of[2 * i], of[2 * i + 1]));
             }
@@ -527,7 +530,10 @@ proof fn lemma_coalesce_worth(
 {
     let args = values_said(q, of);
     assert(types =~= types_said(q, of)) by {
-        assert forall|i: int| 0 <= i < of.len() implies types[i] == types_said(q, of)[i] by {
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] types[i] == types_said(
+            q,
+            of,
+        )[i] by {
             assert(means_term((terms[i], types[i]), q, w, at, of[i]));
         }
     }

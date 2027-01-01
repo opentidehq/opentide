@@ -143,7 +143,7 @@ proof fn lemma_contains_char(t: Text, c: char)
 {
     if contains(t, seq![c]) {
         let at = choose|at: int|
-            0 <= at <= t.len() && opentide_semantics::text::starts(t.skip(at), seq![c]);
+            0 <= at <= t.len() && opentide_semantics::text::starts(#[trigger] t.skip(at), seq![c]);
         assert(t.skip(at).take(1)[0] == c);
         assert(t[at] == c);
     }
@@ -253,13 +253,16 @@ proof fn lemma_told(
         let some = exists|i: int| 0 <= i < hold.len() && hold[i];
         if let Some(t) = as_text(v) {
             lemma_special_found(up, points, said, t);
-            assert forall|j: int| 0 <= j < said.len() implies hold[j] == contains(t, said[j]) by {}
+            assert forall|j: int| 0 <= j < said.len() implies #[trigger] hold[j] == contains(
+                t,
+                said[j],
+            ) by {}
             if some {
                 let j = choose|j: int| 0 <= j < hold.len() && hold[j];
                 assert(contains(t, said[j]));
             }
-            if exists|j: int| 0 <= j < said.len() && contains(t, said[j]) {
-                let j = choose|j: int| 0 <= j < said.len() && contains(t, said[j]);
+            if exists|j: int| 0 <= j < said.len() && contains(t, #[trigger] said[j]) {
+                let j = choose|j: int| 0 <= j < said.len() && contains(t, #[trigger] said[j]);
                 assert(hold[j]);
             }
             assert(some == found);
@@ -317,7 +320,7 @@ impl Lowerer<'_> {
                 forall|j: int|
                     0 <= j < said.len() ==> (#[trigger] said[j]).len() == 1 && exists|k: int| 0 <= k < i && points@[k] == said[j][0] as u32,
                 forall|k: int|
-                    0 <= k < i && is_char_value(#[trigger] points@[k] as nat) ==> exists|j: int| 0 <= j < said.len() && said[j].len() == 1 && said[j][0] as u32 == points@[k],
+                    0 <= k < i && is_char_value(#[trigger] points@[k] as nat) ==> exists|j: int| 0 <= j < said.len() && (#[trigger] said[j]).len() == 1 && said[j][0] as u32 == points@[k],
                 forall|j: int| 0 <= j < said.len() ==> holds_of(*read, #[trigger] parts@[j], said[j]),
             decreases points@.len() - i,
         ))]
@@ -334,11 +337,11 @@ impl Lowerer<'_> {
                             assert(parts@[j] == before[j]);
                         }
                     }
-                    assert forall|k: int| 0 <= k < i + 1 && is_char_value(#[trigger] points@[k] as nat) implies exists|j: int| 0 <= j < said.len() && said[j].len() == 1 && said[j][0] as u32 == points@[k] by {
+                    assert forall|k: int| 0 <= k < i + 1 && is_char_value(#[trigger] points@[k] as nat) implies exists|j: int| 0 <= j < said.len() && (#[trigger] said[j]).len() == 1 && said[j][0] as u32 == points@[k] by {
                         if k == i {
                             assert(said[was.len() as int] == seq![c]);
                         } else {
-                            let j = choose|j: int| 0 <= j < was.len() && was[j].len() == 1 && was[j][0] as u32 == points@[k];
+                            let j = choose|j: int| 0 <= j < was.len() && (#[trigger] was[j]).len() == 1 && was[j][0] as u32 == points@[k];
                             assert(said[j] == was[j]);
                         }
                     }
@@ -353,7 +356,7 @@ impl Lowerer<'_> {
             } else {
                 proof! {
                     assert(!is_char_value(points@[i as int] as nat));
-                    assert forall|k: int| 0 <= k < i + 1 && is_char_value(#[trigger] points@[k] as nat) implies exists|j: int| 0 <= j < said.len() && said[j].len() == 1 && said[j][0] as u32 == points@[k] by {
+                    assert forall|k: int| 0 <= k < i + 1 && is_char_value(#[trigger] points@[k] as nat) implies exists|j: int| 0 <= j < said.len() && (#[trigger] said[j]).len() == 1 && said[j][0] as u32 == points@[k] by {
                         assert(k != i);
                     }
                 }
@@ -365,7 +368,7 @@ impl Lowerer<'_> {
             assert forall|c: char| #[trigger] among(points@, c as u32) implies exists|j: int| 0 <= j < said.len() && said[j] == seq![c] by {
                 let k = choose|k: int| 0 <= k < points@.len() && points@[k] == c as u32;
                 assert(is_char_value(points@[k] as nat));
-                let j = choose|j: int| 0 <= j < said.len() && said[j].len() == 1 && said[j][0] as u32 == points@[k];
+                let j = choose|j: int| 0 <= j < said.len() && (#[trigger] said[j]).len() == 1 && said[j][0] as u32 == points@[k];
                 assert(said[j] =~= seq![c]);
             }
             assert forall|j: int| 0 <= j < said.len() implies (#[trigger] said[j]).len() == 1 && among(points@, said[j][0] as u32) by {

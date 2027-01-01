@@ -64,12 +64,6 @@ use opentide_semantics::text::joined;
 use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a call puts the values of two in pairs, with a text that the search writes between

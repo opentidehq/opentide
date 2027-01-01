@@ -56,7 +56,7 @@ use vstd::prelude::*;
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 /// What the box of a `CASE` of one argument is: no `CASE` that is compared.
 proof fn lemma_case_alone(l: Lower<'_>, r: Val, args: Seq<Expr>, stands: Stands)

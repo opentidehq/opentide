@@ -50,11 +50,6 @@ use crate::made::nodes::is_node;
 use crate::made::{each, each_pair};
 use crate::words::MissingKey;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 mod columns;
 mod ended;
 mod kept;
