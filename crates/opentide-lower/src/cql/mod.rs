@@ -25,6 +25,7 @@ mod captures;
 pub mod columns;
 mod compared;
 mod correlate;
+mod counted;
 mod edits;
 mod elements;
 mod expr;
