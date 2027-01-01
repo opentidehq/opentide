@@ -1,18 +1,23 @@
-//! `eventstats` of what `stats` is proved of, by the fields that it names.
+//! `eventstats` and `streamstats` of what `stats` is proved of, by the fields that they name.
 //!
 //! What is proved: each row stays where it was, and has in the column of each aggregate what the
-//! meaning's `stats` gives for the rows with its key, or what was there where that is nothing
+//! meaning's `stats` gives for the rows with its key (of `streamstats` those up to the row, or with
+//! `current=f` those before it), or what was there where that is nothing
 //! ([`beside`], through [`lemma_direct`] and [`lemma_hidden`]). A row without a key stays as it
 //! was.
 //!
-//! Left out of what is said, by name ([`told_eventstats`]), beside what `stats` leaves out:
-//! - an option, `where` and `over`;
+//! Left out of what is said, by name ([`told_besides`]), beside what `stats` leaves out:
+//! - an option but the one `current` of a `streamstats` (`window`, `global`, `allnum`, `time_window`
+//!   and the resets), `where` and `over`;
+//! - a `streamstats` of a table whose order is not known;
 //! - an aggregate that is written to `_time`, to a column that holds a time, or to one that
 //!   begins with no letter of a name that may be written ([`is_filled`](super::filled::is_filled));
 //! - `min`, `max`, `earliest` and `latest` that give a time, into a column that may be there.
 //!
 //! Out of reach ([`beside_in_reach`](super::beside_table::beside_in_reach)) is what `stats` has
-//! out of reach, and a column that is written and holds a list of nothing alone.
+//! out of reach, and a column that is written and holds a list of nothing alone. For `streamstats`
+//! so is a table in which two rows tie in its order ([`untied`](super::beside_seen::untied)): the
+//! node puts them in an order of its own, so that the rows before one need not be the table's.
 use opentide_core::duration::decimal_of;
 #[cfg(verus_keep_ghost)]
 use opentide_core::duration::decimal_text;
@@ -33,8 +38,10 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::{
-    beside_cols, beside_column, either, is_always, is_written, told_beside, told_eventstats,
+    beside_cols, beside_column, either, is_always, is_written, told_beside, told_besides,
 };
+#[cfg(verus_keep_ghost)]
+use super::beside_seen::{Seen, is_beside_stage, seen_of};
 #[cfg(verus_keep_ghost)]
 use super::beside_table::{
     are_hidden, is_beside_node, is_pin, is_plain_write, lemma_direct, lemma_hidden, window_stands,
@@ -79,9 +86,10 @@ use super::plain::{Counts, Stage};
 use super::staged::{given, reached, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::stopped::carries;
-#[cfg(verus_keep_ghost)]
-use super::table::Running;
 use super::table::{Column, Kind, Table, own, read_column};
+#[cfg(verus_keep_ghost)]
+use super::table::{Running, runs_by};
+use super::tallied::flagged;
 #[cfg(verus_keep_ghost)]
 use crate::form::Aggregate;
 #[cfg(verus_keep_ghost)]
@@ -461,6 +469,23 @@ proof fn lemma_members(
     assert(holds(j, "aggs"@, flat));
 }
 
+/// The frame of the rows that are read.
+spec fn framed(seen: Seen) -> Frame {
+    match seen {
+        Seen::All => Frame::All,
+        Seen::UpTo(current) => Frame::Rows(
+            None,
+            Some(
+                if current {
+                    0i64
+                } else {
+                    (-1) as i64
+                },
+            ),
+        ),
+    }
+}
+
 /// The node is read as the window that is asked.
 #[verifier::spinoff_prover]
 proof fn lemma_node_read(
@@ -471,7 +496,10 @@ proof fn lemma_node_read(
     names: Seq<Text>,
     keys: Seq<Term>,
     terms: Seq<Source>,
-    order: Order,
+    seen: Seen,
+    none: Order,
+    order: formal::Json,
+    frame: Frame,
     aggs: Seq<Aggregate>,
     j: formal::Json,
     p: means::Plan,
@@ -483,19 +511,24 @@ proof fn lemma_node_read(
         get(j, "partition"@) == Some(each(keys)),
         by.len() > 0 ==> get(j, "missing_key"@) == Some(MissingKey::Alone.formal()),
         get(j, "list_key"@) is None,
-        get(j, "order"@) == Some(order.formal()),
-        order.0@.len() == 0,
-        get(j, "frame"@) == Some(Frame::All.formal()),
+        get(j, "order"@) == Some(order),
+        none.0@.len() == 0,
+        match seen {
+            Seen::All => order == none.formal(),
+            Seen::UpTo(_) => from.order matches Running::By(held) ==> runs_by(order, held@),
+        },
+        frame == framed(seen),
+        get(j, "frame"@) == Some(frame.formal()),
         get(j, "reset"@) is None,
         get(j, "aggs"@) == Some(each(aggs)),
         keys.len() == by.len(),
         are_made(me, from, asks, names, terms, aggs),
     ensures
-        super::beside_flow::is_window(from, by, asks, names, keys, terms, p),
+        super::beside_flow::is_window(from, by, asks, names, keys, terms, seen, p),
 {
     hide(is_ask);
     lemma_window_says(j, p);
-    if let means::Plan::Window { input, partition, order: o, frame, aggs: read, .. } = p {
+    if let means::Plan::Window { input, partition, order: o, frame: f, aggs: read, .. } = p {
         let all = each(keys)->List_0;
         assert(partition.terms.len() == by.len());
         assert forall|k: int| 0 <= k < by.len() implies says_term(
@@ -507,8 +540,10 @@ proof fn lemma_node_read(
         if by.len() > 0 {
             lemma_set::<MissingKey>(MissingKey::Alone, partition.missing->0);
         }
-        lemma_order(order, o);
-        lemma_frame(Frame::All, frame);
+        if seen is All {
+            lemma_order(none, o);
+        }
+        lemma_frame(frame, f);
         assert(aggregates_under(j, read));
         assert forall|k: int| 0 <= k < asks.len() implies is_ask(
             cols_of(from),
@@ -526,7 +561,30 @@ proof fn lemma_node_read(
 
 } // verus!
 
-/// The aggregates beside the rows, under these names.
+/// Which rows the aggregates read.
+#[derive(Clone, Copy)]
+#[verus_verify]
+enum Rows {
+    /// Every one.
+    All,
+    /// Those before the row and, where it says so, the row.
+    UpTo(bool),
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+spec fn seen_by(rows: Rows) -> Seen {
+    match rows {
+        Rows::All => Seen::All,
+        Rows::UpTo(current) => Seen::UpTo(current),
+    }
+}
+
+} // verus!
+
+/// The aggregates beside the rows, under these names. Those up to a row are so in the order of
+/// the table.
 #[verus_spec(r =>
     requires
         tests@.len() == asks@.len(),
@@ -536,7 +594,7 @@ proof fn lemma_node_read(
         r.order == table.order,
         cols_of(r) == cols_of(table),
         all_tested(*me, table, asked_all(asks@), tests@) ==> exists|keys: Seq<Term>, terms: Seq<Source>|
-            #[trigger] is_beside_node(*me, table, r, texts_of(names@), asked_all(asks@), texts_of(places@), keys, terms),
+            #[trigger] is_beside_node(*me, table, r, texts_of(names@), asked_all(asks@), texts_of(places@), keys, terms, seen_by(seen)),
 )]
 fn window(
     me: &Lowering,
@@ -544,31 +602,38 @@ fn window(
     asks: &[Ask],
     places: &[String],
     tests: &[Option<Predicate>],
+    seen: Rows,
     table: Table,
 ) -> Table {
     let keys = keys(me, names, &table);
     let aggs = aggregates(me, asks, places, tests, &table);
-    let order = Order(Vec::new());
+    let none = Order(Vec::new());
+    proof_decl! { let ghost empty = none; }
+    let (order, frame) = match seen {
+        Rows::All => (Choice::of(none), Frame::All),
+        Rows::UpTo(current) => (
+            table.running(me.session.profile()),
+            Frame::Rows(None, Some(if current { 0 } else { -1 })),
+        ),
+    };
     proof_decl! {
         let ghost from = table;
         let ghost (by, all, at) = (texts_of(names@), asked_all(asks@), texts_of(places@));
-        let ghost (held, made, sorts) = (keys@, aggs@, order);
+        let ghost (held, made, sorts, part) = (keys@, aggs@, order.formal(), frame);
+        let ghost read = seen_by(seen);
     }
-    let plan = table.plan.window(
-        Keys::by(keys, MissingKey::Alone),
-        Choice::of(order),
-        Frame::All,
-        aggs,
-    );
+    let plan = table
+        .plan
+        .window(Keys::by(keys, MissingKey::Alone), order, frame, aggs);
     proof! {
-        lemma_members(plan.formal(), from.plan.formal(), each(held), held.len() == 0, sorts.formal(), Frame::All.formal(), each(made));
+        lemma_members(plan.formal(), from.plan.formal(), each(held), held.len() == 0, sorts, part.formal(), each(made));
     }
     let r = Table { plan, ..table };
     proof! {
         if all_tested(*me, from, all, tests@) {
             let terms = choose|terms: Seq<Source>| #[trigger] are_made(*me, from, all, at, terms, made);
-            assert forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) implies super::beside_flow::is_window(from, by, all, at, held, terms, p) by {
-                lemma_node_read(*me, from, by, all, at, held, terms, sorts, made, r.plan.formal(), p);
+            assert forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) implies super::beside_flow::is_window(from, by, all, at, held, terms, read, p) by {
+                lemma_node_read(*me, from, by, all, at, held, terms, read, empty, sorts, part, made, r.plan.formal(), p);
             }
             assert forall|k: int| 0 <= k < by.len() implies reads_texts(*me, from, #[trigger] by[k], held[k]) by {
                 assert(held[k] == held[k]);
@@ -578,7 +643,7 @@ fn window(
                     assert(made[j] == made[j]);
                 }
             }
-            assert(is_beside_node(*me, from, r, by, all, at, held, terms));
+            assert(is_beside_node(*me, from, r, by, all, at, held, terms, read));
         }
     }
     r
@@ -645,6 +710,7 @@ pub(in crate::spl) ghost struct Steps {
     names: Seq<Text>,
     keys: Seq<Term>,
     terms: Seq<Source>,
+    seen: Seen,
     /// What the `map` writes. Nothing where the aggregates stand under their own names.
     back: Option<(Seq<Term>, Seq<(Text, formal::Json)>)>,
 }
@@ -656,7 +722,7 @@ spec fn is_stepped(me: Lowering, from: Table, to: Table, counts: Counts, by: Ste
     let asks = all_asked(counts.items@);
     &&& is_pin(from, by.pin, by.names)
     &&& runs_by_none(by.pin.order, ask_columns(asks))
-    &&& is_beside_node(me, by.pin, by.mid, keys, asks, by.names, by.keys, by.terms)
+    &&& is_beside_node(me, by.pin, by.mid, keys, asks, by.names, by.keys, by.terms, by.seen)
     &&& cols_of(by.mid) == cols
     &&& cols_of(to) == beside_cols(cols, keys, asks, asks.len())
     &&& to.order == by.mid.order
@@ -722,10 +788,12 @@ proof fn lemma_stepped(
 )
     requires
         of.does == Does::Counts(counts),
-        told_eventstats(cols_of(from), of, counts),
+        told_besides(cols_of(from), of, counts),
         is_stepped(me, from, to, counts, by),
         flows(me, from, may),
         reached(me.whole(), cols_of(from), of, may),
+        by.seen == seen_of(of),
+        by.seen is UpTo ==> from.order is By,
     ensures
         flows(me, to, given(me.whole(), of, first, may)),
 {
@@ -795,9 +863,10 @@ proof fn lemma_beside(
 )
     requires
         of.does == Does::Counts(counts),
-        of.name@ == "eventstats"@,
+        is_beside_stage(of),
+        by.seen == seen_of(of),
         me.stays_but_aside(was),
-        told_eventstats(cols_of(from), of, counts) && cut_free(me, was) ==> is_stepped(
+        told_besides(cols_of(from), of, counts) && cut_free(me, was) ==> is_stepped(
             me,
             from,
             to,
@@ -812,13 +881,18 @@ proof fn lemma_beside(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
-    assert("stats"@ != "eventstats"@) by {
-        letters!["stats" "eventstats"];
+    assert("stats"@ != "eventstats"@ && "stats"@ != "streamstats"@ && "eventstats"@
+        != "streamstats"@) by {
+        letters!["stats" "eventstats" "streamstats"];
     }
-    if told_stage(cols, of) && cut_free(me, was) {
-        assert(told_eventstats(cols, of, counts)) by {
+    if told_besides(cols, of, counts) && cut_free(me, was) {
+        reveal(is_stepped);
+        assert(super::laid::laid(from, to, of));
+    }
+    if told_stage(cols, of) && super::staged::runs_for(from.order, of) && cut_free(me, was) {
+        assert(told_besides(cols, of, counts)) by {
             reveal(told_stats);
-            letters!["stats" "eventstats"];
+            letters!["stats" "eventstats" "streamstats"];
         }
         assert forall|may: spec_fn(Ground, super::meaning::stages::Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(whole, cols, of, may) implies flows(
@@ -882,16 +956,47 @@ proof fn lemma_pinned_so(
 
 } // verus!
 
-/// `eventstats` of what is proved; any other table as it was.
+/// What the aggregates of a stage read, where it has no option but `current`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(seen) ==> is_beside_stage(*of) && seen_of(*of) == seen_by(seen),
+        r is None ==> !is_beside_stage(*of),
+)]
+fn reads(of: &Stage) -> Option<Rows> {
+    proof! { letters!["eventstats" "streamstats"]; }
+    if of.name.as_str() == "eventstats" {
+        return if of.options.is_empty() {
+            Some(Rows::All)
+        } else {
+            None
+        };
+    }
+    if of.name.as_str() != "streamstats" {
+        return None;
+    }
+    if of.options.is_empty() {
+        return Some(Rows::UpTo(true));
+    }
+    let one = &of.options[0];
+    if of.options.len() != 1 || one.name.as_str() != "current" || one.joins {
+        return None;
+    }
+    if let Some(says) = flagged(one.value.as_str()) {
+        return Some(Rows::UpTo(says));
+    }
+    None
+}
+
+/// `eventstats` or `streamstats` of what is proved; any other table as it was.
 #[verus_spec(r =>
     ensures
         match r {
             Ok(to) => {
                 &&& of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first)
-                &&& of.does == Does::Counts(*counts) && told_eventstats(cols_of(table), *of, *counts) && cut_free(*final(me), *old(me))
+                &&& of.does == Does::Counts(*counts) && told_besides(cols_of(table), *of, *counts) && cut_free(*final(me), *old(me))
                     ==> carries(*old(me), table, *final(me), to)
             },
-            Err(from) => from == table && !told_eventstats(cols_of(table), *of, *counts) && *final(me) == *old(me),
+            Err(from) => from == table && !told_besides(cols_of(table), *of, *counts) && *final(me) == *old(me),
         },
 )]
 pub(super) fn beside(
@@ -900,15 +1005,14 @@ pub(super) fn beside(
     counts: &Counts,
     table: Table,
 ) -> Result<Table, Table> {
-    proof! { reveal(told_eventstats); }
+    proof! { reveal(told_besides); }
     let Some(names) = &counts.by else {
         return Err(table);
     };
-    if of.name.as_str() != "eventstats"
-        || !of.options.is_empty()
-        || counts.has_where
-        || !counts.over.is_empty()
-    {
+    let Some(seen) = reads(of) else {
+        return Err(table);
+    };
+    if counts.has_where || !counts.over.is_empty() {
         return Err(table);
     }
     let Some(asks) = read_all(&counts.items) else {
@@ -941,10 +1045,10 @@ pub(super) fn beside(
         lemma_pinned_so(from, pin, texts_of(lost@), stands, all);
     }
     let tests = tests(me, &asks, &pin);
-    let mid = window(me, names, &asks, &at, &tests, pin);
+    let mid = window(me, names, &asks, &at, &tests, seen, pin);
     proof_decl! {
         let ghost under = mid;
-        let ghost (keys, terms) = choose|keys: Seq<Term>, terms: Seq<Source>| #[trigger] is_beside_node(*me, kept, mid, by, all, stands, keys, terms);
+        let ghost (keys, terms) = choose|keys: Seq<Term>, terms: Seq<Source>| #[trigger] is_beside_node(*me, kept, mid, by, all, stands, keys, terms, seen_by(seen));
         let ghost mut back_of: Option<(Seq<Term>, Seq<(Text, formal::Json)>)> = None;
     }
     let to = with_columns(mid, &asks, names);
@@ -964,16 +1068,16 @@ pub(super) fn beside(
     };
     proof! {
         if of.does == Does::Counts(*counts) {
-            let steps = Steps { pin: kept, mid: under, names: stands, keys, terms, back: back_of };
-            if told_eventstats(cols_of(from), *of, *counts) && cut_free(*me, was) {
+            let steps = Steps { pin: kept, mid: under, names: stands, keys, terms, seen: seen_by(seen), back: back_of };
+            if told_besides(cols_of(from), *of, *counts) && cut_free(*me, was) {
                 reveal(is_stepped);
                 assert(is_stepped(*me, from, to, *counts, steps));
             }
             assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
                 lemma_beside(was, *me, from, to, *of, first, *counts, steps);
             }
-            if told_eventstats(cols_of(from), *of, *counts) && cut_free(*me, was) {
-                assert(stage_said(was, from, *me, to, *of, false));
+            if told_besides(cols_of(from), *of, *counts) && cut_free(*me, was) {
+                lemma_aside_goes_on(*me, was);
                 lemma_steps_stop(was, from, *me, to, *counts, steps);
             }
         }

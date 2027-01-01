@@ -1,5 +1,5 @@
 //! What is said of a table of groups is said of some: `told_stats` has a `stats`, and
-//! `told_eventstats` an `eventstats` over fields that the events may have. A definition
+//! `told_besides` an `eventstats` and a `streamstats` over fields that the events may have. A definition
 //! there that is emptied fails this.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -37,6 +37,8 @@ use super::staged::{runs_for, told_stage};
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, leading};
 #[cfg(verus_keep_ghost)]
@@ -252,10 +254,73 @@ proof fn check_eventstats(cols: Layout, of: Stage, items: Seq<Item>)
     hide(super::beside_rows::told_beside);
     hide(said_again);
     hide(is_plain_item);
-    reveal(super::beside_rows::told_eventstats);
+    reveal(super::beside_rows::told_besides);
     lemma_items(items);
     lemma_told_groups(cols, all_asked(items));
     lemma_told_beside(cols, all_asked(items));
+}
+
+/// `streamstats count, values(a) as b by h` of events, in a known order, with `current=f` too.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "streamstats"@,
+        of.options@.len() == 0 || of.options@.len() == 1 && of.options@[0].name@ == "current"@
+            && !of.options@[0].joins && of.options@[0].value@ == "f"@,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_count(items[0]),
+        is_values(items[1]),
+        cols.known == Map::<Text, super::table::Column>::empty(),
+        cols.elements == Map::<Text, Text>::empty(),
+        !cols.closed,
+        order is By,
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(of.options@.len() == 0),
+{
+    hide(super::beside_rows::told_beside);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(super::beside_rows::told_besides);
+    reveal_strlit("eventstats");
+    reveal_strlit("streamstats");
+    reveal_strlit("t");
+    reveal_strlit("true");
+    reveal_strlit("1");
+    reveal_strlit("f");
+    lemma_items(items);
+    lemma_told_groups(cols, all_asked(items));
+    lemma_told_beside(cols, all_asked(items));
+}
+
+/// Two rows that differ in a field have one order, where the table is the one that is allowed.
+#[verifier::spinoff_prover]
+proof fn check_untied(cols: Layout, rows: Seq<Record>, name: Text)
+    requires
+        rows.len() == 2,
+        super::pins::is_read(name),
+        super::cells::cell(rows[0], name) != super::cells::cell(rows[1], name),
+    ensures
+        super::beside_seen::untied(cols, |g: Ground, f: Flow| f == Flow { rows, cols }),
+{
+    let may = |g: Ground, f: Flow| f == Flow { rows, cols };
+    assert forall|g: Ground, a: Flow, b: Flow, o: Seq<int>|
+        #![trigger may(g, a), may(g, b), is_order(o, a.rows.len())]
+        may(g, a) && may(g, b) && a.cols == cols && b.cols == cols && is_order(o, a.rows.len())
+            && super::beside_alike::rows_alike(
+            b.rows,
+            super::beside_seen::in_places(a.rows, o),
+        ) implies forall|i: int| 0 <= i < o.len() ==> #[trigger] o[i] == i by {
+        assert(super::pins::row_alike(b.rows[0], super::beside_seen::in_places(a.rows, o)[0]));
+        assert(o[0] != o[1]);
+        assert(0 <= o[0] < 2 && 0 <= o[1] < 2);
+    }
 }
 
 /// `min(_time)`, `sum(b)` or `avg(b)`, with a name of its own.

@@ -20,7 +20,7 @@
 //! - a search that does not begin with `search`, and one with a stage that `staged::told_stage`
 //!   does not name;
 //! - one with another stage after one whose columns `laid::lays_out` does not say (`bin`, `lookup`,
-//!   `top`, `rare`, `eventstats`, `nomv`);
+//!   `top`, `rare`, `nomv`);
 //! - that the module's tokenizers have the patterns that the lowering gives them
 //!   (`words::spelled`), which is a premise.
 #[cfg(verus_keep_ghost)]

@@ -182,7 +182,7 @@ impl Lowering<'_> {
     }
 
     /// Aggregates beside each row. A row without a key has none.
-    // unproved(pending #5244): `streamstats` has no proof, and `beside` has the one of `eventstats`
+    // unproved(pending #5244): only what `beside` leaves out comes here: an option but `current`, `first`, `last` and `list`, and what `stats` has no proof of
     fn windowed(
         &mut self,
         names: &[String],
@@ -235,7 +235,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244): rows that tie in the running order are put in order by each node for itself, so the rows up to one are not those of the table
+    // unproved(pending #5244): `beside` has the proof with no option but `current`; a `window`, `global` and `allnum`, and `first`, `last` and `list`, are left
     pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);

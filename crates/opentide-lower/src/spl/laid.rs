@@ -6,7 +6,7 @@
 //! under no premise of what its plan gives, so that no table can be made up of which it is false.
 //!
 //! [`lays_out`] names the stages of which this is said. Only the last stage of a proved search may
-//! be another: `nomv`, `bin`, `lookup`, `top`, `rare` and `eventstats`. After a `convert` nothing is
+//! be another: `nomv`, `bin`, `lookup`, `top` and `rare`. After a `convert` nothing is
 //! said of the order.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -15,9 +15,15 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::beside_rows::beside_cols;
+#[cfg(verus_keep_ghost)]
+use super::beside_seen::is_beside_stage;
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, grouped_cols, key_column};
+#[cfg(verus_keep_ghost)]
+use super::counted_turns::turns_known;
 #[cfg(verus_keep_ghost)]
 use super::extracted::rex_reads;
 #[cfg(verus_keep_ghost)]
@@ -58,7 +64,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Sort(_) | Does::Dedup(_) | Does::Unread | Does::Eval(_) => true,
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
-        Does::Counts(_) => of.name@ == "stats"@,
+        Does::Counts(_) => of.name@ == "stats"@ || is_beside_stage(of),
         _ => false,
     }
 }
@@ -118,11 +124,14 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             let all = conversions(words@)->0;
             converted_layout(cols, all, all.len())
         },
-        Does::Counts(counts) => stats_layout(
-            cols,
-            texts_of(counts.by->0@),
-            all_asked(counts.items@),
-        ),
+        Does::Counts(counts) => {
+            let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
+            if of.name@ == "stats"@ {
+                stats_layout(cols, by, asks)
+            } else {
+                beside_cols(cols, by, asks, asks.len())
+            }
+        },
         _ => cols,
     }
 }
@@ -167,7 +176,12 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             1
         },
-        Does::Sort(_) | Does::Counts(_) | Does::Mvexpand(_) => 1,
+        Does::Counts(_) => if of.name@ == "stats"@ {
+            1
+        } else {
+            before
+        },
+        Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) => 0,
         _ => before,
     }
@@ -180,6 +194,10 @@ pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || kind >= 2,
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
+        Does::Counts(counts) => kind >= 1 || of.name@ != "streamstats"@ && turns_known(
+            Running::Unknown,
+            all_asked(counts.items@),
+        ),
         _ => true,
     }
 }

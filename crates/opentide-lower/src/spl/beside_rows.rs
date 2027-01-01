@@ -3,7 +3,7 @@
 //! What is proved: a row with what the aggregates give beside it written over what it had
 //! ([`full_row`]), where they give anything, is one that an expression may be asked of, with the
 //! columns that are known after ([`lemma_full_fits`]), and a table of such rows is what Splunk's
-//! `eventstats` gives ([`lemma_eventstats`]).
+//! `eventstats` gives ([`lemma_beside_command`]).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::as_map;
@@ -11,6 +11,7 @@ use opentide_semantics::value::{Record, Text, Value, listed, one, own, with};
 use vstd::prelude::*;
 
 use super::beside_flow::{is_given_beside, is_one_beside};
+use super::beside_seen::{Seen, is_beside_stage, seen_at, seen_of};
 use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself, lemma_same_row,
     lemma_time_names, lemma_written,
@@ -24,10 +25,13 @@ use super::expression::as_splunk_holds;
 use super::filled::is_filled;
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat};
-use super::meaning::stages::rows::{alike_but, at as at_name, option, row_key, shown};
+use super::meaning::stages::rows::{
+    alike_but, at as at_name, option, option_flag, option_says, options_in, row_key, shown,
+};
 use super::meaning::stages::statistics::{
     Asked, all_asked, beside, copies_made_text, eventstats_command, gives as gives_of, honest,
-    keys_said, lasting, names_of, of_key, row_with, said_again, written_over,
+    keys_said, lasting, names_of, of_key, row_with, said_again, streamstats_command, up_to,
+    windowed, written_over,
 };
 use super::meaning::stages::{Flow, Searched, command};
 use super::meaning::{
@@ -62,10 +66,10 @@ pub(in crate::spl) open spec fn told_beside(cols: Layout, by: Seq<Text>, asks: S
     &&& forall|j: int| 0 <= j < asks.len() ==> is_written(cols, by, #[trigger] asks[j])
 }
 
-/// Whether something is said of an `eventstats`.
+/// Whether something is said of an `eventstats` or a `streamstats`.
 #[verifier::opaque]
-pub(in crate::spl) open spec fn told_eventstats(cols: Layout, of: Stage, counts: Counts) -> bool {
-    &&& of.name@ == "eventstats"@ && of.options@.len() == 0
+pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Counts) -> bool {
+    &&& is_beside_stage(of)
     &&& !counts.has_where && counts.over@.len() == 0
     &&& counts.items@.len() > 0
     &&& forall|i: int| 0 <= i < counts.items@.len() ==> is_plain_item(#[trigger] counts.items@[i])
@@ -815,10 +819,10 @@ proof fn lemma_written_over(
     }
 }
 
-/// A table of such rows is what `eventstats` gives.
+/// A table of such rows is what the stage gives.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
-pub(in crate::spl) proof fn lemma_eventstats(
+pub(in crate::spl) proof fn lemma_beside_command(
     g: Ground,
     of: Whole,
     stage: Stage,
@@ -829,7 +833,7 @@ pub(in crate::spl) proof fn lemma_eventstats(
 )
     requires
         stage.does == Does::Counts(counts),
-        told_eventstats(before.cols, stage, counts),
+        told_besides(before.cols, stage, counts),
         before.cols.elements == Map::<Text, Text>::empty(),
         ({
             let (s, cols) = (asks_of(g, of), before.cols);
@@ -841,7 +845,15 @@ pub(in crate::spl) proof fn lemma_eventstats(
                     && are_kept(before.rows[i], asks)
             &&& forall|i: int|
                 0 <= i < after.rows.len() ==> is_row(g, of, after.cols, #[trigger] after.rows[i])
-                    && is_full(s, cols, by, asks, before.rows, before.rows[i], after.rows[i])
+                    && is_full(
+                    s,
+                    cols,
+                    by,
+                    asks,
+                    seen_at(seen_of(stage), before.rows, i),
+                    before.rows[i],
+                    after.rows[i],
+                )
         }),
     ensures
         command(asks_of(g, of), stage, first, before, after),
@@ -856,12 +868,11 @@ pub(in crate::spl) proof fn lemma_eventstats(
     hide(super::meaning::stages::statistics::asked);
     hide(is_plain_item);
     hide(super::meaning::stages::rows::same_row);
-    reveal(told_eventstats);
+    reveal(told_besides);
     let (s, cols) = (asks_of(g, of), before.cols);
     let (items, by) = (counts.items@, texts_of(counts.by->0@));
     let asks = all_asked(items);
     lemma_lasting(asks);
-    assert(option(stage, "allnum"@) is None);
     assert(told_asks(cols, by, asks) && keys_said(by)) by {
         reveal(told_beside);
     }
@@ -874,7 +885,8 @@ pub(in crate::spl) proof fn lemma_eventstats(
         reveal(told_beside);
         assert(is_written(cols, by, asks[i]));
     }
-    let each = |i: int| of_key(s, cols, by, before.rows, before.rows[i]);
+    let seen = seen_of(stage);
+    let each = |i: int| of_key(s, cols, by, seen_at(seen, before.rows, i), before.rows[i]);
     assert(beside(s, before, after, by, asks, false, each)) by {
         assert forall|i: int| 0 <= i < before.rows.len() implies if row_key(
             s,
@@ -887,11 +899,114 @@ pub(in crate::spl) proof fn lemma_eventstats(
             row_with(s, cols, each(i), false, asks, after.cols, before.rows[i], after.rows[i])
         } by {
             assert(is_row(g, of, after.cols, after.rows[i]));
-            lemma_one_row(g, of, cols, by, asks, before.rows, before.rows[i], after.rows[i]);
+            lemma_one_row(
+                g,
+                of,
+                cols,
+                by,
+                asks,
+                seen_at(seen, before.rows, i),
+                before.rows[i],
+                after.rows[i],
+            );
         }
     }
     assert(super::meaning::stages::rows::texts_of(counts.by->0@) =~= by);
-    assert(eventstats_command(s, stage, counts, first, before, after));
+    if stage.name@ == "eventstats"@ {
+        assert(option(stage, "allnum"@) is None);
+        assert(beside(
+            s,
+            before,
+            after,
+            by,
+            lasting(asks),
+            option_says(stage, "allnum"@),
+            |i: int| of_key(s, cols, by, before.rows, before.rows[i]),
+        )) by {
+            lemma_beside_same(
+                s,
+                before,
+                after,
+                by,
+                asks,
+                each,
+                |i: int| of_key(s, cols, by, before.rows, before.rows[i]),
+            );
+        }
+        assert(eventstats_command(s, stage, counts, first, before, after));
+    } else {
+        lemma_stream_options(stage);
+        let current = option(stage, "current"@) is None || option_says(stage, "current"@);
+        let to = |i: int| up_to(s, cols, by, before.rows, i, current, 0, true);
+        assert forall|i: int| 0 <= i < before.rows.len() implies #[trigger] each(i) == to(i) by {}
+        lemma_beside_same(s, before, after, by, asks, each, to);
+        assert(lasting(asks).map_values(|a: Asked| windowed(a, 0)) =~= asks);
+        assert(streamstats_command(s, stage, counts, first, before, after));
+    }
+}
+
+/// The rows that are read count only at the places of the table.
+proof fn lemma_beside_same(
+    s: Searched,
+    before: Flow,
+    after: Flow,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    a: spec_fn(int) -> Seq<Record>,
+    b: spec_fn(int) -> Seq<Record>,
+)
+    requires
+        beside(s, before, after, by, asks, false, a),
+        forall|i: int| 0 <= i < before.rows.len() ==> #[trigger] a(i) == b(i),
+    ensures
+        beside(s, before, after, by, asks, false, b),
+{
+    hide(written_over);
+    hide(row_with);
+    hide(super::meaning::stages::rows::same_row);
+    hide(row_key);
+    assert forall|i: int| 0 <= i < before.rows.len() implies if row_key(
+        s,
+        before.cols,
+        by,
+        #[trigger] before.rows[i],
+    ) is None {
+        super::meaning::stages::rows::same_row(after.cols, after.rows[i], before.rows[i])
+    } else {
+        row_with(s, before.cols, b(i), false, asks, after.cols, before.rows[i], after.rows[i])
+    } by {
+        assert(a(i) == b(i));
+    }
+}
+
+/// What the options of a `streamstats` that is proved say.
+#[verifier::spinoff_prover]
+proof fn lemma_stream_options(stage: Stage)
+    requires
+        is_beside_stage(stage),
+        stage.name@ != "eventstats"@,
+    ensures
+        stage.name@ == "streamstats"@,
+        options_in(stage, seq!["allnum"@, "current"@, "global"@, "window"@]),
+        option(stage, "allnum"@) is None,
+        option(stage, "global"@) is None,
+        option(stage, "window"@) is None,
+        option_flag(stage, "current"@),
+        seen_of(stage) == Seen::UpTo(
+            option(stage, "current"@) is None || option_says(stage, "current"@),
+        ),
+{
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    let names = seq!["allnum"@, "current"@, "global"@, "window"@];
+    assert(names[1] == "current"@);
+    assert("allnum"@.len() == 6 && "current"@.len() == 7 && "global"@.len() == 6 && "window"@.len()
+        == 6);
+    if stage.options@.len() == 1 {
+        assert(stage.options@[0].name@ == "current"@);
+    }
 }
 
 } // verus!

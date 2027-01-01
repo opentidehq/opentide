@@ -29,6 +29,8 @@ mod beside_key;
 #[cfg(verus_keep_ghost)]
 mod beside_rows;
 #[cfg(verus_keep_ghost)]
+mod beside_seen;
+#[cfg(verus_keep_ghost)]
 mod beside_table;
 mod binned;
 #[cfg(verus_keep_ghost)]
