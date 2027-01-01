@@ -173,7 +173,7 @@ fn limit(call: &Call, at: usize) -> Option<u32> {
 #[verus_spec(r =>
     ensures
         r is Some == said(*of) is Some,
-        r matches Some(a) ==> said(*of) == Some(a.said()),
+        r matches Some(a) ==> said(*of) == Some(a.said()) && of.says == Says::Call(*a.call),
 )]
 #[expect(
     clippy::collapsible_if,

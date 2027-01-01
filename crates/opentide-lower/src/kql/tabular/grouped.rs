@@ -18,13 +18,15 @@ use crate::kql::extended::{item_value, values_in};
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    Made, aggregate_name, all_differ, all_names, all_suit, columns_so, counts, group_members,
-    is_agg, is_base, is_text, key_name, lemma_groups, lemma_is_agg, lemma_one_more_call, made_type,
-    makes_groups, names_first, own_name, reads_from, said, suits_made, tells_groups, walks_calls,
-    which_of,
+    Made, aggregate_name, all_differ, all_names, all_suit, argument_title, columns_so,
+    group_members, is_agg, is_base, is_text, key_name, lemma_groups, lemma_is_agg,
+    lemma_one_more_call, made_type, makes_groups, names_first, names_nothing, own_name, reads_from,
+    said, suits_made, tells_groups, walks_calls, which_of,
 };
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::grouped::result_prefix;
 use crate::kql::scalar::Row;
-use crate::kql::tree::{Argument, Expr, Gives, Item, Of, Says, Stage, Stands};
+use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Says, Stage};
 use crate::kql::types::{Columns, Table, Type};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, each, put_in};
@@ -92,22 +94,111 @@ fn key_of(of: &Item) -> Option<(&String, &Expr)> {
     }
 }
 
-/// Whether an expression is `count()`, the aggregate.
+/// Whether Kusto names no column by an expression.
 #[verus_spec(r =>
     ensures
-        r == counts(*of),
+        r == names_nothing(*of),
 )]
-fn is_count(of: &Expr) -> bool {
-    let Says::Call(call) = &of.says else {
-        return false;
-    };
-    if call.name.as_str() != "count" || !call.args.is_empty() {
-        return false;
+fn is_nameless(of: &Expr) -> bool {
+    matches!(
+        &of.says,
+        Says::All(_)
+            | Says::Any(_)
+            | Says::Not(_)
+            | Says::Compare(..)
+            | Says::Among(..)
+            | Says::Between(..)
+            | Says::Chain(..)
+            | Says::Minus(_)
+            | Says::Plus(_)
+            | Says::Literal(_)
+            | Says::Dynamic(_)
+    )
+}
+
+/// What the name of an aggregate has of its first argument.
+#[verus_spec(r =>
+    ensures
+        r is Some == argument_title(*call) is Some,
+        r matches Some(name) ==> argument_title(*call) == Some(name@),
+)]
+fn title_of(call: &Call) -> Option<&str> {
+    proof! {
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
     }
-    match &call.stands {
-        Stands::Let(one) => !matches!(&one.of, Of::Function(_)),
-        _ => true,
+    if call.args.is_empty() {
+        return Some("");
     }
+    match &call.args[0] {
+        Argument::Of(of) => match name_of(of) {
+            Some(name) => Some(name.as_str()),
+            None => {
+                if is_nameless(of) {
+                    Some("")
+                } else {
+                    None
+                }
+            }
+        },
+        _ => None,
+    }
+}
+
+/// The column of a call of an aggregate that no name is given.
+#[verus_spec(r =>
+    requires
+        which_of(name@) is Some,
+    ensures
+        r@ == result_prefix(name@) + of@,
+)]
+fn called(name: &str, of: &str) -> String {
+    proof! {
+        reveal(which_of);
+        reveal_strlit("count");
+        reveal_strlit("countif");
+        reveal_strlit("dcount");
+        reveal_strlit("dcountif");
+        reveal_strlit("count_distinct");
+        reveal_strlit("count_distinctif");
+        reveal_strlit("make_list");
+        reveal_strlit("makelist");
+        reveal_strlit("make_list_if");
+        reveal_strlit("make_set");
+        reveal_strlit("makeset");
+        reveal_strlit("make_set_if");
+        reveal_strlit("sum");
+        reveal_strlit("sumif");
+        reveal_strlit("min");
+        reveal_strlit("minif");
+        reveal_strlit("max");
+        reveal_strlit("maxif");
+        reveal_strlit("make_list_with_nulls");
+        reveal_strlit("make_bag");
+        reveal_strlit("make_bag_if");
+        reveal_strlit("make_dictionary");
+        reveal_strlit("buildschema");
+        reveal_strlit("tdigest_merge");
+        reveal_strlit("merge_tdigest");
+        reveal_strlit("percentiles_array");
+        reveal_strlit("set_");
+        reveal_strlit("list_");
+        reveal_strlit("_");
+    }
+    let mut out = String::new();
+    if name == "make_set" || name == "makeset" || name == "make_set_if" {
+        out.push_str("set_");
+    } else if name == "make_list" || name == "makelist" || name == "make_list_if" {
+        out.push_str("list_");
+    } else {
+        out.push_str(name);
+        out.push('_');
+    }
+    out.push_str(of);
+    proof! {
+        assert(out@ =~= result_prefix(name@) + of@);
+    }
+    out
 }
 
 /// The column of an aggregate that is covered, with what it asks.
@@ -116,22 +207,16 @@ fn is_count(of: &Expr) -> bool {
         r is Some == aggregate_name(*of) is Some,
         r matches Some((name, asks)) ==> aggregate_name(*of) == Some(name@) && said(item_value(*of)) == Some(asks.said()),
 )]
-fn aggregate_of(of: &Item) -> Option<(&str, Asks<'_>)> {
+fn aggregate_of(of: &Item) -> Option<(String, Asks<'_>)> {
     match &of.gives {
         Gives::Named(name, Some(value)) => {
             let asks = asks_of(value)?;
-            Some((name.as_str(), asks))
+            Some((name.clone(), asks))
         }
         Gives::Unnamed(value) => {
-            if !is_count(value) {
-                return None;
-            }
-            proof! {
-                reveal_strlit("count");
-                reveal(which_of);
-            }
             let asks = asks_of(value)?;
-            Some(("count_", asks))
+            let title = title_of(asks.call)?;
+            Some((called(&asks.call.name, title), asks))
         }
         _ => None,
     }
@@ -142,7 +227,7 @@ fn aggregate_of(of: &Item) -> Option<(&str, Asks<'_>)> {
     ensures
         r == exists|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == name@,
 )]
-fn has(names: &[&str], name: &str) -> bool {
+fn has(names: &[String], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -151,7 +236,7 @@ fn has(names: &[&str], name: &str) -> bool {
         decreases names@.len() - i,
     ))]
     while i < names.len() {
-        if *names[i] == *name {
+        if names[i].as_str() == name {
             return true;
         }
         i += 1;
@@ -170,7 +255,7 @@ pub(super) fn are_told(keys: &[Item], aggs: &[Item]) -> bool {
         return false;
     }
     proof_decl! { let ghost every = all_names(keys@, aggs@); }
-    let mut names: Vec<&str> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -187,9 +272,9 @@ pub(super) fn are_told(keys: &[Item], aggs: &[Item]) -> bool {
             proof! { assert(key_name(keys@[i as int]) is None); }
             return false;
         };
-        let name = name.as_str();
+        let name = name.clone();
         proof! { assert(every[i as int] == name@); }
-        if has(&names, name) {
+        if has(&names, &name) {
             proof! {
                 let j = choose|j: int| 0 <= j < names@.len() && (#[trigger] names@[j])@ == name@;
                 assert(every[j] == every[i as int]);
@@ -221,7 +306,7 @@ pub(super) fn are_told(keys: &[Item], aggs: &[Item]) -> bool {
             return false;
         };
         proof! { assert(every[keys@.len() + n] == name@); }
-        if has(&names, name) {
+        if has(&names, &name) {
             proof! {
                 let j = choose|j: int| 0 <= j < names@.len() && (#[trigger] names@[j])@ == name@;
                 assert(every[j] == every[keys@.len() + n]);
@@ -386,17 +471,17 @@ impl Kql<'_> {
                     let text = matches!(ty, Type::Str);
                     let of = read_by(asks.which, value);
                     proof_decl! { let ghost read = of; }
-                    let agg = plainly_made(asks.which, name, text, of, asks.most, asks.stated);
+                    let agg = plainly_made(asks.which, &name, text, of, asks.most, asks.stated);
                     proof! { from = read; }
                     if gathers {
-                        more.lists.push(name.to_owned());
+                        more.lists.push(name.clone());
                     }
                     (agg, gives_type(asks.which, ty))
                 } else {
                     more.shaped(
                         (self.s.followed(), self.s.place(asks.call.at), self.s.via()),
                         &asks,
-                        name,
+                        &name,
                         value,
                         &table.order,
                     )
@@ -432,7 +517,7 @@ impl Kql<'_> {
                     }
                 }
                 each_of.push(agg);
-                columns.push((name.to_owned(), ty));
+                columns.push((name, ty));
             }
             n += 1;
         }

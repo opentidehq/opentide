@@ -266,9 +266,6 @@ pub(in crate::kql) proof fn lemma_covered_said(it: Item)
     ensures
         said(item_value(it)) matches Some(s) && (s.value is None <==> s.which is Rows),
 {
-    if it.gives is Unnamed {
-        lemma_counts_is(item_value(it));
-    }
 }
 
 // ------------------------------------------------------------------ what is covered

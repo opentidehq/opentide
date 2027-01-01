@@ -87,7 +87,7 @@ fn a_sum_keeps_the_type_of_what_it_adds() {
 /// `min` passes over an empty string, which `max` need not.
 #[test]
 fn only_the_least_of_strings_passes_over_the_empty_one() {
-    let passes = r#""op":"eq","values":[{"const":""}]"#;
+    let passes = r#","empty":true},"empty":"""#;
     assert!(module("T | summarize min(tostring(a))").contains(passes));
     assert!(!module("T | summarize max(tostring(a))").contains(passes));
 }

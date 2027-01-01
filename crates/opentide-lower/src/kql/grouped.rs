@@ -26,11 +26,12 @@ use super::Kql;
 use super::extended::{item_value, values_in};
 use super::frame::{asked, covered, goes_on, had_room, holds, known, walks_terms, walks_test};
 use super::meaning::tables::grouped::{
-    aggregate_names, aggregate_type, aggregate_types, aggregates_of, boxed_aggregate, first_type,
-    gives_several, is_aggregate, key_types, keyed_plainly, keys_of, member, of_group, one_name,
-    stop_of, summaries, summarized, summary_columns, summary_names, types_given, with_types,
+    aggregate_names, aggregate_type, aggregate_types, aggregates_of, boxed_aggregate, first_name,
+    first_type, gives_several, is_aggregate, key_types, keyed_plainly, keys_of, member, of_group,
+    one_name, result_prefix, stop_of, summaries, summarized, summary_columns, summary_names,
+    types_given, with_types,
 };
-use super::meaning::tables::named::{first_names, name_by};
+use super::meaning::tables::named::{argument_name, first_names, name_by};
 use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{any_order, in_any_order, then};
 use super::meaning::tables::shapes::{shape_of, shape_step};
@@ -113,11 +114,46 @@ pub(in crate::kql) open spec fn key_name(it: Item) -> Option<Text> {
     }
 }
 
-/// Whether an expression is `count()`, the aggregate.
-pub(in crate::kql) open spec fn counts(e: Expr) -> bool {
-    e.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 0 && own_function(
-        c,
-    ) is None
+/// Whether an expression is one that Kusto names no column by.
+pub(in crate::kql) open spec fn names_nothing(e: Expr) -> bool {
+    match e.says {
+        Says::All(_) | Says::Any(_) | Says::Not(_) | Says::Compare(..) | Says::Among(..) => true,
+        Says::Between(..) | Says::Chain(..) | Says::Minus(_) | Says::Plus(_) => true,
+        Says::Literal(_) | Says::Dynamic(_) => true,
+        _ => false,
+    }
+}
+
+/// What the name of an aggregate has of its first argument: that one's name, and nothing where
+/// it has none.
+pub(in crate::kql) open spec fn argument_title(c: Call) -> Option<Text> {
+    if c.args@.len() == 0 {
+        Some(Seq::empty())
+    } else {
+        match c.args@[0] {
+            Argument::Of(e) => match own_name(e) {
+                Some(name) => Some(name),
+                None => if names_nothing(e) {
+                    Some(Seq::empty())
+                } else {
+                    None
+                },
+            },
+            _ => None,
+        }
+    }
+}
+
+/// The column of a call of an aggregate that no name is given: `count_`, `sum_n`, `set_n` of
+/// `make_set(n)`.
+pub(in crate::kql) open spec fn called_name(e: Expr) -> Option<Text> {
+    match e.says {
+        Says::Call(c) => match (said(e), argument_title(c)) {
+            (Some(_), Some(of)) => Some(result_prefix(c.name@) + of),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The column of an aggregate that is covered.
@@ -128,11 +164,7 @@ pub(in crate::kql) open spec fn aggregate_name(it: Item) -> Option<Text> {
         } else {
             None
         },
-        Gives::Unnamed(e) => if counts(e) {
-            Some("count_"@)
-        } else {
-            None
-        },
+        Gives::Unnamed(e) => called_name(e),
         _ => None,
     }
 }
@@ -247,22 +279,41 @@ proof fn lemma_key_names(columns: Seq<(Text, Type)>, keys: Seq<Item>, n: nat)
     }
 }
 
-/// `count()` is one of them, and its column is `count_`.
-proof fn lemma_count_named(t: Tabled, e: Expr)
+/// The column of a call of one that is covered, by the page.
+proof fn lemma_called(t: Tabled, e: Expr)
     requires
-        counts(e),
+        called_name(e) is Some,
     ensures
-        said(e) == Some(Said { which: Which::Rows, value: None, test: None, most: 0 }),
-        e.says matches Says::Call(c) && is_aggregate(c.name@) && one_name(t, c) == "count_"@,
+        said(e) is Some,
+        e.says matches Says::Call(c) && Some(one_name(t, c)) == called_name(e),
 {
-    reveal(is_aggregate);
+    if let Says::Call(c) = e.says {
+        lemma_plain_name(t, c);
+        assert(first_name(t, c) == argument_title(c)->0) by {
+            reveal_with_fuel(name_by, 3);
+            if c.args@.len() > 0 {
+                if let Argument::Of(a) = c.args@[0] {
+                    if own_name(a) is Some {
+                        lemma_own_name(t.columns, a);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Such an aggregate is named by its own name and its first argument's.
+proof fn lemma_plain_name(t: Tabled, c: Call)
+    requires
+        which_of(c.name@) is Some,
+    ensures
+        one_name(t, c) == result_prefix(c.name@) + first_name(t, c),
+{
     reveal(which_of);
-    letters!["count" "count_" "_" "take_any" "take_anyif" "binary_all_and" "binary_all_or"
-        "binary_all_xor" "percentile" "covariance" "covariancep" "covarianceif" "covariancepif"
-        "make_set" "makeset" "make_set_if" "make_list" "makelist" "make_list_if"
-        "make_list_with_nulls" "make_bag" "make_bag_if" "make_dictionary" "buildschema"
-        "tdigest_merge" "merge_tdigest" "percentiles_array"];
-    assert("count"@ + "_"@ + Seq::<char>::empty() =~= "count_"@);
+    letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"
+        "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
+        "max" "maxif" "take_any" "take_anyif" "binary_all_and" "binary_all_or" "binary_all_xor"
+        "percentile" "covariance" "covariancep" "covarianceif" "covariancepif"];
 }
 
 /// An aggregate that is covered is one of KQL's that gives one column.
@@ -273,12 +324,12 @@ proof fn lemma_named_alone(t: Tabled, it: Item)
         item_value(it).says matches Says::Call(c) && is_aggregate(c.name@) && !boxed_aggregate(
             c.name@,
         ) && !gives_several(item_value(it)),
-        it.gives matches Gives::Unnamed(e) ==> e.says matches Says::Call(c) && one_name(t, c)
-            == "count_"@,
+        it.gives matches Gives::Unnamed(e) ==> e.says matches Says::Call(c) && Some(one_name(t, c))
+            == aggregate_name(it),
 {
     let e = item_value(it);
     if it.gives is Unnamed {
-        lemma_count_named(t, e);
+        lemma_called(t, e);
     }
     lemma_gives_one_column(e);
     if let Says::Call(c) = e.says {
@@ -421,13 +472,29 @@ proof fn lemma_one_type(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr, c: Call)
     reveal(first_type);
 }
 
+/// Whether an item gives one value, with a name or without.
+spec fn has_a_value(it: Item) -> bool {
+    match it.gives {
+        Gives::Named(_, Some(_)) | Gives::Unnamed(_) => true,
+        _ => false,
+    }
+}
+
+proof fn lemma_has_a_value(it: Item)
+    requires
+        aggregate_name(it) is Some,
+    ensures
+        has_a_value(it),
+{
+}
+
 /// The types of the aggregates are those of the ones before and its own.
 #[verifier::spinoff_prover]
 proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
     requires
         s.is is Summarize,
         0 < n <= aggregates_of(s).len(),
-        aggregate_name(aggregates_of(s)[n - 1]) is Some,
+        has_a_value(aggregates_of(s)[n - 1]),
     ensures
         aggregate_types(q, t, s, n) == aggregate_types(q, t, s, (n - 1) as nat) + types_given(
             q,
@@ -437,7 +504,6 @@ proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
         ),
 {
     reveal(aggregate_types);
-    reveal(types_given);
 }
 
 proof fn lemma_types_given(q: Asked, t: Tabled, keys: Seq<Item>, it: Item)
@@ -552,6 +618,7 @@ proof fn lemma_aggregate_types(q: Asked, t: Tabled, s: Stage, n: nat)
         lemma_aggregate_types(q, t, s, (n - 1) as nat);
         assert(aggregate_name(last) is Some);
         lemma_types_given(q, t, keys_of(s), last);
+        lemma_has_a_value(last);
         lemma_types_go_on(q, t, s, n);
     } else {
         lemma_no_types(q, t, s);
@@ -1046,24 +1113,10 @@ proof fn lemma_suits(made: Made, one: Asked, shape: Asked, w: World, here: Scope
         made_type(made, it) == item_type(shape, it),
 {
     let e = item_value(it);
-    if it.gives is Unnamed {
-        lemma_counts_is(e);
-    }
     if let Some(x) = read_of(e) {
         assert(covers_read(one, shape, said(e)->0.which, x));
         assert(super::frame::means_term(made.value->0, one, w, here, x));
     }
-}
-
-/// An aggregate without a value counts the rows.
-proof fn lemma_counts_is(e: Expr)
-    requires
-        counts(e),
-    ensures
-        said(e) == Some(Said { which: Which::Rows, value: None, test: None, most: 0 }),
-{
-    reveal(which_of);
-    letters!["count"];
 }
 
 /// The same for one query, its rows and the table before.
@@ -1231,6 +1284,28 @@ pub(in crate::kql) proof fn lemma_groups(
             t,
         );
     }
+}
+
+/// Whether an expression is `count()`, the aggregate.
+spec fn counts(e: Expr) -> bool {
+    e.says matches Says::Call(c) && c.name@ == "count"@ && c.args@.len() == 0 && own_function(
+        c,
+    ) is None
+}
+
+/// It counts the rows, in the column `count_`.
+proof fn lemma_counts_is(e: Expr)
+    requires
+        counts(e),
+    ensures
+        said(e) == Some(Said { which: Which::Rows, value: None, test: None, most: 0 }),
+        called_name(e) == Some("count_"@),
+{
+    reveal(which_of);
+    letters!["count" "count_" "_" "make_set" "makeset" "make_set_if" "make_list" "makelist"
+        "make_list_if" "make_list_with_nulls" "make_bag" "make_bag_if" "make_dictionary"
+        "buildschema" "tdigest_merge" "merge_tdigest" "percentiles_array"];
+    assert("count"@ + "_"@ + Seq::<char>::empty() =~= "count_"@);
 }
 
 // ------------------------------------------------------------------ that plain ones are covered

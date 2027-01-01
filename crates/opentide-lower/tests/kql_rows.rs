@@ -490,3 +490,24 @@ fn an_expand_makes_its_elements_the_types_that_are_asked() {
     );
     assert!(!after.contains("[\"DeviceDetail\""), "{made}");
 }
+
+/// An aggregate that no name is given has Kusto's: its own and its argument's, as measured.
+#[test]
+fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
+    let made = module(
+        "SigninLogs | summarize count(), dcount(AppId), make_set(AppId), countif(AppId == 'a'), max(TimeGenerated) by UserId",
+    );
+    for name in [
+        "count_",
+        "dcount_AppId",
+        "set_AppId",
+        "countif_",
+        "max_TimeGenerated",
+    ] {
+        assert!(
+            made.contains(&format!(r#"{{"name":"{name}","agg":"#)),
+            "{name}: {made}"
+        );
+    }
+    assert!(!made.contains("agg::"), "{made}");
+}
