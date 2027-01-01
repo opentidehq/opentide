@@ -189,7 +189,8 @@ pub struct Across {
 /// workspace, that are, or may be, of one backend with *tenant* of *config*,
 /// those that certainly are first. The setups alone say so: a name the two
 /// share does not, and a variable this run does not set leaves it open, since
-/// each workspace's job may set it to its own. A plugin's platform names no
+/// each workspace's job may set it to its own. What is asked about (*holds*)
+/// picks the keys: a Splunk macro's identity names its app. A plugin's platform names no
 /// key, so each of *other*'s tenants may be of the backend. Empty for a tenant
 /// *config* lacks.
 #[must_use]
@@ -198,6 +199,7 @@ pub fn peers_of(
     platform: &str,
     tenant: &str,
     other: &Config,
+    holds: Holds,
     env: Env<'_>,
 ) -> Vec<Across> {
     let key_of = PlatformKey::new(platform);
@@ -212,8 +214,8 @@ pub fn peers_of(
             let mut unset = Vec::new();
             let certain = match parts {
                 Some(parts) => {
-                    let certain = one_backend(parts.iter(), own, table, env)?;
-                    for name in parts.iter().flat_map(|part| part.settings()) {
+                    let certain = one_backend(parts_of(parts, holds), own, table, env)?;
+                    for name in parts_of(parts, holds).flat_map(|part| part.settings()) {
                         for side in [own, table] {
                             if let Read::Unset(variable) = read(side, name, env)
                                 && !unset.contains(&variable)
@@ -239,6 +241,14 @@ pub fn peers_of(
     peers
 }
 
+/// The *parts* of a backend key that tell two apart for what *holds* asks
+/// about.
+fn parts_of(parts: &'static [Part], holds: Holds) -> impl Iterator<Item = &'static Part> {
+    parts
+        .iter()
+        .filter(move |part| holds == Holds::Rules || !matches!(part, Part::Name(APP, _)))
+}
+
 /// [`release_peers`], of the tenants *wanted* takes.
 fn peers(
     config: &Config,
@@ -260,10 +270,7 @@ fn peers(
         .iter()
         .filter(|table| table.name.trim() != tenant && wanted(table))
         .filter_map(|table| {
-            let parts = key(id)
-                .iter()
-                .filter(|part| holds == Holds::Rules || !matches!(part, Part::Name(APP, _)));
-            let certain = one_backend(parts, own, table, env)?;
+            let certain = one_backend(parts_of(key(id), holds), own, table, env)?;
             Some(Peer {
                 tenant: table.name.clone(),
                 certain,

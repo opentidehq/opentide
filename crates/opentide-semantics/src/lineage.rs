@@ -361,6 +361,7 @@ pub proof fn lemma_good_scalar(
     }
 }
 
+/// Two lots of parts are all good together exactly when each lot is.
 pub broadcast proof fn good_and(
     w: World,
     v: World,
@@ -396,6 +397,7 @@ pub broadcast proof fn good_and(
     }
 }
 
+/// Where the parts of all the lists are good, so are those of each list.
 pub broadcast proof fn good_flat(w: World, v: World, of: Seq<Parts>, columns: Columns, sides: Sides)
     requires
         #[trigger] all_good(w, v, of.flatten(), columns, sides),
@@ -421,6 +423,7 @@ pub broadcast proof fn good_flat(w: World, v: World, of: Seq<Parts>, columns: Co
     }
 }
 
+/// Where some parts are all good, so is each one.
 pub broadcast proof fn good_one(
     w: World,
     v: World,

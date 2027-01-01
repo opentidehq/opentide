@@ -751,7 +751,12 @@ proof fn lemma_open_no_match(why: Unknown, c: means::Choice<NoMatch>)
 }
 
 /// A `capture` gives the same where its two open options are taken alike.
-proof fn lemma_capture_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
+pub(super) proof fn lemma_capture_core(
+    e: Env,
+    f: means::Function,
+    g: means::Function,
+    values: Seq<Value>,
+)
     requires
         f matches means::Function::Capture {
             pattern,
