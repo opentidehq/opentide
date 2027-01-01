@@ -1,6 +1,4 @@
 //! `parse-kv`: the box that reads the keys, with the columns it declares.
-//!
-//! Verus: proved (#5243)
 
 use vstd::prelude::*;
 
