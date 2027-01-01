@@ -491,10 +491,8 @@ pub proof fn lemma_ends_allowed(k: Knows, of: hunt::Agg)
     ensures
         super::group_told::is_allowed(k, of),
 {
-    assert forall|s: Hunted, rows: Tuples| super::meaning::groups::allowed(
-        #[trigger] flow_of(s, k, rows),
-        of,
-    ) by {
+    assert forall|s: Hunted, rows: Tuples|
+        super::meaning::groups::allowed(#[trigger] flow_of(s, k, rows), of) by {
         assert(k.keys matches Ordering::By(keys) ==> ways_of(s, k).len() == keys.len());
     }
 }

@@ -32,7 +32,9 @@ use super::distinct_told::{
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
-use super::ends_told::{lemma_ends_allowed, lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by};
+use super::ends_told::{
+    lemma_ends_allowed, lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by,
+};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     Hunting, Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on,
