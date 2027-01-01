@@ -1110,6 +1110,25 @@ fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
     }
 }
 
+/// The same in a list without keys. Beside a count it is not proved yet.
+#[test]
+fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "[collect(n)]",
+        "stats([collect([n], separator=\";\"), max(h)])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [r#""agg":"set""#, r#""call":"join""#, r#""drop":["#] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
+    }
+}
+
 #[test]
 fn count_of_different_values_in_a_list_is_a_distinct_aggregate_of_the_texts() {
     for query in [
