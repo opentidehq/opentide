@@ -899,6 +899,9 @@ fn lists_of_one_name_are_named_as_kusto_names_them() {
     assert!(!applied("a, a on (where a2 == 1)").is_empty());
     let expanded = column_errors(&format!("{table} | mv-expand a, a | where a1 == 1"));
     assert_eq!(expanded.len(), 1);
+    // A list by its name alone is a column of the table, also where the schema lacks it.
+    let twice = output("A_CL | mv-expand a, a | project-away TimeGenerated");
+    assert!(!twice.iter().any(|name| name == "a1"), "{twice:?}");
 }
 
 #[test]

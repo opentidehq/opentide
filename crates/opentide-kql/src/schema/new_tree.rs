@@ -2136,6 +2136,9 @@ impl<'a> Pass<'a> {
         // `mv-expand`, writes the input's column of the name again.
         let items: Vec<_> = parts.items.collect();
         let mut taken: HashSet<String> = input.columns.iter().map(|c| c.name.clone()).collect();
+        // A list that is a name alone is a column of the input, also where the schema does not
+        // know it.
+        let mut read = HashSet::default();
         for item in items.iter().filter_map(ast::MvExpandItem::column_item) {
             match assignment(item.syntax()) {
                 Some((names, _)) => {
@@ -2145,8 +2148,12 @@ impl<'a> Pass<'a> {
                             .map(|name| self.text(name.syntax()).to_string()),
                     );
                 }
-                None => taken
-                    .extend(simple_ident(item.syntax()).map(|ident| self.text(&ident).to_string())),
+                None => {
+                    if let Some(ident) = simple_ident(item.syntax()) {
+                        taken.insert(self.text(&ident).to_string());
+                        read.insert(self.text(&ident).to_string());
+                    }
+                }
             }
         }
         taken.extend(
@@ -2157,7 +2164,9 @@ impl<'a> Pass<'a> {
         let mut listed = HashSet::default();
         let mut next: HashMap<String, usize> = HashMap::new();
         let mut list_name = |name: &str| {
-            if listed.insert(name.to_string()) || (parts.rewrites && input.has(name)) {
+            if listed.insert(name.to_string())
+                || (parts.rewrites && (input.has(name) || read.contains(name)))
+            {
                 return name.to_string();
             }
             let n = next.entry(name.to_string()).or_insert(1);

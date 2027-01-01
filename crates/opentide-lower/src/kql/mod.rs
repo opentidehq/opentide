@@ -244,7 +244,8 @@ pub fn lower_for(source: &str, dialect: Dialect, reads: &[&str]) -> Result<Lower
     let query = read::query(&mut session, source, dialect, &catalog)?;
     let mut names = query.names.clone();
     names.extend(reads.iter().map(|name| (*name).to_owned()));
-    match Kql::new(session, source, catalog, names).lower(&query) {
+    let told = names.difference(&query.made).cloned().collect();
+    match Kql::new(session, source, catalog, names, told).lower(&query) {
         Some(lowered) => lowered,
         None => one_box(profile, source, dialect),
     }
@@ -364,6 +365,9 @@ struct Kql<'q> {
     catalog: CatalogRef,
     /// Every name the query writes: which columns of a table it can read.
     names: BTreeSet<String>,
+    /// Those of them that say that a table which the catalogue does not know in full has such a
+    /// column: all but [`tree::Query::made`].
+    told: BTreeSet<String>,
     /// The names its `let`s bind.
     bound: BTreeSet<String>,
     /// Whether something may read the order of the rows.
@@ -429,18 +433,26 @@ impl<'q> Kql<'q> {
             r.s == s,
             r.catalog == catalog,
             r.names == names,
+            r.told == told,
             r.ordered == order_is_read(names_of_query(names)),
             r.level == 0,
             r.work == 0,
             r.made@.len() == 0,
     )]
-    fn new(s: Session<'q>, source: &'q str, catalog: CatalogRef, names: BTreeSet<String>) -> Self {
+    fn new(
+        s: Session<'q>,
+        source: &'q str,
+        catalog: CatalogRef,
+        names: BTreeSet<String>,
+        told: BTreeSet<String>,
+    ) -> Self {
         Self {
             s,
             source,
             catalog,
             ordered: reads_order(&names),
             names,
+            told,
             bound: BTreeSet::new(),
             calls: 0,
             work: 0,
@@ -521,6 +533,7 @@ impl<'q> Kql<'q> {
             final(self).level == old(self).level,
             final(self).catalog == old(self).catalog,
             final(self).names == old(self).names,
+            final(self).told == old(self).told,
             final(self).ordered == old(self).ordered,
             old(self).made@.len() == 0 || !declares_tables(lets@) ==> final(self).made
                 == old(self).made,
@@ -1150,7 +1163,13 @@ mod tests {
         let mut session = Session::new(profile().unwrap(), query);
         let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
         let tree = read::query(&mut session, query, Dialect::Sentinel, &catalog).unwrap();
-        let mut kql = Kql::new(session, query, catalog, tree.names.clone());
+        let mut kql = Kql::new(
+            session,
+            query,
+            catalog,
+            tree.names.clone(),
+            tree.names.clone(),
+        );
         kql.declare(&tree.own, 0);
         kql.tabular(&tree.body);
         kql.work
@@ -1167,7 +1186,7 @@ mod tests {
             session.plan(name, one_row(), false);
         }
         let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
-        let mut kql = Kql::new(session, query, catalog, BTreeSet::new());
+        let mut kql = Kql::new(session, query, catalog, BTreeSet::new(), BTreeSet::new());
         let at = ByteSpan::new(0, 1);
         let mut free = |name: &str| kql.free_name(name.to_owned(), at);
         assert_eq!(free("let::c"), "let::c");

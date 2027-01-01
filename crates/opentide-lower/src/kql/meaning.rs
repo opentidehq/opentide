@@ -163,7 +163,9 @@ pub(super) ghost struct Asked {
     /// The names that the query, or who reads its rows, writes. What a column
     /// of another name holds nobody can tell.
     pub(super) names: vstd::set::Set<Text>,
-    /// The same names, one after the other.
+    /// Those of them that say by their ending that a table has such a column, one after the
+    /// other: not one that the query first gives to the lists or the number of an `mv-expand`
+    /// or an `mv-apply`.
     pub(super) spelled: Seq<Text>,
     /// The table that each `let` of one stands for, by where the query writes it.
     pub(super) lets: Map<int, Tabular>,

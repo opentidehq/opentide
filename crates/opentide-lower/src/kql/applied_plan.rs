@@ -1519,6 +1519,9 @@ proof fn check_the_adds_beside(q: Asked, t: Tabled, s: Stage, b: Text, l: Text, 
     lemma_beside_columns(t, s, b, l, new);
     if let Does::Apply(x, stages, _) = s.is {
         assert(well_listed(t, x));
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
         assert(expanded(q, t, s).columns == set_column(t.columns, new, Type::Dyn));
         let u = expanded(q, t, s);
         assert(fits_row(q, u, Seq::empty())) by {

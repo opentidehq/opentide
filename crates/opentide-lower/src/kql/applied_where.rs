@@ -616,8 +616,10 @@ proof fn lemma_plain_test(
 /// No row's expansion turns the rule off, where the value of the list does not.
 proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<Seq<Record>>)
     requires
-        s.is matches Does::Apply(x, _, _) && x.limit is None && x.lists@.len() == 1
-            && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
+        s.is matches Does::Apply(x, _, _) && x.limit is None && x.index is None && names_once(
+            t.columns,
+            x,
+        ) && x.lists@.len() == 1 && x.lists@[0].1 is None && (x.lists@[0].0.gives is Unnamed || (
         x.lists@[0].0.gives matches Gives::Named(_, Some(_)))),
         stays_on(q, t, s),
         expands(q, t, s, row, g),
@@ -625,9 +627,6 @@ proof fn lemma_beside_lists(q: Asked, t: Tabled, s: Stage, row: Record, g: Fate<
         g != Err::<Seq<Record>, Stop>(Stop::Off),
 {
     if let Does::Apply(x, ..) = s.is {
-        assert(names_once(t.columns, x)) by {
-            reveal(names_once);
-        }
         let (vs, cs) = choose|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
             list_values(q, t, s, row, vs) && #[trigger] expansion(q, t, x, row, vs, cs, g);
         assert(value(on_row(q, t, row), item_value(x.lists@[0].0))(vs[0]));

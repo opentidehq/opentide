@@ -114,16 +114,12 @@ impl Kql<'_> {
             });
             read.push((self.items([item], &mut Row::of(table)).pop(), *to));
         }
-        // A list that is a column by its name shows that the table has the column, also where
-        // not all of its columns are known.
+        // Where not all of the table's columns are known, a name that the query reads before a
+        // list has it, or in a list, shows that the table has the column.
         let mut columns = table.columns.clone();
-        for (item, _) in &of.lists {
-            if let Gives::Unnamed(of) = &item.gives
-                && let Says::Name(name) = &of.says
-                && matches!(name.stands, Stands::Nothing)
-                && table.find(&name.text).is_none()
-            {
-                columns.push((name.text.clone(), Type::Dyn));
+        for name in own.iter().flatten() {
+            if table.open && self.told.contains(name) && table.find(name).is_none() {
+                columns.push((name.clone(), Type::Dyn));
             }
         }
         let names = list_names(&columns, &own, of.index.as_ref(), rewrites);

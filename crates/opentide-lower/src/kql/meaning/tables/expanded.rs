@@ -14,6 +14,9 @@
 //! stays. Else it takes the first of the name with 1, 2, … after it that no column of the
 //! table, no list and not the number has, and a list of no name the first such `Column`.
 //! Each type goes with its own list.
+//! Of a table whose columns are not all known, one that the query reads before is a column too:
+//! the lowering goes by that, and this meaning, which has such a column only where its name
+//! says its type, does not. No theorem covers two lists of one name.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
