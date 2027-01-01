@@ -7,17 +7,37 @@
 use opentide_s1ql::hunt::{Branch, Join, Keeps};
 use opentide_semantics::env::{Table as Tuples, Tuple, is_order};
 use opentide_semantics::keys::{Group, as_keys, those};
-use opentide_semantics::nodes::paired;
-use opentide_semantics::value::{Key, Record, Text, Value, column, holds, key, one, value_at};
-use opentide_semantics::words::{Clash, Dir, MissingKey, Place};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Scope, Stop, taken};
+use opentide_semantics::form;
+use opentide_semantics::json as formal;
+use opentide_semantics::kept_columns::lemma_over;
+use opentide_semantics::meaning::{World, table as gives_table};
+use opentide_semantics::module as means;
+use opentide_semantics::nodes::{moved, paired, renamed, staying};
+use opentide_semantics::value::{Key, Record, Text, Value, column, holds, key, one, over, value_at};
+use opentide_semantics::words::{Clash, Dir, JoinKind, ListKey, MissingKey, Place};
 use vstd::prelude::*;
 
-use super::flows::{Knows, flow_of, new_table};
+use super::flows::{Knows, flow_of, new_table, plain};
+use crate::made::{dressed, lemma_dressed_plan};
 use super::meaning::combine::{
     first_match, given_names, given_value, gives_at, gives_row, has_keys, is_pair, join_is_box,
     matched, pair_row, step_at, step_of, stepped,
 };
 use super::meaning::{Flow, Hunted, cell, in_turn, pipeline, seen};
+use super::order_told::reads_column;
+use super::rows_told::{kept_only, lemma_staying_value, none};
+use crate::form::{Keys, Term, Value as _};
+use crate::made::nodes::{
+    each_equal, equal, is_node, lemma_join_says, lemma_map_says, lemma_set,
+};
+use crate::made::{Reads as _, each, each_pair, says_plan, says_term};
+use crate::told::joined::{has_left, lemma_join_exists, lemma_join_tables, right_without};
+use crate::told::joined::{all_pairs, missing_is};
+use crate::told::plans::lemma_node;
+use crate::told::rows::lemma_map_on;
+use crate::told::{gives, worth};
 use super::picked_told::lemma_picks_first;
 use super::rows_told::texts_of;
 use super::union_told::gives_rows;
@@ -1384,6 +1404,512 @@ proof fn lemma_one_more(
     }
     assert(first_steps(s, of, i + 1, more, rows));
     assert(rows[i] == records(after));
+}
+
+
+// ---- What the nodes are read as
+/// Whether the keys of a `join` are the columns `first` of one side and `keys` of the other, a
+/// missing one matching a missing one and a list being one value.
+pub open spec fn on_says(on: Keys<(Term, Term)>, first: Seq<String>, keys: Seq<String>) -> bool {
+    &&& on.of().len() == first.len() == keys.len()
+    &&& forall|k: int|
+        0 <= k < first.len() ==> reads_column((#[trigger] on.of()[k]).0, first[k]@)
+            && reads_column(on.of()[k].1, keys[k]@)
+    &&& on.options() == if first.len() == 0 {
+        Seq::<(Text, formal::Json)>::empty()
+    } else {
+        seq![
+            ("missing_key"@, MissingKey::Same.formal()),
+            ("list_key"@, ListKey::Whole.formal()),
+        ]
+    }
+}
+
+/// The members of a `join`.
+pub open spec fn join_members(
+    kind: JoinKind,
+    left: formal::Json,
+    right: formal::Json,
+    on: Keys<(Term, Term)>,
+) -> Seq<(Text, formal::Json)> {
+    seq![
+        ("kind"@, kind.formal()),
+        ("left"@, left),
+        ("right"@, right),
+        ("on"@, each_equal(on.of())),
+    ] + on.options()
+}
+
+/// Whether a plan is the `join` that is written.
+pub open spec fn is_join(
+    w: World,
+    p: means::Plan,
+    kind: JoinKind,
+    left: formal::Json,
+    right: formal::Json,
+    on: Keys<(Term, Term)>,
+) -> bool {
+    p matches means::Plan::Join {
+        kind: k,
+        left: l,
+        right: r,
+        on: said,
+        missing,
+        list,
+        condition,
+        names,
+        clash,
+    } && {
+        &&& k == kind
+        &&& says_plan(left, *l)
+        &&& says_plan(right, *r)
+        &&& said.len() == on.of().len()
+        &&& forall|i: int|
+            0 <= i < said.len() ==> says_term((#[trigger] on.of()[i]).0.formal(), said[i].0)
+                && says_term(on.of()[i].1.formal(), said[i].1)
+        &&& missing_is(w, missing, MissingKey::Same)
+        &&& taken(w.env, list) is Whole
+        &&& condition is None
+        &&& names == Map::<Text, Text>::empty()
+        &&& taken(w.env, clash) == Clash::Left
+    }
+}
+
+/// A `join` is read as one.
+#[verifier::spinoff_prover]
+proof fn lemma_join_node(
+    w: World,
+    p: means::Plan,
+    j: formal::Json,
+    bare: formal::Json,
+    kind: JoinKind,
+    left: formal::Json,
+    right: formal::Json,
+    on: Keys<(Term, Term)>,
+    first: Seq<String>,
+    keys: Seq<String>,
+)
+    requires
+        on_says(on, first, keys),
+        is_node(bare, "join"@, join_members(kind, left, right, on)),
+        dressed(j, bare),
+        says_plan(j, p),
+    ensures
+        is_join(w, p, kind, left, right, on),
+{
+    lemma_dressed_plan(j, bare, p);
+    let members = join_members(kind, left, right, on);
+    reveal_strlit("node");
+    reveal_strlit("kind");
+    reveal_strlit("left");
+    reveal_strlit("right");
+    reveal_strlit("on");
+    reveal_strlit("missing_key");
+    reveal_strlit("list_key");
+    reveal_strlit("where");
+    reveal_strlit("names");
+    reveal_strlit("clash");
+    assert("node"@.len() == 4 && "kind"@.len() == 4 && "left"@.len() == 4 && "on"@.len() == 2);
+    assert("right"@.len() == 5 && "where"@.len() == 5 && "names"@.len() == 5
+        && "clash"@.len() == 5);
+    assert("missing_key"@.len() == 11 && "list_key"@.len() == 8);
+    assert("node"@[0] == 'n' && "kind"@[0] == 'k' && "left"@[0] == 'l');
+    assert("right"@[0] == 'r' && "where"@[0] == 'w' && "names"@[0] == 'n'
+        && "clash"@[0] == 'c');
+    assert(members[0].0 == "kind"@ && members[1].0 == "left"@ && members[2].0 == "right"@
+        && members[3].0 == "on"@);
+    if first.len() > 0 {
+        assert(members.len() == 6 && members[4].0 == "missing_key"@ && members[5].0
+            == "list_key"@);
+    } else {
+        assert(members.len() == 4);
+    }
+    lemma_node(bare, "join"@, members);
+    assert(get(bare, "kind"@) == Some(kind.formal()));
+    assert(get(bare, "left"@) == Some(left));
+    assert(get(bare, "right"@) == Some(right));
+    assert(get(bare, "on"@) == Some(each_equal(on.of())));
+    assert(get(bare, "where"@) is None);
+    assert(get(bare, "names"@) is None);
+    assert(get(bare, "clash"@) is None);
+    lemma_join_says(bare, p);
+    kind.lemma_reads();
+    if let means::Plan::Join { on: said, missing, list, .. } = p {
+        let written = each_equal(on.of())->List_0;
+        assert forall|i: int| 0 <= i < said.len() implies says_term(
+            (#[trigger] on.of()[i]).0.formal(),
+            said[i].0,
+        ) && says_term(on.of()[i].1.formal(), said[i].1) by {
+            assert(written[i] == equal(on.of()[i]));
+            assert(equal(on.of()[i])->List_0 =~= seq![
+                on.of()[i].0.formal(),
+                on.of()[i].1.formal(),
+            ]);
+        }
+        if first.len() > 0 {
+            assert(get(bare, "missing_key"@) == Some(MissingKey::Same.formal()));
+            assert(get(bare, "list_key"@) == Some(ListKey::Whole.formal()));
+            lemma_set::<MissingKey>(MissingKey::Same, missing->0);
+            lemma_set::<ListKey>(ListKey::Whole, list);
+        } else {
+            assert(get(bare, "missing_key"@) is None);
+            assert(get(bare, "list_key"@) is None);
+        }
+    }
+}
+
+/// The key terms of a `join` give the values of its keys.
+proof fn lemma_join_terms(
+    w: World,
+    p: means::Plan,
+    kind: JoinKind,
+    left: formal::Json,
+    right: formal::Json,
+    on: Keys<(Term, Term)>,
+    first: Seq<String>,
+    keys: Seq<String>,
+)
+    requires
+        on_says(on, first, keys),
+        is_join(w, p, kind, left, right, on),
+    ensures
+        p matches means::Plan::Join { on: said, .. } && {
+            &&& forall|here: Scope, k: int|
+                0 <= k < said.len() ==> #[trigger] gives(
+                    w,
+                    said[k].0,
+                    here,
+                    key_values(first)(here.row)[k],
+                )
+            &&& forall|here: Scope, k: int|
+                0 <= k < said.len() ==> #[trigger] gives(
+                    w,
+                    said[k].1,
+                    here,
+                    key_values(keys)(here.row)[k],
+                )
+        },
+{
+    if let means::Plan::Join { on: said, .. } = p {
+        assert forall|here: Scope, k: int| 0 <= k < said.len() implies #[trigger] gives(
+            w,
+            said[k].0,
+            here,
+            key_values(first)(here.row)[k],
+        ) by {
+            let term = on.of()[k].0;
+            assert(says_term(term.formal(), said[k].0));
+            assert(worth(w, term, here, one(cell(here.row, first[k]@))));
+        }
+        assert forall|here: Scope, k: int| 0 <= k < said.len() implies #[trigger] gives(
+            w,
+            said[k].1,
+            here,
+            key_values(keys)(here.row)[k],
+        ) by {
+            let term = on.of()[k].1;
+            assert(reads_column(on.of()[k].0, first[k]@));
+            assert(says_term(on.of()[k].0.formal(), said[k].0));
+            assert(says_term(term.formal(), said[k].1));
+            assert(worth(w, term, here, one(cell(here.row, keys[k]@))));
+        }
+    }
+}
+
+/// With no new names, a right row keeps its columns.
+proof fn lemma_unrenamed(row: Record)
+    ensures
+        renamed(row, Map::<Text, Text>::empty()) == row,
+{
+    let names = Map::<Text, Text>::empty();
+    lemma_none_moved(row);
+    let others = row.filter(|c: (Text, Value)| !names.contains_key(c.0));
+    assert(others == row);
+    assert(moved(row, names) =~= Record::empty());
+    assert(Record::empty().filter(
+        |c: (Text, Value)| !(value_at(Record::empty(), c.0) is Missing) || !holds(others, c.0),
+    ) =~= Record::empty()) by {
+        reveal(Seq::filter);
+    }
+}
+
+proof fn lemma_none_moved(row: Record)
+    ensures
+        row.filter(|c: (Text, Value)| !Map::<Text, Text>::empty().contains_key(c.0)) == row,
+        row.filter(|c: (Text, Value)| Map::<Text, Text>::empty().contains_key(c.0)).len() == 0,
+    decreases row.len(),
+{
+    reveal(Seq::filter);
+    if row.len() > 0 {
+        lemma_none_moved(row.drop_last());
+        assert(row.drop_last().push(row.last()) =~= row);
+    }
+}
+
+/// The rows of a `join` of this kind that keeps what `keeps` says.
+pub open spec fn kind_of_keeps(keeps: Keeps) -> JoinKind {
+    match keeps {
+        Keeps::None => JoinKind::Inner,
+        Keeps::Left => JoinKind::Left,
+        Keeps::Both => JoinKind::Full,
+    }
+}
+
+/// What the `join` gives of the rows of its two sides.
+#[verifier::spinoff_prover]
+proof fn lemma_join_gives(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    keeps: Keeps,
+    left: formal::Json,
+    right: formal::Json,
+    on: Keys<(Term, Term)>,
+    first: Seq<String>,
+    keys: Seq<String>,
+    a: Tuples,
+    b: Tuples,
+)
+    requires
+        on_says(on, first, keys),
+        is_join(w, p, kind_of_keeps(keeps), left, right, on),
+        gives_table(w, *p->Join_left, at.part(0)) == Ok::<Tuples, Stop>(a),
+        gives_table(w, *p->Join_right, at.part(1)) == Ok::<Tuples, Stop>(b),
+    ensures
+        gives_table(w, p, at) == Ok::<Tuples, Stop>(
+            step_rows(keeps, a, b, b, key_values(first), key_values(keys)),
+        ),
+{
+    let (lv, rv) = (key_values(first), key_values(keys));
+    let good = |row: Record| true;
+    lemma_join_terms(w, p, kind_of_keeps(keeps), left, right, on, first, keys);
+    lemma_join_tables(w, p, at, MissingKey::Same, lv, rv, good, good);
+    let names = Map::<Text, Text>::empty();
+    let clash = Clash::Left;
+    // The pairs, with no new names.
+    let pairs = pairs_of(MissingKey::Same, a, b, lv, rv, clash);
+    assert(all_pairs(MissingKey::Same, a, b, lv, rv, names, clash) =~= pairs) by {
+        let one = Seq::new(
+            a.len(),
+            |i: int|
+                kept(b, |row: Record| is_pair_of(MissingKey::Same, lv(a[i].row), rv(row))).map_values(
+                    |r: Tuple|
+                        Tuple {
+                            row: paired(a[i].row, renamed(r.row, names), clash),
+                            behind: a[i].behind.union(r.behind),
+                        },
+                ),
+        );
+        let other = Seq::new(
+            a.len(),
+            |i: int| pairs_for(MissingKey::Same, a[i], b, lv, rv, clash),
+        );
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] one[i] == other[i] by {
+            let test = |row: Record| is_pair_of(MissingKey::Same, lv(a[i].row), rv(row));
+            assert forall|r: Tuple| #[trigger] renamed(r.row, names) == r.row by {
+                lemma_unrenamed(r.row);
+            }
+            assert(one[i] =~= other[i]);
+        }
+        assert(one =~= other);
+    }
+    // The rows of the right alone.
+    let alone = right_without(MissingKey::Same, a, b, lv, rv, names);
+    assert(alone =~= without_pair(MissingKey::Same, b, a, rv, lv)) by {
+        let one = |row: Record|
+            !is_out(MissingKey::Same, rv(row)) && !has_left(MissingKey::Same, rv(row), a, lv);
+        let other = |row: Record|
+            !is_out(MissingKey::Same, rv(row)) && !has_pair(MissingKey::Same, rv(row), a, lv);
+        assert forall|row: Record| #[trigger] one(row) == other(row) by {
+            if has_left(MissingKey::Same, rv(row), a, lv) {
+                let i = choose|i: int|
+                    0 <= i < a.len() && is_pair_of(
+                        MissingKey::Same,
+                        #[trigger] lv(a[i].row),
+                        rv(row),
+                    );
+                assert(is_pair_of(MissingKey::Same, rv(row), lv(a[i].row)));
+            }
+            if has_pair(MissingKey::Same, rv(row), a, lv) {
+                let i = choose|i: int|
+                    0 <= i < a.len() && is_pair_of(
+                        MissingKey::Same,
+                        rv(row),
+                        #[trigger] lv(a[i].row),
+                    );
+                assert(is_pair_of(MissingKey::Same, lv(a[i].row), rv(row)));
+            }
+        }
+        assert(one =~= other);
+        let kept_rows = kept(b, one);
+        assert forall|i: int| 0 <= i < kept_rows.len() implies Tuple {
+            row: renamed((#[trigger] kept_rows[i]).row, names),
+            behind: kept_rows[i].behind,
+        } == kept_rows[i] by {
+            lemma_unrenamed(kept_rows[i].row);
+        }
+    }
+}
+
+/// What the `anti` join of the rows of the right that none of the left is a pair with gives.
+proof fn lemma_anti_gives(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    left: formal::Json,
+    right: formal::Json,
+    on: Keys<(Term, Term)>,
+    first: Seq<String>,
+    keys: Seq<String>,
+    a: Tuples,
+    b: Tuples,
+)
+    requires
+        on_says(on, first, keys),
+        is_join(w, p, JoinKind::Anti, left, right, on),
+        gives_table(w, *p->Join_left, at.part(0)) == Ok::<Tuples, Stop>(a),
+        gives_table(w, *p->Join_right, at.part(1)) == Ok::<Tuples, Stop>(b),
+    ensures
+        gives_table(w, p, at) == Ok::<Tuples, Stop>(
+            without_pair(MissingKey::Same, a, b, key_values(first), key_values(keys)),
+        ),
+{
+    let good = |row: Record| true;
+    lemma_join_terms(w, p, JoinKind::Anti, left, right, on, first, keys);
+    lemma_join_exists(w, p, at, MissingKey::Same, key_values(first), key_values(keys), good, good);
+}
+
+/// Whether a plan is the other with these columns alone, or the other where none are named.
+pub open spec fn without_says(
+    j: formal::Json,
+    from: formal::Json,
+    names: Option<Seq<String>>,
+) -> bool {
+    match names {
+        None => j == from,
+        Some(names) => exists|bare: formal::Json|
+            #![trigger dressed(j, bare)]
+            dressed(j, bare) && is_node(
+                bare,
+                "map"@,
+                seq![
+                    ("input"@, from),
+                    ("set"@, each_pair(Seq::<(String, Term)>::empty())),
+                    ("keep"@, each(names)),
+                ],
+            ),
+    }
+}
+
+/// What it gives of the rows of the other.
+#[verifier::spinoff_prover]
+proof fn lemma_without(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    j: formal::Json,
+    from: formal::Json,
+    names: Option<Seq<String>>,
+) -> (r: (means::Plan, Scope))
+    requires
+        without_says(j, from, names),
+        says_plan(j, p),
+        plain(at),
+    ensures
+        says_plan(from, r.0),
+        plain(r.1),
+        gives_table(w, r.0, r.1) matches Ok(rows) ==> (gives_table(w, p, at) matches Ok(out)
+            && out.len() == rows.len() && forall|k: int|
+            0 <= k < rows.len() ==> projected(names, rows[k].row, (#[trigger] out[k]).row)),
+{
+    match names {
+        None => (p, at),
+        Some(names) => {
+            let set = Seq::<(String, Term)>::empty();
+            let bare = choose|bare: formal::Json|
+                #![trigger dressed(j, bare)]
+                dressed(j, bare) && is_node(
+                    bare,
+                    "map"@,
+                    seq![("input"@, from), ("set"@, each_pair(set)), ("keep"@, each(names))],
+                );
+            let members = seq![("input"@, from), ("set"@, each_pair(set)), ("keep"@, each(names))];
+            lemma_dressed_plan(j, bare, p);
+            reveal_strlit("node");
+            reveal_strlit("input");
+            reveal_strlit("set");
+            reveal_strlit("keep");
+            reveal_strlit("keep_like");
+            reveal_strlit("drop");
+            reveal_strlit("drop_like");
+            assert("input"@.len() == 5 && "node"@.len() == 4 && "set"@.len() == 3
+                && "keep"@.len() == 4 && "drop"@.len() == 4);
+            assert("node"@[0] == 'n' && "keep"@[0] == 'k' && "drop"@[0] == 'd');
+            assert("keep_like"@.len() == 9 && "drop_like"@.len() == 9);
+            assert("keep_like"@[0] == 'k' && "drop_like"@[0] == 'd');
+            assert(members[0].0 == "input"@ && members[1].0 == "set"@ && members[2].0 == "keep"@);
+            lemma_node(bare, "map"@, members);
+            assert(get(bare, "input"@) == Some(from));
+            assert(get(bare, "set"@) == Some(each_pair(set)));
+            assert(get(bare, "keep"@) == Some(each(names)));
+            assert(get(bare, "keep_like"@) is None);
+            assert(get(bare, "drop"@) is None);
+            assert(get(bare, "drop_like"@) is None);
+            lemma_map_says(bare, p);
+            if let means::Plan::Map { input, set: built, keep, drop } = p {
+                let below = at.part(0);
+                assert(each_pair(set)->List_0 =~= Seq::empty());
+                assert(built.len() == 0);
+                let of = keep->0;
+                assert(of.names =~= texts_of(names)) by {
+                    assert(form::names(each(names)) == Some(of.names));
+                    let all = each(names)->List_0;
+                    assert forall|i: int| 0 <= i < names.len() implies #[trigger] of.names[i]
+                        == names[i]@ by {
+                        assert(all[i] == formal::Json::Str(names[i]@));
+                    }
+                }
+                assert(of.like =~= Seq::empty());
+                assert(drop.names =~= Seq::empty() && drop.like =~= Seq::empty());
+                assert(keep == kept_only(Some(texts_of(names))));
+                assert(drop == none());
+                if let Ok(rows) = gives_table(w, *input, below) {
+                    let values = |row: Record| Seq::<Value>::empty();
+                    let good = |row: Record| true;
+                    lemma_map_on(w, p, at, values, good);
+                    let out = gives_table(w, p, at)->Ok_0;
+                    assert forall|k: int| 0 <= k < rows.len() implies projected(
+                        Some(names),
+                        rows[k].row,
+                        (#[trigger] out[k]).row,
+                    ) by {
+                        let row = rows[k].row;
+                        let stay = staying(row, keep, drop);
+                        assert(Seq::new(built.len(), |i: int| (built[i].0, values(row)[i]))
+                            =~= Record::empty());
+                        assert(over(stay, Record::empty()) == stay);
+                        assert(out[k].row == stay);
+                        assert forall|name: Text|
+                            {
+                                &&& #[trigger] holds(stay, name) == (holds(row, name) && texts_of(
+                                    names,
+                                ).contains(name))
+                                &&& value_at(stay, name) == if texts_of(names).contains(name) {
+                                    value_at(row, name)
+                                } else {
+                                    Value::Missing
+                                }
+                            } by {
+                            lemma_staying_value(row, Some(texts_of(names)), name);
+                        }
+                    }
+                }
+                (*input, below)
+            } else {
+                (p, at)
+            }
+        },
+    }
 }
 
 } // verus!
