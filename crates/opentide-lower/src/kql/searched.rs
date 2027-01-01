@@ -1225,10 +1225,10 @@ fn with_present(present: Option<Predicate>, negated: bool, test: Predicate) -> P
 )]
 fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
     proof! {
-        assert forall|s: Text| values@.len() == 1 && constant_in(values@[0]) == Some(
-            #[trigger] Value::Str(s),
-        ) implies constant_text(values@[0]) == Some(s) by {
-            lemma_text_constant(values@[0], s);
+        if values@.len() == 1 {
+            if let Some(Value::Str(s)) = constant_in(values@[0]) {
+                lemma_text_constant(values@[0], s);
+            }
         }
     }
     let Some(numbers) = numbers_in(&values) else {
