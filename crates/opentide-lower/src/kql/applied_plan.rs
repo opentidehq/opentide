@@ -49,7 +49,8 @@ use super::sourced::lemma_map_read;
 use super::sourced::names_of_query;
 use super::spread::{
     are_lists, covers_expand, held, held_table, is_list, is_spread_plan, lemma_expands,
-    lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, some_lists, texts_there,
+    lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, none_cast, some_lists,
+    texts_there,
 };
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
@@ -465,7 +466,7 @@ pub(in crate::kql) open spec fn is_whole_value(columns: Seq<(Text, Type)>, x: Ex
 pub(in crate::kql) open spec fn covers_applied_in_place(q: Asked, t: Tabled, s: Stage) -> bool {
     s.is matches Does::Apply(x, stages, _) && {
         &&& covers_apply(q, t, s)
-        &&& covers_expand(q, t, x) || covers_computed(q, t, x)
+        &&& (covers_expand(q, t, x) && none_cast(x)) || covers_computed(q, t, x)
         &&& covers_adds(q, expanded(q, t, s), stages@)
     }
 }
@@ -1047,6 +1048,19 @@ pub(in crate::kql) proof fn lemma_expands_alike(
     assert(expand_rows(q, t, other) =~= expand_rows(q, t, s));
 }
 
+/// The `mv-expand` of a covered `mv-apply` is a covered stage.
+#[verifier::spinoff_prover]
+proof fn lemma_applied_expand(q: Asked, t: Tabled, x: Expand, s: Stage, expands: Stage)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        expands.is == Does::Expand(x),
+        covers_applied_in_place(q, t, s),
+    ensures
+        covers_stage(q, t, expands),
+{
+    reveal(covers_applied_in_place);
+}
+
 /// What the meaning says of the two stages, where the proof covers the `mv-apply`.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_applied_tables(
@@ -1082,8 +1096,10 @@ pub(in crate::kql) proof fn lemma_applied_tables(
                 s,
             ).may)(f),
 {
+    hide(covers_stage);
     reveal(covers_applied_in_place);
     let u = expanded(q, t, s);
+    lemma_applied_expand(q, t, x, s, expands);
     lemma_adds_covered(q, u, stages);
     lemma_expands_alike(q, t, x, s, expands);
     lemma_applied_columns(q, t, s);
