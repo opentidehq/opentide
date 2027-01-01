@@ -21,10 +21,17 @@ use super::flows::{
     after_knows, commands, flows, goes_on, hunting, knows, makes, names_of, neat, new_table,
 };
 #[cfg(verus_keep_ghost)]
+use super::found_told::lemma_dataset;
+#[cfg(verus_keep_ghost)]
+use super::flows::lemma_placed_flows;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, is_box};
 #[cfg(verus_keep_ghost)]
+use crate::made::each;
+#[cfg(verus_keep_ghost)]
 use super::whole::{
-    finds, from_events, from_start, grows, read_branches, read_stage, read_within,
+    finds, from_box, from_events, from_start, grows, lemma_less, read_branches, read_stage,
+    read_within,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -97,10 +104,6 @@ impl Making<'_, '_> {
 
     /// `dataset 'name'` as the source: a table of the tenant. The module names
     /// the columns that the query reads of it.
-    // unproved(pending #5731): a `reference` drops the fields of a row that are missing, and
-    // `meaning::combine::dataset` wants the row as the table has it. The two differ for a
-    // record that says a name twice, the last time as missing.
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         ensures
             forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@ && all@
@@ -110,9 +113,48 @@ impl Making<'_, '_> {
     pub(super) fn table(&self, name: &str, columns: &[String], at: ByteSpan) -> Plan {
         // A table without a name is none that can be read.
         if name.is_empty() {
-            return self.boxed_source("dataset", Why::Unresolved, at);
+            let r = self.boxed_source("dataset", Why::Unresolved, at);
+            proof! {
+                assert forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@
+                    && all@ == columns@ implies #[trigger] flows(r.formal(), names_of(*self),
+                    hunting(*self), new_table(true), from_start(start)) by {
+                    assert(name@.len() == 0);
+                    lemma_less(
+                        r.formal(), names_of(*self), hunting(*self), new_table(true),
+                        from_box(), from_start(start),
+                    );
+                }
+            }
+            return r;
         }
-        Plan::reference(name, columns.to_vec()).at(self.session.place(at), self.session.via())
+        let mut read_of: Vec<String> = Vec::with_capacity(columns.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= columns@.len(),
+                read_of@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] read_of@[k])@ == columns@[k]@,
+            decreases columns@.len() - i,
+        ))]
+        while i < columns.len() {
+            read_of.push(columns[i].clone());
+            i += 1;
+        }
+        proof_decl! { let ghost listed = each(read_of@); }
+        let node = Plan::reference(name, read_of);
+        proof_decl! { let ghost (bare, read) = (node.formal(), name@); }
+        let r = node.at(self.session.place(at), self.session.via());
+        proof! {
+            assert(read.len() > 0);
+            assert forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@
+                && all@ == columns@ implies #[trigger] flows(r.formal(), names_of(*self),
+                hunting(*self), new_table(true), from_start(start)) by {
+                let (names, of) = (names_of(*self), hunting(*self));
+                lemma_dataset(bare, read, listed, names, of, start);
+                lemma_placed_flows(r.formal(), bare, names, of, new_table(true), from_start(start));
+            }
+        }
+        r
     }
 
     /// One query of a `join` or a `union`, giving its columns under the names they

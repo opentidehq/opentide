@@ -7,6 +7,8 @@ mod capture_told;
 mod combine;
 #[cfg(verus_keep_ghost)]
 mod flows;
+#[cfg(verus_keep_ghost)]
+mod found_told;
 mod groups;
 #[cfg(verus_keep_ghost)]
 mod groups_told;
