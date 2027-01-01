@@ -486,6 +486,38 @@ proof fn lemma_not_written(args: Seq<(Text, Arg)>, name: Text)
     }
 }
 
+/// That a call is of the form of this module: `match()` of a file with `include=[]`, by
+/// these fields and columns, each other argument as it is unless told.
+#[verifier::opaque]
+spec fn is_matched(
+    query: Text,
+    call: Call,
+    file: Text,
+    fields: Seq<Text>,
+    columns: Seq<Text>,
+    none: Seq<Text>,
+) -> bool {
+    &&& call.name@ == "match"@
+    &&& !call.stray
+    &&& of_parameters(args_of(call), matched_parameters())
+    &&& once_each(args_of(call))
+    &&& (argument(args_of(call), "file"@) matches Some(a) && spelled(a) == Some(file))
+    &&& names_given(args_of(call), "field"@) == Some(fields)
+    &&& if argument(args_of(call), "column"@) is Some {
+        names_given(args_of(call), "column"@) == Some(columns)
+    } else {
+        columns == fields
+    }
+    &&& argument(args_of(call), "include"@) is Some
+    &&& names_given(args_of(call), "include"@) == Some(none)
+    &&& none.len() == 0
+    &&& keyed(fields, columns)
+    &&& file.len() > 0
+    &&& defined_table(query, file) is None
+    &&& super::usual_words::usual_words(args_of(call))
+    &&& switch(args_of(call), "strict"@, true) == Some(true)
+}
+
 /// What the pages say of a `match()` of this form.
 #[verifier::spinoff_prover]
 proof fn lemma_says_matched(
@@ -500,25 +532,7 @@ proof fn lemma_says_matched(
     after: Layout,
 )
     requires
-        call.name@ == "match"@,
-        !call.stray,
-        of_parameters(args_of(call), matched_parameters()),
-        once_each(args_of(call)),
-        argument(args_of(call), "file"@) matches Some(a) && spelled(a) == Some(file),
-        names_given(args_of(call), "field"@) == Some(fields),
-        if argument(args_of(call), "column"@) is Some {
-            names_given(args_of(call), "column"@) == Some(columns)
-        } else {
-            columns == fields
-        },
-        argument(args_of(call), "include"@) is Some,
-        names_given(args_of(call), "include"@) == Some(none),
-        none.len() == 0,
-        keyed(fields, columns),
-        file.len() > 0,
-        defined_table(query, file) is None,
-        super::usual_words::usual_words(args_of(call)),
-        switch(args_of(call), "strict"@, true) == Some(true),
+        is_matched(query, call, file, fields, columns, none),
     ensures
         join_means(
             query,
@@ -529,6 +543,7 @@ proof fn lemma_says_matched(
             after,
         ),
 {
+    reveal(is_matched);
     reveal(super::usual_words::usual_words);
     let args = args_of(call);
     let four = matched_parameters();
@@ -606,6 +621,77 @@ proof fn lemma_says_matched(
 
 #[verus_verify]
 impl Lowerer<'_> {
+    /// The file, the fields and the columns of a `match()` of the form of this module.
+    #[verus_spec(r =>
+        ensures
+            r matches Some((file, fields, columns)) ==> fields@.len() == columns@.len() > 0
+                && cols.kept().1 =~= Seq::empty()
+                && keyed(texts_of(fields@), texts_of(columns@))
+                && is_matched(self.query@, *call, file@, texts_of(fields@), texts_of(columns@), Seq::empty()),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn matched_asked<'a>(
+        &self,
+        call: &'a Call,
+        cols: &super::super::super::Columns,
+    ) -> Option<(&'a String, Vec<String>, Vec<String>)> {
+        let parameters = [
+            "file",
+            "field",
+            "column",
+            "include",
+            "mode",
+            "ignoreCase",
+            "strict",
+        ];
+        if call.name.as_str() != "match"
+            || call.stray
+            || !each_once(call, &parameters)
+            || !super::usual_words::usual_words_written(call)
+            || !cols.sorted.is_empty()
+        {
+            return None;
+        }
+        if !switched(call, "strict", true)? {
+            return None;
+        }
+        let file_arg = given(call, "file")?;
+        let file = text_written(file_arg)?;
+        if given(call, "field").is_none() || given(call, "include").is_none() {
+            return None;
+        }
+        let fields = names_written(call, "field")?;
+        let columns = if given(call, "column").is_some() {
+            names_written(call, "column")
+        } else {
+            names_written(call, "field")
+        };
+        let columns = columns?;
+        let include = names_written(call, "include")?;
+        if fields.is_empty() || columns.len() != fields.len() || !include.is_empty() {
+            return None;
+        }
+        if file.as_str().unicode_len() == 0
+            || !all_named(&fields)
+            || !all_named(&columns)
+            || self.tables.contains_key(file)
+            || self.defines_table(file.as_str())
+        {
+            return None;
+        }
+        proof! {
+            reveal(is_matched);
+            reveal_strlit("match");
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "mode"@, "ignoreCase"@, "strict"@]);
+            assert(texts_of(include@) =~= Seq::<Text>::empty());
+            if argument(args_of(*call), "column"@) is None {
+                assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
+                assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
+            }
+        }
+        Some((file, fields, columns))
+    }
+
     /// `match()` of the form of this module. Whether the call is of it; where it is not, the
     /// flow and the plans are as they were.
     #[verus_spec(r =>
@@ -624,66 +710,14 @@ impl Lowerer<'_> {
                         && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(super) fn matched_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         proof_decl! {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let parameters = [
-            "file",
-            "field",
-            "column",
-            "include",
-            "mode",
-            "ignoreCase",
-            "strict",
-        ];
-        if call.name.as_str() != "match"
-            || call.stray
-            || !each_once(call, &parameters)
-            || !super::usual_words::usual_words_written(call)
-            || !flow.cols.sorted.is_empty()
-        {
-            return false;
-        }
-        let Some(true) = switched(call, "strict", true) else {
+        let Some((file, fields, columns)) = self.matched_asked(call, &flow.cols) else {
             return false;
         };
-        let Some(file_arg) = given(call, "file") else {
-            return false;
-        };
-        let Some(file) = text_written(file_arg) else {
-            return false;
-        };
-        if given(call, "field").is_none() || given(call, "include").is_none() {
-            return false;
-        }
-        let Some(fields) = names_written(call, "field") else {
-            return false;
-        };
-        let columns = if given(call, "column").is_some() {
-            names_written(call, "column")
-        } else {
-            names_written(call, "field")
-        };
-        let Some(columns) = columns else {
-            return false;
-        };
-        let Some(include) = names_written(call, "include") else {
-            return false;
-        };
-        if fields.is_empty() || columns.len() != fields.len() || !include.is_empty() {
-            return false;
-        }
-        if file.as_str().unicode_len() == 0
-            || !all_named(&fields)
-            || !all_named(&columns)
-            || self.tables.contains_key(file)
-            || self.defines_table(file.as_str())
-        {
-            return false;
-        }
 
         proof_decl! { let ghost input = flow.plan.formal(); }
         let main = std::mem::replace(&mut flow.plan, Plan::named(""));
@@ -702,7 +736,7 @@ impl Lowerer<'_> {
 
         proof! {
             let (file_, field_, column) = (file@, texts_of(fields@), texts_of(columns@));
-            let none = texts_of(include@);
+            let none = Seq::<Text>::empty();
             let shape = start.shape(query);
             let stage = looked_up(file_rows(file_), filtering(field_, column, none), false, "_now"@, false);
             let last = flow.plan.formal();
@@ -725,7 +759,6 @@ impl Lowerer<'_> {
                 assert(field_[i] == fields@[i]@);
                 lemma_worth_there(plans, query, shape.cols, keys[i], field_of(field_[i]));
             }
-            assert(keyed(field_, column));
             lemma_keys_said(last, input, taken, keys, params_said);
             lemma_look_in(last, input, taken, plans, cond, file_, keys);
             lemma_lookup(last, input, plans, shape, was, cond, file_, column, field_, none, keys);
@@ -733,13 +766,6 @@ impl Lowerer<'_> {
             lemma_behind_closed(was, stage);
 
             // The stage is what the pages say of the call.
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "mode"@, "ignoreCase"@, "strict"@]);
-            if argument(args_of(*call), "column"@) is None {
-                assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
-                assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
-                assert(column == field_);
-            }
-            reveal_strlit("match");
             lemma_says_matched(query, before, *call, depth, file_, field_, column, none, flow.cols.layout());
         }
         true
