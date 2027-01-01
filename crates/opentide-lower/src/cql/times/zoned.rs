@@ -536,6 +536,7 @@ spec fn zoneless_read(call: Call, name: Text) -> bool {
 
 /// The module's value of such a call is the call's: no time where the event has no
 /// field `@timezone`, and else the call's box.
+#[verifier::spinoff_prover]
 proof fn lemma_zoneless(
     of: Place,
     made: Term,
