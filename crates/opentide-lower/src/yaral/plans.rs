@@ -286,10 +286,18 @@ impl Lowering<'_, '_> {
             ("yaral.match", "several `match` sections")
         } else if !self.staged && parts.select.len() + parts.unselect.len() > 1 {
             ("yaral.select", "several `select` or `unselect` sections")
+        } else if parts.limit.len() + usize::from(parts.limit_unsaid) > 1 {
+            // No page says which of them counts.
+            ("yaral.limit", "several `limit` sections")
+        } else if parts.dedup.len() > 1 {
+            ("yaral.dedup", "several `dedup` sections")
         } else if !self.staged
             && (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
         {
             ("yaral.select", "a column selected twice")
+        } else if parts.outcome.iter().any(|line| assignment(line).is_none()) {
+            // Such as one in parentheses, which the page's form does not have.
+            ("yaral.outcome", "a line that assigns no outcome variable")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
             ("yaral.outcome", "an outcome variable assigned twice")
         } else if parts

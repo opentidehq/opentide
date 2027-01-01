@@ -13,3 +13,4 @@
   - A search compares a grouped field with a regular expression or a list (`ip in %watched`), where it left that to the platform.
   - `#t` of a data table in a condition counts its rows, where it left that to the platform.
   - `dedup` on a repeated field is left to Google Security Operations: no page says which rows it leaves.
+  - A query with two `limit` or two `dedup` sections, or with an `outcome` line in parentheses (`($n = 1)`), is left to Google Security Operations, where it took them all or left the line out.

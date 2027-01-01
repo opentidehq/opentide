@@ -71,6 +71,8 @@ mod group_row;
 mod grouped;
 #[cfg(verus_keep_ghost)]
 mod grouping;
+#[cfg(verus_keep_ghost)]
+mod handing;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
@@ -88,6 +90,8 @@ mod lines;
 mod linked;
 mod listed;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod marked;
 #[cfg(verus_keep_ghost)]
 mod matched;
 mod math;

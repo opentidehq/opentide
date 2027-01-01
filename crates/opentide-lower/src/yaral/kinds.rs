@@ -647,18 +647,23 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The type of a value, or none where it is that of a variable whose type
     /// is not found yet.
-    // unproved(pending #5246)
+    #[verus_spec(
+        ensures
+            *final(self) == *old(self),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+    )]
     pub(super) fn typed_so_far(&mut self, expr: &Part) -> Option<Typed> {
-        if let reading::Kind::Variable(name) = &typed_by(expr).is
-            && self
-                .placeholders
-                .get(name)
-                .is_some_and(|found| found.typed.is_none())
-        {
-            return None;
+        if let reading::Kind::Variable(name) = &typed_by(expr).is {
+            if let Some(found) = self.placeholders.get(name.as_str()) {
+                found.typed?;
+            }
         }
         Some(self.typed(expr))
     }

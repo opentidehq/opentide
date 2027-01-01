@@ -14,3 +14,4 @@
   - A grouped field beside a regular expression or a reference list is the tests of its fields, where it was a box.
   - The number of a variable of a data table is that of its rows, where it was a box.
   - `dedup` on a repeated field is a box, where it was a `keep` for each list.
+  - Two `limit` or two `dedup` sections are a box (`yaral.limit`, `yaral.dedup`), and so is a line of `outcome` that assigns no variable, as `($n = 1)` (`yaral.outcome`), which was left out.

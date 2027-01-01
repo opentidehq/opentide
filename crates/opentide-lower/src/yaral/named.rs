@@ -54,6 +54,7 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
             r.1 ==> r.0 < self.all@.len() && self.all@[r.0 as int].0@ == name@,
             forall|k: int| 0 <= k < r.0 ==> (#[trigger] self.all@[k]).0@ != name@,
             !r.1 ==> self.at(name@) is None,
+            !r.1 ==> forall|k: int| 0 <= k < self.all@.len() ==> (#[trigger] self.all@[k]).0@ != name@,
     )]
     fn place(&self, name: &str) -> (usize, bool) {
         let mut i = 0;
@@ -168,6 +169,56 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
         &mut self.all[i].1
     }
 
+    /// Where a name is.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(n) => n < self.entries().len() && self.entries()[n as int].0@ == name@,
+                None => forall|k: int| 0 <= k < self.entries().len()
+                    ==> (#[trigger] self.entries()[k]).0@ != name@,
+            },
+    )]
+    pub(super) fn find(&self, name: &str) -> Option<usize> {
+        let (i, found) = self.place(name);
+        if found { Some(i) } else { None }
+    }
+
+    /// Where a name is, with this value where it had none.
+    #[verus_spec(r =>
+        ensures
+            r < final(self).entries().len(),
+            final(self).entries()[r as int].0@ == name@,
+            final(self).entries() == old(self).entries() || {
+                &&& r <= old(self).entries().len()
+                &&& final(self).entries() == old(self).entries().insert(r as int, final(self).entries()[r as int])
+                &&& final(self).entries()[r as int].1 == value
+                &&& forall|k: int| 0 <= k < old(self).entries().len()
+                    ==> (#[trigger] old(self).entries()[k]).0@ != name@
+            },
+    )]
+    pub(super) fn place_for(&mut self, name: String, value: V) -> usize {
+        let (i, found) = self.place(name.as_str());
+        if !found {
+            self.all.insert(i, (name, value));
+        }
+        i
+    }
+
+    /// The value at a place, to change.
+    #[verus_spec(r =>
+        requires
+            n < old(self).entries().len(),
+        ensures
+            *r == old(self).entries()[n as int].1,
+            final(self).entries() == old(self).entries().update(
+                n as int,
+                (old(self).entries()[n as int].0, *final(r)),
+            ),
+    )]
+    pub(super) fn at_mut(&mut self, n: usize) -> &mut V {
+        &mut self.all[n].1
+    }
+
     /// Every name with its value, in the names' order.
     #[verus_spec(r =>
         ensures
@@ -196,25 +247,6 @@ pub closed spec fn entries(self) -> Seq<(String, V)> {
 }
 
 } // verus!
-}
-
-impl<V> Named<V> {
-    /// The value of a name, to change.
-    // unproved(pending #5246)
-    pub(super) fn get_mut(&mut self, name: &str) -> Option<&mut V> {
-        let (i, found) = self.place(name);
-        if found {
-            self.all.get_mut(i).map(|entry| &mut entry.1)
-        } else {
-            None
-        }
-    }
-
-    /// Every value, to change, in the names' order. The names stay as they are.
-    // unproved(pending #5246)
-    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.all.iter_mut().map(|entry| &mut entry.1)
-    }
 }
 
 #[verus_verify]
@@ -372,6 +404,35 @@ pub open spec fn first<V>(all: Seq<(String, V)>, name: Seq<char>) -> Option<V>
     }
 }
 
+/// The value of a name is that of an entry.
+pub(super) proof fn lemma_at_there<V>(of: Named<V>, name: Seq<char>)
+    ensures
+        of.at(name) matches Some(v) ==> exists|k: int|
+            0 <= k < of.entries().len() && (#[trigger] of.entries()[k]).1 == v,
+{
+    lemma_first_there(of.all@, name);
+    if let Some(v) = of.at(name) {
+        let k = choose|k: int| 0 <= k < of.all@.len() && (#[trigger] of.all@[k]).1 == v;
+        assert(of.entries()[k].1 == v);
+    }
+}
+
+proof fn lemma_first_there<V>(all: Seq<(String, V)>, name: Seq<char>)
+    ensures
+        first(all, name) matches Some(v) ==> exists|k: int|
+            0 <= k < all.len() && (#[trigger] all[k]).1 == v,
+    decreases all.len(),
+{
+    if all.len() > 0 && all[0].0@ != name {
+        let rest = all.drop_first();
+        lemma_first_there(rest, name);
+        if let Some(v) = first(rest, name) {
+            let k = choose|k: int| 0 <= k < rest.len() && (#[trigger] rest[k]).1 == v;
+            assert(all[k + 1] == rest[k]);
+        }
+    }
+}
+
 /// A name that no entry has, has no value.
 proof fn lemma_first_none<V>(all: Seq<(String, V)>, name: Seq<char>)
     requires
@@ -513,13 +574,15 @@ mod tests {
         let mut made: Named<usize> = Named::default();
         made.insert("b".to_owned(), 1);
         made.insert("a".to_owned(), 2);
-        if let Some(value) = made.get_mut("b") {
-            *value = 3;
+        for name in ["a", "b"] {
+            let n = made.find(name).unwrap();
+            *made.at_mut(n) *= 2;
         }
-        assert_eq!(made.get_mut("c"), None);
-        for value in made.values_mut() {
-            *value *= 2;
-        }
-        assert_eq!((made.get("a"), made.get("b")), (Some(&4), Some(&6)));
+        assert_eq!(made.find("c"), None);
+        assert_eq!((made.get("a"), made.get("b")), (Some(&4), Some(&2)));
+        // A name that is there keeps its value, and another stands in the names' order.
+        assert_eq!(made.place_for("a".to_owned(), 9), 0);
+        assert_eq!(made.place_for("aa".to_owned(), 9), 1);
+        assert_eq!((made.get("a"), made.get("aa")), (Some(&4), Some(&9)));
     }
 }

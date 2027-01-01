@@ -15,9 +15,11 @@
 //! ([`lemma_sorted_lines`]), and `definitions` used just the lines that assign a placeholder
 //! ([`lemma_events_sorted`]).
 //!
-//! Not proved: that the lowering hands the lines on so, which needs the columns and the tests that
-//! `Lowering::definitions` writes for its lines, and the inputs that a line of placeholders alone
-//! is said of. Left out: a line that is an `and` (`$e1.a = "x" and $e1.b = "y"`; the same on two
+//! Of [`handed`], that no line is left out ([`has_lines`]) is proved of the lowering in
+//! `yaral::handing`, but for the zero values; and so is what [`says_lines`] says of the
+//! placeholders, where each column holds what its line gives of one event. Not proved: the rest of
+//! [`says_lines`], that what the joins read of a row by the filters, the keys and the conditions is
+//! what the lines say of the events. Left out: a line that is an `and` (`$e1.a = "x" and $e1.b = "y"`; the same on two
 //! lines is in); a placeholder that is assigned from a function, a data table's column, another
 //! placeholder, or a field without a variable; a search whose setting ignores case; a field that
 //! has no value; entities, which their intervals hold (`times_fit`); one event for two variables
