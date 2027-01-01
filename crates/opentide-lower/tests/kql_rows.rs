@@ -498,3 +498,15 @@ fn an_expand_makes_its_elements_the_types_that_are_asked() {
     );
     assert!(!after.contains("[\"DeviceDetail\""), "{made}");
 }
+
+/// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
+/// so the text of a list is not that of a text.
+#[test]
+fn an_expand_reads_every_list_before_it_types_one() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\")",
+    );
+    let (_, before) = made.split_once("[[\"list::2\",").expect("the second list");
+    let (list, _) = before.split_once("]]").expect("the end of the list");
+    assert!(list.contains("\"box\":\"tostring\""), "{made}");
+}
