@@ -54,6 +54,7 @@ mod added;
 pub(in crate::kql) mod after;
 mod alone;
 mod applied;
+mod around;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;

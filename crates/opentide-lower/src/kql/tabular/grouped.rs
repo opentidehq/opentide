@@ -127,7 +127,7 @@ fn is_nameless(of: &Expr) -> bool {
         r is Some == argument_title(*call) is Some,
         r matches Some(name) ==> argument_title(*call) == Some(name@),
 )]
-fn title_of(call: &Call) -> Option<&str> {
+pub(super) fn title_of(call: &Call) -> Option<&str> {
     proof! {
         reveal_strlit("");
         assert(""@ =~= Seq::<char>::empty());
@@ -534,10 +534,6 @@ impl Kql<'_> {
             forall|j: int| 0 <= j < keys@.len() ==> Some((#[trigger] r.0@[j]).0@) == key_name(keys@[j]) && r.0@[j].1 == keyed@[j].0,
             forall|j: int| 0 <= j < keys@.len() ==> Some((#[trigger] r.1@[j]).0@) == key_name(keys@[j]) && r.1@[j].1 == keyed@[j].1,
             walks_terms(*old(self), *old(row), *final(self), *final(row), values_in(keys@), keyed@),
-    )]
-    #[expect(
-        clippy::manual_map,
-        reason = "a proof reads no closure that changes what it takes"
     )]
     pub(super) fn keys_walked(
         &mut self,
