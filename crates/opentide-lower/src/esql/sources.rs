@@ -44,7 +44,7 @@ use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, closed};
 #[cfg(verus_keep_ghost)]
-use super::steps::{Been, leads_by, starts};
+use super::steps::{Been, leads_by, source_start, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -356,7 +356,7 @@ impl Lower<'_> {
             r == old(self).env,
             *final(self) == (Lower { env: final(self).env, ..*old(self) }),
     )]
-    fn env_taken(&mut self) -> Env {
+    pub(super) fn env_taken(&mut self) -> Env {
         let none = Env {
             columns: Columns(Vec::new()),
             open: false,
@@ -496,7 +496,7 @@ impl Lower<'_> {
                 assert(begun.turns() =~= Seq::empty());
                 assert(starts(first, begun, *sub));
                 let been = choose|been: Seq<Been<'_>>| #[trigger] leads_by(
-                    first, None, *sub, been, sub.steps@.len(), *self, pipe, r.formal(),
+                    first, source_start(first, None, *sub), sub.steps@, been, sub.steps@.len(), *self, pipe, r.formal(),
                 );
                 let run = Run { first, been, now: *self, pipe, r: r.formal() };
                 assert(ran(run, *sub));

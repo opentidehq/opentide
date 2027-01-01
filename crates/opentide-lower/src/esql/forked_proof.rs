@@ -283,7 +283,7 @@ proof fn lemma_fork_alike(all: Seq<Columns>, cols: Columns)
 }
 
 /// Columns known alike are so with `_fork`.
-proof fn lemma_fork_alike_one(a: Columns, b: Columns)
+pub(super) proof fn lemma_fork_alike_one(a: Columns, b: Columns)
     requires
         alike(a, b),
     ensures

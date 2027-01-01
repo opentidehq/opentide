@@ -121,7 +121,7 @@ use super::steps::{
     stirred,
 };
 #[cfg(verus_keep_ghost)]
-use super::steps::{begun_with, cols_go, is_ready, source_of};
+use super::steps::{cols_go, is_ready, source_of, source_series, source_start};
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
@@ -462,19 +462,26 @@ proof fn lemma_limit_by_most(t: Told, count: Expr, by: Seq<Expr>, before: Flow, 
 proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told, n: nat, k: nat)
     requires
         1 <= k <= n,
-        all_ready(t, of.steps@, been, n),
-        is_for(t, first, of, been),
-        forall|i: nat| 1 <= i < n ==> #[trigger] has_been(first, first_most(None, of), of, been, i),
+        all_ready(t, 1, of.steps@, been, n),
+        is_for(t, first, source_start(first, None, of)),
+        forall|i: nat|
+            1 <= i < n ==> #[trigger] has_been(
+                first,
+                source_start(first, None, of),
+                of.steps@,
+                been,
+                i,
+            ),
     ensures
-        most_by(first_most(None, of), of.steps@, k) matches Some(m) ==> at_most_rows(
-            led_by(begins(t, of, been), t, of.steps@, been, k),
+        most_by(first_most(None, of), 1, of.steps@, k) matches Some(m) ==> at_most_rows(
+            led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, k),
             m as nat,
         ),
     decreases k,
 {
     let steps = of.steps@;
     let most = first_most(None, of);
-    let start = begins(t, of, been);
+    let start = begins(t, source_start(first, None, of), been);
     if k <= 1 {
         if let Does::Row(fields) = steps[0].does {
             let flags = been[0].way.flags;
@@ -485,13 +492,13 @@ proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told
     } else {
         let i = (k - 1) as nat;
         lemma_most(first, of, been, t, n, i);
-        assert(has_been(first, most, of, been, i));
-        assert(all_ready(t, steps, been, i));
+        assert(has_been(first, source_start(first, None, of), of.steps@, been, i));
+        assert(all_ready(t, 1, steps, been, i));
         let now = been[i as int];
         assert(one_ready(t, steps, now, i as int));
-        assert(is_way(first, most, of, now, i));
-        let had = led_by(start, t, steps, been, i);
-        lemma_most_led(now.l, had, t, steps[i as int], now.way, most_by(most, steps, i));
+        assert(is_way(first, source_start(first, None, of), of.steps@, now, i));
+        let had = led_by(start, 1, t, steps, been, i);
+        lemma_most_led(now.l, had, t, steps[i as int], now.way, most_by(most, 1, steps, i));
     }
 }
 
@@ -537,21 +544,40 @@ pub(super) open spec fn answers(
 ) -> bool {
     let n = of.steps@.len();
     &&& been.len() == n
-    &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_been(first, first_most(None, of), of, been, i)
-    &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_grown(first, of, been, i, now)
+    &&& forall|i: nat|
+        1 <= i < n ==> #[trigger] has_been(first, source_start(first, None, of), of.steps@, been, i)
+    &&& forall|i: nat|
+        1 <= i < n ==> #[trigger] has_grown(
+            first,
+            source_start(first, None, of),
+            of.steps@,
+            been,
+            i,
+            now,
+        )
     &&& forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> {
+        all_ready(t, 1, of.steps@, been, n) && is_for(t, first, source_start(first, None, of)) ==> {
             let h = How { t, named: now.s.named() };
             &&& is_steady(now, turns)
-            &&& pinned(t, first, of, been, n, cols_of(now.env))
+            &&& pinned(t, source_start(first, None, of), of.steps@, been, n, cols_of(now.env))
             &&& gives(
                 r,
                 h,
                 cols_of(now.env),
-                is_serial(of, n as int),
+                is_serial(source_series(of), 1, of.steps@, n as int),
                 turned(
                     turns,
-                    then(led_by(begins(t, of, been), t, of.steps@, been, n), first_step(cut)),
+                    then(
+                        led_by(
+                            begins(t, source_start(first, None, of), been),
+                            1,
+                            t,
+                            of.steps@,
+                            been,
+                            n,
+                        ),
+                        first_step(cut),
+                    ),
                 ),
             )
             &&& tidy(r, h, cols_of(now.env))
@@ -594,31 +620,31 @@ impl Lower<'_> {
                 let n = of.steps@.len();
                 let cut = last_cut(context, query.is_limited, super::stages::series_stats(query.main.steps@)) as int;
                 let been = choose|been: Seq<Been<'_>>| #[trigger] super::steps::leads_by(
-                    first, first_most(None, of), of, been, n, mid, had, made,
+                    first, source_start(first, None, of), of.steps@, been, n, mid, had, made,
                 );
                 assert forall|t: Told| #[trigger]
-                    all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) implies {
+                    all_ready(t, 1, of.steps@, been, n) && is_for(t, first, source_start(first, None, of)) implies {
                     let h = How { t, named: self.s.named() };
                             &&& is_steady(*self, had.turns())
-                    &&& pinned(t, first, of, been, n, cols_of(self.env))
+                    &&& pinned(t, source_start(first, None, of), of.steps@, been, n, cols_of(self.env))
                     &&& gives(
-                        r.formal(), h, cols_of(self.env), is_serial(of, n as int),
-                        turned(had.turns(), then(led_by(begins(t, of, been), t, of.steps@, been, n), first_step(cut))),
+                        r.formal(), h, cols_of(self.env), is_serial(source_series(of), 1, of.steps@, n as int),
+                        turned(had.turns(), then(led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, n), first_step(cut))),
                     )
                     &&& tidy(r.formal(), h, cols_of(self.env))
                 } by {
                     lemma_most(first, of, been, t, n, n);
                     let h = How { t, named: mid.s.named() };
                     let more = How { t, named: self.s.named() };
-                            let may = led_by(begins(t, of, been), t, of.steps@, been, n);
-                    assert(gives(made, h, cols_of(mid.env), is_serial(of, n as int), turned(had.turns(), may)));
+                            let may = led_by(begins(t, source_start(first, None, of), been), 1, t, of.steps@, been, n);
+                    assert(gives(made, h, cols_of(mid.env), is_serial(source_series(of), 1, of.steps@, n as int), turned(had.turns(), may)));
                     super::steps::lemma_more(
-                        r.formal(), h, more, cols_of(mid.env), is_serial(of, n as int),
+                        r.formal(), h, more, cols_of(mid.env), is_serial(source_series(of), 1, of.steps@, n as int),
                         turned(had.turns(), then(may, first_step(cut))),
                     );
                 }
-                assert forall|i: nat| 1 <= i < n implies #[trigger] has_grown(first, of, been, i, *self) by {
-                    assert(has_grown(first, of, been, i, mid));
+                assert forall|i: nat| 1 <= i < n implies #[trigger] has_grown(first, source_start(first, None, of), of.steps@, been, i, *self) by {
+                    assert(has_grown(first, source_start(first, None, of), of.steps@, been, i, mid));
                     assert forall|a: Lower<'_>| #[trigger] extends(a, mid) implies extends(a, *self) by {
                         super::fits::lemma_extends_trans(a, mid, *self);
                     }
@@ -702,8 +728,12 @@ spec fn sayable_by(text: Seq<char>, names: Seq<Text>, of: Pipeline, i: nat) -> b
         },
         Does::Expand(e) => column_name(e) is Some,
         Does::Other(o) => sets_columns(o) || o.kind is Sample && readable(o.parts@),
-        Does::Stats(stats) => !stats.is_inline && !is_serial(of, i as int) && !ignored
-            && stats_named::all_named(text, stats),
+        Does::Stats(stats) => !stats.is_inline && !is_serial(
+            source_series(of),
+            1,
+            of.steps@,
+            i as int,
+        ) && !ignored && stats_named::all_named(text, stats),
         Does::Join(join) => join.lookup is Some,
         _ => false,
     }
@@ -920,13 +950,13 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
         forall|j: nat|
             1 <= j < of.steps@.len() ==> #[trigger] has_been(
                 first,
-                first_most(None, of),
-                of,
+                source_start(first, None, of),
+                of.steps@,
                 been,
                 j,
             ),
-        is_for(t, first, of, been),
-        all_ready(t, of.steps@, been, k),
+        is_for(t, first, source_start(first, None, of)),
+        all_ready(t, 1, of.steps@, been, k),
     ensures
         cols_of(been[k as int].l.env).known.contains_key("_ignored"@) == ignored_after(
             first.text@,
@@ -935,17 +965,17 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
             k,
         ),
         cols_of(been[k as int].l.env).open == open_after(of, k),
-        been[k as int].l.env.series == is_serial(of, k as int),
+        been[k as int].l.env.series == is_serial(source_series(of), 1, of.steps@, k as int),
         been[k as int].l.text@ == first.text@,
         been[k as int].l.aggs is None,
     decreases k,
 {
     let (name, most) = ("_ignored"@, first_most(None, of));
     let (text, names, one) = (first.text@, texts_in(first.names@), been[k as int]);
-    assert(has_been(first, most, of, been, k));
-    assert(all_ready(t, of.steps@, been, k));
+    assert(has_been(first, source_start(first, None, of), of.steps@, been, k));
+    assert(all_ready(t, 1, of.steps@, been, k));
     let cols = cols_of(one.l.env);
-    assert(pinned(t, first, of, been, k, cols));
+    assert(pinned(t, source_start(first, None, of), of.steps@, been, k, cols));
     reveal_strlit("_ignored");
     reveal_strlit("@timestamp");
     assert(name != "@timestamp"@) by {
@@ -983,12 +1013,12 @@ proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>,
         }
     } else {
         let i = (k - 1) as nat;
-        assert(all_ready(t, of.steps@, been, i));
+        assert(all_ready(t, 1, of.steps@, been, i));
         lemma_columns_said(first, of, been, t, i);
         let before = been[i as int];
         assert(one_ready(t, of.steps@, before, i as int));
-        assert(has_been(first, most, of, been, i));
-        assert(is_way(first, most, of, before, i));
+        assert(has_been(first, source_start(first, None, of), of.steps@, been, i));
+        assert(is_way(first, source_start(first, None, of), of.steps@, before, i));
         let had = cols_of(before.l.env);
         let step = of.steps@[i as int];
         assert(cols_go(t, step, before.way, had, cols));
@@ -1088,13 +1118,13 @@ proof fn lemma_sayable_pinned(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>
         forall|j: nat|
             1 <= j < of.steps@.len() ==> #[trigger] has_been(
                 first,
-                first_most(None, of),
-                of,
+                source_start(first, None, of),
+                of.steps@,
                 been,
                 j,
             ),
-        is_for(t, first, of, been),
-        all_ready(t, of.steps@, been, i),
+        is_for(t, first, source_start(first, None, of)),
+        all_ready(t, 1, of.steps@, been, i),
     ensures
         is_sayable(been[i as int].l, of.steps@[i as int].does) == sayable_by(
             first.text@,
@@ -1190,16 +1220,17 @@ proof fn lemma_where_answers(
     let cols = from_columns(metadata_of(source.metadata@), first.env.ecs);
     let (steps, one) = (of.steps@, been[1]);
     assert(source_of(of) == source);
-    assert(is_for(t, first, of, been));
-    assert(all_ready(t, steps, been, 1));
-    assert(has_been(first, first_most(None, of), of, been, 1));
+    assert(is_for(t, first, source_start(first, None, of)));
+    assert(all_ready(t, 1, steps, been, 1));
+    assert(has_been(first, source_start(first, None, of), of.steps@, been, 1));
     let h = How { t, named: one.l.s.named() };
+    assert(pinned(t, source_start(first, None, of), of.steps@, been, 1, cols_of(one.l.env)));
     assert(cols_of(one.l.env) == cols);
     lemma_sayable_pinned(first, of, been, t, 1);
     assert(sayable_by(first.text@, texts_in(first.names@), of, 1));
-    assert(begins(t, of, been) == from_may(t, source));
-    assert(!is_serial(of, 1) ==> !source.is_series);
-    assert(is_serial(of, 1) == source.is_series);
+    assert(begins(t, source_start(first, None, of), been) == from_may(t, source));
+    assert(!is_serial(source_series(of), 1, of.steps@, 1) ==> !source.is_series);
+    assert(is_serial(source_series(of), 1, of.steps@, 1) == source.is_series);
     assert(gives(one.input, h, cols, source.is_series, turned(one.turns, from_may(t, source))));
     assert(covers(one.input, h, cols, cond)) by {
         reveal(gives);
@@ -1238,21 +1269,21 @@ proof fn lemma_where_answers(
     }
     assert(is_ready(one.l, steps[1], one.input, h, one.way));
     assert(one_ready(t, steps, one, 1));
-    assert(all_ready(t, steps, been, 2)) by {
+    assert(all_ready(t, 1, steps, been, 2)) by {
         assert forall|i: int| 1 <= i < 2 implies one_ready(t, steps, #[trigger] been[i], i) by {}
     }
-    assert(is_serial(of, 2) == source.is_series) by {
+    assert(is_serial(source_series(of), 1, of.steps@, 2) == source.is_series) by {
         assert forall|k: int| 1 <= k < 2 implies !((#[trigger] steps[k]).does is Stats) by {}
     }
-    assert(led_by(from_may(t, source), t, steps, been, 2) == then(
+    assert(led_by(from_may(t, source), 1, t, steps, been, 2) == then(
         from_may(t, source),
         where_step(t, cond),
     )) by {
         reveal_with_fuel(led_by, 2);
     }
     let last = steps.len();
-    assert(all_ready(t, steps, been, last));
-    assert(pinned(t, first, of, been, last, cols_of(now.env)));
+    assert(all_ready(t, 1, steps, been, last));
+    assert(pinned(t, source_start(first, None, of), of.steps@, been, last, cols_of(now.env)));
     assert(cols_of(now.env) == cols);
 }
 
@@ -1276,7 +1307,7 @@ proof fn lemma_row_sort_asked(
 )
     requires
         answers(first, of, cut, been, turns, now, r),
-        is_for(t, first, of, been),
+        is_for(t, first, source_start(first, None, of)),
         of.steps@.len() == 2,
         of.steps@[0].does matches Does::Row(f) && f@ == row,
         of.steps@[1].does matches Does::Eval(f) && f@ == sort,
@@ -1300,10 +1331,9 @@ proof fn lemma_row_sort_asked(
 {
     let none = closed(Map::empty());
     let flags = been[0].way.flags;
-    assert(has_been(first, first_most(None, of), of, been, 1));
-    assert(all_ready(t, of.steps@, been, 1));
-    assert(pinned(t, first, of, been, 1, cols_of(been[1].l.env)));
-    assert(begun_with(t, first, of, been, cols_of(been[1].l.env)));
+    assert(has_been(first, source_start(first, None, of), of.steps@, been, 1));
+    assert(all_ready(t, 1, of.steps@, been, 1));
+    assert(pinned(t, source_start(first, None, of), of.steps@, been, 1, cols_of(been[1].l.env)));
     assert(flags_fit(t, none, row, flags));
     assert(cols_at(t, none, row, flags, 0) == none);
     assert(!meaning::single(none, row[0].value));
@@ -1331,8 +1361,8 @@ proof fn lemma_from_sort_asked(
 )
     requires
         answers(first, of, cut, been, turns, now, r),
-        is_for(t, first, of, been),
-        all_ready(t, of.steps@, been, 2),
+        is_for(t, first, source_start(first, None, of)),
+        all_ready(t, 1, of.steps@, been, 2),
         of.steps@.len() == 3,
         of.steps@[0].does == Does::From(source),
         of.steps@[1].does matches Does::Eval(f) && f@ == dedupe,
@@ -1363,12 +1393,12 @@ proof fn lemma_from_sort_asked(
     let cols = from_columns(metadata_of(source.metadata@), first.env.ecs);
     let flags = been[1].way.flags;
     assert(source_of(of) == source);
-    assert(has_been(first, first_most(None, of), of, been, 1));
-    assert(has_been(first, first_most(None, of), of, been, 2));
-    assert(all_ready(t, of.steps@, been, 1));
-    assert(pinned(t, first, of, been, 1, cols_of(been[1].l.env)));
+    assert(has_been(first, source_start(first, None, of), of.steps@, been, 1));
+    assert(has_been(first, source_start(first, None, of), of.steps@, been, 2));
+    assert(all_ready(t, 1, of.steps@, been, 1));
+    assert(pinned(t, source_start(first, None, of), of.steps@, been, 1, cols_of(been[1].l.env)));
     assert(cols_of(been[1].l.env) == cols);
-    assert(pinned(t, first, of, been, 2, cols_of(been[2].l.env)));
+    assert(pinned(t, source_start(first, None, of), of.steps@, been, 2, cols_of(been[2].l.env)));
     assert(cols_go(t, of.steps@[1], been[1].way, cols, cols_of(been[2].l.env)));
     assert(flags_fit(t, cols, dedupe, flags));
     assert(cols_at(t, cols, dedupe, flags, 0) == cols);
