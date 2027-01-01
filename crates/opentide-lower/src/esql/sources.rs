@@ -100,6 +100,7 @@ impl Lower<'_> {
             is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
                 &&& final(self).s == old(self).s
                 &&& final(self).carried == old(self).carried
+                &&& final(self).last_cut == old(self).last_cut
                 &&& final(self).aggs == old(self).aggs
                 &&& cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs)
                 &&& forall|h: How| #![trigger events_ok(h.t)]
@@ -292,8 +293,30 @@ impl Lower<'_> {
     }
 }
 
+#[verus_verify]
 impl Lower<'_> {
-    // unproved(pending #5242)
+    /// The first command of a query.
+    #[verus_spec(r =>
+        ensures
+            step.does matches Does::From(of) ==> {
+                &&& *final(pipe) == *old(pipe)
+                &&& final(self).text@ == old(self).text@
+                &&& is_plain(of) && old(self).env.columns.0@.len() == 0 ==> {
+                    &&& final(self).s == old(self).s
+                    &&& final(self).carried == old(self).carried
+                    &&& final(self).last_cut == old(self).last_cut
+                    &&& final(self).aggs == old(self).aggs
+                    &&& forall|h: How| #![trigger events_ok(h.t)]
+                        events_ok(h.t) && says_ecs(of, old(self).env.ecs) ==> gives(
+                            r.formal(),
+                            h,
+                            cols_of(final(self).env),
+                            of.is_series,
+                            turned(Seq::empty(), from_may(h.t, of)),
+                        ) && tidy(r.formal(), h, cols_of(final(self).env))
+                }
+            },
+    )]
     pub(super) fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::From(of) => self.from(of, step.at),
@@ -310,7 +333,9 @@ impl Lower<'_> {
             }
         }
     }
+}
 
+impl Lower<'_> {
     /// The rows of several inputs, each column under one name.
     // unproved(pending #5242)
     pub(super) fn united(&mut self, inputs: Vec<(Plan, Env)>) -> Plan {

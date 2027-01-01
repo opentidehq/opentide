@@ -137,6 +137,16 @@ pub(super) open spec fn keeps(before: Lower<'_>, after: Lower<'_>) -> bool {
     &&& after.env == before.env
     &&& after.aggs is None <==> before.aggs is None
     &&& after.text@ == before.text@
+    &&& before.aggs is None ==> after.carried == before.carried && after.last_cut == before.last_cut
+    &&& extends(before, after)
+}
+
+/// The same of a command that puts new columns beside those of the query.
+pub(super) open spec fn keeps_all_but_carried(before: Lower<'_>, after: Lower<'_>) -> bool {
+    &&& after.env == before.env
+    &&& after.aggs is None <==> before.aggs is None
+    &&& after.text@ == before.text@
+    &&& before.aggs is None ==> after.last_cut == before.last_cut
     &&& extends(before, after)
 }
 

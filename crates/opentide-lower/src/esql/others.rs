@@ -109,6 +109,7 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
+            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut,
             command.sets is Some && readable(grok_parts(*command)) ==> {
                 let names = texts_in(command.sets->0@);
                 &&& cols_of(final(self).env) == filled_columns(cols_of(old(self).env), names)
@@ -312,6 +313,7 @@ impl Lower<'_> {
             sets_columns(*of) ==> {
                 let names = texts_in(of.sets->0@);
                 &&& *final(pipe) == *old(pipe)
+                &&& old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut
                 &&& cols_of(final(self).env) == filled_columns(cols_of(old(self).env), names)
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
@@ -331,6 +333,7 @@ impl Lower<'_> {
             },
             of.kind is Sample && readable(of.parts@) ==> {
                 &&& *final(pipe) == *old(pipe)
+                &&& old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut
                 &&& final(self).env == old(self).env
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
@@ -502,7 +505,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
-            final(self).carried == old(self).carried,
+            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut,
             sets is None ==> *final(self) == *old(self),
             sets matches Some(names) ==> cols_of(final(self).env)
                 == filled_columns(cols_of(old(self).env), texts_in(names@)),
@@ -568,7 +571,7 @@ impl Lower<'_> {
                 self.text == before.text,
                 self.aggs == before.aggs,
                 self.s == before.s,
-                self.carried == before.carried,
+                before.aggs is None ==> self.carried == before.carried && self.last_cut == before.last_cut,
                 i == 0 ==> self.env == before.env,
                 cols_of(self.env) == filled_columns(cols, texts_in(sets@.take(i as int))),
             decreases sets@.len() - i,

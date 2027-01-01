@@ -466,6 +466,7 @@ impl Lower<'_> {
             final(self).aggs is None <==> old(self).aggs is None,
             final(self).s == old(self).s,
             final(self).carried == old(self).carried,
+            final(self).last_cut == old(self).last_cut,
     )]
     fn leave(&mut self, keep: bool, names: &[String], patterns: &[Vec<String>]) {
         let left = |name: &str| (has_name(names, name) || Self::any_fits(name, patterns)) == keep;
@@ -552,6 +553,7 @@ impl Lower<'_> {
             extends(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
                 &&& final(self).carried == old(self).carried
+                &&& final(self).last_cut == old(self).last_cut
                 &&& kept_as(cols_of(old(self).env), piece_texts(of@), cols_of(final(self).env))
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
@@ -697,6 +699,7 @@ impl Lower<'_> {
             extends(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
                 &&& final(self).carried == old(self).carried
+                &&& final(self).last_cut == old(self).last_cut
                 &&& cols_of(final(self).env) == projected_columns(cols_of(old(self).env), piece_texts(of@), false)
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
@@ -872,6 +875,7 @@ impl Lower<'_> {
             final(self).s == old(self).s || keeps(*old(self), *final(self)),
             all_named(clauses@) && all_there(stages_clauses(clauses@)) ==> {
                 &&& final(self).carried == old(self).carried
+                &&& final(self).last_cut == old(self).last_cut
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
                     gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
@@ -921,6 +925,7 @@ impl Lower<'_> {
                 self.aggs == before.aggs,
                 self.s == before.s,
                 self.carried == before.carried,
+                self.last_cut == before.last_cut,
                 all_there(all.take(n as int)) ==> moving(all.take(n as int), cols, now@, drop@, cols_of(self.env)),
             decreases clauses@.len() - n,
         ))]
@@ -974,6 +979,7 @@ impl Lower<'_> {
                 self.aggs == before.aggs,
                 self.s == before.s,
                 self.carried == before.carried,
+                self.last_cut == before.last_cut,
                 cols_of(self.env) == (meaning::Columns { known: cols_of(self.env).known, ..held }),
                 sets_say(set@, moves),
                 moves =~= Seq::new(n as nat, |k: int| (doubled(now@[k].0@), now@[k].1.stored@)),

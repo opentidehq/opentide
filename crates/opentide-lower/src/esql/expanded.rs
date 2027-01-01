@@ -64,6 +64,7 @@ impl Lower<'_> {
             of.says matches Says::Name(Some(name)) ==> {
                 &&& final(self).s == old(self).s
                 &&& final(self).carried == old(self).carried
+                &&& final(self).last_cut == old(self).last_cut
                 &&& cols_of(final(self).env) == expanded_columns(cols_of(old(self).env), name@)
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
