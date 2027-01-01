@@ -474,14 +474,13 @@ pub open spec fn allows_zero(query: Query) -> bool {
 }
 
 /// Whether a part assigns a placeholder what a function gives: it is an `=` of the two, or an
-/// `and` or an `or` of parts of which one does. A `not` of such an `=` assigns nothing: it compares
-/// with what the placeholder has.
+/// `and` of parts of which one is. Such an `=` below an `or` or a `not` need not hold, so it
+/// gives the placeholder no value: it compares with the one that it has.
 pub open spec fn gives_call(part: Part, x: Text) -> bool
     decreases part,
 {
     match part.is {
         Kind::And(of) => exists|i: int| 0 <= i < of@.len() && gives_call(#[trigger] of@[i], x),
-        Kind::Or(of) => exists|i: int| 0 <= i < of@.len() && gives_call(#[trigger] of@[i], x),
         _ => exists|j: int|
             0 <= j < sides(part).len() && (#[trigger] sides(part)[j]).0 == x && sides(
                 part,

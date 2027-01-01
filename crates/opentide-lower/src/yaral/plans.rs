@@ -1990,21 +1990,21 @@ fn is_function(parts: &Query, name: &str) -> bool {
 }
 
 /// Whether a part assigns a variable what a function gives: an `=` of the two, also as one of
-/// the parts of an `and` or an `or`.
+/// the parts of an `and`.
 #[verus_spec(r =>
     ensures
         r == gives_call(*part, name@),
     decreases *part,
 )]
 fn is_given_by_call(part: &Part, name: &str) -> bool {
-    let (Kind::And(of) | Kind::Or(of)) = &part.is else {
+    let Kind::And(of) = &part.is else {
         return is_equal_to(part, name, true);
     };
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
-            part.is == Kind::And(*of) || part.is == Kind::Or(*of),
+            part.is == Kind::And(*of),
             forall|k: int| 0 <= k < i ==> !gives_call(#[trigger] of@[k], name@),
         decreases of@.len() - i,
     ))]

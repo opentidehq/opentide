@@ -17,7 +17,6 @@ use super::marked::names_in;
 use super::meaning::asked::{Asked, Defined, Typing, defined};
 use super::meaning::fields::{field_value, path_type, seen};
 use super::meaning::stages::events::{Bound, Ctx, Held, Picks, asked_at};
-use super::meaning::stages::groups::gives_call;
 use super::meaning::stages::reads::{Use, named, sides, uses, variables};
 use super::meaning::{
     atom, case_of_sides, eaches, eaches_of, grouped_side, holds, leaf, literal_found, pattern_of,
@@ -209,32 +208,6 @@ pub(super) proof fn lemma_own_uses(part: Part, v: Text)
     lemma_reads_uses(part, v, false);
     if let Kind::Compare(a, sign, b, _) = part.is {
         assert(children(part)[0] == *a && children(part)[1] == *b);
-    }
-}
-
-/// Nor does any part of it give a placeholder what a function gives.
-pub(super) proof fn lemma_own_gives_none(part: Part, v: Text, x: Text)
-    requires
-        reads_only(part, v),
-    ensures
-        !gives_call(part, x),
-    decreases part,
-{
-    match part.is {
-        Kind::And(of) | Kind::Or(of) => {
-            assert forall|i: int| 0 <= i < of@.len() implies !gives_call(#[trigger] of@[i], x) by {
-                lemma_child_reads(part, v, i);
-                assert(children(part)[i] == of@[i]);
-                lemma_own_gives_none(of@[i], v, x);
-            }
-        },
-        Kind::Compare(a, _, b, _) => {
-            assert(children(part)[0] == *a && children(part)[1] == *b);
-            lemma_child_reads(part, v, 0);
-            lemma_child_reads(part, v, 1);
-            assert(sides(part) =~= Seq::empty());
-        },
-        _ => {},
     }
 }
 

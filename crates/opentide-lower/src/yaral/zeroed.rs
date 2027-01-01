@@ -33,7 +33,6 @@ use super::meaning::stages::copies::{Copy, copies_of, unnested};
 use super::meaning::stages::data::{Source, is_zero};
 use super::meaning::stages::events::Bound;
 use super::meaning::stages::events::{Ctx, Picks, events_of, source_of};
-use super::lone::{lemma_own_gives_none, own_line};
 use super::meaning::stages::groups::{filters_zero, from_function, gives_call};
 use super::meaning::stages::reads::{match_by, parts_of, sides, variables};
 use super::members::member_of;
@@ -42,7 +41,7 @@ use super::node_rows::{copies_by, made_as};
 use super::ordinary::{
     Made, cols_of, fed_of, inputs_right, is_choice, joins_all, lemma_col_named, lemma_in_flat,
     lemma_options_wider, lemma_own_held, lemma_same_sizes, lemma_sorted_sizes, lemma_step_line,
-    made_right, only, ordinary_lines, own_ask, own_held, rows_fit, var_of, zero_told, zeros_right,
+    made_right, only, own_ask, own_held, rows_fit, var_of, zero_told, zeros_right,
 };
 use super::own::names_only;
 use super::own::zero_is;
@@ -88,11 +87,10 @@ proof fn lemma_part_line(lines: Seq<Line>, k: int) -> (e: int)
     }
 }
 
-/// In a query whose lines are ordinary no placeholder is assigned what a function gives.
+/// In a query whose lines are plain no placeholder is assigned what a function gives.
 proof fn lemma_no_function(query: Query, y: Text)
     requires
         plain_lines(query),
-        ordinary_lines(query),
     ensures
         !from_function(query, y),
 {
@@ -102,8 +100,7 @@ proof fn lemma_no_function(query: Query, y: Text)
         let e = lemma_part_line(query.events@, k);
         assert(is_line(query, e) && line_at(query, e) == parts[k]);
         if is_test(query, e) {
-            let path = choose|path: opentide_yaral::reading::Path| own_line(parts[k], path);
-            lemma_own_gives_none(parts[k], path.of@, y);
+            assert(sides(parts[k]).len() == 0);
         } else {
             lemma_defined(parts[k]);
         }
@@ -834,7 +831,6 @@ pub(super) proof fn lemma_zeros_right(
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
-        ordinary_lines(ctx.query),
         keeps_case(ctx),
         joins_all(m, ctx, joined, chain, vars, feds),
         inputs_right(m, ctx, keep, chain, vars, feds),
@@ -936,7 +932,6 @@ proof fn lemma_filter_told(
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
-        ordinary_lines(ctx.query),
         0 <= i < m.was.inputs@.len(),
         fed_of(m, ctx, i, f),
         m.now.filters@.len() == m.was.inputs@.len(),
