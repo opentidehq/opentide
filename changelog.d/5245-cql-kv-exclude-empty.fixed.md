@@ -1,0 +1,1 @@
+- **CQL `kvParse(excludeEmpty=true)` takes a repeated key from its last, or first, pair that has a value.** An empty pair of the same key, such as `a=1 a=""`, left the field without a value.

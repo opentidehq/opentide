@@ -41,8 +41,9 @@ struct Pairs {
 
 impl Pairs {
     /// `spaced` is whether `key = value` is a pair, or else a key with an
-    /// empty value.
-    fn new(spaced: bool) -> Self {
+    /// empty value. With `no_empty` a pair with an empty value is none: the key
+    /// is taken where it has a value, also behind or before that pair.
+    fn new(spaced: bool, no_empty: bool) -> Self {
         // An `=` in a value is of the value. A mark at its end may be the
         // sentence's.
         let plain = format!("{PLAIN}+(?:={PLAIN}+)*(?<![.:!?])");
@@ -56,8 +57,10 @@ impl Pairs {
         let text = format!(
             r#"(?s)^[\s,]*(?:(?:{KEY}(?:{sign}(?:{quoted}|{plain}){bare})|[^\s,="'\\]+)(?:[\s,]+|$))*$"#
         );
-        let value = format!(r#"(?:{sign}(?:"([^"]*)"|'([^']*)'|({plain}))(?=[\s,]|$){empty})"#);
-        let groups = if spaced { 3 } else { 4 };
+        let (many, empty) = if no_empty { ("+", "") } else { ("*", empty) };
+        let value =
+            format!(r#"(?:{sign}(?:"([^"]{many})"|'([^']{many})'|({plain}))(?=[\s,]|$){empty})"#);
+        let groups = if empty.is_empty() { 3 } else { 4 };
         Self {
             text,
             start,
@@ -233,21 +236,21 @@ impl Lowerer<'_> {
             Some("keepFirst") => Some(true),
             _ => None,
         };
-        let pairs = match call.get("separatorPadding") {
-            None => Some(Pairs::new(true)),
+        let spaced = match call.get("separatorPadding") {
+            None => Some(true),
             Some(padding) => match padding.literal().as_deref() {
-                Some("unknown") => Some(Pairs::new(true)),
-                Some("no") => Some(Pairs::new(false)),
+                Some("unknown") => Some(true),
+                Some("no") => Some(false),
                 _ => None,
             },
         };
-        let (Some(field), Some(prefix), Some(first), Some(over), Some(empty), Some(pairs), true) = (
+        let (Some(field), Some(prefix), Some(first), Some(over), Some(empty), Some(spaced), true) = (
             field,
             prefix,
             first,
             call.flag("override", false),
             call.flag("excludeEmpty", false),
-            pairs,
+            spaced,
             call.only(&[
                 "field",
                 "as",
@@ -282,6 +285,7 @@ impl Lowerer<'_> {
             return false;
         }
 
+        let pairs = Pairs::new(spaced, empty);
         let read = self.read(&field, &flow.cols, at).0;
         let text = self.at(Term::call("cast", vec![read]).with("to", "string"), at);
         // It gives one event or none for each, and not which gives none.
