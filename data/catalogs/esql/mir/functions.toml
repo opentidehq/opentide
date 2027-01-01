@@ -83,7 +83,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["exp"]
 gives = "double"
-term = '{"call": "exp", "args": [{"arg": 0}]}'
+term = '{"choose": [[{"test": {"arg": 0}, "op": "le", "values": [{"const": 709.0, "type": "real"}], "missing": false}, {"call": "exp", "args": [{"arg": 0}]}], [{"all": [{"present": {"arg": 0}}, {"not": {"test": {"call": "size", "args": [{"arg": 0}]}, "op": "gt", "values": [{"const": 1}], "missing": false}}]}, {"box": "EXP", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/exp and Elasticsearch 9.5.6: infinite past 709.78, so a box there"
 

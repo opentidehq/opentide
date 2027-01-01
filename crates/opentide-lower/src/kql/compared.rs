@@ -26,9 +26,11 @@ use vstd::prelude::*;
 use vstd::utf8::is_ascii_chars;
 
 #[cfg(verus_keep_ghost)]
-use super::found::all_plain_texts;
+use super::found::{all_plain_texts, lemma_plain_told, writes_plain};
 #[cfg(verus_keep_ghost)]
-use super::listed::{among_texts, are_texts, are_worth, equal_shape, lemma_among_texts};
+use super::listed::{
+    among_texts, are_texts, are_worth, equal_shape, is_list, lemma_among_texts, list_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
     as_written, asks, both_of, compared as compared_values, compared_sides, compared_to,
@@ -745,9 +747,9 @@ pub(super) fn between(
 
 /// `a in (…)` and `a !in (…)`: whether it is one of the values.
 ///
-/// What it gives is said of texts that the query writes, beside a tested text
-/// with no list in it ([`super::listed::among_texts`]). The other lists are said of
-/// nothing yet.
+/// What it gives is said of texts that the query writes, each by itself or all in one
+/// `dynamic` list, beside a tested text with no list in it
+/// ([`super::listed::among_texts`]). The other lists are said of nothing yet.
 // unproved(pending #5243): KQL compares each member by its own type, and reads
 // the left side anew for each; one test converts the left side once, by the
 // first member that has one type, and has one `elements` and `missing` for all.
@@ -760,7 +762,7 @@ pub(super) fn between(
             #![trigger asks(q, w, at), worth_any(w, left.0, at, a), are_texts(values@, ss)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, left.0, at, a)
                 && are_texts(values@, ss) && are_worth(w, at, values@, ss) && no_list(a, false)
-                ==> may_be(w, r, at, among_texts(q, written@, a, constant_in(left.0), ss)),
+                ==> may_be(w, r, at, among_texts(q, written@, a, constant_in(left.0), values@[0].1, ss)),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub(super) fn among(
@@ -793,7 +795,7 @@ pub(super) fn among(
             iter.seq() == given,
             forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).0.formal()),
             of@.len() == iter.index(),
-            lt == Type::Str ==> forall|i: int| 0 <= i < of@.len() && given[i].1 == Type::Str ==> #[trigger] of@[i] == given[i].0,
+            lt == Type::Str ==> forall|i: int| 0 <= i < of@.len() && (given[i].1 == Type::Str || loose(given[i].1)) ==> #[trigger] of@[i] == given[i].0,
     ))]
     for (value, ty) in values {
         proof! { assert((value, ty) == given[iter.index() as int]); }
@@ -839,25 +841,30 @@ pub(super) fn among(
             #![trigger asks(q, w, at), worth_any(w, x, at, a), are_texts(given, ss)]
             given.len() > 0 && (written@ == "in"@ || written@ == "!in"@) && lt == Type::Str && q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a)
                 && are_texts(given, ss) && are_worth(w, at, given, ss) && no_list(a, false)
-            implies may_be(w, r, at, among_texts(q, written@, a, constant_in(x), ss)) by {
+            implies may_be(w, r, at, among_texts(q, written@, a, constant_in(x), given[0].1, ss)) by {
             lemma_in_negated(written@, negated);
             assert(!run_time) by {
                 if run_time {
-                    let k = choose|k: int| 0 <= k < given.len() && loose((#[trigger] given[k]).1);
-                    assert(given[k].1 == Type::Str);
+                    let k = choose|k: int| 0 <= k < given.len() && loose((#[trigger] given[k]).1)
+                        && get(given[k].0.formal(), "const"@) is None;
+                    assert(given[k].1 == Type::Str || is_list(given, ss));
                 }
             }
-            assert(given[0].1 == Type::Str);
+            assert(given[0].1 == Type::Str || is_list(given, ss));
             assert(listed =~= given.map_values(|one: (Term, Type)| one.0)) by {
                 assert forall|i: int| 0 <= i < given.len() implies listed[i] == given[i].0 by {
-                    assert(given[i].1 == Type::Str);
+                    assert(given[i].1 == Type::Str || is_list(given, ss));
                 }
             }
             assert(!neither) by {
                 if neither {
                     let k = choose|k: int| 0 <= k < listed.len() && super::convert::null_in(#[trigger] listed[k]);
-                    assert(given[k].1 == Type::Str);
-                    lemma_const_str(given[k].0, ss[k]);
+                    if is_list(given, ss) {
+                        lemma_const_list(given[k].0, ss);
+                    } else {
+                        assert(given[k].1 == Type::Str);
+                        lemma_const_str(given[k].0, ss[k]);
+                    }
                 }
             }
             assert(y == x);
@@ -923,7 +930,8 @@ fn first_sure(values: &[(Term, Type)]) -> Option<Type> {
 /// of any type: a dynamic value that the query does not write.
 #[verus_spec(r =>
     ensures
-        r ==> exists|i: int| 0 <= i < values@.len() && loose((#[trigger] values@[i]).1),
+        r ==> exists|i: int| 0 <= i < values@.len() && loose((#[trigger] values@[i]).1)
+            && get(values@[i].0.formal(), "const"@) is None,
 )]
 pub(super) fn has_run_time_list(values: &[(Term, Type)]) -> bool {
     let mut i = 0;
@@ -1029,9 +1037,15 @@ pub(super) fn folds(profile: &Profile, values: &[Term]) -> Choice<Case> {
         decreases values@.len() - i,
     ))]
     while i < values.len() {
+        proof! {
+            if all_plain_texts(values@) {
+                assert(writes_plain(constant_in(values@[i as int])));
+            }
+        }
         let Some(texts) = texts_of(&values[i]) else {
             return either_case(profile);
         };
+        proof! { lemma_plain_told(constant_in(values@[i as int]), texts@); }
         ascii = ascii && all_ascii(&texts);
         simple = simple && all_simple(&texts);
         i += 1;
@@ -1151,6 +1165,57 @@ pub(super) proof fn lemma_const_str(of: Term, s: Text)
     }
 }
 
+/// A term of a list of texts that the meaning reads is written as those texts.
+pub(super) proof fn lemma_const_list(of: Term, ss: Seq<Text>)
+    requires
+        constant_in(of) == Some(list_of(ss)),
+    ensures
+        get(of.formal(), "type"@) is None,
+        get(of.formal(), "const"@) matches Some(formal::Json::List(all)) && all.len() == ss.len()
+            && forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] == formal::Json::Str(ss[i]),
+{
+    reveal(opentide_semantics::form::constant);
+    let j = of.formal();
+    let vs = ss.map_values(|s: Text| Value::Str(s));
+    match get(j, "const"@)->0 {
+        formal::Json::List(all) => {
+            let read = formal::value_of(formal::Json::List(all))->List_0;
+            assert(read == vs);
+            assert forall|i: int| 0 <= i < all.len() implies #[trigger] all[i] == formal::Json::Str(
+                ss[i],
+            ) by {
+                assert(read[i] == formal::value_of(all[i]));
+                assert(vs[i] == Value::Str(ss[i]));
+                lemma_reads_str(all[i], ss[i]);
+            }
+        },
+        formal::Json::Null => {},
+        formal::Json::Bool(_) => {},
+        formal::Json::Int(_) => {},
+        formal::Json::Real(_) => {},
+        formal::Json::Str(_) => {},
+        formal::Json::Object(_) => {},
+    }
+}
+
+/// Only a text in JSON is read as a text.
+proof fn lemma_reads_str(j: formal::Json, s: Text)
+    requires
+        formal::value_of(j) == Value::Str(s),
+    ensures
+        j == formal::Json::Str(s),
+{
+    match j {
+        formal::Json::Null => {},
+        formal::Json::Bool(_) => {},
+        formal::Json::Int(_) => {},
+        formal::Json::Real(_) => {},
+        formal::Json::Str(_) => {},
+        formal::Json::List(_) => {},
+        formal::Json::Object(_) => {},
+    }
+}
+
 /// `in` is not written negated and `!in` is.
 proof fn lemma_in_negated(written: Text, negated: bool)
     requires
@@ -1175,9 +1240,8 @@ proof fn lemma_in_negated(written: Text, negated: bool)
 }
 
 /// What the test that `==` is of one text gives, KQL's `==` may.
-pub(super) proof fn lemma_one_text(q: Asked, x: Term, needle: Term, a: Comes, s: Text)
+pub(super) proof fn lemma_one_text(q: Asked, a: Comes, s: Text)
     requires
-        constant_in(needle) == Some(Value::Str(s)),
         no_list(a, false),
     ensures
         forall|t: Fate<Said>| #[trigger]
@@ -1193,33 +1257,53 @@ pub(super) proof fn lemma_one_text(q: Asked, x: Term, needle: Term, a: Comes, s:
 {
     reveal_strlit("==");
     let b = just(Value::Str(s));
-    let how = means::Op::Eq;
-    lemma_const_str(needle, s);
     assert(equality("=="@) && !unequal("=="@));
-    assert(said_of2(q, "=="@, a, Type::Str, b, Type::Str, x, needle)) by {
+    assert(fits(a, b, Type::Str, Type::Str, true)) by {
         reveal_with_fuel(one, 3);
         assert(no_list(b, false));
         assert(!may_miss(b));
     }
-    lemma_close_sides(
+    assert forall|t: Fate<Said>| #[trigger]
+        tried(q.env, q.own, equal_shape(), a, seq![b])(t) implies compared_to(
         q,
         "=="@,
         a,
         Type::Str,
         b,
         Type::Str,
-        a,
-        b,
-        equal_shape(),
-        how,
-        Truth::False,
-        Truth::False,
-        false,
-        false,
-        x,
-        needle,
-        (constant_text(needle) is Some),
-    );
+        Some(Value::Str(s)),
+    )(t) by {
+        let (fa, fates) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
+            #![trigger a(f), crate::told::outcomes::drawn(seq![b], fates)]
+            a(f) && crate::told::outcomes::drawn(seq![b], fates) && t
+                == crate::told::outcomes::compared(
+                q.env,
+                q.own,
+                equal_shape(),
+                f,
+                crate::told::outcomes::in_order(fates),
+            );
+        assert(seq![b][0](fates[0]));
+        lemma_one_drawn(fates);
+        lemma_holds(
+            q,
+            "=="@,
+            a,
+            b,
+            Type::Str,
+            Type::Str,
+            equal_shape(),
+            means::Op::Eq,
+            Truth::False,
+            Truth::False,
+            false,
+            false,
+            fa,
+            fates[0],
+            t,
+        );
+        assert(compared_values(q, "=="@, a, Type::Str, b, Type::Str)(t));
+    }
 }
 
 /// The two comparisons joined, and turned where asked.

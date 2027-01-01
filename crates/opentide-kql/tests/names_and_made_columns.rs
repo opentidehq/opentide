@@ -209,6 +209,38 @@ fn a_join_may_say_where() {
     }
 }
 
+/// The right side's `a` is `a2` where that side has an `a1` too, whichever comes first, and a
+/// key that `lookup` leaves out holds its name all the same. A join that keeps one side's rows
+/// has its columns alone (#5963, #5969).
+#[test]
+fn a_join_names_the_columns_of_its_right_side_as_kusto_does() {
+    let with = |rest: &str| {
+        format!(
+            "let l = datatable(k:long, a:long)[]; let r = datatable(k:long, a:long, a1:long)[]; l | {rest}"
+        )
+    };
+    for rest in [
+        "join kind=inner r on k | project k1, a, a1, a2",
+        "join kind=inner (r | project a1, a, k) on k | project k1, a, a1, a2",
+        "lookup r on k | project k, a, a1, a2",
+        "lookup r on $left.k == $right.a1 | project k1, a2",
+        "join kind=anti r on k | project k, a",
+        "join kind=rightanti r on k | project k, a, a1",
+    ] {
+        assert_eq!(errors(&with(rest)), [""; 0], "{rest}");
+    }
+    for rest in [
+        "join kind=inner r on k | project a11",
+        "lookup r on k | project k1",
+        "lookup r on $left.k == $right.a1 | project a1",
+        "join kind=leftanti r on k | project k1",
+        "join kind=anti r on k | project k1",
+        "join kind=rightanti r on k | project k1",
+    ] {
+        assert_eq!(errors(&with(rest)), [codes::KQL_UNKNOWN_COLUMN], "{rest}");
+    }
+}
+
 /// A timespan written wrong is a name, which no table of a service has.
 #[test]
 fn a_mistyped_timespan_is_an_unknown_column() {

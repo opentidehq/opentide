@@ -15,7 +15,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Text, Value};
 
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{
@@ -31,14 +31,14 @@ use super::expr_proof::{lemma_as_value, lemma_same_state};
 use super::fits::with_type;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_call, agrees_case_types, agrees_match, all_proved, calls, cols_of, covered, fits,
+    agrees_call, agrees_case_types, agrees_match, all_proved, bare, calls, cols_of, covered, fits,
     gives_bare, gives_box, gives_call, gives_expr, keeps, proved, shaped, steady, typed,
     unproved_code, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits_call::always_coded;
 #[cfg(verus_keep_ghost)]
-use super::matched_proof::{agrees_matched, truth_matched};
+use super::matched_proof::{agrees_matched, lemma_truth_bare, reads_text, truth_matched};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -96,35 +96,19 @@ proof fn lemma_matched(
         r.one,
         plainly(r.term.formal()),
         get(r.term.formal(), "const"@) is None,
+        get(r.term.formal(), "bool"@) == Some(p.formal()),
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Bool(q) && says(
                 p.formal(),
                 *q,
             )),
     ensures
-        gives_call(
-            l,
-            r,
-            if phrase {
-                "match_phrase"@
-            } else {
-                "match"@
-            },
-            args,
-            stands,
-        ),
+        gives_call(l, r, matching(phrase), args, stands),
+        gives_bare(l, r, matching(phrase), args, stands),
 {
-    let name = if phrase {
-        "match_phrase"@
-    } else {
-        "match"@
-    };
-    assert forall|of: Expr| #[trigger] calls(of, name, args) implies gives_expr(
-        l,
-        r,
-        of,
-        stands,
-    ) by {
+    let name = matching(phrase);
+    assert forall|of: Expr| #[trigger] calls(of, name, args) implies gives_expr(l, r, of, stands)
+        && bare(l, r, of, stands) by {
         let c = match of.says {
             Says::Call(c) => c,
             _ => arbitrary(),
@@ -135,7 +119,9 @@ proof fn lemma_matched(
         }
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            #![trigger fits(l, q, w, at), meaning::value(q, of)]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))
             &&& stays_worth(w, r.term, at, meaning::value(q, of))
             &&& r.one ==> !(meaning::value(q, of) is List)
         } by {
@@ -145,8 +131,53 @@ proof fn lemma_matched(
             );
             assert(stays_truth(w, p, at, truth));
             lemma_as_value(w, p, r.term, at, truth);
+            meaning::lemma_truth_of_value(truth);
         }
+        lemma_truth_bare(l, r, p, of, stands);
     }
+}
+
+/// The name of a call that matches words, or a phrase.
+pub open spec fn matching(phrase: bool) -> Text {
+    if phrase {
+        "match_phrase"@
+    } else {
+        "match"@
+    }
+}
+
+/// Whether a call reads text for words as the lowering does: `MATCH` and `MATCH_PHRASE` of a
+/// field and a query with no options, `KQL` and `QSTR` of a text that the query writes.
+pub(super) open spec fn asks_text(name: Text, args: Seq<Expr>) -> bool {
+    ||| {
+        &&& name == "match"@ || name == "match_phrase"@
+        &&& args.len() == 2 && !written_only(args[0]) && !written_only(args[1])
+    }
+    ||| (name == "kql"@ || name == "qstr"@) && args.len() == 1 && args[0].says matches Says::Text(
+        Some(_),
+    )
+}
+
+/// What the names of [`asks_text`] are in the meaning: functions of code that give a truth
+/// value.
+pub(super) proof fn lemma_asks_text(name: Text, args: Seq<Expr>)
+    ensures
+        meaning::is_full_text(name) ==> {
+            &&& !super::fits_call::row_called(name, args.len())
+            &&& !super::fits_call::coded_called(name, args.len())
+            &&& !super::fits_call::rounding_called(name, args.len())
+            &&& name != "cidr_match"@
+            &&& forall|types: Seq<Ty>| #[trigger] meaning::call_of(name, types) is Bool
+        },
+        asks_text(name, args) ==> meaning::is_full_text(name),
+{
+    reveal_names();
+    reveal_strlit("date_parse");
+    reveal_strlit("date_trunc");
+    reveal_strlit("bucket");
+    reveal_strlit("to_version");
+    reveal_strlit("to_ip");
+    reveal_strlit("to_datetime");
 }
 
 /// What is known of such a call beside its term.
@@ -419,6 +450,10 @@ impl Lower<'_> {
             all_proved(args@) ==> (r matches Some(v) ==> (!unproved_code(function@) ==> gives_call(*old(self), v, function@, args@, stands))),
             always_coded(function@) && args@.len() > 0 ==> r is Some,
             function@ == "case"@ ==> get(r->0.term.formal(), "bool"@) is None && get(r->0.term.formal(), "const"@) is None,
+            asks_text(function@, args@) && all_proved(args@) ==> match r {
+                Some(v) => gives_bare(*old(self), v, function@, args@, stands),
+                None => (function@ == "kql"@ || function@ == "qstr"@) && !reads_text(old(self).env.open, function@, args@[0]),
+            },
             function@ == "substring"@ && all_proved(args@) ==> (r matches Some(v) ==> gives_bare(*old(self), v, function@, args@, stands)),
     )]
     pub(super) fn coded(
@@ -498,11 +533,9 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, if phrase {
-                "match_phrase"@
-            } else {
-                "match"@
-            }, args@, stands)),
+            args@.len() == 2 ==> r is Some,
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, matching(phrase), args@, stands)
+                && gives_bare(*old(self), v, matching(phrase), args@, stands)),
     )]
     fn match_called(&mut self, args: &[Expr], phrase: bool, stands: Stands) -> Option<Val> {
         if args.len() != 2 {

@@ -480,8 +480,9 @@ So, while writing the code, for each function you add or change:
 - Reading `Found 0 mutants` (a filter that matched nothing) as a clean run.
 - Expecting mutants in proved code: cargo-mutants does not mutate inside `verus!` (a macro), and
   the functions that moved out of it as `#[verus_spec]` (#4116) are
-  excluded by name: the nightly's plan and shards pass `scripts/ci/nightly_mutants.py
-  exclude-args --diff`, one `--exclude-re` per file of the diff, generated from the `#[verus_spec]` and
+  excluded by name: each shard passes `scripts/ci/nightly_mutants.py exclude-args --diff --shard`,
+  one `--exclude-re` per file of the diff in its packages, and the plan filters its list by the same
+  patterns (cargo-mutants compiles 10 MiB of them at most: #5958), generated from the `#[verus_spec]` and
   `#[verus_verify]` functions of the crates `xtask/verus.toml` lists (an `external_body` one is
   trusted, not proved, and stays mutated). So `--in-diff` of a change that only touches a proved
   function lists 0. The proof is the check there (`cargo xtask verify`); the unproved glue around it

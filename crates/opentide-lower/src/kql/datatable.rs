@@ -1146,6 +1146,7 @@ pub(in crate::kql) proof fn lemma_written(
         known(r.columns@) == known(columns),
         !r.open,
         r.order@.len() == 0,
+        r.split@.len() == 0,
         r.copies.keeps_none(),
     ensures
         walks_source(k, after, r, of),
@@ -1232,6 +1233,7 @@ pub(in crate::kql) proof fn lemma_written_any(
         known(r.columns@) == known(columns),
         !r.open,
         r.order@.len() == 0,
+        r.split@.len() == 0,
         r.copies.keeps_none(),
     ensures
         forall|of: Source|
