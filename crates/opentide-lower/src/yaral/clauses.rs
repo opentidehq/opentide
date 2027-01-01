@@ -10,7 +10,6 @@ use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
 #[cfg(verus_keep_ghost)]
-use crate::eql::value::decimal;
 use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, reads};
@@ -58,6 +57,7 @@ use super::spelled::written_of_path;
 #[cfg(verus_keep_ghost)]
 use super::started::{keys_told, same_kind, window_kept};
 use super::{Ctx, Lowering};
+use crate::eql::value::decimal;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};

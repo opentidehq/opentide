@@ -426,7 +426,15 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let main = match (rules.as_slice(), &search) {
         ([], None) => return Err(Refused::Empty),
         // `$name` of a later stage, or of the query, would name either.
-        ([], Some(search)) if plans::twice(&search.stages.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()) => {
+        ([], Some(search))
+            if plans::twice(
+                &search
+                    .stages
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .collect::<Vec<_>>(),
+            ) =>
+        {
             whole("yaral.stage", "two stages of one name", query.len())
         }
         ([parts], None) => {

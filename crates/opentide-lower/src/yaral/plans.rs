@@ -18,7 +18,7 @@
 //! filters, the steps of a query that says some and its boxes are the right ones is not said. The
 //! rest of the file is pending #5246.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -54,12 +54,6 @@ use super::exists::{ROW, may_hold_of_none};
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_placed_worth;
 use super::fields::Input;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::reads::sides;
-#[cfg(verus_keep_ghost)]
-use super::named::Names;
-#[cfg(verus_keep_ghost)]
-use super::parts::preorder;
 use super::fields::{self, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{count_column, grows, has_own, proved_in, read_term};
@@ -77,9 +71,18 @@ use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::groups::allows_zero;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::sides;
+#[cfg(verus_keep_ghost)]
+use super::named::Names;
+#[cfg(verus_keep_ghost)]
 use super::own::zero_value;
 #[cfg(verus_keep_ghost)]
 use super::paired::{Link, spine};
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::pointed;
+#[cfg(verus_keep_ghost)]
+use super::parts::preorder;
 use super::query::{
     Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
@@ -106,9 +109,6 @@ use super::whole::{
     of_a_column, of_count, says_values, taken_by,
 };
 use super::{Ctx, Lowering};
-use super::parts::parts_of;
-#[cfg(verus_keep_ghost)]
-use super::parts::pointed;
 use crate::form::{
     Aggregate, Boxed, Choice, Constant, From, Keys, Op, Order, Plan, Predicate, Term,
 };
@@ -941,8 +941,10 @@ impl Lowering<'_, '_> {
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
-        } else if !self.staged && (parts.select.len() > 1 || parts.unselect.len() > 1
-            || (!parts.select.is_empty() && !parts.unselect.is_empty()))
+        } else if !self.staged
+            && (parts.select.len() > 1
+                || parts.unselect.len() > 1
+                || (!parts.select.is_empty() && !parts.unselect.is_empty()))
         {
             ("yaral.select", "several `select` or `unselect` sections")
         } else if parts.limit.len() > 1 || (!parts.limit.is_empty() && parts.limit_unsaid) {
@@ -986,9 +988,11 @@ impl Lowering<'_, '_> {
             let line = &parts.outcome[i];
             if assignment(line).is_none() {
                 unsaid = true;
-                proof! { assert(!is_comparison(parts.outcome@[i as int])); }
-            } else {
-                proof! { assert(is_comparison(parts.outcome@[i as int])); }
+            }
+            proof! {
+                // Each way of `assignment` says whether the line is a comparison.
+                assert(unsaid == exists|k: int|
+                    0 <= k < i + 1 && !is_comparison(#[trigger] parts.outcome@[k]));
             }
             proof! {
                 assert(parts.outcome@.take(i + 1).drop_last() =~= parts.outcome@.take(i as int));
@@ -1440,7 +1444,8 @@ pub(super) open spec fn outcome_refused(query: Query, keys: Names, windowed: boo
     (&'static str, &'static str),
 > {
     let names = names_assigned(query.outcome@);
-    if exists|i: int| 0 <= i < query.outcome@.len() && !is_comparison(#[trigger] query.outcome@[i]) {
+    if exists|i: int|
+        0 <= i < query.outcome@.len() && !is_comparison(#[trigger] query.outcome@[i]) {
         Some(("yaral.outcome", "a line that assigns no outcome variable"))
     } else if stands_twice(names) {
         Some(("yaral.outcome", "an outcome variable assigned twice"))
@@ -1532,7 +1537,7 @@ fn bare_among_several(inputs: &[Input]) -> bool {
                 }
             }
             count += 1;
-            bare = bare || inputs[i].var.as_str().is_empty();
+            bare = bare || inputs[i].var.is_empty();
         }
         i += 1;
     }
