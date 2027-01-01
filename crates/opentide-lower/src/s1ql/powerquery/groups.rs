@@ -10,7 +10,7 @@ use opentide_s1ql::reading::{Part, Says};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::written_number;
+use super::super::meaning::{other as is_other, written_number};
 #[cfg(verus_keep_ghost)]
 use super::agg_numbers_told::{
     counted_above, fed, is_draft, lemma_draft_kept, lemma_fed, lemma_members, lemma_not_put, shown,
@@ -37,7 +37,8 @@ use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, 
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     Hunting, Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
-    hunting, is_plain, knows, lemma_asked, lemma_placed, makes, may_be_put, meets, names_of, neat, nth_name, orders, plain,
+    hunting, is_ours, is_plain, knows, lemma_asked, lemma_placed, makes, may_be_put, meets,
+    names_of, neat, neat_key, nth_name, orders, plain,
     reads_written, score_keys, speaks_of, starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
@@ -61,7 +62,7 @@ use super::meaning::groups::{
     is_sure, may_be_nan, nan, nan_place, or_nan, percentage as is_percentage, top_names,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Flow, cell, is_box, on};
+use super::meaning::{Flow, cell, is_box, on, second};
 #[cfg(verus_keep_ghost)]
 use super::node_told::{group_members, lemma_before_node, lemma_grouped_plan};
 #[cfg(verus_keep_ghost)]
@@ -311,6 +312,26 @@ proof fn lemma_top_neat(k: Knows, top: Top)
     assert(!starts(name, keep)) by {
         if starts(name, keep) {
             assert(name.take(keep.len() as int)[0] == keep[0]);
+        }
+    }
+    assert(neat_key(name, 0));
+    assert(neat_key(name, 1));
+    assert(neat_key(nan, 0)) by {
+        reveal_strlit("$table");
+        reveal_strlit("$agg");
+        reveal_strlit("$time");
+        assert("$table"@[1] == 't' && "$agg"@[1] == 'a' && "$time"@[1] == 't');
+        assert(is_ours(nan));
+        assert(!starts(nan, "$value"@) && !starts(nan, "$lookup"@) && !starts(nan, "$keep"@));
+    }
+    let keys = score_keys(top);
+    let after = after_knows(k, Does::Top(top));
+    assert(after.keys == Ordering::By(keys));
+    assert forall|i: int| 0 <= i < keys.len() implies neat_key(#[trigger] keys[i].0, i) by {
+        if may_be_nan(top) {
+            assert(keys[0].0 == nan && keys[1].0 == name);
+        } else {
+            assert(keys[0].0 == name);
         }
     }
 }
@@ -959,6 +980,12 @@ impl Making<'_, '_> {
                 let v = one(cell(here.row, column@));
                 let none = Seq::<Means>::empty();
                 let q = on(s, here.row, none);
+                assert(is_other(q, "order-of-nan"@) == second(s, "order-of-nan"@)) by {
+                    reveal_strlit("powerquery");
+                    reveal_strlit(":");
+                    reveal_strlit("powerquery:");
+                    assert("powerquery"@ + ":"@ =~= "powerquery:"@);
+                }
                 assert(found_at(w, lower.found@, none));
                 lemma_asked(lower, hunt, w, here, none);
                 assert(worth(w, held, here, v));
