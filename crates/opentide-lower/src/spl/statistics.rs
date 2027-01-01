@@ -128,7 +128,7 @@ impl Lowering<'_> {
         Table::of(plan, columns, order)
     }
 
-    // unproved(pending #5244): what `counted` leaves: aggregates that read an order, percentiles and spreads
+    // unproved(pending #5244): what `counted` leaves: `first`, `last` and `list` read a running order whose ties each node picks for itself, `range` and the percentiles need a `map` after the group, and a `chart` stands in an order of its own
     pub(super) fn stats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let name = of.name.as_str();
         let Does::Counts(counts) = &of.does else {
@@ -229,7 +229,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows up to one
+    // unproved(pending #5244): rows that tie in the running order are put in order by each node for itself, so the rows up to one are not those of the table
     pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);

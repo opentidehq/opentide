@@ -10205,5 +10205,20 @@
       {"index": "main", "id": "2", "u": "bob", "n": "4", "s": 4, "c": 2},
       {"index": "main", "id": "3", "n": "9", "c": "old"}
     ]
+  },
+  {
+    "name": "where: a field after the sum of two",
+    "query": "index=main | where n>a+b",
+    "covers": ["command::search", "command::where"],
+    "says": "hand",
+    "source": "one row by hand, from what `added` and `standing` of the meaning say: the sum of two fields that are numbers is a number that is computed, beside which a text is undecided",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "n": "x", "a": "1", "b": "2"}},
+      {"fields": {"index": "main", "id": "2", "n": "4", "a": "1", "b": "2"}},
+      {"fields": {"index": "main", "id": "3", "n": "3", "a": "1", "b": "2"}}
+    ],
+    "rows": [
+      {"index": "main", "id": "2", "n": "4", "a": "1", "b": "2"}
+    ]
   }
 ]
