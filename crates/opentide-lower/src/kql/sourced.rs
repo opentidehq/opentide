@@ -1902,7 +1902,13 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
         },
-        Does::Summarize(..) => super::grouped::lemma_same_groups(q, was, before, stage),
+        Does::Summarize(aggs, keys) => {
+            if super::grouped::tells_groups(keys@, aggs@) {
+                super::grouped::lemma_same_groups(q, was, before, stage);
+            } else {
+                super::picked::lemma_same_picked(q, was, before, stage);
+            }
+        },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         _ => lemma_same_others(q, was, before, stage),
     }

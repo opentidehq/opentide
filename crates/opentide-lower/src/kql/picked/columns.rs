@@ -1,0 +1,621 @@
+//! The columns of `arg_max(t, *)` and `arg_min(t, *)`, their names and types (#5243).
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! Verus: pending #5243
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
+
+use super::super::extended::item_value;
+use super::super::grouped::all_differ;
+use super::super::meaning::tables::grouped::{
+    Gets, agg_names, aggregate_names, aggregate_types, aggregates_of, all_names, arg_star,
+    column_argument, gets_of, gives_several, has_star, is_key, key_column as meaning_key,
+    key_types, keys_of, picks_a_row, says_column, several_types, summary_columns, summary_names,
+    types_given, with_types,
+};
+use super::super::meaning::tables::named::{apart, argument_name, first_names, name_by};
+use super::super::meaning::tables::on_row;
+use super::super::meaning::tables::rows::names_of;
+use super::super::meaning::{Asked, Tabled, found, type_of};
+use super::super::projected::{lemma_apart, lemma_found_typed};
+use super::super::tree::{Argument, Call, Expr, Gives, Item, Says, Stage};
+use super::super::types::Type;
+use super::*;
+
+/// Shows what a literal is, letter by letter.
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
+
+verus! {
+
+/// The columns that are none of those picked by.
+pub(in crate::kql) open spec fn others(t: Tabled, by: Seq<Text>) -> Seq<Text> {
+    names_of(t.columns).filter(|name: Text| !by.contains(name))
+}
+
+/// The names of the columns that are made: those picked by, then the others.
+pub(in crate::kql) open spec fn names_for(t: Tabled, by: Seq<Text>) -> Seq<Text> {
+    by + others(t, by)
+}
+
+/// The call that the one aggregate is.
+pub(super) open spec fn call_of(aggs: Seq<Item>) -> Call {
+    match item_value(aggs[0]).says {
+        Says::Call(c) => c,
+        _ => arbitrary(),
+    }
+}
+
+/// A column of a table of names that are all apart is found as it is.
+proof fn lemma_found_at(columns: Seq<(Text, Type)>, i: int)
+    requires
+        0 <= i < columns.len(),
+        all_differ(names_of(columns)),
+    ensures
+        found(columns, columns[i].0) == Some(columns[i].1),
+    decreases i,
+{
+    if i > 0 {
+        let rest = columns.drop_first();
+        assert(names_of(columns)[0] != names_of(columns)[i]);
+        assert forall|a: int, b: int| 0 <= a < b < rest.len() implies #[trigger] names_of(rest)[a]
+            != #[trigger] names_of(rest)[b] by {
+            assert(names_of(columns)[a + 1] != names_of(columns)[b + 1]);
+        }
+        lemma_found_at(rest, i - 1);
+    }
+}
+
+/// The names of the columns that a filter by name keeps are the names that it keeps.
+proof fn lemma_filtered_names(columns: Seq<(Text, Type)>, by: Seq<Text>)
+    ensures
+        names_of(columns.filter(|c: (Text, Type)| !by.contains(c.0))) == names_of(columns).filter(
+            |name: Text| !by.contains(name),
+        ),
+    decreases columns.len(),
+{
+    reveal(Seq::filter);
+    let keep = |c: (Text, Type)| !by.contains(c.0);
+    let kept = |name: Text| !by.contains(name);
+    if columns.len() > 0 {
+        let few = columns.drop_last();
+        lemma_filtered_names(few, by);
+        assert(names_of(columns).drop_last() =~= names_of(few));
+        if keep(columns.last()) {
+            assert(names_of(few.filter(keep).push(columns.last())) =~= names_of(
+                few.filter(keep),
+            ).push(columns.last().0));
+        }
+    } else {
+        assert(names_of(columns.filter(keep)) =~= names_of(columns).filter(kept));
+    }
+}
+
+/// Each column that is kept is one of the table, and not picked by.
+proof fn lemma_other_is(t: Tabled, by: Seq<Text>, i: int)
+    requires
+        all_differ(names_of(t.columns)),
+        0 <= i < others(t, by).len(),
+    ensures
+        !by.contains(others(t, by)[i]),
+        found(t.columns, others(t, by)[i]) is Some,
+{
+    let kept = |name: Text| !by.contains(name);
+    let all = names_of(t.columns);
+    all.lemma_filter_pred(kept, i);
+    let n = others(t, by)[i];
+    all.lemma_filter_contains_rev(kept, n);
+    let c = choose|c: int| 0 <= c < all.len() && all[c] == n;
+    lemma_found_at(t.columns, c);
+}
+
+/// Names that are all apart stay so where some go.
+proof fn lemma_filter_apart(names: Seq<Text>, kept: spec_fn(Text) -> bool)
+    requires
+        all_differ(names),
+    ensures
+        all_differ(names.filter(kept)),
+    decreases names.len(),
+{
+    reveal(Seq::filter);
+    if names.len() > 0 {
+        let few = names.drop_last();
+        assert forall|a: int, b: int| 0 <= a < b < few.len() implies #[trigger] few[a]
+            != #[trigger] few[b] by {
+            assert(names[a] != names[b]);
+        }
+        lemma_filter_apart(few, kept);
+        let done = few.filter(kept);
+        assert forall|a: int| 0 <= a < done.len() implies #[trigger] done[a] != names.last() by {
+            few.lemma_filter_contains_rev(kept, done[a]);
+            let c = choose|c: int| 0 <= c < few.len() && few[c] == done[a];
+            assert(names[c] != names[names.len() - 1]);
+        }
+    }
+}
+
+/// Filters by tests that say the same of each name are one.
+proof fn lemma_filter_same(names: Seq<Text>, a: spec_fn(Text) -> bool, b: spec_fn(Text) -> bool)
+    requires
+        forall|name: Text| #[trigger] a(name) == b(name),
+    ensures
+        names.filter(a) == names.filter(b),
+    decreases names.len(),
+{
+    reveal(Seq::filter);
+    if names.len() > 0 {
+        lemma_filter_same(names.drop_last(), a, b);
+    }
+}
+
+/// The names that are made are all apart.
+proof fn lemma_names_differ(t: Tabled, by: Seq<Text>)
+    requires
+        all_differ(names_of(t.columns)),
+        all_differ(by),
+    ensures
+        all_differ(names_for(t, by)),
+{
+    let kept = |name: Text| !by.contains(name);
+    let rest = others(t, by);
+    lemma_filter_apart(names_of(t.columns), kept);
+    let all = names_for(t, by);
+    assert forall|i: int, j: int| 0 <= i < j < all.len() implies #[trigger] all[i]
+        != #[trigger] all[j] by {
+        if j < by.len() {
+            assert(by[i] != by[j]);
+        } else if i >= by.len() {
+            assert(rest[i - by.len()] != rest[j - by.len()]);
+        } else {
+            lemma_other_is(t, by, j - by.len());
+            assert(by.contains(all[i]));
+        }
+    }
+}
+
+/// Each name that is made is one of a column, which is written as it is.
+pub(super) proof fn lemma_made_named(t: Tabled, by: Seq<Text>, c: int)
+    requires
+        picks_from(t, by),
+        0 <= c < names_for(t, by).len(),
+    ensures
+        crate::esql::value::doubled(names_for(t, by)[c]) == names_for(t, by)[c],
+{
+    let name = names_for(t, by)[c];
+    if c < by.len() {
+        assert(found(t.columns, by[c]) is Some);
+    } else {
+        lemma_other_is(t, by, c - by.len());
+    }
+    let ty = found(t.columns, name)->0;
+    lemma_found_typed(t.columns, name, ty);
+    let i = choose|i: int| 0 <= i < t.columns.len() && #[trigger] t.columns[i] == (name, ty);
+    assert(crate::esql::value::doubled(t.columns[i].0) == t.columns[i].0);
+}
+
+/// The names of the keys.
+proof fn lemma_key_said(columns: Seq<(Text, Type)>, keys: Seq<Item>, n: nat)
+    requires
+        n <= keys.len(),
+        forall|i: int| 0 <= i < keys.len() ==> key_column(#[trigger] keys[i]) is Some,
+    ensures
+        first_names(columns, columns, keys, n) == keys.map_values(
+            |it: Item| key_column(it)->0,
+        ).take(n as int),
+    decreases n,
+{
+    let all = keys.map_values(|it: Item| key_column(it)->0);
+    if n > 0 {
+        lemma_key_said(columns, keys, (n - 1) as nat);
+        assert(key_column(keys[n - 1]) is Some);
+        if let Gives::Unnamed(e) = keys[n - 1].gives {
+            assert(name_by(columns, e) == column_said(e));
+        }
+        assert(all.take(n as int) =~= all.take(n - 1).push(all[n - 1]));
+    } else {
+        assert(all.take(0) =~= Seq::empty());
+    }
+}
+
+/// What the one aggregate takes: `x`, then every other column.
+pub(super) proof fn lemma_gets(t: Tabled, s: Stage)
+    requires
+        picks_rows(keys_of(s), aggregates_of(s)),
+    ensures
+        ({
+            let by = picked_by(keys_of(s), aggregates_of(s));
+            let c = call_of(aggregates_of(s));
+            gets_of(t, keys_of(s), c, c.args@.len()) == seq![Gets::Arg(0)] + others(
+                t,
+                by,
+            ).map_values(|name: Text| Gets::Column(name))
+        }),
+{
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    let by = picked_by(keys, aggs);
+    let c = call_of(aggs);
+    let x = value_of(aggs);
+    assert(c.args@.len() == 2 && arg_star(c.args@[1]));
+    assert(column_argument(c.args@[0]) == Some(x));
+    assert(!arg_star(c.args@[0]));
+    assert(!has_star(c, 0));
+    assert(gets_of(t, keys, c, 0) =~= Seq::empty());
+    assert(gets_of(t, keys, c, 1) =~= seq![Gets::Arg(0)]);
+    let free = |name: Text| !is_key(keys, name) && !says_column(c, name, 1);
+    let kept = |name: Text| !by.contains(name);
+    let few = keys.map_values(|it: Item| key_column(it)->0);
+    assert forall|name: Text| #[trigger] free(name) == kept(name) by {
+        assert(by =~= few.push(x));
+        assert(says_column(c, name, 1) <==> name == x) by {
+            if name == x {
+                assert(column_argument(c.args@[0]) == Some(name));
+            }
+        }
+        assert(is_key(keys, name) <==> few.contains(name)) by {
+            if is_key(keys, name) {
+                let j = choose|j: int|
+                    0 <= j < keys.len() && meaning_key(#[trigger] keys[j]) == Some(name);
+                assert(key_column(keys[j]) is Some);
+                assert(few[j] == name);
+            }
+            if few.contains(name) {
+                let j = choose|j: int| 0 <= j < few.len() && few[j] == name;
+                assert(key_column(keys[j]) is Some);
+                assert(meaning_key(keys[j]) == Some(name));
+            }
+        }
+        assert(by.contains(name) <==> few.contains(name) || name == x) by {
+            if by.contains(name) {
+                let j = choose|j: int| 0 <= j < by.len() && by[j] == name;
+                if j < few.len() {
+                    assert(few[j] == name);
+                }
+            }
+            if few.contains(name) {
+                let j = choose|j: int| 0 <= j < few.len() && few[j] == name;
+                assert(by[j] == name);
+            }
+            if name == x {
+                assert(by[few.len() as int] == name);
+            }
+        }
+    }
+    lemma_filter_same(names_of(t.columns), free, kept);
+    assert(all_names(t) == names_of(t.columns));
+}
+
+/// The names of the stage.
+proof fn lemma_names_said(t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+    ensures
+        summary_names(t, s) == names_for(t, picked_by(keys_of(s), aggregates_of(s))),
+{
+    letters!["arg_max" "arg_min" "argmax" "argmin" "percentiles"];
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    let by = picked_by(keys, aggs);
+    let c = call_of(aggs);
+    let x = value_of(aggs);
+    let few = keys.map_values(|it: Item| key_column(it)->0);
+    lemma_key_said(t.columns, keys, keys.len());
+    assert(few.take(keys.len() as int) =~= few);
+    lemma_gets(t, s);
+    let e = item_value(aggs[0]);
+    assert(aggs[0].gives == Gives::Unnamed(e));
+    assert(gives_several(e));
+    assert(c.name@ != "percentiles"@);
+    assert(picks_a_row(c.name@));
+    assert(argument_name(t.columns, c, 0) == Some(x)) by {
+        if let Argument::Of(a) = c.args@[0] {
+            assert(column_said(a) == Some(x));
+            assert(name_by(t.columns, a) == Some(x));
+        }
+    }
+    let said = agg_names(t, keys, c);
+    assert(said =~= seq![x] + others(t, by));
+    assert(aggregate_names(t, keys, aggs, 0) =~= Seq::empty());
+    assert(aggregate_names(t, keys, aggs, 1) =~= seq![said]);
+    seq![said].lemma_flatten_one_element();
+    assert(by =~= few.push(x));
+    let names = names_for(t, by);
+    assert(few + said =~= names);
+    lemma_names_differ(t, by);
+    lemma_apart(names, names.len());
+    assert(names.take(names.len() as int) =~= names);
+}
+
+/// The types of the keys are those of their columns.
+proof fn lemma_key_types_said(q: Asked, t: Tabled, s: Stage, n: nat)
+    requires
+        s.is is Summarize,
+        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+        n <= keys_of(s).len(),
+    ensures
+        key_types(q, t, s, n).len() == n,
+        forall|i: int|
+            0 <= i < n ==> Some(#[trigger] key_types(q, t, s, n)[i]) == found(
+                t.columns,
+                picked_by(keys_of(s), aggregates_of(s))[i],
+            ),
+    decreases n,
+{
+    if n > 0 {
+        let keys = keys_of(s);
+        let by = picked_by(keys, aggregates_of(s));
+        lemma_key_types_said(q, t, s, (n - 1) as nat);
+        assert(key_column(keys[n - 1]) is Some);
+        assert(by[n - 1] == key_column(keys[n - 1])->0);
+        assert(found(t.columns, by[n - 1]) is Some);
+        let e = item_value(keys[n - 1]);
+        assert(keys[n - 1].gives == Gives::Unnamed(e));
+        assert(column_said(e) == Some(by[n - 1]));
+        assert(Some(type_of(on_row(q, t, Seq::empty()), e)) == found(t.columns, by[n - 1]));
+        assert(key_types(q, t, s, n) =~= key_types(q, t, s, (n - 1) as nat).push(
+            type_of(on_row(q, t, Seq::empty()), e),
+        ));
+    }
+}
+
+/// The types of the stage.
+proof fn lemma_types_said(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+    ensures
+        ({
+            let by = picked_by(keys_of(s), aggregates_of(s));
+            let types = key_types(q, t, s, keys_of(s).len()) + aggregate_types(
+                q,
+                t,
+                s,
+                aggregates_of(s).len(),
+            );
+            &&& types.len() == names_for(t, by).len()
+            &&& forall|i: int|
+                0 <= i < types.len() ==> Some(#[trigger] types[i]) == found(
+                    t.columns,
+                    names_for(t, by)[i],
+                )
+        }),
+{
+    letters!["arg_max" "arg_min" "percentiles"];
+    let (keys, aggs) = (keys_of(s), aggregates_of(s));
+    let by = picked_by(keys, aggs);
+    let c = call_of(aggs);
+    let x = value_of(aggs);
+    let e = item_value(aggs[0]);
+    assert(aggs[0].gives == Gives::Unnamed(e));
+    assert(gives_several(e));
+    assert(c.name@ != "percentiles"@);
+    lemma_gets(t, s);
+    lemma_key_types_said(q, t, s, keys.len());
+    let given = several_types(t, keys, c);
+    assert(aggregate_types(q, t, s, 1) =~= given) by {
+        reveal_with_fuel(aggregate_types, 2);
+        reveal(types_given);
+        assert(aggregate_types(q, t, s, 0) =~= Seq::empty());
+    }
+    let rest = others(t, by);
+    assert(column_argument(c.args@[0]) == Some(x));
+    assert(by.last() == x);
+    assert(found(t.columns, by[by.len() - 1]) is Some);
+    assert(given.len() == 1 + rest.len());
+    let types = key_types(q, t, s, keys.len()) + aggregate_types(q, t, s, aggs.len());
+    let names = names_for(t, by);
+    assert forall|i: int| 0 <= i < types.len() implies Some(#[trigger] types[i]) == found(
+        t.columns,
+        names[i],
+    ) by {
+        if i < keys.len() {
+            assert(names[i] == by[i]);
+        } else if i == keys.len() {
+            assert(names[i] == x);
+            assert(types[i] == given[0]);
+        } else {
+            let m = i - keys.len() - 1;
+            lemma_other_is(t, by, m);
+            assert(names[i] == rest[m]);
+            assert(types[i] == given[m + 1]);
+        }
+    }
+}
+
+/// The columns that are picked have the names that are made, and each its type in the table.
+proof fn lemma_picked_named(t: Tabled, by: Seq<Text>)
+    requires
+        picks_from(t, by),
+        all_differ(by),
+    ensures
+        names_of(picked_columns(t.columns, by)) == names_for(t, by),
+        forall|c: int|
+            0 <= c < names_for(t, by).len() ==> Some(
+                (#[trigger] picked_columns(t.columns, by)[c]).1,
+            ) == found(t.columns, names_for(t, by)[c]),
+{
+    let names = names_for(t, by);
+    let ours = picked_columns(t.columns, by);
+    let keep = |c: (Text, Type)| !by.contains(c.0);
+    let rest = t.columns.filter(keep);
+    lemma_filtered_names(t.columns, by);
+    assert(ours =~= by.map_values(|name: Text| (name, found(t.columns, name)->0)) + rest);
+    assert(names_of(ours) =~= names);
+    assert forall|c: int| 0 <= c < names.len() implies Some((#[trigger] ours[c]).1) == found(
+        t.columns,
+        names[c],
+    ) by {
+        if c < by.len() {
+            assert(names[c] == by[c]);
+            assert(found(t.columns, by[c]) is Some);
+        } else {
+            let m = c - by.len();
+            assert(ours[c] == rest[m]);
+            t.columns.lemma_filter_contains_rev(keep, rest[m]);
+            let k = choose|k: int| 0 <= k < t.columns.len() && t.columns[k] == rest[m];
+            lemma_found_at(t.columns, k);
+            assert(names_of(ours)[c] == names[c]);
+        }
+    }
+}
+
+/// Columns of names that are all apart are found each with its own type.
+proof fn lemma_found_each(made: Seq<(Text, Type)>, names: Seq<Text>)
+    requires
+        names_of(made) == names,
+        all_differ(names),
+    ensures
+        made.len() == names.len(),
+        forall|c: int|
+            0 <= c < names.len() ==> (#[trigger] made[c]).0 == names[c] && found(made, names[c])
+                == Some(made[c].1),
+{
+    assert forall|c: int| 0 <= c < names.len() implies (#[trigger] made[c]).0 == names[c] && found(
+        made,
+        names[c],
+    ) == Some(made[c].1) by {
+        assert(names_of(made)[c] == made[c].0);
+        lemma_found_at(made, c);
+    }
+}
+
+/// The names that are made, each with its column's type, are the columns that are picked.
+proof fn lemma_typed_columns(t: Tabled, by: Seq<Text>, types: Seq<Type>)
+    requires
+        picks_from(t, by),
+        all_differ(by),
+        types.len() == names_for(t, by).len(),
+        forall|i: int|
+            0 <= i < types.len() ==> Some(#[trigger] types[i]) == found(
+                t.columns,
+                names_for(t, by)[i],
+            ),
+    ensures
+        with_types(names_for(t, by), types) == picked_columns(t.columns, by),
+{
+    let names = names_for(t, by);
+    let ours = picked_columns(t.columns, by);
+    let made = with_types(names, types);
+    lemma_picked_named(t, by);
+    assert(names_of(ours).len() == ours.len());
+    assert forall|c: int| 0 <= c < names.len() implies #[trigger] made[c] == ours[c] by {
+        assert(made[c] == (names[c], types[c]));
+        assert(Some(types[c]) == found(t.columns, names[c]));
+        assert(names_of(ours)[c] == ours[c].0);
+    }
+    assert(made =~= ours);
+}
+
+/// The columns that are picked are found each as the table has it.
+proof fn lemma_picked_found(t: Tabled, by: Seq<Text>)
+    requires
+        picks_from(t, by),
+        all_differ(by),
+        all_differ(names_for(t, by)),
+    ensures
+        ({
+            let (made, names) = (picked_columns(t.columns, by), names_for(t, by));
+            &&& made.len() == names.len()
+            &&& forall|c: int|
+                0 <= c < names.len() ==> (#[trigger] made[c]).0 == names[c] && found(made, names[c])
+                    == found(t.columns, names[c])
+        }),
+{
+    let (made, names) = (picked_columns(t.columns, by), names_for(t, by));
+    lemma_picked_named(t, by);
+    lemma_found_each(made, names);
+}
+
+proof fn lemma_picks_apart(keys: Seq<Item>, aggs: Seq<Item>)
+    requires
+        picks_rows(keys, aggs),
+    ensures
+        all_differ(picked_by(keys, aggs)),
+{
+}
+
+proof fn lemma_from_apart(t: Tabled, by: Seq<Text>)
+    requires
+        picks_from(t, by),
+    ensures
+        all_differ(names_of(t.columns)),
+{
+}
+
+/// The names of the columns that are picked.
+proof fn lemma_picked_names(t: Tabled, by: Seq<Text>)
+    requires
+        picks_from(t, by),
+        all_differ(by),
+    ensures
+        names_of(picked_columns(t.columns, by)) == names_for(t, by),
+{
+    lemma_picked_named(t, by);
+}
+
+/// The columns of a stage are its names with its types.
+proof fn lemma_typed_so(q: Asked, t: Tabled, s: Stage)
+    ensures
+        summary_columns(q, t, s) == with_types(
+            summary_names(t, s),
+            key_types(q, t, s, keys_of(s).len()) + aggregate_types(q, t, s, aggregates_of(s).len()),
+        ),
+{
+    reveal(aggregate_types);
+}
+
+/// The columns of the stage are those picked by, then the others, as the table types them.
+pub(in crate::kql) proof fn lemma_picked_columns(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+    ensures
+        summary_columns(q, t, s) == picked_columns(
+            t.columns,
+            picked_by(keys_of(s), aggregates_of(s)),
+        ),
+        summary_names(t, s) == names_of(
+            picked_columns(t.columns, picked_by(keys_of(s), aggregates_of(s))),
+        ),
+        summary_names(t, s) == names_for(t, picked_by(keys_of(s), aggregates_of(s))),
+        all_differ(summary_names(t, s)),
+        summary_columns(q, t, s).len() == summary_names(t, s).len(),
+        forall|c: int|
+            0 <= c < summary_names(t, s).len() ==> (#[trigger] summary_columns(q, t, s)[c]).0
+                == summary_names(t, s)[c] && found(summary_columns(q, t, s), summary_names(t, s)[c])
+                == found(t.columns, summary_names(t, s)[c]),
+{
+    hide(picks_rows);
+    hide(picks_from);
+    hide(names_for);
+    hide(picked_columns);
+    hide(summary_columns);
+    hide(summary_names);
+    hide(with_types);
+    hide(found);
+    hide(key_types);
+    hide(aggregate_types);
+    let by = picked_by(keys_of(s), aggregates_of(s));
+    lemma_names_said(t, s);
+    lemma_types_said(q, t, s);
+    lemma_picks_apart(keys_of(s), aggregates_of(s));
+    lemma_from_apart(t, by);
+    lemma_names_differ(t, by);
+    let types = key_types(q, t, s, keys_of(s).len()) + aggregate_types(
+        q,
+        t,
+        s,
+        aggregates_of(s).len(),
+    );
+    lemma_typed_columns(t, by, types);
+    lemma_picked_found(t, by);
+    lemma_typed_so(q, t, s);
+    lemma_picked_names(t, by);
+}
+
+} // verus!

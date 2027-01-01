@@ -88,6 +88,8 @@ mod parted;
 #[cfg(verus_keep_ghost)]
 mod patterned;
 #[cfg(verus_keep_ghost)]
+mod picked;
+#[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
 #[cfg(verus_keep_ghost)]
