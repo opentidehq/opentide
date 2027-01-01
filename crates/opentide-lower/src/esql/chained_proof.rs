@@ -11,7 +11,8 @@
 //! An expression that is asked of the engine with the whole row would also be asked with
 //! the columns that the sort put its keys in. It is not: the engine is shown none of the
 //! module's own columns, and none is read (`unsorted_proof`). What is left of it is a
-//! premise on the text of a `KQL` or a `QSTR` ([`events_mind_no_sort`]).
+//! premise ([`events_mind_no_sort`]): on the text of a `KQL` or a `QSTR`, on the column of a
+//! `FIELD_EXTRACT`, and on the whole of an expression with a test of a casing of a column.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Expr, Field};
@@ -25,6 +26,7 @@ use opentide_semantics::value::{Order, Record, Text, Value, one, value_at, with}
 use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
+use super::among_proof::tests_casing;
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_flat_reads, lemma_same_keys,
     lemma_same_turns, lemma_sort_own, lemma_stored_kinds, lemma_unsorted_at, lemma_with_flat,
@@ -572,13 +574,14 @@ spec fn minds_no_sort(t: Told, cols: Columns, cond: Expr) -> bool {
 proof fn lemma_minds_no_sort(t: Told, cols: Columns, cond: Expr)
     requires
         apart(cols),
-        proved(cond),
+        proved(cond) || tests_casing(cond),
         events_mind_no_sort(t, cols, cond),
     ensures
         minds_no_sort(t, cols, cond),
 {
     hide(super::meaning::kept);
     hide(proved);
+    hide(tests_casing);
     assert forall|row: Record| tidy_row(cols, row) implies #[trigger] keeps_row(t, cols, cond, row)
         == keeps_row(t, cols, cond, unsorted(row)) by {
         lemma_same_kept(t, cols, cond, row);
@@ -695,7 +698,7 @@ pub(super) proof fn lemma_where_turned(
     requires
         gives(node, h, cols, series, then(tidied(turned(by, may), cols), where_step(h.t, cond))),
         apart(cols),
-        proved(cond),
+        proved(cond) || tests_casing(cond),
         events_mind_no_sort(h.t, cols, cond),
     ensures
         gives(node, h, cols, series, turned(by, then(may, where_step(h.t, cond)))),
@@ -793,7 +796,12 @@ pub(super) open spec fn fields_flat(
 }
 
 /// So each reads the same whether or not the columns of a sort are in the row.
-proof fn lemma_fields_mind_no_sort(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq<bool>)
+pub(super) proof fn lemma_fields_mind_no_sort(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+)
     requires
         apart(cols),
         fields_flat(t, cols, fields, flags),
@@ -827,7 +835,7 @@ proof fn lemma_fields_mind_no_sort(t: Told, cols: Columns, fields: Seq<Field>, f
 /// Whether the value of an expression is one that a column of Elasticsearch holds, and
 /// is the same whether or not the columns of a sort are in the row, for each row that
 /// Elasticsearch can have.
-spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> bool {
+pub(super) open spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> bool {
     forall|row: Record|
         tidy_row(cols, row) ==> #[trigger] value(asked(t, cols, row), e) == value(
             asked(t, cols, unsorted(row)),
@@ -836,7 +844,12 @@ spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> bool {
 }
 
 /// The same of each field of an `EVAL`, with the columns that it reads.
-spec fn fields_mind_no_sort(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq<bool>) -> bool {
+pub(super) open spec fn fields_mind_no_sort(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+) -> bool {
     forall|k: int|
         0 <= k < fields.len() ==> value_minds_no_sort(
             t,
@@ -846,7 +859,7 @@ spec fn fields_mind_no_sort(t: Told, cols: Columns, fields: Seq<Field>, flags: S
 }
 
 /// The columns stay apart when one is set under its own name.
-proof fn lemma_field_apart(cols: Columns, name: Text, e: Expr, single: bool)
+pub(super) proof fn lemma_field_apart(cols: Columns, name: Text, e: Expr, single: bool)
     requires
         apart(cols),
     ensures
@@ -870,7 +883,7 @@ proof fn lemma_field_apart(cols: Columns, name: Text, e: Expr, single: bool)
 }
 
 /// What a row has once a column is written.
-proof fn lemma_with_at(row: Record, name: Text, v: Value, s: Text)
+pub(super) proof fn lemma_with_at(row: Record, name: Text, v: Value, s: Text)
     ensures
         value_at(with(row, name, v), s) == if s == name {
             v
@@ -882,7 +895,7 @@ proof fn lemma_with_at(row: Record, name: Text, v: Value, s: Text)
 }
 
 /// The row with one field set has what it had under every other name.
-proof fn lemma_field_at(t: Told, cols: Columns, name: Text, e: Expr, row: Record)
+pub(super) proof fn lemma_field_at(t: Told, cols: Columns, name: Text, e: Expr, row: Record)
     requires
         tidy_row(cols, row),
         value_minds_no_sort(t, cols, e),
@@ -923,7 +936,7 @@ proof fn lemma_field_at(t: Told, cols: Columns, name: Text, e: Expr, row: Record
 
 /// A row with one field set is tidy, and keeps the keys of the sort.
 #[verifier::spinoff_prover]
-proof fn lemma_field_tidy(
+pub(super) proof fn lemma_field_tidy(
     t: Told,
     by: Turns,
     cols: Columns,
@@ -1127,7 +1140,13 @@ proof fn lemma_fields_turn(
 }
 
 /// The columns after an `EVAL` are apart.
-proof fn lemma_cols_apart(t: Told, cols: Columns, fields: Seq<Field>, flags: Seq<bool>, n: nat)
+pub(super) proof fn lemma_cols_apart(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    n: nat,
+)
     requires
         apart(cols),
     ensures

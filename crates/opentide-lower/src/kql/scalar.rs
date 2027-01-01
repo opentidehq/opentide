@@ -28,6 +28,8 @@ use super::frame::{
     tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
+use super::frame::{lemma_star_placed, lemma_starred, star_read, tells_starred};
+#[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{found, own_function};
@@ -605,6 +607,7 @@ impl Kql<'_> {
         ensures
             plainly(r.0.formal()),
             walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
+            of.says is Star ==> star_read(*old(self), *old(row), *final(self), *final(row), Expressed::Value(r.0, r.1)),
         decreases *of, 3nat,
     )]
     pub(super) fn term(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
@@ -648,6 +651,7 @@ impl Kql<'_> {
         ensures
             is_part(r),
             walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+            of.says is Star ==> star_read(*old(self), *old(row), *final(self), *final(row), r),
         decreases *of, 2nat,
     )]
     pub(super) fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
@@ -676,7 +680,12 @@ impl Kql<'_> {
         proof_decl! { let ghost bare = read; }
         let r = read.at(at, self.s.via());
         proof! { lemma_level(*old(self), deeper, *old(row), done, *self, *row, *of, read_as, bare); }
-        proof! { lemma_placed(*old(self), *old(row), *self, *row, *of, bare, r); }
+        proof! {
+            lemma_placed(*old(self), *old(row), *self, *row, *of, bare, r);
+            if of.says is Star {
+                lemma_star_placed(*old(self), deeper, *old(row), done, *self, *row, read_as, bare, r);
+            }
+        }
         r
     }
 
@@ -685,6 +694,7 @@ impl Kql<'_> {
         ensures
             is_part(r),
             walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+            of.says is Star ==> star_read(*old(self), *old(row), *final(self), *final(row), r),
         decreases *of, 1nat,
     )]
     fn read(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
@@ -749,6 +759,10 @@ impl Kql<'_> {
             Says::Dynamic(value) => {
                 let term = Term::constant(value.again());
                 proof! { lemma_dynamic(k, row0, *of, term); }
+                Expressed::Value(term, Type::Dyn)
+            }
+            Says::Star => {
+                let term = Term::row();
                 Expressed::Value(term, Type::Dyn)
             }
             _ => as_part(self.elsewhere(of, row)),
@@ -1301,6 +1315,7 @@ impl Kql<'_> {
             is_part(r),
             tells_compared(*old(self), *final(self), written@, left, right, r),
             tells_searched(*old(self), *final(self), written@, left, right, r),
+            tells_starred(*old(self), written@, left, right, r),
     )]
     fn comparison(
         &mut self,
@@ -1334,6 +1349,7 @@ impl Kql<'_> {
         ensures
             goes_on(*old(self), *final(self)),
             tells_searched(*old(self), *final(self), written@, left, right, r),
+            tells_starred(*old(self), written@, left, right, r),
     )]
     fn text_comparison(
         &mut self,
@@ -1348,10 +1364,15 @@ impl Kql<'_> {
         let profile = self.s.followed();
         proof_decl! { let ghost (was, value) = (left, right); }
         let values = vec![right];
-        let test = searched::on_text(profile, op, written, left, values, Quantor::Any);
+        let test = if on_row(&left.0) {
+            searched::row_text(profile, op, written, left, values)
+        } else {
+            searched::on_text(profile, op, written, left, values, Quantor::Any)
+        };
         proof! {
             assert(text_says(profile.says().rows, op, written@, was, value, test));
             lemma_searched(*old(self), *self, op, written@, was, value, test);
+            lemma_starred(*old(self), op, written@, was, value, test);
         }
         Expressed::Test(test)
     }

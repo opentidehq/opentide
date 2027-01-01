@@ -76,6 +76,8 @@ use super::renamed::lemma_known_held;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::table::one_of;
 use super::table::{Column, Kind, Table};
 use super::time::{characters, lowered, span};
@@ -118,7 +120,7 @@ pub(in crate::spl) open spec fn told_bin(cols: Layout, of: Stage, words: Seq<Wor
 }
 
 /// The field that a `bin` writes.
-spec fn into_of(of: Stage, words: Seq<Word>) -> Text {
+pub(in crate::spl) open spec fn into_of(of: Stage, words: Seq<Word>) -> Text {
     let (_, to, _) = binned_as(of, words)->0;
     to
 }
@@ -324,7 +326,7 @@ fn is_as(of: &Word) -> bool {
         of.does matches Does::Bin(all) && all@ == words@,
     ensures
         match r {
-            Ok(to) => forall|first: bool| #[trigger] stage_said(*me, table, *me, to, *of, first),
+            Ok(to) => carries(*me, table, *me, to) && forall|first: bool| #[trigger] stage_said(*me, table, *me, to, *of, first),
             Err(from) => from == table && !told_bin(cols_of(table), *of, words@),
         },
 )]
@@ -359,8 +361,12 @@ pub(super) fn binned(
     let Some(term) = me.cut(read.term, of.options[0].value.as_str()) else {
         return Err(table);
     };
-    let r = put(table, into, term, Column::one(Kind::Time));
+    let column = Column::one(Kind::Time);
+    proof_decl! { let ghost time_column = column; }
+    let r = put(table, into, term, column);
     proof! {
+        lemma_goes_on_itself(*me);
+        super::stopped::lemma_carries_put(*me, table, *me, r, into@, term, time_column);
         assert forall|first: bool| #[trigger] stage_said(*me, table, *me, r, *of, first) by {
             lemma_goes_on_itself(*me);
             if told_stage(cols_of(table), *of) {

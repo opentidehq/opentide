@@ -60,6 +60,8 @@ mod first;
 #[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
+mod found_alone;
+#[cfg(verus_keep_ghost)]
 mod frame;
 #[cfg(verus_keep_ghost)]
 mod grouped;
@@ -118,6 +120,10 @@ mod sourced;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
+#[cfg(verus_keep_ghost)]
+mod starred;
+#[cfg(verus_keep_ghost)]
+mod sure;
 mod tabular;
 #[cfg(verus_keep_ghost)]
 mod tagged;
@@ -137,6 +143,8 @@ mod unordered;
 #[cfg(verus_keep_ghost)]
 mod worded;
 mod wording;
+#[cfg(verus_keep_ghost)]
+mod wrong_plans;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
