@@ -600,8 +600,7 @@ impl Lowerer<'_> {
         ] {
             let name = call.literal(parameter)?;
             let held = self.read(&name, cols, at).0;
-            let value = Term::call("cast", vec![held.again()]).with("to", "real");
-            let value = self.at(value, at);
+            let value = self.real_of(&held, at);
             written.push(self.at(Predicate::present(held), at));
             within.push(self.holds(value.again(), Op::Ge, num(self, -far), at));
             within.push(self.holds(value.again(), Op::Le, num(self, far), at));
@@ -656,7 +655,7 @@ impl Lowerer<'_> {
                 None => default.to_owned(),
             };
             let read = of.read(&name, cols, at).0;
-            Some(of.at(Term::call("cast", vec![read]).with("to", "real"), at))
+            Some(of.real_of(&read, at))
         };
         let lat = coordinate(self, "lat", "ip.lat")?;
         let lon = coordinate(self, "lon", "ip.lon")?;

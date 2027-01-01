@@ -25008,5 +25008,118 @@
   "events": [{"fields": {"j": "1"}},
    {"fields": {"c": "1", "j": "1", "b[0].x": "x", "b[1].x": "y"}}],
   "rows": [{"j": "1", "_index": 0}, {"j": "1", "_index": 1}, {"j": "1", "_index": 0}, {"j": "1", "_index": 1}]
+ },
+ {
+  "name": "sum() in groupBy counts no field sent as true",
+  "query": "groupBy(u, function=sum(n))",
+  "covers": ["function::sum"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"u": "a", "n": true}},
+   {"fields": {"u": "a", "n": "3"}},
+   {"fields": {"u": "a", "n": 5}},
+   {"fields": {"u": "b", "n": false}}],
+  "environment": {"open": {"cql:sum_empty": 0}},
+  "rows": [{"u": "a", "_sum": 8.0}, {"u": "b", "_sum": 0}]
+ },
+ {
+  "name": "the functions of numbers count no field sent as true or false",
+  "query": "groupBy(u, function=[avg(n), min(n), max(n), range(n), count(n)])",
+  "covers": ["function::avg", "function::min", "function::max", "function::range"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"u": "a", "n": true}},
+   {"fields": {"u": "a", "n": "3"}},
+   {"fields": {"u": "a", "n": 5}},
+   {"fields": {"u": "b", "n": false}}],
+  "rows": [{"u": "a", "_avg": 4.0, "_min": 3.0, "_max": 5.0, "_range": 2.0, "_count": 3}, {"u": "b", "_count": 1}]
+ },
+ {
+  "name": "sum() of an alias in a list counts no field sent as true",
+  "query": "stats([sum(n, as=s), count()])",
+  "covers": ["function::sum"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"u": "a", "n": true}},
+   {"fields": {"u": "a", "n": "3"}},
+   {"fields": {"u": "a", "n": 5}},
+   {"fields": {"u": "b", "n": false}}],
+  "rows": [{"s": 8.0, "_count": 4}]
+ },
+ {
+  "name": "percentile() counts no field sent as true",
+  "query": "percentile(n, percentiles=[50, 100])",
+  "covers": ["function::percentile"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"n": true}},
+   {"fields": {"n": true}},
+   {"fields": {"n": true}},
+   {"fields": {"n": "3"}}],
+  "rows": [{"_50": 3.0, "_100": 3.0}]
+ },
+ {
+  "name": "top() with a sum counts no field sent as true",
+  "query": "top(u, sum=n)",
+  "covers": ["function::top"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"u": "a", "n": true}},
+   {"fields": {"u": "a", "n": "3"}},
+   {"fields": {"u": "b", "n": "4"}}],
+  "rows": [{"u": "b", "_sum": 4.0}, {"u": "a", "_sum": 3.0}]
+ },
+ {
+  "name": "selectFromMax() passes over a field sent as true",
+  "query": "selectFromMax(n, include=u)",
+  "covers": ["function::selectFromMax"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [{"fields": {"u": "a", "n": true}},
+   {"fields": {"u": "b", "n": "-3"}}],
+  "rows": [{"u": "b"}]
+ },
+ {
+  "name": "split asks for nothing where only values stand behind a gap",
+  "query": "split(a)",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"a[0]": "x", "a[2]": "y"}}],
+  "rows": [{"a": "x", "_index": 0}]
+ },
+ {
+  "name": "split after parseJson ends at an object of nulls that are discarded",
+  "query": "parseJson(f, handleNull=discard) | split(a) | select([k, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "f": "{\"a\": [{\"b\": 1}, {\"b\": null}, {\"b\": 1}]}"}},
+   {"fields": {"k": "2", "f": "{\"a\": [{\"b\": {\"c\": [null, null]}, \"d\\\"\": null}, {\"b\": 1}]}"}},
+   {"fields": {"k": "3", "f": "{\"a\": [{\"b\": null, \"c\": \"null\"}, {\"b\": \"\"}, {\"b\": \"x\\\":null\"}, {\"b\": [null, {}]}]}"}}],
+  "environment": {"open": {"cql:split_empty": 0}},
+  "rows": [{"k": "1", "_index": 0}, {"k": "3", "_index": 0}, {"k": "3", "_index": 1}, {"k": "3", "_index": 2}, {"k": "3", "_index": 3}]
+ },
+ {
+  "name": "split after parseJson ends at an object of empty texts that are left out",
+  "query": "parseJson(f, handleNull=discard, excludeEmpty=true) | split(a) | select([k, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "f": "{\"a\": [{\"b\": 1}, {\"b\": \"\", \"c\": null}, {\"b\": 1}]}"}},
+   {"fields": {"k": "2", "f": "{\"a\": [{\"b\": \"\", \"c\": \"\\\"\"}, {\"b\": [\"\"]}, {\"b\": 1}]}"}}],
+  "environment": {"open": {"cql:split_empty": 0}},
+  "rows": [{"k": "1", "_index": 0}, {"k": "2", "_index": 0}]
+ },
+ {
+  "name": "split after parseJson keeps an object of nulls that are kept",
+  "query": "parseJson(f, excludeEmpty=true) | split(a) | select([k, _index])",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "f": "{\"a\": [{\"b\": 1}, {\"b\": null}, {\"b\": 1}]}"}},
+   {"fields": {"k": "2", "f": "{\"a\": [{\"b\": 1}, {\"b\": \"\"}, {\"b\": 1}]}"}}],
+  "environment": {"open": {"cql:split_empty": 0}},
+  "rows": [{"k": "1", "_index": 0}, {"k": "1", "_index": 1}, {"k": "1", "_index": 2}, {"k": "2", "_index": 0}]
  }
 ]

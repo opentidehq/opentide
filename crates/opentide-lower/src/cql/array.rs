@@ -35,7 +35,10 @@ const PLACE: &str = "$place";
 /// How many elements an event has.
 const COUNT: &str = "$count";
 
-/// Whether the event has fields of the array that are not its elements' own values.
+/// How many elements the array starts with that are values of their own.
+const STARTS: &str = "$starts";
+
+/// Whether an element of an event has a field inside.
 const INSIDE: &str = "$inside";
 
 /// What the vendor makes of such an event, where all columns are shown.
@@ -214,6 +217,8 @@ impl Lowerer<'_> {
             || field.is_empty()
             // A pattern has no way to write a `*` of a name.
             || field.contains('*')
+            // No page says that the brackets, which other functions ask for, are left out.
+            || field.ends_with("[]")
             // A field that is no name would be read as `_events`.
             || (call.get("field").is_some() && call.literal("field").is_none())
             || self.of_objects(&field)
@@ -275,8 +280,9 @@ impl Lowerer<'_> {
         (field, id): (&str, Option<&str>),
     ) {
         let json = wide::parses(&flow.cols.open).then(|| json_objects(field));
-        self.counted(flow, at, field, json.as_deref());
-        if self.shows_all(self.stage_key(at)) {
+        let shown = self.shows_all(self.stage_key(at));
+        self.counted(flow, at, (field, shown), json.as_deref());
+        if shown {
             let inside = self.at(Term::field(INSIDE, None), at);
             let inside = self.holds(inside, Op::Eq(None), self.yes(at), at);
             let asked = self.boxed_term(at, "split", Why::Unsupported, &flow.cols);
@@ -284,7 +290,7 @@ impl Lowerer<'_> {
             self.node(flow, at, |plan| plan.map(vec![(FIELDS.to_owned(), asked)]));
         }
         self.split_counted(flow, at, empty, (field, id), json);
-        wide::open_split(&mut flow.cols.open, self.stage_key(at));
+        wide::open_split(&mut flow.cols.open, self.stage_key(at), field);
     }
 
     /// `true`, as a value.
@@ -295,8 +301,15 @@ impl Lowerer<'_> {
     /// Counts the elements of an array in each event. A module can't ask whether a row has
     /// a field of an unknown name, but it can count the values of a row. So a copy of the
     /// row keeps the array's fields alone and loses those of one element after another:
-    /// the event has the element where that leaves fewer.
-    fn counted(&mut self, flow: &mut Flow, at: ByteSpan, field: &str, json: Option<&str>) {
+    /// the event has the element where that leaves fewer. Where `shown`, says also whether an
+    /// element has a field inside.
+    fn counted(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        (field, shown): (&str, bool),
+        json: Option<&str>,
+    ) {
         let name = self.name("split");
         if let Some(json) = json {
             self.read_by_name(json, &flow.cols);
@@ -324,20 +337,17 @@ impl Lowerer<'_> {
         self.node(&mut count, at, |plan| {
             plan.keeping(Vec::new(), kept, vec![format!("{array}[*")])
         });
-        // The values that the array starts with: where the row has no other of its fields,
-        // none is inside an element.
-        let mut set = Vec::new();
+        // How many values the array starts with.
         let starts = plain.into_iter().zip(0..).map(|(value, k)| {
             let there = self.at(Predicate::present(value), at);
             (self.at(Predicate::not(there), at), self.whole(k, at))
         });
-        let starts = Term::choose(starts.collect(), Some(self.whole(-1, at)));
-        let alone = self.holds(values(), Op::Eq(None), self.at(starts, at), at);
-        let inside = Term::choose(
-            vec![(alone, self.at(Term::constant(Constant::Bool(false)), at))],
-            Some(self.yes(at)),
+        let starts = Term::choose(
+            starts.collect(),
+            Some(self.whole(i64::from(ELEMENTS) + 1, at)),
         );
-        set.push((INSIDE.to_owned(), self.at(inside, at)));
+        let starts = (STARTS.to_owned(), self.at(starts, at));
+        let mut set: Vec<_> = shown.then_some(starts).into_iter().collect();
         for k in 0..=ELEMENTS {
             set.push((left(k), values()));
             let gone = format!("{array}[{k}]*");
@@ -362,10 +372,36 @@ impl Lowerer<'_> {
         });
         let past = self.whole(i64::from(ELEMENTS) + 1, at);
         let elements = self.at(Term::choose(gaps.collect(), Some(past)), at);
-        let kept = vec![NUMBER.to_owned(), INSIDE.to_owned()];
-        self.node(&mut count, at, |plan| {
-            plan.project(vec![(COUNT.to_owned(), elements)], kept)
-        });
+        let mut kept = vec![NUMBER.to_owned()];
+        if shown {
+            self.node(&mut count, at, |plan| {
+                plan.map(vec![(COUNT.to_owned(), elements)])
+            });
+            // None has where each is a value of its own, and the event has as many values of
+            // the elements as it has elements.
+            let rest = (0..=ELEMENTS).map(|k| {
+                let here = self.holds(of(COUNT), Op::Eq(None), self.whole(i64::from(k), at), at);
+                (here, of(&left(k)))
+            });
+            let rest = Term::choose(rest.collect(), Some(of(&left(ELEMENTS + 1))));
+            let size = self.two("subtract", of(&left(0)), self.at(rest, at), at);
+            let plain = Predicate::all(vec![
+                self.holds(of(STARTS), Op::Eq(None), of(COUNT), at),
+                self.holds(size, Op::Eq(None), of(COUNT), at),
+            ]);
+            let plain = self.at(plain, at);
+            let no = self.at(Term::constant(Constant::Bool(false)), at);
+            let inside = Term::choose(vec![(plain, no)], Some(self.yes(at)));
+            let inside = self.at(inside, at);
+            kept.push(COUNT.to_owned());
+            self.node(&mut count, at, |plan| {
+                plan.project(vec![(INSIDE.to_owned(), inside)], kept)
+            });
+        } else {
+            self.node(&mut count, at, |plan| {
+                plan.project(vec![(COUNT.to_owned(), elements)], kept)
+            });
+        }
         let keys = Keys::by(vec![(of(NUMBER), of(NUMBER))], MissingKey::Drop);
         self.node(flow, at, |plan| {
             Plan::join(JoinKind::Left, plan, count.plan, keys).clash(Clash::Right)

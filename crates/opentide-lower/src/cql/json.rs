@@ -320,7 +320,8 @@ impl Lowerer<'_> {
     }
 
     /// A list as long as an array of the JSON. An element that writes no field, as a null
-    /// of `handleNull=discard`, leaves a gap, and an array ends at its first.
+    /// of `handleNull=discard` or an object of such nulls, leaves a gap, and an array ends
+    /// at its first.
     fn places(&self, array: Term, (null, no_empty): (&Null, bool), at: ByteSpan) -> Term {
         let text = |text: &str| self.at(Term::text(text), at);
         let element = || self.at(Term::element("item"), at);
@@ -333,7 +334,19 @@ impl Lowerer<'_> {
             let blank = Predicate::test(element(), Op::Eq(None), vec![text("")], Truth::False);
             gaps.push((self.at(blank, at), text("end")));
         }
+        // An object or an array writes no field where each of its leaves is such a one.
+        let leaf = match (matches!(null, Null::Discard), no_empty) {
+            (true, true) => r#"(?:null|"")"#,
+            (true, false) => "null",
+            _ => r#""""#,
+        };
         let cut = !gaps.is_empty();
+        if cut {
+            let key = r#"[{,]?"(?:[^"\\]|\\.)*":"#;
+            let pattern = format!(r"^(?:(?:[\[,]|{key})*{leaf}[\]}}]*)+$");
+            let json = self.at(Term::call("to_json", vec![element()]), at);
+            gaps.push((self.found(json, &pattern, at), text("end")));
+        }
         let place = if cut {
             self.at(Term::choose(gaps, Some(text("on"))), at)
         } else {
