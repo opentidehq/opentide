@@ -17,18 +17,18 @@ use super::super::super::flow::sets::lemma_as_flows;
 use super::super::super::flow::sieves::{
     Keeps, Test, lemma_self_filtered, of_event, of_events, says_of, sieved, sieves,
 };
-use super::super::super::flow::{May, Shape, Stage, an_order, behind, flows, sits};
-use super::super::super::meaning::{Asked, Layout, argument};
+use super::super::super::flow::{May, Shape, Stage, all_alike, an_order, behind, flows, sits};
+use super::super::super::meaning::{Asked, Layout, argument, items_of};
 use super::super::super::stages::read::calls::composed;
 use super::super::super::stages::read::chain::{means_at, reads_chain, step_means};
-use super::super::super::stages::read::columns::{items_given, items_of, once_each};
+use super::super::super::stages::read::columns::{items_given, once_each};
 use super::super::super::stages::read::filters::{passing, row_of};
 use super::super::super::stages::read::joins::{
     decided, decided_all, gives_none, gives_some, keys_filtered, piped,
 };
-use super::super::super::stages::{Event, Events, all_alike};
+use super::super::super::stages::{Event, Events};
 use crate::made::nodes::{each_equal, equal, is_node, lemma_join_says, lemma_set};
-use crate::made::{says_plan, says_term};
+use crate::made::{Reads as _, says_plan, says_term};
 use crate::told::plans::{Ground, Names, has_all, has_plans, lemma_node, table_of};
 use opentide_core::ByteSpan;
 use opentide_semantics::env::{Scope, Table};

@@ -548,12 +548,8 @@ pub open spec fn self_join_filter_says(
             &&& fields.len() > 0
             &&& clauses.len() > 0
             &&& exists|stages: Seq<Stage>| #[trigger]
-                inners(query, before, clauses, depth, stages) && stage == keys_filtered(
-                    stages,
-                    fields,
-                    prefilter,
-                    negated,
-                )
+                chain_tried(stages, before) && inners(query, before, clauses, depth, stages)
+                    && stage == keys_filtered(stages, fields, prefilter, negated)
         },
         _ => false,
     }

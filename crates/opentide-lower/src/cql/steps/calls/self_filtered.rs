@@ -46,7 +46,7 @@ use super::super::super::flow::ways::lemma_by_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{May, Shape, Stage, asked, behind, flows, sound, worth_there};
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{Asked, Layout, args_of, argument};
+use super::super::super::meaning::{Asked, Layout, args_of, argument, items_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -54,7 +54,7 @@ use super::super::super::stages::read::calls::{is_box, negates_join};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::chain::{reads_chain, step_means};
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::columns::{items_given, items_of};
+use super::super::super::stages::read::columns::items_given;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::joins::{
     braced, braced_given, inner, inners, join_means, join_not_means,
@@ -74,7 +74,7 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::each_equal;
 #[cfg(verus_keep_ghost)]
-use crate::made::{says, says_plan, says_term};
+use crate::made::{says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::placed::each_when;
 #[cfg(verus_keep_ghost)]
@@ -94,14 +94,14 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value};
 
+verus! {
+
 /// The most clauses that are lowered.
 const CLAUSES: usize = 16;
 
 /// The most filters of one clause that have a node each: more of them nest too deep for a
 /// module, and are one filter.
 const STEPS: usize = 13;
-
-verus! {
 
 /// The conditions of each clause, one after another.
 #[cfg(verus_keep_ghost)]
@@ -242,7 +242,11 @@ impl Lowerer<'_> {
                 all == items_of(*written),
                 items matches Some(of) ==> of@ == all,
                 items is None ==> all == seq![*written],
+                crate::cql::steps::pending_holds(),
+                self.query == old(self).query,
                 self.query@ == query,
+                self.depth == old(self).depth,
+                had == old(self).plans(),
                 self.depth as nat == depth,
                 depth < DEPTH / 4,
                 self.plans() == had,
@@ -390,10 +394,12 @@ impl Lowerer<'_> {
             c += 1;
         }
         proof! { assert(tests.take(c as int) =~= tests); }
+        proof_decl! { let ghost each = any@; }
         let some = match any.len() {
             1 => any.pop().unwrap(),
             _ => placed::any(&self.s, any, at),
         };
+        proof! { lemma_some_of(now, query, cols, each, some, tests); }
         if prefilter {
             let condition = some.again();
             proof! { lemma_same_test(now, query, cols, condition, some, any_of(tests)); }
@@ -402,7 +408,7 @@ impl Lowerer<'_> {
             proof! {
                 let keeps = all_met(s, names, tests);
                 assert forall|p: means::Plan| #[trigger] says_plan(b_node, p) implies (p matches means::Plan::Filter { input, condition: found }
-                    && says_plan(j_plan, *input) && says(condition.formal(), found)) by {}
+                    && says_plan(j_plan, *input) && crate::made::says(condition.formal(), found)) by {}
                 lemma_sieve_filter(b_node, j_plan, j_base, now, s, was, keeps, condition, any_of(tests));
                 assert forall|p: means::Plan| #[trigger] says_plan(b_node, p) implies exists|q: means::Plan| #[trigger] says_plan(j_base, q) by {
                     assert(says_plan(j_plan, *p->Filter_input));
@@ -474,8 +480,8 @@ impl Lowerer<'_> {
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
             final(self).depth == old(self).depth,
-            r matches Some(tests) ==> exists|says: Seq<Test>| #[trigger] clause_read(old(self).plans(),
-                old(self).query@, cols.layout(), old(self).depth as nat, pipeline.steps@, tests@, says),
+            r matches Some(tests) ==> read_as(old(self).plans(), old(self).query@, cols.layout(),
+                old(self).depth as nat, pipeline.steps@, tests@),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -500,8 +506,12 @@ impl Lowerer<'_> {
             invariant
                 i <= steps@.len(),
                 steps@ == pipeline.steps@,
+                crate::cql::steps::pending_holds(),
                 self.plans() == plans,
+                plans == old(self).plans(),
+                self.query == old(self).query,
                 self.query@ == query,
+                self.depth == old(self).depth,
                 self.depth as nat == depth,
                 depth < DEPTH,
                 layout == cols.layout(),
@@ -537,6 +547,8 @@ impl Lowerer<'_> {
         proof! {
             assert(steps@.take(i as int) =~= pipeline.steps@);
             assert(clause_read(plans, query, layout, depth, pipeline.steps@, tests@, says));
+            assert(read_as(old(self).plans(), old(self).query@, cols.layout(), old(self).depth as nat,
+                pipeline.steps@, tests@));
         }
         Some(tests)
     }
@@ -1001,6 +1013,18 @@ impl Lowerer<'_> {
 
 verus! {
 
+/// Whether some tests are what some stages of a pipeline say.
+pub(super) open spec fn read_as(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    steps: Seq<opentide_cql::reading::Step>,
+    tests: Seq<(Predicate, ByteSpan)>,
+) -> bool {
+    exists|says: Seq<Test>| #[trigger] clause_read(names, query, cols, depth, steps, tests, says)
+}
+
 /// Whether each test of a clause is true where its condition holds.
 pub(super) open spec fn read_by(
     names: Names,
@@ -1049,6 +1073,59 @@ pub(super) open spec fn keys_of(
 ) -> bool {
     forall|p: means::Plan| #[trigger]
         says_plan(r, p) ==> keys_plan(p, j_side, names, s, fields, of)
+}
+
+/// The test of one clause, and what [`placed::any`] gives of several, hold where some
+/// clause is met.
+#[verifier::spinoff_prover]
+proof fn lemma_some_of(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    each: Seq<Predicate>,
+    some: Predicate,
+    tests: Seq<Test>,
+)
+    requires
+        each.len() == tests.len() > 0,
+        forall|i: int| 0 <= i < each.len() ==> true_there(names, query, cols, #[trigger] each[i], tests[i]),
+        each.len() == 1 ==> some == each[0],
+        each.len() != 1 ==> forall|w: World, here: Scope, hold: Seq<bool>|
+            #[trigger] each_when(w, each, here, hold) ==> true_when(w, some, here, exists|i: int| 0 <= i < hold.len() && hold[i]),
+    ensures
+        true_there(names, query, cols, some, any_of(tests)),
+{
+    if each.len() == 1 {
+        assert(any_of(tests) =~= tests[0]) by {
+            assert forall|q: Asked| #[trigger] any_of(tests)(q) == tests[0](q) by {
+                if tests[0](q) {
+                    assert(0 < tests.len() && tests[0](q));
+                }
+            }
+        }
+        assert(true_there(names, query, cols, each[0], tests[0]));
+    } else {
+        assert forall|w: World, here: Scope|
+            has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row)
+            implies #[trigger] true_when(w, some, here, any_of(tests)(asked(ground(w), query, cols, here.row))) by {
+            let q = asked(ground(w), query, cols, here.row);
+            let hold = Seq::new(each.len(), |k: int| tests[k](q));
+            assert forall|k: int| 0 <= k < each.len() implies true_when(w, #[trigger] each[k], here, hold[k]) by {
+                assert(true_there(names, query, cols, each[k], tests[k]));
+            }
+            assert(each_when(w, each, here, hold));
+            assert((exists|k: int| 0 <= k < hold.len() && hold[k]) == any_of(tests)(q)) by {
+                if any_of(tests)(q) {
+                    let k = choose|k: int| 0 <= k < tests.len() && (#[trigger] tests[k])(q);
+                    assert(hold[k]);
+                }
+                if exists|k: int| 0 <= k < hold.len() && hold[k] {
+                    let k = choose|k: int| 0 <= k < hold.len() && hold[k];
+                    assert(tests[k](q));
+                }
+            }
+        }
+    }
 }
 
 /// The name of the call is one of those that `!` may be written before.
@@ -1238,7 +1315,11 @@ proof fn lemma_says_filtered(
     }
     assert(Seq::new(items.len(), |i: int| braced(items[i])->0) =~= pipelines);
     assert(braced_given(args, "where"@) == Some(pipelines));
-    assert(self_join_filter_says(query, cols, call, depth, negated, keys_filtered(stages, fields, prefilter, negated)));
+    assert(crate::cql::stages::read::columns::names_given(args, "field"@) == Some(fields));
+    let stage = keys_filtered(stages, fields, prefilter, negated);
+    assert(crate::cql::stages::read::branches::chain_tried(stages, cols) && inners(query, cols, pipelines, depth, stages));
+    reveal_with_fuel(self_join_filter_says, 2);
+    assert(self_join_filter_says(query, cols, call, depth, negated, stage));
     reveal_strlit("join");
     reveal_strlit("selfJoin");
     reveal_strlit("selfJoinFilter");
