@@ -14,6 +14,7 @@ use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies, Truth};
 
 mod aggregation;
 
+use super::join::has_dollar;
 use super::text;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, Written};
 
@@ -279,9 +280,17 @@ impl Lowerer<'_> {
         };
         let within = seconds.map(|s| Limit::stated(Duration::seconds(s)));
         let more = self.more(call, cols, &queries, (ordered, seconds))?;
+        let links = Self::links(&queries)?;
+        // The columns of a match are named after the fields they have.
+        let linked = has_dollar(links.iter().flat_map(|(one, two, _)| [&one.1, &two.1]));
+        if has_dollar(queries.iter().flat_map(|q| &q.include))
+            || (constraints && (linked || has_dollar(shared.iter())))
+        {
+            return None;
+        }
         Some(Pattern {
             more,
-            links: Self::links(&queries)?,
+            links,
             order: self.correlate_order(call, at)?,
             everything: queries.iter().any(|q| q.all),
             queries,

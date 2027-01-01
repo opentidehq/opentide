@@ -11,6 +11,8 @@ use crate::form::{
 };
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
+use crate::esql::value::stored;
+
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
@@ -43,6 +45,14 @@ pub(super) struct Table {
     /// `None` for a table of a call that is not lowered.
     pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
+}
+
+/// Whether one of these is the name of a column that a module would keep under another
+/// name: one with a `$` before it ([`stored`]). A stage that names the columns of a table
+/// or of a match leaves such a query to the vendor.
+// unproved(library): the standard library reads the first character.
+pub(super) fn has_dollar<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
+    names.any(|name| name.starts_with('$'))
 }
 
 /// The pipeline of a `{ ... }` argument.
@@ -190,7 +200,7 @@ impl Lowerer<'_> {
             let (read, numeric) = self.read(name, &sub.cols, at);
             let empty = self.at(Term::text(""), at);
             let value = self.at(Term::call("coalesce", vec![read, empty]), at);
-            set.push((name.clone(), value));
+            set.push((stored(name), value));
             columns.push((name.clone(), numeric));
         }
         // A negated join is a `not` of the query: it is kept as one, over
@@ -434,7 +444,9 @@ impl Lowerer<'_> {
     /// `defineTable()` with a window of its own: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let name = call.literal("name");
-        let include = self.included(call).filter(|i| !i.is_empty());
+        let include = self
+            .included(call)
+            .filter(|i| !i.is_empty() && !has_dollar(i.iter()));
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
         let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
@@ -559,6 +571,9 @@ impl Lowerer<'_> {
                     None => return false,
                 },
             };
+            if has_dollar(all.iter()) {
+                return false;
+            }
             made.extend(&all);
             open |= !known;
             let Some(plan) = self.table_rows(&file, all, at) else {
@@ -679,6 +694,29 @@ impl Lowerer<'_> {
         known.then_some((mode, rows, most))
     }
 
+    /// The fields of a `match()` as parameters, and the test of the columns against them.
+    fn keys_tested(
+        &mut self,
+        pairs: &[(&String, &String)],
+        cols: &Columns,
+        mode: &str,
+        ignore: bool,
+        at: ByteSpan,
+    ) -> (Vec<(String, Term)>, Predicate) {
+        let mut params = Vec::new();
+        let mut tests = Vec::new();
+        for (i, (field, column)) in pairs.iter().enumerate() {
+            let param = format!("key{i}");
+            params.push((param.clone(), self.read(field, cols, at).0));
+            tests.push(self.key_test(&param, column, mode, ignore, at));
+        }
+        let test = match tests.len() {
+            1 => tests.remove(0),
+            _ => self.at(Predicate::all(tests), at),
+        };
+        (params, test)
+    }
+
     fn matched(
         &mut self,
         call: &Call,
@@ -740,23 +778,17 @@ impl Lowerer<'_> {
             }
             open = !known;
         }
+        if has_dollar(columns.iter().chain(&include)) {
+            return false;
+        }
         let mut needed = columns.clone();
         needed.extend(include.iter().filter(|c| !columns.contains(c)).cloned());
         let Some(table) = self.table_rows(&file, needed, at) else {
             return false;
         };
 
-        let mut params = Vec::new();
-        let mut tests = Vec::new();
-        for (i, (field, column)) in fields.iter().zip(&columns).enumerate() {
-            let param = format!("key{i}");
-            params.push((param.clone(), self.read(field, &flow.cols, at).0));
-            tests.push(self.key_test(&param, column, &mode, ignore, at));
-        }
-        let test = match tests.len() {
-            1 => tests.remove(0),
-            _ => self.at(Predicate::all(tests), at),
-        };
+        let pairs: Vec<(&String, &String)> = fields.iter().zip(&columns).collect();
+        let (params, test) = self.keys_tested(&pairs, &flow.cols, &mode, ignore, at);
         // "The last matching row in the file" is used of exact matches, and the
         // rows of a table have no place. So where a key has more rows than are
         // taken, the columns they give are the box's.
