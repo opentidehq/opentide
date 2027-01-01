@@ -301,7 +301,7 @@ pub(super) fn has_name(names: &[String], name: &str) -> bool {
     ensures
         texts_in(r@).to_set() == texts_in(names@).to_set(),
 )]
-fn in_order(mut names: Vec<String>) -> Vec<String> {
+pub(super) fn in_order(mut names: Vec<String>) -> Vec<String> {
     names.sort_unstable();
     names
 }

@@ -366,6 +366,7 @@ pub(super) open spec fn moves(
     r: Json,
 ) -> bool {
     &&& after.text@ == before.text@
+    &&& extends(before, after)
     &&& next.most == most_after(pipe.most, step.does)
     &&& is_steady(after, next.turns())
     &&& way.left == is_left(step.does, rest, pipe.most, before.last_cut)
@@ -444,7 +445,7 @@ pub(super) open spec fn most_by(most: Option<u32>, steps: Seq<Step>, n: nat) -> 
 }
 
 /// What a tidy plan gives is said of one that stands for it with more plans.
-proof fn lemma_tidy_more(j: Json, h: How, more: How, cols: super::meaning::Columns)
+pub(super) proof fn lemma_tidy_more(j: Json, h: How, more: How, cols: super::meaning::Columns)
     requires
         more.t == h.t,
         h.named.is_prefix_of(more.named),
@@ -551,6 +552,7 @@ pub(super) open spec fn stands(
             let h = How { t, named: now.s.named() };
             let source = source_of(of);
             &&& now.text@ == first.text@
+            &&& extends(first, now)
             &&& is_steady(now, turns)
             &&& now.env.series == (source.is_series && is_neat(of.steps@, n as int))
             &&& gives(
@@ -677,6 +679,7 @@ proof fn lemma_stands_same(
         let h = How { t, named: now.s.named() };
         let source = source_of(of);
         &&& now.text@ == first.text@
+        &&& extends(first, now)
         &&& is_steady(now, turns)
         &&& now.env.series == (source.is_series && is_neat(of.steps@, n as int))
         &&& gives(
@@ -832,6 +835,7 @@ proof fn lemma_leads_on(
         let h = How { t, named: now.s.named() };
         let neat = is_neat(steps, (n + 1) as int);
         &&& now.text@ == first.text@
+        &&& extends(first, now)
         &&& is_steady(now, next.turns())
         &&& now.env.series == (source.is_series && neat)
         &&& gives(
@@ -1057,6 +1061,7 @@ proof fn lemma_leads_first(
     assert forall|t: Told| #[trigger] all_ready(t, steps, been, 1) && is_for(t, first, of) implies {
         let h = How { t, named: now.s.named() };
         &&& now.text@ == first.text@
+        &&& extends(first, now)
         &&& is_steady(now, pipe.turns())
         &&& now.env.series == (source.is_series && is_neat(steps, 1))
         &&& gives(
@@ -1456,6 +1461,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
             final(pipe).turns() =~= Seq::empty(),
             final(pipe).most == (if of.by@.len() == 0 { Some(1u32) } else { None }),
             old(self).aggs is None ==> is_steady(*final(self), final(pipe).turns()),
@@ -1481,6 +1487,8 @@ impl Lower<'_> {
             None => self.stats_asked(at, of, again),
         };
         proof! {
+            broadcast use {lemma_extends_refl, lemma_extends_trans};
+            assert(extends(before, mid) && extends(mid, *self));
             assert(texts_in(self.carried@) =~= Seq::empty());
             let kept = choose|kept: Stats|
                 #![trigger stats_named::kept_so(before.text@, *of, kept)]
@@ -1508,6 +1516,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
             final(self).aggs == old(self).aggs,
             final(self).carried == old(self).carried,
     )]

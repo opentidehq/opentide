@@ -309,6 +309,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
             final(self).aggs is None <==> old(self).aggs is None,
             sets_columns(*of) ==> {
                 let names = texts_in(of.sets->0@);

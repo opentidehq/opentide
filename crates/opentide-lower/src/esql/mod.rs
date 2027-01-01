@@ -86,6 +86,8 @@ mod renamed_proof;
 mod rounded;
 mod same;
 mod settled;
+#[cfg(verus_keep_ghost)]
+mod several_proof;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sorted_proof;
@@ -117,6 +119,9 @@ mod texts;
 mod texts_proof;
 #[cfg(verus_keep_ghost)]
 mod turned_proof;
+mod united;
+#[cfg(verus_keep_ghost)]
+mod united_proof;
 #[cfg(verus_keep_ghost)]
 mod unsorted_proof;
 pub(crate) mod value;

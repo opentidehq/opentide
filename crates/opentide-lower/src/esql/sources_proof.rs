@@ -56,8 +56,12 @@ pub(super) open spec fn plain_metadata(name: Text) -> bool {
 
 /// Whether a source is of indices alone, with no other metadata.
 pub(super) open spec fn is_plain(of: Source) -> bool {
+    is_indexed(of) && of.subqueries@.len() == 0
+}
+
+/// Whether a source names indices, with no other metadata. It may have subqueries beside them.
+pub(super) open spec fn is_indexed(of: Source) -> bool {
     &&& of.indices@.len() > 0
-    &&& of.subqueries@.len() == 0
     &&& forall|j: int| 0 <= j < of.metadata@.len() ==> plain_metadata((#[trigger] of.metadata@[j])@)
 }
 
@@ -146,7 +150,7 @@ proof fn lemma_own_names()
 #[verifier::spinoff_prover]
 proof fn lemma_from_columns(of: Source, ecs: bool)
     requires
-        is_plain(of),
+        is_indexed(of),
         says_ecs(of, ecs),
     ensures
         apart(from_columns(metadata_of(of.metadata@), ecs)),
@@ -302,7 +306,7 @@ proof fn lemma_event_with(v: Event, s: Text)
 #[verifier::spinoff_prover]
 proof fn lemma_event_row(t: Told, of: Source, ecs: bool, v: Event)
     requires
-        is_plain(of),
+        is_indexed(of),
         says_ecs(of, ecs),
         event_ok(v),
     ensures
@@ -454,7 +458,7 @@ proof fn lemma_source_rows(p: means::Plan, w: World, at: Scope, h: How, of: Sour
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_gives_from(node: Json, r: Json, h: How, of: Source, ecs: bool)
     requires
-        is_plain(of),
+        is_indexed(of),
         says_ecs(of, ecs),
         events_ok(h.t),
         dressed(r, node),
