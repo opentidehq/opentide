@@ -33,7 +33,9 @@ use super::spread::{
     are_lists, are_pairs, asked_as, covers_expand, is_spread, lemma_columns, lemma_spread, makes,
     name_of, spread_columns,
 };
-use super::staged::{after_stage, at_work, carries, covers_stage, sees, walks_stage};
+use super::staged::{
+    after_stage, at_work, carries, covers_stage, hides_told, numbers_on, sees, walks_stage,
+};
 use super::tree::{Does, Expand, Gives, Says, Stage};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
@@ -239,6 +241,36 @@ proof fn lemma_same_meaning(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand)
     assert(shape_step(q, t, there) == shape_step(q, t, s));
 }
 
+/// Whether the number of `z` has the name that `x` writes, or that one with a number after it.
+pub(in crate::kql) open spec fn numbers_from(x: Expand, z: Expand) -> bool {
+    z.index matches Some(index) ==> x.index is Some && numbers_on(x.index->0@, index@)
+}
+
+/// So it has in the expand that the lowering places.
+proof fn lemma_numbers_from(columns: Seq<(Text, Type)>, x: Expand, name: Option<String>)
+    requires
+        x.index is Some == name is Some,
+        name matches Some(n) ==> n@ == index_name(columns, x.index->0@),
+    ensures
+        numbers_from(x, resolved(columns, x)),
+{
+    lemma_resolved(columns, x, name);
+    if let Some(index) = x.index {
+        if has_column(columns, index@) {
+            let n = lemma_some_free(columns, index@, 1);
+            opentide_core::duration::lemma_decimal_text(n);
+            let (all, digits) = (index@ + number_text(n), number_text(n));
+            assert(index@.is_prefix_of(all)) by {
+                assert(all.take(index@.len() as int) =~= index@);
+            }
+            assert forall|i: int| index@.len() <= i < all.len() implies '0' <= #[trigger] all[i]
+                <= '9' by {
+                assert(all[i] == digits[i - index@.len()]);
+            }
+        }
+    }
+}
+
 /// The proof covers such a stage where it covers the one that the query writes.
 proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand)
     requires
@@ -246,8 +278,10 @@ proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand
         z.lists == x.lists,
         placed(t, x, true) == z,
         placed(t, z, true) == z,
+        numbers_from(x, z),
+        covers_stage(q, t, s),
     ensures
-        covers_stage(q, t, Stage { is: Does::Expand(z), ..s }) == covers_stage(q, t, s),
+        covers_stage(q, t, Stage { is: Does::Expand(z), ..s }),
 {
     // Only which of them is asked of what matters here, not what either says.
     hide(covers_expand);
@@ -258,8 +292,25 @@ proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand
     assert(names_once(t.columns, z) == names_once(t.columns, x)) by {
         reveal(names_once);
     }
-    assert(covers_stage(q, t, s) == (names_once(t.columns, x) && covered));
-    assert(covers_stage(q, t, there) == (names_once(t.columns, z) && covered));
+    assert(names_once(t.columns, x) && covered && !hides_told(q.told, t.open, x));
+    assert(!hides_told(q.told, t.open, z)) by {
+        if hides_told(q.told, t.open, z) {
+            let (of, index) = (x.index->0@, z.index->0@);
+            let name = choose|name: Text| #[trigger]
+                q.told.contains(name) && numbers_on(index, name);
+            assert forall|i: int| of.len() <= i < name.len() implies '0' <= #[trigger] name[i]
+                <= '9' by {
+                if i < index.len() {
+                    assert(name[i] == index[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < of.len() implies of[i] == name[i] by {
+                assert(of[i] == index[i] && index[i] == name[i]);
+            }
+            assert(of.is_prefix_of(name));
+            assert(q.told.contains(name) && numbers_on(of, name));
+        }
+    }
 }
 
 /// What the walk of the placed expand promises, that of the stage does.
@@ -279,6 +330,7 @@ pub(in crate::kql) proof fn lemma_walks_placed(
             t.columns == super::frame::known(from.columns@) ==> #[trigger] placed(t, x, true) == z,
         forall|t: Tabled|
             t.columns == super::frame::known(from.columns@) ==> #[trigger] placed(t, z, true) == z,
+        numbers_from(x, z),
         walks_stage(k, from, after, to, Stage { is: Does::Expand(z), ..s }),
     ensures
         walks_stage(k, from, after, to, s),
@@ -405,6 +457,7 @@ pub(in crate::kql) proof fn lemma_spread_placed(
     lemma_placed(known, columns, x, name);
     assert(are_lists(known, z));
     lemma_spread(k, from, to, z, Stage { is: Does::Expand(z), ..s });
+    lemma_numbers_from(columns, x, name);
     lemma_walks_placed(k, from, k, to, s, x, z);
 }
 
@@ -498,6 +551,7 @@ pub(in crate::kql) proof fn lemma_computed_placed(
         first,
         second,
     );
+    lemma_numbers_from(columns, x, name);
     lemma_walks_placed(k, from, after, to, s, x, z);
 }
 
