@@ -972,7 +972,8 @@ impl Lowering<'_, '_> {
             r is None ==> !has_outer(*parts) && !mixes_bare(self.inputs@)
                 && parts.matched@.len() <= 1 && parts.dedup@.len() <= 1
                 && parts.limit@.len() + (if parts.limit_unsaid { 1int } else { 0 }) <= 1
-                && (!self.staged ==> parts.select@.len() + parts.unselect@.len() <= 1),
+                && (!self.staged ==> parts.select@.len() + parts.unselect@.len() <= 1)
+                && !stands_twice(option_names(parts.options@)),
     )]
     fn refused_events(
         &self,
@@ -1493,6 +1494,11 @@ pub(super) open spec fn names_assigned(lines: Seq<Line>) -> Seq<Seq<char>>
 /// Whether two of some names are one.
 pub(super) open spec fn stands_twice(names: Seq<Seq<char>>) -> bool {
     exists|i: int, j: int| 0 <= i < j < names.len() && #[trigger] names[i] == #[trigger] names[j]
+}
+
+/// The names of some options, in their order.
+pub(super) open spec fn option_names(options: Seq<Setting>) -> Seq<Seq<char>> {
+    options.map_values(|option: Setting| option.name@)
 }
 
 /// The same of names as the code holds them.
@@ -2576,8 +2582,7 @@ fn is_bound(name: &str) -> bool {
 /// The names of the options, in their order.
 #[verus_spec(r =>
     ensures
-        r@.len() == options@.len(),
-        forall|k: int| 0 <= k < r@.len() ==> (#[trigger] r@[k])@ == options@[k].name@,
+        r@.map_values(|n: String| n@) == option_names(options@),
 )]
 fn options_named(options: &[Setting]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
@@ -2593,6 +2598,7 @@ fn options_named(options: &[Setting]) -> Vec<String> {
         names.push(options[n].name.clone());
         n += 1;
     }
+    proof! { assert(names@.map_values(|n: String| n@) =~= option_names(options@)); }
     names
 }
 

@@ -15,7 +15,7 @@ use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
-use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{World, term};
 use opentide_semantics::module as means_as;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, column, one};
@@ -1700,6 +1700,68 @@ pub(in crate::kql) open spec fn is_constant(t: Term, c: Constant) -> bool {
             c.says(),
             v,
         ))
+}
+
+/// Whether a term is a column of the row, or of a side of it, as the row has it.
+pub(in crate::kql) open spec fn is_held(t: Term, name: Text, side: Option<&'static str>) -> bool {
+    &&& get(t.formal(), "const"@) is None
+    &&& get(t.formal(), "row"@) is None
+    &&& side is None ==> forall|x: means_as::Term| #[trigger]
+        says_term(t.formal(), x) ==> x == means_as::Term::Held(name, None)
+}
+
+/// A name of a column of a loose type may be read as the row has it: what it holds is one of
+/// the things that it may come to.
+pub(in crate::kql) proof fn lemma_named_held(k: Kql, row: Row, of: Expr, r: Expressed)
+    requires
+        of.says matches Says::Name(name) && (found(known(row.columns@), name.text@) matches Some(ty)
+            && loose(ty) && (r matches Expressed::Value(t, got) && got == ty && is_held(
+            t,
+            name.text@,
+            row.side,
+        ))),
+    ensures
+        walks(k, row, k, row, of, r),
+{
+    let name = match of.says {
+        Says::Name(name) => name,
+        _ => arbitrary(),
+    };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row, q), asks(q, w, at)]
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, k) && means(
+        r,
+        q,
+        w,
+        at,
+        of,
+    ) by {
+        let ty = found(q.columns, name.text@)->0;
+        let t = term_in(r);
+        let held = column(Value::Map(q.row), name.text@);
+        assert(kept_as(q.stored, name.text@) == name.text@);
+        assert(meaning::value(q, of) == meaning::read(q, name.text@, ty));
+        let may = meaning::value(q, of);
+        assert forall|x: means_as::Term| #[trigger] says_term(t.formal(), x) implies comes(
+            w,
+            x,
+            at,
+            may,
+        ) by {
+            assert(x == means_as::Term::Held(name.text@, None));
+            assert(may(Ok::<Value, Stop>(held))) by {
+                assert(just(held)(Ok::<Value, Stop>(held)));
+                assert(reading(held, false, held));
+            }
+            reveal(comes);
+            assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies may(
+                term(w, x, here),
+            ) by {
+                broadcast use opentide_semantics::spelled::lemma_held;
+
+            }
+        }
+    }
 }
 
 /// A name of a column is what the row has there.
@@ -3847,8 +3909,13 @@ proof fn lemma_call_means(q: Asked, of: Expr, c: Call)
         type_of(q, of) == told_type(q.rows, c.name@, meaning::argument_types(q, of)),
         constant(q, of) is None,
         forall|f: Fate<Value>| #[trigger]
-            told(q, c.name@, meaning::arguments(q, of), meaning::argument_types(q, of))(f)
-                ==> meaning::value(q, of)(f),
+            told(
+                q,
+                c.name@,
+                meaning::arguments(q, of),
+                meaning::argument_types(q, of),
+                meaning::constants(q, c),
+            )(f) ==> meaning::value(q, of)(f),
 {
     lemma_arguments(q, of, c);
     let consts = meaning::constants(q, c);
@@ -3955,7 +4022,7 @@ pub(in crate::kql) proof fn lemma_a_call(
             assert(consts_in(made) =~= cs);
             assert(all_worth(w, at, made, vs));
             lemma_call_means(q, of, c);
-            lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts), meaning::value(q, of));
+            lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts, cs), meaning::value(q, of));
         }
     }
 }

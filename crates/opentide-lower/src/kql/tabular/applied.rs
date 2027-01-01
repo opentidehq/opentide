@@ -111,6 +111,7 @@ pub(super) fn applied_column(
         lists,
         limit: None,
         copied: of.copied,
+        later: Vec::new(),
         shown: same_names(&of.shown),
     };
     let set = vec![(as_hidden(new), listed_column(read, name))];
@@ -596,6 +597,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
             shown: BTreeSet::new(),
         }
     }

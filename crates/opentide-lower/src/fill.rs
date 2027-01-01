@@ -55,13 +55,13 @@ pub closed spec fn formal(self) -> formal::Json {
 }
 
 } // verus!
-    /// Whether it is a call, whatever it is filled with.
+    /// Whether it computes whatever it is filled with: a call, or a choice.
     #[verus_spec(r =>
         ensures
-            r == (get(self.formal(), "call"@) is Some),
+            r == (get(self.formal(), "call"@) is Some || get(self.formal(), "choose"@) is Some),
     )]
-    pub(crate) fn is_a_call(&self) -> bool {
-        under(&self.0, "call").is_some()
+    pub(crate) fn computes(&self) -> bool {
+        under(&self.0, "call").is_some() || under(&self.0, "choose").is_some()
     }
 
     /// The expression a text writes.
