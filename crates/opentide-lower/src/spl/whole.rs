@@ -64,7 +64,7 @@ use super::meaning::stages::{
     nothing, of_events, pipeline, run, whole_search,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::{all_asked, held_in};
+use super::meaning::stages::statistics::{Asked, all_asked, held_in};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Counts, Item, Search};
 use super::plain::{Does, Pipeline, Stage};
@@ -160,22 +160,85 @@ pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeli
         }
 }
 
-/// Whether the rows that a `list` may be given have the same values of its field in the same order,
-/// whichever of the orders that Splunk allows they come in.
-pub(in crate::spl) open spec fn lists_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
-    let s = asks_of(g, whole);
-    forall|n: nat, a: Flow, b: Flow, j: int|
-        #![trigger run(s, of, n, a), run(s, of, n, b), all_asked(items_of(of.stages@[n as int]))[j]]
-        run(s, of, n, a) && run(s, of, n, b) && 0 < n < of.stages@.len() && rows_in(g, whole, a)
-            && rows_in(g, whole, b) && a.cols == b.cols && a.rows.to_multiset()
-            == b.rows.to_multiset() && 0 <= j < items_of(of.stages@[n as int]).len() && all_asked(
-            items_of(of.stages@[n as int]),
-        )[j].function is List ==> held_in(
+/// Whether two tables have the same values of each field that a `list` asks for, in one order.
+pub(in crate::spl) open spec fn lists_same(s: Searched, asks: Seq<Asked>, a: Flow, b: Flow) -> bool {
+    forall|j: int|
+        0 <= j < asks.len() && (#[trigger] asks[j]).function is List ==> held_in(
             s,
             a.cols,
             a.rows,
-            all_asked(items_of(of.stages@[n as int]))[j].of,
-        ) == held_in(s, a.cols, b.rows, all_asked(items_of(of.stages@[n as int]))[j].of)
+            asks[j].of,
+        ) == held_in(s, a.cols, b.rows, asks[j].of)
+}
+
+/// Whether the rows that a `list` may be given have the same values of its field in the same order,
+/// whichever of the orders that Splunk allows they come in.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn lists_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
+    let s = asks_of(g, whole);
+    forall|n: nat, a: Flow, b: Flow|
+        #![trigger run(s, of, n, a), run(s, of, n, b)]
+        run(s, of, n, a) && run(s, of, n, b) && 0 < n < of.stages@.len() && rows_in(g, whole, a)
+            && rows_in(g, whole, b) && a.cols == b.cols && a.rows.to_multiset()
+            == b.rows.to_multiset() ==> lists_same(
+            s,
+            all_asked(items_of(of.stages@[n as int])),
+            a,
+            b,
+        )
+}
+
+/// It is so of a search that asks for no `list`.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_no_list(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        forall|n: nat| 0 < n < of.stages@.len() ==> #[trigger] asks_no_list(of.stages@[n as int]),
+    ensures
+        lists_within(g, whole, of),
+{
+    hide(run);
+    hide(rows_in);
+    hide(held_in);
+    hide(all_asked);
+    hide(items_of);
+    hide(asks_of);
+    reveal(lists_within);
+    let s = asks_of(g, whole);
+    assert forall|n: nat, a: Flow, b: Flow|
+        #![trigger run(s, of, n, a), run(s, of, n, b)]
+        run(s, of, n, a) && run(s, of, n, b) && 0 < n < of.stages@.len() implies lists_same(
+        s,
+        all_asked(items_of(of.stages@[n as int])),
+        a,
+        b,
+    ) by {
+        assert(asks_no_list(of.stages@[n as int]));
+    }
+}
+
+/// Whether a stage asks for no `list`.
+pub(in crate::spl) open spec fn asks_no_list(of: Stage) -> bool {
+    forall|j: int|
+        0 <= j < all_asked(items_of(of)).len() ==> !((#[trigger] all_asked(
+            items_of(of),
+        )[j]).function is List)
+}
+
+/// It does not go by the runs that a proof is of.
+#[verifier::spinoff_prover]
+proof fn lemma_lists_elsewhere(g: Ground, one: Whole, other: Whole, of: Pipeline)
+    requires
+        asks_of(g, one) == asks_of(g, other),
+        forall|f: Flow| #[trigger] rows_in(g, one, f) == rows_in(g, other, f),
+        lists_within(g, one, of),
+    ensures
+        lists_within(g, other, of),
+{
+    hide(run);
+    hide(rows_in);
+    hide(lists_same);
+    hide(asks_of);
+    reveal(lists_within);
 }
 
 /// What a `stats` asks for; of another stage, nothing.
@@ -319,6 +382,12 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
                 #[trigger] f.rows[i],
             ) == super::flows::is_row(g, whole, f.cols, f.rows[i]) by {}
         }
+        if lists_within(g, bare, of) {
+            lemma_lists_elsewhere(g, bare, whole, of);
+        }
+        if lists_within(g, whole, of) {
+            lemma_lists_elsewhere(g, whole, bare, of);
+        }
     }
 }
 
@@ -428,7 +497,34 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     }
 }
 
+/// Two tables that a stage may be given have the same values for its `list`.
+#[verifier::spinoff_prover]
+proof fn lemma_two_alike(g: Ground, whole: Whole, of: Pipeline, n: nat, a: Flow, b: Flow)
+    requires
+        ready(g, whole, of),
+        0 < n < of.stages@.len(),
+        run(asks_of(g, whole), of, n, a),
+        run(asks_of(g, whole), of, n, b),
+        rows_in(g, whole, a),
+        rows_in(g, whole, b),
+        a.cols == b.cols,
+        a.rows.to_multiset() == b.rows.to_multiset(),
+    ensures
+        lists_same(asks_of(g, whole), all_asked(items_of(of.stages@[n as int])), a, b),
+{
+    hide(run);
+    hide(rows_in);
+    hide(lists_same);
+    hide(first_within);
+    hide(later_within);
+    hide(asks_of);
+    hide(all_asked);
+    hide(items_of);
+    reveal(lists_within);
+}
+
 /// So a `list` in it goes by rows of which that is said.
+#[verifier::spinoff_prover]
 proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, counts: Counts)
     requires
         forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
@@ -440,8 +536,9 @@ proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, c
     hide(run);
     hide(rows_in);
     hide(held_in);
-    hide(first_within);
-    hide(later_within);
+    hide(ready);
+    hide(asks_of);
+    hide(all_asked);
     let (may, asks) = (after(whole, of, n), all_asked(counts.items@));
     assert(items_of(of.stages@[n as int]) == counts.items@);
     assert forall|g: Ground, a: Flow, b: Flow, j: int|
@@ -453,10 +550,7 @@ proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, c
         a.rows,
         asks[j].of,
     ) == held_in(asks_of(g, whole), cols, b.rows, asks[j].of) by {
-        assert(ready(g, whole, of));
-        let s = asks_of(g, whole);
-        assert(run(s, of, n, a) && run(s, of, n, b));
-        assert(all_asked(items_of(of.stages@[n as int]))[j] == asks[j]);
+        lemma_two_alike(g, whole, of, n, a, b);
     }
 }
 
@@ -909,6 +1003,8 @@ fn started<'q>(profile: &'static Profile, query: Query<'q>, of: &Pipeline) -> Lo
     };
     proof! {
         lowering.session.lemma_speaks();
+        lemma_none_spelled();
+        assert(begin.cuts() == Map::<Text, Text>::empty());
         super::begun::lemma_begins_empty(lowering);
         lemma_sees(lowering, zone_in(query.zone), query.read@, *of);
     }

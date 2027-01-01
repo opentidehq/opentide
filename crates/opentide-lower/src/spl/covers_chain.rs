@@ -51,7 +51,8 @@ use super::plain::{Does, Expr, Pipeline, Says, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
-use super::whole::{first_within, later_within, ready, stages_stop, told_at, told_whole};
+use super::whole::{
+    asks_no_list, first_within, later_within, lemma_no_list, lists_within, ready, stages_stop, told_at, told_whole};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground};
 
@@ -303,6 +304,30 @@ proof fn lemma_chain_later(g: Ground, whole: Whole, of: Pipeline)
     }
 }
 
+/// It asks for no `list`.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_no_list(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        is_chain(of),
+    ensures
+        lists_within(g, whole, of),
+{
+    hide(super::meaning::stages::statistics::asked);
+    hide(is_count);
+    hide(is_first);
+    hide(is_second);
+    hide(super::staged::told_stage);
+    assert forall|n: nat| 0 < n < of.stages@.len() implies #[trigger] asks_no_list(
+        of.stages@[n as int],
+    ) by {
+        assert(n == 1 || n == 2 || n == 3);
+        if let Does::Counts(counts) = of.stages@[3].does {
+            check_count(of_events(), of.stages@[3], counts.items@);
+        }
+    }
+    lemma_no_list(g, whole, of);
+}
+
 /// The run is within what every stage is proved for.
 #[verifier::spinoff_prover]
 proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
@@ -323,6 +348,7 @@ proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
         lemma_first_ready(g, whole, search);
     }
     lemma_chain_later(g, whole, of);
+    lemma_chain_no_list(g, whole, of);
 }
 
 /// Some run meets what the theorem takes for granted of this search, for any module.

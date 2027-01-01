@@ -671,6 +671,10 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
     hide(its_run);
     lemma_its_first(g, whole, of);
     lemma_its_later(g, whole, of);
+    assert(super::whole::lists_within(g, whole, of)) by {
+        reveal(is_it);
+        super::whole::lemma_no_list(g, whole, of);
+    }
 }
 
 /// Some environment answers as Splunk does, in the zone UTC and with no file.

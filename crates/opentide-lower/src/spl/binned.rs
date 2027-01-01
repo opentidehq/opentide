@@ -120,7 +120,7 @@ pub(in crate::spl) open spec fn told_bin(cols: Layout, of: Stage, words: Seq<Wor
 }
 
 /// The field that a `bin` writes.
-spec fn into_of(of: Stage, words: Seq<Word>) -> Text {
+pub(in crate::spl) open spec fn into_of(of: Stage, words: Seq<Word>) -> Text {
     let (_, to, _) = binned_as(of, words)->0;
     to
 }

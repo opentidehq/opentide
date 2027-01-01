@@ -6,14 +6,17 @@
 //! under no premise of what its plan gives, so that no table can be made up of which it is false.
 //!
 //! [`lays_out`] names the stages of which this is said. Only the last stage of a proved search may
-//! be another: `nomv`, `bin`, `lookup`, `top`, `rare` and `eventstats`. After a `convert` nothing is
-//! said of the order.
+//! be another: `top` and `rare`. After a `convert` nothing is said of the order.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::beside_rows::beside_cols;
+#[cfg(verus_keep_ghost)]
+use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -26,6 +29,8 @@ use super::extracted::rex_reads;
 use super::flows::cols_of;
 #[cfg(verus_keep_ghost)]
 use super::kept::kept_layout;
+#[cfg(verus_keep_ghost)]
+use super::looked_said::{looks_of, texts_after};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     conversions, converted_layout, eval_layout, group_names, rename_items, rename_layout,
@@ -42,11 +47,13 @@ use super::pins::set_layout;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Columns, Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
+use super::revalued::lined_column;
+#[cfg(verus_keep_ghost)]
 use super::spread_told::spread_cols;
 #[cfg(verus_keep_ghost)]
 use super::staged::runs_for;
 #[cfg(verus_keep_ghost)]
-use super::table::{Clock, Running, Table, any_text};
+use super::table::{Clock, Kind, Running, Table, any_text, one_of};
 #[cfg(verus_keep_ghost)]
 use super::turned::turns;
 
@@ -60,7 +67,8 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Sort(_) | Does::Dedup(_) | Does::Unread | Does::Eval(_) => true,
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
-        Does::Counts(_) => of.name@ == "stats"@,
+        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) => true,
+        Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "eventstats"@,
         _ => false,
     }
 }
@@ -120,11 +128,17 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             let all = conversions(words@)->0;
             converted_layout(cols, all, all.len())
         },
-        Does::Counts(counts) => stats_layout(
-            cols,
-            texts_of(counts.by->0@),
-            all_asked(counts.items@),
-        ),
+        Does::Nomv(Some(name)) => set_layout(cols, name@, lined_column(known_of(cols, name@))),
+        Does::Lookup(Some(asks)) => texts_after(cols, looks_of(asks).into),
+        Does::Bin(words) => set_layout(cols, into_of(of, words@), one_of(Kind::Time)),
+        Does::Counts(counts) => {
+            let (by, all) = (texts_of(counts.by->0@), all_asked(counts.items@));
+            if of.name@ == "eventstats"@ {
+                beside_cols(cols, by, all, all.len())
+            } else {
+                stats_layout(cols, by, all)
+            }
+        },
         _ => cols,
     }
 }
@@ -169,7 +183,12 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             1
         },
-        Does::Sort(_) | Does::Counts(_) | Does::Mvexpand(_) => 1,
+        Does::Counts(_) => if of.name@ == "eventstats"@ {
+            before
+        } else {
+            1
+        },
+        Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) => 0,
         _ => before,
     }

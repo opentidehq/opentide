@@ -820,6 +820,9 @@ proof fn lemma_beside(
             reveal(told_stats);
             letters!["stats" "eventstats"];
         }
+        assert(super::laid::laid(from, to, of)) by {
+            reveal(is_stepped);
+        }
         assert forall|may: spec_fn(Ground, super::meaning::stages::Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(whole, cols, of, may) implies flows(
             me,
