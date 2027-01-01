@@ -76,9 +76,54 @@ pub(in crate::spl) open spec fn keeps(
         )
 }
 
+/// Such a plan stops where the one that it reads does.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_keeps_rests(
+    j: formal::Json,
+    input: formal::Json,
+    n: nat,
+    per: Seq<formal::Json>,
+    missing: MissingKey,
+    keys: Seq<(Term, bool)>,
+)
+    requires
+        keeps(j, input, n, per, missing, keys),
+    ensures
+        super::stopped::rests(j, input),
+{
+    let (n_of, order) = choose|n_of: formal::Json, order: formal::Json|
+        #![trigger counts(n_of, n), runs_by(order, keys)]
+        counts(n_of, n) && runs_by(order, keys) && is_node(
+            j,
+            "keep"@,
+            seq![("input"@, input), ("n"@, n_of), ("per"@, formal::Json::List(per))] + (if per.len()
+                == 0 {
+                Seq::empty()
+            } else {
+                seq![("missing_key"@, missing.formal())]
+            }) + seq![("order"@, order)],
+        );
+    let fields = seq![("input"@, input), ("n"@, n_of), ("per"@, formal::Json::List(per))] + (
+    if per.len() == 0 {
+        Seq::empty()
+    } else {
+        seq![("missing_key"@, missing.formal())]
+    }) + seq![("order"@, order)];
+    reveal_strlit("input");
+    reveal_strlit("node");
+    reveal_strlit("n");
+    reveal_strlit("per");
+    reveal_strlit("missing_key");
+    reveal_strlit("order");
+    assert("per"@.len() == 3 && "n"@.len() == 1 && "missing_key"@.len() == 11);
+    assert("input"@[0] == 'i' && "node"@[0] == 'n' && "order"@[0] == 'o');
+    assert("input"@.len() == 5 && "node"@.len() == 4 && "order"@.len() == 5);
+    super::stopped::lemma_node_rests(j, "keep"@, input, fields);
+}
+
 /// The keys of an order that `ordered` writes, as they are read.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_order(
+pub(in crate::spl) proof fn lemma_reads_order(
     j: formal::Json,
     keys: Seq<(Term, bool)>,
     of: means::Choice<Seq<means::OrderKey>>,

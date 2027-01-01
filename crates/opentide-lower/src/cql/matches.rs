@@ -9,7 +9,7 @@ use crate::form::{Agg, Aggregate, Frame, Keys, Limit, Op, Order, Plan, Predicate
 use crate::words::OnEmpty;
 
 use super::elements::flat;
-use super::join::MATCHED;
+use super::join::{MATCHED, has_dollar};
 use super::texts::chosen_if;
 use super::{Flow, Lowerer};
 use opentide_cql::reading::Call;
@@ -115,6 +115,9 @@ impl Lowerer<'_> {
         } else {
             include
         };
+        if has_dollar(columns.iter().chain(&include)) {
+            return false;
+        }
         let mut needed = columns.clone();
         needed.extend(include.iter().filter(|c| !columns.contains(c)).cloned());
         let Some(table) = self.table_rows(&file, needed, at) else {
@@ -138,6 +141,7 @@ impl Lowerer<'_> {
         };
         self.node(flow, at, |plan| plan.apply(params, inner, !strict));
         self.array_or_box(call, flow, &fields, &made, rows, at);
+        self.may_keep(&made, &flow.cols);
         for name in &made {
             flow.cols.set(name, false);
         }
@@ -209,7 +213,7 @@ impl Lowerer<'_> {
         let mut set = Vec::new();
         for name in made {
             let asked = self.asked_row(call, flow, name, fields, true, at);
-            let more = self.more_rows(most, at);
+            let more = self.more_rows(MATCHED, most, at);
             let value = self.at(Term::field(name, None), at);
             set.push((name.clone(), self.at(chosen_if(more, asked, value), at)));
         }

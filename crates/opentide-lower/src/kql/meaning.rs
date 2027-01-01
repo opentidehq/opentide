@@ -183,8 +183,9 @@ pub(super) ghost struct Side {
 
 /// What a parameter or a name of rows stands for.
 pub(super) ghost enum Bound {
-    /// A value's outcomes, with its type.
-    Value(Comes, Type),
+    /// A value's outcomes, with its type and, where the query settles it, what it is
+    /// ([`constant`]).
+    Value(Comes, Type, Option<Value>),
     /// A table.
     Table(Tabled),
 }
@@ -202,6 +203,10 @@ pub(super) ghost struct Tabled {
     /// What the numbers of `Stands::Given` stand for after it: what was given
     /// before it, with the rows that each `as` in it names.
     pub(super) given: Map<nat, Bound>,
+    /// Whether Kusto gives it a column `$table` that is left out here, since nobody writes its
+    /// name (#6075). A later `* has` or `search` looks in that column and `distinct *` counts
+    /// it, so none of them is covered after it ([`super::found_alone::looks_by_name`]).
+    pub(super) untold: bool,
 }
 
 /// What an expression is asked of where no row is.
@@ -387,7 +392,7 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
                 },
                 Stands::Given(k) => if q.given.dom().contains(k as nat) {
                     match q.given[k as nat] {
-                        Bound::Value(_, ty) => ty,
+                        Bound::Value(_, ty, _) => ty,
                         Bound::Table(_) => Type::Unknown,
                     }
                 } else {
@@ -506,6 +511,7 @@ pub(super) open spec fn declared(q: Asked, f: Function, n: nat) -> Map<nat, Boun
                     Some(ty) => ty,
                     None => Type::Unknown,
                 },
+                None,
             ),
         )
     } else {
@@ -571,6 +577,15 @@ pub(super) open spec fn constant(q: Asked, e: Expr) -> Option<Value>
                 Stands::Let(l) => match l.of {
                     Of::Value(v) => constant(outside(q), v),
                     _ => None,
+                },
+                // An argument that the query settles.
+                Stands::Given(k) => if q.given.dom().contains(k as nat) {
+                    match q.given[k as nat] {
+                        Bound::Value(_, _, c) => c,
+                        Bound::Table(_) => None,
+                    }
+                } else {
+                    None
                 },
                 _ => None,
             }
@@ -953,7 +968,7 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
                 },
                 Stands::Given(k) => if q.given.dom().contains(k as nat) {
                     match q.given[k as nat] {
-                        Bound::Value(may, _) => may,
+                        Bound::Value(may, ..) => may,
                         // Kusto refuses rows where a value stands, as above.
                         Bound::Table(_) => anything(),
                     }
@@ -1117,7 +1132,9 @@ pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled>
                     None
                 },
                 Stands::Let(l) => match l.of {
-                    Of::Table(t) => Some(tables::tabled(outside(q), t)),
+                    Of::Table(t) => Some(
+                        tables::tabled(tables::let_asks(q, l.at.start as int, t), t),
+                    ),
                     _ => None,
                 },
                 Stands::Nothing => None,
@@ -1558,21 +1575,29 @@ pub(super) open spec fn bound_call(q: Asked, c: Call, n: nat, shift: nat) -> Map
                 } else {
                     named(c.args@, p.name@, 0)
                 };
-                let (may, from) = match at {
+                let (may, from, settled) = match at {
                     Some(i) => if i < c.args@.len() {
                         match c.args@[i as int] {
-                            Argument::Of(a) => (value(q, a), type_of(q, a)),
-                            Argument::Named(_, Some(a), _) => (value(q, a), type_of(q, a)),
-                            _ => (anything(), Type::Unknown),
+                            Argument::Of(a) => (value(q, a), type_of(q, a), constant(q, a)),
+                            Argument::Named(_, Some(a), _) => (
+                                value(q, a),
+                                type_of(q, a),
+                                constant(q, a),
+                            ),
+                            _ => (anything(), Type::Unknown, None),
                         }
                     } else {
-                        (anything(), Type::Unknown)
+                        (anything(), Type::Unknown, None)
                     },
                     None => match p.default {
-                        Some(d) => (value(outside(q), d), type_of(outside(q), d)),
+                        Some(d) => (
+                            value(outside(q), d),
+                            type_of(outside(q), d),
+                            constant(outside(q), d),
+                        ),
                         // Kusto refuses a call without an argument that has
                         // no default.
-                        None => (anything(), Type::Unknown),
+                        None => (anything(), Type::Unknown, None),
                     },
                 };
                 let to = match p.ty {
@@ -1585,7 +1610,16 @@ pub(super) open spec fn bound_call(q: Asked, c: Call, n: nat, shift: nat) -> Map
                         // Rows: those of the table its argument names.
                         Bound::Table(tables::table_argument(q, c, at, p.name@))
                     } else {
-                        Bound::Value(values::converted(q, may, from, to), to)
+                        Bound::Value(
+                            values::converted(q, may, from, to),
+                            to,
+                            // What another type makes of it only its conversion says.
+                            if from == to {
+                                settled
+                            } else {
+                                None
+                            },
+                        )
                     },
                 )
             } else {

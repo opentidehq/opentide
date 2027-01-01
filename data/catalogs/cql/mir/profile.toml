@@ -162,10 +162,6 @@ name = "json_invalid"
 reason = "The page says that parseJson() gives no event or one for each, and not whether a text that is not JSON is what gives none."
 
 [[open]]
-name = "json_null"
-reason = "handleNull gives a text for a null, but a module does not tell a null from a key that is not there."
-
-[[open]]
 name = "json_text"
 reason = "No page says how parseJson() writes true and false. A number with a fraction is the JSON text of the same number: the page shows 7.0 and 4.2."
 
@@ -179,7 +175,7 @@ reason = "The page says that the conversion is always unsigned, and not what a t
 
 [[open]]
 name = "split_longer"
-reason = "The module reads the first 16 elements of an array that is a field for each. What split() makes of a longer one is not in it."
+reason = "The module counts the first 16 elements of an array that is a field for each. What split() makes of a longer one is not in it."
 
 [[open]]
 name = "split_empty"

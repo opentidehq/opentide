@@ -515,6 +515,19 @@ fn an_expand_makes_its_elements_the_types_that_are_asked() {
     assert!(!after.contains("[\"DeviceDetail\""), "{made}");
 }
 
+/// A `range` of a few points is written out; one of more than 10,000 is a box.
+#[test]
+fn a_range_of_few_points_is_written_out() {
+    let boxed = |range: &str| module(range).contains("\"box\":\"range\"");
+    assert!(!boxed("range x from 1 to 10000 step 1"));
+    assert!(boxed("range x from 1 to 10001 step 1"));
+    assert!(boxed(
+        "range x from -9223372036854775807 to 9223372036854775807 step 1"
+    ));
+    assert!(boxed("range x from 1 to 5 step 0"));
+    assert!(!boxed("range x from 5 to -9223372036854775807 step 1"));
+}
+
 /// An aggregate that no name is given has Kusto's: its own and its argument's, as measured.
 #[test]
 fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
@@ -577,8 +590,9 @@ fn an_expand_reads_every_list_before_it_types_one() {
     let applied = module(
         "SigninLogs | mv-apply ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\") on (project b)",
     );
-    for made in [made, applied] {
-        let (_, before) = made.split_once("\"list::2\",").expect("the second list");
+    // `mv-apply` names its hidden list for the column, `mv-expand` by its number.
+    for (made, second) in [(made, "\"list::2\","), (applied, "\"list::b\",")] {
+        let (_, before) = made.split_once(second).expect("the second list");
         let (list, _) = before.split_once("]]").expect("the end of the list");
         assert!(list.contains("\"box\":\"tostring\""), "{made}");
     }
@@ -592,6 +606,63 @@ fn a_computed_list_of_an_expand_leaves_no_column_behind() {
     assert!(split.contains(r#""drop":["list::p","list::n"]"#), "{split}");
     let own = module("T | mv-expand p = a");
     assert!(!own.contains("list::"), "{own}");
+}
+
+/// `mv-apply` of one column that no longer tells a list of one from its element, as of a join,
+/// sets the list in a column named for it until its elements are out: what `applied_column`
+/// makes, whose proof is of it. A column as the source has it is expanded where it is.
+#[test]
+fn an_apply_over_one_column_names_its_hidden_list_for_the_column() {
+    let stages =
+        "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
+    let joined = module(&format!(
+        "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId | {stages}"
+    ));
+    let hidden = r#""drop":["list::ConditionalAccessPolicies"]"#;
+    assert!(joined.contains(hidden), "{joined}");
+    let source = module(&format!("SigninLogs | {stages}"));
+    assert!(!source.contains("list::"), "{source}");
+}
+
+/// The hidden list of `mv-apply` reads its column at the place where the query writes it, and
+/// takes no name that the table has.
+#[test]
+fn a_hidden_list_keeps_the_place_and_takes_no_column() {
+    let joined =
+        "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId";
+    let stages =
+        "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
+    let placed = module(&format!("{joined} | {stages}"));
+    let (_, list) = placed
+        .split_once("[\"list::ConditionalAccessPolicies\",")
+        .expect("the hidden list");
+    let (list, _) = list.split_once("]]").expect("the end of the list");
+    assert!(
+        list.contains(r#"{"field":"ConditionalAccessPolicies","at":["#),
+        "{placed}"
+    );
+
+    let taken = module(&format!(
+        "{joined} | extend ['list::ConditionalAccessPolicies']=1 | {stages}"
+    ));
+    let hidden = r#""drop":["list::list::ConditionalAccessPolicies"]"#;
+    assert!(taken.contains(hidden), "{taken}");
+    assert!(
+        !taken.contains(r#""drop":["list::ConditionalAccessPolicies"]"#),
+        "{taken}"
+    );
+}
+
+/// A list of `mv-apply` that may be a copy is read from what it copies, which is kept for it: so
+/// `mark_copied` and `wanted` see an `mv-apply` as they do an `mv-expand`.
+#[test]
+fn an_apply_over_a_copy_reads_what_it_copies() {
+    let stages = "mv-apply c on (where isnotempty(c))";
+    let copy = module(&format!(
+        "SigninLogs | extend c = ConditionalAccessPolicies | {stages}"
+    ));
+    let reads = r#""columns":[["ConditionalAccessPolicies","c"]]"#;
+    assert!(copy.contains(reads), "{copy}");
 }
 
 /// Where only a limit asks for the number of each element, it is taken away again, and where the

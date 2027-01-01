@@ -57,7 +57,7 @@ pub proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>,
 }
 
 /// The numbers below `n` that a test keeps: those, each once.
-proof fn lemma_numbers_kept(n: nat, f: spec_fn(int) -> bool)
+pub proof fn lemma_numbers_kept(n: nat, f: spec_fn(int) -> bool)
     ensures
         ({
             let all = Seq::new(n, |i: int| i).filter(f);
@@ -417,7 +417,7 @@ proof fn lemma_order_kept(order: Seq<int>, n: nat, f: spec_fn(int) -> bool)
 }
 
 /// What a filter leaves of numbers that are each there once.
-proof fn lemma_filter_once(all: Seq<int>, f: spec_fn(int) -> bool)
+pub proof fn lemma_filter_once(all: Seq<int>, f: spec_fn(int) -> bool)
     requires
         all.no_duplicates(),
     ensures

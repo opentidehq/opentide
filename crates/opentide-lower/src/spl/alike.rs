@@ -54,7 +54,7 @@ pub(in crate::spl) proof fn lemma_alike(a: On, b: On)
     super::pins::lemma_places_read(a.cols);
 }
 
-pub(super) proof fn lemma_alike_fields(a: On, b: On)
+pub(in crate::spl) proof fn lemma_alike_fields(a: On, b: On)
     requires
         alike(a, b),
     ensures

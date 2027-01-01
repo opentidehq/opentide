@@ -316,6 +316,36 @@ fn what_would_be_ignored_is_a_box() {
             "array:reduceColumn",
         ),
         ("$s(m=1)".to_owned(), "saved search"),
+        // A column of a table whose name begins with `$` is not one of the module's own.
+        (
+            r#"match(file="t.csv", field=k, column=k, include=["$x"])"#.to_owned(),
+            "match",
+        ),
+        (
+            r#"match(file="t.csv", field=[k, j], column=["$k", j], include=[x], nrows=2)"#
+                .to_owned(),
+            "match",
+        ),
+        (
+            r#"matchAsArray(file="t.csv", field=k, column=k, include=["$x"], asArray="m[]", nrows=2)"#
+                .to_owned(),
+            "matchAsArray",
+        ),
+        (
+            r#"readFile("t.csv", include=["$x"])"#.to_owned(),
+            "readFile",
+        ),
+        (
+            r#"correlate(A: {a=1} include: ["$x"], B: {a=2 | k<=>A.k} include: [k], within=1h)"#
+                .to_owned(),
+            "correlate",
+        ),
+        (
+            r#"correlate(A: {a=1} include: [k], B: {a=2 | k<=>A."$k"} include: [k], within=1h)"#
+                .to_owned(),
+            "correlate",
+        ),
+        (r#"split("a*b")"#.to_owned(), "split"),
         (after("b[0] := 5"), ":="),
         (after("drop([b[0]])"), "drop"),
         (after("rename(b[0], as=c)"), "rename"),
@@ -369,6 +399,44 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
         ],
     );
     boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
+}
+
+/// The rows of an array of objects have the fields of each, whose names no module knows. So
+/// where all columns are shown, or read by what is not told which, LogScale is asked of an
+/// event with such a field.
+#[test]
+fn a_split_that_shows_all_columns_asks_for_the_fields_of_an_object() {
+    boxes(
+        "split",
+        &[
+            ("split(a)", true),
+            ("split(a) | k=1", true),
+            ("split(a) | sort(k) | head(5)", true),
+            ("split(a) | split(b)", true),
+            ("split(a) | select([\"a[1]\", _index])", true),
+            (
+                "split(a) | array:contains(\"a[]\", value=q) | count()",
+                true,
+            ),
+            ("split(a) | split(a) | count()", true),
+            ("parseJson(f) | split(a) | select([\"a[1]\", _index])", true),
+            ("split(a) | select([\"b[1]\", ab, _index])", false),
+            (
+                "split(a) | match(\"t.csv\", field=k, include=[\"a[1]\"], strict=false) | select([\"a[1]\"])",
+                true,
+            ),
+            (
+                "split(a) | join({x=1}, field=k, include=[\"a[1]\"], mode=left) | select([\"a[1]\"])",
+                true,
+            ),
+            ("split(\"a[]\") | count()", true),
+            ("split(a) | count()", false),
+            ("split(a) | select([k, _index])", false),
+            ("split(a) | split(b) | groupBy(k)", false),
+            ("parseJson(f) | split(a) | groupBy(k)", false),
+            ("parseJson(f) | select([k, a[0], a[1]]) | split(k)", true),
+        ],
+    );
 }
 
 /// functions-join ("Minimum 1", "Maximum 200000"), functions-match ("Maximum 500"),
@@ -1058,6 +1126,7 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
         "stats([selectLast(n), selectLast(h)])",
         "selectLast(n)",
         "selectLast([n])",
+        "selectLast([n, h])",
         "groupBy(u, function=selectLast([n, h]))",
         "groupBy(u, function=[count(), selectLast([n, h])])",
         "[count(), selectLast([n, h])]",
@@ -1079,6 +1148,56 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
             query.starts_with("groupBy"),
             "{query}: {written}"
         );
+    }
+}
+
+/// `collect()` of one field in `groupBy()` lists the field's texts under a scratch column,
+/// which a `map` puts together into the field's column and another drops.
+#[test]
+fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "groupBy(u, function=collect(n))",
+        "groupBy(u, function=[count(), collect([n])])",
+        "groupBy(u, function=[collect(n, separator=\";\"), max(h)])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [
+            r#""agg":"set""#,
+            r#""empty":"missing""#,
+            r#""call":"join""#,
+            r#""drop":["#,
+            r#""past":"partial""#,
+        ] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
+    }
+}
+
+/// The same in a list without keys, beside a count or not, and as a stage.
+#[test]
+fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "collect(n)",
+        "collect([n], separator=\";\")",
+        "[collect(n)]",
+        "stats([collect([n], separator=\";\"), max(h)])",
+        "[count(), collect(n)]",
+        "stats([collect(n), count(h, distinct=true, as=d), count()])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [r#""agg":"set""#, r#""call":"join""#, r#""drop":["#] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
     }
 }
 
@@ -2304,6 +2423,26 @@ fn a_list_with_a_count_drops_the_count_of_rows_that_it_adds() {
         lowered.contains(r#""fraction":"missing""#),
         "a list with count() reads max() exactly: {lowered}"
     );
+}
+
+#[test]
+fn a_sum_in_a_list_is_taken_out_of_the_row_of_no_event() {
+    // functions-stats gives one row of no event, and what sum() is in it is open, as a count is:
+    // the list asks the count of rows that it adds, then drops it. max() beside it reads exactly.
+    for query in ["[sum(n), max(n)]", "stats([sum(n), max(n), count()])"] {
+        let lowered = module(query);
+        assert!(!lowered.contains(r#""box""#), "{query}: {lowered}");
+        assert!(lowered.contains(r#""drop":["rows::"#), "{query}: {lowered}");
+        assert!(
+            lowered.contains("cql:empty_aggregate"),
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("cql:sum_empty"), "{query}: {lowered}");
+        assert!(
+            lowered.contains(r#""fraction":"missing""#),
+            "{query}: {lowered}"
+        );
+    }
 }
 
 /// A name of `include` that is quoted with its backticks is the field that they quote, the column

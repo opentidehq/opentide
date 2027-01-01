@@ -64,14 +64,14 @@ fn is_named_first(name: &str) -> bool {
 )]
 fn name_of(of: &Expr) -> Option<&String> {
     match &of.says {
-        Says::Name(name) => Some(&name.text),
+        Says::Name(name) if matches!(name.stands, Stands::Nothing) => Some(&name.text),
         Says::Call(call) => {
             if call.args.is_empty() || !is_named_first(&call.name) {
                 return None;
             }
             match &call.args[0] {
                 Argument::Of(first) => match &first.says {
-                    Says::Name(name) => Some(&name.text),
+                    Says::Name(name) if matches!(name.stands, Stands::Nothing) => Some(&name.text),
                     _ => None,
                 },
                 _ => None,
@@ -323,7 +323,7 @@ fn called(call: &Call, of: &str) -> String {
         r is Some == aggregate_name(*of) is Some,
         r matches Some((name, asks)) ==> aggregate_name(*of) == Some(name@) && said(item_value(*of)) == Some(asks.said()),
 )]
-fn aggregate_of(of: &Item) -> Option<(String, Asks<'_>)> {
+pub(super) fn aggregate_of(of: &Item) -> Option<(String, Asks<'_>)> {
     match &of.gives {
         Gives::Named(name, Some(value)) => {
             let asks = asks_of(value)?;

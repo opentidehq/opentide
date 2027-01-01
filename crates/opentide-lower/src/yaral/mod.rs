@@ -15,6 +15,8 @@ mod absent;
 mod absent_all;
 #[cfg(verus_keep_ghost)]
 mod absent_rows;
+#[cfg(verus_keep_ghost)]
+mod absently;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
@@ -109,7 +111,11 @@ mod linked;
 mod listed;
 mod lists;
 #[cfg(verus_keep_ghost)]
+mod lone;
+#[cfg(verus_keep_ghost)]
 mod marked;
+#[cfg(verus_keep_ghost)]
+mod match_held;
 #[cfg(verus_keep_ghost)]
 mod matched;
 mod math;
@@ -133,6 +139,8 @@ mod overlapped;
 #[cfg(verus_keep_ghost)]
 mod own;
 #[cfg(verus_keep_ghost)]
+mod own_ends;
+#[cfg(verus_keep_ghost)]
 mod own_rows;
 #[cfg(verus_keep_ghost)]
 mod page;
@@ -146,7 +154,13 @@ mod plans;
 mod quantify;
 mod query;
 mod read_rows;
+#[cfg(verus_keep_ghost)]
+mod read_vars;
 mod readings;
+#[cfg(verus_keep_ghost)]
+mod returned;
+#[cfg(verus_keep_ghost)]
+mod row_keys;
 #[cfg(verus_keep_ghost)]
 mod rule_asked;
 #[cfg(verus_keep_ghost)]
@@ -162,6 +176,8 @@ mod shown;
 mod shows;
 #[cfg(verus_keep_ghost)]
 mod sifted;
+#[cfg(verus_keep_ghost)]
+mod single;
 mod sliding;
 mod sorting;
 #[cfg(verus_keep_ghost)]
@@ -185,6 +201,8 @@ mod together;
 mod totals;
 mod trims;
 #[cfg(verus_keep_ghost)]
+mod uncounted;
+#[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
 #[cfg(verus_keep_ghost)]
@@ -193,6 +211,8 @@ mod whole;
 mod windowed;
 mod windows;
 mod words;
+#[cfg(verus_keep_ghost)]
+mod zero;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;

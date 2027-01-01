@@ -187,7 +187,7 @@ impl Table {
         ensures
             r.plan == plan && r.columns.known() == Map::<Text, Column>::empty(),
             !r.closed && r.clock is Own && r.arrival,
-            r.order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && reads(keys@[0].0, "$time"@),
+            r.order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && reads(keys@[0].0, "$time"@) && keys@[0].0.formal() == super::pins::field_json("$time"@),
     )]
     pub(super) fn events(plan: Plan) -> Self {
         Self {
@@ -475,15 +475,6 @@ impl Table {
         self
     }
 
-    /// Whether it is known that it has this column.
-    // unproved(pending #5244)
-    pub(super) fn knows(&self, name: &str) -> bool {
-        match &self.listed {
-            Some(listed) => listed.iter().any(|n| n == name),
-            None => self.closed && self.columns.contains_key(name),
-        }
-    }
-
     /// Whether every column is known by name, but for some that begin with `_`.
     // unproved(pending #5244)
     pub(super) fn is_known(&self) -> bool {
@@ -493,6 +484,38 @@ impl Table {
 
 #[verus_verify]
 impl Table {
+    /// Whether it is known that it has this column: a search lists it, or the table has no other
+    /// columns than those it knows, and this is one.
+    #[verus_spec(r =>
+        ensures
+            r == match self.listed {
+                Some(listed) => exists|i: int| 0 <= i < listed@.len() && (#[trigger] listed@[i])@ == name@,
+                None => self.closed && self.columns.known().contains_key(name@),
+            },
+    )]
+    pub(super) fn knows(&self, name: &str) -> bool {
+        let Some(listed) = &self.listed else {
+            return self.closed && self.columns.contains_key(name);
+        };
+        let listed = super::flattened::as_slice(listed);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= listed@.len(),
+                self.listed matches Some(all) && all@ == listed@,
+                forall|k: int| 0 <= k < i ==> (#[trigger] listed@[k])@ != name@,
+            decreases listed@.len() - i,
+        ))]
+        while i < listed.len() {
+            if listed[i].as_str() == name {
+                proof! { assert(listed@[i as int]@ == name@); }
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// The order it runs in, for the node that reads it.
     #[verus_spec(r =>
         ensures

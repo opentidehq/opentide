@@ -12,7 +12,8 @@
 //! are what `outcome` makes of its lines and the filters what `condition` makes of its own.
 //!
 //! Where the joins of a query are plain ([`joins_plainly`]), the plan also says what its joined rows
-//! are made of ([`is_joined_up`]), from which `yaral::tied` has what the lemmas here take as a
+//! are made of ([`is_joined_up`]: the joins of its inputs, or the rows of the one that it has,
+//! [`lone_as`]), from which `yaral::tied` has what the lemmas here take as a
 //! premise of the lowering (`comes_before`, `are_conditions`).
 //!
 //! Left out: a query with the box for windows without events beside it (`Whole::beside`), and
@@ -40,8 +41,8 @@ use super::found_events::{events_ask, events_found, lemma_events_found};
 use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_groups};
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, is_by_events};
-use super::grouping::{are_keys, names_of};
-use super::joins::{all_there, events_sized, joined_as, pivot_of};
+use super::grouping::{are_keys, are_said, names_of};
+use super::joins::{all_there, events_at, events_sized, input_over, joined_as, may_time, pivot_of};
 use super::kept_once::{
     are_kept_ids, events_stand, is_once, lemma_events_once, lemma_first_behind, lemma_ids_kept,
     reads_ids, those_met,
@@ -51,11 +52,12 @@ use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::linked::Chained;
 use super::meaning::stages::after::Found;
 use super::meaning::stages::events::{Ctx as Pages, Member};
-use super::meaning::stages::groups::{Group, Span};
+use super::meaning::stages::groups::{Group, Span, window_of};
 use super::page::{rows_fit, same_picked};
 use super::paired::{Link, spine};
 use super::plans::{
     are_behind, are_gathered, are_steps, ends_there, has_copies, keeps_once, only_filters,
+    zeros_put,
 };
 use super::query::{Events, Outcomes, Window, WindowKind};
 use super::steps::is_over;
@@ -116,6 +118,7 @@ pub(super) open spec fn is_whole(
             == w.seconds,
         None => of.bounds is None,
     }
+    &&& of.bounds matches Some((first, _, _)) ==> reads_time(of.l, first)
     &&& of.beside ==> (window matches Some(w) && w.kind is Tumbling)
     &&& of.beside || are_gathered(
         of.l,
@@ -136,7 +139,19 @@ pub(super) open spec fn is_whole(
         of.counted,
     )
     &&& keys is None ==> of.counted.len() == 0
+    &&& of.l.counts@.len() == 0
+    &&& forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@)
     &&& are_behind(j, of.mid, of.steps)
+}
+
+/// Whether an input is one with a time, where some input is of events (`Lowering::timed_first`).
+pub(super) open spec fn reads_time(l: Lowering, first: int) -> bool {
+    forall|i: int| 0 <= i < l.inputs@.len() && #[trigger] events_at(l, i) ==> may_time(l, first)
+}
+
+/// Whether a column is that of the count of a `#` variable, by the `$` before its name.
+pub(super) open spec fn of_count(name: Text) -> bool {
+    name.len() > 0 && name[0] == '$'
 }
 
 /// Whether the box for the windows without events stands beside the groups only where the window
@@ -179,7 +194,37 @@ pub(super) ghost struct Joining<'a, 's, 'p> {
     pub j: formal::Json,
 }
 
-/// Whether the joins of a query are plain: a rule of several inputs that all have to be there,
+/// Whether a plan is that of the rows of the one input of a query, which nothing joins: its columns
+/// have no variable's name before them.
+pub(super) open spec fn lone_as(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    chain: Chained,
+    links: Seq<Link>,
+) -> bool {
+    &&& links.len() == 1 && chain.len() == 1
+    &&& links[0].var == l.inputs@[chain[0].0 as int].var@
+    &&& exists|base: formal::Json| #[trigger]
+        input_over(l, events, window, chain[0].0 as int, links[0].plan, base)
+}
+
+/// Whether some links are the inputs of a query in the order of the joins, or the one that it has.
+pub(super) open spec fn linked_as(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    chain: Chained,
+    links: Seq<Link>,
+) -> bool {
+    if l.inputs@.len() == 1 {
+        lone_as(l, events, window, chain, links)
+    } else {
+        joined_as(l, events, window, chain, links)
+    }
+}
+
+/// Whether the joins of a query are plain: a rule of inputs that all have to be there,
 /// with no condition on several of them but keys, no window before or after an event, and nothing
 /// behind its `condition`.
 pub(super) open spec fn joins_plainly(
@@ -192,7 +237,7 @@ pub(super) open spec fn joins_plainly(
     &&& ends_there(query)
     &&& proved_in(l)
     &&& all_there(l)
-    &&& l.inputs@.len() > 1
+    &&& l.inputs@.len() > 0
     &&& events_sized(l, events)
     &&& events.wheres@.len() == 0
     &&& window matches Some(w) ==> pivot_of(w.kind) is None
@@ -210,6 +255,7 @@ pub(super) open spec fn is_joined_up(
     grouped: bool,
 ) -> bool {
     &&& only_filters(events, join.last)
+    &&& zeros_put(l, query, events, join.last)
     &&& grows(l, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.tail.len() == 0
@@ -218,7 +264,7 @@ pub(super) open spec fn is_joined_up(
         0 <= a < join.chain.len() ==> (#[trigger] join.chain[a]).0 < l.inputs@.len()
             && join.chain[a].1@.len() == 0
     &&& forall|k: usize| k < l.inputs@.len() ==> #[trigger] is_joined(join.chain, k)
-    &&& joined_as(join.l, join.last, window, join.chain, join.links)
+    &&& linked_as(join.l, join.last, window, join.chain, join.links)
     &&& spine(join.j, join.links, join.links.len() as int)
     &&& if grouped {
         of.from == join.j || says_values(of.l, query)
@@ -462,12 +508,15 @@ pub(super) proof fn lemma_whole_groups(
         says_plan(whole.mid, p),
         w.env == ctx.base.env,
         !is_by_events(ctx),
+        window_of(ctx.query) is Some ==> window is Some,
     ensures
         are_behind(j, whole.mid, whole.steps),
         are_steps(whole.then, whole.steps, false, whole.tail, whole.counted),
         are_keys(whole.l, keys, whole.bounds, r.0),
+        are_said(r.0),
         says_plan(whole.from, r.1),
         within(r.2, at),
+        table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,
         table(w, r.1, r.2) matches Ok(rows) ==> forall|
             windows: Seq<Option<Span>>,
             members: Seq<Member>,
@@ -511,6 +560,9 @@ pub(super) proof fn lemma_whole_groups(
     hide(are_steps);
     hide(are_behind);
     hide(is_whole);
+    assert(window is Some ==> whole.bounds is Some) by {
+        reveal(is_whole);
+    }
     lemma_parts(whole, j, keys, window, outcomes, filters);
     lemma_gathered_groups(
         steps,

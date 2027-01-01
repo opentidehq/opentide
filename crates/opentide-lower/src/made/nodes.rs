@@ -649,6 +649,65 @@ pub proof fn lemma_source_plain(j: formal::Json, name: formal::Json, p: means::P
     lemma_source_says(j, p);
 }
 
+/// An object has what is under the name of one of its members.
+proof fn lemma_member_there(of: Seq<(Seq<char>, formal::Json)>, i: int)
+    requires
+        0 <= i < of.len(),
+    ensures
+        member(of, of[i].0) is Some,
+    decreases of.len(),
+{
+    if of.last().0 != of[i].0 {
+        assert(of.drop_last()[i] == of[i]);
+        lemma_member_there(of.drop_last(), i);
+    }
+}
+
+/// A `source` with one name is read.
+pub proof fn lemma_source_is_read(j: formal::Json, name: Seq<char>) -> (p: means::Plan)
+    requires
+        is_node(j, "source"@, seq![("name"@, formal::Json::Str(name))]),
+        name.len() > 0,
+    ensures
+        says_plan(j, p),
+{
+    letters!["node" "name" "clock" "window" "source"];
+    let all = seq![("node"@, formal::Json::Str("source"@)), ("name"@, formal::Json::Str(name))];
+    assert(seq![("node"@, formal::Json::Str("source"@))] + seq![("name"@, formal::Json::Str(name))]
+        =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    reveal(says_plan);
+    reveal(form::plan_form);
+    reveal(form::source_form);
+    reveal_with_fuel(readers, 2);
+    letters!["at" "via" "written"];
+    let names = seq!["node"@, "name"@, "clock"@, "window"@];
+    let more = names + seq!["at"@, "via"@, "written"@];
+    assert(more[0] == "node"@ && more[1] == "name"@);
+    assert(all[0].0 == "node"@ && all[1].0 == "name"@);
+    assert(form::only(j, names)) by {
+        reveal(form::only);
+        reveal(form::exactly);
+        assert(more.contains(more[0]) && more.contains(more[1]));
+        if let formal::Json::Object(of) = j {
+            assert forall|i: int| 0 <= i < of.len() implies more.contains((#[trigger] of[i]).0) by {
+                lemma_member_there(of, i);
+                let key = of[i].0;
+                assert(get(j, key) is Some);
+                if key != "node"@ && key != "name"@ {
+                    assert(get(j, key) is None);
+                }
+            }
+        }
+        assert(get(j, "at"@) is None && get(j, "via"@) is None && get(j, "written"@) is None);
+    }
+    let found = (readers(1).plan)(j);
+    assert(found is Some);
+    found->0
+}
+
 /// A `source` with a name and a window is read as its names, by an event's time, over that window.
 pub proof fn lemma_source_windowed(
     j: formal::Json,
@@ -1665,20 +1724,20 @@ proof fn lemma_agg_shift(j: formal::Json, a: means::Agg, word: Seq<char>, n: u32
     reveal(form::agg);
 }
 
-/// An aggregate is read as the one it was made of, also with a filter or an
-/// estimate put in it since.
+/// An aggregate is read as the one it was made of, also with a filter, an estimate
+/// or what it reads of a list put in it since.
 pub proof fn lemma_agg(name: Seq<char>, of: Agg, j: formal::Json, a: means::Agg)
     requires
         form::agg(j) == Some(a),
         forall|k: Seq<char>|
-            k != "where"@ && k != "estimate"@ ==> #[trigger] get(j, k) == get(
+            k != "where"@ && k != "estimate"@ && k != "elements"@ ==> #[trigger] get(j, k) == get(
                 aggregate_json(name, of),
                 k,
             ),
     ensures
         agg_says(of, a),
 {
-    letters!["agg" "over" "one" "p" "method" "offset" "where" "estimate"];
+    letters!["agg" "over" "one" "p" "method" "offset" "where" "estimate" "elements"];
     lemma_agg_members(name, of);
     let word = of.says().0;
     assert(get(j, "agg"@) == Some(formal::Json::Str(word)));

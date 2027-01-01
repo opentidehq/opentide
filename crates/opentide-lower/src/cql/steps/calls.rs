@@ -4,6 +4,9 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod branches;
+mod collects;
+#[cfg(verus_keep_ghost)]
+mod collects_all;
 mod distinct;
 mod either;
 mod ends;
@@ -11,6 +14,7 @@ mod exists;
 mod group_counts;
 mod group_functions;
 mod groups;
+mod included;
 mod joined;
 mod latest;
 mod lists;
@@ -18,9 +22,11 @@ mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod sums;
 mod tables;
 mod ungrouped;
 mod unmatched;
+mod usual_words;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
@@ -70,7 +76,7 @@ use super::super::stages::Event;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::Events;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::boxes::{any_events, left_open};
+use super::super::stages::read::boxes::{all_box, left_open};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::branches::{case_means, match_means};
 #[cfg(verus_keep_ghost)]
@@ -877,8 +883,8 @@ impl Lowerer<'_> {
             Called::Broken => {
                 self.opaque(flow, at, "=~", Why::Unsupported);
                 proof! {
-                    lemma_behind_closed(was, any_events());
-                    assert(shorthand_means(query, before, *field, *called, depth, any_events(), flow.cols.layout()));
+                    lemma_behind_closed(was, all_box("=~"@));
+                    assert(shorthand_means(query, before, *field, *called, depth, all_box("=~"@), flow.cols.layout()));
                 }
             }
         }
@@ -947,12 +953,15 @@ impl Lowerer<'_> {
                 Why::Unresolved
             };
             let of = self.boxed_as(call, why, &flow.cols);
+            proof_decl! { let ghost s = all_box(of.name@); }
             self.boxed_step(flow, at, of, BoxRows::Any);
             proof! {
-                assert(left_open(BoxRows::Any, None) == any_events());
-                lemma_behind_closed(was, any_events());
-                assert(run_says(0, query, before, *call, depth, any_events(), flow.cols.layout()));
-                lemma_run_means(0, query, before, *call, depth, any_events(), flow.cols.layout());
+                assert(is_box(s)) by {
+                    assert(s == left_open(of.name@, BoxRows::Any, None::<Set<Seq<char>>>));
+                }
+                lemma_behind_closed(was, s);
+                assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
+                lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
             }
             return;
         }
@@ -1015,6 +1024,7 @@ impl Lowerer<'_> {
                 if !self.define_step(call, flow, at)
                     && !self.join_step(call, flow, at)
                     && !self.matched_step(call, flow, at)
+                    && !self.included_step(call, flow, at)
                 {
                     self.join_entry(call, flow, at);
                 }
@@ -1184,9 +1194,9 @@ impl Lowerer<'_> {
         proof_decl! { let ghost was = flow.may(); }
         self.box_call(call, flow, at);
         proof! {
-            let (rows, fields) = choose|rows: BoxRows, fields: Option<Set<Text>>|
-                flow.may() == behind(was, #[trigger] left_open(rows, fields));
-            let s = left_open(rows, fields);
+            let (name, rows, fields) = choose|name: Text, rows: BoxRows, fields: Option<Set<Text>>|
+                flow.may() == behind(was, #[trigger] left_open(name, rows, fields));
+            let s = left_open(name, rows, fields);
             lemma_behind_closed(was, s);
             assert(is_box(s) && flow.may() == behind(was, s));
         }
@@ -1234,8 +1244,8 @@ impl Lowerer<'_> {
         if !written {
             self.opaque(flow, at, call.name.as_str(), Why::Unsupported);
             proof! {
-                lemma_behind_closed(was, any_events());
-                assert(test_means(query, before, *call, false, depth, any_events(), flow.cols.layout()));
+                lemma_behind_closed(was, all_box(call.name@));
+                assert(test_means(query, before, *call, false, depth, all_box(call.name@), flow.cols.layout()));
             }
             return;
         }
@@ -1399,7 +1409,7 @@ impl Lowerer<'_> {
         while i < call.args.len() {
             proof_decl! {
                 let ghost (may, cols) = (flow.may(), flow.cols.layout());
-                let ghost mut one: Stage = any_events();
+                let ghost mut one: Stage = all_box("eval"@);
                 let ghost mut less: nat = 0;
             }
             let (name, arg) = &call.args[i];
@@ -1431,7 +1441,7 @@ impl Lowerer<'_> {
                         self.opaque(flow, at, "eval", Why::Unsupported);
                         proof! {
                             lemma_behind_closed(may, one);
-                            assert(left_open(BoxRows::Any, None) == any_events());
+                            assert(one == left_open("eval"@, BoxRows::Any, None::<Set<Seq<char>>>));
                             assert(is_box(one));
                         }
                     }
@@ -1546,11 +1556,13 @@ impl Lowerer<'_> {
         }
         self.opaque(flow, at, ":=", Why::Unsupported);
         proof! {
-            lemma_behind_closed(was, any_events());
-            assert(left_open(BoxRows::Any, None) == any_events());
-            assert(is_box(any_events()));
-            assert(assign_says(0, query, before, *assignment, depth, any_events(), flow.cols.layout()));
-            lemma_assign_means(0, query, before, *assignment, depth, any_events(), flow.cols.layout());
+            let s = all_box(":="@);
+            lemma_behind_closed(was, s);
+            assert(is_box(s)) by {
+                assert(s == left_open(":="@, BoxRows::Any, None::<Set<Seq<char>>>));
+            }
+            assert(assign_says(0, query, before, *assignment, depth, s, flow.cols.layout()));
+            lemma_assign_means(0, query, before, *assignment, depth, s, flow.cols.layout());
         }
     }
 

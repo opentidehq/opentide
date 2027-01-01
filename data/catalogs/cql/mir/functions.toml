@@ -1141,7 +1141,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-sort.ht
 [[row]]
 of = "function"
 names = ["split"]
-code = "a row for each element, with its place in `_index`. An array of objects is a box: its elements are fields such as `a[0].b`, and no node says how many of them an event has; so is an empty `field`. `strip=true` is a box: the page has no example of the names that it leaves"
+code = "a row for each element, with its place in `_index`. An element that is an object is fields such as `a[0].b`, whose names no node can ask for. So the elements are counted: a copy of the row keeps the array's fields alone and loses those of one element after another, and the event has each element that leaves fewer values. After a `parseJson()` those of the JSON count too. A call is a box where the query names a field or an array of an element. Where all columns are shown, or an element of the array is read after it, an event with a field inside an element asks the box `split`: its rows have that field as `a.b` or `a[1]`, which the module's do not. What an array of more than 16 elements splits into is open. An empty `field`, or one that ends in `[]`, is a box. `strip=true` is a box: the page has no example of the names that it leaves"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-split.html"
 
@@ -1191,7 +1191,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-subnet.
 [[row]]
 of = "function"
 names = ["sum"]
-code = "the sum aggregate over the values that are numbers"
+code = "the sum aggregate over the values that are numbers; a sum of whole numbers past 64 bits is the one of their reals"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sum.html"
 

@@ -335,7 +335,7 @@ proof fn lemma_joins_none(
 }
 
 /// One more row, of each of its keys.
-proof fn lemma_joins_all(
+pub(super) proof fn lemma_joins_all(
     before: Groups,
     of: spec_fn(Seq<Key>) -> Seq<int>,
     good: spec_fn(Seq<Value>) -> bool,
@@ -669,7 +669,7 @@ proof fn lemma_items_all(
 }
 
 /// What each value of a row gives, where each gives one.
-proof fn lemma_each_item(f: spec_fn(int) -> Fate<Seq<Item>>, all: Seq<Item>, n: nat)
+pub(super) proof fn lemma_each_item(f: spec_fn(int) -> Fate<Seq<Item>>, all: Seq<Item>, n: nat)
     requires
         n <= all.len(),
         forall|j: int|
@@ -718,9 +718,12 @@ proof fn lemma_each_rows(
 }
 
 /// What an aggregate reads of a row, as `items_of` has it.
-spec fn items_step(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> spec_fn(int) -> Fate<
-    Seq<Item>,
-> {
+pub(super) open spec fn items_step(
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    at: Scope,
+) -> spec_fn(int) -> Fate<Seq<Item>> {
     |k: int|
         {
             let here = at.on(rows[k] as nat, table[rows[k]].row);
@@ -742,9 +745,12 @@ spec fn items_step(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> s
 }
 
 /// The item of one value.
-spec fn item_step(order: Option<Seq<By>>, here: Scope, values: Seq<Value>, row: int) -> spec_fn(
-    int,
-) -> Fate<Seq<Item>> {
+pub(super) open spec fn item_step(
+    order: Option<Seq<By>>,
+    here: Scope,
+    values: Seq<Value>,
+    row: int,
+) -> spec_fn(int) -> Fate<Seq<Item>> {
     |j: int|
         match order {
             None => Ok(seq![Item { value: values[j], row, place: Seq::empty() }]),
@@ -756,7 +762,7 @@ spec fn item_step(order: Option<Seq<By>>, here: Scope, values: Seq<Value>, row: 
 }
 
 /// `items_of`, by its steps.
-proof fn lemma_items_steps(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope)
+pub(super) proof fn lemma_items_steps(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope)
     ensures
         items_of(a, table, rows, at) == each_row(rows.len(), items_step(a, table, rows, at)),
 {
@@ -916,7 +922,7 @@ proof fn lemma_items_read(
 }
 
 /// Sorting gives the same items, none after a later one.
-proof fn lemma_sorted_bag<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
+pub(super) proof fn lemma_sorted_bag<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
     requires
         forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
         forall|a: T, b: T, c: T|
@@ -1380,6 +1386,34 @@ pub open spec fn each_told(
         ) matches Ok(v) && told(k, table, members, v))
 }
 
+/// The same of the rows of one table, where the node picks their order at one place.
+#[verifier::opaque]
+pub open spec fn each_told_at(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    at: Scope,
+    good: spec_fn(Record) -> bool,
+    table: Table,
+    turn: Site,
+    told: Told,
+) -> bool {
+    forall|k: int, members: Seq<int>, here: Scope|
+        0 <= k < aggs.len() && within(here, at) && all_in(table, members, good) ==> (
+        #[trigger] aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, aggs[k]),
+            table,
+            members,
+            turn,
+            here,
+        ) matches Ok(v) && told(k, table, members, v))
+}
+
+/// Where a `group` picks the order of its rows.
+pub open spec fn group_turn(at: Scope) -> Site {
+    at.part(9).part(3).site
+}
+
 /// Whether a row is that of a group: its keys, and what each aggregate says of its rows.
 pub open spec fn is_group_row(
     table: Table,
@@ -1412,7 +1446,7 @@ proof fn lemma_row_of(
     here: Scope,
 ) -> (said: Seq<Value>)
     requires
-        each_told(w, aggs, at, good, told),
+        each_told_at(w, aggs, at, good, table, turn, told),
         within(here, at),
         all_in(table, members, good),
     ensures
@@ -1429,7 +1463,7 @@ proof fn lemma_row_of(
 {
     reveal(opentide_semantics::meaning::aggs);
     reveal(opentide_semantics::meaning::agg);
-    reveal(each_told);
+    reveal(each_told_at);
     let made = opentide_semantics::meaning::aggs(w, aggs);
     let n = aggs.len();
     let f = |i: int| aggregate(w.env, made[i], table, members, turn, here);
@@ -1591,7 +1625,7 @@ pub proof fn lemma_repeated_group(
                 within(here, at) && good(here.row) && 0 <= k < keys.terms.len()
                     ==> #[trigger] gives(w, keys.terms[k], here, values(here.row)[k])
             &&& forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len()
-            &&& each_told(w, aggs, at, good, told)
+            &&& each_told_at(w, aggs, at, good, rows, group_turn(at), told)
         },
         table(w, *p->Group_input, at.part(0)) == Ok::<Table, Stop>(rows),
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
@@ -1737,7 +1771,7 @@ proof fn lemma_group_table(
     groups: Seq<Group>,
 )
     requires
-        each_told(w, aggs, at, good, told),
+        each_told_at(w, aggs, at, good, rows, top.part(3).site, told),
         within(top, at),
         forall|g: int|
             0 <= g < groups.len() ==> all_in(rows, (#[trigger] groups[g]).rows, good)

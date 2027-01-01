@@ -74,7 +74,7 @@ use super::super::stages::read::aggregates::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, count_reading, gathered, select_last_read,
+    Reading, alone, called_reading, collect_read, count_reading, gathered, select_last_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
@@ -127,6 +127,40 @@ pub(in crate::cql) fn grouped_columns() -> Columns {
 }
 
 verus! {
+
+/// A call of `collect` is read as [`collect_read`] says, and is none of the calls that have
+/// a meaning of their own in an entry.
+proof fn lemma_collect_called(layout: Layout, call: Call, depth: nat)
+    requires
+        call.name@ == "collect"@,
+    ensures
+        call.name@ != "count"@,
+        call.name@ != "appendAggregation"@,
+        call.name@ != "percentile"@,
+        one_field_of(call.name@) is None,
+        called_reading(layout, call.name@, args_of(call), call.stray, depth) == collect_read(
+            args_of(call),
+            call.stray,
+        ),
+{
+    reveal_strlit("count");
+    reveal_strlit("sum");
+    reveal_strlit("avg");
+    reveal_strlit("min");
+    reveal_strlit("max");
+    reveal_strlit("stats");
+    reveal_strlit("range");
+    reveal_strlit("stdDev");
+    reveal_strlit("percentile");
+    reveal_strlit("collect");
+    reveal_strlit("appendAggregation");
+    assert("collect"@.len() == 7 && "collect"@[0] == 'c');
+    assert("count"@.len() == 5);
+    assert(call.name@ != "count"@ && call.name@ != "avg"@);
+    assert(call.name@ != "min"@ && call.name@ != "max"@);
+    assert(one_field_of(call.name@) is None);
+    reveal_with_fuel(called_reading, 2);
+}
 
 /// A call of `selectLast` is read as [`select_last_read`] says, and is none of the calls that
 /// have a meaning of their own in an entry.
@@ -951,6 +985,7 @@ impl Lowerer<'_> {
                 (aggregate_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn aggregate_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! {
             let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
@@ -1025,6 +1060,46 @@ impl Lowerer<'_> {
                 }
                 return;
             }
+        }
+        if call.name.as_str() == "sum" && self.sum_step(call, flow, at) {
+            proof! {
+                reveal_strlit("count");
+                reveal_strlit("sum");
+                reveal_strlit("avg");
+                reveal_strlit("min");
+                reveal_strlit("max");
+                reveal_strlit("appendAggregation");
+                assert("avg"@[0] == 'a' && "sum"@[0] == 's' && "min"@[0] == 'm' && "max"@[0] == 'm');
+                assert("count"@.len() == 5);
+                assert(call.name@ != "appendAggregation"@ && call.name@ != "count"@);
+                reveal_with_fuel(called_reading, 2);
+                assert(one_field_of(call.name@) == Some((OneField::Sum, aggregates::sum_as())));
+                let reading = one_field_read(OneField::Sum, aggregates::sum_as(), args_of(*call), call.stray)->Some_0;
+                assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == Some(reading));
+                let s = alone(reading);
+                assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                assert(flow.may() == flow::behind(was, s));
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
+        }
+        if call.name.as_str() == "collect" && self.collect_step(call, flow, at) {
+            proof! {
+                reveal_strlit("count");
+                reveal_strlit("sum");
+                reveal_strlit("avg");
+                reveal_strlit("min");
+                reveal_strlit("max");
+                reveal_strlit("collect");
+                reveal_strlit("appendAggregation");
+                lemma_collect_called(layout, *call, depth);
+                let reading = collect_read(args_of(*call), call.stray)->Some_0;
+                let s = alone(reading);
+                assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                assert(flow.may() == flow::behind(was, s));
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
         }
         if self.stats_list_step(call, flow) {
             proof! {

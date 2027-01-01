@@ -1,9 +1,14 @@
 //! `parse` and `parse-where` (#5243): the lowering of a stage that reads columns out of a text
 //! makes the rows that KQL's meaning allows.
 //!
-//! What is covered is a pattern of texts, `*`s and columns of a text, over a `string` that
+//! What is covered is a pattern of texts, `*`s and columns of a text, and one with columns
+//! of `long`, `int`, `real`, `bool` and `guid` that `takes_typed` takes, over a `string` that
 //! comes to one outcome at a row, as a column does: the module reads it once for the test
-//! and once for each column. The module keeps the test in a column of its own for a while
+//! and once for each column. Of a pattern with typed columns that is said of rows whose text
+//! is sure (`is_sure`), under the two premises of [`converts_alike`] and under `token_blind`.
+//! Nothing is said of a row that is not sure (that it gets a box is not proved), of
+//! `kind=relaxed`, of `datetime` and `timespan`, or of a text behind a typed column that
+//! starts with a letter. The module keeps the test in a column of its own for a while
 //! ([`hidden`]), so the rows may have none of that name, and what is read may not change by it.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -12,40 +17,60 @@
 use super::staged::typed_split;
 use opentide_semantics::env::{Fate, Scope, Site, Stop, Table as Tuples, Tuple, as_map, each_row};
 use opentide_semantics::json as formal;
+use opentide_semantics::lazy::{
+    Bit, Kind, is_decimal, is_first, lemma_captured, meets, reaches, signs,
+};
 use opentide_semantics::meaning::{World, table, term};
 use opentide_semantics::module as means_as;
 use opentide_semantics::nodes::{names_it, staying};
 use opentide_semantics::truth::Truth;
+use opentide_semantics::unicode::unicode_space;
 use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over, with};
 use vstd::prelude::*;
 
 use super::Kql;
 use super::extended::{bared, lemma_bare_each, lemma_set_fits};
 use super::frame::{
-    asked, covered, goes_on, had_room, is_converted, known, means_term, walks_term,
+    asked, covered, goes_on, had_room, is_converted, known, lemma_given_here, means_term,
+    walks_term,
 };
 use super::meaning::tables::on_row;
 use super::meaning::tables::parsed::{
-    as_declared, has_match, is_match, parse_at, parse_rows, parses, piece_columns, read_nothing,
-    read_piece, sets_piece, sets_read, with_pieces,
+    as_declared, has_match, is_cut, is_match, may_stop, parse_at, parse_rows, parses,
+    piece_columns, scans, sets_piece, sets_read, takes, texts_from, white_alone, with_pieces,
+    without_sign,
 };
 use super::meaning::tables::rows::{picks, row_by_row, set_value, then};
 use super::meaning::tables::shapes::set_columns;
 use super::meaning::texts::text_of as meant;
-use super::meaning::values::asks;
+use super::meaning::values::{
+    asks, by_box, by_row, converted as value_converted, expressed, row_for, type_name,
+};
 use super::meaning::{Asked, Tabled, constant, found, type_of, value};
 use super::narrowed::lemma_one_each;
 use super::parse::names_texts;
 use super::patterned::{
-    all_plain, fate, fitting, holds_columns, lemma_captures, lemma_last_piece, lemma_tests, named,
-    pattern_of, taken, taken_of, takes_group, tests_fit, truth,
+    all_plain, bits_from, column_types, fate, fitting, holds_columns, is_closed, is_plain,
+    lemma_captures, lemma_last_piece, lemma_plain_types, lemma_prefix, lemma_tests,
+    lemma_types_named, named, pattern_of, scan_bits, taken, taken_of, takes_group, tests_fit,
+    truth,
 };
 use super::renamed::lemma_all_there;
 use super::scalar::Row;
+use super::scanned::{
+    all_scannable, behind, is_typed, lemma_one, off, pieces, plain, pre_of, token_blind, token_of,
+    type_of_piece,
+};
 use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, lemma_fits,
     reads_table, runs, sees, stands, walks_stage,
+};
+use super::sure::{
+    all_covered, all_fated, all_given, given, is_sure, lemma_fated_alike, lemma_name_column,
+    lemma_name_there, lemma_picked_over, lemma_plain_sure, lemma_row_made, lemma_sure_tests,
+    lemma_tells_plain, none_lettered, picked_row, plain_tokens, row_made, takes_typed, tells_given,
+    texts_picked,
 };
 use super::texts::reads::lemma_text_worth;
 use super::tree::{Does, Expr, Parse, Piece, Says, Stage};
@@ -55,6 +80,7 @@ use crate::esql::value::doubled;
 use crate::form::{Plan, Predicate, Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{cases_say, each as each_name, each_pair, says, says_plan, says_term};
+use crate::profile::RowsSay;
 use crate::told::applied::{
     lemma_column_there, lemma_filter_in_order, lemma_less_map, lemma_same_columns,
     lemma_with_in_order, lemma_with_map, less,
@@ -63,12 +89,14 @@ use crate::told::exact::{comes_to, heard, lemma_filter_comes_on, lemma_wider, ma
 use crate::told::outcomes::drafts::{
     lemma_bool_worth_any, lemma_choose_worth_any, lemma_wider_worth_any,
 };
+use crate::told::outcomes::in_order as in_turn;
 use crate::told::outcomes::{
     self, Comes, chooses, chosen, comes, just, lemma_truth_of_comes, told_truth, told_value,
     worth_any,
 };
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 use crate::told::{alike, lemma_each};
+use opentide_semantics::env::each;
 
 verus! {
 
@@ -117,29 +145,102 @@ pub(in crate::kql) open spec fn all_apart(names: Seq<Text>) -> bool {
     &&& forall|i: int| 0 <= i < names.len() ==> doubled(#[trigger] names[i]) == names[i]
 }
 
-/// Whether a pattern is covered, whatever is read.
-pub(in crate::kql) open spec fn is_simple(p: Parse) -> bool {
+/// The patterns that the code is proved to lower: all that is covered, but for one with a
+/// typed column before a letter of another script.
+pub(in crate::kql) open spec fn takes_pattern(parts: Seq<Piece>, relaxed: bool) -> bool {
+    all_plain(parts) || none_lettered(parts)
+}
+
+/// Whether the tables are proved for a pattern: any that is covered.
+pub(in crate::kql) open spec fn is_taken(p: Parse) -> bool {
     &&& !p.regex
     &&& p.flags@.len() == 0
     &&& 0 < p.parts@.len() < i64::MAX
-    &&& all_plain(p.parts@)
+    &&& all_covered(p.parts@, p.relaxed)
     &&& all_apart(named(p.parts@))
 }
 
-/// Whether the proof covers a `parse` over the rows of a table: over each that may come, and
-/// over some row at all, for a table may be empty and the walk is the same.
-pub(in crate::kql) open spec fn covers_parse(q: Asked, t: Tabled, p: Parse) -> bool {
-    &&& is_simple(p)
-    &&& p.of matches Some(e) && {
-        &&& exists|row: Record| fits_row(q, t, row) && #[trigger] covers_text(q, t, row, e)
+/// Whether a pattern is covered, whatever is read.
+pub(in crate::kql) open spec fn is_simple(p: Parse) -> bool {
+    &&& is_taken(p)
+    &&& takes_pattern(p.parts@, p.relaxed)
+}
+
+/// What a pattern with typed columns asks of a row, for the tokens that its columns can take:
+/// its conversion comes to the same on the marked row as on the row, for the module reads it
+/// there and KQL says it of the row; and the row's text does not stop the run, for the module
+/// marks every row before it converts any, so a later row's stop would come first.
+pub(in crate::kql) open spec fn converts_alike(
+    q: Asked,
+    t: Tabled,
+    row: Record,
+    e: Expr,
+    parts: Seq<Piece>,
+) -> bool {
+    all_plain(parts) || {
+        &&& text_at(q, t, row, e) matches Err(stop) ==> stop is Row
+        &&& forall|i: int, tok: Text, fits: bool|
+            #![trigger is_typed(parts, i), scans(type_of_piece(parts, i), tok), marked(row, fits)]
+            is_typed(parts, i) && scans(type_of_piece(parts, i), tok) ==> value_converted(
+                on_row(q, t, marked(row, fits)),
+                just(Value::Str(tok)),
+                Type::Str,
+                type_of_piece(parts, i),
+            ) == value_converted(
+                on_row(q, t, row),
+                just(Value::Str(tok)),
+                Type::Str,
+                type_of_piece(parts, i),
+            )
+    }
+}
+
+/// A row of which the stage is covered.
+pub(in crate::kql) open spec fn covers_row(
+    q: Asked,
+    t: Tabled,
+    row: Record,
+    e: Expr,
+    p: Parse,
+) -> bool {
+    &&& covers_text(q, t, row, e)
+    &&& text_at(q, t, row, e) matches Ok(v) ==> is_sure(p.parts@, meant(v))
+    &&& converts_alike(q, t, row, e, p.parts@)
+}
+
+/// Of `string` columns that is no more than that its text is covered.
+pub(in crate::kql) proof fn lemma_plain_alike(q: Asked, t: Tabled, row: Record, e: Expr, p: Parse)
+    requires
+        all_plain(p.parts@),
+    ensures
+        converts_alike(q, t, row, e, p.parts@),
+        covers_row(q, t, row, e, p) == covers_text(q, t, row, e),
+{
+    if text_at(q, t, row, e) matches Ok(v) {
+        lemma_plain_sure(p.parts@, meant(text_at(q, t, row, e)->Ok_0));
+    }
+}
+
+/// Each row that may come, and some row at all, for a table may be empty and the walk is the
+/// same.
+pub(in crate::kql) open spec fn covers_rows(q: Asked, t: Tabled, p: Parse) -> bool {
+    p.of matches Some(e) && {
+        &&& exists|row: Record| fits_row(q, t, row) && #[trigger] covers_row(q, t, row, e, p)
         &&& forall|rows: Seq<Record>, i: int|
-            (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len() ==> covers_text(
+            (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len() ==> covers_row(
                 q,
                 t,
                 #[trigger] rows[i],
                 e,
+                p,
             )
     }
+}
+
+/// Whether the proof covers a `parse` over the rows of a table.
+pub(in crate::kql) open spec fn covers_parse(q: Asked, t: Tabled, p: Parse) -> bool {
+    &&& is_simple(p)
+    &&& covers_rows(q, t, p)
 }
 
 /// What the text comes to at a row.
@@ -158,33 +259,8 @@ pub(in crate::kql) open spec fn fits_at(
     text_at(q, t, row, e) matches Ok(v) && has_match(meant(v), p.parts@, p.relaxed)
 }
 
-// ------------------------------------------------------------------ the row that is made
-/// A row with the columns of the first `n` pieces, each what the expression takes of a text.
-pub(in crate::kql) open spec fn filled(parts: Seq<Piece>, s: Text, row: Record, n: nat) -> Record
-    decreases n,
-{
-    if 0 < n <= parts.len() {
-        let before = filled(parts, s, row, (n - 1) as nat);
-        match parts[n - 1] {
-            Piece::Column(name, _, _) => with(
-                before,
-                name@,
-                Value::Str(taken(parts, named(parts.take(n - 1)).len() as int, s)),
-            ),
-            _ => before,
-        }
-    } else {
-        row
-    }
-}
-
-/// The same columns, one for each name.
-pub(in crate::kql) open spec fn columns_taken(parts: Seq<Piece>, s: Text, n: nat) -> Record {
-    Seq::new(n, |k: int| (named(parts)[k], Value::Str(taken(parts, k, s))))
-}
-
 /// The names of the first pieces are the first names.
-proof fn lemma_first_names(parts: Seq<Piece>, n: int)
+pub(in crate::kql) proof fn lemma_first_names(parts: Seq<Piece>, n: int)
     requires
         0 <= n <= parts.len(),
     ensures
@@ -205,41 +281,13 @@ proof fn lemma_first_names(parts: Seq<Piece>, n: int)
     }
 }
 
-/// It is what a `map` of them makes.
-proof fn lemma_filled_over(parts: Seq<Piece>, s: Text, row: Record, n: nat)
-    requires
-        n <= parts.len(),
-    ensures
-        filled(parts, s, row, n) == over(
-            row,
-            columns_taken(parts, s, named(parts.take(n as int)).len()),
-        ),
-    decreases n,
-{
-    let all = columns_taken(parts, s, named(parts.take(n as int)).len());
-    if n > 0 {
-        let m = (n - 1) as nat;
-        lemma_filled_over(parts, s, row, m);
-        lemma_last_piece(parts, m as int);
-        lemma_first_names(parts, n as int);
-        let k = named(parts.take(m as int)).len();
-        if let Piece::Column(name, _, _) = parts[n - 1] {
-            assert(all.drop_last() =~= columns_taken(parts, s, k));
-            assert(named(parts.take(n as int))[k as int] == name@);
-            assert(all.last() == (name@, Value::Str(taken(parts, k as int, s))));
-        }
-    } else {
-        assert(parts.take(0).len() == 0);
-        assert(all =~= Seq::empty());
-    }
-}
-
 /// It is what KQL says of the match that the expression finds, or of none, and has its texts.
-proof fn lemma_filled_means(
+proof fn lemma_texts_means(
     q: Asked,
     t: Tabled,
     parts: Seq<Piece>,
     s: Text,
+    relaxed: bool,
     of: Option<Seq<Text>>,
     row: Record,
     n: nat,
@@ -258,18 +306,27 @@ proof fn lemma_filled_means(
                 s,
             ) == of[i],
     ensures
-        with_pieces(q, t, parts, row, of, n, filled(parts, s, row, n)),
+        with_pieces(
+            q,
+            t,
+            parts,
+            relaxed,
+            row,
+            of,
+            n,
+            picked_row(parts, row, texts_picked(parts, s), n),
+        ),
         fits_row(
             q,
             Tabled { columns: piece_columns(t.columns, parts, n), ..t },
-            filled(parts, s, row, n),
+            picked_row(parts, row, texts_picked(parts, s), n),
         ),
     decreases n,
 {
     if n > 0 {
         let m = (n - 1) as nat;
-        lemma_filled_means(q, t, parts, s, of, row, m);
-        let before = filled(parts, s, row, m);
+        lemma_texts_means(q, t, parts, s, relaxed, of, row, m);
+        let before = picked_row(parts, row, texts_picked(parts, s), m);
         assert(super::patterned::is_plain(parts[m as int]));
         if let Piece::Column(name, read, declared) = parts[n - 1] {
             let k = named(parts.take(m as int)).len();
@@ -289,23 +346,21 @@ proof fn lemma_filled_means(
                 Type::Str,
                 v,
             );
-            assert(with_pieces(q, t, parts, row, of, m, before));
-            let got = match of {
-                Some(of) => read_piece(read, of[n - 1]),
-                None => read_nothing(read),
-            };
-            assert(got == v);
+            assert(with_pieces(q, t, parts, relaxed, row, of, m, before));
+            assert(texts_picked(parts, s)[k as int] == v);
+            let got = v;
+            assert(takes(q, parts, relaxed, of, n, got));
             assert(as_declared(q, read, declared, got, v));
-            let out = filled(parts, s, row, n);
+            let out = picked_row(parts, row, texts_picked(parts, s), n);
             assert(out == set_value(t.stored, before, name@, v));
             assert(sets_read(q, t, read, declared, name@, got, before, out));
-            assert(sets_piece(q, t, parts, of, n, before, out));
-            assert(with_pieces(q, t, parts, row, of, n, out));
+            assert(sets_piece(q, t, parts, relaxed, of, n, before, out));
+            assert(with_pieces(q, t, parts, relaxed, row, of, n, out));
         }
     }
 }
 
-/// What the stage makes of a row whose text comes to this.
+/// What the stage makes of a row of `string` columns whose text comes to this.
 pub(in crate::kql) open spec fn made_of(p: Parse, row: Record, f: Fate<Value>) -> Fate<
     Seq<Record>,
 > {
@@ -314,7 +369,7 @@ pub(in crate::kql) open spec fn made_of(p: Parse, row: Record, f: Fate<Value>) -
         Ok(v) => if p.only && !has_match(meant(v), p.parts@, p.relaxed) {
             Ok(Seq::empty())
         } else {
-            Ok(seq![filled(p.parts@, meant(v), row, p.parts@.len())])
+            Ok(seq![picked_row(p.parts@, row, texts_picked(p.parts@, meant(v)), p.parts@.len())])
         },
     }
 }
@@ -337,7 +392,8 @@ proof fn lemma_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text) 
     Seq<Text>,
 ))
     requires
-        is_simple(p),
+        is_taken(p),
+        all_plain(p.parts@),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, row),
         has_match(s, p.parts@, p.relaxed),
@@ -347,12 +403,17 @@ proof fn lemma_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text) 
             q,
             t,
             p.parts@,
+            p.relaxed,
             row,
             Some(r.1),
             p.parts@.len(),
-            filled(p.parts@, s, row, p.parts@.len()),
+            picked_row(p.parts@, row, texts_picked(p.parts@, s), p.parts@.len()),
         ),
-        fits_row(q, more_columns(t, p), filled(p.parts@, s, row, p.parts@.len())),
+        fits_row(
+            q,
+            more_columns(t, p),
+            picked_row(p.parts@, row, texts_picked(p.parts@, s), p.parts@.len()),
+        ),
 {
     let parts = p.parts@;
     lemma_captures(parts, s, p.relaxed);
@@ -366,14 +427,15 @@ proof fn lemma_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text) 
     )->0;
     let (pre, of) = choose|pre: Text, of: Seq<Text>| #[trigger]
         is_match(s, parts, p.relaxed, pre, of) && holds_columns(parts, all[0].groups, of);
-    lemma_filled_means(q, t, parts, s, Some(of), row, parts.len());
+    lemma_texts_means(q, t, parts, s, p.relaxed, Some(of), row, parts.len());
     (pre, of)
 }
 
 /// The same where there is none.
 proof fn lemma_no_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text)
     requires
-        is_simple(p),
+        is_taken(p),
+        all_plain(p.parts@),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, row),
         !has_match(s, p.parts@, p.relaxed),
@@ -382,18 +444,23 @@ proof fn lemma_no_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Tex
             q,
             t,
             p.parts@,
+            p.relaxed,
             row,
             None,
             p.parts@.len(),
-            filled(p.parts@, s, row, p.parts@.len()),
+            picked_row(p.parts@, row, texts_picked(p.parts@, s), p.parts@.len()),
         ),
-        fits_row(q, more_columns(t, p), filled(p.parts@, s, row, p.parts@.len())),
+        fits_row(
+            q,
+            more_columns(t, p),
+            picked_row(p.parts@, row, texts_picked(p.parts@, s), p.parts@.len()),
+        ),
 {
     let parts = p.parts@;
     assert forall|k: int| #[trigger] taken(parts, k, s) == Seq::<char>::empty() by {
         lemma_nothing_taken(parts, s, p.relaxed, k);
     }
-    lemma_filled_means(q, t, parts, s, None, row, parts.len());
+    lemma_texts_means(q, t, parts, s, p.relaxed, None, row, parts.len());
 }
 
 /// The table with the columns of a pattern.
@@ -404,7 +471,8 @@ pub(in crate::kql) open spec fn more_columns(t: Tabled, p: Parse) -> Tabled {
 /// It is what KQL says.
 proof fn lemma_made_means(q: Asked, t: Tabled, p: Parse, row: Record, f: Fate<Value>)
     requires
-        is_simple(p),
+        is_taken(p),
+        all_plain(p.parts@),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, row),
         f matches Ok(v) ==> v is Str,
@@ -441,10 +509,11 @@ proof fn lemma_parses_match(
             q,
             t,
             p.parts@,
+            p.relaxed,
             row,
             Some(of),
             p.parts@.len(),
-            filled(p.parts@, meant(v), row, p.parts@.len()),
+            picked_row(p.parts@, row, texts_picked(p.parts@, meant(v)), p.parts@.len()),
         ),
     ensures
         parses(q, t, p, row, Ok(v), made_of(p, row, Ok(v))),
@@ -453,18 +522,208 @@ proof fn lemma_parses_match(
     let parts = p.parts@;
     assert(meant(v) == s);
     assert(has_match(s, parts, p.relaxed));
-    let out = filled(parts, s, row, parts.len());
+    let out = picked_row(parts, row, texts_picked(parts, s), parts.len());
     let g = made_of(p, row, Ok(v));
     assert(g == Ok::<Seq<Record>, Stop>(seq![out]));
     assert(is_match(s, parts, p.relaxed, pre, of) && with_pieces(
         q,
         t,
         parts,
+        p.relaxed,
         row,
         Some(of),
         parts.len(),
         out,
     ));
+}
+
+// ------------------------------------------------------------------ the values of a row
+/// A row of the columns, each of a value that it may be given, has its texts.
+proof fn lemma_picked_fits(
+    q: Asked,
+    asked_of: Asked,
+    t: Tabled,
+    p: Parse,
+    s: Text,
+    row: Record,
+    values: Seq<Value>,
+    n: nat,
+)
+    requires
+        is_taken(p),
+        t.stored == Map::<Text, Text>::empty(),
+        fits_row(q, t, row),
+        all_given(asked_of, p.parts@, s, values),
+        n <= p.parts@.len(),
+    ensures
+        fits_row(
+            q,
+            Tabled { columns: piece_columns(t.columns, p.parts@, n), ..t },
+            picked_row(p.parts@, row, values, n),
+        ),
+    decreases n,
+{
+    let parts = p.parts@;
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_picked_fits(q, asked_of, t, p, s, row, values, m);
+        if let Piece::Column(name, read, declared) = parts[n - 1] {
+            let k = named(parts.take(m as int)).len() as int;
+            lemma_last_piece(parts, m as int);
+            lemma_first_names(parts, n as int);
+            assert(named(parts)[k] == name@) by {
+                assert(named(parts.take(n as int))[k] == name@);
+            }
+            assert(doubled(name@) == name@);
+            assert(given(asked_of, parts, s, m as int)(Ok(values[k])));
+            if all_plain(parts) {
+                assert(is_plain(parts[m as int]));
+            }
+            assert(read == declared);
+            lemma_set_fits(
+                q,
+                Tabled { columns: piece_columns(t.columns, parts, m), ..t },
+                Tabled { columns: piece_columns(t.columns, parts, n), ..t },
+                picked_row(parts, row, values, m),
+                name@,
+                declared,
+                values[k],
+            );
+        }
+    }
+}
+
+/// `string` columns come to their texts.
+proof fn lemma_fates_texts(q: Asked, parts: Seq<Piece>, s: Text, fates: Seq<Fate<Value>>)
+    requires
+        all_plain(parts),
+        all_fated(q, parts, s, fates),
+    ensures
+        in_turn(fates) == Ok::<Seq<Value>, Stop>(texts_picked(parts, s)),
+{
+    assert forall|k: int| 0 <= k < fates.len() implies #[trigger] fates[k] == Ok::<Value, Stop>(
+        texts_picked(parts, s)[k],
+    ) by {
+        assert(parts.take(parts.len() as int) =~= parts);
+        lemma_name_column(parts, parts.len() as int, k);
+        let i = choose|i: int|
+            0 <= i < parts.len() && #[trigger] parts[i] is Column && named(parts.take(i)).len()
+                == k;
+        assert(is_plain(parts[i]));
+        assert(given(q, parts, s, i)(fates[named(parts.take(i)).len() as int]));
+    }
+    lemma_all_there(fates, texts_picked(parts, s));
+}
+
+/// What a `map` makes of the fates of a row's columns is what KQL says of its text.
+proof fn lemma_row_parses(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    p: Parse,
+    row: Record,
+    fates: Seq<Fate<Value>>,
+)
+    requires
+        is_taken(p),
+        t.stored == Map::<Text, Text>::empty(),
+        fits_row(q, t, row),
+        covers_row(q, t, row, e, p),
+        text_at(q, t, row, e) is Ok,
+        p.only ==> fits_at(q, t, row, e, p),
+        all_fated(
+            on_row(q, t, marked(row, fits_at(q, t, row, e, p))),
+            p.parts@,
+            meant(text_at(q, t, row, e)->Ok_0),
+            fates,
+        ),
+    ensures
+        ({
+            let g = row_made(p.parts@, row, fates);
+            &&& parses(on_row(q, t, row), t, p, row, text_at(q, t, row, e), g)
+            &&& g matches Ok(more) ==> forall|j: int|
+                0 <= j < more.len() ==> fits_row(q, more_columns(t, p), #[trigger] more[j])
+        }),
+{
+    let parts = p.parts@;
+    let v = text_at(q, t, row, e)->Ok_0;
+    let s = meant(v);
+    let one = on_row(q, t, row);
+    let there = on_row(q, t, marked(row, fits_at(q, t, row, e, p)));
+    assert(is_alone(value(one, e), text_at(q, t, row, e)));
+    assert(v is Str);
+    assert(parts.take(parts.len() as int) =~= parts);
+    let g = row_made(parts, row, fates);
+    if all_plain(parts) {
+        lemma_fates_texts(there, parts, s, fates);
+        assert(fits_row(one, t, row));
+        lemma_made_means(one, t, p, row, Ok(v));
+        if p.only {
+            lemma_sure_tests(parts, s, p.relaxed, opentide_semantics::text::Asks::First);
+        }
+        assert(g == made_of(p, row, Ok(v)));
+        assert forall|more: Seq<Record>, j: int|
+            g == Ok::<Seq<Record>, Stop>(more) && 0 <= j < more.len() implies fits_row(
+            q,
+            more_columns(t, p),
+            #[trigger] more[j],
+        ) by {
+            assert(fits_row(one, more_columns(t, p), more[j]));
+        }
+    } else {
+        lemma_fated_alike(there, one, parts, s, fates);
+        lemma_row_made(one, t, p, row, s, fates);
+        if in_turn(fates) is Ok {
+            let values = in_turn(fates)->Ok_0;
+            lemma_each_values(fates);
+            assert(all_given(one, parts, s, values)) by {
+                assert forall|i: int|
+                    0 <= i < parts.len() && #[trigger] parts[i] is Column implies given(
+                    one,
+                    parts,
+                    s,
+                    i,
+                )(Ok(values[named(parts.take(i)).len() as int])) by {
+                    lemma_name_there(parts, i);
+                    let k = named(parts.take(i)).len() as int;
+                    assert(given(one, parts, s, i)(fates[k]));
+                }
+            }
+            lemma_picked_fits(q, one, t, p, s, row, values, parts.len());
+        }
+    }
+}
+
+proof fn lemma_each_values(fates: Seq<Fate<Value>>)
+    ensures
+        in_turn(fates) is Ok ==> in_turn(fates)->Ok_0.len() == fates.len() && forall|k: int|
+            0 <= k < fates.len() ==> #[trigger] fates[k] == Ok::<Value, Stop>(
+                in_turn(fates)->Ok_0[k],
+            ),
+{
+    let f = |i: int| fates[i];
+    lemma_each_fates(fates.len(), f);
+    assert(in_turn(fates) == each(fates.len(), f));
+    if let Ok(values) = in_turn(fates) {
+        assert forall|k: int| 0 <= k < fates.len() implies #[trigger] fates[k] == Ok::<Value, Stop>(
+            values[k],
+        ) by {
+            assert(f(k) == Ok::<Value, Stop>(values[k]));
+        }
+    }
+}
+
+proof fn lemma_each_fates(n: nat, f: spec_fn(int) -> Fate<Value>)
+    ensures
+        each(n, f) is Ok ==> each(n, f)->Ok_0.len() == n && forall|k: int|
+            0 <= k < n ==> f(k) == Ok::<Value, Stop>(#[trigger] each(n, f)->Ok_0[k]),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_each_fates(m, f);
+        assert(f(m as int) == f(n - 1));
+    }
 }
 
 // ------------------------------------------------------------------ rows after rows
@@ -494,37 +753,6 @@ proof fn lemma_flat_more(a: Seq<Record>, b: Seq<Record>, make: spec_fn(Record) -
     }
 }
 
-/// What is made of the rows that some places give is what each place's rows give.
-proof fn lemma_flat_each(
-    n: nat,
-    f: spec_fn(int) -> Fate<Seq<Record>>,
-    pick: spec_fn(int) -> Fate<Seq<Record>>,
-    make: spec_fn(Record) -> Seq<Record>,
-)
-    requires
-        forall|i: int|
-            0 <= i < n ==> #[trigger] pick(i) == match f(i) {
-                Err(stop) => Err::<Seq<Record>, Stop>(stop),
-                Ok(rows) => Ok(flat(rows, make)),
-            },
-    ensures
-        each_row(n, pick) == match each_row(n, f) {
-            Err(stop) => Err::<Seq<Record>, Stop>(stop),
-            Ok(rows) => Ok(flat(rows, make)),
-        },
-    decreases n,
-{
-    if n > 0 {
-        let m = (n - 1) as nat;
-        lemma_flat_each(m, f, pick, make);
-        assert(pick(m as int) == pick(n - 1));
-        if let (Ok(done), Ok(more)) = (each_row(m, f), f(n - 1)) {
-            lemma_flat_more(done, more, make);
-        }
-    }
-}
-
-/// What is made of those of some rows that a test keeps.
 proof fn lemma_sifted_flat(
     rows: Tuples,
     said: Seq<Fate<Truth>>,
@@ -673,8 +901,8 @@ proof fn lemma_marked_fits(q: Asked, t: Tabled, row: Record, fits: bool)
 /// A row that the first `map` makes: one that had the text, with whether it has a match.
 spec fn is_marked(q: Asked, t: Tabled, p: Parse, e: Expr, made: Record) -> bool {
     exists|row: Record|
-        #![trigger covers_text(q, t, row, e)]
-        fits_row(q, t, row) && covers_text(q, t, row, e) && text_at(q, t, row, e) is Ok && made
+        #![trigger covers_row(q, t, row, e, p)]
+        fits_row(q, t, row) && covers_row(q, t, row, e, p) && text_at(q, t, row, e) is Ok && made
             == marked(row, fits_at(q, t, row, e, p))
 }
 
@@ -683,7 +911,7 @@ proof fn lemma_marked(q: Asked, t: Tabled, p: Parse, e: Expr, row: Record)
     requires
         fits_row(q, t, row),
         t.stored == Map::<Text, Text>::empty(),
-        covers_text(q, t, row, e),
+        covers_row(q, t, row, e, p),
     ensures
         ({
             let fits = fits_at(q, t, row, e, p);
@@ -714,20 +942,15 @@ spec fn told_fits(q: Asked, t: Tabled, row: Record, e: Expr, p: Parse) -> Fate<V
 /// Whether a term comes to that at each row that is covered.
 spec fn tells_fits(w: World, x: means_as::Term, q: Asked, t: Tabled, e: Expr, p: Parse) -> bool {
     forall|row: Record, here: Scope|
-        fits_row(q, t, row) && #[trigger] covers_text(q, t, row, e) && #[trigger] asks(
+        fits_row(q, t, row) && #[trigger] covers_row(q, t, row, e, p) && #[trigger] asks(
             on_row(q, t, row),
             w,
             here,
         ) ==> comes(w, x, here, fate(told_fits(q, t, row, e, p)))
 }
 
-/// What a column takes at a row that is marked.
-spec fn told_column(q: Asked, t: Tabled, row: Record, e: Expr, p: Parse, k: int) -> Value {
-    Value::Str(taken(p.parts@, k, meant(text_at(q, t, row, e)->Ok_0)))
-}
-
 /// Whether the terms of the last `map` are the columns of the pattern, each of which comes
-/// to what it takes at each row that is marked.
+/// to what it may be given at each row that is marked.
 spec fn tells_columns(
     w: World,
     sets: Seq<(Text, means_as::Term)>,
@@ -738,12 +961,19 @@ spec fn tells_columns(
 ) -> bool {
     &&& sets.len() == named(p.parts@).len()
     &&& forall|k: int| 0 <= k < sets.len() ==> (#[trigger] sets[k]).0 == named(p.parts@)[k]
-    &&& forall|row: Record, here: Scope, k: int|
-        0 <= k < sets.len() && #[trigger] is_marked(q, t, p, e, row) && #[trigger] asks(
-            on_row(q, t, row),
+    &&& forall|row: Record, here: Scope, i: int|
+        0 <= i < p.parts@.len() && #[trigger] p.parts@[i] is Column && #[trigger] is_marked(
+            q,
+            t,
+            p,
+            e,
+            row,
+        ) && #[trigger] asks(on_row(q, t, row), w, here) ==> comes(
             w,
+            sets[named(p.parts@.take(i)).len() as int].1,
             here,
-        ) ==> comes(w, (#[trigger] sets[k]).1, here, fate(Ok(told_column(q, t, row, e, p, k))))
+            given(on_row(q, t, row), p.parts@, meant(text_at(q, t, row, e)->Ok_0), i),
+        )
 }
 
 /// Whether a condition is the test that a row is marked with.
@@ -785,8 +1015,8 @@ proof fn lemma_is_marked(q: Asked, t: Tabled, p: Parse, e: Expr, made: Record)
         as_map(made)[hidden()] == Value::Bool(fits_at(q, t, made, e, p)),
 {
     let row = choose|row: Record|
-        #![trigger covers_text(q, t, row, e)]
-        fits_row(q, t, row) && covers_text(q, t, row, e) && text_at(q, t, row, e) is Ok && made
+        #![trigger covers_row(q, t, row, e, p)]
+        fits_row(q, t, row) && covers_row(q, t, row, e, p) && text_at(q, t, row, e) is Ok && made
             == marked(row, fits_at(q, t, row, e, p));
     lemma_marked(q, t, p, e, row);
 }
@@ -817,7 +1047,7 @@ proof fn lemma_first_row(
         drop.names.len() == 0,
         drop.like.len() == 0,
         fits_row(q, t, one.row),
-        covers_text(q, t, one.row, e),
+        covers_row(q, t, one.row, e, p),
         asks(on_row(q, t, one.row), w, here),
     ensures
         bared(mapped(w, seq![(name, x)], None, drop, one, here)) == first_row(q, t, one.row, e, p),
@@ -887,12 +1117,8 @@ proof fn lemma_drops_mark(row: Record, drop: means_as::Naming)
     assert(stays =~= left);
 }
 
-/// What the last `map` makes of a marked row.
-spec fn last_row(q: Asked, t: Tabled, e: Expr, p: Parse) -> spec_fn(Record) -> Record {
-    |made: Record|
-        filled(p.parts@, meant(text_at(q, t, made, e)->Ok_0), unmarked(made), p.parts@.len())
-}
-
+/// What the last `map` makes of a marked row: its columns' fates, and the row or the first
+/// stop of them.
 proof fn lemma_last_row(
     w: World,
     sets: Seq<(Text, means_as::Term)>,
@@ -911,46 +1137,244 @@ proof fn lemma_last_row(
         is_marked(q, t, p, e, one.row),
         asks(on_row(q, t, one.row), w, here),
     ensures
-        bared(mapped(w, sets, None, drop, one, here)) == Ok::<Seq<Record>, Stop>(
-            seq![last_row(q, t, e, p)(one.row)],
+        bared(mapped(w, sets, None, drop, one, here)) == row_made(
+            p.parts@,
+            unmarked(one.row),
+            set_fates(w, sets, here),
+        ),
+        all_fated(
+            on_row(q, t, one.row),
+            p.parts@,
+            meant(text_at(q, t, one.row, e)->Ok_0),
+            set_fates(w, sets, here),
         ),
 {
     let parts = p.parts@;
     let s = meant(text_at(q, t, one.row, e)->Ok_0);
+    let there = on_row(q, t, one.row);
     let vs = set_fates(w, sets, here);
-    let values = Seq::new(sets.len(), |k: int| told_column(q, t, one.row, e, p, k));
-    assert forall|k: int| 0 <= k < vs.len() implies #[trigger] vs[k] == Ok::<Value, Stop>(
-        values[k],
-    ) by {
-        assert(comes(w, sets[k].1, here, fate(Ok(told_column(q, t, one.row, e, p, k)))));
+    assert forall|i: int| 0 <= i < parts.len() && #[trigger] parts[i] is Column implies given(
+        there,
+        parts,
+        s,
+        i,
+    )(vs[named(parts.take(i)).len() as int]) by {
+        lemma_name_there(parts, i);
+        let k = named(parts.take(i)).len() as int;
+        assert(comes(w, sets[k].1, here, given(there, parts, s, i)));
         reveal(outcomes::comes);
         assert(alike(here.part(k as nat), here));
     }
-    lemma_all_there(vs, values);
-    lemma_drops_mark(one.row, drop);
-    lemma_filled_over(parts, s, unmarked(one.row), parts.len());
-    assert(parts.take(parts.len() as int) =~= parts);
-    assert(Seq::new(sets.len(), |k: int| (sets[k].0, values[k])) =~= columns_taken(
-        parts,
-        s,
-        named(parts).len(),
-    ));
-    let made = set_on(one.row, sets, None, drop, values);
-    assert(made == last_row(q, t, e, p)(one.row));
-    assert(bare_rows(seq![Tuple { row: made, ..one }]) =~= seq![made]);
+    lemma_each_values(vs);
+    if let Ok(values) = in_turn(vs) {
+        lemma_all_there(vs, values);
+        lemma_drops_mark(one.row, drop);
+        lemma_picked_over(parts, unmarked(one.row), values, parts.len());
+        assert(parts.take(parts.len() as int) =~= parts);
+        assert(Seq::new(sets.len(), |k: int| (sets[k].0, values[k])) =~= Seq::new(
+            named(parts).len(),
+            |k: int| (named(parts)[k], values[k]),
+        ));
+        let made = set_on(one.row, sets, None, drop, values);
+        assert(made == picked_row(parts, unmarked(one.row), values, parts.len()));
+        assert(bare_rows(seq![Tuple { row: made, ..one }]) =~= seq![made]);
+    }
 }
 
-// ------------------------------------------------------------------ the tables
-/// What all the steps make of a marked row: none where only the rows with a match are kept.
-spec fn rest_of(q: Asked, t: Tabled, e: Expr, p: Parse) -> spec_fn(Record) -> Seq<Record> {
+// ------------------------------------------------------------------ the rows in their order
+/// A row that the `map`s keep: its text is there, and has a match where only those are
+/// wanted.
+spec fn is_kept_row(q: Asked, t: Tabled, e: Expr, p: Parse, row: Record) -> bool {
+    text_at(q, t, row, e) is Ok && (!p.only || fits_at(q, t, row, e, p))
+}
+
+/// Which marked rows come on to the columns.
+spec fn sift(q: Asked, t: Tabled, e: Expr, p: Parse) -> spec_fn(Record) -> Seq<Record> {
     |made: Record|
-        if p.only && !fits_at(q, t, made, e, p) {
-            Seq::empty()
+        if !p.only || fits_at(q, t, made, e, p) {
+            seq![made]
         } else {
-            seq![last_row(q, t, e, p)(made)]
+            Seq::empty()
         }
 }
 
+/// The marked rows that come on, of the first `n`.
+spec fn listed(q: Asked, t: Tabled, e: Expr, p: Parse, all: Seq<Record>, n: nat) -> Seq<Record>
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        let done = listed(q, t, e, p, all, (n - 1) as nat);
+        let row = all[n - 1];
+        if is_kept_row(q, t, e, p, row) {
+            done.push(marked(row, fits_at(q, t, row, e, p)))
+        } else {
+            done
+        }
+    }
+}
+
+/// Each row that comes on has its place, after those before it.
+proof fn lemma_listed_place(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    p: Parse,
+    all: Seq<Record>,
+    n: nat,
+    i: nat,
+)
+    requires
+        i < n,
+    ensures
+        listed(q, t, e, p, all, i).len() <= listed(q, t, e, p, all, n).len(),
+        is_kept_row(q, t, e, p, all[i as int]) ==> listed(q, t, e, p, all, i).len() < listed(
+            q,
+            t,
+            e,
+            p,
+            all,
+            n,
+        ).len() && listed(q, t, e, p, all, n)[listed(q, t, e, p, all, i).len() as int] == marked(
+            all[i as int],
+            fits_at(q, t, all[i as int], e, p),
+        ),
+    decreases n,
+{
+    if i + 1 < n {
+        lemma_listed_place(q, t, e, p, all, (n - 1) as nat, i);
+    }
+}
+
+/// The first `map`'s rows, sifted, are those.
+proof fn lemma_listed(q: Asked, t: Tabled, e: Expr, p: Parse, all: Seq<Record>, n: nat)
+    requires
+        t.stored == Map::<Text, Text>::empty(),
+        n <= all.len(),
+        forall|i: int|
+            0 <= i < all.len() ==> fits_row(q, t, #[trigger] all[i]) && covers_row(
+                q,
+                t,
+                all[i],
+                e,
+                p,
+            ),
+    ensures
+        each_row(n, |i: int| first_row(q, t, all[i], e, p)) matches Ok(rows) ==> flat(
+            rows,
+            sift(q, t, e, p),
+        ) == listed(q, t, e, p, all, n),
+    decreases n,
+{
+    let f = |i: int| first_row(q, t, all[i], e, p);
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_listed(q, t, e, p, all, m);
+        let row = all[m as int];
+        assert(fits_row(q, t, row));
+        if let Ok(done) = each_row(m, f) {
+            if text_at(q, t, row, e) is Ok {
+                lemma_marked(q, t, p, e, row);
+                let made = marked(row, fits_at(q, t, row, e, p));
+                assert(f(m as int) == Ok::<Seq<Record>, Stop>(seq![made]));
+                lemma_flat_more(done, seq![made], sift(q, t, e, p));
+                let one = seq![made];
+                assert(one.drop_last() =~= Seq::empty());
+                assert(one.last() == made);
+                assert(flat(one.drop_last(), sift(q, t, e, p)) == Seq::<Record>::empty());
+                assert(flat(one, sift(q, t, e, p)) =~= sift(q, t, e, p)(made));
+                assert(flat(done + one, sift(q, t, e, p)) =~= listed(q, t, e, p, all, n));
+            }
+        }
+    }
+}
+
+/// Rows that stop alike where they stop stop alike together.
+proof fn lemma_same_stops(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<Record>>,
+    g: spec_fn(int) -> Fate<Seq<Record>>,
+)
+    requires
+        forall|i: int|
+            0 <= i < n ==> match #[trigger] f(i) {
+                Err(stop) => g(i) == Err::<Seq<Record>, Stop>(stop),
+                Ok(_) => g(i) is Ok,
+            },
+    ensures
+        each_row(n, f) matches Err(stop) ==> each_row(n, g) == Err::<Seq<Record>, Stop>(stop),
+        each_row(n, f) is Ok ==> each_row(n, g) is Ok,
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_same_stops(m, f, g);
+        assert(f(m as int) == f(n - 1));
+    }
+}
+
+/// Stops that drop their rows stop nothing.
+proof fn lemma_rows_only(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>)
+    requires
+        forall|i: int| 0 <= i < n ==> (#[trigger] f(i) matches Err(stop) ==> stop is Row),
+    ensures
+        each_row(n, f) is Ok,
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_rows_only(m, f);
+        assert(f(m as int) == f(n - 1));
+    }
+}
+
+/// Where the first `map` stops no run, what the rows give, each at its place among those
+/// that come on, is what those give.
+proof fn lemma_in_places(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    p: Parse,
+    all: Seq<Record>,
+    n: nat,
+    pick: spec_fn(int) -> Fate<Seq<Record>>,
+    at_place: spec_fn(int) -> Fate<Seq<Record>>,
+)
+    requires
+        forall|i: int|
+            0 <= i < n ==> #[trigger] pick(i) == (match text_at(q, t, all[i], e) {
+                Err(stop) => Err::<Seq<Record>, Stop>(stop),
+                Ok(_) => if is_kept_row(q, t, e, p, all[i]) {
+                    at_place(listed(q, t, e, p, all, i as nat).len() as int)
+                } else {
+                    Ok(Seq::empty())
+                },
+            }),
+        forall|i: int|
+            0 <= i < n ==> (#[trigger] text_at(q, t, all[i], e) matches Err(stop) ==> stop is Row),
+    ensures
+        each_row(n, pick) == each_row(listed(q, t, e, p, all, n).len(), at_place),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_in_places(q, t, e, p, all, m, pick, at_place);
+        assert(pick(m as int) == pick(n - 1));
+        assert(text_at(q, t, all[m as int], e) matches Err(stop) ==> stop is Row);
+        let len = listed(q, t, e, p, all, m).len();
+        if is_kept_row(q, t, e, p, all[m as int]) {
+            assert(listed(q, t, e, p, all, n).len() == len + 1);
+        } else {
+            assert(listed(q, t, e, p, all, n) == listed(q, t, e, p, all, m));
+            if let Ok(done) = each_row(m, pick) {
+                assert(done + Seq::empty() =~= done);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the tables
 /// The rows that the first `map` gives: each marked.
 proof fn lemma_first_table(
     q: Asked,
@@ -965,7 +1389,7 @@ proof fn lemma_first_table(
         bare(at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
-        covers_parse(q, t, p),
+        covers_rows(q, t, p),
         p.of == Some(e),
         first matches means_as::Plan::Map { input, set, keep, drop } && {
             &&& gives_so(q, t, w, *input, at.part(0))
@@ -995,7 +1419,7 @@ proof fn lemma_first_table(
                 let here = at.part(9).on(i as nat, rows[i].row);
                 assert(all[i] == rows[i].row);
                 assert(fits_row(q, t, all[i]));
-                assert(covers_text(q, t, all[i], e));
+                assert(covers_row(q, t, all[i], e, p));
                 assert(asks(on_row(q, t, all[i]), w, here));
                 assert(set =~= seq![(hidden(), set[0].1)]);
                 lemma_first_row(w, set[0].1, hidden(), drop, q, t, e, p, rows[i], here);
@@ -1019,7 +1443,16 @@ proof fn lemma_first_table(
     }
 }
 
-/// What the last `map` makes of marked rows.
+/// What the last `map` makes of each of some marked rows, of its columns' fates at its place.
+spec fn made_at(
+    parts: Seq<Piece>,
+    rows: Seq<Record>,
+    fates: spec_fn(int) -> Seq<Fate<Value>>,
+) -> spec_fn(int) -> Fate<Seq<Record>> {
+    |j: int| row_made(parts, unmarked(rows[j]), fates(j))
+}
+
+/// What the last `map` makes of marked rows: at each place, of its columns' fates there.
 proof fn lemma_last_table(
     q: Asked,
     t: Tabled,
@@ -1028,7 +1461,7 @@ proof fn lemma_last_table(
     w: World,
     last: means_as::Plan,
     at: Scope,
-)
+) -> (fates: spec_fn(int) -> Seq<Fate<Value>>)
     requires
         bare(at),
         sees(q, w),
@@ -1039,34 +1472,58 @@ proof fn lemma_last_table(
             &&& tells_columns(w, set, q, t, e, p)
         },
     ensures
-        bared(table(w, last, at)) == match table(w, *last->Map_input, at.part(0)) {
-            Err(stop) => Err::<Seq<Record>, Stop>(stop),
-            Ok(rows) => Ok(bare_rows(rows).map_values(last_row(q, t, e, p))),
+        match table(w, *last->Map_input, at.part(0)) {
+            Err(stop) => bared(table(w, last, at)) == Err::<Seq<Record>, Stop>(stop),
+            Ok(rows) => {
+                &&& bared(table(w, last, at)) == each_row(
+                    rows.len(),
+                    made_at(p.parts@, bare_rows(rows), fates),
+                )
+                &&& forall|j: int|
+                    0 <= j < rows.len() ==> all_fated(
+                        on_row(q, t, rows[j].row),
+                        p.parts@,
+                        meant(text_at(q, t, (#[trigger] rows[j]).row, e)->Ok_0),
+                        fates(j),
+                    )
+            },
         },
 {
     lemma_map_each(w, last, at);
+    let mid = table(w, *last->Map_input, at.part(0));
+    let places = |j: int| set_fates(w, last->Map_set, at.part(9).on(j as nat, mid->Ok_0[j].row));
     if let means_as::Plan::Map { input, set, keep, drop } = last {
         if let Ok(rows) = table(w, *input, at.part(0)) {
             let f = |i: int|
                 mapped(w, set, keep, drop, rows[i], at.part(9).on(i as nat, rows[i].row));
-            let g = |i: int| bared(f(i));
-            let made = |i: int| last_row(q, t, e, p)(rows[i].row);
-            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] g(i) == Ok::<
-                Seq<Record>,
-                Stop,
-            >(seq![made(i)]) by {
+            let g = made_at(p.parts@, bare_rows(rows), places);
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] g(i) == bared(f(i))
+                && all_fated(
+                on_row(q, t, rows[i].row),
+                p.parts@,
+                meant(text_at(q, t, rows[i].row, e)->Ok_0),
+                places(i),
+            ) by {
                 let here = at.part(9).on(i as nat, rows[i].row);
                 assert(asks(on_row(q, t, rows[i].row), w, here));
                 lemma_last_row(w, set, drop, q, t, e, p, rows[i], here);
             }
             lemma_bare_each(rows.len(), f, g, |r: Record| true);
-            lemma_one_each(rows.len(), made, g);
-            assert(Seq::new(rows.len(), made) =~= bare_rows(rows).map_values(last_row(q, t, e, p)));
+            assert(bared(table(w, last, at)) == each_row(rows.len(), g));
+            assert forall|j: int| 0 <= j < rows.len() implies all_fated(
+                on_row(q, t, rows[j].row),
+                p.parts@,
+                meant(text_at(q, t, (#[trigger] rows[j]).row, e)->Ok_0),
+                places(j),
+            ) by {
+                assert(g(j) == bared(f(j)));
+            }
         }
     }
+    places
 }
 
-/// The rows that the test keeps, of marked ones, and what is made of them.
+/// The rows that the test keeps, of marked ones.
 proof fn lemma_kept_table(
     q: Asked,
     t: Tabled,
@@ -1091,10 +1548,7 @@ proof fn lemma_kept_table(
             Ok(rows) => table(w, kept, at) matches Ok(left) && {
                 &&& forall|j: int|
                     0 <= j < left.len() ==> is_marked(q, t, p, e, (#[trigger] left[j]).row)
-                &&& bare_rows(left).map_values(last_row(q, t, e, p)) == flat(
-                    bare_rows(rows),
-                    rest_of(q, t, e, p),
-                )
+                &&& bare_rows(left) == flat(bare_rows(rows), sift(q, t, e, p))
             },
         },
 {
@@ -1129,7 +1583,7 @@ proof fn lemma_kept_table(
         if let Ok(_) = table(w, *input, at.part(0)) {
             let said = heard(w, condition, at.part(9), rows);
             let good = |r: Record| is_marked(q, t, p, e, r);
-            let make = last_row(q, t, e, p);
+            let make = |r: Record| r;
             assert forall|k: int| 0 <= k < rows.len() implies good((#[trigger] rows[k]).row)
                 && said[k] == Ok::<Truth, Stop>(
                 if keep(rows[k].row) {
@@ -1147,8 +1601,9 @@ proof fn lemma_kept_table(
                 } else {
                     Seq::empty()
                 };
-            lemma_flat_alike(bare_rows(rows), each, rest_of(q, t, e, p));
+            lemma_flat_alike(bare_rows(rows), each, sift(q, t, e, p));
             let left = table(w, kept, at)->Ok_0;
+            assert(bare_rows(left).map_values(make) =~= bare_rows(left));
             assert forall|j: int| 0 <= j < left.len() implies is_marked(
                 q,
                 t,
@@ -1159,30 +1614,6 @@ proof fn lemma_kept_table(
                 assert(good(left[j].row));
             }
         }
-    }
-}
-
-/// What is made of a row, one step after the other, is what the stage makes of it.
-proof fn lemma_steps(q: Asked, t: Tabled, e: Expr, p: Parse, row: Record)
-    requires
-        fits_row(q, t, row),
-        covers_text(q, t, row, e),
-        t.stored == Map::<Text, Text>::empty(),
-    ensures
-        made_of(p, row, text_at(q, t, row, e)) == match first_row(q, t, row, e, p) {
-            Err(stop) => Err::<Seq<Record>, Stop>(stop),
-            Ok(rows) => Ok(flat(rows, rest_of(q, t, e, p))),
-        },
-{
-    if text_at(q, t, row, e) is Ok {
-        lemma_marked(q, t, p, e, row);
-        let made = marked(row, fits_at(q, t, row, e, p));
-        let all = seq![made];
-        let make = rest_of(q, t, e, p);
-        assert(all.drop_last() =~= Seq::empty());
-        assert(all.last() == made);
-        assert(flat(all.drop_last(), make) == Seq::<Record>::empty());
-        assert(flat(all, make) =~= make(made));
     }
 }
 
@@ -1233,7 +1664,8 @@ spec fn tells_first(
     }
 }
 
-/// The rows that they give are those of the first `map`, each with the rest done.
+/// The rows that they give: of those of the first `map` that come on, each of its columns'
+/// fates at its place.
 proof fn lemma_tables(
     q: Asked,
     t: Tabled,
@@ -1242,40 +1674,337 @@ proof fn lemma_tables(
     w: World,
     last: means_as::Plan,
     at: Scope,
-) -> (first: (means_as::Plan, Scope))
+) -> (r: ((means_as::Plan, Scope), Seq<Record>, spec_fn(int) -> Seq<Fate<Value>>))
     requires
         bare(at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
-        covers_parse(q, t, p),
+        covers_rows(q, t, p),
         p.of == Some(e),
         tells_stage(q, t, e, p, w, last, at),
     ensures
-        bare(first.1),
-        tells_first(q, t, e, p, w, first.0, first.1),
-        bared(table(w, last, at)) == match table(w, first.0, first.1) {
-            Err(stop) => Err::<Seq<Record>, Stop>(stop),
-            Ok(rows) => Ok(flat(bare_rows(rows), rest_of(q, t, e, p))),
-        },
+        ({
+            let (first, made, fates) = r;
+            &&& bare(first.1)
+            &&& tells_first(q, t, e, p, w, first.0, first.1)
+            &&& match table(w, first.0, first.1) {
+                Err(stop) => bared(table(w, last, at)) == Err::<Seq<Record>, Stop>(stop),
+                Ok(rows) => {
+                    &&& made == flat(bare_rows(rows), sift(q, t, e, p))
+                    &&& bared(table(w, last, at)) == each_row(
+                        made.len(),
+                        made_at(p.parts@, made, fates),
+                    )
+                    &&& forall|j: int|
+                        0 <= j < made.len() ==> all_fated(
+                            on_row(q, t, made[j]),
+                            p.parts@,
+                            meant(text_at(q, t, #[trigger] made[j], e)->Ok_0),
+                            fates(j),
+                        )
+                },
+            }
+        }),
 {
     let mid = *last->Map_input;
-    let make = last_row(q, t, e, p);
-    if p.only {
-        let first = *mid->Filter_input;
-        let here = at.part(0).part(0);
-        lemma_first_table(q, t, e, p, w, first, here);
-        lemma_kept_table(q, t, e, p, w, mid, at.part(0));
-        lemma_last_table(q, t, e, p, w, last, at);
-        (first, here)
+    let first = if p.only {
+        (*mid->Filter_input, at.part(0).part(0))
     } else {
-        lemma_first_table(q, t, e, p, w, mid, at.part(0));
-        lemma_last_table(q, t, e, p, w, last, at);
-        if let Ok(rows) = table(w, mid, at.part(0)) {
-            lemma_all_flat(bare_rows(rows), make);
-            lemma_flat_alike(bare_rows(rows), |r: Record| seq![make(r)], rest_of(q, t, e, p));
-        }
         (mid, at.part(0))
+    };
+    lemma_first_table(q, t, e, p, w, first.0, first.1);
+    if p.only {
+        lemma_kept_table(q, t, e, p, w, mid, at.part(0));
     }
+    let fates = lemma_last_table(q, t, e, p, w, last, at);
+    let made = match table(w, mid, at.part(0)) {
+        Ok(rows) => bare_rows(rows),
+        Err(_) => Seq::empty(),
+    };
+    if let Ok(rows) = table(w, first.0, first.1) {
+        if !p.only {
+            let same = |r: Record| r;
+            lemma_all_flat(bare_rows(rows), same);
+            lemma_flat_alike(bare_rows(rows), |r: Record| seq![same(r)], sift(q, t, e, p));
+            assert(bare_rows(rows).map_values(same) =~= bare_rows(rows));
+        }
+        let kept = table(w, mid, at.part(0))->Ok_0;
+        assert(bare_rows(kept) =~= made);
+        assert forall|j: int| 0 <= j < made.len() implies all_fated(
+            on_row(q, t, made[j]),
+            p.parts@,
+            meant(text_at(q, t, #[trigger] made[j], e)->Ok_0),
+            fates(j),
+        ) by {
+            assert(made[j] == kept[j].row);
+        }
+    }
+    (first, made, fates)
+}
+
+proof fn lemma_each_alike(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<Record>>,
+    g: spec_fn(int) -> Fate<Seq<Record>>,
+)
+    requires
+        forall|i: int| 0 <= i < n ==> #[trigger] f(i) == g(i),
+    ensures
+        each_row(n, f) == each_row(n, g),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_each_alike(m, f, g);
+        assert(f(m as int) == f(n - 1));
+    }
+}
+
+/// What is picked for a row is what KQL says of its text.
+proof fn lemma_picked(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    e: Expr,
+    rows: Seq<Record>,
+    i: int,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        0 <= i < rows.len(),
+        reads_text(q, t, rows[i], e),
+        parses(on_row(q, t, rows[i]), t, p, rows[i], text_at(q, t, rows[i], e), g),
+    ensures
+        parse_at(q, t, p, e, rows)(i, g),
+{
+    let one = on_row(q, t, rows[i]);
+    let f = text_at(q, t, rows[i], e);
+    lemma_as_it_is(one, value(one, e), f);
+    let may = super::meaning::values::converted(one, value(one, e), type_of(one, e), Type::Str);
+    assert(may(f));
+}
+
+/// One row's share of what the plans give: it is allowed, and its rows have their texts.
+#[verifier::spinoff_prover]
+proof fn lemma_share(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    p: Parse,
+    all: Seq<Record>,
+    i: int,
+    fated: Seq<Fate<Value>>,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        is_taken(p),
+        t.stored == Map::<Text, Text>::empty(),
+        0 <= i < all.len(),
+        fits_row(q, t, all[i]),
+        covers_row(q, t, all[i], e, p),
+        is_kept_row(q, t, e, p, all[i]) ==> all_fated(
+            on_row(q, t, marked(all[i], fits_at(q, t, all[i], e, p))),
+            p.parts@,
+            meant(text_at(q, t, all[i], e)->Ok_0),
+            fated,
+        ),
+        g == (match text_at(q, t, all[i], e) {
+            Err(stop) => Err::<Seq<Record>, Stop>(stop),
+            Ok(_) => if is_kept_row(q, t, e, p, all[i]) {
+                row_made(p.parts@, all[i], fated)
+            } else {
+                Ok(Seq::empty())
+            },
+        }),
+    ensures
+        parse_at(q, t, p, e, all)(i, g),
+        g matches Ok(more) ==> forall|j: int|
+            0 <= j < more.len() ==> fits_row(q, more_columns(t, p), #[trigger] more[j]),
+{
+    let row = all[i];
+    let one = on_row(q, t, row);
+    assert(covers_text(q, t, row, e));
+    assert(reads_text(q, t, row, e));
+    lemma_text_read(q, t, row, e);
+    if is_kept_row(q, t, e, p, row) {
+        lemma_row_parses(q, t, e, p, row, fated);
+    } else if text_at(q, t, row, e) is Ok {
+        lemma_unkept(one, t, p, row, text_at(q, t, row, e)->Ok_0);
+    } else {
+        lemma_stopped(one, t, p, row, text_at(q, t, row, e)->Err_0);
+    }
+    lemma_picked(q, t, p, e, all, i, g);
+}
+
+/// A row whose text stops comes to that stop.
+proof fn lemma_stopped(q: Asked, t: Tabled, p: Parse, row: Record, stop: Stop)
+    ensures
+        parses(q, t, p, row, Err(stop), Err(stop)),
+{
+}
+
+/// What is read of a row that is covered is a text.
+proof fn lemma_text_read(q: Asked, t: Tabled, row: Record, e: Expr)
+    requires
+        reads_text(q, t, row, e),
+    ensures
+        text_at(q, t, row, e) matches Ok(v) ==> v is Str,
+{
+    assert(is_alone(value(on_row(q, t, row), e), text_at(q, t, row, e)));
+}
+
+/// A row with no match, where only those with one are wanted, gives none.
+proof fn lemma_unkept(q: Asked, t: Tabled, p: Parse, row: Record, v: Value)
+    requires
+        v is Str,
+        p.only,
+        !has_match(meant(v), p.parts@, p.relaxed),
+    ensures
+        parses(q, t, p, row, Ok(v), Ok(Seq::empty())),
+{
+}
+
+/// The same of a row of the first `map`'s, whose columns' fates are those at its place.
+#[verifier::spinoff_prover]
+proof fn lemma_share_at(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    p: Parse,
+    all: Seq<Record>,
+    i: int,
+    made: Seq<Record>,
+    fates: spec_fn(int) -> Seq<Fate<Value>>,
+    g: Fate<Seq<Record>>,
+)
+    requires
+        is_taken(p),
+        t.stored == Map::<Text, Text>::empty(),
+        0 <= i < all.len(),
+        fits_row(q, t, all[i]),
+        covers_row(q, t, all[i], e, p),
+        made == listed(q, t, e, p, all, all.len()),
+        forall|j: int|
+            0 <= j < made.len() ==> all_fated(
+                on_row(q, t, made[j]),
+                p.parts@,
+                meant(text_at(q, t, #[trigger] made[j], e)->Ok_0),
+                fates(j),
+            ),
+        g == (match text_at(q, t, all[i], e) {
+            Err(stop) => Err::<Seq<Record>, Stop>(stop),
+            Ok(_) => if is_kept_row(q, t, e, p, all[i]) {
+                made_at(p.parts@, made, fates)(listed(q, t, e, p, all, i as nat).len() as int)
+            } else {
+                Ok(Seq::empty())
+            },
+        }),
+    ensures
+        parse_at(q, t, p, e, all)(i, g),
+        g matches Ok(more) ==> forall|j: int|
+            0 <= j < more.len() ==> fits_row(q, more_columns(t, p), #[trigger] more[j]),
+{
+    let row = all[i];
+    let j = listed(q, t, e, p, all, i as nat).len() as int;
+    if is_kept_row(q, t, e, p, row) {
+        lemma_place(q, t, e, p, all, i, made, fates);
+        lemma_share(q, t, e, p, all, i, fates(j), g);
+    } else {
+        lemma_share(q, t, e, p, all, i, Seq::empty(), g);
+    }
+}
+
+/// The fates at the place of a row that comes on are those of its columns.
+#[verifier::spinoff_prover]
+proof fn lemma_place(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    p: Parse,
+    all: Seq<Record>,
+    i: int,
+    made: Seq<Record>,
+    fates: spec_fn(int) -> Seq<Fate<Value>>,
+)
+    requires
+        t.stored == Map::<Text, Text>::empty(),
+        0 <= i < all.len(),
+        fits_row(q, t, all[i]),
+        covers_row(q, t, all[i], e, p),
+        is_kept_row(q, t, e, p, all[i]),
+        made == listed(q, t, e, p, all, all.len()),
+        forall|j: int|
+            0 <= j < made.len() ==> all_fated(
+                on_row(q, t, made[j]),
+                p.parts@,
+                meant(text_at(q, t, #[trigger] made[j], e)->Ok_0),
+                fates(j),
+            ),
+    ensures
+        ({
+            let j = listed(q, t, e, p, all, i as nat).len() as int;
+            &&& made_at(p.parts@, made, fates)(j) == row_made(p.parts@, all[i], fates(j))
+            &&& all_fated(
+                on_row(q, t, marked(all[i], fits_at(q, t, all[i], e, p))),
+                p.parts@,
+                meant(text_at(q, t, all[i], e)->Ok_0),
+                fates(j),
+            )
+        }),
+{
+    let row = all[i];
+    let j = listed(q, t, e, p, all, i as nat).len() as int;
+    lemma_listed_place(q, t, e, p, all, all.len(), i as nat);
+    lemma_kept_place(q, t, e, p, row);
+    assert(made[j] == marked(row, fits_at(q, t, row, e, p)));
+}
+
+/// A marked row has the text of its row, and is that row without the mark.
+proof fn lemma_kept_place(q: Asked, t: Tabled, e: Expr, p: Parse, row: Record)
+    requires
+        fits_row(q, t, row),
+        t.stored == Map::<Text, Text>::empty(),
+        covers_row(q, t, row, e, p),
+    ensures
+        unmarked(marked(row, fits_at(q, t, row, e, p))) == row,
+        text_at(q, t, marked(row, fits_at(q, t, row, e, p)), e) == text_at(q, t, row, e),
+{
+    lemma_marked(q, t, p, e, row);
+}
+
+/// A row that stops the first `map`, where nothing is typed: what KQL says of each row's text
+/// alone, which stops where that does.
+proof fn lemma_text_share(q: Asked, t: Tabled, e: Expr, p: Parse, all: Seq<Record>, i: int)
+    requires
+        all_plain(p.parts@),
+        is_taken(p),
+        t.stored == Map::<Text, Text>::empty(),
+        0 <= i < all.len(),
+        fits_row(q, t, all[i]),
+        reads_text(q, t, all[i], e),
+    ensures
+        ({
+            let g = made_of(p, all[i], text_at(q, t, all[i], e));
+            &&& parse_at(q, t, p, e, all)(i, g)
+            &&& g matches Ok(more) ==> forall|j: int|
+                0 <= j < more.len() ==> fits_row(q, more_columns(t, p), #[trigger] more[j])
+        }),
+{
+    let one = on_row(q, t, all[i]);
+    let f = text_at(q, t, all[i], e);
+    assert(is_alone(value(one, e), f));
+    assert(fits_row(one, t, all[i]));
+    lemma_made_means(one, t, p, all[i], f);
+    let g = made_of(p, all[i], f);
+    assert forall|more: Seq<Record>, j: int|
+        g == Ok::<Seq<Record>, Stop>(more) && 0 <= j < more.len() implies fits_row(
+        q,
+        more_columns(t, p),
+        #[trigger] more[j],
+    ) by {
+        assert(fits_row(one, more_columns(t, p), more[j]));
+    }
+    lemma_picked(q, t, p, e, all, i, g);
 }
 
 /// Such plans give what the stage allows, at one place.
@@ -1292,40 +2021,99 @@ proof fn lemma_parse_here(
         bare(at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
-        covers_parse(q, t, p),
+        is_taken(p),
+        covers_rows(q, t, p),
         p.of == Some(e),
         tells_stage(q, t, e, p, w, last, at),
     ensures
         gives_so(q, parse_made(q, t, p, e), w, last, at),
 {
     let u = parse_made(q, t, p, e);
-    let (first, here) = lemma_tables(q, t, e, p, w, last, at);
-    lemma_first_table(q, t, e, p, w, first, here);
-    match table(w, *first->Map_input, here.part(0)) {
+    let (first, made, fates) = lemma_tables(q, t, e, p, w, last, at);
+    lemma_first_table(q, t, e, p, w, first.0, first.1);
+    match table(w, *first.0->Map_input, first.1.part(0)) {
         Err(stop) => {
             assert((t.may)(Err::<Seq<Record>, Stop>(stop)));
         },
         Ok(rows) => {
             let all = bare_rows(rows);
+            assert forall|k: int| 0 <= k < all.len() implies fits_row(q, t, #[trigger] all[k])
+                && covers_row(q, t, all[k], e, p) by {}
             let f = |i: int| first_row(q, t, rows[i].row, e, p);
-            let pick = |i: int| made_of(p, all[i], text_at(q, t, all[i], e));
+            let g = bared(table(w, last, at));
             let good = |r: Record| fits_row(q, more_columns(t, p), r);
-            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] pick(i) == (match f(i) {
-                Err(stop) => Err::<Seq<Record>, Stop>(stop),
-                Ok(more) => Ok(flat(more, rest_of(q, t, e, p))),
-            }) && parse_at(q, t, p, e, all)(i, pick(i)) && (pick(i) matches Ok(more) ==> forall|
-                j: int,
-            |
-                0 <= j < more.len() ==> good(#[trigger] more[j])) by {
-                assert(all[i] == rows[i].row);
-                assert(fits_row(q, t, all[i]));
-                assert(covers_text(q, t, all[i], e));
-                lemma_steps(q, t, e, p, all[i]);
-                lemma_parse_at(q, t, p, e, all, i);
+            let fa = |i: int| first_row(q, t, all[i], e, p);
+            lemma_each_alike(rows.len(), f, fa);
+            lemma_listed(q, t, e, p, all, all.len());
+            let pick = if each_row(rows.len(), f) is Ok {
+                |i: int|
+                    match text_at(q, t, all[i], e) {
+                        Err(stop) => Err::<Seq<Record>, Stop>(stop),
+                        Ok(_) => if is_kept_row(q, t, e, p, all[i]) {
+                            made_at(p.parts@, made, fates)(
+                                listed(q, t, e, p, all, i as nat).len() as int,
+                            )
+                        } else {
+                            Ok(Seq::empty())
+                        },
+                    }
+            } else {
+                |i: int| made_of(p, all[i], text_at(q, t, all[i], e))
+            };
+            if each_row(rows.len(), f) is Ok {
+                assert forall|i: int| 0 <= i < rows.len() implies parse_at(q, t, p, e, all)(
+                    i,
+                    #[trigger] pick(i),
+                ) && (pick(i) matches Ok(more) ==> forall|j: int|
+                    0 <= j < more.len() ==> good(#[trigger] more[j])) by {
+                    lemma_share_at(q, t, e, p, all, i, made, fates, pick(i));
+                }
+                assert forall|i: int| 0 <= i < all.len() implies (#[trigger] text_at(
+                    q,
+                    t,
+                    all[i],
+                    e,
+                ) matches Err(stop) ==> stop is Row) by {
+                    assert(covers_row(q, t, all[i], e, p));
+                    if let Err(stop) = text_at(q, t, all[i], e) {
+                        if !(stop is Row) {
+                            assert(all_plain(p.parts@) ==> true);
+                            lemma_stops_there(rows.len(), f, i);
+                        }
+                    }
+                }
+                let at_place = made_at(p.parts@, made, fates);
+                lemma_in_places(q, t, e, p, all, all.len(), pick, at_place);
+                assert(g == each_row(all.len(), pick));
+            } else {
+                assert(all_plain(p.parts@)) by {
+                    if !all_plain(p.parts@) {
+                        assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] f(
+                            i,
+                        ) matches Err(stop) ==> stop is Row) by {
+                            assert(covers_row(q, t, all[i], e, p));
+                        }
+                        lemma_rows_only(rows.len(), f);
+                    }
+                }
+                assert forall|i: int| 0 <= i < rows.len() implies parse_at(q, t, p, e, all)(
+                    i,
+                    #[trigger] pick(i),
+                ) && (pick(i) matches Ok(more) ==> forall|j: int|
+                    0 <= j < more.len() ==> good(#[trigger] more[j])) by {
+                    assert(covers_row(q, t, all[i], e, p));
+                    assert(fits_row(q, t, all[i]));
+                    lemma_text_share(q, t, e, p, all, i);
+                }
+                assert forall|i: int| 0 <= i < rows.len() implies match #[trigger] f(i) {
+                    Err(stop) => pick(i) == Err::<Seq<Record>, Stop>(stop),
+                    Ok(_) => pick(i) is Ok,
+                } by {
+                    assert(all[i] == rows[i].row);
+                }
+                lemma_same_stops(rows.len(), f, pick);
+                assert(g == each_row(all.len(), pick));
             }
-            lemma_flat_each(rows.len(), f, pick, rest_of(q, t, e, p));
-            let g = each_row(rows.len(), pick);
-            assert(bared(table(w, last, at)) == g);
             lemma_all_good(rows.len(), pick, good);
             assert(picks(all.len(), parse_at(q, t, p, e, all), pick, g));
             assert(parse_rows(q, t, p, e)(all)(g));
@@ -1343,36 +2131,23 @@ proof fn lemma_parse_here(
     }
 }
 
+/// A run stops where a row stops it and no row before it does.
+proof fn lemma_stops_there(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>, i: int)
+    requires
+        0 <= i < n,
+        f(i) matches Err(stop) && !(stop is Row),
+    ensures
+        each_row(n, f) is Err,
+    decreases n,
+{
+    if i + 1 < n {
+        lemma_stops_there((n - 1) as nat, f, i);
+    }
+}
+
 /// What the stage makes of a table.
 pub(in crate::kql) open spec fn parse_made(q: Asked, t: Tabled, p: Parse, e: Expr) -> Tabled {
     Tabled { may: then(t.may, parse_rows(q, t, p, e)), ..more_columns(t, p) }
-}
-
-/// What is made of a row is what KQL's meaning says of its text.
-proof fn lemma_parse_at(q: Asked, t: Tabled, p: Parse, e: Expr, rows: Seq<Record>, i: int)
-    requires
-        is_simple(p),
-        t.stored == Map::<Text, Text>::empty(),
-        0 <= i < rows.len(),
-        fits_row(q, t, rows[i]),
-        reads_text(q, t, rows[i], e),
-    ensures
-        ({
-            let g = made_of(p, rows[i], text_at(q, t, rows[i], e));
-            &&& parse_at(q, t, p, e, rows)(i, g)
-            &&& g matches Ok(more) ==> forall|j: int|
-                0 <= j < more.len() ==> fits_row(q, more_columns(t, p), #[trigger] more[j])
-        }),
-{
-    let one = on_row(q, t, rows[i]);
-    let f = text_at(q, t, rows[i], e);
-    lemma_made_means(q, t, p, rows[i], f);
-    lemma_as_it_is(one, value(one, e), f);
-    let g = made_of(p, rows[i], f);
-    let may = super::meaning::values::converted(one, value(one, e), type_of(one, e), Type::Str);
-    assert(may(f));
-    assert(parses(q, t, p, rows[i], f, g));
-    assert(parse_at(q, t, p, e, rows)(i, g));
 }
 
 /// A text converted to a text is what it was.
@@ -1457,6 +2232,7 @@ pub(in crate::kql) proof fn lemma_tells_text(
         elements: Map::empty(),
         site: Site { run: arbitrary(), way: Seq::empty() },
     };
+    lemma_given_here(k.given@, t.given, q, one.row);
     assert(asked(k, row0, one) && asks(one, w, here));
     if had_room(k, after) {
         assert forall|row: Record, here: Scope|
@@ -1467,6 +2243,7 @@ pub(in crate::kql) proof fn lemma_tells_text(
             ) implies worth_any(w, text, here, fate(text_at(q, t, row, e))) by {
             lemma_fits(q, t, row);
             let one = on_row(q, t, row);
+            lemma_given_here(k.given@, t.given, q, one.row);
             assert(asked(k, row0, one));
             assert(means_term(made, one, w, here, e));
             let may = value(one, e);
@@ -1549,6 +2326,54 @@ pub(in crate::kql) open spec fn sets_taken(
         )
 }
 
+/// Whether the columns' terms are each within what the column may be given, asked as a
+/// conversion of the profile's `rows` is.
+pub(in crate::kql) open spec fn sets_given(
+    rows: RowsSay,
+    set: Seq<(String, Term)>,
+    parts: Seq<Piece>,
+    text: Term,
+) -> bool {
+    &&& set.len() == named(parts).len()
+    &&& forall|k: int| 0 <= k < set.len() ==> (#[trigger] set[k]).0@ == named(parts)[k]
+    &&& forall|i: int|
+        0 <= i < parts.len() && #[trigger] parts[i] is Column ==> tells_given(
+            rows,
+            parts,
+            i,
+            text,
+            set[named(parts.take(i)).len() as int].1,
+        )
+}
+
+/// Of `string` columns, columns that give what the expression takes are such.
+pub(in crate::kql) proof fn lemma_sets_given(
+    rows: RowsSay,
+    set: Seq<(String, Term)>,
+    parts: Seq<Piece>,
+    text: Term,
+)
+    requires
+        parts.len() > 0,
+        all_plain(parts),
+        sets_taken(set, parts, text, named(parts).len() as int),
+    ensures
+        sets_given(rows, set, parts, text),
+{
+    assert forall|i: int| 0 <= i < parts.len() && #[trigger] parts[i] is Column implies tells_given(
+        rows,
+        parts,
+        i,
+        text,
+        set[named(parts.take(i)).len() as int].1,
+    ) by {
+        lemma_name_there(parts, i);
+        let k = named(parts.take(i)).len() as int;
+        assert(tells_column(parts, k, text, set[k].1));
+        lemma_tells_plain(rows, parts, i, text, set[k].1);
+    }
+}
+
 /// Whether the row at a place is marked so.
 pub(in crate::kql) open spec fn has_mark(at: Scope, fits: bool) -> bool {
     one(column(Value::Map(at.row), hidden())) == Value::Bool(fits)
@@ -1622,7 +2447,7 @@ pub(in crate::kql) proof fn lemma_column_told(
 }
 
 /// The test of the mark is what the row is marked with.
-proof fn lemma_mark_read(w: World, mark: Predicate, at: Scope, fits: bool)
+pub(in crate::kql) proof fn lemma_mark_read(w: World, mark: Predicate, at: Scope, fits: bool)
     requires
         forall|p: means_as::Predicate| #[trigger]
             says(mark.formal(), p) ==> p == means_as::Predicate::Truth(
@@ -1706,11 +2531,13 @@ proof fn lemma_steps_told(
         bare(at),
         runs(q, w, named_plans),
         t.stored == Map::<Text, Text>::empty(),
-        is_simple(p),
+        is_taken(p),
+        covers_rows(q, t, p),
+        p.of == Some(e),
         gives(from, named_plans, q, t),
         is_made_in_steps(from, to, p.only, fits, set),
         tests_fit(p.parts@, text, fits),
-        sets_taken(set, p.parts@, text, named(p.parts@).len() as int),
+        sets_given(q.rows, set, p.parts@, text),
         tells_text(w, text, q, t, e),
         says_plan(to, last),
     ensures
@@ -1795,8 +2622,8 @@ proof fn lemma_columns_told(
 )
     requires
         t.stored == Map::<Text, Text>::empty(),
-        is_simple(p),
-        sets_taken(set, p.parts@, text, named(p.parts@).len() as int),
+        is_taken(p),
+        sets_given(q.rows, set, p.parts@, text),
         sets.len() == set.len(),
         forall|i: int|
             0 <= i < set.len() ==> (#[trigger] sets[i]).0 == set[i].0@ && says_term(
@@ -1811,30 +2638,35 @@ proof fn lemma_columns_told(
     assert forall|k: int| 0 <= k < sets.len() implies (#[trigger] sets[k]).0 == named(parts)[k] by {
         assert(set[k].0@ == named(parts)[k]);
     }
-    assert forall|row: Record, here: Scope, k: int|
-        0 <= k < sets.len() && #[trigger] is_marked(q, t, p, e, row) && #[trigger] asks(
-            on_row(q, t, row),
-            w,
-            here,
-        ) implies comes(
+    assert forall|row: Record, here: Scope, i: int|
+        0 <= i < parts.len() && #[trigger] parts[i] is Column && #[trigger] is_marked(
+            q,
+            t,
+            p,
+            e,
+            row,
+        ) && #[trigger] asks(on_row(q, t, row), w, here) implies comes(
         w,
-        (#[trigger] sets[k]).1,
+        sets[named(parts.take(i)).len() as int].1,
         here,
-        fate(Ok(told_column(q, t, row, e, p, k))),
+        given(on_row(q, t, row), parts, meant(text_at(q, t, row, e)->Ok_0), i),
     ) by {
         lemma_is_marked(q, t, p, e, row);
         lemma_has_mark(q, t, e, p, row, here);
-        let fits = fits_at(q, t, row, e, p);
+        lemma_name_there(parts, i);
+        let k = named(parts.take(i)).len() as int;
         let f = text_at(q, t, row, e);
         assert(is_alone(value(on_row(q, t, row), e), f));
-        if let Ok(v) = f {
-            if !fits {
-                lemma_nothing_taken(parts, meant(v), p.relaxed, k);
-            }
+        let v = f->Ok_0;
+        assert(worth_any(w, text, here, fate(Ok(v))));
+        if all_plain(parts) {
+            lemma_plain_sure(parts, meant(v));
+            lemma_sure_tests(parts, meant(v), false, opentide_semantics::text::Asks::First);
+            lemma_sure_tests(parts, meant(v), p.relaxed, opentide_semantics::text::Asks::First);
         }
-        assert(worth_any(w, text, here, fate(f)));
-        assert(tells_column(parts, k, text, set[k].1));
-        assert(worth_any(w, set[k].1, here, fate(taken_of(parts, k, f))));
+        assert(has_mark(here, has_match(meant(v), parts, false)));
+        assert(tells_given(q.rows, parts, i, text, set[k].1));
+        assert(worth_any(w, set[k].1, here, given(on_row(q, t, row), parts, meant(v), i)));
         assert(says_term(set[k].1.formal(), sets[k].1));
     }
 }
@@ -1852,7 +2684,9 @@ proof fn lemma_first_told(
     first: means_as::Plan,
 )
     requires
-        is_simple(p),
+        is_taken(p),
+        covers_rows(q, t, p),
+        p.of == Some(e),
         says_plan(of.first, first),
         is_node(of.first, "map"@, seq![("input"@, from), ("set"@, each_pair(of.one))]),
         of.one.len() == 1 && of.one[0].0@ == hidden(),
@@ -1877,7 +2711,7 @@ proof fn lemma_first_told(
         let r = of.one[0].1;
         assert(says_term(r.formal(), x));
         assert forall|row: Record, here: Scope|
-            fits_row(q, t, row) && #[trigger] covers_text(q, t, row, e) && #[trigger] asks(
+            fits_row(q, t, row) && #[trigger] covers_row(q, t, row, e, p) && #[trigger] asks(
                 on_row(q, t, row),
                 w,
                 here,
@@ -1919,10 +2753,13 @@ proof fn lemma_piece_columns(
     n: nat,
 )
     requires
-        all_plain(parts),
+        forall|i: int|
+            0 <= i < parts.len() ==> (#[trigger] parts[i] matches Piece::Column(_, read, declared)
+                ==> read == declared),
         n <= parts.len(),
         more.len() == named(parts).len(),
-        forall|k: int| 0 <= k < more.len() ==> #[trigger] more[k] == (named(parts)[k], Type::Str),
+        forall|k: int|
+            0 <= k < more.len() ==> #[trigger] more[k] == (named(parts)[k], column_types(parts)[k]),
     ensures
         piece_columns(before, parts, n) == set_columns(
             before,
@@ -1936,11 +2773,13 @@ proof fn lemma_piece_columns(
         lemma_piece_columns(before, parts, more, m);
         lemma_last_piece(parts, m as int);
         lemma_first_names(parts, n as int);
-        assert(super::patterned::is_plain(parts[m as int]));
-        if let Piece::Column(name, _, _) = parts[n - 1] {
+        lemma_prefix(parts, n as int);
+        if let Piece::Column(name, read, declared) = parts[n - 1] {
             let k = named(parts.take(m as int)).len();
             assert(named(parts.take(n as int))[k as int] == name@);
-            assert(more[k as int] == (name@, Type::Str));
+            assert(column_types(parts.take(n as int))[k as int] == read);
+            assert(read == declared);
+            assert(more[k as int] == (name@, declared));
         }
     } else {
         assert(parts.take(0).len() == 0);
@@ -1974,7 +2813,7 @@ pub(in crate::kql) proof fn lemma_parsed(
         p.of == Some(e),
         is_simple(p) ==> {
             &&& tests_fit(p.parts@, text, fits)
-            &&& sets_taken(set, p.parts@, text, named(p.parts@).len() as int)
+            &&& sets_given(after.s.follows().says().rows, set, p.parts@, text)
             &&& names_texts(columns, p.parts@)
         },
         from.copies.keeps_none() ==> is_parsed(from, to, p.only, fits, set, columns),
@@ -2067,7 +2906,7 @@ proof fn lemma_parsed_for(
         p.of == Some(e),
         is_simple(p) ==> {
             &&& tests_fit(p.parts@, text, fits)
-            &&& sets_taken(set, p.parts@, text, named(p.parts@).len() as int)
+            &&& sets_given(after.s.follows().says().rows, set, p.parts@, text)
             &&& names_texts(columns, p.parts@)
         },
         from.copies.keeps_none() ==> is_parsed(from, to, p.only, fits, set, columns),
@@ -2085,10 +2924,24 @@ proof fn lemma_parsed_for(
     assert(reads_text(q, t, some, e));
     lemma_tells_text(k, row0, after, row1, e, made, text, q, t, w0);
     assert forall|i: int| 0 <= i < parts.len() implies !((#[trigger] parts[i]) is Unread) by {
-        assert(super::patterned::is_plain(parts[i]));
+        if all_plain(parts) {
+            assert(super::patterned::is_plain(parts[i]));
+        } else {
+            assert(all_scannable(parts));
+        }
+    }
+    assert forall|i: int| 0 <= i < parts.len() implies (#[trigger] parts[i] matches Piece::Column(
+        _,
+        read,
+        declared,
+    ) ==> read == declared) by {
+        if all_plain(parts) {
+            assert(super::patterned::is_plain(parts[i]));
+        }
     }
     assert(after_stage(q, t, s) == u);
     if had_room(k, after) {
+        lemma_types_named(parts);
         lemma_piece_columns(t.columns, parts, known(columns), parts.len());
         assert(parts.take(parts.len() as int) =~= parts);
         super::sourced::lemma_knows_on(k, after, q);
@@ -2215,6 +3068,232 @@ proof fn lemma_column_read(q: Asked, t: Tabled, row: Record, e: Expr, name: Text
     assert(one(v) == v);
     assert(value(on_row(q, t, row), e) == just(v));
     assert(is_alone(just(v), Ok(v)));
+}
+
+// ------------------------------------------------------------------ and of a typed column
+/// The pattern `"n=" x:long ";"`.
+spec fn is_counted(parts: Seq<Piece>) -> bool {
+    &&& parts.len() == 3
+    &&& parts[0] matches Piece::Text(t) && t@ == "n="@
+    &&& parts[1] matches Piece::Column(_, read, declared) && read == Type::Long && declared
+        == Type::Long
+    &&& parts[2] matches Piece::Text(t) && t@ == ";"@
+}
+
+/// The profile's row of a conversion, asked as a box or as its expression, reads its
+/// argument and nothing of the row of the table. The catalog's rows do so: each is an
+/// expression over the argument it is given.
+pub(in crate::kql) open spec fn reads_argument(q: Asked, t: Tabled, from: Type, to: Type) -> bool {
+    let name = type_name(from) + "::"@ + type_name(to);
+    row_for(q.rows, "conversion"@, name, 1) matches Some(made) ==> forall|
+        a: Record,
+        b: Record,
+        args: Seq<Comes>,
+    |
+        #![trigger expressed(on_row(q, t, a), made, args), expressed(on_row(q, t, b), made, args)]
+        expressed(on_row(q, t, a), made, args) == expressed(on_row(q, t, b), made, args)
+}
+
+/// Something is claimed of it. That `;` is no white space is a premise: which characters
+/// are, the meaning leaves to Unicode's property.
+proof fn check_a_typed_column_is_taken(parts: Seq<Piece>)
+    requires
+        is_counted(parts),
+        token_blind(),
+        !unicode_space(';'),
+    ensures
+        all_covered(parts, false),
+        takes_typed(parts, false),
+        takes_pattern(parts, false),
+{
+    reveal_strlit("n=");
+    reveal_strlit(";");
+    reveal_with_fuel(texts_from, 3);
+    assert(!is_plain(parts[1]));
+    assert(texts_from(parts, 2) =~= seq![';']);
+    assert(behind(parts, 1) == texts_from(parts, 2));
+    assert(!white_alone(seq![';'])) by {
+        assert(seq![';'][0] == ';');
+    }
+    assert forall|i: int| #[trigger] is_typed(parts, i) implies i == 1 by {}
+}
+
+/// A split of `n=5;` that the bits reach has `5` for its token.
+proof fn lemma_counted_token(parts: Seq<Piece>, o: Seq<Text>)
+    requires
+        is_counted(parts),
+        reaches(scan_bits(parts), is_closed(parts), "n=5;"@, 0, o),
+    ensures
+        token_of(parts, o, 1) == "5"@,
+{
+    reveal_strlit("n=");
+    reveal_strlit(";");
+    reveal_strlit("n=5;");
+    reveal_strlit("5");
+    reveal_with_fuel(texts_from, 3);
+    reveal_with_fuel(may_stop, 3);
+    reveal_with_fuel(bits_from, 4);
+    reveal_with_fuel(off, 2);
+    let bits = scan_bits(parts);
+    let s = "n=5;"@;
+    assert(bits =~= seq![
+        Bit::Any,
+        Bit::Letters("n="@),
+        Bit::Blank,
+        Bit::Token(Kind::Whole),
+        Bit::Gap(false),
+        Bit::Letters(";"@),
+    ]) by {
+        assert(texts_from(parts, 2) =~= seq![';']);
+        assert(texts_from(parts, 2) != seq![' ']) by {
+            assert(texts_from(parts, 2)[0] != seq![' '][0]);
+        }
+    }
+    let closed = is_closed(parts);
+    assert(closed);
+    let (b1, o1) = (bits.skip(1), o.skip(1));
+    let (b2, o2) = (b1.skip(1), o1.skip(1));
+    let (b3, o3) = (b2.skip(1), o2.skip(1));
+    let (b4, o4) = (b3.skip(1), o3.skip(1));
+    let (b5, o5) = (b4.skip(1), o4.skip(1));
+    let (b6, o6) = (b5.skip(1), o5.skip(1));
+    let a = o[0].len();
+    assert(reaches(b1, closed, s, a, o1));
+    assert(o1[0] == "n="@);
+    assert(s.subrange(a as int, a + 2int)[0] == 'n');
+    assert(a == 0);
+    assert(reaches(b2, closed, s, 2, o2));
+    let m = o2[0].len();
+    assert(reaches(b3, closed, s, 2 + m, o3));
+    let k = o3[0].len();
+    assert(meets(b3[0], o3[0]));
+    assert(k > 0);
+    assert(reaches(b4, closed, s, 2 + m + k, o4));
+    let g = o4[0].len();
+    assert(reaches(b5, closed, s, 2 + m + k + g, o5));
+    assert(o5[0] == ";"@);
+    assert(reaches(b6, closed, s, 2 + m + k + g + 1, o6));
+    assert(m == 0 && k == 1 && g == 0);
+    assert(o3[0] =~= "5"@);
+    assert(off(parts, 1) == 2);
+}
+
+/// `n=5;` is a text of which something is claimed, and it has a match.
+proof fn check_a_typed_column_matches(parts: Seq<Piece>)
+    requires
+        is_counted(parts),
+        token_blind(),
+        !unicode_space(';'),
+    ensures
+        is_sure(parts, "n=5;"@),
+        has_match("n=5;"@, parts, false),
+{
+    check_a_typed_column_is_taken(parts);
+    reveal_strlit("n=");
+    reveal_strlit(";");
+    reveal_strlit("n=5;");
+    reveal_strlit("5");
+    reveal_with_fuel(texts_from, 3);
+    reveal_with_fuel(may_stop, 3);
+    reveal_with_fuel(bits_from, 4);
+    reveal_with_fuel(reaches, 7);
+    let bits = scan_bits(parts);
+    let closed = is_closed(parts);
+    let s = "n=5;"@;
+    assert(plain(Type::Long, "5"@)) by {
+        assert(without_sign("5"@) == "5"@);
+    }
+    assert forall|o: Seq<Text>| #[trigger] is_first(bits, closed, s, 0, o) implies plain_tokens(
+        parts,
+        o,
+    ) by {
+        lemma_counted_token(parts, o);
+    }
+    let found = seq![Seq::empty(), "n="@, Seq::empty(), "5"@, Seq::empty(), ";"@];
+    assert(reaches(bits, closed, s, 0, found)) by {
+        assert(texts_from(parts, 2) =~= seq![';']);
+        assert(s.subrange(0, 0) =~= Seq::empty());
+        assert(s.subrange(0, 2) =~= "n="@);
+        assert(s.subrange(2, 2) =~= Seq::empty());
+        assert(s.subrange(2, 3) =~= "5"@);
+        assert(s.subrange(3, 3) =~= Seq::empty());
+        assert(s.subrange(3, 4) =~= ";"@);
+        assert(is_decimal("5"@.skip(signs("5"@))));
+    }
+    lemma_captured(bits, closed, s);
+    let o = choose|o: Seq<Text>| #[trigger] is_first(bits, closed, s, 0, o);
+    assert(plain_tokens(parts, o));
+    lemma_one(parts, s, o);
+    assert(is_match(s, parts, false, pre_of(parts, o), pieces(parts, o)));
+}
+
+/// A row with a column of that text is covered.
+proof fn check_a_typed_column_is_covered(
+    q: Asked,
+    t: Tabled,
+    row: Record,
+    e: Expr,
+    p: Parse,
+    name: Text,
+)
+    requires
+        is_counted(p.parts@),
+        token_blind(),
+        !unicode_space(';'),
+        reads_argument(q, t, Type::Str, Type::Long),
+        e.says matches Says::Name(n) && n.text@ == name,
+        name != hidden(),
+        doubled(name) == name,
+        found(t.columns, name) == Some(Type::Str),
+        q.names.contains(name),
+        t.stored == Map::<Text, Text>::empty(),
+        in_order(row),
+        !as_map(row).contains_key(hidden()),
+        as_map(row).contains_key(name),
+        as_map(row)[name] == Value::Str("n=5;"@),
+    ensures
+        covers_row(q, t, row, e, p),
+{
+    let parts = p.parts@;
+    let s = "n=5;"@;
+    let v = Value::Str(s);
+    check_a_typed_column_matches(parts);
+    check_a_column_is_covered(q, t, row, e, name);
+    lemma_column_read(q, t, row, e, name);
+    assert(is_alone(value(on_row(q, t, row), e), Ok(v)));
+    assert(text_at(q, t, row, e) == Ok::<Value, Stop>(v));
+    assert(meant(v) == s);
+    assert forall|i: int, tok: Text, fits: bool|
+        #![trigger is_typed(parts, i), scans(type_of_piece(parts, i), tok), marked(row, fits)]
+        is_typed(parts, i) && scans(type_of_piece(parts, i), tok) implies value_converted(
+        on_row(q, t, marked(row, fits)),
+        just(Value::Str(tok)),
+        Type::Str,
+        type_of_piece(parts, i),
+    ) == value_converted(
+        on_row(q, t, row),
+        just(Value::Str(tok)),
+        Type::Str,
+        type_of_piece(parts, i),
+    ) by {
+        assert(i == 1);
+        let (a, b) = (on_row(q, t, marked(row, fits)), on_row(q, t, row));
+        let may = just(Value::Str(tok));
+        let from = type_name(Type::Str) + "::"@ + type_name(Type::Long);
+        assert(by_box(a, from, seq![may]) =~= by_box(b, from, seq![may]));
+        assert(by_row(a, "conversion"@, from, seq![may]) =~= by_row(
+            b,
+            "conversion"@,
+            from,
+            seq![may],
+        ));
+        assert(value_converted(a, may, Type::Str, Type::Long) =~= value_converted(
+            b,
+            may,
+            Type::Str,
+            Type::Long,
+        ));
+    }
 }
 
 } // verus!

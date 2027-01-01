@@ -10,19 +10,23 @@
 //!
 //! Verus: pending #5245
 
+mod added;
 mod aggregate;
 mod among;
 mod array;
 mod arrays;
+mod asked_row;
 mod asks;
 mod branch;
 mod buckets;
 mod call;
 mod captures;
+mod chooses;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
 mod correlate;
+mod counted;
 mod edits;
 mod elements;
 mod expr;
@@ -36,8 +40,10 @@ mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
 mod holding;
+mod included;
 mod join;
 mod json;
+mod keyed_all;
 mod keyed_test;
 mod matched;
 mod matches;
@@ -169,7 +175,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     // A stage that adds all columns of a file was met. What the query reads of
     // them is known now, so it is lowered again with that.
     let files = match of.reads.into_reads() {
-        reads if reads.open.is_empty() => return done,
+        reads if reads.known() => return done,
         reads => reads.files(),
     };
     Lowerer::new(profile, query, &saved, Some(files)).read_query(&tree, &pipeline)

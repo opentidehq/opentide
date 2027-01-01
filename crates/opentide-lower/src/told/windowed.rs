@@ -157,7 +157,7 @@ pub proof fn lemma_each_row_ones<T>(
 }
 
 /// `each_row` of one number is what that gives.
-broadcast proof fn lemma_each_row_single<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>)
+pub(super) broadcast proof fn lemma_each_row_single<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>)
     requires
         n == 1,
         f(0) is Ok,
@@ -1045,7 +1045,7 @@ pub open spec fn frame_reads(f: FrameOf, of: Windowed) -> bool {
 }
 
 /// The frame of a window reads as said.
-proof fn lemma_frame_says(w: World, f: means::Frame, of: Windowed)
+pub(super) proof fn lemma_frame_says(w: World, f: means::Frame, of: Windowed)
     requires
         match (f, of.frame) {
             (means::Frame::All, None) => true,
@@ -1283,7 +1283,7 @@ proof fn lemma_plain_items(
 }
 
 /// The row a window makes of one, as the semantics reads it.
-spec fn window_row(
+pub(super) open spec fn window_row(
     w: World,
     aggs: Seq<AggregateOf>,
     frame: FrameOf,
@@ -1326,7 +1326,7 @@ spec fn window_row(
 }
 
 /// Those of a group.
-spec fn window_group(
+pub(super) open spec fn window_group(
     w: World,
     aggs: Seq<AggregateOf>,
     frame: FrameOf,
@@ -1353,7 +1353,11 @@ spec fn window_group(
 }
 
 /// The rows whose key leaves them alone.
-spec fn window_alone(aggs: Seq<AggregateOf>, table: Table, alone: Seq<int>) -> Table {
+pub(super) open spec fn window_alone(
+    aggs: Seq<AggregateOf>,
+    table: Table,
+    alone: Seq<int>,
+) -> Table {
     alone.map_values(
         |i: int|
             Tuple {
@@ -1368,7 +1372,7 @@ spec fn window_alone(aggs: Seq<AggregateOf>, table: Table, alone: Seq<int>) -> T
 
 /// A `window` with no order is those.
 #[verifier::spinoff_prover]
-proof fn lemma_window_is(
+pub(super) proof fn lemma_window_is(
     w: World,
     table: Table,
     by: KeyedBy,
@@ -1425,7 +1429,7 @@ spec fn row_orders(
 }
 
 /// The order in which the rows of a group come out.
-spec fn group_order(w: World, table: Table, rows: Seq<int>, at: Scope) -> Seq<int> {
+pub(super) open spec fn group_order(w: World, table: Table, rows: Seq<int>, at: Scope) -> Seq<int> {
     in_picked_order(w.env, table, rows, at.part(1))
 }
 

@@ -29,7 +29,7 @@ use super::joins::{
     joined_apart_as, none_alone, pivot_of, stand_apart, taken_at,
 };
 #[cfg(verus_keep_ghost)]
-use super::plans::{ends_there, only_filters};
+use super::plans::{ends_there, only_filters, zeros_put};
 use super::query::Events;
 #[cfg(verus_keep_ghost)]
 use super::query::Window;
@@ -167,6 +167,7 @@ pub(super) open spec fn is_up_apart(
     grouped: bool,
 ) -> bool {
     &&& only_filters(events, up.last)
+    &&& zeros_put(l, query, events, up.last)
     &&& of.l == (Lowering { counts: of.l.counts, ..l })
     &&& of.tail.len() == 0
     &&& is_order(up.order, l.inputs@.len() as int)

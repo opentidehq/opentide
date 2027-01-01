@@ -116,7 +116,7 @@ pub open spec fn marked(w: World, file: Text, column: Text, v: Value, found: Rec
 }
 
 /// The test of the filter, over the rows of the reference.
-proof fn lemma_rows_taken(
+pub proof fn lemma_rows_taken(
     w: World,
     p: means::Plan,
     at: Scope,

@@ -379,6 +379,7 @@ pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
                 ),
             ),
             given: q.given,
+            untold: false,
         },
         None => Tabled {
             columns: Seq::empty(),
@@ -386,6 +387,7 @@ pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
             stored: q.fields,
             may: in_any_order(exactly(Ok(events_of(q.events, name)))),
             given: q.given,
+            untold: false,
         },
     }
 }
@@ -407,6 +409,24 @@ pub(in crate::kql) open spec fn fitting(q: Asked, pattern: Text) -> Tabled {
             ),
         ),
         given: q.given,
+        untold: false,
+    }
+}
+
+/// What the pipeline of a `let` of the query's top level is asked as: such a `let` reads no
+/// parameter of a function, so nothing is given to it, and it stands for the same in a
+/// function's body as outside one.
+pub(in crate::kql) open spec fn unbound(q: Asked) -> Asked {
+    Asked { given: Map::empty(), ..outside(q) }
+}
+
+/// The same of a `let` written at `at`: one of the top level (`Asked::lets`), or one of a
+/// function, which may read its parameters.
+pub(in crate::kql) open spec fn let_asks(q: Asked, at: int, t: Tabular) -> Asked {
+    if q.lets.contains_key(at) && q.lets[at] == t {
+        unbound(q)
+    } else {
+        outside(q)
     }
 }
 
@@ -419,7 +439,10 @@ pub(in crate::kql) open spec fn named_table(q: Asked, n: Name) -> Tabled
     match n.stands {
         Stands::Nothing => workspace(q, n.text@),
         Stands::Let(l) => match l.of {
-            Of::Table(t) => Tabled { given: q.given, ..tabled(outside(q), t) },
+            Of::Table(t) => Tabled {
+                given: q.given,
+                ..tabled(let_asks(q, l.at.start as int, t), t)
+            },
             // "A function without parameters is called by its name alone."
             Of::Function(f) => if f.takes@.len() == 0 {
                 match f.body {
@@ -489,7 +512,8 @@ pub(in crate::kql) open spec fn called_table(q: Asked, e: Expr) -> Tabled
                         given: q.given,
                         ..tabled(
                             Asked {
-                                given: super::bound_call(q, c, f.takes@.len(), 0),
+                                // A pipeline begins at no row, so neither do its arguments.
+                                given: super::bound_call(outside(q), c, f.takes@.len(), 0),
                                 ..outside(q)
                             },
                             t,
@@ -546,6 +570,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                         stored: Map::empty(),
                         may: refused(),
                         given: q.given,
+                        untold: false,
                     },
                 )
             } else {
@@ -563,6 +588,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                         },
                     ),
                     given: q.given,
+                    untold: false,
                 }
             }
         },
@@ -711,6 +737,7 @@ pub(in crate::kql) open spec fn external_table(q: Asked, s: Source) -> Tabled
                         ),
                     ),
                     given: q.given,
+                    untold: false,
                 },
                 _ => boxed_table(q, "externaldata"@, Seq::empty()),
             }
@@ -728,7 +755,10 @@ pub(in crate::kql) open spec fn range_count(from: Value, to: Value, step: Value)
     // (to - from) / step, as a fraction p / r.
     let p = (nt * df - nf * dt) * ds;
     let r = dt * df * ns;
-    if r == 0 {
+    // Of a null bound or step, Kusto gives no row.
+    if from is Missing || to is Missing || step is Missing {
+        0
+    } else if r == 0 {
         0
     } else if r > 0 && p >= 0 {
         (p / r + 1) as nat
@@ -787,6 +817,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                         ),
                     ),
                     given: q.given,
+                    untold: false,
                 },
                 // Of bounds the query does not write, what each comes to.
                 _ => Tabled {
@@ -807,6 +838,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                                 f,
                             ),
                     given: q.given,
+                    untold: false,
                 },
             }
         },
@@ -916,7 +948,8 @@ pub(in crate::kql) open spec fn item_expr(it: Item) -> Option<Expr> {
 
 // ------------------------------------------------------------------ print
 /// "`print`": one row, of no table, of its items in turn; an item that nothing
-/// names is `print_0`, `print_1`, … by its place.
+/// names is `print_0`, `print_1`, … by its place. No item reads another, and Kusto
+/// refuses two of one name, as measured.
 pub(in crate::kql) open spec fn printed(q: Asked, s: Source) -> Tabled
     decreases s, 1nat, 0nat,
 {
@@ -928,11 +961,34 @@ pub(in crate::kql) open spec fn printed(q: Asked, s: Source) -> Tabled
                 stored: Map::empty(),
                 may: exactly(Ok(seq![Seq::empty()])),
                 given: q.given,
+                untold: false,
             };
-            prints(q, s, start, items@.len())
+            let made = prints(q, s, start, items@.len());
+            if stands_twice(items@) {
+                refused_table(made)
+            } else {
+                made
+            }
         },
         _ => boxed_table(q, "print"@, Seq::empty()),
     }
+}
+
+/// The name of an item of `print`.
+pub(in crate::kql) open spec fn print_name(items: Seq<Item>, i: int) -> Text {
+    match items[i].gives {
+        Gives::Named(name, _) => name@,
+        _ => "print_"@ + number_text(i as nat),
+    }
+}
+
+/// Whether two items of `print` have one name.
+pub(in crate::kql) open spec fn stands_twice(items: Seq<Item>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < items.len() && #[trigger] print_name(items, i) == #[trigger] print_name(
+            items,
+            j,
+        )
 }
 
 /// The row of `print` with its first `n` items.
@@ -942,14 +998,10 @@ pub(in crate::kql) open spec fn prints(q: Asked, s: Source, start: Tabled, n: na
     match s.is {
         Primary::Print(items) => if 0 < n <= items@.len() {
             let before = prints(q, s, start, (n - 1) as nat);
+            let name = print_name(items@, n - 1);
             match items@[n - 1].gives {
-                Gives::Named(name, Some(e)) => set_item(q, before, e, name@),
-                Gives::Unnamed(e) => set_item(
-                    q,
-                    before,
-                    e,
-                    "print_"@ + number_text((n - 1) as nat),
-                ),
+                Gives::Named(_, Some(e)) => print_item(q, before, e, name),
+                Gives::Unnamed(e) => print_item(q, before, e, name),
                 // Kusto refuses an item without an expression; `(a, b) = f()`
                 // is the function's, whose row a box gives.
                 Gives::Named(_, None) => refused_table(before),
@@ -964,6 +1016,44 @@ pub(in crate::kql) open spec fn prints(q: Asked, s: Source, start: Tabled, n: na
         },
         _ => start,
     }
+}
+
+/// One column more, of a value that is asked where no row is.
+pub(in crate::kql) open spec fn print_item(q: Asked, t: Tabled, e: Expr, name: Text) -> Tabled
+    decreases e, 5nat,
+{
+    Tabled {
+        columns: set_column(t.columns, name, type_of(outside(q), e)),
+        may: then(t.may, print_rows(q, t.stored, e, name)),
+        ..t
+    }
+}
+
+/// Each row with that value.
+pub(in crate::kql) open spec fn print_rows(
+    q: Asked,
+    stored: Map<Text, Text>,
+    e: Expr,
+    name: Text,
+) -> spec_fn(Seq<Record>) -> Rows
+    decreases e, 4nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), print_at(q, stored, e, name, rows))
+}
+
+/// Whether `g` is what the row with this number gives.
+pub(in crate::kql) open spec fn print_at(
+    q: Asked,
+    stored: Map<Text, Text>,
+    e: Expr,
+    name: Text,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool
+    decreases e, 3nat,
+{
+    |i: int, g: Fate<Seq<Record>>|
+        exists|v: Fate<Value>| #[trigger]
+            value(outside(q), e)(v) && g == set_row(stored, rows[i], name, v)
 }
 
 // ------------------------------------------------------------------ extend, project
@@ -1062,6 +1152,7 @@ pub(in crate::kql) open spec fn only(made: Tabled, names: Seq<Text>) -> Tabled {
                 exactly(Ok(rows.map_values(|r: Record| only_columns(made.stored, r, names)))),
         ),
         given: made.given,
+        untold: made.untold,
     }
 }
 
@@ -1352,6 +1443,7 @@ pub(in crate::kql) open spec fn counted(before: Tabled, name: Text) -> Tabled {
                 ),
         ),
         given: before.given,
+        untold: false,
     }
 }
 
@@ -1788,6 +1880,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
                 stored: Map::empty(),
                 may: then(before.may, |rows: Seq<Record>| boxed(q, name@, seq![rows])),
                 given: before.given,
+                untold: before.untold,
             },
         },
     }
@@ -1831,6 +1924,7 @@ pub(in crate::kql) open spec fn invoked(q: Asked, before: Tabled, s: Stage) -> T
                 stored: Map::empty(),
                 may: then(before.may, |rows: Seq<Record>| boxed(q, c.name@, seq![rows])),
                 given: before.given,
+                untold: before.untold,
             },
         },
         _ => before,

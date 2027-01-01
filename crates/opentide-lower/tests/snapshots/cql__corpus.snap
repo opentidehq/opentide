@@ -58,7 +58,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  open cql:entropy_unit
      1  open cql:json_at
      1  open cql:json_invalid
-     1  open cql:json_null
      1  open cql:json_text
      1  open cql:kv_form
      1  open cql:kv_zero

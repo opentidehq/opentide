@@ -8,8 +8,9 @@
 use opentide_semantics::env::{self, Env, Fate, Scope, Stop, taken_if};
 use opentide_semantics::function::{group_text, numbered_group};
 use opentide_semantics::lazy::{
-    Bit, Must, bit_text, body, ends_solid, escaped, has_solid, held, holds_parts, is_first,
-    lazy_text, lemma_captured, lemma_matched, meets, number_of_bit, reaches, sign_of, sooner,
+    Bit, Kind, Must, bit_text, body, ends_solid, escaped, has_solid, held, holds_parts, is_first,
+    is_group, lazy_text, lemma_captured, lemma_matched, longer_first, meets, number_of_bit,
+    reaches, sign_of, sooner,
 };
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
@@ -21,11 +22,12 @@ use opentide_semantics::words::{Case, Dialect, Elements, Span};
 use vstd::prelude::*;
 
 use super::meaning::tables::parsed::{
-    allowed_there, before, covers_all, ends_in_no_space_character, has_match,
-    has_no_space_character, is_match, is_split, may_stop, must_end_without_space,
-    must_have_no_space, reads, texts_from,
+    allowed_there, before, begins_first, covers_all, ends_in_no_space_character, has_match,
+    has_no_space_character, is_cut, is_match, is_scanned, is_split, may_stop,
+    must_end_without_space, must_have_no_space, reads, scanned_type, texts_from, typed_fit,
 };
 use super::meaning::texts::text_of as meant;
+use super::sure::{all_covered, is_sure, lemma_sure_tests};
 use super::texts::first_group;
 use super::texts::reads::{lemma_single, lemma_text_worth};
 use super::tree::Piece;
@@ -115,8 +117,106 @@ pub(in crate::kql) open spec fn is_closed(parts: Seq<Piece>) -> bool {
     !may_stop(parts)
 }
 
+/// The types whose columns the pattern scans.
+pub(in crate::kql) open spec fn covered_type(ty: Type) -> bool {
+    ty == Type::Int || ty == Type::Long || ty == Type::Bool || ty == Type::Guid || ty == Type::Real
+}
+
+/// The token of such a type.
+pub(in crate::kql) open spec fn kind_of(ty: Type) -> Kind {
+    if ty == Type::Bool {
+        Kind::Bool
+    } else if ty == Type::Guid {
+        Kind::Guid
+    } else if ty == Type::Real {
+        Kind::Real
+    } else {
+        Kind::Whole
+    }
+}
+
+/// Whether white space may stand before the token of the column at `i`.
+pub(in crate::kql) open spec fn has_blank(parts: Seq<Piece>, i: int) -> bool {
+    parts[i] matches Piece::Column(_, ty, _) && ty != Type::Guid
+}
+
+/// The same of behind it.
+pub(in crate::kql) open spec fn has_gap(parts: Seq<Piece>, i: int) -> bool {
+    parts[i] matches Piece::Column(_, ty, _) && !(ty == Type::Guid && i + 1 == parts.len())
+}
+
+/// The bits of the piece at `i`.
+pub(in crate::kql) open spec fn piece_bits(parts: Seq<Piece>, i: int) -> Seq<Bit> {
+    match parts[i] {
+        Piece::Text(t) => seq![Bit::Letters(t@)],
+        Piece::Column(_, ty, _) => if covered_type(ty) {
+            (if has_blank(parts, i) {
+                seq![Bit::Blank]
+            } else {
+                Seq::empty()
+            }) + seq![Bit::Token(kind_of(ty))] + (if has_gap(parts, i) {
+                seq![Bit::Gap(texts_from(parts, i + 1) == seq![' '])]
+            } else {
+                Seq::empty()
+            })
+        } else {
+            seq![Bit::Held(must_of(parts, i))]
+        },
+        _ => seq![Bit::Any],
+    }
+}
+
+/// The bits of the pieces from `i` on.
+pub(in crate::kql) open spec fn bits_from(parts: Seq<Piece>, i: int) -> Seq<Bit>
+    decreases parts.len() - i,
+{
+    if 0 <= i < parts.len() {
+        piece_bits(parts, i) + bits_from(parts, i + 1)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The whole expression. Of `string` columns alone it is [`all_bits`].
+pub(in crate::kql) open spec fn scan_bits(parts: Seq<Piece>) -> Seq<Bit> {
+    if is_sought(parts) {
+        seq![Bit::Any] + bits_from(parts, 0)
+    } else {
+        bits_from(parts, 0)
+    }
+}
+
+/// Of a pattern with no typed column there is one bit a piece.
+proof fn lemma_plain_from(parts: Seq<Piece>, i: int)
+    requires
+        all_plain(parts),
+        0 <= i <= parts.len(),
+    ensures
+        bits_from(parts, i) == bits_of(parts).skip(i),
+    decreases parts.len() - i,
+{
+    if i < parts.len() {
+        lemma_plain_from(parts, i + 1);
+        assert(is_plain(parts[i]));
+        assert(piece_bits(parts, i) =~= seq![bit_at(parts, i)]);
+        assert(bits_from(parts, i) =~= bits_of(parts).skip(i));
+    } else {
+        assert(bits_from(parts, i) =~= bits_of(parts).skip(i));
+    }
+}
+
+pub(in crate::kql) proof fn lemma_plain_bits(parts: Seq<Piece>)
+    requires
+        all_plain(parts),
+    ensures
+        scan_bits(parts) == all_bits(parts),
+{
+    lemma_plain_from(parts, 0);
+    assert(bits_of(parts).skip(0) =~= bits_of(parts));
+}
+
 pub(in crate::kql) open spec fn pattern_of(parts: Seq<Piece>) -> Text {
-    lazy_text(all_bits(parts), is_closed(parts))
+    lazy_text(scan_bits(parts), is_closed(parts))
 }
 
 /// The columns that some pieces name, in turn.
@@ -131,6 +231,52 @@ pub(in crate::kql) open spec fn named(parts: Seq<Piece>) -> Seq<Text>
             Piece::Column(name, _, _) => less.push(name@),
             _ => less,
         }
+    }
+}
+
+/// The types that the columns are read as, in turn.
+pub(in crate::kql) open spec fn column_types(parts: Seq<Piece>) -> Seq<Type>
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        Seq::empty()
+    } else {
+        let less = column_types(parts.drop_last());
+        match parts.last() {
+            Piece::Column(_, read, _) => less.push(read),
+            _ => less,
+        }
+    }
+}
+
+/// There is a type for each name.
+pub(in crate::kql) proof fn lemma_types_named(parts: Seq<Piece>)
+    ensures
+        column_types(parts).len() == named(parts).len(),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        lemma_types_named(parts.drop_last());
+    }
+}
+
+/// Of a pattern of `string` columns each column is a `string`.
+pub(in crate::kql) proof fn lemma_plain_types(parts: Seq<Piece>)
+    requires
+        all_plain(parts),
+    ensures
+        column_types(parts).len() == named(parts).len(),
+        forall|k: int|
+            0 <= k < named(parts).len() ==> #[trigger] column_types(parts)[k] == Type::Str,
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let less = parts.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies is_plain(#[trigger] less[i]) by {
+            assert(less[i] == parts[i]);
+        }
+        lemma_plain_types(less);
+        assert(is_plain(parts[parts.len() - 1]));
     }
 }
 
@@ -298,17 +444,21 @@ proof fn lemma_splits(parts: Seq<Piece>, closed: bool, s: Text, at: nat, of: Seq
     }
 }
 
-/// The first part that differs says which of two comes first.
-proof fn lemma_sooner(a: Seq<Text>, b: Seq<Text>, i: int)
+/// The first part that differs says which of two comes first, where each bit up to it is tried
+/// from short to long.
+proof fn lemma_sooner(bits: Seq<Bit>, a: Seq<Text>, b: Seq<Text>, i: int)
     requires
         0 <= i < a.len(),
         i < b.len(),
+        i < bits.len(),
+        forall|k: int| 0 <= k <= i ==> !longer_first(#[trigger] bits[k]),
         a[i].len() < b[i].len(),
         forall|k: int| 0 <= k < i ==> (#[trigger] a[k]).len() == b[k].len(),
     ensures
-        sooner(a, b),
+        sooner(bits, a, b),
     decreases i,
 {
+    assert(!longer_first(bits[0]));
     if i > 0 {
         assert(a[0].len() == b[0].len());
         let (x, y) = (a.skip(1), b.skip(1));
@@ -316,7 +466,11 @@ proof fn lemma_sooner(a: Seq<Text>, b: Seq<Text>, i: int)
             assert(x[k] == a[k + 1]);
             assert(y[k] == b[k + 1]);
         }
-        lemma_sooner(x, y, i - 1);
+        let rest = bits.skip(1);
+        assert forall|k: int| 0 <= k <= i - 1 implies !longer_first(#[trigger] rest[k]) by {
+            assert(rest[k] == bits[k + 1]);
+        }
+        lemma_sooner(rest, x, y, i - 1);
     }
 }
 
@@ -367,12 +521,15 @@ proof fn lemma_before(parts: Seq<Piece>, p: Text, o: Seq<Text>, pre: Text, of: S
         before(p, o, pre, of),
         o.len() == of.len(),
         is_sought(parts) || pre.len() == 0,
+        o.len() == parts.len(),
     ensures
-        sooner(joined(parts, p, o), joined(parts, pre, of)),
+        sooner(all_bits(parts), joined(parts, p, o), joined(parts, pre, of)),
 {
+    let bits = all_bits(parts);
+    assert forall|k: int| 0 <= k < bits.len() implies !longer_first(#[trigger] bits[k]) by {}
     let (a, b) = (joined(parts, p, o), joined(parts, pre, of));
     if p.len() < pre.len() {
-        lemma_sooner(a, b, 0);
+        lemma_sooner(bits, a, b, 0);
     } else {
         let i = choose|i: int|
             0 <= i < o.len() && i < of.len() && (#[trigger] o[i]).len() < of[i].len() && forall|
@@ -387,9 +544,9 @@ proof fn lemma_before(parts: Seq<Piece>, p: Text, o: Seq<Text>, pre: Text, of: S
                 }
             }
             assert(a[i + 1] == o[i] && b[i + 1] == of[i]);
-            lemma_sooner(a, b, i + 1);
+            lemma_sooner(bits, a, b, i + 1);
         } else {
-            lemma_sooner(a, b, i);
+            lemma_sooner(bits, a, b, i);
         }
     }
 }
@@ -417,6 +574,27 @@ proof fn lemma_all_read(parts: Seq<Piece>, of: Seq<Text>, relaxed: bool)
     }
 }
 
+/// No column of such a pattern is of a type that is scanned.
+proof fn lemma_plain_fit(parts: Seq<Piece>, s: Text, relaxed: bool, pre: Text, of: Seq<Text>)
+    requires
+        all_plain(parts),
+    ensures
+        typed_fit(s, parts, relaxed, pre, of),
+{
+    assert forall|i: int|
+        #![trigger is_scanned(parts, i, relaxed)]
+        !is_scanned(parts, i, relaxed) by {
+        if 0 <= i < parts.len() {
+            assert(is_plain(parts[i]));
+        }
+    }
+    assert forall|i: int| #![trigger is_cut(parts, i, relaxed)] !is_cut(parts, i, relaxed) by {
+        if 0 <= i < parts.len() {
+            assert(is_plain(parts[i]));
+        }
+    }
+}
+
 /// It is the match, and each column has what the expression holds of it.
 proof fn lemma_is_match(parts: Seq<Piece>, s: Text, o: Seq<Text>, relaxed: bool)
     requires
@@ -441,9 +619,27 @@ proof fn lemma_is_match(parts: Seq<Piece>, s: Text, o: Seq<Text>, relaxed: bool)
     assert(joined(parts, pre, of) =~= o);
     lemma_joined(parts, s, pre, of);
     lemma_all_read(parts, of, relaxed);
+    lemma_plain_fit(parts, s, relaxed, pre, of);
+    // Relaxed, what begins earlier comes before.
     assert forall|p: Text, x: Seq<Text>|
         #![trigger is_split(s, parts, p, x)]
-        is_split(s, parts, p, x) && reads(parts, x, relaxed) implies !before(p, x, pre, of) by {
+        is_split(s, parts, p, x) implies pre.len() <= p.len() by {
+        if p.len() < pre.len() {
+            assert(before(p, x, pre, of));
+            assert(is_sought(parts) || p.len() == 0);
+            lemma_joined(parts, s, p, x);
+            lemma_before(parts, p, x, pre, of);
+            assert(reaches(all_bits(parts), is_closed(parts), s, 0, joined(parts, p, x)));
+        }
+    }
+    assert(begins_first(s, parts, relaxed, pre));
+    assert forall|p: Text, x: Seq<Text>|
+        #![trigger is_split(s, parts, p, x)]
+        is_split(s, parts, p, x) && typed_fit(s, parts, relaxed, p, x) && reads(
+            parts,
+            x,
+            relaxed,
+        ) implies !before(p, x, pre, of) by {
         if before(p, x, pre, of) {
             assert(is_sought(parts) || p.len() == 0);
             lemma_joined(parts, s, p, x);
@@ -508,7 +704,7 @@ proof fn lemma_match_reaches(parts: Seq<Piece>, s: Text, relaxed: bool)
 // ------------------------------------------------------------------ the groups
 proof fn lemma_held_more(bits: Seq<Bit>, last: Bit)
     ensures
-        held(bits.push(last)) == held(bits) + if last is Held {
+        held(bits.push(last)) == held(bits) + if is_group(last) {
             1nat
         } else {
             0
@@ -529,19 +725,20 @@ proof fn lemma_held_more(bits: Seq<Bit>, last: Bit)
 proof fn lemma_held_same(a: Seq<Bit>, b: Seq<Bit>)
     requires
         a.len() == b.len(),
-        forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i] is Held) == b[i] is Held,
+        forall|i: int| 0 <= i < a.len() ==> is_group(#[trigger] a[i]) == is_group(b[i]),
     ensures
         held(a) == held(b),
     decreases a.len(),
 {
     if a.len() > 0 {
         let (x, y) = (a.skip(1), b.skip(1));
-        assert forall|i: int| 0 <= i < x.len() implies (#[trigger] x[i] is Held)
-            == y[i] is Held by {
-            assert(a[i + 1] is Held == b[i + 1] is Held);
+        assert forall|i: int| 0 <= i < x.len() implies is_group(#[trigger] x[i]) == is_group(
+            y[i],
+        ) by {
+            assert(is_group(a[i + 1]) == is_group(b[i + 1]));
         }
         lemma_held_same(x, y);
-        assert(a[0] is Held == b[0] is Held);
+        assert(is_group(a[0]) == is_group(b[0]));
     }
 }
 
@@ -557,9 +754,9 @@ proof fn lemma_held_named(parts: Seq<Piece>)
         let less = parts.drop_last();
         lemma_held_named(less);
         let last = bit_at(parts, parts.len() - 1);
-        assert forall|i: int| 0 <= i < bits.len() implies (#[trigger] bits[i] is Held) == bits_of(
-            less,
-        ).push(last)[i] is Held by {}
+        assert forall|i: int| 0 <= i < bits.len() implies is_group(#[trigger] bits[i]) == is_group(
+            bits_of(less).push(last)[i],
+        ) by {}
         lemma_held_same(bits, bits_of(less).push(last));
         lemma_held_more(bits_of(less), last);
     }
@@ -583,9 +780,9 @@ proof fn lemma_group_number(parts: Seq<Piece>, i: int)
     let bits = bits_of(parts);
     let less = parts.take(i);
     lemma_held_named(less);
-    assert forall|k: int| 0 <= k < i implies (#[trigger] bits.take(i)[k] is Held) == bits_of(
-        less,
-    )[k] is Held by {}
+    assert forall|k: int| 0 <= k < i implies is_group(#[trigger] bits.take(i)[k]) == is_group(
+        bits_of(less)[k],
+    ) by {}
     lemma_held_same(bits.take(i), bits_of(less));
     if is_sought(parts) {
         let all = all_bits(parts).take(i + 1);
@@ -624,7 +821,7 @@ pub(in crate::kql) proof fn lemma_one_more_bit(parts: Seq<Piece>, n: int)
     }) + bit_text(last));
 }
 
-proof fn lemma_body_more(bits: Seq<Bit>, last: Bit)
+pub(in crate::kql) proof fn lemma_body_more(bits: Seq<Bit>, last: Bit)
     ensures
         body(bits.push(last), false) == body(bits, false) + bit_text(last),
     decreases bits.len(),
@@ -682,15 +879,52 @@ pub(in crate::kql) proof fn lemma_last_piece(parts: Seq<Piece>, n: int)
             Piece::Column(name, _, _) => named(parts.take(n)).push(name@),
             _ => named(parts.take(n)),
         },
+        column_types(parts.take(n + 1)) == match parts[n] {
+            Piece::Column(_, read, _) => column_types(parts.take(n)).push(read),
+            _ => column_types(parts.take(n)),
+        },
+        column_types(parts.take(n)).len() == named(parts.take(n)).len(),
         may_stop(parts.take(n + 1)) == match parts[n] {
             Piece::Skip => true,
             Piece::Text(_) => may_stop(parts.take(n)),
             _ => false,
         },
 {
+    lemma_types_named(parts.take(n));
     let more = parts.take(n + 1);
     assert(more.drop_last() =~= parts.take(n));
     assert(more.last() == parts[n]);
+}
+
+/// The names of the first `n` pieces are the first names.
+pub(in crate::kql) proof fn lemma_prefix(parts: Seq<Piece>, n: int)
+    requires
+        0 <= n <= parts.len(),
+    ensures
+        named(parts.take(n)).len() <= named(parts).len(),
+        column_types(parts).len() == column_types(parts).len(),
+        column_types(parts.take(n)).len() == named(parts.take(n)).len(),
+        forall|k: int|
+            0 <= k < named(parts.take(n)).len() ==> #[trigger] named(parts)[k] == named(
+                parts.take(n),
+            )[k],
+        forall|k: int|
+            0 <= k < named(parts.take(n)).len() ==> #[trigger] column_types(parts)[k]
+                == column_types(parts.take(n))[k],
+    decreases parts.len() - n,
+{
+    if n == parts.len() {
+        assert(parts.take(n) =~= parts);
+        if n > 0 {
+            lemma_last_piece(parts, n - 1);
+        } else {
+            assert(parts.len() == 0);
+            assert(column_types(parts).len() == named(parts).len());
+        }
+    } else {
+        lemma_prefix(parts, n + 1);
+        lemma_last_piece(parts, n);
+    }
 }
 
 // ------------------------------------------------------------------ what the code is told
@@ -747,10 +981,14 @@ pub(in crate::kql) open spec fn fitting(parts: Seq<Piece>, relaxed: bool, f: Fat
     }
 }
 
-/// Whether a predicate says of a text whether it has a match.
+/// Whether a predicate says of a text whether it has a match, where something is claimed
+/// of the pattern and the text.
 pub(in crate::kql) open spec fn tests_fit(parts: Seq<Piece>, text: Term, r: Predicate) -> bool {
     forall|relaxed: bool, w: World, at: Scope, f: Fate<Value>| #[trigger]
-        worth_any(w, text, at, fate(f)) && (f matches Ok(v) ==> v is Str) ==> may_be(
+        worth_any(w, text, at, fate(f)) && (f matches Ok(v) ==> v is Str && is_sure(
+            parts,
+            meant(v),
+        )) && all_covered(parts, relaxed) ==> may_be(
             w,
             r,
             at,
@@ -801,7 +1039,10 @@ pub(in crate::kql) proof fn lemma_again(x: Term, text: Term)
     assert forall|parts: Seq<Piece>, r: Predicate|
         tests_fit(parts, x, r) implies #[trigger] tests_fit(parts, text, r) by {
         assert forall|relaxed: bool, w: World, at: Scope, f: Fate<Value>| #[trigger]
-            worth_any(w, text, at, fate(f)) && (f matches Ok(v) ==> v is Str) implies may_be(
+            worth_any(w, text, at, fate(f)) && (f matches Ok(v) ==> v is Str && is_sure(
+                parts,
+                meant(v),
+            )) && all_covered(parts, relaxed) implies may_be(
             w,
             r,
             at,
@@ -838,7 +1079,7 @@ pub(in crate::kql) proof fn lemma_test_fits(
 )
     requires
         parts.len() > 0,
-        all_plain(parts),
+        all_covered(parts, relaxed),
         op matches Op::Regex(case, dialect, flags, span) && case.formal() == Case::Exact.formal()
             && dialect is Kusto && flags@.len() == 0 && span is Part,
         compares(r.formal(), x.formal(), op, each(values), Truth::False.formal()),
@@ -847,7 +1088,7 @@ pub(in crate::kql) proof fn lemma_test_fits(
             says_term(values[0].formal(), y) ==> y == means::Term::Const(
                 Value::Str(pattern_of(parts)),
             ),
-        f matches Ok(v) ==> v is Str,
+        f matches Ok(v) ==> v is Str && is_sure(parts, meant(v)),
         worth_any(w, x, at, fate(f)),
     ensures
         may_be(w, r, at, truth(fitting(parts, relaxed, f))),
@@ -895,7 +1136,7 @@ pub(in crate::kql) proof fn lemma_test_fits(
 }
 
 /// What an expression says of one text: nothing where Kusto does not take it.
-spec fn said_of(pattern: Text, s: Text) -> Truth {
+pub(in crate::kql) open spec fn said_of(pattern: Text, s: Text) -> Truth {
     match regex_matches(Dialect::Kusto, pattern, Seq::empty(), Case::Exact, Asks::Part, s) {
         Some(all) => if all.len() > 0 {
             Truth::True
@@ -949,7 +1190,13 @@ proof fn lemma_on_texts(e: Env, own: Map<Text, Text>, how: means::Op, s: Text, p
 }
 
 /// One text, tested by one expression.
-proof fn lemma_one_text(w: World, p: means::Test, how: means::Op, s: Text, pattern: Text)
+pub(in crate::kql) proof fn lemma_one_text(
+    w: World,
+    p: means::Test,
+    how: means::Op,
+    s: Text,
+    pattern: Text,
+)
     requires
         p == usual_test(how, Case::Exact, Truth::False),
         how == means::Op::Regex(
@@ -990,8 +1237,9 @@ proof fn lemma_found(
 )
     requires
         parts.len() > 0,
-        all_plain(parts),
+        all_covered(parts, relaxed),
         v is Str,
+        is_sure(parts, meant(v)),
         p == usual_test(how, Case::Exact, Truth::False),
         how == means::Op::Regex(
             means::Choice::Set(Dialect::Kusto),
@@ -1010,7 +1258,7 @@ proof fn lemma_found(
         },
 {
     lemma_one_text(w, p, how, v->Str_0, pattern_of(parts));
-    lemma_tests(parts, v->Str_0, relaxed, Asks::Part);
+    lemma_sure_tests(parts, v->Str_0, relaxed, Asks::Part);
 }
 
 /// The group that the code reads of a text is what the column takes.
@@ -1024,7 +1272,6 @@ pub(in crate::kql) proof fn lemma_group_taken(
 )
     requires
         parts.len() > 0,
-        all_plain(parts),
         n > 0,
         f matches Ok(v) ==> v is Str,
         worth_any(w, r, at, first_group(fate(f), pattern_of(parts), Case::Exact, n)),
@@ -1036,7 +1283,7 @@ pub(in crate::kql) proof fn lemma_group_taken(
     let may = first_group(is, pattern_of(parts), Case::Exact, n);
     assert forall|g: Fate<Value>| #[trigger] may(g) implies more(g) by {
         if let Ok(v) = f {
-            lemma_tests(parts, meant(v), true, Asks::First);
+            lemma_captured(scan_bits(parts), is_closed(parts), meant(v));
         }
     }
     lemma_wider_worth_any(w, r, at, may, more);
@@ -1058,6 +1305,7 @@ pub(in crate::kql) proof fn lemma_tests(parts: Seq<Piece>, s: Text, relaxed: boo
             s,
         ) matches Some(all) && (all.len() > 0) == has_match(s, parts, relaxed),
 {
+    lemma_plain_bits(parts);
     let (bits, closed) = (all_bits(parts), is_closed(parts));
     lemma_matched(bits, closed, asks, s);
     lemma_captured(bits, closed, s);
@@ -1101,6 +1349,8 @@ pub(in crate::kql) proof fn lemma_captures(parts: Seq<Piece>, s: Text, relaxed: 
         ) matches Some(all) && all.len() > 0 && exists|pre: Text, of: Seq<Text>| #[trigger]
             is_match(s, parts, relaxed, pre, of) && holds_columns(parts, all[0].groups, of),
 {
+    hide(is_match);
+    lemma_plain_bits(parts);
     let (bits, closed) = (all_bits(parts), is_closed(parts));
     lemma_tests(parts, s, relaxed, Asks::First);
     lemma_captured(bits, closed, s);

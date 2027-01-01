@@ -31,12 +31,15 @@ use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
 use super::extended::{all_new, all_own, covers_extend, walks_extend};
+use super::found_alone::lone_word;
 use super::frame::{
-    asked, goes_on, had_room, has_its_strings, holds, known, reads_alike, walks_test,
+    asked, given_everywhere, given_holds, goes_on, had_room, has_its_strings, holds, known,
+    lemma_given_here, moment, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
+use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
@@ -45,7 +48,8 @@ use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
-use super::picked::{covers_picked, picked_by, picks_rows};
+use super::picked::beside::{can_pick_beside, covers_beside, picks_beside};
+use super::picked::{covers_picked, picked_by, picks_rows, shown_of};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
@@ -340,7 +344,13 @@ pub(in crate::kql) open spec fn kept_of(rows: Seq<Record>, said: Seq<Fate<Truth>
 }
 
 /// What a filter gives is what `where` keeps row by row, and each row of it is one it had.
-proof fn lemma_sifted_rows(q: Asked, t: Tabled, rows: Tuples, said: Seq<Fate<Truth>>, n: nat)
+pub(in crate::kql) proof fn lemma_sifted_rows(
+    q: Asked,
+    t: Tabled,
+    rows: Tuples,
+    said: Seq<Fate<Truth>>,
+    n: nat,
+)
     requires
         n <= rows.len(),
         said.len() == rows.len(),
@@ -509,6 +519,7 @@ pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Table
     &&& row.side is None
     &&& row.search is None
     &&& row.aggregates is None
+    &&& given_everywhere(k.given@, t.given, q)
 }
 
 /// A meaning is asked of each of them.
@@ -526,7 +537,9 @@ pub(in crate::kql) proof fn lemma_asked_at(
         0 <= i < rows.len(),
     ensures
         asked(k, row, at_row(q, t, rows, i)),
+        given_holds(k.given@, t.given, moment(at_row(q, t, rows, i))),
 {
+    lemma_given_here(k.given@, t.given, q, rows[i]);
     assert(fits_row(q, t, rows[i]));
     lemma_fits(q, t, rows[i]);
     let one = at_row(q, t, rows, i);
@@ -617,6 +630,7 @@ pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Table
     &&& table.order@.len() == 0
     &&& typed_split(table.split@)
     &&& all_apart(k.s.named())
+    &&& given_everywhere(k.given@, t.given, q)
     &&& knows(k, q)
 }
 
@@ -679,6 +693,7 @@ pub(in crate::kql) open spec fn moves_on(before: Kql, after: Kql) -> bool {
     &&& after.s.follows() == before.s.follows()
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
+    &&& after.given@ == before.given@
     &&& extends(before.s.named(), after.s.named())
 }
 
@@ -730,8 +745,9 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             t,
             keys@,
             aggs@,
-        ),
+        ) || covers_beside(q, t, keys@, aggs@),
         Does::Where(Some(e)) => covers_where(q, t, e),
+        Does::Search(exact, Some(e)) => super::found_alone::covers_searched(q, t, exact, e),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
         Does::Fewer(keep, of) => covers_fewer(t, of@, keep),
@@ -742,7 +758,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Take(word, n) => covers_take(t, word@, n),
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Parse(p) => covers_parse(q, t, p),
-        Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
+        Does::Serialize | Does::Reorder | Does::Render => true,
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
@@ -988,6 +1004,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
     match of.is {
         Does::Extend(items) => !all_new(items@),
         Does::Project(items) => !all_own(items@),
+        Does::Search(_, Some(asks)) => !(text_alone(asks) matches Some(s) && lone_word(s)),
         Does::Fewer(_, of) => by_pattern(of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
@@ -1001,7 +1018,13 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             items@,
         ),
         Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
-            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@))),
+            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@)))
+            && !(picks_beside(keys@, aggs@) && can_pick_beside(
+            from.open,
+            known(from.columns@),
+            keys@,
+            aggs@,
+        )),
         Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
             known(from.columns@),
             x,
@@ -1298,7 +1321,7 @@ pub(in crate::kql) proof fn lemma_past_room(
 pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
-        Does::Apply(..) => true,
+        Does::Apply(x, ..) => x.copied,
         _ => false,
     }
 }

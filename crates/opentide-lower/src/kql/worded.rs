@@ -15,7 +15,7 @@ use vstd::prelude::*;
 
 use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{choice_named, is_call, is_column, is_literal, types_said, values_said};
-use super::frame::{asked, covered, goes_on, had_room, values_of};
+use super::frame::{asked, covered, goes_on, ready, values_of};
 use super::meaning::calls::{
     as_texts, builtin, builtin_type, delimiting, extracted, joined_all, joining, odd_rewrite,
     replaced_pattern, split_text, substring, swapped_all, trimmed, typed_by,
@@ -311,7 +311,7 @@ pub(in crate::kql) open spec fn walks_word(
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) ==> {
             &&& goes_on(before, after)
             &&& row1 == row0
-            &&& had_room(before, after) && fits_word(
+            &&& ready(q, before, after) && fits_word(
                 q,
                 word,
                 values_said(q, of),
@@ -998,15 +998,32 @@ proof fn check_strcat(q: Asked, e: Expr, s: Expr, dash: Expr, text: Constant)
     ensures
         covered(q, e),
 {
+    check_strcat_texts(q, s, dash, text);
+    lemma_is_covered(q, e, "strcat"@, seq![s, dash, s]);
+}
+
+/// Each of its arguments is said to be a text.
+proof fn check_strcat_texts(q: Asked, s: Expr, dash: Expr, text: Constant)
+    requires
+        is_column(q, s, Type::Str),
+        texts(meaning::value(q, s)),
+        text is Text,
+        is_literal(dash, text, Type::Str),
+    ensures
+        ({
+            let of = seq![s, dash, s];
+            let said = texts_said(q, values_said(q, of), types_said(q, of), constants_said(q, of));
+            forall|i: int| 0 <= i < of.len() ==> texts(#[trigger] said[i])
+        }),
+{
     let of = seq![s, dash, s];
     let (args, types, consts) = (values_said(q, of), types_said(q, of), constants_said(q, of));
     let said = texts_said(q, args, types, consts);
     assert(meaning::value(q, dash) == just(value_in(text)->0));
-    assert forall|i: int| 0 <= i < args.len() implies texts(#[trigger] said[i]) by {
+    assert forall|i: int| 0 <= i < of.len() implies texts(#[trigger] said[i]) by {
         assert(args[i] == meaning::value(q, of[i]) && types[i] == Type::Str);
         assert(consts[i] == constant(q, of[i]));
     }
-    lemma_is_covered(q, e, "strcat"@, of);
 }
 
 /// `substring(s, 0, 3)` of a text that is not too long.

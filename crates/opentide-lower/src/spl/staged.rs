@@ -36,10 +36,14 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
+use super::beside_rows::told_eventstats;
+use super::beside_table::beside_in_reach;
 use super::binned::{bin_in_reach, told_bin};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
 use super::counted::{stats_in_reach, told_stats};
+use super::counted_lists::lists_settled;
+use super::counted_turns::turns_known;
 use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
@@ -53,16 +57,22 @@ use super::flows::{
 use super::headed::{runs_known, told_cut};
 use super::held::Whole;
 use super::kept::told_columns;
+use super::laid::laid;
 use super::looked_said::{lookup_in_reach, told_lookup};
 use super::meaning::Layout;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
+use super::meaning::stages::statistics::{all_asked, ranked};
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
 use super::plain::{Columns, Does, Expr, Stage};
+use super::ranked::told_top;
+use super::ranked_share_said::shares_fit;
 use super::regexed::told_regex;
 use super::renamed::told_rename;
 use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
 use super::searched::{search_in_reach, told_search};
 use super::sorted::{keys_in_reach, told_sort};
+use super::spread_told::{spread_in_reach, told_spread};
 use super::table::{Running, Table};
 use super::turned::{tells_unread, turns};
 use crate::form::{Predicate, Value as _};
@@ -91,11 +101,13 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Makemv(makemv) => told_makemv(cols, of, makemv),
         Does::Nomv(field) => told_nomv(cols, of, field),
         Does::Convert(words) => told_convert(cols, of, words@),
+        Does::Mvexpand(Some(name)) => told_spread(cols, of, name@),
         Does::Unread => tells_unread(of),
-        Does::Counts(counts) => told_stats(cols, of, counts),
+        Does::Counts(counts) => told_stats(cols, of, counts) || told_eventstats(cols, of, counts),
         Does::Bin(words) => told_bin(cols, of, words@),
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
         Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
+        Does::Top(words) => told_top(cols, of, words@),
         _ => false,
     }
 }
@@ -107,6 +119,8 @@ pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
         Does::Head(_) => runs_known(order) && (of.name@ == "head"@ || turns(order)),
         Does::Unread => shown_only(of.name@) || turns(order),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
+        Does::Mvexpand(_) => runs_known(order),
+        Does::Counts(counts) => turns_known(order, all_asked(counts.items@)),
         _ => true,
     }
 }
@@ -130,6 +144,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
         Does::Bin(words) => bin_in_reach(s, cols, of, words@, row),
         Does::Lookup(Some(asks)) => lookup_in_reach(s, cols, asks, row),
+        Does::Mvexpand(Some(name)) => spread_in_reach(s, cols, name@, row),
         _ => true,
     }
 }
@@ -141,11 +156,17 @@ pub(in crate::spl) open spec fn table_in_reach(
     of: Stage,
     rows: Seq<Record>,
 ) -> bool {
-    of.does matches Does::Counts(counts) ==> stats_in_reach(s, cols, counts, rows)
+    &&& of.does matches Does::Counts(counts) ==> if of.name@ == "eventstats"@ {
+        beside_in_reach(s, cols, counts, rows)
+    } else {
+        stats_in_reach(s, cols, counts, rows)
+    }
+    &&& of.does matches Does::Top(words) ==> (ranked(of, words@) matches Some(asks)
+        ==> asks.has_percent ==> shares_fit(s, cols, asks, rows))
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage
-/// brings.
+/// brings; and that no two rows of different values tie where a `list` goes by their order.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
@@ -162,6 +183,12 @@ pub(in crate::spl) open spec fn reached(
         )
     &&& forall|g: Ground, f: Flow| #[trigger]
         may(g, f) && f.cols == cols ==> table_in_reach(asks_of(g, whole), cols, of, f.rows)
+    &&& of.does matches Does::Counts(counts) ==> lists_settled(
+        whole,
+        cols,
+        all_asked(counts.items@),
+        may,
+    )
     &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
 }
 
@@ -199,6 +226,7 @@ pub(in crate::spl) open spec fn stage_said(
     told_stage(cols_of(from), of) && runs_for(from.order, of) && stands(of, first)
         && writes_the_zone(was, of) ==> {
         &&& goes_on(me, was)
+        &&& cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> laid(from, to, of)
         &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(
                 me,

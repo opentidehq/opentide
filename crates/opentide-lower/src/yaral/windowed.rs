@@ -263,7 +263,7 @@ pub(super) proof fn lemma_options_kept(ctx: Ctx, var: Text, keep: spec_fn(Text, 
 
 /// The rows of an input before a join takes them, with its windows, are those of its events
 /// and copies, one for each window that holds the event.
-proof fn lemma_paned_below(
+pub(super) proof fn lemma_paned_below(
     ctx: Ctx,
     window: Matched,
     var: Text,

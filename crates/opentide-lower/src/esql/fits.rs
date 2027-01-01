@@ -1643,6 +1643,62 @@ pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
         }
 }
 
+/// Whether the lowering takes a part of an `AND` or `OR` for one that the engine drops before
+/// a row is read: the constant that gives the others back, and of an `OR` in a `WHERE` a null.
+pub(super) open spec fn seen_dropped(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    part: Expr,
+) -> bool {
+    seen_settled(text, cols, part, and) || (!and && choosing && seen_null(text, cols, part))
+}
+
+/// Beside a side that holds a list: the constants that the lowering sees among the sides are
+/// those that `meaning` has ([`meaning::listed_truth`], and [`meaning::filtered`] in a
+/// `WHERE`). It sees no call that reads no row, as in `b OR TO_BOOLEAN("false") OR n == 1`.
+/// No side is a list of one value, which would be that value to `as_truth` and a list to the
+/// module. And beside a side that may be a list, such a constant says what it is.
+#[verifier::opaque]
+pub(super) open spec fn agrees_listed(q: Asked, choosing: bool, of: Expr) -> bool {
+    let parts = parts_of(of);
+    let and = of.says is All;
+    &&& (of.says is All || of.says is Any) && meaning::lists_side(q, of) ==> {
+        &&& !meaning::row_free(of)
+        &&& forall|i: int|
+            (#[trigger] meaning::value_at(q, of, i)) is List ==> meaning::as_truth(
+                meaning::value_at(q, of, i),
+            ) is Unknown
+        &&& forall|i: int|
+            0 <= i < parts.len() ==> {
+                &&& seen_dropped(q.text, q.cols, choosing, and, #[trigger] parts[i])
+                    == if choosing {
+                    meaning::dropped_sides(q, of, parts.len())[i]
+                } else {
+                    meaning::constant_sides(q, of, parts.len())[i]
+                }
+                &&& seen_settled(q.text, q.cols, parts[i], !and) == if choosing {
+                    meaning::decided(q, parts[i], !and)
+                } else {
+                    meaning::simplified(q, parts[i], !and)
+                }
+            }
+    }
+    &&& (exists|i: int|
+        0 <= i < parts.len() && !super::expr_proof::is_condition(#[trigger] parts[i])) ==> forall|
+        i: int,
+        to: bool,
+    |
+        0 <= i < parts.len() && #[trigger] seen_settled(q.text, q.cols, parts[i], to) ==> if and {
+            meaning::holds(q, parts[i]) == meaning::said(to) && meaning::filtered(q, parts[i])
+                == meaning::said(to)
+        } else {
+            meaning::any_part(q, of, i) == meaning::said(to) && (!meaning::null_for_all(q, parts[i])
+                ==> meaning::filtered_any_part(q, of, i) == meaning::said(to))
+        }
+}
+
 /// Where rows are chosen: the lowering sees less than `meaning` of what is null
 /// or settled before a row is read, nothing of a call or a cast that reads no
 /// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
@@ -1913,6 +1969,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_compared(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
                 &&& agrees_before_rows(q, choosing, e)
+                &&& agrees_listed(q, choosing, e)
             },
     )
 }
@@ -1963,7 +2020,8 @@ pub(super) open spec fn agrees_compared_casing(
 /// - `LIKE` and `RLIKE` as `like_proof::like_waits` says: of a casing with one plain text,
 ///   which is `==` of it, and of patterns that the engine is asked about.
 /// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
-///   test of. As any other value the two are proved.
+///   test of, but for `==` and `!=` of a casing of a column and a text ([`column_test`]). As any
+///   other value the two are proved.
 /// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of
 ///   a casing does, though `one_of` proves it by itself
 ///   (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
@@ -1983,7 +2041,8 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
-        Says::Compare(_, left, right) => meaning::is_casing(*left) || meaning::is_casing(*right),
+        Says::Compare(_, left, right) => (meaning::is_casing(*left) || meaning::is_casing(*right))
+            && !column_test(of),
         Says::In(x, _, values) => meaning::is_casing(*x) || exists|i: int|
             0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i]),
         Says::Like(l) => super::like_proof::like_waits(l),
@@ -1998,11 +2057,19 @@ pub(super) open spec fn waits(of: Expr) -> bool {
     }
 }
 
-/// Whether an expression is an `IN` of a casing, or a comparison with one on a side.
-pub(super) open spec fn in_of_casing(of: Expr) -> bool {
-    let of_casing = |e: Expr| e.says matches Says::In(x, _, _) && meaning::is_casing(*x);
-    of_casing(of) || (of.says matches Says::Compare(_, left, right) && (of_casing(*left)
-        || of_casing(*right)))
+/// Whether a condition is `==` or `!=` of a casing of a column and a text that the query
+/// writes: `TO_LOWER(s) == "a"`. It is the one condition that does not wait and that
+/// [`meaning::one_test`] reads as a test: under a `NOT` the engine writes the `NOT` with it, and
+/// in an `OR` beside another test of the column it computes the casing.
+pub(super) open spec fn column_test(of: Expr) -> bool {
+    of.says matches Says::Compare(op, left, right) && (op is Eq || op is Ne) && ((
+    meaning::cased_column(*left) is Some && meaning::text_literal(*right) is Some) || (
+    meaning::cased_column(*right) is Some && meaning::text_literal(*left) is Some))
+}
+
+/// Whether no part of an expression is such a test.
+pub(super) open spec fn untested(of: Expr) -> bool {
+    everywhere(of, |e: Expr| !column_test(e))
 }
 
 /// Whether no part of an expression [`waits`].
@@ -2777,9 +2844,12 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
 /// compared with true is !=" and "NOT NOT is gone before the letter case is looked
 /// at" are read there, and "NOT of an OR of a casing and two parts that
 /// contradict" and "NOT of a casing beside itself and a part, as a value" are not
-/// (`seen_lone` sees only what `PropagateEquals.java` has not folded).
+/// (`seen_lone` sees only what `PropagateEquals.java` has not folded). So no `AND` or `OR`
+/// under a `NOT` comes down to one test of a casing (`meaning::one_test`): `NOT (TO_LOWER(s) ==
+/// "a" OR c == 1)` is read, and `NOT (TO_LOWER(s) == "a" OR false)` is left out.
 pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool {
     of.says matches Says::Not(x) ==> !seen_lone(q.text, q.cols, choosing, *x) && agrees_lone(q, *x)
+        && ((*x).says is All || (*x).says is Any ==> meaning::one_test(q, *x) is None)
 }
 
 // Where the two differ: the functions of lists ---------------------------------------
@@ -2787,8 +2857,6 @@ pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool 
 ///
 /// - `MV_UNION` takes two lists, which Elasticsearch refuses to do without, and
 ///   neither is `*` or a map.
-/// - It has the type of the first list, and `meaning` that of the first which is
-///   not `null`: `EVAL a = MV_UNION(null, s)`.
 /// - `MV_SLICE` has the type of its list likewise:
 ///   `EVAL a = MV_SLICE(null, 0, 1)`.
 /// - `MV_SORT` has the type of its list likewise, `EVAL a = MV_SORT(null, "ASC")`.
@@ -2809,10 +2877,6 @@ pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> b
         &&& c.name@ == "mv_union"@ ==> {
             &&& c.args@.len() == 2
             &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
-            &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
-                cols,
-                c.args@[1],
-            ) is Null
         }
         &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
             &&& !written_only(c.args@[0])

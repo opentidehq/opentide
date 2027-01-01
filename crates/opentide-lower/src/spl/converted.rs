@@ -60,6 +60,8 @@ use super::revalued::is_written;
 use super::revalued::{lemma_field_alike, lemma_revalued, revalued, worth_of};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::stopped::carries;
 use super::table::{Column, Kind, Table, moment};
 use super::time::characters;
 #[cfg(verus_keep_ghost)]
@@ -266,9 +268,11 @@ pub(in crate::spl) open spec fn read_next(
     )
 }
 
-/// Whether the zone is one that the lowering writes as SPL's.
+/// Whether the zone is one that the lowering writes as SPL's, and what an `mvexpand` leaves open
+/// one of SPL's profile.
 pub(in crate::spl) open spec fn writes_the_zone(me: Lowering, of: Stage) -> bool {
-    of.does is Convert ==> says_zone(me)
+    &&& of.does is Convert ==> says_zone(me)
+    &&& of.does is Mvexpand ==> me.speaks_spl()
 }
 
 /// Whether it knows the zone, or opens it as SPL's profile says.
@@ -1111,7 +1115,7 @@ const MOST_FUNCTIONS: usize = 16;
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*lower, table, *lower, to, *of, first)]
+            Ok(to) => carries(*lower, table, *lower, to) && forall|first: bool| #![trigger stage_said(*lower, table, *lower, to, *of, first)]
                 of.does == Does::Convert(*words) ==> stage_said(*lower, table, *lower, to, *of, first),
             Err(from) => from == table && !(told_convert(cols_of(table), *of, words@)),
         },
@@ -1143,6 +1147,7 @@ pub(super) fn dated(
     }
     proof! {
         assert(format@ == time_format(*of));
+        super::stopped::lemma_carries_placed(*lower, from, from);
         assert(told_convert(cols_of(from), *of, words@));
         if of.does == Does::Convert(*words) {
             lemma_none_so_far(*lower, from, *of, *words, cs);
@@ -1158,6 +1163,7 @@ pub(super) fn dated(
             shares_letters(format@),
             all_times(cols_of(from), cs),
             speaks == says_zone(*lower),
+            carries(*lower, from, *lower, table),
             speaks && of.does == Does::Convert(*words) ==> dated_so_far(*lower, from, table, *of, cs, at as nat),
         decreases pairs@.len() - at,
     ))]
@@ -1177,6 +1183,8 @@ pub(super) fn dated(
         table = put(table, name, term, column);
         proof! {
             let c = cs[at as int];
+            lemma_goes_on_itself(*lower);
+            super::stopped::lemma_carries_put(*lower, before, *lower, table, name@, made, column);
             assert(c == Converted { ctime: true, from: source@, to: name@ });
             if speaks && of.does == Does::Convert(*words) {
                 lemma_read_worth(*lower, before, held, c.from, made, format@);

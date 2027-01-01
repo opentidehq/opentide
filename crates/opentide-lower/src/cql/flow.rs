@@ -61,6 +61,8 @@ pub mod arrays;
 #[cfg(verus_keep_ghost)]
 pub mod boxes;
 #[cfg(verus_keep_ghost)]
+pub mod boxes_said;
+#[cfg(verus_keep_ghost)]
 pub mod branches;
 #[cfg(verus_keep_ghost)]
 pub mod bridge;
@@ -85,6 +87,8 @@ pub mod flags;
 #[cfg(verus_keep_ghost)]
 pub mod folds;
 #[cfg(verus_keep_ghost)]
+pub mod folds_collect;
+#[cfg(verus_keep_ghost)]
 pub mod folds_count;
 #[cfg(verus_keep_ghost)]
 pub mod folds_distinct;
@@ -103,6 +107,8 @@ pub mod folds_noughts;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]
+pub mod folds_sum;
+#[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
 pub mod json_path;
@@ -111,7 +117,17 @@ pub mod json_top;
 #[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
+pub mod kv_classes;
+#[cfg(verus_keep_ghost)]
+pub mod kv_found;
+#[cfg(verus_keep_ghost)]
 pub mod kv_named;
+#[cfg(verus_keep_ghost)]
+pub mod kv_part;
+#[cfg(verus_keep_ghost)]
+pub mod kv_regex;
+#[cfg(verus_keep_ghost)]
+pub mod kv_repeat;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]

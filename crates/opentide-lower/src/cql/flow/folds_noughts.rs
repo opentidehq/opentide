@@ -287,10 +287,17 @@ spec fn listed_row(names: Seq<Text>, worths: Seq<Worth>) -> Holds {
         exists|values: Seq<Value>| #[trigger] listed_with(names, worths, g, read, row, values)
 }
 
+/// Whether the column of a function is a number of no event too, which the row of a list
+/// without keys has none of where the open value says so: a `map` takes it out.
+pub open spec fn noughted(w: Worth) -> bool {
+    w is Count || w is Sum
+}
+
 /// Of no events, what an aggregate of a list may say is shown as it is, or nothing.
 pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, v: Value)
     requires
         !(w is Count),
+        !(w is Sum),
         read.len() == 0,
         said_by(w)(e, read, v),
     ensures
@@ -311,12 +318,22 @@ pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, 
             assert(crate::cql::stages::read::aggregates::plain_in(read, f));
         },
         Worth::Latest(f) => {},
+        Worth::Collected(f, limit, separator) => {
+            assert(super::folds_collect::says_collected(f, limit, separator)(e, read, v));
+            let kept = choose|kept: Seq<Text>| #[trigger]
+                crate::cql::stages::aggregates::collected(read, f, limit, kept) && v
+                    == crate::cql::stages::aggregates::together(kept, separator);
+            if kept.len() > 0 {
+                assert(crate::cql::stages::aggregates::held(read, f, kept[0]));
+            }
+        },
         Worth::Count(..) => {},
+        Worth::Sum(_) => {},
     }
 }
 
 /// What the row of the `group` holds under its columns.
-proof fn lemma_grouped_columns(all: Seq<Text>, values: Seq<Value>)
+pub(in crate::cql) proof fn lemma_grouped_columns(all: Seq<Text>, values: Seq<Value>)
     requires
         all.no_duplicates(),
         values.len() == all.len(),
@@ -340,7 +357,7 @@ proof fn lemma_grouped_columns(all: Seq<Text>, values: Seq<Value>)
 }
 
 /// The values of the row of the `group`: one a function, and how many rows it counted.
-spec fn of_grouped(
+pub(in crate::cql) open spec fn of_grouped(
     names: Seq<Text>,
     rows: Text,
     worths: Seq<Worth>,
@@ -363,7 +380,7 @@ spec fn of_grouped(
 }
 
 /// What the row of the `group` of a list with a count holds.
-proof fn lemma_counted_row(
+pub(in crate::cql) proof fn lemma_counted_row(
     names: Seq<Text>,
     rows: Text,
     worths: Seq<Worth>,
@@ -439,9 +456,9 @@ proof fn lemma_noughted(
         worths.len() == names.len(),
         targets.len() == at.len(),
         forall|k: int|
-            0 <= k < at.len() ==> 0 <= #[trigger] at[k] < names.len() && worths[at[k]] is Count,
+            0 <= k < at.len() ==> 0 <= #[trigger] at[k] < names.len() && noughted(worths[at[k]]),
         forall|k: int| 0 <= k < at.len() ==> #[trigger] targets[k] == column_of(names[at[k]]),
-        forall|i: int| 0 <= i < names.len() && (#[trigger] worths[i]) is Count ==> at.contains(i),
+        forall|i: int| 0 <= i < names.len() && noughted(#[trigger] worths[i]) ==> at.contains(i),
         forall|c: Text| #[trigger]
             value_at(after, c) == if targets.contains(c) {
                 Seq::new(
@@ -474,7 +491,7 @@ proof fn lemma_noughted(
             lemma_columns_apart(names[at[k]], names[i]);
             assert(at[k] == i);
         } else {
-            if worths[i] is Count {
+            if noughted(worths[i]) {
                 assert(at.contains(i));
                 let k = at.index_of(i);
                 assert(targets[k] == column_of(names[at[k]]));
@@ -567,19 +584,14 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
     worths: Seq<Worth>,
     rows: Text,
     at: Seq<int>,
+    first: Holds,
 )
     requires
-        folded(
-            node,
-            plans,
-            s,
-            may,
-            |e: Env| true,
-            grouped_row(
-                columns_named(names.push(rows)),
-                worths.map_values(|w: Worth| said_by(w)).push(says_all()),
-            ),
-        ),
+        folded(node, plans, s, may, |e: Env| true, first),
+        forall|g: Ground, read: Events, row: Record|
+            #![trigger first(g, read, row)]
+            first(g, read, row) ==> exists|mine: Seq<Value>| #[trigger]
+                of_grouped(names, rows, worths, g, read, row, mine),
         forall|p: means::Plan| #[trigger] says_plan(placed, p) ==> says_plan(node, p),
         is_node(mapped, "map"@, seq![("input"@, placed), ("set"@, each_pair(set))]),
         forall|p: means::Plan| #[trigger] says_plan(again, p) ==> says_plan(mapped, p),
@@ -598,8 +610,8 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
         set.len() == at.len(),
         at.no_duplicates(),
         forall|k: int|
-            0 <= k < at.len() ==> 0 <= #[trigger] at[k] < names.len() && worths[at[k]] is Count,
-        forall|i: int| 0 <= i < names.len() && (#[trigger] worths[i]) is Count ==> at.contains(i),
+            0 <= k < at.len() ==> 0 <= #[trigger] at[k] < names.len() && noughted(worths[at[k]]),
+        forall|i: int| 0 <= i < names.len() && noughted(#[trigger] worths[i]) ==> at.contains(i),
         forall|k: int|
             0 <= k < at.len() ==> (#[trigger] set[k]).0@ == column_of(names[at[k]])
                 && takes_noughts(set[k].1, column_of(names[at[k]]), column_of(rows)),
@@ -617,17 +629,14 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
     let columns = columns_named(all);
     let said: Seq<Said> = worths.map_values(|w: Worth| said_by(w)).push(says_all());
     let of_none = |e: Env| true;
-    let first = grouped_row(columns, said);
     let second_holds = mapped_row(names, rows, worths);
     let last = listed_row(names, worths);
     let values = without_noughts(names, rows, at);
     let good = |e: Env, row: Record|
         holds(row, column_of(rows)) && value_at(row, column_of(rows)) is Int && forall|i: int|
-            0 <= i < names.len() ==> holds(row, column_of(#[trigger] names[i])) && (
-            worths[i] is Count ==> one(value_at(row, column_of(names[i]))) == value_at(
-                row,
-                column_of(names[i]),
-            ));
+            0 <= i < names.len() ==> holds(row, column_of(#[trigger] names[i])) && (noughted(
+                worths[i],
+            ) ==> one(value_at(row, column_of(names[i]))) == value_at(row, column_of(names[i])));
     let targets = set_names(set);
     assert(names.no_duplicates()) by {
         assert forall|a: int, b: int|
@@ -685,20 +694,20 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
                 values(g.env, row),
             ),
         ) by {
-        lemma_counted_row(names, rows, worths, g, read, row);
         let mine = choose|mine: Seq<Value>| #[trigger]
             of_grouped(names, rows, worths, g, read, row, mine);
         assert(good(g.env, row)) by {
             assert forall|i: int| 0 <= i < names.len() implies holds(
                 row,
                 column_of(#[trigger] names[i]),
-            ) && (worths[i] is Count ==> one(value_at(row, column_of(names[i]))) == value_at(
+            ) && (noughted(worths[i]) ==> one(value_at(row, column_of(names[i]))) == value_at(
                 row,
                 column_of(names[i]),
             )) by {
-                if worths[i] is Count {
+                if noughted(worths[i]) {
                     assert(said_by(worths[i])(g.env, read, mine[i]));
-                    assert(mine[i] is Int || mine[i] is Real) by {
+                    // A count is a number, and a sum one or no value.
+                    assert(mine[i] is Int || mine[i] is Real || mine[i] is Missing) by {
                         assert(said_by(worths[i])(g.env, read, mine[i]));
                     }
                     reveal_with_fuel(one, 2);

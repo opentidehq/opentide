@@ -158,8 +158,9 @@ pub(super) open spec fn sort_good(t: Told, cols: Columns, of: Seq<SortKey>) -> s
 }
 
 /// What is asked of a key on a row: [`key_row_ok`] but for what the columns of an earlier
-/// `SORT` could change, of which the event meets the text of a `KQL` or a `QSTR` alone is
-/// left ([`events_alike`]).
+/// `SORT` could change, of which [`events_alike`] is left: what the text of a `KQL` or a
+/// `QSTR` meets, the column of a `FIELD_EXTRACT`, and the whole of a key with a test of a
+/// casing of a column.
 pub(super) open spec fn key_row_given(t: Told, cols: Columns, k: SortKey, row: Record) -> bool {
     let q = asked(t, cols, row);
     &&& covered(q, false, k.by)

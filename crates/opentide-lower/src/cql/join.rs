@@ -6,18 +6,16 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, From, Keys, Limit, Op,
-    Order, Plan, Predicate, Reach, Term, Why,
+    Agg, Aggregate, Choice, Constant, Duration, Frame, From, Keys, Limit, Op, Order, Plan,
+    Predicate, Reach, Term,
 };
-use crate::words::{
-    Case, Clash, Depends, Dir, JoinKind, MissingKey, OnEmpty, OnFailure, Place, Repeats, Truth,
-    Wildcards,
-};
+use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
+
+use crate::esql::value::stored;
 
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
-use super::texts::chosen_if;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
@@ -47,6 +45,14 @@ pub(super) struct Table {
     /// `None` for a table of a call that is not lowered.
     pub columns: Option<Vec<String>>,
     pub at: ByteSpan,
+}
+
+/// Whether one of these is the name of a column that a module would keep under another
+/// name: one with a `$` before it ([`stored`]). A stage that names the columns of a table
+/// or of a match leaves such a query to the vendor.
+// unproved(library): the standard library reads the first character.
+pub(super) fn has_dollar<'a>(mut names: impl Iterator<Item = &'a String>) -> bool {
+    names.any(|name| name.starts_with('$'))
 }
 
 /// The pipeline of a `{ ... }` argument.
@@ -194,7 +200,7 @@ impl Lowerer<'_> {
             let (read, numeric) = self.read(name, &sub.cols, at);
             let empty = self.at(Term::text(""), at);
             let value = self.at(Term::call("coalesce", vec![read, empty]), at);
-            set.push((name.clone(), value));
+            set.push((stored(name), value));
             columns.push((name.clone(), numeric));
         }
         // A negated join is a `not` of the query: it is kept as one, over
@@ -217,6 +223,9 @@ impl Lowerer<'_> {
         self.join_to(flow, at, sub.plan, left, on, !columns.is_empty());
         if let Some(written) = negated {
             self.none_found(flow, at, call.at, written);
+        }
+        if left {
+            self.may_keep(&include, &flow.cols);
         }
         for (name, numeric) in columns {
             flow.cols.set(&name, numeric);
@@ -438,7 +447,9 @@ impl Lowerer<'_> {
     /// `defineTable()` with a window of its own: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let name = call.literal("name");
-        let include = self.included(call).filter(|i| !i.is_empty());
+        let include = self
+            .included(call)
+            .filter(|i| !i.is_empty() && !has_dollar(i.iter()));
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
         let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
@@ -563,6 +574,9 @@ impl Lowerer<'_> {
                     None => return false,
                 },
             };
+            if has_dollar(all.iter()) {
+                return false;
+            }
             made.extend(&all);
             open |= !known;
             let Some(plan) = self.table_rows(&file, all, at) else {
@@ -683,6 +697,29 @@ impl Lowerer<'_> {
         known.then_some((mode, rows, most))
     }
 
+    /// The fields of a `match()` as parameters, and the test of the columns against them.
+    fn keys_tested(
+        &mut self,
+        pairs: &[(&String, &String)],
+        cols: &Columns,
+        mode: &str,
+        ignore: bool,
+        at: ByteSpan,
+    ) -> (Vec<(String, Term)>, Predicate) {
+        let mut params = Vec::new();
+        let mut tests = Vec::new();
+        for (i, (field, column)) in pairs.iter().enumerate() {
+            let param = format!("key{i}");
+            params.push((param.clone(), self.read(field, cols, at).0));
+            tests.push(self.key_test(&param, column, mode, ignore, at));
+        }
+        let test = match tests.len() {
+            1 => tests.remove(0),
+            _ => self.at(Predicate::all(tests), at),
+        };
+        (params, test)
+    }
+
     fn matched(
         &mut self,
         call: &Call,
@@ -744,23 +781,17 @@ impl Lowerer<'_> {
             }
             open = !known;
         }
+        if has_dollar(columns.iter().chain(&include)) {
+            return false;
+        }
         let mut needed = columns.clone();
         needed.extend(include.iter().filter(|c| !columns.contains(c)).cloned());
         let Some(table) = self.table_rows(&file, needed, at) else {
             return false;
         };
 
-        let mut params = Vec::new();
-        let mut tests = Vec::new();
-        for (i, (field, column)) in fields.iter().zip(&columns).enumerate() {
-            let param = format!("key{i}");
-            params.push((param.clone(), self.read(field, &flow.cols, at).0));
-            tests.push(self.key_test(&param, column, &mode, ignore, at));
-        }
-        let test = match tests.len() {
-            1 => tests.remove(0),
-            _ => self.at(Predicate::all(tests), at),
-        };
+        let pairs: Vec<(&String, &String)> = fields.iter().zip(&columns).collect();
+        let (params, test) = self.keys_tested(&pairs, &flow.cols, &mode, ignore, at);
         // "The last matching row in the file" is used of exact matches, and the
         // rows of a table have no place. So where a key has more rows than are
         // taken, the columns they give are the box's.
@@ -784,6 +815,7 @@ impl Lowerer<'_> {
             if counted {
                 self.one_row_or_box(call, flow, &fields, &include, most, at);
             }
+            self.may_keep(&include, &flow.cols);
             for name in &include {
                 flow.cols.set(name, false);
             }
@@ -852,53 +884,11 @@ impl Lowerer<'_> {
             let column = column.clone();
             let row = format!("$m{i}");
             let asked = self.asked_row(call, flow, &column, fields, most == 1, at);
-            let more = self.more_rows(most, at);
-            let value = self.at(Term::field(&row, None), at);
-            let there = self.at(Predicate::present(value), at);
-            let value = self.at(Term::field(&row, None), at);
-            let old = self.at(Term::field(&column, None), at);
-            let value = self.at(chosen_if(there, value, old), at);
-            set.push((column, self.at(chosen_if(more, asked, value), at)));
+            let more = self.more_rows(MATCHED, most, at);
+            let value = self.chosen_column(more, asked, &row, &column, at);
+            set.push((column, value));
             held.push(row);
         }
         self.node(flow, at, |plan| plan.map(set).without(held));
-    }
-
-    /// Whether the event's key has more rows than `most`.
-    pub(super) fn more_rows(&self, most: u32, at: ByteSpan) -> Predicate {
-        let count = self.at(Term::field(MATCHED, None), at);
-        let limit = self.whole(i64::from(most), at);
-        self.holds(count, Op::Gt, limit, at)
-    }
-
-    /// What LogScale answers for one name a match adds, where the key has more
-    /// rows than are taken. The answer depends on the call, the name and the
-    /// event's keys, and on nothing else that the event holds.
-    pub(super) fn asked_row(
-        &mut self,
-        call: &Call,
-        flow: &Flow,
-        name: &str,
-        fields: &[String],
-        same: bool,
-        at: ByteSpan,
-    ) -> Term {
-        let text = self
-            .query
-            .get(call.at.start..call.at.end)
-            .unwrap_or_default();
-        let text = self.at(Term::text(text), at);
-        let named = self.at(Term::text(name), at);
-        let mut args = vec![Argument::Of(text), Argument::Of(named)];
-        for field in fields {
-            args.push(Argument::Of(self.read(field, &flow.cols, at).0));
-        }
-        let mut of = Boxed::new("match row", Why::Unsupported, args);
-        of.reads = Some(Depends::Args);
-        // Where several rows are taken, the events they make hold the same
-        // keys and each gets its own row, so the answers may differ.
-        of.same_answer = same.then_some(Repeats::Always);
-        of.on_failure = Some(OnFailure::Missing);
-        self.at(Term::boxed(of), call.at)
     }
 }

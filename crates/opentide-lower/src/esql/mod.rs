@@ -56,6 +56,8 @@ mod fits;
 #[cfg(verus_keep_ghost)]
 mod fits_call;
 #[cfg(verus_keep_ghost)]
+mod flags_proof;
+#[cfg(verus_keep_ghost)]
 mod keyed_proof;
 #[cfg(verus_keep_ghost)]
 mod known_proof;
@@ -66,11 +68,18 @@ mod limited_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
+mod looked;
+#[cfg(verus_keep_ghost)]
+mod looked_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
 mod matched_proof;
 #[cfg(verus_keep_ghost)]
 mod meaning;
+#[cfg(verus_keep_ghost)]
+mod metadata_proof;
+#[cfg(verus_keep_ghost)]
+mod named_proof;
 mod networks;
 mod once;
 #[cfg(verus_keep_ghost)]
@@ -79,11 +88,14 @@ mod once_proof;
 mod ordered_proof;
 mod others;
 mod outline;
+mod paired;
 #[cfg(verus_keep_ghost)]
 mod renamed_proof;
 mod rounded;
 mod same;
 mod settled;
+#[cfg(verus_keep_ghost)]
+mod several_proof;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sorted_proof;
@@ -110,14 +122,20 @@ mod stats_proof;
 mod stats_values;
 mod stats_whole;
 mod steps;
+#[cfg(verus_keep_ghost)]
+mod tagged_proof;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
 #[cfg(verus_keep_ghost)]
 mod turned_proof;
+mod united;
+#[cfg(verus_keep_ghost)]
+mod united_proof;
 #[cfg(verus_keep_ghost)]
 mod unsorted_proof;
 pub(crate) mod value;
+mod whole;
 mod widened;
 
 use std::sync::LazyLock;
@@ -126,7 +144,6 @@ use opentide_esql::reading::{self, Does};
 use vstd::prelude::*;
 
 use self::expr::{Env, Lower};
-use self::sorted::Pipe;
 use self::value::stored;
 use crate::form::{Argument, Boxed, From, Limit, Plan, Term, Why, under};
 use crate::profile::Profile;
@@ -139,6 +156,13 @@ const DEFAULT_ROWS: u32 = 1_000;
 /// How many one gives at most.
 #[verus_verify]
 const MOST_ROWS: u32 = 10_000;
+/// How many a `TS` with a `STATS` gives that states no `LIMIT`
+/// (`esql.query.timeseries_result_truncation_default_size`).
+#[verus_verify]
+const DEFAULT_SERIES: u32 = 10_000;
+/// How many one of those gives at most (`…_max_size`).
+#[verus_verify]
+const MOST_SERIES: u32 = 10_000_000;
 
 /// What ES|QL means.
 static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
@@ -183,7 +207,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         return Err(Refused::Long);
     }
     let mut s = Session::new(profile(), source);
-    outline::told(&mut s, source);
+    outline::told(&mut s, source, &query);
     let ecs = match query.main.steps.first().map(|step| &step.does) {
         Some(Does::From(of)) if of.subqueries.is_empty() => {
             opentide_ecs::indices_are_ecs(&of.indices)
@@ -204,9 +228,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         carried: Vec::new(),
         last_cut: context.limit.unwrap_or(DEFAULT_ROWS),
     };
-    let mut pipe = Pipe::default();
-    let main = lower.pipeline(&query.main, None, &mut pipe);
-    let main = lower.cut(main, &query, &mut pipe, context);
+    let main = lower.whole(&query, context);
     // The result has these under the query's own names.
     let mut shown: Vec<(String, Term)> = Vec::new();
     for (name, column) in lower.env.columns.list() {

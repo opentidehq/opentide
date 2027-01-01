@@ -83,6 +83,8 @@ pub mod arranged;
 #[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
+pub mod besides;
+#[cfg(verus_keep_ghost)]
 pub mod best;
 #[cfg(verus_keep_ghost)]
 pub mod deduped;
@@ -90,6 +92,8 @@ pub mod deduped;
 pub mod doubles;
 #[cfg(verus_keep_ghost)]
 pub mod either;
+#[cfg(verus_keep_ghost)]
+pub mod ends;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
@@ -108,6 +112,8 @@ pub mod joined;
 #[cfg(verus_keep_ghost)]
 pub mod keyed;
 #[cfg(verus_keep_ghost)]
+pub mod lists;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
@@ -118,7 +124,11 @@ pub mod orders;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]
+pub mod partitioned;
+#[cfg(verus_keep_ghost)]
 pub mod parts;
+#[cfg(verus_keep_ghost)]
+pub mod passing;
 #[cfg(verus_keep_ghost)]
 pub mod pending;
 #[cfg(verus_keep_ghost)]

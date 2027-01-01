@@ -20,8 +20,11 @@ use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::grouped::arg_star;
 #[cfg(verus_keep_ghost)]
+use crate::kql::narrowed::read;
+#[cfg(verus_keep_ghost)]
 use crate::kql::picked::{
-    column_said, greatest_of, key_column, pick_of, picked_by, picked_columns, picks_rows,
+    Shown, argument_column, column_said, greatest_of, key_column, named_in, pick_of, picked_by,
+    picked_columns, picks_rows, shown_by, shown_of, taken_by,
 };
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Expr, Gives, Item, Says, Stage};
@@ -30,6 +33,8 @@ use crate::kql::types::{Columns, Table, Type, type_in};
 use crate::made::each;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each as each_name, each_pair};
 use crate::words::{Dir, MissingKey, Place};
 
 verus! {
@@ -48,9 +53,22 @@ pub(in crate::kql) open spec fn picked_expr(aggs: Seq<Item>) -> Expr {
     }
 }
 
-/// The values that are walked: each key, then the one a row is picked by.
+/// The values that are walked: each key, then the one a row is picked by, where there is one.
 pub(in crate::kql) open spec fn picked_values(keys: Seq<Item>, aggs: Seq<Item>) -> Seq<Expr> {
-    values_in(keys).push(picked_expr(aggs))
+    if shown_of(aggs).ordered {
+        values_in(keys).push(picked_expr(aggs))
+    } else {
+        values_in(keys)
+    }
+}
+
+/// The terms of the keys, of those of what is walked.
+pub(in crate::kql) open spec fn per_of(made: Seq<(Term, Type)>, shown: Shown) -> Seq<Term> {
+    if shown.ordered {
+        made.drop_last().map_values(|m: (Term, Type)| m.0)
+    } else {
+        made.map_values(|m: (Term, Type)| m.0)
+    }
 }
 
 /// Whether the table is closed, its names all differ, each column picked by is in it, and the
@@ -59,14 +77,19 @@ pub(in crate::kql) open spec fn can_pick(
     open: bool,
     columns: Seq<(Seq<char>, Type)>,
     by: Seq<Seq<char>>,
+    shown: Shown,
 ) -> bool {
     &&& !open
+    &&& forall|i: int|
+        0 <= i < named_in(shown).len() ==> found(columns, #[trigger] named_in(shown)[i]) is Some
     &&& all_differ(columns.map_values(|c: (Seq<char>, Type)| c.0))
     &&& forall|i: int| 0 <= i < by.len() ==> found(columns, #[trigger] by[i]) is Some
-    &&& found(columns, by.last()) != Some(Type::Str)
-    &&& found(columns, by.last()) != Some(Type::Unknown)
-    &&& found(columns, by.last()) != Some(Type::Dyn)
-    &&& found(columns, by.last()) != Some(Type::Guid)
+    &&& shown.ordered ==> {
+        &&& found(columns, by.last()) != Some(Type::Str)
+        &&& found(columns, by.last()) != Some(Type::Unknown)
+        &&& found(columns, by.last()) != Some(Type::Dyn)
+        &&& found(columns, by.last()) != Some(Type::Guid)
+    }
 }
 
 /// Whether a row is the one of a table, with nothing beside its columns.
@@ -83,47 +106,46 @@ pub(in crate::kql) open spec fn is_row_of(row: Row, table: Table) -> bool {
 pub(in crate::kql) open spec fn order_said(
     x: Term,
     greatest: bool,
+    ordered: bool,
 ) -> opentide_semantics::json::Json {
     opentide_semantics::json::Json::List(
-        seq![
-            opentide_semantics::json::Json::Object(
-                seq![
-                    ("by"@, x.formal()),
-                    (
-                        "dir"@,
-                        (if greatest {
-                            Dir::Desc
-                        } else {
-                            Dir::Asc
-                        }).formal(),
-                    ),
-                    ("missing"@, Place::Last.formal()),
-                ],
-            ),
-        ],
+        if !ordered {
+            Seq::empty()
+        } else {
+            seq![
+                opentide_semantics::json::Json::Object(
+                    seq![
+                        ("by"@, x.formal()),
+                        (
+                            "dir"@,
+                            (if greatest {
+                                Dir::Desc
+                            } else {
+                                Dir::Asc
+                            }).formal(),
+                        ),
+                        ("missing"@, Place::Last.formal()),
+                    ],
+                ),
+            ]
+        },
     )
 }
 
-/// Whether a table keeps one row of each group of another, in the order of `x`, with the
-/// columns picked by first.
-pub(in crate::kql) open spec fn makes_picked(
-    from: Table,
-    to: Table,
+/// Whether a node is a `keep` of one row of each group, in the order of `x`, or in none.
+pub(in crate::kql) open spec fn is_keep_of(
+    node: opentide_semantics::json::Json,
+    from: opentide_semantics::json::Json,
     per: Seq<Term>,
     x: Term,
     greatest: bool,
-    by: Seq<Seq<char>>,
+    ordered: bool,
 ) -> bool {
-    &&& to.copies == from.copies
-    &&& to.split
-        == from.split
-    // The order as a value that the reading of the node can be asked of.
-    &&& exists|order: Order| #[trigger] order.formal() == order_said(x, greatest)
-    &&& is_node(
-        to.plan.formal(),
+    is_node(
+        node,
         "keep"@,
         seq![
-            ("input"@, from.plan.formal()),
+            ("input"@, from),
             (
                 "n"@,
                 opentide_semantics::json::Json::Object(
@@ -132,16 +154,56 @@ pub(in crate::kql) open spec fn makes_picked(
             ),
             ("per"@, each(per)),
             ("missing_key"@, MissingKey::Same.formal()),
-            ("order"@, order_said(x, greatest)),
+            ("order"@, order_said(x, greatest, ordered)),
         ],
     )
-    &&& known(to.columns@) == picked_columns(known(from.columns@), by)
+}
+
+/// Whether a node is another with these columns alone.
+pub(in crate::kql) open spec fn is_only(
+    node: opentide_semantics::json::Json,
+    kept: opentide_semantics::json::Json,
+    names: Seq<String>,
+) -> bool {
+    is_node(
+        node,
+        "map"@,
+        seq![("input"@, kept), ("set"@, each_pair(Seq::empty())), ("keep"@, each_name(names))],
+    )
+}
+
+/// Whether a table keeps one row of each group of another, in the order of `x`, with the
+/// columns picked by first, and with those that are named alone where some are.
+pub(in crate::kql) open spec fn makes_picked(
+    from: Table,
+    to: Table,
+    per: Seq<Term>,
+    x: Term,
+    greatest: bool,
+    by: Seq<Seq<char>>,
+    shown: Shown,
+) -> bool {
+    &&& to.copies == from.copies
+    &&& to.split
+        == from.split
+    // The order as a value that the reading of the node can be asked of.
+    &&& exists|order: Order| #[trigger] order.formal() == order_said(x, greatest, shown.ordered)
+    &&& match shown.names {
+        None => is_keep_of(to.plan.formal(), from.plan.formal(), per, x, greatest, shown.ordered),
+        Some(names) => exists|kept: opentide_semantics::json::Json, list: Seq<String>|
+            {
+                &&& #[trigger] is_only(to.plan.formal(), kept, list)
+                &&& is_keep_of(kept, from.plan.formal(), per, x, greatest, shown.ordered)
+                &&& read(list) == by + names
+            },
+    }
+    &&& known(to.columns@) == picked_columns(known(from.columns@), by, shown)
     &&& !to.open
     &&& to.order@.len() == 0
 }
 
 /// The names of some columns.
-spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
+pub(in crate::kql) open spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
     of.map_values(|s: String| s@)
 }
 
@@ -152,7 +214,7 @@ spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
     ensures
         r == names_of(names@).contains(name@),
 )]
-fn has(names: &[String], name: &str) -> bool {
+pub(super) fn has(names: &[String], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -181,7 +243,7 @@ fn has(names: &[String], name: &str) -> bool {
     ensures
         r == all_differ(names_of(names@)),
 )]
-fn differ(names: &[String]) -> bool {
+pub(super) fn differ(names: &[String]) -> bool {
     proof_decl! { let ghost all = names_of(names@); }
     let mut seen: Vec<String> = Vec::new();
     let mut i = 0;
@@ -221,13 +283,25 @@ fn differ(names: &[String]) -> bool {
     ensures
         r is Some == (aggs@.len() == 1 && pick_of(aggs@[0]) is Some && keys@.len() > 0
             && forall|i: int| 0 <= i < keys@.len() ==> key_column(#[trigger] keys@[i]) is Some),
-        r matches Some((greatest, values, by)) ==> {
+        r matches Some((greatest, values, by, star, ordered)) ==> {
             &&& greatest == greatest_of(aggs@)
             &&& values@.map_values(|e: &Expr| *e) == picked_values(keys@, aggs@)
-            &&& names_of(by@) == picked_by(keys@, aggs@)
+            &&& names_of(by@) == picked_by(keys@, aggs@) + named_in(shown_of(aggs@))
+            &&& star == (shown_of(aggs@).names is None)
+            &&& ordered == shown_of(aggs@).ordered
         },
 )]
-fn said<'a>(keys: &'a [Item], aggs: &'a [Item]) -> Option<(bool, Vec<&'a Expr>, Vec<String>)> {
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+#[expect(
+    clippy::type_complexity,
+    clippy::too_many_lines,
+    clippy::bool_to_int_with_if,
+    reason = "one reading of the call with its proof; the verifier has no `From<bool>`"
+)]
+pub(super) fn said<'a>(
+    keys: &'a [Item],
+    aggs: &'a [Item],
+) -> Option<(bool, Vec<&'a Expr>, Vec<String>, bool, bool)> {
     if aggs.len() != 1 || keys.is_empty() {
         return None;
     }
@@ -238,27 +312,90 @@ fn said<'a>(keys: &'a [Item], aggs: &'a [Item]) -> Option<(bool, Vec<&'a Expr>, 
         return None;
     };
     let greatest = call.name.as_str() == "arg_max";
-    if !(greatest || call.name.as_str() == "arg_min") || call.args.len() != 2 {
-        return None;
-    }
-    let star = match &call.args[1] {
-        Argument::Star(_) => true,
-        Argument::Of(e) => {
-            matches!(e.says, Says::Star) && e.at.start == e.outer.start && e.at.end == e.outer.end
-        }
-        _ => false,
-    };
-    if !star {
-        return None;
-    }
-    let Argument::Of(x) = &call.args[0] else {
-        return None;
-    };
-    let Says::Name(name) = &x.says else {
-        return None;
-    };
+    let ordered = call.name.as_str() != "take_any";
     proof! {
-        assert(pick_of(aggs@[0]) == Some((greatest, name.text@)));
+        reveal_strlit("take_any");
+        reveal_strlit("arg_max");
+        reveal_strlit("arg_min");
+    }
+    if ordered && (!(greatest || call.name.as_str() == "arg_min") || call.args.len() < 2) {
+        return None;
+    }
+    if call.args.is_empty() {
+        return None;
+    }
+    // Where what follows what is picked by begins.
+    let first = if ordered { 1 } else { 0 };
+    let star = call.args.len() == first + 1
+        && match &call.args[first] {
+            Argument::Star(_) => true,
+            Argument::Of(e) => {
+                matches!(e.says, Says::Star)
+                    && e.at.start == e.outer.start
+                    && e.at.end == e.outer.end
+            }
+            _ => false,
+        };
+    let mut named: Vec<String> = Vec::new();
+    if !star {
+        if !ordered && call.args.len() < 2 {
+            return None;
+        }
+        let mut k = first;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                first <= k <= call.args@.len(),
+                named@.len() == k - first,
+                forall|j: int| first <= j < k ==> argument_column(#[trigger] call.args@[j])
+                    == Some(named@[j - first]@),
+            decreases call.args@.len() - k,
+        ))]
+        while k < call.args.len() {
+            let Argument::Of(a) = &call.args[k] else {
+                proof! { assert(argument_column(call.args@[k as int]) is None); }
+                return None;
+            };
+            let Says::Name(column) = &a.says else {
+                proof! { assert(argument_column(call.args@[k as int]) is None); }
+                return None;
+            };
+            proof! { assert(argument_column(call.args@[k as int]) == Some(column.text@)); }
+            named.push(column.text.clone());
+            k += 1;
+        }
+    }
+    let picked = if ordered {
+        let Argument::Of(x) = &call.args[0] else {
+            return None;
+        };
+        let Says::Name(name) = &x.says else {
+            return None;
+        };
+        proof! { assert(argument_column(call.args@[0]) == Some(name.text@)); }
+        Some((x, name))
+    } else {
+        None
+    };
+    proof_decl! {
+        let ghost names = if star { None } else { Some(names_of(named@)) };
+        let ghost shown = Shown { ordered, names };
+        let ghost x = match picked { Some((_, name)) => name.text@, None => Seq::empty() };
+    }
+    proof! {
+        if !star {
+            let list = Seq::new((call.args@.len() - first) as nat, |i: int| argument_column(call.args@[i + first])->0);
+            assert(list =~= names_of(named@));
+        }
+        if ordered {
+            assert(shown_by(call.args@) == Some(shown));
+        } else {
+            if !star {
+                assert(Seq::new(call.args@.len(), |i: int| argument_column(call.args@[i])->0) =~= names_of(named@));
+                assert forall|i: int| 0 <= i < call.args@.len() implies argument_column(#[trigger] call.args@[i]) is Some by {}
+            }
+            assert(taken_by(call.args@) == Some(shown));
+        }
+        assert(pick_of(aggs@[0]) == Some((greatest, x, shown)));
     }
     let mut values: Vec<&Expr> = Vec::new();
     let mut by: Vec<String> = Vec::new();
@@ -290,13 +427,35 @@ fn said<'a>(keys: &'a [Item], aggs: &'a [Item]) -> Option<(bool, Vec<&'a Expr>, 
         by.push(column.text.clone());
         i += 1;
     }
-    values.push(x);
-    by.push(name.text.clone());
+    if let Some((x, name)) = picked {
+        values.push(x);
+        by.push(name.text.clone());
+    }
     proof! {
         assert(values@.map_values(|e: &Expr| *e) =~= picked_values(keys@, aggs@));
         assert(names_of(by@) =~= picked_by(keys@, aggs@));
     }
-    Some((greatest, values, by))
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= named@.len(),
+            names_of(by@) == picked_by(keys@, aggs@) + names_of(named@).take(n as int),
+        decreases named@.len() - n,
+    ))]
+    while n < named.len() {
+        proof_decl! { let ghost before = by@; }
+        by.push(named[n].clone());
+        proof! {
+            assert(names_of(by@) =~= names_of(before).push(named@[n as int]@));
+            assert(names_of(named@).take(n + 1) =~= names_of(named@).take(n as int).push(named@[n as int]@));
+        }
+        n += 1;
+    }
+    proof! {
+        assert(names_of(named@).take(n as int) =~= names_of(named@));
+        assert(names_of(named@) =~= named_in(shown));
+    }
+    Some((greatest, values, by, star, ordered))
 }
 
 /// Whether the walk here takes a `summarize` of this table: it picks a row of each group by
@@ -304,15 +463,17 @@ fn said<'a>(keys: &'a [Item], aggs: &'a [Item]) -> Option<(bool, Vec<&'a Expr>, 
 #[verus_spec(r =>
     ensures
         r == (picks_rows(keys@, aggs@)
-            && can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@))),
+            && can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
 )]
 pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
-    let Some((_, _, by)) = said(keys, aggs) else {
+    let Some((_, values, by, _, ordered)) = said(keys, aggs) else {
         return false;
     };
     proof_decl! {
         let ghost all = known(table.columns@).map_values(|c: (Seq<char>, Type)| c.0);
-        let ghost wanted = picked_by(keys@, aggs@);
+        let ghost wanted = picked_by(keys@, aggs@) + named_in(shown_of(aggs@));
+        let ghost few = picked_by(keys@, aggs@);
+        let ghost more = named_in(shown_of(aggs@));
     }
     if !differ(&by) || table.open {
         return false;
@@ -343,8 +504,10 @@ pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            few == picked_by(keys@, aggs@),
+            more == named_in(shown_of(aggs@)),
             n <= by@.len(),
-            wanted == picked_by(keys@, aggs@),
+            wanted == picked_by(keys@, aggs@) + named_in(shown_of(aggs@)),
             names_of(by@) == wanted,
             forall|j: int| 0 <= j < n ==> found(known(table.columns@), #[trigger] wanted[j]) is Some,
         decreases by@.len() - n,
@@ -352,25 +515,55 @@ pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
     while n < by.len() {
         proof! { assert(wanted[n as int] == by@[n as int]@); }
         if type_in(&table.columns, &by[n]).is_none() {
+            proof! {
+                assert(names_of(by@).len() == by@.len());
+                assert(wanted.len() == few.len() + more.len());
+                assert(wanted[n as int] == by@[n as int]@);
+                if n < few.len() {
+                    assert(wanted[n as int] == few[n as int]);
+                } else {
+                    assert(wanted[n as int] == more[n - few.len()]);
+                }
+            }
             return false;
         }
         n += 1;
     }
-    proof! { assert(wanted.last() == by@[by@.len() - 1]@); }
-    !matches!(
-        type_in(&table.columns, &by[by.len() - 1]),
-        Some(Type::Str | Type::Unknown | Type::Dyn | Type::Guid)
-    )
+    proof! {
+        assert(values@.map_values(|e: &Expr| *e).len() == values@.len());
+        assert(values@.len() == keys@.len() + (if ordered { 1int } else { 0 }));
+        assert(few.len() == values@.len());
+        assert(wanted.len() == names_of(by@).len());
+        assert forall|j: int| 0 <= j < few.len() implies found(known(table.columns@), #[trigger] few[j]) is Some by {
+            assert(wanted[j] == few[j]);
+        }
+        assert forall|j: int| 0 <= j < more.len() implies found(known(table.columns@), #[trigger] more[j]) is Some by {
+            assert(wanted[few.len() + j] == more[j]);
+        }
+        assert(values@.len() > 0);
+        assert(few.last() == by@[values@.len() - 1]@) by {
+            assert(wanted[values@.len() - 1] == few.last());
+        }
+    }
+    !ordered
+        || !matches!(
+            type_in(&table.columns, &by[values.len() - 1]),
+            Some(Type::Str | Type::Unknown | Type::Dyn | Type::Guid)
+        )
 }
 
-/// The columns picked by, then every other one as the table has them.
+/// The columns named, then, where asked for, every other one as the table has them.
 #[verus_spec(r =>
     ensures
         (forall|i: int|
             0 <= i < by@.len() ==> found(known(columns@), #[trigger] names_of(by@)[i]) is Some)
-            ==> known(r@) == picked_columns(known(columns@), names_of(by@)),
+            ==> known(r@) == picked_columns(
+            known(columns@),
+            names_of(by@),
+            Shown { ordered: false, names: if rest { None } else { Some(Seq::empty()) } },
+        ),
 )]
-fn reordered(columns: &[(String, Type)], by: &[String]) -> Columns {
+pub(super) fn reordered(columns: &[(String, Type)], by: &[String], rest: bool) -> Columns {
     proof_decl! {
         let ghost all = known(columns@);
         let ghost names = names_of(by@);
@@ -409,6 +602,10 @@ fn reordered(columns: &[(String, Type)], by: &[String]) -> Columns {
         reveal(Seq::filter);
         assert(all.take(0).filter(other) =~= Seq::empty());
         assert(first + Seq::<(Seq<char>, Type)>::empty() =~= first);
+        assert(names + Seq::<Seq<char>>::empty() =~= names);
+    }
+    if !rest {
+        return out;
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -450,7 +647,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         requires
             picks_rows(keys@, aggs@),
-            can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@)),
+            can_pick(table.open, known(table.columns@), picked_by(keys@, aggs@), shown_of(aggs@)),
         ensures
             exists|row0: Row, row1: Row, made: Seq<(Term, Type)>|
                 {
@@ -459,10 +656,11 @@ impl Kql<'_> {
                     &&& table.copies.keeps_none() && table.order@.len() == 0 ==> makes_picked(
                         table,
                         r,
-                        made.drop_last().map_values(|m: (Term, Type)| m.0),
+                        per_of(made, shown_of(aggs@)),
                         made.last().0,
                         greatest_of(aggs@),
                         picked_by(keys@, aggs@),
+                        shown_of(aggs@),
                     )
                 },
     )]
@@ -481,7 +679,7 @@ impl Kql<'_> {
         aggs: &[Item],
         of: &Stage,
     ) -> Table {
-        let Some((greatest, values, by)) = said(keys, aggs) else {
+        let Some((greatest, values, by, star, ordered)) = said(keys, aggs) else {
             proof! { assert(false); }
             return table;
         };
@@ -520,24 +718,39 @@ impl Kql<'_> {
         }
         proof! {
             assert(all.take(i as int) =~= all);
-            assert(per@.len() == keys@.len() + 1);
+            assert(per@.len() == keys@.len() + (if ordered { 1int } else { 0 }));
         }
         proof_decl! { let ghost row1 = row; }
-        let Some(x) = per.pop() else {
-            proof! { assert(false); }
-            return table;
-        };
-        proof! { assert(per@ =~= made.drop_last().map_values(|m: (Term, Type)| m.0)); }
+        proof_decl! { let ghost walked = per@; }
+        let x = if ordered { per.pop() } else { None };
+        proof! {
+            assert(ordered ==> x is Some);
+            assert(per@ =~= per_of(made, shown_of(aggs@)));
+        }
         let dir = if greatest { Dir::Desc } else { Dir::Asc };
-        proof_decl! { let ghost (was, best, each_key) = (table, x, per@); }
+        proof_decl! {
+            let ghost (was, each_key) = (table, per@);
+            let ghost best = made.last().0;
+            assert(ordered ==> x == Some(best));
+        }
         let table = Self::unordered(table);
-        let columns = reordered(&table.columns, &by);
-        let order = Order(vec![(x, Choice::of(dir), Choice::of(Place::Last))]);
-        proof_decl! { let ghost ordered = order; }
+        let columns = reordered(&table.columns, &by, star);
+        proof_decl! { let ghost listed = by@; }
+        let order = Order(match x {
+            Some(x) => vec![(x, Choice::of(dir), Choice::of(Place::Last))],
+            None => Vec::new(),
+        });
+        proof_decl! { let ghost ordered_by = order; }
         let limit = Limit::by(From::Engine, 1);
         let keyed = Keys::by(per, MissingKey::Same);
         proof_decl! { let ghost (n_of, by_of) = (limit, keyed); }
-        let plan = table.plan.keep(limit, keyed, order);
+        let kept = table.plan.keep(limit, keyed, order);
+        proof_decl! { let ghost keep_of = kept.formal(); }
+        let plan = if star {
+            kept
+        } else {
+            kept.project(Vec::new(), by)
+        };
         let r = Table {
             plan,
             columns,
@@ -546,41 +759,52 @@ impl Kql<'_> {
         proof! {
             if was.copies.keeps_none() && was.order@.len() == 0 {
                 assert(table == was);
-                assert forall|i: int| 0 <= i < by@.len() implies found(known(table.columns@), #[trigger] names_of(by@)[i]) is Some by {
-                    assert(names_of(by@)[i] == picked_by(keys@, aggs@)[i]);
+                let (few, more) = (picked_by(keys@, aggs@), named_in(shown_of(aggs@)));
+                assert forall|i: int| 0 <= i < listed.len() implies found(known(table.columns@), #[trigger] names_of(listed)[i]) is Some by {
+                    assert(names_of(listed)[i] == (few + more)[i]);
+                    if i >= few.len() {
+                        assert((few + more)[i] == more[i - few.len()]);
+                    }
+                }
+                if star {
+                    assert(few + more =~= few);
                 }
             }
             assert(walks_terms(*old(self), row0, *self, row1, picked_values(keys@, aggs@), made));
             assert(is_row_of(row0, was));
-            assert(made.drop_last().map_values(|m: (Term, Type)| m.0) =~= each_key);
-            assert(made.last().0 == best);
+            assert(per_of(made, shown_of(aggs@)) =~= each_key);
             if was.copies.keeps_none() && was.order@.len() == 0 {
                 assert(r.columns == columns);
-                assert(known(r.columns@) == picked_columns(known(was.columns@), picked_by(keys@, aggs@)));
+                assert(known(r.columns@) == picked_columns(known(was.columns@), picked_by(keys@, aggs@), shown_of(aggs@))) by {
+                    if !star {
+                        assert(names_of(listed) + Seq::<Seq<char>>::empty() =~= names_of(listed));
+                    }
+                }
                 assert(!r.open);
                 assert(r.order@.len() == 0);
                 let head = seq![
                     ("input"@, was.plan.formal()),
                     ("n"@, n_of.formal()),
                     ("per"@, each(by_of.of())),
-                ] + by_of.options() + seq![("order"@, ordered.formal())];
+                ] + by_of.options() + seq![("order"@, ordered_by.formal())];
                 assert(by_of.of() =~= each_key);
-                assert(ordered.formal()->List_0 =~= seq![opentide_semantics::json::Json::Object(seq![
-                    ("by"@, best.formal()),
-                    ("dir"@, (if greatest { Dir::Desc } else { Dir::Asc }).formal()),
-                    ("missing"@, Place::Last.formal()),
-                ])]);
+                assert(ordered_by.formal() == order_said(best, greatest, shown_of(aggs@).ordered)) by {
+                    assert(ordered_by.formal()->List_0 =~= order_said(best, greatest, shown_of(aggs@).ordered)->List_0);
+                }
                 assert(head =~= seq![
                     ("input"@, was.plan.formal()),
                     ("n"@, opentide_semantics::json::Json::Object(seq![("value"@, 1u32.formal()), ("from"@, From::Engine.formal())])),
                     ("per"@, each(each_key)),
                     ("missing_key"@, MissingKey::Same.formal()),
-                    ("order"@, ordered.formal()),
+                    ("order"@, ordered_by.formal()),
                 ]);
-                assert(ordered.formal() == order_said(best, greatest));
                 assert(r.copies == was.copies && r.split == was.split);
-                assert(is_node(r.plan.formal(), "keep"@, head));
-                assert(makes_picked(was, r, each_key, best, greatest, picked_by(keys@, aggs@)));
+                assert(is_keep_of(keep_of, was.plan.formal(), each_key, best, greatest, shown_of(aggs@).ordered));
+                if !star {
+                    assert(is_only(r.plan.formal(), keep_of, listed));
+                    assert(read(listed) =~= picked_by(keys@, aggs@) + named_in(shown_of(aggs@)));
+                }
+                assert(makes_picked(was, r, each_key, best, greatest, picked_by(keys@, aggs@), shown_of(aggs@)));
             }
         }
         r

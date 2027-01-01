@@ -85,6 +85,8 @@ use super::plain::{Lookup, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own, read_column};
 use super::time::characters;
@@ -117,7 +119,12 @@ verus! {
 
 // ---- What is known of the terms
 /// Whether a row is one that the terms are asked of.
-spec fn stands_on(me: Lowering, table: Table, w: World, here: Scope) -> bool {
+pub(in crate::spl) open spec fn stands_on(
+    me: Lowering,
+    table: Table,
+    w: World,
+    here: Scope,
+) -> bool {
     &&& me.elements() == Map::<Text, Text>::empty()
     &&& has_plans(w, names(me))
     &&& is_row(ground(w), me.whole(), cols_of(table), here.row)
@@ -147,7 +154,12 @@ spec fn are_params(
 }
 
 /// Whether a condition says that each of some fields has a value.
-spec fn asks_there(me: Lowering, table: Table, of: Predicate, fields: Seq<Text>) -> bool {
+pub(in crate::spl) open spec fn asks_there(
+    me: Lowering,
+    table: Table,
+    of: Predicate,
+    fields: Seq<Text>,
+) -> bool {
     forall|w: World, here: Scope| #[trigger]
         stands_on(me, table, w, here) ==> true_when(
             w,
@@ -466,7 +478,7 @@ fn params_of(me: &Lowering<'_>, table: &Table, keys: &[(String, String)]) -> Vec
 
 /// Whether each key has a value.
 #[verus_spec(r => ensures asks_there(*me, *table, r, seconds(keys@)))]
-fn all_there(me: &Lowering<'_>, table: &Table, keys: &[(String, String)]) -> Predicate {
+pub(super) fn all_there(me: &Lowering<'_>, table: &Table, keys: &[(String, String)]) -> Predicate {
     let mut tests: Vec<Predicate> = Vec::new();
     let mut i = 0;
     proof_decl! { let ghost fields = seconds(keys@); }
@@ -701,11 +713,66 @@ fn unknown(table: Table, outputs: &[(String, String)]) -> Table {
     table
 }
 
+verus! {
+
+/// A lookup stops where the table that it looks for stops.
+proof fn lemma_looks_stop(
+    me: Lowering,
+    from: Table,
+    pin: Table,
+    half: Table,
+    to: Table,
+    passed: Seq<(String, Term)>,
+    inner: crate::form::Plan,
+)
+    requires
+        super::pins::pins(from, pin) || pin == from,
+        is_node(
+            half.plan.formal(),
+            "apply"@,
+            seq![
+                ("input"@, pin.plan.formal()),
+                ("params"@, crate::made::each_pair(passed)),
+                ("plan"@, inner.formal()),
+                ("kind"@, crate::words::JoinKind::Left.formal()),
+            ],
+        ),
+        super::stopped::is_over(to.plan.formal(), half.plan.formal()),
+    ensures
+        carries(me, from, me, to),
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("params");
+    reveal_strlit("plan");
+    reveal_strlit("kind");
+    assert("node"@[0] == 'n' && "input"@[0] == 'i' && "params"@[0] == 'p' && "plan"@[0] == 'p'
+        && "kind"@[0] == 'k');
+    super::flows::lemma_goes_on_itself(me);
+    let fields = seq![
+        ("input"@, pin.plan.formal()),
+        ("params"@, crate::made::each_pair(passed)),
+        ("plan"@, inner.formal()),
+        ("kind"@, crate::words::JoinKind::Left.formal()),
+    ];
+    super::stopped::lemma_node_rests(half.plan.formal(), "apply"@, pin.plan.formal(), fields);
+    super::stopped::lemma_rests_over(to.plan.formal(), half.plan.formal());
+    super::stopped::lemma_rests_through(to.plan.formal(), half.plan.formal(), pin.plan.formal());
+    if pin == from {
+        super::stopped::lemma_carries_placed(me, from, pin);
+    } else {
+        super::stopped::lemma_carries_over(me, from, me, pin);
+    }
+    super::stopped::lemma_carries_rests(me, pin, me, to);
+}
+
+} // verus!
+
 /// A `lookup` of a file.
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
+            Ok(to) => carries(*me, table, *me, to) && forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
                 of.does == Does::Lookup(Some(*asks)) ==> stage_said(*me, table, *me, to, *of, first),
             Err(from) => from == table && !told_lookup(cols_of(table), *of, *asks),
         },
@@ -752,6 +819,7 @@ pub(super) fn looked(
         assert(cols_of(pinned) == cols_of(from));
         assert(firsts(asks.outputs@) == looks.gives);
         assert(brings(*me, from, pinned, half, *asks, passed@, inner, made, r));
+        lemma_looks_stop(*me, from, pinned, half, r, passed@, inner);
         assert forall|first: bool| #![trigger stage_said(*me, from, *me, r, *of, first)]
             of.does == Does::Lookup(Some(*asks)) implies stage_said(*me, from, *me, r, *of, first) by {
             lemma_looked(*me, from, pinned, half, r, *of, *asks, first, passed@, inner, made);
@@ -1601,6 +1669,7 @@ proof fn lemma_last_flow(
 }
 
 /// A column that the stage does not change stays.
+#[verifier::spinoff_prover]
 proof fn lemma_key_kept(
     me: Lowering,
     g: Ground,

@@ -299,7 +299,7 @@ proof fn lemma_rounded_scaled(n: int, d: int, k: int)
 }
 
 /// The double nearest to a fraction over `many` is that of its units over as many.
-proof fn lemma_nearest_units(n: int, d: int, total: int, many: int)
+pub(super) proof fn lemma_nearest_units(n: int, d: int, total: int, many: int)
     requires
         d > 0,
         many > 0,
@@ -358,7 +358,7 @@ proof fn lemma_nearest_units(n: int, d: int, total: int, many: int)
 }
 
 /// So the same of the size of the double.
-proof fn lemma_size_scaled(n: nat, d: nat, k: nat)
+pub(super) proof fn lemma_size_scaled(n: nat, d: nat, k: nat)
     requires
         d > 0,
         k > 0,
@@ -497,7 +497,7 @@ pub open spec fn says_mean(f: Text) -> Said {
 }
 
 /// A sum is of the numbers as they stand.
-proof fn lemma_summed_numbers(xs: Seq<Value>)
+pub(super) proof fn lemma_summed_numbers(xs: Seq<Value>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> a_number(#[trigger] xs[i]),
     ensures
