@@ -23,7 +23,7 @@ use super::shapes::set_columns;
 #[cfg(verus_keep_ghost)]
 use super::{after, count_of, on_row, step};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, in_order};
+use crate::told::outcomes::{Comes, in_order, just};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, each_row};
 #[cfg(verus_keep_ghost)]
@@ -96,9 +96,9 @@ pub(in crate::kql) open spec fn typed_element(here: Asked, to: Type, el: Value) 
     if loose(to) {
         as_it_is(el)
     } else if to == Type::Str {
-        converted(here, as_it_is(el), Type::Dyn, to)
+        converted(here, just(el), Type::Dyn, to)
     } else {
-        by_row(here, "conversion"@, "typeof::"@ + type_name(to), seq![as_it_is(el)])
+        by_row(here, "conversion"@, "typeof::"@ + type_name(to), seq![just(el)])
     }
 }
 

@@ -138,6 +138,17 @@ pub(in crate::kql) open spec fn disagree(x: Expand, row: Record) -> bool {
         ).len() == 0
 }
 
+/// Whether no element of a list that is asked as a type is itself a list of one. KQL asks such a
+/// list as the type, the lowering what is in it (#5624).
+pub(in crate::kql) open spec fn no_list_of_one(x: Expand, row: Record) -> bool {
+    forall|k: int, j: int|
+        #![trigger elements(held(x, row, k), false)[j]]
+        0 <= k < x.lists@.len() && is_cast(x.lists@[k]) && 0 <= j < elements(
+            held(x, row, k),
+            false,
+        ).len() ==> one(elements(held(x, row, k), false)[j]) == elements(held(x, row, k), false)[j]
+}
+
 /// Whether the names that the stage gives are ones that a module has as they are, and the
 /// number has one of its own.
 pub(in crate::kql) open spec fn names_well(t: Tabled, x: Expand) -> bool {
@@ -155,7 +166,7 @@ pub(in crate::kql) open spec fn covers_expand(q: Asked, t: Tabled, x: Expand) ->
     &&& names_well(t, x)
     &&& forall|rows: Seq<Record>, i: int|
         (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
-            ==> !disagree(x, #[trigger] rows[i])
+            ==> !disagree(x, #[trigger] rows[i]) && no_list_of_one(x, rows[i])
     &&& texts_there(q, t, x)
 }
 
@@ -729,10 +740,10 @@ proof fn lemma_expands(
 spec fn casts_here(q: Asked, t: Tabled, x: Expand, row: Record, fates: Seq<Fate<Value>>) -> bool {
     &&& fates.len() == casts_in(x, x.lists@.len())
     &&& forall|k: int, el: Value|
-        #![trigger x.lists@[k], one(el)]
+        #![trigger x.lists@[k], typed_somewhere(q, t, asked_as(x.lists@[k].1), el)]
         0 <= k < x.lists@.len() && is_cast(x.lists@[k]) && one(
             column(Value::Map(row), name_of(x.lists@[k].0)),
-        ) == one(el) ==> typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
+        ) == el ==> typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
             fates[casts_in(x, k as nat) as int],
         )
 }
@@ -752,6 +763,7 @@ proof fn lemma_cast_cells(
         0 <= k < x.lists@.len(),
         0 <= j < count(tuple, opening(x)),
         !x.as_arrays,
+        no_list_of_one(x, tuple.row),
         names_apart(t, x),
         index_apart(x),
         opentide_semantics::value::in_order(tuple.row),
@@ -780,6 +792,8 @@ proof fn lemma_cast_cells(
         }
     } else {
         assert(x.lists@[k].1 == Some(asked_as(x.lists@[k].1)));
+        assert(meant_lists(x, tuple.row)[k] == elements(held(x, tuple.row, k), false));
+        assert(one(el) == el);
     }
 }
 
@@ -817,6 +831,7 @@ proof fn lemma_one_row(
         names_well(t, x),
         texts_there(q, t, x),
         !disagree(x, tuple.row),
+        no_list_of_one(x, tuple.row),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, tuple.row),
         forall|j: int|
@@ -927,6 +942,7 @@ proof fn lemma_fits_here(
     requires
         0 <= j < count(tuple, opening(x)),
         !x.as_arrays,
+        no_list_of_one(x, tuple.row),
         names_apart(t, x),
         index_apart(x),
         texts_there(q, t, x),
@@ -1079,7 +1095,7 @@ proof fn lemma_made_rows(
         let a = node::before(rows, o, i);
         let (f, h) = (|j: int| fates(a + j), from(g, a));
         assert(fits_row(q, t, before[i]));
-        assert(!disagree(x, before[i]));
+        assert(!disagree(x, before[i]) && no_list_of_one(x, before[i]));
         assert forall|j: int| 0 <= j < count(rows[i], o) implies #[trigger] h(j) == cast_row(
             x,
             row_at(rows[i], o, j).row,
@@ -1355,9 +1371,9 @@ proof fn lemma_casts_here(
     let fates = set_fates(w, set, here);
     let n = x.lists@.len();
     assert forall|k: int, el: Value|
-        #![trigger x.lists@[k], one(el)]
+        #![trigger x.lists@[k], typed_somewhere(q, t, asked_as(x.lists@[k].1), el)]
         0 <= k < n && is_cast(x.lists@[k]) && one(column(Value::Map(row), name_of(x.lists@[k].0)))
-            == one(el) implies typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
+            == el implies typed_somewhere(q, t, asked_as(x.lists@[k].1), el)(
         fates[casts_in(x, k as nat) as int],
     ) by {
         let m = casts_in(x, k as nat) as int;
