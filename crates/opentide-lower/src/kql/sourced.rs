@@ -1936,6 +1936,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
             lemma_same_project(q, was, before, stage);
         },
         Does::Fewer(..) => lemma_same_fewer(q, was, before, stage),
+        Does::Reorder(..) => lemma_same_reorder(q, was, before, stage),
         Does::Rename(_) => lemma_same_rename(q, was, before, stage),
         Does::Parse(_) => lemma_same_parse(q, was, before, stage),
         Does::ParseKv(_) => lemma_same_keyed(q, was, before, stage),
@@ -1998,9 +1999,9 @@ proof fn lemma_untagged(
 #[verifier::spinoff_prover]
 proof fn lemma_same_others(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
-        stage.is is Where || stage.is is Serialize || stage.is is Reorder || stage.is is Render
-            || stage.is is Take || stage.is is Top || stage.is is Sort || (
-        stage.is matches Does::As(_, number) && number is None),
+        stage.is is Where || stage.is is Serialize || stage.is is Render || stage.is is Take
+            || stage.is is Top || stage.is is Sort || (stage.is matches Does::As(_, number)
+            && number is None),
         was.columns == before.columns,
         was.open == before.open,
         was.stored == before.stored,
@@ -2038,6 +2039,24 @@ proof fn lemma_same_fewer(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     requires
         stage.is is Fewer,
         covers_stage(q, before, stage),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// The same of a `project-reorder`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_reorder(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Reorder,
         was.columns == before.columns,
         was.open == before.open,
         was.stored == before.stored,
