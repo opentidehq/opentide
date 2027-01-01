@@ -1,12 +1,16 @@
 //! What is known of a value's type before it is lowered, and which letter case
 //! a comparison of it ignores.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246, but for what a pattern finds ([`pattern_cased`])
 
 use crate::texts::behind_flag;
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 use opentide_mir::spelled::{characters, folds_as_ascii, has_case};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, taken};
 #[cfg(verus_keep_ghost)]
@@ -37,16 +41,25 @@ use super::fields::{enum_as, keyed};
 use super::fits::{input_of, located, read_typing};
 use super::funcs::{arguments, string_of};
 #[cfg(verus_keep_ghost)]
+use super::named::Named;
+#[cfg(verus_keep_ghost)]
 use super::page::keeps_case;
 #[cfg(verus_keep_ghost)]
 use super::parts::{lemma_value_below, values_of};
 #[cfg(verus_keep_ghost)]
+use super::query::Stage;
+#[cfg(verus_keep_ghost)]
+use super::spelled::{all_said, written_as};
+#[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Json, Term, copy, under};
+use crate::form::{Choice, Constant, Json, Term, copy, object, under};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, lemma_dressed_term, open_json, says_term, term_opens};
+use crate::made::{
+    Reads as _, lemma_dressed_term, lemma_json, listed, members_of, open_json, says_term,
+    term_opens,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::{lemma_open_option, lemma_open_term_taken};
 #[cfg(verus_keep_ghost)]
@@ -83,6 +96,21 @@ pub(super) open spec fn holds_plain(l: Lowering, name: Seq<char>) -> bool {
     match l.placeholders.at(name) {
         Some(found) if found.typed is Some => found.typed->0 is Plain,
         _ => l.defined.at(name) matches Some(typed) && typed is Plain,
+    }
+}
+
+/// The type of a column of a stage.
+pub(super) open spec fn column_type(stages: Named<Stage>, stage: Seq<char>, name: Seq<char>) -> Typed {
+    if name == "window_start"@ || name == "window_end"@ {
+        Typed::Plain
+    } else {
+        match stages.at(stage) {
+            Some(found) => match found.columns.at(name) {
+                Some(typed) => typed,
+                None => Typed::Text,
+            },
+            None => Typed::Text,
+        }
     }
 }
 
@@ -511,56 +539,321 @@ pub(super) fn put_case(of: Json, case: &Json) -> Json {
     Json { at, kind }
 }
 
-/// Whether a term is an event's own id or time, or the seconds of it, with the zero value that it
-/// has where there is no event. Those of its other fields are in a `map`.
-// unproved(pending #5246)
-#[verus_verify(external)]
-fn is_own_or_zero(of: &Json) -> bool {
-    let called = |of: &Json| matches!(under(of, "call").map(|c| &c.kind), Some(Kind::Str(s)) if s == "coalesce");
-    let first = |of: &Json| match under(of, "args").map(|args| &args.kind) {
-        Some(Kind::List(args)) => args.first().map(copy),
+verus! {
+
+/// The first argument of a call.
+pub(super) open spec fn first_of(j: formal::Json) -> Option<formal::Json> {
+    match get(j, "args"@) {
+        Some(formal::Json::List(args)) => if args.len() > 0 {
+            Some(args[0])
+        } else {
+            None
+        },
         _ => None,
-    };
-    if !called(of) || under(of, "empty").is_some() {
+    }
+}
+
+/// Whether a term is a call of `coalesce`.
+pub(super) open spec fn is_coalesce(j: formal::Json) -> bool {
+    get(j, "call"@) == Some(formal::Json::Str("coalesce"@))
+}
+
+/// What is under a key, and a first argument, are parts of a term.
+proof fn lemma_member_smaller(of: Seq<(Text, formal::Json)>, key: Text)
+    ensures
+        member(of, key) matches Some(v) ==> exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).1 == v,
+    decreases of.len(),
+{
+    if of.len() > 0 && of.last().0 != key {
+        lemma_member_smaller(of.drop_last(), key);
+        if member(of, key) is Some {
+            let i = choose|i: int|
+                0 <= i < of.drop_last().len() && (#[trigger] of.drop_last()[i]).1 == member(
+                    of.drop_last(),
+                    key,
+                )->0;
+            assert(of[i] == of.drop_last()[i]);
+        }
+    } else if of.len() > 0 {
+        assert(of[of.len() - 1] == of.last());
+    }
+}
+
+proof fn lemma_first_smaller(j: formal::Json)
+    ensures
+        first_of(j) matches Some(a) ==> is_smaller_than(a, j),
+{
+    if first_of(j) is Some {
+        let of = j->Object_0;
+        lemma_member_smaller(of, "args"@);
+        let i = choose|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).1 == member(of, "args"@)->0;
+        let args = of[i].1->List_0;
+        assert(is_smaller_than(of, j));
+        assert(is_smaller_than(of[i], of));
+        assert(is_smaller_than(of[i].1, of[i]));
+        assert(is_smaller_than(args, of[i].1));
+        assert(is_smaller_than(args[0], args));
+    }
+}
+
+/// Whether what a `coalesce` takes first comes, through the first arguments of
+/// calls that are no `coalesce`, to a field whose name ends in `$id` or `$time`.
+pub(super) open spec fn leads_to_own(j: formal::Json) -> bool
+    decreases j,
+    via leads_to_own_ends
+{
+    match get(j, "field"@) {
+        Some(name) => name matches formal::Json::Str(s) && ("$id"@.is_suffix_of(s)
+            || "$time"@.is_suffix_of(s)),
+        None => !is_coalesce(j) && match first_of(j) {
+            Some(a) => leads_to_own(a),
+            None => false,
+        },
+    }
+}
+
+#[via_fn]
+proof fn leads_to_own_ends(j: formal::Json) {
+    lemma_first_smaller(j);
+}
+
+/// Whether a term is an event's own id or time, or the seconds of it, with the
+/// zero value that it has where there is no event: a `coalesce` that does not
+/// say `empty`, over what leads to one of the two.
+pub(super) open spec fn own_or_zero(j: formal::Json) -> bool {
+    is_coalesce(j) && get(j, "empty"@) is None && (first_of(j) matches Some(a) && leads_to_own(a))
+}
+
+/// The constant that is no value.
+pub(super) open spec fn nothing() -> formal::Json {
+    formal::Json::Object(seq![("const"@, formal::Json::Null)])
+}
+
+/// A term in which each object that reads a field, or is an event's own id or
+/// time with its zero ([`own_or_zero`]), is [`nothing`], and all else stays.
+pub(super) open spec fn blanked(j: formal::Json) -> formal::Json
+    decreases j,
+{
+    match j {
+        formal::Json::Object(of) => if get(j, "field"@) is Some || own_or_zero(j) {
+            nothing()
+        } else {
+            formal::Json::Object(
+                Seq::new(
+                    of.len(),
+                    |i: int|
+                        if 0 <= i < of.len() {
+                            (of[i].0, blanked(of[i].1))
+                        } else {
+                            (Seq::empty(), formal::Json::Null)
+                        },
+                ),
+            )
+        },
+        formal::Json::List(of) => formal::Json::List(
+            Seq::new(
+                of.len(),
+                |i: int|
+                    if 0 <= i < of.len() {
+                        blanked(of[i])
+                    } else {
+                        formal::Json::Null
+                    },
+            ),
+        ),
+        _ => j,
+    }
+}
+
+} // verus!
+
+/// Whether a text ends in another.
+#[verus_spec(r =>
+    ensures
+        r == suffix@.is_suffix_of(text@),
+)]
+fn ends_in(text: &str, suffix: &str) -> bool {
+    let (all, end) = (characters(text), characters(suffix));
+    if end.len() > all.len() {
         return false;
     }
-    let mut inner = first(of);
-    while let Some(one) = inner {
-        if let Some(name) = under(&one, "field") {
-            return matches!(&name.kind, Kind::Str(s) if s.ends_with("$id") || s.ends_with("$time"));
-        }
-        if called(&one) {
+    let from = all.len() - end.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == text@,
+            end@ == suffix@,
+            from + end@.len() == all@.len(),
+            i <= end@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] end@[k] == all@[from + k],
+        decreases end@.len() - i,
+    ))]
+    while i < end.len() {
+        if all[from + i] != end[i] {
+            proof! { assert(text@.subrange(from as int, text@.len() as int)[i as int] != suffix@[i as int]); }
             return false;
         }
-        inner = first(&one);
+        i += 1;
     }
-    false
+    proof! { assert(text@.subrange(from as int, text@.len() as int) =~= suffix@); }
+    true
+}
+
+#[verus_spec(r =>
+    ensures
+        r == is_coalesce(json(*of)),
+)]
+fn calls_coalesce(of: &Json) -> bool {
+    match under(of, "call") {
+        Some(c) => match &c.kind {
+            Kind::Str(s) => s.as_str() == "coalesce",
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(a) => first_of(json(*of)) == Some(json(*a)),
+            None => first_of(json(*of)) is None,
+        },
+)]
+fn first_argument(of: &Json) -> Option<&Json> {
+    match under(of, "args") {
+        Some(args) => {
+            proof! { lemma_json(*args); }
+            match &args.kind {
+                Kind::List(args) => {
+                    if args.is_empty() {
+                        None
+                    } else {
+                        Some(&args[0])
+                    }
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    }
+}
+
+/// Whether a term is an event's own id or time, or the seconds of it, with the zero value that it
+/// has where there is no event. Those of its other fields are in a `map`.
+#[verus_spec(r =>
+    ensures
+        r == own_or_zero(json(*of)),
+)]
+fn is_own_or_zero(of: &Json) -> bool {
+    if !calls_coalesce(of) || under(of, "empty").is_some() {
+        return false;
+    }
+    let Some(mut one) = first_argument(of) else {
+        return false;
+    };
+    proof_decl! { let ghost first = json(*one); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            leads_to_own(json(*one)) == leads_to_own(first),
+            own_or_zero(json(*of)) == leads_to_own(first),
+        decreases json(*one),
+    ))]
+    loop {
+        if let Some(name) = under(one, "field") {
+            return match &name.kind {
+                Kind::Str(s) => ends_in(s.as_str(), "$id") || ends_in(s.as_str(), "$time"),
+                _ => false,
+            };
+        }
+        if calls_coalesce(one) {
+            return false;
+        }
+        proof! { lemma_first_smaller(json(*one)); }
+        match first_argument(one) {
+            Some(next) => one = next,
+            None => return false,
+        }
+    }
 }
 
 /// A term with nothing in each field that it reads.
-// unproved(pending #5246)
-#[verus_verify(external)]
+#[verus_spec(r =>
+    ensures
+        json(r) == blanked(json(*of)),
+    decreases json(*of),
+)]
 pub(super) fn without_fields(of: &Json) -> Json {
+    proof! { lemma_json(*of); }
     let kind = match &of.kind {
-        Kind::Object(_) if under(of, "field").is_some() || is_own_or_zero(of) => {
-            return copy(Term::constant(Constant::Missing).draft());
+        Kind::Object(members) => {
+            if under(of, "field").is_some() || is_own_or_zero(of) {
+                let r = object(vec![("const", Constant::Missing.json().0)]);
+                proof! { assert(json(r)->Object_0 =~= nothing()->Object_0); }
+                return r;
+            }
+            let mut all: Vec<(String, Json)> = Vec::with_capacity(members.len());
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    json(*of) == formal::Json::Object(members_of(members@)),
+                    i <= members@.len(),
+                    all@.len() == i,
+                    forall|k: int| 0 <= k < i ==> (#[trigger] all@[k]).0@ == members@[k].0@
+                        && json(all@[k].1) == blanked(json(members@[k].1)),
+                decreases members@.len() - i,
+            ))]
+            while i < members.len() {
+                proof! { assert(json(*of)->Object_0[i as int].1 == json(members@[i as int].1)); }
+                all.push((members[i].0.clone(), without_fields(&members[i].1)));
+                i += 1;
+            }
+            Kind::Object(all)
         }
-        Kind::Object(members) => Kind::Object(
-            (members.iter())
-                .map(|(key, value)| (key.clone(), without_fields(value)))
-                .collect(),
-        ),
-        Kind::List(items) => Kind::List(items.iter().map(without_fields).collect()),
+        Kind::List(items) => {
+            let mut all: Vec<Json> = Vec::with_capacity(items.len());
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    json(*of) == listed(items@),
+                    i <= items@.len(),
+                    all@.len() == i,
+                    forall|k: int| 0 <= k < i ==> json(#[trigger] all@[k]) == blanked(json(items@[k])),
+                decreases items@.len() - i,
+            ))]
+            while i < items.len() {
+                proof! { assert(json(*of)->List_0[i as int] == json(items@[i as int])); }
+                all.push(without_fields(&items[i]));
+                i += 1;
+            }
+            Kind::List(all)
+        }
         _ => return copy(of),
     };
-    Json { at: of.at, kind }
+    let r = Json { at: of.at, kind };
+    proof! {
+        lemma_json(r);
+        assert(json(r) is List ==> json(r)->List_0 =~= blanked(json(*of))->List_0);
+        assert(json(r) is Object ==> json(r)->Object_0 =~= blanked(json(*of))->Object_0);
+    }
+    r
 }
 
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// A pattern without the `(?i)` it may start with, and the case it ignores.
-    // unproved(pending #5246)
-    #[verus_verify(external)]
+    #[verus_spec(r =>
+        ensures
+            "(?i)"@.is_prefix_of(pattern@) ==> r.0@ == pattern@.skip(4) && r.1.formal()
+                == Case::Simple.formal(),
+            !"(?i)"@.is_prefix_of(pattern@) ==> r.0@ == pattern@,
+            !"(?i)"@.is_prefix_of(pattern@) && without_letters(pattern@) ==> r.1.formal()
+                == Case::Exact.formal(),
+            !"(?i)"@.is_prefix_of(pattern@) && !without_letters(pattern@)
+                && self.profile.says().language == "yaral"@ ==> goes_by(Some(r.1), None, self.search, nocase),
+    )]
     pub(super) fn case_of_pattern<'p>(
         &self,
         pattern: &'p str,
@@ -569,11 +862,23 @@ impl Lowering<'_, '_> {
         if let Some(rest) = behind_flag(pattern) {
             return (rest, Choice::of(Case::Simple));
         }
-        (
-            pattern,
-            self.case_of_letters(pattern, nocase)
-                .unwrap_or_else(|| Choice::of(Case::Exact)),
-        )
+        proof! { Case::Exact.lemma_reads(); }
+        let case = match self.case_of_letters(pattern, nocase) {
+            Some(case) => case,
+            None => {
+                let exact = Choice::of(Case::Exact);
+                proof! {
+                    if !without_letters(pattern@) && self.profile.says().language == "yaral"@ {
+                        assert forall|e: Env|
+                            #[trigger] case_taken(Some(exact), e) == case_in(e, self.search, nocase) by {
+                            assert(case_taken(None, e) == Case::Exact);
+                        }
+                    }
+                }
+                exact
+            }
+        };
+        (pattern, case)
     }
 
     /// The case that a search for a pattern in a text ignores: none where the pattern
@@ -719,19 +1024,25 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The type of a stage's column.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// The type of a stage's column: that of a window's bounds is plain, any other is
+    /// what the stage of that name says of it, and text where it says none.
+    #[verus_spec(r =>
+        ensures
+            r == column_type(*self.stages, stage@, written_as(all_said(path.steps@))),
+    )]
     fn typed_column(&self, stage: &str, path: &fields::Path) -> Typed {
         let name = fields::written(&path.steps);
-        if matches!(name.as_str(), "window_start" | "window_end") {
+        let name = name.as_str();
+        if name == "window_start" || name == "window_end" {
             return Typed::Plain;
         }
-        self.stages
-            .get(stage)
-            .and_then(|s| s.columns.get(&name))
-            .copied()
-            .unwrap_or(Typed::Text)
+        match self.stages.get(stage) {
+            Some(s) => match s.columns.get(name) {
+                Some(typed) => *typed,
+                None => Typed::Text,
+            },
+            None => Typed::Text,
+        }
     }
 
     /// The type of a field, or of a column of a data table.
