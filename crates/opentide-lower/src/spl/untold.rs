@@ -187,6 +187,10 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
             if terms.is_some_and(has_rows) {
                 all.push("`tstats` of a subsearch".to_owned());
             }
+            // Its groups are proved (`tallied_span`), and not yet put in the whole.
+            if of.stages[0].options.iter().any(|one| one.name == "span") {
+                all.push("`tstats` with a span".to_owned());
+            }
         }
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
@@ -273,7 +277,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(365, &all);
+    at_least(368, &all);
 }
 
 #[test]
@@ -287,7 +291,7 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(47, &all);
+    at_least(46, &all);
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
