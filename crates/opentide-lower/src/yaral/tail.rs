@@ -28,7 +28,7 @@ use super::exists::ROW;
 use super::expr::{covered, gives_value};
 use super::fields::{self, Raw, Source, Step};
 #[cfg(verus_keep_ghost)]
-use super::fits::{grows, proved_in};
+use super::fits::{carried_name, grows, proved_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::after::{is_kept_field, sorts};
 #[cfg(verus_keep_ghost)]
@@ -496,19 +496,70 @@ impl Lowering<'_, '_> {
 
     /// Says of each write which of its columns a join has made: after all that
     /// the query reads is read.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(steps)@.len() == old(steps)@.len(),
+            forall|k: int| 0 <= k < old(steps)@.len() ==> joined_said(
+                *self,
+                old(steps)@[k],
+                #[trigger] final(steps)@[k],
+            ),
+    )]
     fn keep_joined(&self, steps: &mut [(After, ByteSpan)]) {
-        let made: BTreeSet<String> = (self.inputs.iter().enumerate())
-            .flat_map(|(input, one)| {
-                let columns = one.columns().into_iter();
-                columns.map(move |name| self.carried(input, &name))
-            })
-            .collect();
-        for (step, _) in steps {
-            if let After::Write(_, set, joined) = step {
-                let names = set.iter().map(|(name, _)| name);
-                joined.extend(names.filter(|name| made.contains(*name)).cloned());
+        let mut made: Vec<String> = Vec::new();
+        let mut input = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                input <= self.inputs@.len(),
+                forall|name: Text| #[trigger] is_listed(made@, name) <==> made_below(*self, input as int, name),
+            decreases self.inputs@.len() - input,
+        ))]
+        while input < self.inputs.len() {
+            let columns = self.inputs[input].columns();
+            let mut c = 0;
+            proof_decl! { let ghost before = made@; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    input < self.inputs@.len(),
+                    c <= columns@.len(),
+                    made@.len() == before.len() + c,
+                    forall|k: int| 0 <= k < before.len() ==> #[trigger] made@[k] == before[k],
+                    forall|k: int| 0 <= k < c ==> (#[trigger] made@[before.len() + k])@ == carried_name(
+                        *self,
+                        input as int,
+                        columns@[k]@,
+                    ),
+                decreases columns@.len() - c,
+            ))]
+            while c < columns.len() {
+                let name = self.carried(input, columns[c].as_str());
+                made.push(name);
+                c += 1;
             }
+            proof! {
+                lemma_made_more(*self, input as int, before, made@, columns@);
+            }
+            input += 1;
+        }
+        proof_decl! { let ghost was = steps@; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= steps@.len(),
+                steps@.len() == was.len(),
+                forall|name: Text| #[trigger] is_listed(made@, name) <==> made_by_join(*self, name),
+                forall|k: int| 0 <= k < i ==> joined_said(*self, was[k], #[trigger] steps@[k]),
+                forall|k: int| i <= k < was.len() ==> #[trigger] steps@[k] == was[k],
+            decreases was.len() - i,
+        ))]
+        while i < steps.len() {
+            let (step, _) = &mut steps[i];
+            if let After::Write(_, set, joined) = step {
+                proof_with! { Ghost(*self) }
+                add_made(set, &made, joined);
+            }
+            i += 1;
         }
     }
 
@@ -684,13 +735,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
-            !r ==> exists|columns: Seq<Seq<char>>|
-                #[trigger] columns.no_duplicates() && columns.len() == of@.len() && forall|k: int|
-                    0 <= k < of@.len() ==> names_column(
-                        *old(self),
-                        of@[k],
-                        #[trigger] columns[k],
-                    ),
+            !r ==> named_apart(*old(self), of@),
     )]
     pub(super) fn selects_twice(&mut self, of: &[Part], grouped: bool) -> bool {
         let mut columns: Vec<String> = Vec::new();
@@ -1572,6 +1617,61 @@ impl Lowering<'_, '_> {
     }
 }
 
+/// Adds to `joined` the names of the columns of `set` that `made` has, in order.
+#[verus_spec(
+    with
+        Ghost(l): Ghost<Lowering>,
+    requires
+        forall|name: Text| #[trigger] is_listed(made@, name) <==> made_by_join(l, name),
+    ensures
+        texts_of(final(joined)@) == texts_of(old(joined)@) + names_of(set@).filter(
+            |name: Text| made_by_join(l, name),
+        ),
+)]
+fn add_made(set: &[(String, Term)], made: &[String], joined: &mut Vec<String>) {
+    let mut i = 0;
+    proof_decl! { let ghost was = texts_of(joined@); }
+    proof_decl! { let ghost p = |name: Text| made_by_join(l, name); }
+    proof! {
+        reveal(Seq::filter);
+        assert(names_of(set@).take(0).filter(p) =~= Seq::<Text>::empty());
+        assert(was + Seq::<Text>::empty() =~= was);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            forall|name: Text| #[trigger] is_listed(made@, name) <==> made_by_join(l, name),
+            p == (|name: Text| made_by_join(l, name)),
+            texts_of(joined@) == was + names_of(set@).take(i as int).filter(p),
+        decreases set@.len() - i,
+    ))]
+    while i < set.len() {
+        let name = &set[i].0;
+        proof_decl! { let ghost before = joined@; }
+        let found = has_name(made, name.as_str());
+        proof! {
+            reveal(Seq::filter);
+            assert(found == is_listed(made@, name@));
+            assert(names_of(set@).take(i + 1).drop_last() =~= names_of(set@).take(i as int));
+            assert(names_of(set@).take(i + 1).last() == name@);
+        }
+        if found {
+            joined.push(name.clone());
+            proof! {
+                assert(texts_of(joined@) =~= texts_of(before).push(name@));
+                assert(names_of(set@).take(i + 1).filter(p) == names_of(set@).take(i as int).filter(p).push(name@));
+                assert(texts_of(joined@) =~= was + names_of(set@).take(i + 1).filter(p));
+            }
+        } else {
+            proof! {
+                assert(names_of(set@).take(i + 1).filter(p) == names_of(set@).take(i as int).filter(p));
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(names_of(set@).take(i as int) =~= names_of(set@)); }
+}
+
 /// Whether a list has a name.
 #[verus_spec(r =>
     ensures
@@ -1624,6 +1724,95 @@ fn another_owns<'a>(
 
 verus! {
 
+/// Whether the parts have columns of which no two have one name.
+pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
+    exists|columns: Seq<Seq<char>>|
+        #[trigger] columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
+            0 <= k < of.len() ==> names_column(l, of[k], #[trigger] columns[k])
+}
+
+/// Whether some names have one.
+pub(super) open spec fn is_listed(names: Seq<String>, name: Text) -> bool {
+    exists|k: int| 0 <= k < names.len() && (#[trigger] names[k])@ == name
+}
+
+/// Whether one of the first `n` inputs has a column that is named this above the join.
+pub(super) open spec fn made_below(l: Lowering, n: int, name: Text) -> bool {
+    exists|i: int, column: Text|
+        0 <= i < n && #[trigger] l.inputs@[i].sets(column) && name == carried_name(l, i, column)
+}
+
+/// Whether a name above the join is that of a column that an input made.
+pub(super) open spec fn made_by_join(l: Lowering, name: Text) -> bool {
+    made_below(l, l.inputs@.len() as int, name)
+}
+
+/// What a step is once each write says which of its columns a join has made.
+pub(super) open spec fn joined_said(l: Lowering, was: (After, ByteSpan), is: (After, ByteSpan)) -> bool {
+    match was.0 {
+        After::Write(table, set, joined) => is.1 == was.1 && (is.0 matches After::Write(t, s, j)
+            && t == table && s == set && texts_of(j@) == texts_of(joined@) + names_of(set@).filter(
+            |name: Text| made_by_join(l, name),
+        )),
+        _ => is == was,
+    }
+}
+
+/// The names of one input more.
+proof fn lemma_made_more(
+    l: Lowering,
+    input: int,
+    before: Seq<String>,
+    made: Seq<String>,
+    columns: Seq<String>,
+)
+    requires
+        0 <= input < l.inputs@.len(),
+        made.len() == before.len() + columns.len(),
+        forall|k: int| 0 <= k < before.len() ==> #[trigger] made[k] == before[k],
+        forall|k: int|
+            0 <= k < columns.len() ==> (#[trigger] made[before.len() + k])@ == carried_name(
+                l,
+                input,
+                columns[k]@,
+            ),
+        forall|name: Text| #[trigger] l.inputs@[input].sets(name) <==> is_listed(columns, name),
+        forall|name: Text| #[trigger] is_listed(before, name) <==> made_below(l, input, name),
+    ensures
+        forall|name: Text| #[trigger] is_listed(made, name) <==> made_below(l, input + 1, name),
+{
+    assert forall|name: Text| #[trigger] is_listed(made, name) implies made_below(l, input + 1, name) by {
+        let k = choose|k: int| 0 <= k < made.len() && (#[trigger] made[k])@ == name;
+        if k < before.len() {
+            assert(before[k]@ == name);
+            assert(is_listed(before, name));
+            let (i, column) = choose|i: int, column: Text|
+                0 <= i < input && #[trigger] l.inputs@[i].sets(column) && name == carried_name(l, i, column);
+            assert(l.inputs@[i].sets(column));
+        } else {
+            let c = k - before.len();
+            assert(made[before.len() + c]@ == name);
+            assert(columns[c]@ == columns[c]@);
+            assert(is_listed(columns, columns[c]@));
+            assert(l.inputs@[input].sets(columns[c]@));
+        }
+    }
+    assert forall|name: Text| #[trigger] made_below(l, input + 1, name) implies is_listed(made, name) by {
+        let (i, column) = choose|i: int, column: Text|
+            0 <= i < input + 1 && #[trigger] l.inputs@[i].sets(column) && name == carried_name(l, i, column);
+        if i < input {
+            assert(made_below(l, input, name));
+            assert(is_listed(before, name));
+            let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k])@ == name;
+            assert(made[k]@ == name);
+        } else {
+            assert(l.inputs@[input].sets(column));
+            let c = choose|c: int| 0 <= c < columns.len() && (#[trigger] columns[c])@ == column;
+            assert(made[before.len() + c]@ == name);
+        }
+    }
+}
+
 /// Whether one of some columns has a name.
 pub(super) open spec fn has_named(set: Seq<(String, Term)>, name: Seq<char>) -> bool {
     exists|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0@ == name
@@ -1662,9 +1851,44 @@ pub(super) open spec fn unknown_options(of: Seq<Setting>) -> int
 
 } // verus!
 
+verus! {
+
+/// A text behind the `$`s that it starts with.
+pub(super) open spec fn without_dollars(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() > 0 && text[0] == '$' {
+        without_dollars(text.subrange(1, text.len() as int))
+    } else {
+        text
+    }
+}
+
+} // verus!
+
 /// The text of what is no field, as a column's name.
-// unproved(pending #5246): `trim_start_matches` has no specification.
-#[verus_verify(external_body)]
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@ == without_dollars(session.written_at(e.at)),
+)]
 fn written_alone(session: &Session<'_>, e: &Part) -> String {
-    session.written(e.at).trim_start_matches('$').to_owned()
+    let text = session.written(e.at);
+    let n = text.unicode_len();
+    let mut i = 0;
+    proof! { assert(text@.subrange(0, n as int) =~= text@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            n == text@.len(),
+            without_dollars(text@) == without_dollars(text@.subrange(i as int, n as int)),
+        decreases n - i,
+    ))]
+    while i < n && text.get_char(i) == '$' {
+        proof! {
+            assert(text@.subrange(i as int, n as int).subrange(1, n - i) =~= text@.subrange(i + 1, n as int));
+        }
+        i += 1;
+    }
+    text.substring_char(i, n).to_owned()
 }
