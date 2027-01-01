@@ -6470,6 +6470,90 @@
   ]
  },
  {
+  "name": "avg() in groupBy is the mean of the numbers of each group",
+  "query": "groupBy(u, function=[avg(n), count()])",
+  "covers": [
+   "function::groupBy",
+   "function::avg",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_avg": 1.5,
+    "_count": 3
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "avg() in a list reads the numbers that max() beside it reads",
+  "query": "[avg(n), max(n)]",
+  "covers": [
+   "function::avg",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 1.5,
+    "_max": 2
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [

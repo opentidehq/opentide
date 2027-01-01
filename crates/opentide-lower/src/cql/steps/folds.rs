@@ -3,6 +3,8 @@
 use super::super::flow::aggregates::members::{
     lemma_in_all, lemma_in_extreme, lemma_in_values, says_in,
 };
+#[cfg(verus_keep_ghost)]
+use super::super::flow::folds_mean::{lemma_in_mean, lemma_says_mean, says_mean};
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
@@ -66,10 +68,12 @@ use super::super::names::{Names, bare};
 use super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, count_reading, gathered,
+    OneField, one_field_gives, one_field_of, one_field_read,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::aggregates::{one_field_gives, one_field_of, one_field_read};
+use super::super::stages::read::aggregates::{
+    Reading, alone, called_reading, count_reading, gathered,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
 #[cfg(verus_keep_ghost)]
@@ -279,6 +283,52 @@ pub(in crate::cql) fn extreme_asked(call: &Call, greatest: bool) -> Option<(Stri
                 "_min".to_owned()
             }
         }
+    };
+    let arg = given(call, "field")?;
+    let of = match field_written(arg) {
+        Some(of) if !of.is_empty() => of,
+        _ => return None,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, of))
+}
+
+/// The column that a call of `avg()` writes and the field it reads, where the call
+/// is one that is read.
+#[verus_spec(r =>
+    ensures
+        r matches Some(asked) ==> asked.0@.len() > 0 && asked.1@.len() > 0 && (one_field_read(
+            OneField::Avg,
+            aggregates::avg_as(),
+            args_of(*call),
+            call.stray,
+        ) matches Some(reading) && reads_as_column(
+            reading,
+            asked.0@,
+            Worth::Mean(asked.1@),
+        )),
+)]
+pub(in crate::cql) fn mean_asked(call: &Call) -> Option<(String, String)> {
+    proof! {
+        reveal_strlit("field");
+        reveal_strlit("as");
+        reveal_strlit("_avg");
+    }
+    let parameters = ["field", "as"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "as"@]);
+    }
+    let name = match given(call, "as") {
+        Some(arg) => {
+            let text = text_written(arg)?;
+            bare(text.as_str())
+        }
+        None => "_avg".to_owned(),
     };
     let arg = given(call, "field")?;
     let of = match field_written(arg) {
@@ -578,6 +628,52 @@ impl Lowerer<'_> {
             ));
             lemma_says_extreme(names, s, aggregate.formal(), column@, of@, number_g, greatest);
             lemma_in_extreme(names, s, aggregate.formal(), column@, of@, number_g, greatest);
+        }
+        aggregate
+    }
+
+    /// The aggregate of `avg()` of a field.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of@.len() > 0,
+        ensures
+            says_of(self.plans(), s, r.formal(), column_of(name@), says_mean(of@)),
+            says_in(self.plans(), s, r.formal(), column_of(name@), says_mean(of@)),
+    )]
+    pub(in crate::cql) fn mean_aggregate(
+        &self,
+        name: &str,
+        of: &str,
+        cols: &Columns,
+        written: ByteSpan,
+    ) -> Aggregate {
+        let column = stored(name);
+        proof_decl! {
+            let ghost (query, names) = (self.query@, self.plans());
+            let ghost cols_g = cols.layout();
+            let ghost says = |q: Asked| field(q, of@);
+        }
+        let (read, _) = self.field(of, cols, written);
+        proof! {
+            assert(flow::worth_there(names, query, cols_g, read, says));
+            lemma_settled_field(names, query, cols_g, of@);
+        }
+        proof_with! { Ghost(cols_g), Ghost(says) }
+        let number = self.number_of_key(&read, written);
+        proof_decl! { let ghost number_g = number; }
+        let aggregate = Aggregate::new(&column, Agg::Avg(number));
+        proof_decl! { let ghost made = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(written), self.s.via());
+        proof! {
+            assert(column@ == column_of(name@));
+            assert(made == aggregate_json(column@, Agg::Avg(number_g)));
+            lemma_says_mean(names, s, aggregate.formal(), column@, of@, number_g);
+            lemma_in_mean(names, s, aggregate.formal(), column@, of@, number_g);
         }
         aggregate
     }

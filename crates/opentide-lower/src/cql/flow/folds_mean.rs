@@ -72,6 +72,8 @@ use crate::told::folded::{
     every, group_at, group_own, lemma_exact_of_values, lemma_read_order, read_in, read_order,
 };
 #[cfg(verus_keep_ghost)]
+use crate::told::gives;
+#[cfg(verus_keep_ghost)]
 use crate::told::lemma_is_order;
 #[cfg(verus_keep_ghost)]
 use crate::told::pending::order::lemma_map_multiset;
@@ -79,8 +81,6 @@ use crate::told::pending::order::lemma_map_multiset;
 use crate::told::plans::{Ground, Names, ground, has_plans};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
-#[cfg(verus_keep_ghost)]
-use crate::told::gives;
 
 verus! {
 
@@ -420,12 +420,7 @@ proof fn lemma_one_mean(xs: Seq<Value>, total: int)
 
 /// What an aggregate that is `avg()` is read as: its name, its word, the term it reads, and
 /// nothing else is written.
-proof fn lemma_mean_aggregate(
-    j: formal::Json,
-    column: Text,
-    of: Term,
-    a: means::Aggregate,
-)
+proof fn lemma_mean_aggregate(j: formal::Json, column: Text, of: Term, a: means::Aggregate)
     requires
         says_aggregate(j, a),
         dressed(j, aggregate_json(column, Agg::Avg(of))),
