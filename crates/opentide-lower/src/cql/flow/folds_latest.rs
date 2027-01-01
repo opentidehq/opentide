@@ -489,35 +489,17 @@ proof fn lemma_present_last(s: Seq<Value>)
     }
 }
 
-/// The `last` aggregate by time gives the last value, whatever order the engine picks.
-#[verifier::spinoff_prover]
-pub proof fn lemma_latest(
-    e: Env,
-    a: AggregateOf,
-    table: Table,
-    rows: Seq<int>,
-    value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> Value,
-    turn: Site,
-    at: Scope,
-)
+/// The rows in an order that the engine picks are those rows.
+proof fn lemma_picked_rows(order: Seq<int>, rows: Seq<int>, n: nat)
     requires
-        last_by_time(e, a, table, value, time),
-        forall|k: int| 0 <= k < rows.len() ==> 0 <= #[trigger] rows[k] < table.len(),
+        is_order(order, n),
+        forall|k: int| 0 <= k < rows.len() ==> 0 <= #[trigger] rows[k] < n,
     ensures
-        exact(e, a, table, rows, turn, at) matches Ok((v, _)) && latest_of(
-            table,
-            rows,
-            value,
-            time,
-            v,
-        ),
+        forall|x: int| #[trigger] as_ordered(order, rows).contains(x) <==> rows.contains(x),
+        forall|k: int|
+            0 <= k < as_ordered(order, rows).len() ==> 0 <= #[trigger] as_ordered(order, rows)[k]
+                < n,
 {
-    let n = table.len();
-    let order = picked(e, turn, n);
-    assert(is_order(order, n)) by {
-        assert(is_order(Seq::new(n, |i: int| i), n));
-    }
     lemma_is_order(order, n);
     let ordered = as_ordered(order, rows);
     assert forall|x: int| #[trigger] ordered.contains(x) <==> rows.contains(x) by {
@@ -533,10 +515,35 @@ pub proof fn lemma_latest(
         let j = choose|j: int| 0 <= j < rows.len() && rows[j] == ordered[k];
         assert(0 <= rows[j] < n);
     }
-    lemma_timed_items(e, a, table, ordered, value, time, at);
+}
+
+/// The items of some rows, sorted by an order of their times, have rising times.
+proof fn lemma_items_rising(
+    by_order: Seq<By>,
+    table: Table,
+    ordered: Seq<int>,
+    value: spec_fn(Record) -> Value,
+    time: spec_fn(Record) -> Value,
+)
+    requires
+        by_order.len() == 1,
+        by_order[0].dir is Asc,
+        by_order[0].missing is Last,
+        forall|i: int| 0 <= i < table.len() ==> a_time(time((#[trigger] table[i]).row)),
+        forall|k: int| 0 <= k < ordered.len() ==> 0 <= #[trigger] ordered[k] < table.len(),
+    ensures
+        ({
+            let items = ordered.map_values(|row: int| timed_item(table, value, time, row));
+            let s = sorted(
+                items,
+                |x: Item, y: Item| places(by_order, x.place, y.place, by_order.len()),
+            );
+            &&& rising(s, |x: Item| rank(time(table[x.row].row)))
+            &&& forall|y: Item| #[trigger] s.contains(y) <==> items.contains(y)
+        }),
+{
     let item = |row: int| timed_item(table, value, time, row);
     let items = ordered.map_values(item);
-    let by_order = a.order->Some_0;
     let by = |x: Item, y: Item| places(by_order, x.place, y.place, by_order.len());
     let number = |x: Item| rank(time(table[x.row].row));
     assert(by_number(by, number, items)) by {
@@ -545,40 +552,49 @@ pub proof fn lemma_latest(
             let i = choose|i: int| 0 <= i < items.len() && items[i] == x;
             let j = choose|j: int| 0 <= j < items.len() && items[j] == y;
             assert(x == item(ordered[i]) && y == item(ordered[j]));
-            assert(0 <= ordered[i] < n && 0 <= ordered[j] < n);
+            assert(0 <= ordered[i] < table.len() && 0 <= ordered[j] < table.len());
             assert(a_time(time(table[ordered[i]].row)) && a_time(time(table[ordered[j]].row)));
             reveal_with_fuel(places, 2);
             reveal_with_fuel(keys, 2);
         }
     }
     lemma_sorted_rising(items, by, number, items);
-    let s = sorted(items, by);
+}
+
+/// The last value present of items whose times rise is a latest value of the rows.
+proof fn lemma_rising_latest(
+    table: Table,
+    rows: Seq<int>,
+    value: spec_fn(Record) -> Value,
+    time: spec_fn(Record) -> Value,
+    s: Seq<Item>,
+    v: Value,
+)
+    requires
+        forall|i: int|
+            0 <= i < s.len() ==> rows.contains((#[trigger] s[i]).row) && s[i] == timed_item(
+                table,
+                value,
+                time,
+                s[i].row,
+            ),
+        forall|j: int|
+            #![trigger rows[j]]
+            0 <= j < rows.len() ==> exists|i: int|
+                0 <= i < s.len() && #[trigger] s[i] == timed_item(table, value, time, rows[j]),
+        rising(s, |x: Item| rank(time(table[x.row].row))),
+        v == (if present(s.map_values(|i: Item| i.value)).len() == 0 {
+            Value::Missing
+        } else {
+            present(s.map_values(|i: Item| i.value)).last()
+        }),
+    ensures
+        latest_of(table, rows, value, time, v),
+{
+    let item = |row: int| timed_item(table, value, time, row);
+    let number = |x: Item| rank(time(table[x.row].row));
     let every = s.map_values(|i: Item| i.value);
     lemma_present_last(every);
-    let v = if present(every).len() == 0 {
-        Value::Missing
-    } else {
-        present(every).last()
-    };
-    assert(exact(e, a, table, rows, turn, at) matches Ok((found, _)) && found == v) by {
-        reveal_with_fuel(opentide_semantics::aggregate::aggregated, 1);
-    }
-    // Each item of the sort is that of one of the rows, and each row has one there.
-    assert forall|i: int| 0 <= i < s.len() implies rows.contains((#[trigger] s[i]).row) && s[i]
-        == item(s[i].row) by {
-        assert(s.contains(s[i]));
-        let k = choose|k: int| 0 <= k < items.len() && items[k] == s[i];
-        assert(ordered.contains(ordered[k]));
-    }
-    assert forall|j: int| #![trigger rows[j]] 0 <= j < rows.len() implies exists|i: int|
-        0 <= i < s.len() && #[trigger] s[i] == item(rows[j]) by {
-        assert(rows.contains(rows[j]));
-        assert(ordered.contains(rows[j]));
-        let k = choose|k: int| 0 <= k < ordered.len() && ordered[k] == rows[j];
-        assert(items[k] == item(rows[j]));
-        assert(items.contains(item(rows[j])));
-        assert(s.contains(item(rows[j])));
-    }
     if present(every).len() == 0 {
         assert forall|k: int| 0 <= k < rows.len() implies one(
             value(table[#[trigger] rows[k]].row),
@@ -610,6 +626,72 @@ pub proof fn lemma_latest(
             }
         }
     }
+}
+
+/// The `last` aggregate by time gives the last value, whatever order the engine picks.
+#[verifier::spinoff_prover]
+pub proof fn lemma_latest(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    value: spec_fn(Record) -> Value,
+    time: spec_fn(Record) -> Value,
+    turn: Site,
+    at: Scope,
+)
+    requires
+        last_by_time(e, a, table, value, time),
+        forall|k: int| 0 <= k < rows.len() ==> 0 <= #[trigger] rows[k] < table.len(),
+    ensures
+        exact(e, a, table, rows, turn, at) matches Ok((v, _)) && latest_of(
+            table,
+            rows,
+            value,
+            time,
+            v,
+        ),
+{
+    let n = table.len();
+    let order = picked(e, turn, n);
+    assert(is_order(order, n)) by {
+        assert(is_order(Seq::new(n, |i: int| i), n));
+    }
+    let ordered = as_ordered(order, rows);
+    lemma_picked_rows(order, rows, n);
+    lemma_timed_items(e, a, table, ordered, value, time, at);
+    let item = |row: int| timed_item(table, value, time, row);
+    let items = ordered.map_values(item);
+    let by_order = a.order->Some_0;
+    let by = |x: Item, y: Item| places(by_order, x.place, y.place, by_order.len());
+    lemma_items_rising(by_order, table, ordered, value, time);
+    let s = sorted(items, by);
+    let every = s.map_values(|i: Item| i.value);
+    let v = if present(every).len() == 0 {
+        Value::Missing
+    } else {
+        present(every).last()
+    };
+    assert(exact(e, a, table, rows, turn, at) matches Ok((found, _)) && found == v) by {
+        reveal_with_fuel(opentide_semantics::aggregate::aggregated, 1);
+    }
+    // Each item of the sort is that of one of the rows, and each row has one there.
+    assert forall|i: int| 0 <= i < s.len() implies rows.contains((#[trigger] s[i]).row) && s[i]
+        == item(s[i].row) by {
+        assert(s.contains(s[i]));
+        let k = choose|k: int| 0 <= k < items.len() && items[k] == s[i];
+        assert(ordered.contains(ordered[k]));
+    }
+    assert forall|j: int| #![trigger rows[j]] 0 <= j < rows.len() implies exists|i: int|
+        0 <= i < s.len() && #[trigger] s[i] == item(rows[j]) by {
+        assert(rows.contains(rows[j]));
+        assert(ordered.contains(rows[j]));
+        let k = choose|k: int| 0 <= k < ordered.len() && ordered[k] == rows[j];
+        assert(items[k] == item(rows[j]));
+        assert(items.contains(item(rows[j])));
+        assert(s.contains(item(rows[j])));
+    }
+    lemma_rising_latest(table, rows, value, time, s, v);
 }
 
 // ---- What the meaning says of it
