@@ -6,13 +6,10 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, From, Keys, Limit, Op,
-    Order, Plan, Predicate, Reach, Term, Why,
+    Agg, Aggregate, Choice, Constant, Duration, Frame, From, Keys, Limit, Op, Order, Plan,
+    Predicate, Reach, Term,
 };
-use crate::words::{
-    Case, Clash, Depends, Dir, JoinKind, MissingKey, OnEmpty, OnFailure, Place, Repeats, Truth,
-    Wildcards,
-};
+use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
@@ -869,36 +866,5 @@ impl Lowerer<'_> {
         let count = self.at(Term::field(MATCHED, None), at);
         let limit = self.whole(i64::from(most), at);
         self.holds(count, Op::Gt, limit, at)
-    }
-
-    /// What LogScale answers for one name a match adds, where the key has more
-    /// rows than are taken. The answer depends on the call, the name and the
-    /// event's keys, and on nothing else that the event holds.
-    pub(super) fn asked_row(
-        &mut self,
-        call: &Call,
-        flow: &Flow,
-        name: &str,
-        fields: &[String],
-        same: bool,
-        at: ByteSpan,
-    ) -> Term {
-        let text = self
-            .query
-            .get(call.at.start..call.at.end)
-            .unwrap_or_default();
-        let text = self.at(Term::text(text), at);
-        let named = self.at(Term::text(name), at);
-        let mut args = vec![Argument::Of(text), Argument::Of(named)];
-        for field in fields {
-            args.push(Argument::Of(self.read(field, &flow.cols, at).0));
-        }
-        let mut of = Boxed::new("match row", Why::Unsupported, args);
-        of.reads = Some(Depends::Args);
-        // Where several rows are taken, the events they make hold the same
-        // keys and each gets its own row, so the answers may differ.
-        of.same_answer = same.then_some(Repeats::Always);
-        of.on_failure = Some(OnFailure::Missing);
-        self.at(Term::boxed(of), call.at)
     }
 }
