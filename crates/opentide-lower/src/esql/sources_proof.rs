@@ -17,14 +17,21 @@ use opentide_semantics::value::{Record, Text, Value, holds, over, own, value_at}
 use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
+use super::chained_proof::{fields_flat, lemma_cols_apart, lemma_eval_turned, stood, tidied};
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
     lemma_place_named, lemma_sort_own, lemma_unsorted_at, lemma_with_flat, no_other, row_stands,
     seen, stands_for, tidy, tidy_row,
 };
-use super::evaluated_proof::{covers_eval, eval_ok};
-use super::fits::{said_single, singles_hold};
+use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
+use super::expr::Lower;
+use super::fits::{cols_of, said_single, singles_hold};
+use super::flags_proof::{any_asks, any_flat, any_static, flags_fit, inv_fit, says_flags};
 use super::meaning::{Column, Columns, read, stored};
+use super::metadata_proof::{
+    answers_metadata, lemma_metadata_at, lemma_metadata_flat, lemma_metadata_rows, lemma_others,
+    others, piece, with_metadata, writes_metadata,
+};
 use super::sorted_proof::{allowed, in_turn, sort_column, turned, unsorted};
 use super::staged::{How, events_seen, gives, gives_so, in_window, is_read};
 use super::stages::{
@@ -34,7 +41,7 @@ use super::stages::{
 use super::value::{Ty, doubled};
 use crate::form::Term;
 use crate::made::nodes::{each_row, is_node, lemma_values_says};
-use crate::made::{dressed, each, lemma_dressed_plan, says_plan};
+use crate::made::{dressed, each, each_pair, lemma_dressed_plan, says_plan};
 use crate::told::plans::lemma_node;
 
 macro_rules! letters {
@@ -54,11 +61,14 @@ pub(super) open spec fn plain_metadata(name: Text) -> bool {
     name == "_id"@ || name == "_index"@
 }
 
-/// Whether a source is of indices alone, with no other metadata.
+/// Whether a source is of indices alone.
 pub(super) open spec fn is_plain(of: Source) -> bool {
-    &&& of.indices@.len() > 0
-    &&& of.subqueries@.len() == 0
-    &&& forall|j: int| 0 <= j < of.metadata@.len() ==> plain_metadata((#[trigger] of.metadata@[j])@)
+    is_indexed(of) && of.subqueries@.len() == 0
+}
+
+/// Whether a source names indices. It may have subqueries beside them.
+pub(super) open spec fn is_indexed(of: Source) -> bool {
+    of.indices@.len() > 0
 }
 
 /// Whether the lowering says of the indices that they hold ECS documents where they do.
@@ -67,27 +77,129 @@ pub(super) open spec fn says_ecs(of: Source, ecs: bool) -> bool {
         0 <= i < of.indices@.len() ==> ecs_index(#[trigger] metadata_of(of.indices@)[i]))
 }
 
+/// What a source is read for: what its events are, what the lowering says of the indices, and
+/// the metadata that the engine is asked.
+pub(super) open spec fn reads_well(t: Told, of: Source, ecs: bool) -> bool {
+    events_ok(t) && says_ecs(of, ecs) && answers_metadata(t, of)
+}
+
 /// The columns after it, as the lowering has them: the time of an event is a column like
 /// another.
 pub(super) open spec fn from_columns(asked: Seq<Text>, ecs: bool) -> Columns {
-    let time = Map::<Text, Column>::empty().insert(
-        "@timestamp"@,
-        Column { stored: "$time"@, ty: Ty::Time, single: true },
-    );
-    let id = if asked.contains("_id"@) {
-        time.insert("_id"@, Column { stored: "$id"@, ty: Ty::Text, single: true })
-    } else {
-        time
-    };
     Columns {
-        known: if asked.contains("_index"@) {
-            id.insert("_index"@, Column { stored: "$source"@, ty: Ty::Text, single: true })
-        } else {
-            id
-        },
+        known: time_column().union_prefer_right(metadata_columns(asked)),
         open: true,
         ecs,
         clock: false,
+    }
+}
+
+/// The time of an event, as a column.
+pub(super) open spec fn time_column() -> Map<Text, Column> {
+    Map::<Text, Column>::empty().insert(
+        "@timestamp"@,
+        Column { stored: "$time"@, ty: Ty::Time, single: true },
+    )
+}
+
+/// The columns as the lowering adds them: those that each event has, and then the others one
+/// after the other.
+pub(super) open spec fn columns_upto(asked: Seq<Text>, n: int) -> Map<Text, Column> {
+    time_column().union_prefer_right(
+        metadata_columns(asked.filter(|n: Text| plain_metadata(n))),
+    ).union_prefer_right(metadata_columns(others(asked.take(n))))
+}
+
+/// Before the others they are the time and those of `_id` and `_index` that are asked.
+pub(super) proof fn lemma_columns_plain(asked: Seq<Text>)
+    ensures
+        ({
+            let text = |stored: Text| Column { stored, ty: Ty::Text, single: true };
+            let id = if asked.contains("_id"@) {
+                time_column().insert("_id"@, text("$id"@))
+            } else {
+                time_column()
+            };
+            columns_upto(asked, 0) == if asked.contains("_index"@) {
+                id.insert("_index"@, text("$source"@))
+            } else {
+                id
+            }
+        }),
+{
+    lemma_own_names();
+    let f = |n: Text| plain_metadata(n);
+    letters!["_ignored" "_id" "_index"];
+    assert("_ignored"@.len() == 8 && "_id"@.len() == 3 && "_index"@.len() == 6);
+    assert(others(asked.take(0)) =~= Seq::empty()) by {
+        reveal(Seq::filter);
+    }
+    lemma_filter_has(asked, f, "_id"@);
+    lemma_filter_has(asked, f, "_index"@);
+    assert forall|n: Text| #[trigger] asked.filter(f).contains(n) implies plain_metadata(n) by {
+        lemma_filter_has(asked, f, n);
+    }
+    let text = |stored: Text| Column { stored, ty: Ty::Text, single: true };
+    let id = if asked.contains("_id"@) {
+        time_column().insert("_id"@, text("$id"@))
+    } else {
+        time_column()
+    };
+    let all = if asked.contains("_index"@) {
+        id.insert("_index"@, text("$source"@))
+    } else {
+        id
+    };
+    assert(columns_upto(asked, 0) =~= all);
+}
+
+/// At the end they are all there.
+pub(super) proof fn lemma_columns_all(asked: Seq<Text>)
+    ensures
+        columns_upto(asked, asked.len() as int) == from_columns(asked, true).known,
+{
+    let f = |n: Text| plain_metadata(n);
+    let (here, all) = (asked.filter(f), others(asked));
+    lemma_others(asked);
+    assert(asked.take(asked.len() as int) =~= asked);
+    assert forall|n: Text| #[trigger]
+        here.contains(n) <==> asked.contains(n) && plain_metadata(n) by {
+        lemma_filter_has(asked, f, n);
+    }
+    assert(metadata_columns(asked) =~= metadata_columns(here).union_prefer_right(
+        metadata_columns(all),
+    ));
+    assert(columns_upto(asked, asked.len() as int) =~= from_columns(asked, true).known);
+}
+
+/// What a filter leaves.
+proof fn lemma_filter_has<A>(of: Seq<A>, f: spec_fn(A) -> bool, n: A)
+    ensures
+        of.filter(f).contains(n) <==> of.contains(n) && f(n),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let (rest, last) = (of.drop_last(), of.last());
+        lemma_filter_has(rest, f, n);
+        let (had, all) = (rest.filter(f), of.filter(f));
+        if of.contains(n) && f(n) {
+            if n == last {
+                assert(all[had.len() as int] == n);
+            } else {
+                assert(rest[of.index_of(n)] == n);
+                assert(all[had.index_of(n)] == n);
+            }
+        }
+        if all.contains(n) {
+            let k = all.index_of(n);
+            if k < had.len() {
+                assert(had[k] == n);
+                assert(of[rest.index_of(n)] == n);
+            } else {
+                assert(of[of.len() - 1] == n);
+            }
+        }
     }
 }
 
@@ -146,7 +258,7 @@ proof fn lemma_own_names()
 #[verifier::spinoff_prover]
 proof fn lemma_from_columns(of: Source, ecs: bool)
     requires
-        is_plain(of),
+        is_indexed(of),
         says_ecs(of, ecs),
     ensures
         apart(from_columns(metadata_of(of.metadata@), ecs)),
@@ -167,10 +279,6 @@ proof fn lemma_from_columns(of: Source, ecs: bool)
     assert(meant.ecs == ecs) by {
         let all = metadata_of(of.indices@);
         assert(all.len() == of.indices@.len());
-    }
-    assert forall|name: Text| #[trigger] asked.contains(name) implies plain_metadata(name) by {
-        let j = asked.index_of(name);
-        assert(plain_metadata(of.metadata@[j]@));
     }
     assert forall|name: Text| #[trigger]
         meant.known.contains_key(name) <==> asked.contains(name) by {}
@@ -297,48 +405,78 @@ proof fn lemma_event_with(v: Event, s: Text)
     lemma_with(three, "$source"@, Value::Str(v.source), s);
 }
 
-/// The row of an event is tidy, holds no list where none is said to be, and reads as the
-/// query's.
+/// The row of an event with its metadata is tidy, holds no list where none is said to be, and
+/// reads as the query's.
 #[verifier::spinoff_prover]
-proof fn lemma_event_row(t: Told, of: Source, ecs: bool, v: Event)
+proof fn lemma_event_row(t: Told, of: Source, ecs: bool, i: int)
     requires
-        is_plain(of),
-        says_ecs(of, ecs),
-        event_ok(v),
+        is_indexed(of),
+        reads_well(t, of, ecs),
+        0 <= i < t.events.len(),
     ensures
         ({
-            let after = from_columns(metadata_of(of.metadata@), ecs);
-            let meant = source_columns(metadata_of(of.indices@), metadata_of(of.metadata@));
-            &&& tidy_row(after, event_row(v))
-            &&& singles_hold(asked(t, after, event_row(v)))
-            &&& row_stands(meant, event_row(v), after, unsorted(event_row(v)))
+            let names = metadata_of(of.metadata@);
+            let after = from_columns(names, ecs);
+            let meant = source_columns(metadata_of(of.indices@), names);
+            let row = event_row(t.events[i]);
+            let made = with_metadata(t, names, row);
+            &&& tidy_row(after, made)
+            &&& singles_hold(asked(t, after, made))
+            &&& row_stands(meant, read_row(t, names, row), after, unsorted(made))
         }),
 {
-    let after = from_columns(metadata_of(of.metadata@), ecs);
-    let meant = source_columns(metadata_of(of.indices@), metadata_of(of.metadata@));
+    let names = metadata_of(of.metadata@);
+    let after = from_columns(names, ecs);
+    let meant = source_columns(metadata_of(of.indices@), names);
+    let v = t.events[i];
     let row = event_row(v);
+    let made = with_metadata(t, names, row);
     lemma_own_names();
+    assert(event_ok(v));
     lemma_event_at(v);
     lemma_from_columns(of, ecs);
+    lemma_metadata_flat(t, of, i);
+    lemma_others(names);
     assert forall|name: Text|
         !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
-        row,
+        made,
         #[trigger] doubled(name),
     ) is Missing by {
         assert(after.known.contains_key(name));
+        lemma_metadata_at(t, names, row, doubled(name));
+        assert forall|n: Text| #[trigger] others(names).contains(n) implies doubled(name)
+            != doubled(n) by {
+            lemma_doubled_one(name, n);
+        }
     }
     assert forall|name: Text| #[trigger]
-        known_to(after, name) && seen(meant, row, name) == seen(after, unsorted(row), name)
-            || !known_to(after, name) && value_at(unsorted(row), doubled(name)) is Missing by {
+        known_to(after, name) && seen(meant, read_row(t, names, row), name) == seen(
+            after,
+            unsorted(made),
+            name,
+        ) || !known_to(after, name) && value_at(unsorted(made), doubled(name)) is Missing by {
         super::columns_proof::lemma_stored_kinds(after, name);
-        lemma_unsorted_at(row, stored(after, name));
+        lemma_unsorted_at(made, stored(after, name));
         assert(stored(after, name) == stored(meant, name));
+        lemma_metadata_at(t, names, row, stored(after, name));
     }
     assert forall|name: Text| said_single(after, name) implies !(#[trigger] read(
-        asked(t, after, row),
+        asked(t, after, made),
         name,
     ) is List) by {
-        lemma_flat_reads(row, stored(after, name));
+        let s = stored(after, name);
+        lemma_flat_reads(made, s);
+        lemma_metadata_at(t, names, row, s);
+        if others(names).contains(name) {
+            assert(names.contains(name) && !plain_metadata(name));
+            assert(s == doubled(name));
+            assert(value_at(made, s) == piece(t, name, row));
+        } else {
+            assert(s == "$time"@ || s == "$id"@ || s == "$source"@);
+            assert forall|n: Text| #[trigger] others(names).contains(n) implies s != doubled(n) by {
+                lemma_sort_own(s);
+            }
+        }
     }
 }
 
@@ -377,25 +515,6 @@ proof fn lemma_filter_twice(
                 assert(of.filter(a)[less.len() as int] == x);
             }
         }
-    }
-}
-
-/// Metadata that each event has adds nothing to its row.
-proof fn lemma_read_row(t: Told, names: Seq<Text>, row: Record)
-    requires
-        forall|j: int| 0 <= j < names.len() ==> plain_metadata(#[trigger] names[j]),
-    ensures
-        read_row(t, names, row) == row,
-    decreases names.len(),
-{
-    if names.len() > 0 {
-        assert(plain_metadata(names[names.len() - 1]));
-        assert forall|j: int| 0 <= j < names.drop_last().len() implies plain_metadata(
-            #[trigger] names.drop_last()[j],
-        ) by {
-            assert(names.drop_last()[j] == names[j]);
-        }
-        lemma_read_row(t, names.drop_last(), row);
     }
 }
 
@@ -452,12 +571,25 @@ proof fn lemma_source_rows(p: means::Plan, w: World, at: Scope, h: How, of: Sour
 
 /// What `FROM` gives, and that it is tidy.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_gives_from(node: Json, r: Json, h: How, of: Source, ecs: bool)
+pub(super) proof fn lemma_gives_from(
+    node: Json,
+    placed: Json,
+    set: Seq<(String, Term)>,
+    r: Json,
+    h: How,
+    of: Source,
+    ecs: bool,
+)
     requires
-        is_plain(of),
-        says_ecs(of, ecs),
-        events_ok(h.t),
-        dressed(r, node),
+        is_indexed(of),
+        reads_well(h.t, of, ecs),
+        dressed(placed, node),
+        writes_metadata(set, metadata_of(of.metadata@)),
+        if set.len() == 0 {
+            r == placed
+        } else {
+            is_node(r, "map"@, seq![("input"@, placed), ("set"@, each_pair(set))])
+        },
         forall|p: means::Plan| #[trigger]
             says_plan(node, p) ==> (p matches means::Plan::Source { names, clock, window } && names
                 == of.indices@.map_values(|n: String| n@) && clock == means::Choice::Set(
@@ -478,11 +610,17 @@ pub(super) proof fn lemma_gives_from(node: Json, r: Json, h: How, of: Source, ec
     hide(tidy_row);
     hide(unsorted);
     hide(event_row);
+    hide(answers_metadata);
+    hide(writes_metadata);
+    hide(others);
+    hide(with_metadata);
     let after = from_columns(metadata_of(of.metadata@), ecs);
     let (indices, metadata) = (metadata_of(of.indices@), metadata_of(of.metadata@));
     let meant = source_columns(indices, metadata);
     let may = turned(Seq::empty(), from_may(h.t, of));
-    let of_event = |v: Event| Tuple { row: event_row(v), behind: set![v.id] };
+    let of_event = |v: Event|
+        Tuple { row: with_metadata(h.t, metadata, event_row(v)), behind: set![v.id] };
+    let plain_event = |v: Event| Tuple { row: event_row(v), behind: set![v.id] };
     lemma_from_columns(of, ecs);
     assert(of.indices@.map_values(|n: String| n@) =~= indices);
     assert(of.indices@.map_values(|s: String| s@) =~= indices);
@@ -497,41 +635,67 @@ pub(super) proof fn lemma_gives_from(node: Json, r: Json, h: How, of: Source, ec
             )
         &&& may(Flow { cols: after, rows, series: of.is_series })
     } by {
-        lemma_dressed_plan(r, node, p);
-        lemma_source_rows(p, w, at, h, of);
-        let chosen = h.t.events.filter(|v: Event| named(indices, v.source));
+        let is_asked = |v: Event| named(indices, v.source);
+        let chosen = h.t.events.filter(is_asked);
+        assert forall|i: int| 0 <= i < chosen.len() implies h.t.events.contains(
+            #[trigger] chosen[i],
+        ) by {
+            lemma_filter_has(h.t.events, is_asked, chosen[i]);
+        }
         let rows = chosen.map_values(of_event);
+        if set.len() == 0 {
+            lemma_dressed_plan(r, node, p);
+            lemma_source_rows(p, w, at, h, of);
+            assert(table(w, p, at) == Ok::<Table, Stop>(chosen.map_values(plain_event)));
+            assert(chosen.map_values(plain_event) =~= rows) by {
+                assert forall|x: Record| #[trigger] with_metadata(h.t, metadata, x) == x by {
+                    reveal(with_metadata);
+                    reveal(writes_metadata);
+                    assert(super::metadata_proof::set_of(h.t, metadata, x).len() == 0);
+                }
+            }
+        } else {
+            let had = chosen.map_values(plain_event);
+            assert forall|q: means::Plan| #[trigger] says_plan(placed, q) implies table(
+                w,
+                q,
+                at.part(0),
+            ) == Ok::<Table, Stop>(had) by {
+                lemma_dressed_plan(placed, node, q);
+                lemma_source_rows(q, w, at.part(0), h, of);
+            }
+            assert forall|k: int| 0 <= k < had.len() implies super::metadata_proof::of_event(
+                h.t,
+                (#[trigger] had[k]).row,
+            ) by {
+                assert(h.t.events.contains(chosen[k]));
+                let i = h.t.events.index_of(chosen[k]);
+                assert(had[k].row == event_row(h.t.events[i]));
+            }
+            lemma_metadata_rows(placed, r, set, p, w, at, h, of, had);
+            assert(super::metadata_proof::all_with_metadata(h.t, metadata, had) =~= rows);
+            assert(table(w, p, at) == Ok::<Table, Stop>(rows));
+        }
         assert(table(w, p, at) == Ok::<Table, Stop>(rows));
         assert forall|k: int| 0 <= k < rows.len() implies tidy_row(after, (#[trigger] rows[k]).row)
             && singles_hold(asked(h.t, after, rows[k].row)) && row_stands(
             meant,
-            rows[k].row,
+            read_row(h.t, metadata, event_row(chosen[k])),
             after,
             unsorted(rows[k].row),
         ) by {
             assert(h.t.events.contains(chosen[k]));
-            assert(event_ok(h.t.events[h.t.events.index_of(chosen[k])]));
-            lemma_event_row(h.t, of, ecs, chosen[k]);
+            lemma_event_row(h.t, of, ecs, h.t.events.index_of(chosen[k]));
         }
         let last = Flow { cols: after, rows, series: of.is_series };
         assert forall|found: Seq<int>| #[trigger]
             allowed(Seq::empty(), rows, found) implies from_may(h.t, of)(
             Flow { rows: in_turn(rows, found), ..last },
         ) by {
-            let main = Seq::new(found.len(), |i: int| rows[found[i]]);
             let all = chosen.map_values(
                 |v: Event| Tuple { row: read_row(h.t, metadata, event_row(v)), behind: set![v.id] },
             );
-            assert(all =~= rows) by {
-                assert forall|k: int| 0 <= k < rows.len() implies all[k] == rows[k] by {
-                    assert forall|j: int| 0 <= j < metadata.len() implies plain_metadata(
-                        #[trigger] metadata[j],
-                    ) by {
-                        assert(plain_metadata(of.metadata@[j]@));
-                    }
-                    lemma_read_row(h.t, metadata, event_row(chosen[k]));
-                }
-            }
+            let main = Seq::new(found.len(), |i: int| all[found[i]]);
             assert(picks(all, main, found));
             assert(rearranged(all, main));
             assert(indexed(h.t, indices, metadata, main));
@@ -547,7 +711,10 @@ pub(super) proof fn lemma_gives_from(node: Json, r: Json, h: How, of: Source, ec
                     turn.rows[i].row,
                 ) by {
                     assert(0 <= found[i] < rows.len());
-                    assert(rows[found[i]] == rows[found[i]]);
+                    let k = found[i];
+                    assert(said.rows[i] == all[k]);
+                    assert(all[k].row == read_row(h.t, metadata, event_row(chosen[k])));
+                    assert(turn.rows[i].row == unsorted(rows[k].row));
                 }
             }
         }
@@ -577,6 +744,249 @@ pub(super) open spec fn one_row() -> Table {
 /// The table that they start from, as [`row_command`](super::stages::row_command) has it.
 pub(super) open spec fn row_start() -> spec_fn(Flow) -> bool {
     |f: Flow| f == (Flow { cols: closed(Map::empty()), rows: one_row(), series: false })
+}
+
+/// What is asked of the fields of a `ROW` and of the engine: what an `EVAL` of the one empty
+/// row asks, whichever fields are said to hold no list.
+pub(super) open spec fn row_ready(t: Told, fields: Seq<Field>) -> bool {
+    let none = closed(Map::empty());
+    &&& any_static(t, none, fields)
+    &&& any_asks(t, none, fields, one_row())
+    &&& any_flat(t, none, fields)
+}
+
+/// What [`Lower::source`] says of a `ROW`: its plan gives the one row with each field set,
+/// where the fields are proved and what they ask of the engine holds.
+pub(super) open spec fn made_of_row(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    made: Json,
+) -> bool {
+    flags.len() == fields.len() && forall|h: How|
+        #![trigger eval_given(h, before, fields)]
+        eval_given(h, before, fields) && row_ready(h.t, fields) ==> {
+            let more = How { t: h.t, named: after.s.named() };
+            &&& flags_fit(h.t, closed(Map::empty()), fields, flags)
+            &&& cols_of(after.env) == cols_at(
+                h.t,
+                closed(Map::empty()),
+                fields,
+                flags,
+                fields.len(),
+            )
+            &&& gives(
+                made,
+                more,
+                cols_of(after.env),
+                false,
+                turned(Seq::empty(), stood(row_start(), h.t, fields, flags, fields.len())),
+            )
+            &&& tidy(made, more, cols_of(after.env))
+        }
+}
+
+/// What is made of the one row, field by field, is made of a tidy table in any order.
+proof fn lemma_row_chained(t: Told, fields: Seq<Field>, flags: Seq<bool>, n: nat, f: Flow)
+    requires
+        chained(row_start(), t, fields, flags, n)(f),
+    ensures
+        chained(
+            tidied(turned(Seq::empty(), row_start()), closed(Map::empty())),
+            t,
+            fields,
+            flags,
+            n,
+        )(f),
+    decreases n,
+{
+    let none = closed(Map::empty());
+    let first = tidied(turned(Seq::empty(), row_start()), none);
+    if n == 0 || n > fields.len() || n > flags.len() {
+        assert(tidy_row(none, f.rows[0].row)) by {
+            lemma_empty_tidy();
+        }
+        assert forall|found: Seq<int>| #[trigger]
+            allowed(Seq::empty(), f.rows, found) implies row_start()(
+            Flow { rows: in_turn(f.rows, found), ..f },
+        ) by {
+            assert(found.len() == 1 && found[0] == 0);
+            assert(unsorted(f.rows[0].row) =~= Seq::empty());
+            assert(in_turn(f.rows, found) =~= one_row());
+        }
+    } else {
+        let step = super::evaluated_proof::field_step(
+            t,
+            super::evaluated_proof::named_by(t, fields[n - 1]),
+            fields[n - 1].value,
+            flags[n - 1],
+        );
+        let before = choose|before: Flow| #[trigger]
+            chained(row_start(), t, fields, flags, (n - 1) as nat)(before) && step(before, f);
+        lemma_row_chained(t, fields, flags, (n - 1) as nat, before);
+    }
+}
+
+/// A row of nothing is tidy.
+proof fn lemma_empty_tidy()
+    ensures
+        tidy_row(closed(Map::empty()), Seq::empty()),
+{
+}
+
+/// The columns of nothing are stored apart.
+proof fn lemma_empty_apart()
+    ensures
+        apart(closed(Map::empty())),
+{
+    let none = closed(Map::empty());
+    assert forall|a: Text, b: Text| #[trigger]
+        stored(none, a) == #[trigger] stored(none, b) implies a == b by {
+        super::columns_proof::lemma_doubled_one(a, b);
+    }
+}
+
+/// Of a plan that nothing reads everything is so.
+proof fn lemma_read_nowhere(j: Json, h: How, cols: Columns, may: spec_fn(Flow) -> bool)
+    requires
+        forall|w: World| !is_read(h, w),
+        apart(cols),
+    ensures
+        gives(j, h, cols, false, may),
+        tidy(j, h, cols),
+{
+    reveal(gives);
+    reveal(tidy);
+}
+
+/// The one row is as its columns, which are none, say.
+proof fn lemma_row_well(t: Told)
+    ensures
+        super::flags_proof::holds_well(t, closed(Map::empty()), one_row()),
+{
+    lemma_empty_tidy();
+    assert forall|j: int| 0 <= j < one_row().len() implies singles_hold(
+        asked(t, closed(Map::empty()), (#[trigger] one_row()[j]).row),
+    ) by {}
+}
+
+/// The plan of a `ROW`, from what the lowering of its fields says: the row is tidy.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_made_of_row(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    made: Json,
+)
+    requires
+        flags.len() == fields.len(),
+        says_flags(before, fields, flags),
+        inv_fit(before, fields, flags, fields.len()),
+        cols_of(before.env) == closed(Map::empty()),
+        before.s.named().is_prefix_of(after.s.named()),
+        forall|h: How|
+            eval_given(h, before, fields) && #[trigger] eval_static(
+                h.t,
+                closed(Map::empty()),
+                fields,
+                flags,
+            ) ==> cols_of(after.env) == cols_at(
+                h.t,
+                closed(Map::empty()),
+                fields,
+                flags,
+                fields.len(),
+            ),
+        forall|h: How|
+            #![trigger eval_static(h.t, closed(Map::empty()), fields, flags)]
+            eval_given(h, before, fields) && eval_static(h.t, closed(Map::empty()), fields, flags)
+                && eval_ok(h.t, closed(Map::empty()), fields, flags, one_row()) ==> cols_of(
+                after.env,
+            ) == cols_at(h.t, closed(Map::empty()), fields, flags, fields.len()) && gives(
+                made,
+                How { t: h.t, named: after.s.named() },
+                cols_of(after.env),
+                false,
+                chained(row_start(), h.t, fields, flags, fields.len()),
+            ),
+    ensures
+        made_of_row(before, after, fields, flags, made),
+{
+    hide(eval_static);
+    hide(eval_ok);
+    hide(any_asks);
+    hide(any_static);
+    hide(any_flat);
+    hide(fields_flat);
+    hide(cols_at);
+    hide(chained);
+    hide(stood);
+    hide(apart);
+    hide(super::flags_proof::holds_well);
+    let none = closed(Map::empty());
+    let n = fields.len();
+    assert forall|h: How|
+        #![trigger eval_given(h, before, fields)]
+        eval_given(h, before, fields) && row_ready(h.t, fields) implies {
+        let more = How { t: h.t, named: after.s.named() };
+        &&& flags_fit(h.t, none, fields, flags)
+        &&& cols_of(after.env) == cols_at(h.t, none, fields, flags, n)
+        &&& gives(
+            made,
+            more,
+            cols_of(after.env),
+            false,
+            turned(Seq::empty(), stood(row_start(), h.t, fields, flags, n)),
+        )
+        &&& tidy(made, more, cols_of(after.env))
+    } by {
+        let none = closed(Map::empty());
+        let more = How { t: h.t, named: after.s.named() };
+        assert(flags_fit(h.t, none, fields, flags));
+        assert(eval_static(h.t, none, fields, flags)) by {
+            reveal(any_static);
+        }
+        assert(fields_flat(h.t, none, fields, flags)) by {
+            reveal(any_flat);
+        }
+        assert(cols_of(after.env) == cols_at(h.t, none, fields, flags, n));
+        if !(exists|w: World| #[trigger] is_read(h, w)) {
+            assert forall|w: World| is_read(more, w) implies false by {
+                super::staged::lemma_read_less(h, more, w);
+            }
+            lemma_empty_apart();
+            lemma_cols_apart(h.t, none, fields, flags, n);
+            lemma_read_nowhere(
+                made,
+                more,
+                cols_of(after.env),
+                turned(Seq::empty(), stood(row_start(), h.t, fields, flags, n)),
+            );
+        } else {
+            lemma_row_well(h.t);
+            lemma_empty_apart();
+            assert(super::flags_proof::eval_asks(h, none, fields, one_row()));
+            let (had, less) = (
+                chained(row_start(), h.t, fields, flags, n),
+                chained(tidied(turned(Seq::empty(), row_start()), none), h.t, fields, flags, n),
+            );
+            assert forall|f: Flow| #[trigger] had(f) implies less(f) by {
+                lemma_row_chained(h.t, fields, flags, n, f);
+            }
+            super::sorted_proof::lemma_gives_weaker(
+                made,
+                more,
+                cols_of(after.env),
+                false,
+                had,
+                less,
+            );
+            lemma_empty_apart();
+            lemma_eval_turned(made, more, none, fields, flags, false, Seq::empty(), row_start());
+        }
+    }
 }
 
 /// Whether a plan is written as these rows.

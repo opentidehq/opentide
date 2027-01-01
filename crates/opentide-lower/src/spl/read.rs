@@ -22,8 +22,8 @@ use super::plain::{
     Reads, Says, Search, Sign, Sort, SortKey, Source, Stage, Tested, Tstats, When, Word, WordKind,
     Writes,
 };
+use super::whole::Seen;
 use crate::seal::Connective;
-use crate::session::Session;
 
 /// Bytes of the text that was read.
 type Range = (usize, usize);
@@ -1752,28 +1752,30 @@ fn joins(of: &Node) -> bool {
     false
 }
 
-/// Tells a session every stage and every connective a tree has. It reads the
+/// Every stage and every connective a tree has, for the session to be told. It reads the
 /// parser's tree and not the plain one: it is what the result is held to.
 // unproved(library): it walks the parser's tree
-pub(super) fn outline(of: &Node, expanded: Option<&Expanded>, session: &mut Session<'_>) {
+pub(super) fn outline(of: &Node, expanded: Option<&Expanded>) -> Vec<Seen> {
+    let mut seen = Vec::new();
     let places = &Places(expanded);
     let mut todo = vec![of.clone()];
     while let Some(node) = todo.pop() {
         if node.kind() == K::PIPELINE {
             for stage in node.children() {
-                session.stage(places.span(range(&stage)));
+                seen.push(Seen::Stage(places.span(range(&stage))));
             }
         }
         let cond = connected(&node);
         match cond {
             Some(Cond::One(_)) | None => todo.extend(node.children()),
-            Some(cond) => said(&cond, places, session, &mut todo),
+            Some(cond) => said(&cond, places, &mut seen, &mut todo),
         }
     }
+    seen
 }
 
 // unproved(library): it walks the parser's tree
-fn said(cond: &Cond, places: &Places<'_>, session: &mut Session<'_>, todo: &mut Vec<Node>) {
+fn said(cond: &Cond, places: &Places<'_>, seen: &mut Vec<Seen>, todo: &mut Vec<Node>) {
     let at = places.span(cond.range());
     let spans =
         |of: &[Cond]| -> Vec<ByteSpan> { of.iter().map(|c| places.span(c.range())).collect() };
@@ -1784,18 +1786,22 @@ fn said(cond: &Cond, places: &Places<'_>, session: &mut Session<'_>, todo: &mut 
             } else {
                 Connective::Any
             };
-            session.connective(at, what, &spans(of));
+            seen.push(Seen::Connective(at, what, spans(of)));
             for one in of {
-                said(one, places, session, todo);
+                said(one, places, seen, todo);
             }
         }
         Cond::Not(of, _) => {
-            session.connective(at, Connective::Not, &[places.span(of.range())]);
-            said(of, places, session, todo);
+            seen.push(Seen::Connective(
+                at,
+                Connective::Not,
+                vec![places.span(of.range())],
+            ));
+            said(of, places, seen, todo);
         }
         Cond::Xor(a, b) => {
-            said(a, places, session, todo);
-            said(b, places, session, todo);
+            said(a, places, seen, todo);
+            said(b, places, seen, todo);
         }
         Cond::One(node) => todo.push(node.clone()),
     }

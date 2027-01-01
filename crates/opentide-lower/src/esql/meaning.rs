@@ -140,7 +140,13 @@
 //!   -9007199254740993 is 0.0, and here 1.0.
 //! - `AND` and `OR` beside a boolean column that holds a list: the engine gives null for
 //!   the whole (measured: `b OR n == 1` is null for `b` = [true, false] and `n` = 1), and
-//!   here the list alone is null, so the other side can still decide (#5961).
+//!   here the list alone is null, so the other side can still decide (#6046).
+//! - `NOT` over a null in the `WHERE` of an aggregate, where every aggregate of the `STATS`
+//!   has the same one and there is no `BY`: the engine makes it the query's `WHERE` and
+//!   pushes the `NOT` down: a different count (#6051).
+//! - Two tests of one column that exclude each other, one of them under a `NOT` or beside a
+//!   constant: the engine writes `false` for the `AND`, and `NOT` of it keeps every row
+//!   (`NOT (n == 1 AND NOT n != 2)`): for a null or a list (#6053).
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.

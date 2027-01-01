@@ -203,6 +203,10 @@ pub(super) ghost struct Tabled {
     /// What the numbers of `Stands::Given` stand for after it: what was given
     /// before it, with the rows that each `as` in it names.
     pub(super) given: Map<nat, Bound>,
+    /// Whether Kusto gives it a column `$table` that is left out here, since nobody writes its
+    /// name (#6075). A later `* has` or `search` looks in that column and `distinct *` counts
+    /// it, so none of them is covered after it ([`super::found_alone::looks_by_name`]).
+    pub(super) untold: bool,
 }
 
 /// What an expression is asked of where no row is.
@@ -1128,7 +1132,9 @@ pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled>
                     None
                 },
                 Stands::Let(l) => match l.of {
-                    Of::Table(t) => Some(tables::tabled(outside(q), t)),
+                    Of::Table(t) => Some(
+                        tables::tabled(tables::let_asks(q, l.at.start as int, t), t),
+                    ),
                     _ => None,
                 },
                 Stands::Nothing => None,

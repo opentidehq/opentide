@@ -24,9 +24,11 @@
 
 use opentide_core::ByteSpan;
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::{Kind, Part};
+use opentide_yaral::reading::{Kind, Line, Part};
 use vstd::prelude::*;
+use vstd::std_specs::btree::btree_set_inv;
 
+use super::exists::{counted_input, lacks, lemma_lacks_alike, stands_on};
 use super::expr::{covered, covered_truth, gives_truth, gives_value};
 use super::fits::{grows, proved_in};
 use super::given::{
@@ -34,6 +36,7 @@ use super::given::{
     lemma_line_said, side_right, step_right, steps_right,
 };
 use super::joins::kept_well;
+use super::named::lemma_same_at;
 use super::query::Events;
 use super::sorting::{
     just_those, lemma_none_more, lemma_some_more, lemma_truth_later, lemma_value_later,
@@ -577,6 +580,8 @@ pub(super) open spec fn test_on(steps: Seq<Step>, i: int) -> spec_fn(int) -> boo
 pub(super) ghost struct Writing {
     pub(super) bound: Seq<Seq<int>>,
     pub(super) filters: Seq<Seq<int>>,
+    /// The lines of `condition`, by which the events that may be absent are found.
+    pub(super) said: Seq<Line>,
 }
 
 /// Whether the first `n` steps have written a column each on their input, or a filter, and nothing
@@ -676,6 +681,7 @@ pub(super) proof fn lemma_none_written(
     let by = Writing {
         bound: Seq::new(had.bound@.len(), |i: int| Seq::empty()),
         filters: Seq::new(had.filters@.len(), |i: int| Seq::empty()),
+        said: Seq::empty(),
     };
     assert forall|i: int| 0 <= i < by.bound.len() implies just_those(
         #[trigger] by.bound[i],
@@ -719,7 +725,7 @@ pub(super) proof fn lemma_one_column(
         b.bound == a.bound.update(steps[n].input as int, a.bound[steps[n].input as int].push(n)),
 {
     let at = steps[n].input as int;
-    let b = Writing { bound: a.bound.update(at, a.bound[at].push(n)), filters: a.filters };
+    let b = Writing { bound: a.bound.update(at, a.bound[at].push(n)), ..a };
     assert forall|i: int|
         #![trigger b.bound[i]]
         #![trigger then.bound@[i]]
@@ -788,7 +794,7 @@ pub(super) proof fn lemma_one_test(
         ),
 {
     let at = steps[n].input as int;
-    let b = Writing { filters: a.filters.update(at, a.filters[at].push(n)), bound: a.bound };
+    let b = Writing { filters: a.filters.update(at, a.filters[at].push(n)), ..a };
     assert forall|i: int|
         #![trigger b.filters[i]]
         #![trigger then.filters@[i]]
@@ -1091,6 +1097,7 @@ pub(super) open spec fn defined_by(
         steps,
         steps.len() as int,
     ) && all_had(mid.placeholders.entries(), was.inputs@.len() as int)
+    &&& absent_found(mid, by.said)
     &&& writes(sides, steps, steps.len() as int, had, now, by)
     &&& steps_covered(mid, lines, sides, steps) ==> writes_told(
         mid,
@@ -1104,16 +1111,67 @@ pub(super) open spec fn defined_by(
     )
 }
 
-/// Whether there are such sides and steps.
+/// Whether the inputs that may have no event are those that lines of `condition` say so of.
+pub(super) open spec fn absent_found(l: Lowering, said: Seq<Line>) -> bool {
+    &&& btree_set_inv(&l.optional)
+    &&& forall|i: usize| #[trigger]
+        l.optional@.contains(i) <==> i < l.inputs@.len() && lacks(l, said, i)
+}
+
+/// What was marked as in a second list, and that as in a third.
+pub(super) proof fn lemma_marks_over(
+    a: Seq<(String, Placeholder)>,
+    b: Seq<(String, Placeholder)>,
+    c: Seq<(String, Placeholder)>,
+)
+    requires
+        same_marks(a, b),
+        same_marks(b, c),
+    ensures
+        same_marks(a, c),
+{
+    assert forall|k: int| 0 <= k < a.len() implies #[trigger] a[k].0 == c[k].0 && a[k].1.by
+        == c[k].1.by && (forall|i: usize|
+        a[k].1.inputs@.contains(i) == c[k].1.inputs@.contains(i)) by {
+        assert(b[k].0 == a[k].0);
+    }
+}
+
+/// The inputs that were found to lack an event are still those, in a lowering whose placeholders
+/// have the same inputs.
+pub(super) proof fn lemma_absent_kept(was: Lowering, is: Lowering, said: Seq<Line>)
+    requires
+        is == (Lowering { placeholders: is.placeholders, optional: is.optional, ..was }),
+        same_marks(was.placeholders.entries(), is.placeholders.entries()),
+        btree_set_inv(&is.optional),
+        forall|i: usize| #[trigger]
+            is.optional@.contains(i) <==> i < was.inputs@.len() && lacks(was, said, i),
+    ensures
+        absent_found(is, said),
+{
+    let (a, b) = (was.placeholders, is.placeholders);
+    assert forall|k: int| 0 <= k < a.entries().len() implies (#[trigger] a.entries()[k]).0
+        == b.entries()[k].0 by {}
+    assert forall|i: usize| lacks(was, said, i) == #[trigger] lacks(is, said, i) by {
+        assert forall|name: Text| #[trigger] stands_on(was, name, i) == stands_on(is, name, i) by {
+            lemma_same_at(a, b, name);
+            assert(counted_input(was, name) == counted_input(is, name));
+        }
+        lemma_lacks_alike(was, is, said, i);
+    }
+}
+
+/// Whether there are such sides and steps, with the lines of `condition`.
 pub(super) open spec fn definitions_told(
     was: Lowering,
     is: Lowering,
     lines: Seq<&Part>,
+    said: Seq<Line>,
     had: Events,
     now: Events,
 ) -> bool {
     exists|mid: Lowering, sides: Seq<Side>, steps: Seq<Step>, by: Writing| #[trigger]
-        defined_by(was, mid, is, lines, had, now, sides, steps, by)
+        defined_by(was, mid, is, lines, had, now, sides, steps, by) && by.said == said
 }
 
 /// Each line `$x = $e.field` is on the input of `$e`, which has `$x`: by this line, or it is a

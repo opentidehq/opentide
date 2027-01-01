@@ -316,6 +316,36 @@ fn what_would_be_ignored_is_a_box() {
             "array:reduceColumn",
         ),
         ("$s(m=1)".to_owned(), "saved search"),
+        // A column of a table whose name begins with `$` is not one of the module's own.
+        (
+            r#"match(file="t.csv", field=k, column=k, include=["$x"])"#.to_owned(),
+            "match",
+        ),
+        (
+            r#"match(file="t.csv", field=[k, j], column=["$k", j], include=[x], nrows=2)"#
+                .to_owned(),
+            "match",
+        ),
+        (
+            r#"matchAsArray(file="t.csv", field=k, column=k, include=["$x"], asArray="m[]", nrows=2)"#
+                .to_owned(),
+            "matchAsArray",
+        ),
+        (
+            r#"readFile("t.csv", include=["$x"])"#.to_owned(),
+            "readFile",
+        ),
+        (
+            r#"correlate(A: {a=1} include: ["$x"], B: {a=2 | k<=>A.k} include: [k], within=1h)"#
+                .to_owned(),
+            "correlate",
+        ),
+        (
+            r#"correlate(A: {a=1} include: [k], B: {a=2 | k<=>A."$k"} include: [k], within=1h)"#
+                .to_owned(),
+            "correlate",
+        ),
+        (r#"split("a*b")"#.to_owned(), "split"),
         (after("b[0] := 5"), ":="),
         (after("drop([b[0]])"), "drop"),
         (after("rename(b[0], as=c)"), "rename"),
@@ -2355,6 +2385,26 @@ fn a_list_with_a_count_drops_the_count_of_rows_that_it_adds() {
         lowered.contains(r#""fraction":"missing""#),
         "a list with count() reads max() exactly: {lowered}"
     );
+}
+
+#[test]
+fn a_sum_in_a_list_is_taken_out_of_the_row_of_no_event() {
+    // functions-stats gives one row of no event, and what sum() is in it is open, as a count is:
+    // the list asks the count of rows that it adds, then drops it. max() beside it reads exactly.
+    for query in ["[sum(n), max(n)]", "stats([sum(n), max(n), count()])"] {
+        let lowered = module(query);
+        assert!(!lowered.contains(r#""box""#), "{query}: {lowered}");
+        assert!(lowered.contains(r#""drop":["rows::"#), "{query}: {lowered}");
+        assert!(
+            lowered.contains("cql:empty_aggregate"),
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("cql:sum_empty"), "{query}: {lowered}");
+        assert!(
+            lowered.contains(r#""fraction":"missing""#),
+            "{query}: {lowered}"
+        );
+    }
 }
 
 /// A name of `include` that is quoted with its backticks is the field that they quote, the column
