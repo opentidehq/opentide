@@ -58,6 +58,8 @@ use crate::told::groups::each::{
 use crate::told::groups::{counted, is_grouped, keys_by, keys_in, rises};
 use crate::told::rows::within;
 use opentide_semantics::env::as_map;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{OfOne, Over};
 
 macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
@@ -99,11 +101,16 @@ pub(super) open spec fn gathers(c: Call) -> bool {
     c.name@ == "values"@
 }
 
+/// Whether an aggregate is `VARIANCE`.
+pub(super) open spec fn varies(c: Call) -> bool {
+    c.name@ == "variance"@
+}
+
 /// The type of what one of the aggregates that are proved gives.
 pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
     if c.name@ == "count"@ || differs(c) {
         Ty::Long
-    } else if c.name@ == "avg"@ {
+    } else if c.name@ == "avg"@ || varies(c) {
         Ty::Double
     } else if c.name@ == "sum"@ && whole_type(type_of(cols, c.args@[0])) {
         Ty::Long
@@ -158,11 +165,11 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
         c,
     ) && arg_proved(c.args@[1])
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
-        || gathers(c) || ends(c))
+        || gathers(c) || varies(c) || ends(c))
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
+/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `PRESENT`, `ABSENT`,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
 /// computes, and each of an expression that waits or that names no column.
 pub(super) open spec fn agg_proved(of: Expr) -> bool {
@@ -266,7 +273,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
         &&& ranks(call_in(f.value)) ==> type_orders(ty)
-        &&& adds(call_in(f.value)) ==> type_added(
+        &&& adds(call_in(f.value)) || varies(call_in(f.value)) ==> type_added(
             ty,
         )
         // Nor does a column of a `FIRST` become one that holds no list.
@@ -317,8 +324,14 @@ pub(super) open spec fn arg_ok(
     &&& ranks(c) ==> forall|e: Value| #[trigger] listed(one(v)).contains(e) ==> as_sorted(e) == e
     &&& differs(c) ==> forall|e: Value| #[trigger]
         listed(one(v)).contains(e) ==> e != Value::Real(0x8000_0000_0000_0000u64)
-    &&& adds(c) ==> forall|e: Value| #[trigger]
-        listed(one(v)).contains(e) ==> e is Int || e is Real && !whole_type(type_of(cols, x))
+    &&& adds(c) || varies(c) ==> forall|e: Value| #[trigger]
+        listed(one(v)).contains(e) ==> e is Int || e is Real && !whole_type(
+            type_of(cols, x),
+        )
+        // Elasticsearch takes a `VARIANCE` of doubles: a whole number past 2^53 is rounded.
+    &&& varies(c) ==> forall|e: Value| #[trigger]
+        listed(one(v)).contains(e) && e is Int ==> -0x20_0000_0000_0000 <= e->Int_0
+            <= 0x20_0000_0000_0000
     &&& gathers(c) ==> written_alike(t, cols, rows, x, v)
     &&& ends(c) ==> end_ok(t, cols, of, rows, c, row)
 }
@@ -1151,6 +1164,10 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& c.name@ == "sum"@ ==> a.agg is Sum
     &&& c.name@ == "avg"@ ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
+    &&& varies(c) ==> a.agg == means::Agg::Variance(
+        means::Choice::Set(Over::Population),
+        means::Choice::Set(OfOne::Zero),
+    )
     &&& !counts_rows(c) && !ends(c) ==> a.each
     &&& ends(c) ==> is_ranked(a) && (a.agg is Last <==> is_last(c))
 }
@@ -1601,6 +1618,8 @@ proof fn lemma_agg_folds(
                 } else {
                     opentide_semantics::aggregate::mean(values)
                 }
+            } else if varies(c) {
+                v == super::stages::variance_of(values)
             } else {
                 v == Value::Int(values.len() as int)
             }
@@ -1617,9 +1636,10 @@ proof fn lemma_agg_folds(
     hide(key_ok);
     hide(on);
     lemma_ends_apart(call_in(of.gives@[i].value));
-    letters!["count" "min" "max" "sum" "avg"];
+    letters!["count" "min" "max" "sum" "avg" "variance"];
     assert("count"@[0] == 'c' && "min"@[1] == 'i' && "max"@[1] == 'a' && "sum"@[0] == 's'
-        && "avg"@[0] == 'a');
+        && "avg"@[0] == 'a' && "variance"@[0] == 'v' && "variance"@.len() == 8 && "count"@.len()
+        == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "sum"@.len() == 3 && "avg"@.len() == 3);
     let c = call_in(of.gives@[i].value);
     let x = c.args@[0];
     let value = value_of(t, cols, c)->0;
@@ -1694,6 +1714,19 @@ proof fn lemma_agg_folds(
         });
         super::stats_values::lemma_is_sum(values, whole);
         assert(is_plain(v));
+    } else if varies(c) {
+        let number = |e: Value| e is Int || e is Real && !whole_type(type_of(cols, x));
+        assert forall|k: int, e: Value|
+            0 <= k < each.len() && #[trigger] listed(one(#[trigger] each[k])).contains(
+                e,
+            ) implies number(e) by {
+            assert(one(each[k]) == one(value(rows[read[k]].row)));
+            assert(stats_row_ok(t, cols, of, rows, rows[read[k]].row));
+            assert(arg_ok(t, cols, of, rows, c, rows[read[k]].row));
+        }
+        lemma_read_each(each, number);
+        super::stats_values::lemma_added_taken(values, there, whole_type(type_of(cols, x)));
+        assert(v == super::stages::variance_of(values));
     } else {
         assert(v == Value::Int(values.len() as int));
     }
@@ -1822,6 +1855,9 @@ proof fn lemma_agg_call(
     hide(typed);
     letters!["count" "min" "max" "present" "absent" "sum" "avg" "std_dev" "variance" "count_distinct" "median" "percentile"
         "median_absolute_deviation" "values"];
+    assert("variance"@[0] == 'v' && "variance"@[2] == 'r' && "values"@[2] == 'l'
+        && "variance"@.len() == 8 && "values"@.len() == 6 && "std_dev"@[0] == 's' && "present"@[0]
+        == 'p' && "absent"@[0] == 'a');
     assert("count"@[0] == 'c' && "min"@[1] == 'i' && "max"@[1] == 'a' && "min"@.len() == 3
         && "max"@.len() == 3 && "sum"@[0] == 's' && "avg"@[0] == 'a' && "count"@.len() == 5
         && "values"@[0] == 'v');

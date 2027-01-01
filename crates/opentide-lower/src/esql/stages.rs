@@ -34,7 +34,10 @@
 //!   (`SubstituteSurrogateAggregations.java`): `AVG`, `SUM`, `MIN` and others
 //!   of it over no rows.
 //! - A sum of fractions is the exact sum rounded once, and the engine's is a
-//!   compensated one: in the last bit.
+//!   compensated one: in the last bit. So is a `VARIANCE`, which the engine
+//!   computes of doubles one value at a time (Welford): in the last bit, and of
+//!   whole numbers past 2^53 by more (of 9007199254740993 and 9007199254740991
+//!   it is 0.5, here 1.0).
 //! - A `SUM` of a column whose type only the mapping says, where the sum of some of the
 //!   rows passes a `long`: the engine gives null, and here it is the exact sum.
 //! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
