@@ -1674,14 +1674,20 @@ proof fn lemma_time_tells(
         put_in(first, "as"@, crate::words::As::Time.formal(), j),
         says(j, p),
         worth(w, time, s, Value::Time(t)),
-        forall|x: means::Term| #[trigger] says_term(each(values)->List_0[0], x) ==> gives(w, x, s, b),
+        forall|x: means::Term| #[trigger]
+            says_term(each(values)->List_0[0], x) ==> gives(w, x, s, b),
         b is Missing || b is Time,
     ensures
-        tells(w, p, s, b matches Value::Time(x) && if op is Ge {
-            x <= t
-        } else {
-            t < x
-        }),
+        tells(
+            w,
+            p,
+            s,
+            b matches Value::Time(x) && if op is Ge {
+                x <= t
+            } else {
+                t < x
+            },
+        ),
 {
     reveal_strlit("as");
     reveal_strlit("match");
@@ -1690,7 +1696,10 @@ proof fn lemma_time_tells(
     reveal_strlit("both_missing");
     assert(first is Object);
     crate::made::lemma_plain_options(first, time.formal(), op, each(values), Truth::False.formal());
-    assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(first, k) by {
+    assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(
+        first,
+        k,
+    ) by {
         assert(k != "as"@);
     }
     crate::made::lemma_test(first, j, time.formal(), op, each(values), Truth::False.formal(), p);
@@ -1723,7 +1732,8 @@ proof fn lemma_time_tells(
         }
     }
     assert((exists|i: int, j: int|
-        0 <= i < all.len() && 0 <= j < given.len() && #[trigger] meets(w, test, all[i], given[j])) == holds) by {
+        0 <= i < all.len() && 0 <= j < given.len() && #[trigger] meets(w, test, all[i], given[j]))
+        == holds) by {
         if holds {
             assert(meets(w, test, all[0], given[0]));
         }
@@ -1739,7 +1749,12 @@ proof fn lemma_unset_tells(w: World, r: Predicate, value: Term, s: Scope, v: Val
     ensures
         true_when(w, r, s, v is Missing),
 {
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, v is Missing) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        s,
+        v is Missing,
+    ) by {
         let q = p->Not_0;
         let x = (*q)->Present_0;
         assert(gives(w, x, s, v));
@@ -1761,14 +1776,22 @@ proof fn lemma_either_tells(
 )
     requires
         dressed(r.formal(), bare),
-        forall|p: means::Predicate| #[trigger] says(bare, p) ==> (p matches means::Predicate::Any(ps)
-            && each_says(seq![one, other], ps)),
+        forall|p: means::Predicate| #[trigger]
+            says(bare, p) ==> (p matches means::Predicate::Any(ps) && each_says(
+                seq![one, other],
+                ps,
+            )),
         true_when(w, one, s, a),
         true_when(w, other, s, b),
     ensures
         true_when(w, r, s, a || b),
 {
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, a || b) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        s,
+        a || b,
+    ) by {
         lemma_dressed(r.formal(), bare, p);
         let ps = p->Any_0;
         let of = seq![one, other];
@@ -1787,7 +1810,6 @@ proof fn lemma_either_tells(
 }
 
 } // verus!
-
 /// Whether a value is not there.
 #[verus_spec(r =>
     ensures
@@ -2768,7 +2790,11 @@ pub(super) open spec fn says_true(t: Term) -> bool {
 /// Whether a mark, named before the variable's name is put before it, is that of an input: the
 /// row's number under `ROW` where it is numbered; `true` where it has no ids, no number and may be
 /// absent; else none.
-pub(super) open spec fn is_mark_of(l: Lowering, input: usize, mark: Option<(String, Term)>) -> bool {
+pub(super) open spec fn is_mark_of(
+    l: Lowering,
+    input: usize,
+    mark: Option<(String, Term)>,
+) -> bool {
     if is_numbered(l, input as int) {
         mark matches Some(m) && m.0@ == ROW@ && reads(m.1, means::Term::Field(ROW@, None))
     } else if 0 <= input < l.inputs@.len() && !has_own(l.inputs@[input as int].source)
@@ -2782,7 +2808,8 @@ pub(super) open spec fn is_mark_of(l: Lowering, input: usize, mark: Option<(Stri
 /// Whether some names are those of the columns of an input ([`is_listed`]), and no other.
 pub(super) open spec fn lists_carried(one: Input, names: Seq<String>) -> bool {
     forall|name: Text| #[trigger]
-        is_listed(one, name) <==> exists|k: int| 0 <= k < names.len() && (#[trigger] names[k])@ == name
+        is_listed(one, name) <==> exists|k: int|
+            0 <= k < names.len() && (#[trigger] names[k])@ == name
 }
 
 /// Whether some columns are one for each of some names but the placeholders', in their order:
@@ -2842,8 +2869,8 @@ pub(super) open spec fn interval_worth(
     end: Term,
     b: Value,
 ) -> bool {
-    worth(w, time, s, Value::Time(t)) && worth(w, start, s, a) && worth(w, end, s, b) && (a is Missing
-        || a is Time) && (b is Missing || b is Time)
+    worth(w, time, s, Value::Time(t)) && worth(w, start, s, a) && worth(w, end, s, b) && (
+    a is Missing || a is Time) && (b is Missing || b is Time)
 }
 
 /// Whether a time is from the start, where there is one, and before the end, where there is one.
@@ -2854,10 +2881,9 @@ pub(super) open spec fn is_within(t: int, start: Value, end: Value) -> bool {
 /// Whether a test says that a term has no value.
 pub(super) open spec fn is_unset(r: Predicate, value: Term) -> bool {
     forall|p: means::Predicate| #[trigger]
-        says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && (*q matches means::Predicate::Present(
-            x,
-            empty,
-        ) && says_term(value.formal(), x) && empty == means::Choice::Set(false)))
+        says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && (
+        *q matches means::Predicate::Present(x, empty) && says_term(value.formal(), x) && empty
+            == means::Choice::Set(false)))
 }
 
 /// An end of an entity's interval as its record has it.
@@ -3432,7 +3458,11 @@ pub(super) open spec fn numbered_members(from: formal::Json, number: Aggregate) 
 
 /// Whether some rows are others with the number of each under [`ROW`]: one `window` over them
 /// all, with `row_number`.
-pub(super) open spec fn is_numbering(j: formal::Json, from: formal::Json, number: Aggregate) -> bool {
+pub(super) open spec fn is_numbering(
+    j: formal::Json,
+    from: formal::Json,
+    number: Aggregate,
+) -> bool {
     dressed(number.formal(), aggregate_json(ROW@, Agg::RowNumber)) && is_step(
         j,
         "window"@,

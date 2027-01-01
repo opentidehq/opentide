@@ -27,7 +27,6 @@
 //! with a literal; a key and a condition; and that there is a filter for each zero value asked for.
 //!
 //! Ghost only.
-
 use opentide_semantics::env::Tuple;
 use opentide_semantics::value::{Record, Text, Value, one, place, value_at};
 use opentide_yaral::reading::{Kind, Part, Query};

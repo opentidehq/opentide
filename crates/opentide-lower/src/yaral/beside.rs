@@ -8,7 +8,6 @@
 //! (`lemma_set_alike`) and a list is unnested (`lemma_spread_alike`).
 //!
 //! Ghost only.
-
 use opentide_semantics::algebra::seqs::lemma_filter_map;
 use opentide_semantics::env::{Scope, Table, Tuple};
 

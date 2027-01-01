@@ -20,7 +20,6 @@
 //! `from_function` of the meaning takes for a function's is one here (`is_function`). That its
 //! zero value filters and its boxes are the right ones is not said. The rest of the file is
 //! pending #5246.
-
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
@@ -560,7 +559,6 @@ proof fn lemma_put_on(
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The zero value filters of the match variables.
@@ -951,7 +949,6 @@ pub(super) open spec fn are_either(
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The window of a joined row of which either side may have no event ([`either_said`]).
@@ -1176,7 +1173,11 @@ pub(super) open spec fn shared_by_all(l: Lowering, name: Text) -> bool {
 /// are a key by a condition of their own and no condition waits for a join, `match` has a key,
 /// every input has each key, a placeholder is one input's or every input's, every input has a
 /// time, and no window is a sliding one.
-pub(super) open spec fn joined_on_either(l: Lowering, events: Events, window: Option<&Window>) -> bool {
+pub(super) open spec fn joined_on_either(
+    l: Lowering,
+    events: Events,
+    window: Option<&Window>,
+) -> bool {
     &&& events.pairs@.len() == 0
     &&& events.wheres@.len() == 0
     &&& exists|name: Text| #[trigger] l.keys.has(name)
@@ -1191,7 +1192,6 @@ pub(super) open spec fn joined_on_either(l: Lowering, events: Events, window: Op
 }
 
 } // verus!
-
 /// Whether a placeholder is on an input.
 #[verus_spec(r =>
     ensures
@@ -1964,7 +1964,8 @@ proof fn lemma_part_of_a_line(lines: Seq<Line>, i: int)
     requires
         0 <= i < stage_parts(lines).len(),
     ensures
-        exists|k: int| 0 <= k < lines.len() && (#[trigger] lines[k]).says == Says::Part(stage_parts(lines)[i]),
+        exists|k: int|
+            0 <= k < lines.len() && (#[trigger] lines[k]).says == Says::Part(stage_parts(lines)[i]),
     decreases lines.len(),
 {
     if lines.len() > 0 {
@@ -2001,7 +2002,6 @@ proof fn lemma_from_a_line(query: Query, name: Seq<char>)
 }
 
 } // verus!
-
 /// Whether a line of `events` has a variable equal to a column of a data table.
 #[verus_spec(r =>
     ensures

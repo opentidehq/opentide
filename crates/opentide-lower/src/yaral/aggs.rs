@@ -1,5 +1,4 @@
 //! The functions of many rows, and the counts `condition` makes.
-
 use std::collections::BTreeSet;
 
 #[cfg(verus_keep_ghost)]
@@ -113,7 +112,6 @@ pub(super) open spec fn calls_many(part: Part) -> bool {
 }
 
 } // verus!
-
 /// The functions that make one value of many rows.
 pub(super) const AGGREGATES: &[&str] = &[
     "array",

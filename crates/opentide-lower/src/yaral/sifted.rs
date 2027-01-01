@@ -8,7 +8,6 @@
 //! ([`lemma_turned_rows`]).
 //!
 //! Ghost only.
-
 use opentide_semantics::env::{Scope, Stop, Table, Tuple};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};

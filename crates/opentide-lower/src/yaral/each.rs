@@ -4,7 +4,6 @@
 //! values does, and `all` where each does. It is said of a path whose last field
 //! is its one repeated field, and of an empty list where no value stands for it.
 //! The other tests of `any` and `all` go to [`super::quantify`].
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -505,7 +504,11 @@ pub(super) open spec fn lists_in(steps: Seq<Said>) -> nat
 }
 
 /// Whether all of a list are so, or one is.
-pub(super) open spec fn over_all(every: bool, xs: Seq<Value>, hold: spec_fn(Value) -> bool) -> bool {
+pub(super) open spec fn over_all(
+    every: bool,
+    xs: Seq<Value>,
+    hold: spec_fn(Value) -> bool,
+) -> bool {
     if every {
         forall|i: int| 0 <= i < xs.len() ==> hold(#[trigger] xs[i])
     } else {
@@ -613,7 +616,12 @@ pub(super) proof fn lemma_same_list(
 }
 
 /// Of two predicates, the first is taken where the environment does not take the second.
-pub(super) proof fn lemma_first_tells(w: World, open: means::Open<means::Predicate>, at: Scope, one: bool)
+pub(super) proof fn lemma_first_tells(
+    w: World,
+    open: means::Open<means::Predicate>,
+    at: Scope,
+    one: bool,
+)
     requires
         open.candidates matches Some(of) && of.len() == 2 && tells(w, of[0], at, one),
         !second(w.env, open.id),

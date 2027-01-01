@@ -2,7 +2,6 @@
 //! a comparison of it ignores.
 //!
 //! Verus: proved in #5246, but for what a pattern finds ([`pattern_cased`])
-
 use crate::texts::behind_flag;
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
@@ -100,7 +99,11 @@ pub(super) open spec fn holds_plain(l: Lowering, name: Seq<char>) -> bool {
 }
 
 /// The type of a column of a stage.
-pub(super) open spec fn column_type(stages: Named<Stage>, stage: Seq<char>, name: Seq<char>) -> Typed {
+pub(super) open spec fn column_type(
+    stages: Named<Stage>,
+    stage: Seq<char>,
+    name: Seq<char>,
+) -> Typed {
     if name == "window_start"@ || name == "window_end"@ {
         Typed::Plain
     } else {
@@ -395,7 +398,6 @@ pub(super) open spec fn typed_as(l: Lowering, part: Part, found: bool) -> bool {
 }
 
 } // verus!
-
 /// One argument of a call.
 #[verus_spec(r =>
     ensures
@@ -563,7 +565,6 @@ pub(super) open spec fn with_case(j: formal::Json, case: formal::Json) -> formal
 }
 
 } // verus!
-
 /// Puts a case on the tests of a filled row that take one: those it is made
 /// of, and not those inside its values. A test that says itself which case it
 /// ignores keeps it.
@@ -687,8 +688,7 @@ proof fn lemma_first_smaller(j: formal::Json)
     if first_of(j) is Some {
         let of = j->Object_0;
         lemma_member_smaller(of, "args"@);
-        let i = choose|i: int|
-            0 <= i < of.len() && (#[trigger] of[i]).1 == member(of, "args"@)->0;
+        let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).1 == member(of, "args"@)->0;
         let args = of[i].1->List_0;
         assert(is_smaller_than(of, j));
         assert(is_smaller_than(of[i], of));
@@ -768,7 +768,6 @@ pub(super) open spec fn blanked(j: formal::Json) -> formal::Json
 }
 
 } // verus!
-
 /// Whether a text ends in another.
 #[verus_spec(r =>
     ensures
@@ -943,44 +942,6 @@ pub(super) fn without_fields(of: &Json) -> Json {
 
 #[verus_verify]
 impl Lowering<'_, '_> {
-    /// A pattern without the `(?i)` it may start with, and the case it ignores.
-    #[verus_spec(r =>
-        ensures
-            "(?i)"@.is_prefix_of(pattern@) ==> r.0@ == pattern@.skip(4) && r.1.formal()
-                == Case::Simple.formal(),
-            !"(?i)"@.is_prefix_of(pattern@) ==> r.0@ == pattern@,
-            !"(?i)"@.is_prefix_of(pattern@) && without_letters(pattern@) ==> r.1.formal()
-                == Case::Exact.formal(),
-            !"(?i)"@.is_prefix_of(pattern@) && !without_letters(pattern@)
-                && self.profile.says().language == "yaral"@ ==> goes_by(Some(r.1), None, self.search, nocase),
-    )]
-    pub(super) fn case_of_pattern<'p>(
-        &self,
-        pattern: &'p str,
-        nocase: bool,
-    ) -> (&'p str, Choice<Case>) {
-        if let Some(rest) = behind_flag(pattern) {
-            return (rest, Choice::of(Case::Simple));
-        }
-        proof! { Case::Exact.lemma_reads(); }
-        let case = match self.case_of_letters(pattern, nocase) {
-            Some(case) => case,
-            None => {
-                let exact = Choice::of(Case::Exact);
-                proof! {
-                    if !without_letters(pattern@) && self.profile.says().language == "yaral"@ {
-                        assert forall|e: Env|
-                            #[trigger] case_taken(Some(exact), e) == case_in(e, self.search, nocase) by {
-                            assert(case_taken(None, e) == Case::Exact);
-                        }
-                    }
-                }
-                exact
-            }
-        };
-        (pattern, case)
-    }
-
     /// The case that a search for a pattern in a text ignores: none where the pattern
     /// has no letters.
     #[verus_spec(r =>

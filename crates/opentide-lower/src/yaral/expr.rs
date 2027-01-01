@@ -2,7 +2,6 @@
 //! or over the groups: the connectives, the literals and the variables.
 //!
 //! Verus: proved in #5246
-
 use std::slice;
 
 use opentide_core::ByteSpan;
@@ -163,7 +162,6 @@ pub(super) open spec fn only_told(was: Lowering, is: Lowering) -> bool {
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Says of every `and`, `or` and `not` in an expression where it is and
@@ -1853,7 +1851,6 @@ proof fn lemma_placeholder_worth(
 }
 
 } // verus!
-
 #[cfg(test)]
 mod tests {
     /// The module of a rule, as JSON text with no spaces.

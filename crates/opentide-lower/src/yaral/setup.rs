@@ -3,7 +3,6 @@
 //! Proved: which operations are kept ([`Lowering::read_setup`]), what a `graph_exclude`
 //! joins on (`exclusion`), and the plan that the operations make of the graph
 //! ([`Lowering::graph`]). A `graph_override` and a `graph_append` are boxes.
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -58,7 +57,8 @@ pub(super) open spec fn joined_on(field: FieldPath, table: String, column: Strin
     (Text, (Text, Text)),
 > {
     let steps = walked(named_root(field.steps@), below_root(field.steps@)).steps;
-    if field.of@.len() > 0 && (forall|i: int| 0 <= i < steps.len() ==> (#[trigger] steps[i]) is Field) {
+    if field.of@.len() > 0 && (forall|i: int|
+        0 <= i < steps.len() ==> (#[trigger] steps[i]) is Field) {
         Some((table@, (written_as(steps), column@)))
     } else {
         None
@@ -80,7 +80,12 @@ pub(super) open spec fn excluded_on(join: Part) -> Option<(Text, Seq<(Text, Text
     if parts.len() > 0 && (forall|i: int|
         0 <= i < parts.len() ==> (#[trigger] equated(parts[i])) is Some && (equated(parts[i])->0).0
             == (equated(parts.last())->0).0) {
-        Some(((equated(parts.last())->0).0, Seq::new(parts.len(), |i: int| (equated(parts[i])->0).1)))
+        Some(
+            (
+                (equated(parts.last())->0).0,
+                Seq::new(parts.len(), |i: int| (equated(parts[i])->0).1),
+            ),
+        )
     } else {
         None
     }
@@ -223,8 +228,8 @@ pub(super) open spec fn joins_on(
         seq![("name"@, formal::Json::Str(table)), ("columns"@, listed_texts(names))],
     )
     &&& ascending(names)
-    &&& forall|x: Text| #[trigger] names.contains(x) <==> exists|k: int|
-        0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == x
+    &&& forall|x: Text| #[trigger]
+        names.contains(x) <==> exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == x
     &&& on.len() == pairs.len()
     &&& forall|k: int|
         0 <= k < pairs.len() ==> reads_the((#[trigger] on[k]).0, pairs[k].0) && reads_the(
@@ -241,8 +246,8 @@ pub(super) open spec fn joined_out(
     table: Text,
     pairs: Seq<(Text, Text)>,
 ) -> bool {
-    exists|right: formal::Json, names: Seq<Text>, on: Seq<(Term, Term)>|
-        #[trigger] joins_on(j, left, right, table, pairs, names, on)
+    exists|right: formal::Json, names: Seq<Text>, on: Seq<(Term, Term)>| #[trigger]
+        joins_on(j, left, right, table, pairs, names, on)
 }
 
 /// Whether a term is this text, placed.
@@ -251,9 +256,8 @@ pub(super) open spec fn is_text(term: Term, text: Text) -> bool {
 }
 
 pub(super) open spec fn says_only(term: Term, text: Text) -> bool {
-    forall|x: means::Term| #[trigger] says_term(term.formal(), x) ==> x == means::Term::Const(
-        MeansValue::Str(text),
-    )
+    forall|x: means::Term| #[trigger]
+        says_term(term.formal(), x) ==> x == means::Term::Const(MeansValue::Str(text))
 }
 
 /// The members of a box that is told one text, over one plan.
@@ -362,7 +366,8 @@ proof fn lemma_operated_next(
         operated_in_turn(j, base, before.push(operation), written),
 {
     let all = before.push(operation);
-    let steps = choose|steps: Seq<formal::Json>| #[trigger] in_turn(steps, m, base, before, written);
+    let steps = choose|steps: Seq<formal::Json>| #[trigger]
+        in_turn(steps, m, base, before, written);
     let more = steps.push(j);
     assert forall|k: int| 0 <= k < all.len() implies operated(
         #[trigger] more[k + 1],
@@ -389,7 +394,9 @@ pub(super) open spec fn held(of: Seq<(usize, &Change)>) -> Seq<(int, Change)> {
 
 /// The input of the graph that an operation changes, where it does something and its
 /// variable names one.
-pub(super) open spec fn changed_input(lowering: Lowering<'_, '_>, operation: Change) -> Option<int> {
+pub(super) open spec fn changed_input(lowering: Lowering<'_, '_>, operation: Change) -> Option<
+    int,
+> {
     if operation.does is Nothing {
         None
     } else {

@@ -2,7 +2,6 @@
 //! the functions that are made here.
 //!
 //! Verus: pending #5246
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -34,7 +33,6 @@ use super::boxes::{
     asked, box_value, carry, lemma_box_value, lemma_grows_on, lemma_same_readable,
     lemma_simple_has_no_each, readable, readable_one, simple,
 };
-use super::captures::replacement;
 #[cfg(verus_keep_ghost)]
 use super::captures::{each_holds, mir_groups, text_or_none};
 use super::captures::{found, groups_in, is_said, swapped};
@@ -362,7 +360,6 @@ pub(super) open spec fn names_of(args: Seq<Written>) -> Seq<Option<Seq<char>>>
 }
 
 } // verus!
-
 verus! {
 
 /// Whether a call has an argument or a `nocase` that its function does not take: a
@@ -669,20 +666,34 @@ proof fn lemma_same_filter(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part
     ensures
         filter_ready(is, ctx, q, part) == filter_ready(was, ctx, q, part),
 {
-    assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(is, ctx, q, #[trigger] preorder(part)[k])
-        == readable_one(was, ctx, q, preorder(part)[k]) by {
+    assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
+        is,
+        ctx,
+        q,
+        #[trigger] preorder(part)[k],
+    ) == readable_one(was, ctx, q, preorder(part)[k]) by {
         lemma_same_readable(was, is, ctx, q, preorder(part)[k]);
     }
 }
 
 /// What is needed of one argument to say what it is told: a filter is ready
 /// ([`filter_ready`]), and another part is ready and has a value.
-pub(super) open spec fn argument_ready(l: Lowering, ctx: Ctx, q: Asked, of: Written, below: nat) -> bool {
+pub(super) open spec fn argument_ready(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    of: Written,
+    below: nat,
+) -> bool {
     &&& argument_covered(of, below)
     &&& of.value matches Some(part) ==> if meaning_filter(of) {
         filter_ready(l, ctx, q, part)
     } else {
-        part.is is Word || expr_ready(l, ctx, q, part, below) && !(argument_value(q, of, below) is Missing)
+        part.is is Word || expr_ready(l, ctx, q, part, below) && !(argument_value(
+            q,
+            of,
+            below,
+        ) is Missing)
     }
 }
 
@@ -2743,7 +2754,6 @@ proof fn lemma_filled_test(
 }
 
 } // verus!
-
 /// Whether a row's expression is of this many arguments (`takes`): a call of another
 /// number is a box.
 #[verus_spec(r =>
@@ -4435,7 +4445,6 @@ proof fn lemma_tested_value(
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// `group(..)` of the fields of one event, in a search: the column that has each of their
@@ -4923,8 +4932,9 @@ pub(super) open spec fn captures_as(
     &&& plainly(r.formal())
     &&& forall|q: Asked, w: World, s: Scope, unknown: Has|
         #![trigger fits(is, ctx, q, w, s), coded_of(q, call, seq![meant(q, of, depth, None), Has::Str(text)], unknown)]
-        fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str && (call.name@
-            == "re.capture_all"@ ==> each_holds(text, meant(q, of, depth, None))) ==> worth(
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str
+            && (call.name@ == "re.capture_all"@ ==> each_holds(text, meant(q, of, depth, None)))
+            ==> worth(
             w,
             r,
             s,
@@ -4948,11 +4958,17 @@ pub(super) open spec fn swaps_as(
     &&& plainly(r.formal())
     &&& forall|q: Asked, w: World, s: Scope, unknown: Has|
         #![trigger fits(is, ctx, q, w, s), coded_of(q, call, seq![meant(q, of, depth, None), Has::Str(text), Has::Str(new)], unknown)]
-        fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str ==> worth(
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, of, depth) && meant(q, of, depth, None) is Str
+            ==> worth(
             w,
             r,
             s,
-            coded_of(q, call, seq![meant(q, of, depth, None), Has::Str(text), Has::Str(new)], unknown),
+            coded_of(
+                q,
+                call,
+                seq![meant(q, of, depth, None), Has::Str(text), Has::Str(new)],
+                unknown,
+            ),
         )
 }
 
@@ -4975,12 +4991,24 @@ proof fn lemma_capture_of(q: Asked, call: Call, v: Has, text: Seq<char>, unknown
     assert(argument(args, 1) == Has::Str(text));
 }
 
-proof fn lemma_replace_of(q: Asked, call: Call, v: Has, text: Seq<char>, new: Seq<char>, unknown: Has)
+proof fn lemma_replace_of(
+    q: Asked,
+    call: Call,
+    v: Has,
+    text: Seq<char>,
+    new: Seq<char>,
+    unknown: Has,
+)
     requires
         v is Str,
         call.name@ == "re.replace"@,
     ensures
-        coded_of(q, call, seq![v, Has::Str(text), Has::Str(new)], unknown) == replace(v, text, new, unknown),
+        coded_of(q, call, seq![v, Has::Str(text), Has::Str(new)], unknown) == replace(
+            v,
+            text,
+            new,
+            unknown,
+        ),
 {
     name_letters!();
     let args = seq![v, Has::Str(text), Has::Str(new)];
@@ -4991,7 +5019,6 @@ proof fn lemma_replace_of(q: Asked, call: Call, v: Has, text: Seq<char>, new: Se
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// A call that the meaning has no value for: the box of the part, named
@@ -5307,7 +5334,14 @@ impl Lowering<'_, '_> {
             depth < NEST,
         decreases *arg, value_measure(*arg) + 2,
     )]
-    fn coded_min(&mut self, arg: &Part, ignore: bool, ctx: Ctx, depth: u32, place: ByteSpan) -> Term {
+    fn coded_min(
+        &mut self,
+        arg: &Part,
+        ignore: bool,
+        ctx: Ctx,
+        depth: u32,
+        place: ByteSpan,
+    ) -> Term {
         let number = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
         let mut of = self.listed(arg, ctx, depth);

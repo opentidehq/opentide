@@ -21,7 +21,6 @@
 //!
 //! Not proved: that the input of such a line has each of its placeholders, when a line that may
 //! lack an event is a filter (`settles`), and what `definitions` does with the others.
-
 use std::collections::BTreeSet;
 
 use opentide_yaral::reading::{Kind, Part, Sign};
@@ -741,7 +740,6 @@ pub(super) proof fn lemma_some_more(
 }
 
 } // verus!
-
 /// Adds a test to the filters of some inputs.
 #[verus_spec(
     ensures
@@ -1466,7 +1464,8 @@ pub(super) open spec fn is_of_field(fields: Set<usize>, of: Set<usize>) -> bool 
 
 /// Whether no two sets have the same members.
 pub(super) open spec fn all_apart(sets: Seq<BTreeSet<usize>>) -> bool {
-    forall|a: int, b: int| 0 <= a < b < sets.len() ==> (#[trigger] sets[a])@ != (#[trigger] sets[b])@
+    forall|a: int, b: int|
+        0 <= a < b < sets.len() ==> (#[trigger] sets[a])@ != (#[trigger] sets[b])@
 }
 
 /// Whether a line may be a key, by what it needs: no set of it may be absent as a whole, or one

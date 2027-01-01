@@ -70,6 +70,7 @@ use crate::told::{
     gives, lemma_all_tells, lemma_constant_worth, lemma_literal_tells, lemma_open_tells, second,
     tells, there, true_when, worth,
 };
+#[cfg(verus_keep_ghost)]
 use crate::words::JoinKind;
 use crate::words::{Kind, OnEmpty, Truth};
 #[cfg(verus_keep_ghost)]
@@ -612,12 +613,18 @@ pub(super) open spec fn lasts_row(
 }
 
 /// What one end of a detection is chosen from: a name for the trigger.
-pub(super) open spec fn ends_row(w: World, s: Scope, lasting: bool, x: int, y: int, t: int) -> bool {
+pub(super) open spec fn ends_row(
+    w: World,
+    s: Scope,
+    lasting: bool,
+    x: int,
+    y: int,
+    t: int,
+) -> bool {
     true
 }
 
 } // verus!
-
 /// Whether a detection, whose first and last instant [`overlapped`] gave it, meets the window
 /// before or after that of the pivot.
 #[verus_spec(r =>
@@ -815,12 +822,7 @@ pub(super) open spec fn is_time_value(v: Value) -> bool {
 pub(super) open spec fn time_columns(w: World, s: Scope, name: Text, v: Value) -> bool {
     &&& is_time_value(v)
     &&& gives(w, means::Term::Field(name, None), s, v)
-    &&& gives(
-        w,
-        means::Term::Field(name + ".seconds"@, None),
-        s,
-        part_of_time(v, "seconds"@),
-    )
+    &&& gives(w, means::Term::Field(name + ".seconds"@, None), s, part_of_time(v, "seconds"@))
     &&& gives(w, means::Term::Field(name + ".nanos"@, None), s, part_of_time(v, "nanos"@))
 }
 
@@ -862,12 +864,7 @@ pub(super) open spec fn detected(
 
 /// Whether two terms are worth the first and last instant of a detection ([`detected`]), under
 /// the names that the profile gives what is open.
-pub(super) open spec fn are_ends(
-    profile: Profile,
-    hop: bool,
-    first: Term,
-    last: Term,
-) -> bool {
+pub(super) open spec fn are_ends(profile: Profile, hop: bool, first: Term, last: Term) -> bool {
     forall|w: World, s: Scope, t: int, a: Value, b: Value|
         #![trigger detection_row(w, s, t, a, b)]
         detection_row(w, s, t, a, b) ==> {
@@ -936,11 +933,8 @@ pub(super) open spec fn are_starts(j: formal::Json, hop: bool, size: int) -> boo
             &&& #[trigger] kept_by(met, grid, test)
             &&& if hop {
                 exists|set: Seq<(String, Term)>|
-                    set.len() == 1 && set[0].0@ == "$we"@ && moved_by(set[0].1, size) && #[trigger] is_step(
-                        j,
-                        "map"@,
-                        set_members(met, set),
-                    )
+                    set.len() == 1 && set[0].0@ == "$we"@ && moved_by(set[0].1, size)
+                        && #[trigger] is_step(j, "map"@, set_members(met, set))
             } else {
                 j == met
             }
@@ -950,12 +944,8 @@ pub(super) open spec fn are_starts(j: formal::Json, hop: bool, size: int) -> boo
 /// Whether a term is `$ws` and so long after it.
 pub(super) open spec fn moved_by(r: Term, size: int) -> bool {
     forall|w: World, s: Scope, g: int| #[trigger]
-        gives(w, means::Term::Field("$ws"@, None), s, Value::Time(g)) && 0 < size <= i64::MAX && fits(g + size) ==> worth(
-            w,
-            r,
-            s,
-            Value::Time(g + size),
-        )
+        gives(w, means::Term::Field("$ws"@, None), s, Value::Time(g)) && 0 < size <= i64::MAX
+            && fits(g + size) ==> worth(w, r, s, Value::Time(g + size))
 }
 
 /// Whether a plan has for each row of another the rows of a third, which reads these columns of it.
@@ -1015,7 +1005,6 @@ pub(super) open spec fn three_worth(
 }
 
 } // verus!
-
 /// A time of a detection's record: one value, or its seconds and nanoseconds, as
 /// `stages::groups::instant_of` reads it.
 #[verus_spec(r =>

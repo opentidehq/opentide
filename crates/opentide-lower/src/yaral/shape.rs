@@ -5,7 +5,6 @@
 //! ([`is_tall`]), and what is made of a plan with some filters ([`filtered`]) and with some
 //! columns set ([`mapped`]), of which `sifted` says what the rows are,
 //! and whether a term reads a column.
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
@@ -70,7 +69,6 @@ pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
 }
 
 } // verus!
-
 /// A box that stands for the whole of a query, of what nothing here has.
 #[verus_spec(r =>
     ensures
@@ -165,10 +163,7 @@ spec fn waiting(todo: Seq<(&Json, usize)>) -> nat
     if todo.len() == 0 {
         0
     } else {
-        higher(
-            waiting(todo.drop_last()),
-            reaches(todo.last().1 as nat, tall(json(*todo.last().0))),
-        )
+        higher(waiting(todo.drop_last()), reaches(todo.last().1 as nat, tall(json(*todo.last().0))))
     }
 }
 

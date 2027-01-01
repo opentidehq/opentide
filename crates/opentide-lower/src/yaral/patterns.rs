@@ -5,7 +5,6 @@
 //! exactly when it is found in the value's text, and `!=` exactly when it is not.
 //!
 //! Verus: proved in #5246
-
 use opentide_core::ByteSpan;
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
@@ -390,7 +389,6 @@ proof fn lemma_pattern_passes(
 }
 
 } // verus!
-
 /// The texts a pattern may be, written as a string or between slashes.
 #[verus_spec(r =>
     ensures
@@ -448,7 +446,6 @@ pub(super) open spec fn groups_from(t: Seq<char>, i: int, class: bool) -> nat
 }
 
 } // verus!
-
 /// How many capture groups a RE2 pattern has, counted in its text ([`groups_from`]): for
 /// a pattern that the evaluator does not read.
 #[verus_spec(r =>

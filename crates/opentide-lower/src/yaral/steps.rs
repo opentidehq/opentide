@@ -3,7 +3,6 @@
 //! columns it leaves out.
 //!
 //! Only ghost code: a normal build has none of it.
-
 use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::module as means;
@@ -462,11 +461,16 @@ pub(super) proof fn lemma_beside_read(
                 keep: None,
                 drop,
             } && none.len() == 0 && drop == just(gone_beside(set, joined)) && (
-            *held matches means::Plan::Map { input: sent, set: xs, keep: None, drop: kept }
-                && kept == nothing() && sets_read(back, xs) && (
-            *sent matches means::Plan::Write { input: sets, target } && target == table && (
-            *sets matches means::Plan::Map { input, set: ys, keep: None, drop: put }
-                && put == nothing() && sets_read(wide, ys) && says_plan(from, *input))))),
+            *held matches means::Plan::Map { input: sent, set: xs, keep: None, drop: kept } && kept
+                == nothing() && sets_read(back, xs) && (*sent matches means::Plan::Write {
+                input: sets,
+                target,
+            } && target == table && (*sets matches means::Plan::Map {
+                input,
+                set: ys,
+                keep: None,
+                drop: put,
+            } && put == nothing() && sets_read(wide, ys) && says_plan(from, *input))))),
 {
     let (wide, back, sets, sent, held) = choose|
         wide: Seq<(String, Term)>,
@@ -539,12 +543,15 @@ pub(super) proof fn lemma_joined_as_before(
     let name = joined[i];
     // Where it is put aside last.
     lemma_last_of(joined, name, i);
-    let last = choose|l: int| 0 <= l < joined.len() && joined[l] == name && forall|m: int|
-        l < m < joined.len() ==> #[trigger] joined[m] != name;
+    let last = choose|l: int|
+        0 <= l < joined.len() && joined[l] == name && forall|m: int|
+            l < m < joined.len() ==> #[trigger] joined[m] != name;
     let first = Seq::new(wide.len(), |k: int| (wide[k].0, values[k]));
     let at = set.len() + last;
     assert(wide[at].0 == put_aside(name));
-    assert forall|m: int| at < m < first.len() implies (#[trigger] first[m]).0 != put_aside(name) by {
+    assert forall|m: int| at < m < first.len() implies (#[trigger] first[m]).0 != put_aside(
+        name,
+    ) by {
         let n = m - set.len();
         assert(wide[set.len() + n].0 == put_aside(joined[n]));
         if put_aside(joined[n]) == put_aside(name) {

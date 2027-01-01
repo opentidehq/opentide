@@ -20,7 +20,6 @@
 //! in the row of `yaral::absent_all` of `docs/internal/proofs.md`.
 //!
 //! Verus: proved in #5246
-
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
@@ -227,7 +226,6 @@ pub(super) open spec fn listed(of: Seq<&BTreeSet<usize>>, set: BTreeSet<usize>) 
 }
 
 } // verus!
-
 /// The members of a set.
 #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
 #[cfg_attr(
@@ -811,7 +809,6 @@ pub(super) open spec fn inputs_of(chain: Seq<(usize, Vec<Predicate>)>) -> Seq<us
 }
 
 } // verus!
-
 /// Whether every member of one set is of the other.
 // The iterator of a set says that it ends only of a set as the library keeps one.
 #[cfg_attr(
@@ -1190,7 +1187,6 @@ proof fn lemma_far_part(l: Lowering, events: Events, a: Seq<usize>, b: Seq<usize
 }
 
 } // verus!
-
 verus! {
 
 /// Whether a term is one that [`Lowering::there`] gives for an input: what is missing in a row
@@ -1202,8 +1198,7 @@ pub(super) open spec fn is_there_term(l: Lowering, input: usize, ctx: Ctx, t: Te
 
 /// Whether each of some terms is one that [`Lowering::there`] gives for the input beside it.
 pub(super) open spec fn there_terms(l: Lowering, ctx: Ctx, used: Seq<(usize, Term)>) -> bool {
-    forall|k: int|
-        0 <= k < used.len() ==> is_there_term(l, (#[trigger] used[k]).0, ctx, used[k].1)
+    forall|k: int| 0 <= k < used.len() ==> is_there_term(l, (#[trigger] used[k]).0, ctx, used[k].1)
 }
 
 /// Whether each of some terms has the value of the input beside it.
@@ -1228,8 +1223,9 @@ pub(super) open spec fn asks_present(a: Predicate, t: Term) -> bool {
 /// Whether a predicate asks whether a term has none.
 pub(super) open spec fn asks_absent(a: Predicate, t: Term) -> bool {
     forall|p: means::Predicate| #[trigger]
-        says(a.formal(), p) ==> (p matches means::Predicate::Not(q) && (*q matches means::Predicate::Present(x, empty)
-            && says_term(t.formal(), x) && empty == means::Choice::Set(false)))
+        says(a.formal(), p) ==> (p matches means::Predicate::Not(q) && (
+        *q matches means::Predicate::Present(x, empty) && says_term(t.formal(), x) && empty
+            == means::Choice::Set(false)))
 }
 
 /// Whether no input of a set has a value.
@@ -1278,11 +1274,7 @@ pub(super) open spec fn is_unless(
 }
 
 /// Whether, if the input at `j` is there, the one before it is.
-pub(super) open spec fn follows(
-    inputs: Seq<usize>,
-    p: spec_fn(usize) -> bool,
-    j: int,
-) -> bool {
+pub(super) open spec fn follows(inputs: Seq<usize>, p: spec_fn(usize) -> bool, j: int) -> bool {
     p(inputs[j]) ==> p(inputs[j - 1])
 }
 
@@ -1386,8 +1378,8 @@ proof fn lemma_one_rotation(group: Seq<usize>, p: spec_fn(usize) -> bool)
                 &&& 0 <= n < group.len()
                 &&& #[trigger] rotation_keeps(n, rotated(group, n), p)
                 &&& forall|m: int|
-                    0 <= m < group.len() && #[trigger] rotation_keeps(m, rotated(group, m), p)
-                        ==> m == n
+                    0 <= m < group.len() && #[trigger] rotation_keeps(m, rotated(group, m), p) ==> m
+                        == n
             },
 {
     let k = group.len();
@@ -1398,13 +1390,15 @@ proof fn lemma_one_rotation(group: Seq<usize>, p: spec_fn(usize) -> bool)
     } else if k == 2 {
         let n = chain_for(p(group[0]), p(group[1]), None);
         lemma_one_of_two(group, p, n);
-        assert forall|m: int| 0 <= m < k && #[trigger] rotation_keeps(m, rotated(group, m), p) implies m == n by {
+        assert forall|m: int|
+            0 <= m < k && #[trigger] rotation_keeps(m, rotated(group, m), p) implies m == n by {
             lemma_one_of_two(group, p, m);
         }
     } else {
         let n = chain_for(p(group[0]), p(group[1]), Some(p(group[2])));
         lemma_one_of_three(group, p, n);
-        assert forall|m: int| 0 <= m < k && #[trigger] rotation_keeps(m, rotated(group, m), p) implies m == n by {
+        assert forall|m: int|
+            0 <= m < k && #[trigger] rotation_keeps(m, rotated(group, m), p) implies m == n by {
             lemma_one_of_three(group, p, m);
         }
     }
@@ -1419,10 +1413,7 @@ pub(super) open spec fn reads_kept(events: Events) -> bool {
 /// Whether each condition on several inputs is one that [`Lowering::truth`] is proved of.
 pub(super) open spec fn all_covered(events: Events) -> bool {
     forall|c: int|
-        0 <= c < events.wheres@.len() ==> covered_truth(
-            *(#[trigger] events.wheres@[c]).part,
-            0,
-        )
+        0 <= c < events.wheres@.len() ==> covered_truth(*(#[trigger] events.wheres@[c]).part, 0)
 }
 
 /// Of the first `n` numbers, those that `f` says.
@@ -1458,9 +1449,8 @@ pub(super) open spec fn is_last_for(
             conjunct.reads@.contains(x) ==> there.contains(x)
     } else {
         &&& exists|k: int|
-            0 <= k < needs.len() && (#[trigger] needs[k])@.subset_of(optional) && needs[k]@.contains(
-                input,
-            )
+            0 <= k < needs.len() && (#[trigger] needs[k])@.subset_of(optional)
+                && needs[k]@.contains(input)
         &&& forall|k: int|
             0 <= k < needs.len() && (#[trigger] needs[k])@.subset_of(optional) ==> meets_there(
                 needs[k]@,
@@ -1514,12 +1504,7 @@ pub(super) open spec fn is_join_test(
     there: Seq<usize>,
     test: Predicate,
 ) -> bool {
-    exists|
-        sets: Seq<BTreeSet<usize>>,
-        base: Predicate,
-        before: Lowering,
-        mid: Lowering,
-    |
+    exists|sets: Seq<BTreeSet<usize>>, base: Predicate, before: Lowering, mid: Lowering|
         {
             &&& cut_sets(events.wheres@[c].needs@, was.optional@, input, there, sets)
             &&& #[trigger] is_unless(mid, sets, input, base, test)
@@ -1553,15 +1538,7 @@ pub(super) open spec fn wheres_said(
     &&& grows(was, is)
     &&& out.len() == of.len()
     &&& forall|j: int|
-        0 <= j < out.len() ==> is_join_test(
-            was,
-            is,
-            events,
-            of[j],
-            input,
-            there,
-            #[trigger] out[j],
-        )
+        0 <= j < out.len() ==> is_join_test(was, is, events, of[j], input, there, #[trigger] out[j])
 }
 
 proof fn lemma_join_test_grows(
@@ -1636,8 +1613,9 @@ proof fn lemma_open_sets(
             == *#[trigger] open[k] by {
         assert(open_need(needs, optional, *open[k]));
     }
-    assert forall|n: int| 0 <= n < needs.len() && (#[trigger] needs[n])@.subset_of(optional)
-        implies exists|k: int| 0 <= k < open.len() && *#[trigger] open[k] == needs[n] by {
+    assert forall|n: int|
+        0 <= n < needs.len() && (#[trigger] needs[n])@.subset_of(optional) implies exists|k: int|
+        0 <= k < open.len() && *#[trigger] open[k] == needs[n] by {
         assert(listed(open, needs[n]));
     }
 }
@@ -1764,15 +1742,15 @@ pub(super) open spec fn is_same_test(test: Predicate, left: Term, right: Term) -
         })
 }
 
-proof fn lemma_same_test(
-    bare: Predicate,
-    put: Predicate,
-    test: Predicate,
-    left: Term,
-    right: Term,
-)
+proof fn lemma_same_test(bare: Predicate, put: Predicate, test: Predicate, left: Term, right: Term)
     requires
-        compares(bare.formal(), left.formal(), Op::Eq(None), each(seq![right]), Truth::False.chosen()),
+        compares(
+            bare.formal(),
+            left.formal(),
+            Op::Eq(None),
+            each(seq![right]),
+            Truth::False.chosen(),
+        ),
         put_in(bare.formal(), "both_missing"@, Truth::True.chosen(), put.formal()),
         dressed(test.formal(), put.formal()),
     ensures
@@ -1795,18 +1773,19 @@ proof fn lemma_same_test(
         each(seq![right]),
         Truth::False.chosen(),
     );
-    assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies (p matches means::Predicate::Test(t) && {
-            &&& says_term(left.formal(), t.test)
-            &&& t.values.len() == 1
-            &&& says_term(right.formal(), t.values[0])
-            &&& t.op is Eq
-            &&& t.matches == means::Choice::Set(Quantor::Any)
-            &&& t.elements == means::Choice::Set(Elements::Any)
-            &&& t.negated == means::Choice::Set(false)
-            &&& t.convert is None
-            &&& t.missing == means::Choice::Set(Truth::False)
-            &&& t.both_missing == means::Choice::Set(Truth::True)
-        }) by {
+    assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies (
+    p matches means::Predicate::Test(t) && {
+        &&& says_term(left.formal(), t.test)
+        &&& t.values.len() == 1
+        &&& says_term(right.formal(), t.values[0])
+        &&& t.op is Eq
+        &&& t.matches == means::Choice::Set(Quantor::Any)
+        &&& t.elements == means::Choice::Set(Elements::Any)
+        &&& t.negated == means::Choice::Set(false)
+        &&& t.convert is None
+        &&& t.missing == means::Choice::Set(Truth::False)
+        &&& t.both_missing == means::Choice::Set(Truth::True)
+    }) by {
         lemma_test(
             bare.formal(),
             test.formal(),
@@ -1960,8 +1939,7 @@ pub(super) open spec fn near_said(
         |k: int| open_for(l, l.placeholders.entries()[k].1, input, near),
     );
     &&& out.len() >= of.len()
-    &&& forall|j: int|
-        0 <= j < of.len() ==> is_same_join(l, of[j], input, near, #[trigger] out[j])
+    &&& forall|j: int| 0 <= j < of.len() ==> is_same_join(l, of[j], input, near, #[trigger] out[j])
     &&& near_rest(l, events, input, near, out.skip(of.len() as int))
 }
 
@@ -1986,9 +1964,8 @@ proof fn lemma_open_for(
     }
     if found.by@.contains_key(input) && all_lack(l, found) && !(forall|x: usize| #[trigger]
         have.contains(x) ==> found.by@.contains_key(x) && found.by@[x] == found.by@[input]) {
-        let x = choose|x: usize|
-            #[trigger] have.contains(x) && !(found.by@.contains_key(x) && found.by@[x]
-                == found.by@[input]);
+        let x = choose|x: usize| #[trigger]
+            have.contains(x) && !(found.by@.contains_key(x) && found.by@[x] == found.by@[input]);
         assert(near.contains(x));
         let i = choose|i: int| 0 <= i < near.len() && near[i] == x;
         assert(shares_by(found, near[i], input));
@@ -2029,12 +2006,7 @@ pub(super) open spec fn join_said(
     near: Seq<usize>,
     tests: Seq<Predicate>,
 ) -> bool {
-    exists|
-        first: Seq<Predicate>,
-        second: Seq<Predicate>,
-        before: Lowering,
-        mid: Lowering,
-    |
+    exists|first: Seq<Predicate>, second: Seq<Predicate>, before: Lowering, mid: Lowering|
         {
             &&& tests == first + second
             &&& grows(was, before)
@@ -2128,9 +2100,8 @@ proof fn lemma_parted_once(l: Lowering, order: Seq<usize>, apart: Seq<usize>)
     let there = |i: usize| l.optional@.contains(i) == false;
     assert forall|x: usize| order.contains(x) implies (#[trigger] free(x)) == there(x) by {
         assert(apart.contains(x) <==> apart.to_multiset().count(x) > 0);
-        assert(parted(l, order, true).contains(x) <==> parted(l, order, true).to_multiset().count(
-            x,
-        ) > 0);
+        assert(parted(l, order, true).contains(x) <==> parted(l, order, true).to_multiset().count(x)
+            > 0);
         lemma_in_filter(order, |i: usize| l.optional@.contains(i) == true, x);
     }
     lemma_same_filter(order, free, there);
@@ -2299,7 +2270,6 @@ proof fn lemma_any_true(w: World, r: Predicate, of: Seq<Predicate>, s: Scope, ho
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Whether a condition says something of both inputs: a variable that both

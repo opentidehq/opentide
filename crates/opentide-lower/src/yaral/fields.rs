@@ -3,9 +3,6 @@
 //! the source with those values and its repeated fields unnested.
 //!
 //! Verus: pending #5246
-
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -348,9 +345,9 @@ pub(super) open spec fn is_last_open(open: Seq<bool>, k: int) -> bool {
 /// Whether a function of arrays gets a column for a path: the steps reach to the last repeated
 /// field, and from behind the first one up to it each is a field.
 pub(super) open spec fn has_values(steps: Seq<Step>, open: Seq<bool>, first: int) -> bool {
-    exists|k: int|
-        #[trigger] is_last_open(open, k) && first + 1 <= steps.len() && k < steps.len()
-            && forall|j: int| first < j <= k ==> (#[trigger] steps[j]) is Field
+    exists|k: int| #[trigger]
+        is_last_open(open, k) && first + 1 <= steps.len() && k < steps.len() && forall|j: int|
+            first < j <= k ==> (#[trigger] steps[j]) is Field
 }
 
 /// The list that such a column holds, `first` and `last` being the first and last repeated
@@ -404,13 +401,19 @@ proof fn lemma_element_read(w: World, s: Scope, bare: Term, placed: Term, x: Val
     requires
         plainly(bare.formal()),
         dressed(placed.formal(), bare.formal()),
-        forall|t: means::Term| #[trigger] says_term(bare.formal(), t) ==> t == means::Term::Element("$value"@),
+        forall|t: means::Term| #[trigger]
+            says_term(bare.formal(), t) ==> t == means::Term::Element("$value"@),
     ensures
         worth(w, placed, s.element(0, "$value"@, x), x),
 {
     let here = s.element(0, "$value"@, x);
     assert(worth(w, bare, here, x)) by {
-        assert forall|t: means::Term| #[trigger] says_term(bare.formal(), t) implies gives(w, t, here, x) by {
+        assert forall|t: means::Term| #[trigger] says_term(bare.formal(), t) implies gives(
+            w,
+            t,
+            here,
+            x,
+        ) by {
             lemma_plain_gives(w, t, here, x);
         }
     }
@@ -927,7 +930,6 @@ proof fn lemma_one_more_step(root: super::meaning::asked::Root, raw: Seq<Raw>, i
 }
 
 } // verus!
-
 /// The catalogue's types along a path.
 #[verus_spec(r =>
     ensures
@@ -2095,7 +2097,6 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
 }
 
 } // verus!
-
     #[verus_spec(r =>
         ensures
             r.source == source,

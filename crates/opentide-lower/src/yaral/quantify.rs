@@ -5,13 +5,13 @@
 //! literal give is said by the meaning; of another test they are said to be
 //! `some` or `every` element of the list, as what makes that test says nothing of
 //! it at one element.
-
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::under_keys;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::algebra::values::lemma_two_to;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -28,6 +28,8 @@ use opentide_semantics::words::Case;
 use opentide_yaral::reading::{Kind, Part, Sign};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::NEST;
 #[cfg(verus_keep_ghost)]
 use super::boxes::{box_value, eachless, lemma_eachless_all, lemma_grows_on, readable, simple};
 #[cfg(verus_keep_ghost)]
@@ -77,7 +79,7 @@ use super::parts::parts_of;
 use super::parts::{children, lemma_preorder, pointed, preorder, preorders};
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, ends_repeated, said, written_as};
-use super::{Ctx, Lowering, NEST};
+use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::called::how_many;
 use crate::called::size;
@@ -86,11 +88,14 @@ use crate::form::Value as _;
 use crate::form::{Constant, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_term};
-use crate::profile::{Lowers, Profile};
+use crate::profile::Lowers;
+#[cfg(verus_keep_ghost)]
+use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::algebra::lemma_choose_gives;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_open_tells, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
 use crate::words::Truth;
 
 #[verus_verify]
@@ -652,8 +657,10 @@ pub(super) open spec fn has_each(part: Part) -> bool {
 
 /// Whether the profile's row of a function lowers it to a test.
 pub(super) open spec fn lowers_test(profile: Profile, name: Text) -> bool {
-    profile.says().rows.contains_key(("function"@, name))
-        && profile.says().rows[("function"@, name)].lowers is Test
+    profile.says().rows.contains_key(("function"@, name)) && profile.says().rows[(
+        "function"@,
+        name,
+    )].lowers is Test
 }
 
 /// Whether the part at `n` of a test has an `any` or `all` that the test does not
@@ -714,7 +721,11 @@ proof fn lemma_each_parts(part: Part)
     if let Kind::Compare(left, _, right, _) = part.is {
         let each = each_side(part);
         let field = under_each(each);
-        let other = if is_each(*left) { *right } else { *left };
+        let other = if is_each(*left) {
+            *right
+        } else {
+            *left
+        };
         assert(written(other));
         assert(children(other) =~= Seq::<Part>::empty());
         assert(children(field) =~= Seq::<Part>::empty());
@@ -759,7 +770,11 @@ proof fn lemma_each_not_inside(profile: Profile, part: Part)
                 } else {
                     let each = each_side(part);
                     let field = under_each(each);
-                    let other = if is_each(*left) { *right } else { *left };
+                    let other = if is_each(*left) {
+                        *right
+                    } else {
+                        *left
+                    };
                     assert(one == each || one == field || one == other);
                     assert(written(other));
                 }
@@ -778,9 +793,14 @@ proof fn lemma_each_first(part: Part)
 {
     lemma_each_parts(part);
     if let Kind::Compare(left, _, right, _) = part.is {
-        let at: int = if is_each(*left) { 1 } else { 2 };
+        let at: int = if is_each(*left) {
+            1
+        } else {
+            2
+        };
         assert(preorder(part)[at] == each_side(part) && preorder(part)[at].is is Each);
-        assert forall|n: int| #[trigger] is_first_each(part, n) implies preorder(part)[n] == each_side(part) by {
+        assert forall|n: int| #[trigger] is_first_each(part, n) implies preorder(part)[n]
+            == each_side(part) by {
             assert(preorder(part)[at] == each_side(part));
             assert(preorder(part)[at].is is Each);
             if !is_each(*left) {

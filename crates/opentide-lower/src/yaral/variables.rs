@@ -19,7 +19,6 @@
 //! part reads. Which variables are set apart is said too ([`is_apart_name`]).
 //!
 //! Verus: pending #5246
-
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(verus_keep_ghost)]
@@ -1210,8 +1209,10 @@ pub(super) open spec fn reads_of_name(parts: Seq<Part>, name: Text) -> nat
 /// Whether a definition can have a value without any event of its variable: every input of the
 /// variable may be absent, and what it is defined by needs events, none of them of those inputs.
 pub(super) open spec fn defines_apart(l: Lowering, side: Side) -> bool {
-    l.placeholders.at(side.name@) matches Some(found) && all_lack(l, found) && (exists|of: Set<usize>|
-        #[trigger] is_need(l, *side.other, of)) && (forall|of: Set<usize>| #[trigger]
+    l.placeholders.at(side.name@) matches Some(found) && all_lack(l, found) && (exists|
+        of: Set<usize>,
+    | #[trigger]
+        is_need(l, *side.other, of)) && (forall|of: Set<usize>| #[trigger]
         is_need(l, *side.other, of) ==> !of.subset_of(found.inputs@.to_set()))
 }
 
@@ -1362,7 +1363,6 @@ proof fn lemma_apart_has_side(l: Lowering, sides: Seq<Side>, name: Text, n: int)
 }
 
 } // verus!
-
 #[verus_verify]
 impl Placeholder {
     /// A variable that no input has.
@@ -1703,7 +1703,6 @@ proof fn lemma_from_side(a: Lowering, b: Lowering, sides: Seq<Side>, name: Text,
 }
 
 } // verus!
-
 /// The type and the zero value of a variable with those of another definition, and whether that
 /// changes them. The zero value is that of one of the two, and of one that there is.
 #[verus_spec(r =>
@@ -2017,7 +2016,6 @@ pub(super) open spec fn has_a_narrow_one(l: Lowering, names: Seq<Text>) -> bool 
 }
 
 } // verus!
-
 /// Whether each of some inputs is among others.
 #[verus_spec(r =>
     ensures
@@ -2267,12 +2265,12 @@ pub(super) open spec fn ordered_by(sections: Seq<Sorted>) -> Seq<Part>
 
 /// Every expression that reads or may read a variable, as the sections list them.
 pub(super) open spec fn query_parts(query: Query) -> Seq<Part> {
-    lines_said(query) + matched_by(query.matched@) + lists_of(query.dedup@) + lists_of(query.select@)
-        + ordered_by(query.order@)
+    lines_said(query) + matched_by(query.matched@) + lists_of(query.dedup@) + lists_of(
+        query.select@,
+    ) + ordered_by(query.order@)
 }
 
 } // verus!
-
 /// The lesser of two, or the one that there is.
 #[verus_spec(r =>
     ensures

@@ -203,7 +203,12 @@ pub(super) proof fn lemma_field_worth(w: World, of: Term, at: Scope, name: Text,
     ensures
         worth(w, of, at, v),
 {
-    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, at, v) by {}
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {}
 }
 
 /// The sum of a time and half a microsecond.
@@ -331,7 +336,14 @@ pub(super) proof fn lemma_cut(
 
 /// What the module's `bin` of that width and origin gives.
 #[verifier::spinoff_prover]
-proof fn lemma_binned(w: World, f: means::Function, x: means::Term, o: means::Term, at: Scope, v: Value)
+proof fn lemma_binned(
+    w: World,
+    f: means::Function,
+    x: means::Term,
+    o: means::Term,
+    at: Scope,
+    v: Value,
+)
     requires
         f matches means::Function::Bin { width, origin } && (width == means::Choice::Set(
             Value::Duration(1_000),
@@ -399,7 +411,12 @@ pub(super) proof fn lemma_either(
     ensures
         worth(w, r, at, v),
 {
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, v) by {
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
         let open = x->Open_0;
         lemma_open_term_taken(w, open, at, v);
     }
@@ -448,8 +465,8 @@ pub(super) open spec fn is_shared_open(l: Lowering, r: Predicate, name: Text) ->
 // ---- The second aggregate of a function
 /// Whether the second argument of a function says to leave zeros out.
 pub(super) open spec fn skips_zeros(name: Text, args: Seq<(Option<&str>, &Part)>) -> bool {
-    (name == "window.avg"@ || name == "window.median"@ || name == "window.range"@) && args.len() == 2
-        && args[1].1.is == Kind::Bool(true)
+    (name == "window.avg"@ || name == "window.median"@ || name == "window.range"@) && args.len()
+        == 2 && args[1].1.is == Kind::Bool(true)
 }
 
 /// Whether a condition asks both of two.
@@ -599,12 +616,7 @@ pub(super) proof fn lemma_beside(
 }
 
 /// Whether an aggregate is the value just past half of the ranks, by nearest rank.
-pub(super) open spec fn is_past_half(
-    agg: Agg,
-    of: Term,
-    half: Json,
-    by: Choice<Method>,
-) -> bool {
+pub(super) open spec fn is_past_half(agg: Agg, of: Term, half: Json, by: Choice<Method>) -> bool {
     &&& agg == Agg::Percentile(of, half, by)
     &&& half.kind == opentide_mir::Kind::Real(PAST_HALF)
     &&& by.formal() == Method::Nearest.formal()
@@ -639,6 +651,7 @@ pub(super) proof fn lemma_second_aside(
             if kept_sets(was, sets) && owned(was, read) && !all_tables(was, read) {
                 assert(is_left_out(was, p, base, read));
                 let (why, always, other) = choose|why: Unknown, always: Predicate, other: Predicate|
+
                     #![trigger is_open_of(p, why, always, other)]
                     {
                         &&& is_open_of(p, why, always, other)
@@ -670,13 +683,11 @@ proof fn lemma_sides_aside(
     ensures
         left_sides(is, other, total, read),
 {
-    assert forall|row: Record| #[trigger] has_one_of(is, row, read) == has_one_of(was, row, read) by {
+    assert forall|row: Record| #[trigger]
+        has_one_of(is, row, read) == has_one_of(was, row, read) by {
         assert(may_miss(is, read) == may_miss(was, read));
-        assert forall|i: usize| #[trigger] has_event(is, row, i as int) == has_event(
-            was,
-            row,
-            i as int,
-        ) by {}
+        assert forall|i: usize| #[trigger]
+            has_event(is, row, i as int) == has_event(was, row, i as int) by {}
         assert(has_some(is, row, read) == has_some(was, row, read));
     }
     match get(total, "of"@) {
@@ -734,8 +745,13 @@ pub(super) proof fn lemma_read_from(
             lemma_grows_on(was, taken, is);
             assert forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(is, Level::Above, q, w, s), meant(q, part, depth, None)]
-                fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, part, depth)
-                    implies worth(w, of, s, meant(q, part, depth, None)) by {
+                fits(is, Level::Above, q, w, s) && ready(
+                    was,
+                    Level::Above,
+                    q,
+                    part,
+                    depth,
+                ) implies worth(w, of, s, meant(q, part, depth, None)) by {
                 lemma_same_ready(was, taken, Level::Above, q, part, depth);
             }
         }
@@ -875,7 +891,8 @@ pub(super) open spec fn reads_range(
     made: formal::Json,
     depth: nat,
 ) -> bool {
-    exists|other: Term| #![trigger is_range_of(r, column, ignores, other)]
+    exists|other: Term|
+        #![trigger is_range_of(r, column, ignores, other)]
         adds_greatest(was, is, args, other, made, depth) && is_range_of(r, column, ignores, other)
 }
 
@@ -891,7 +908,8 @@ pub(super) open spec fn reads_median(
     made: formal::Json,
     depth: nat,
 ) -> bool {
-    exists|other: Term| #![trigger is_median_of(r, column, ignores, other)]
+    exists|other: Term|
+        #![trigger is_median_of(r, column, ignores, other)]
         adds_upper_median(was, is, args, other, made, depth) && is_median_of(
             r,
             column,
@@ -989,7 +1007,12 @@ pub(super) proof fn lemma_coalesce_two(
     };
     letters!["coalesce" "empty" "call" "args"];
     lemma_calls("coalesce"@, each(args));
-    assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, at, v) by {
+    assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(
+        w,
+        t,
+        at,
+        v,
+    ) by {
         let deep = lemma_called(r.formal(), "coalesce"@, each(args), t);
         reveal(form::function_form);
         reveal(form::coalesce_form);
@@ -1010,12 +1033,7 @@ pub(super) proof fn lemma_coalesce_two(
     }
 }
 
-proof fn lemma_first_of_two(
-    e: Env,
-    x: Value,
-    y: Value,
-    inner: spec_fn(int, Value) -> Fate<Value>,
-)
+proof fn lemma_first_of_two(e: Env, x: Value, y: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
         !(y is Missing),
     ensures
@@ -1073,7 +1091,12 @@ pub(super) proof fn lemma_listed_two(
     let v = Value::List(present(seq![x, y]));
     letters!["list" "call" "args"];
     lemma_calls("list"@, each(args));
-    assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, at, v) by {
+    assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(
+        w,
+        t,
+        at,
+        v,
+    ) by {
         let deep = lemma_called(r.formal(), "list"@, each(args), t);
         reveal(form::function_form);
         let f = t->Call_0;
@@ -1300,7 +1323,12 @@ pub(super) open spec fn worth_json(w: World, j: formal::Json, at: Scope, v: Valu
 }
 
 /// Whether a predicate is one of two that is open under a name.
-pub(super) open spec fn is_open_of(r: Predicate, why: Unknown, one: Predicate, other: Predicate) -> bool {
+pub(super) open spec fn is_open_of(
+    r: Predicate,
+    why: Unknown,
+    one: Predicate,
+    other: Predicate,
+) -> bool {
     forall|p: means::Predicate| #[trigger]
         says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(
             of,
@@ -1417,9 +1445,8 @@ pub(super) proof fn lemma_each_shared(
         forall|i: usize| #[trigger] all.contains(i) <==> inputs.contains(i),
         sets.len() == inputs.len(),
         forall|k: int|
-            0 <= k < sets.len() ==> btree_set_inv(#[trigger] &sets[k]) && sets[k]@ == Set::empty().insert(
-                inputs[k],
-            ),
+            0 <= k < sets.len() ==> btree_set_inv(#[trigger] &sets[k]) && sets[k]@
+                == Set::empty().insert(inputs[k]),
     ensures
         have_ids(l, sets),
         forall|row: Record| #[trigger] all_have(l, row, sets) == shared_there(l, row, name),
@@ -1445,7 +1472,8 @@ pub(super) proof fn lemma_each_shared(
             }
         }
         if shared_there(l, row, name) {
-            assert forall|k: int| 0 <= k < sets.len() && may_miss(l, (#[trigger] sets[k])@) implies has_some(
+            assert forall|k: int|
+                0 <= k < sets.len() && may_miss(l, (#[trigger] sets[k])@) implies has_some(
                 l,
                 row,
                 sets[k]@,
@@ -1473,7 +1501,8 @@ pub(super) proof fn lemma_one_set(l: Lowering, sets: Seq<BTreeSet<usize>>)
         have_ids(l, sets),
         forall|row: Record| #[trigger] all_have(l, row, sets) == has_one_of(l, row, sets[0]@),
 {
-    assert forall|row: Record| #[trigger] all_have(l, row, sets) == has_one_of(l, row, sets[0]@) by {
+    assert forall|row: Record| #[trigger]
+        all_have(l, row, sets) == has_one_of(l, row, sets[0]@) by {
         if all_have(l, row, sets) {
             assert(may_miss(l, sets[0]@) ==> has_some(l, row, sets[0]@));
         }
@@ -1489,7 +1518,12 @@ pub(super) proof fn lemma_always(w: World, r: Predicate, of: Predicate, at: Scop
     ensures
         true_when(w, r, at, true),
 {
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, true) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        true,
+    ) by {
         lemma_dressed(r.formal(), of.formal(), p);
         lemma_literal_tells(w, Truth::True, at);
     }

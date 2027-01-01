@@ -5,7 +5,6 @@
 //! built as `page` and `shows` ask.
 //!
 //! Verus: proved in #5246
-
 use opentide_core::ByteSpan;
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -383,7 +382,6 @@ pub(super) open spec fn option_said(options: Seq<Setting>, name: Text) -> Option
 }
 
 } // verus!
-
 verus! {
 
 /// No fewer than no options are unknown.
@@ -420,7 +418,6 @@ pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
 }
 
 } // verus!
-
 /// `write_row`, in any case of its letters.
 #[verus_verify]
 #[verus_spec(r =>
@@ -2764,8 +2761,8 @@ verus! {
 
 /// Whether the parts have columns of which no two have one name.
 pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
-    exists|columns: Seq<Seq<char>>|
-        #[trigger] columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
+    exists|columns: Seq<Seq<char>>| #[trigger]
+        columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
             0 <= k < of.len() ==> names_column(l, of[k], #[trigger] columns[k])
 }
 
@@ -2787,8 +2784,8 @@ pub(super) open spec fn is_left(l: Lowering, e: Part, left: Left) -> bool {
         Left::Whole(input, name) => {
             &&& e.is is Field || e.is is Column
             &&& 0 <= input < l.inputs@.len()
-            &&& e.is matches Kind::Field(path) ==> located(l, path) matches Some((at, said))
-                && at == input && (name == written_as(said) || exists|
+            &&& e.is matches Kind::Field(path) ==> located(l, path) matches Some((at, said)) && at
+                == input && (name == written_as(said) || exists|
                 typed: Seq<Step>,
                 whole: fields::Path,
             |
@@ -2813,7 +2810,8 @@ pub(super) open spec fn is_left(l: Lowering, e: Part, left: Left) -> bool {
 
 /// Whether each part lists what is said of it.
 pub(super) open spec fn all_left(l: Lowering, of: Seq<Part>, left: Seq<Left>) -> bool {
-    left.len() == of.len() && forall|k: int| 0 <= k < of.len() ==> is_left(l, of[k], #[trigger] left[k])
+    left.len() == of.len() && forall|k: int|
+        0 <= k < of.len() ==> is_left(l, of[k], #[trigger] left[k])
 }
 
 /// Whether a part lists a column by this name.
@@ -2857,13 +2855,13 @@ pub(super) open spec fn names_left(l: Lowering, left: Seq<Left>, name: Text) -> 
 /// Whether a name is that of a column which a search returns whatever it lists
 /// (`Lowering::mandatory`).
 pub(super) open spec fn is_mandatory_name(l: Lowering, name: Text) -> bool {
-    exists|n: int| #[trigger] only_own(l, n) && (l.inputs@[n].source is Events && name
-        == carried_name(l, n, "metadata.enrichment_state"@) || l.inputs@[n].source is Graph && (name
-        == carried_name(l, n, "metadata.entity_type"@) || name == carried_name(
-        l,
-        n,
-        "metadata.interval.start_time"@,
-    )))
+    exists|n: int| #[trigger]
+        only_own(l, n) && (l.inputs@[n].source is Events && name == carried_name(
+            l,
+            n,
+            "metadata.enrichment_state"@,
+        ) || l.inputs@[n].source is Graph && (name == carried_name(l, n, "metadata.entity_type"@)
+            || name == carried_name(l, n, "metadata.interval.start_time"@)))
 }
 
 /// The names of a list with one more.
@@ -2872,8 +2870,8 @@ proof fn lemma_listed_push(was: Seq<String>, is: Seq<String>)
         is.len() == was.len() + 1,
         is.take(was.len() as int) == was,
     ensures
-        forall|name: Text| #[trigger] is_listed(is, name) <==> is_listed(was, name) || name
-            == is.last()@,
+        forall|name: Text| #[trigger]
+            is_listed(is, name) <==> is_listed(was, name) || name == is.last()@,
 {
     assert forall|name: Text| #[trigger] is_listed(is, name) implies is_listed(was, name) || name
         == is.last()@ by {
@@ -2882,10 +2880,8 @@ proof fn lemma_listed_push(was: Seq<String>, is: Seq<String>)
             assert(is.take(was.len() as int)[k] == is[k]);
         }
     }
-    assert forall|name: Text| is_listed(was, name) || name == is.last()@ implies #[trigger] is_listed(
-        is,
-        name,
-    ) by {
+    assert forall|name: Text|
+        is_listed(was, name) || name == is.last()@ implies #[trigger] is_listed(is, name) by {
         if is_listed(was, name) {
             let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k])@ == name;
             assert(is.take(was.len() as int)[k] == is[k]);
@@ -2898,18 +2894,18 @@ proof fn lemma_listed_push(was: Seq<String>, is: Seq<String>)
 /// What one part more lists.
 proof fn lemma_left_more(left: Seq<Left>, more: Left)
     ensures
-        forall|name: Text| #[trigger] has_name_left(left.push(more), name) <==> has_name_left(
-            left,
-            name,
-        ) || more == Left::Name(name),
-        forall|i: int, w: Text| #[trigger] has_whole_left(left.push(more), i, w)
-            <==> has_whole_left(left, i, w) || more == Left::Whole(i, w),
+        forall|name: Text| #[trigger]
+            has_name_left(left.push(more), name) <==> has_name_left(left, name) || more
+                == Left::Name(name),
+        forall|i: int, w: Text| #[trigger]
+            has_whole_left(left.push(more), i, w) <==> has_whole_left(left, i, w) || more
+                == Left::Whole(i, w),
 {
     let all = left.push(more);
     assert(all[left.len() as int] == more);
     assert forall|k: int| 0 <= k < left.len() implies #[trigger] all[k] == left[k] by {}
-    assert forall|name: Text| #[trigger] has_name_left(all, name) <==> has_name_left(left, name)
-        || more == Left::Name(name) by {
+    assert forall|name: Text| #[trigger]
+        has_name_left(all, name) <==> has_name_left(left, name) || more == Left::Name(name) by {
         if has_name_left(all, name) {
             let k = choose|k: int| 0 <= k < all.len() && #[trigger] all[k] == Left::Name(name);
             if k < left.len() {
@@ -2921,8 +2917,8 @@ proof fn lemma_left_more(left: Seq<Left>, more: Left)
             assert(all[k] == left[k]);
         }
     }
-    assert forall|i: int, w: Text| #[trigger] has_whole_left(all, i, w) <==> has_whole_left(left, i, w)
-        || more == Left::Whole(i, w) by {
+    assert forall|i: int, w: Text| #[trigger]
+        has_whole_left(all, i, w) <==> has_whole_left(left, i, w) || more == Left::Whole(i, w) by {
         if has_whole_left(all, i, w) {
             let k = choose|k: int| 0 <= k < all.len() && #[trigger] all[k] == Left::Whole(i, w);
             if k < left.len() {
@@ -2962,28 +2958,26 @@ proof fn lemma_among_more(
     more: String,
 )
     ensures
-        forall|name: Text| #[trigger] part_among(l, left, input, columns.push(more), name)
-            <==> part_among(l, left, input, columns, name) || (more@ != placeless(more@, false)
-            && has_whole_left(left, input, placeless(more@, false)) && name == carried_name(
-            l,
-            input,
-            more@,
-        )),
+        forall|name: Text| #[trigger]
+            part_among(l, left, input, columns.push(more), name) <==> part_among(
+                l,
+                left,
+                input,
+                columns,
+                name,
+            ) || (more@ != placeless(more@, false) && has_whole_left(
+                left,
+                input,
+                placeless(more@, false),
+            ) && name == carried_name(l, input, more@)),
 {
     let all = columns.push(more);
     assert(all[columns.len() as int] == more);
     assert forall|c: int| 0 <= c < columns.len() implies #[trigger] all[c] == columns[c] by {}
-    assert forall|name: Text| #[trigger] part_among(l, left, input, all, name) <==> part_among(
-        l,
-        left,
-        input,
-        columns,
-        name,
-    ) || (more@ != placeless(more@, false) && has_whole_left(
-        left,
-        input,
-        placeless(more@, false),
-    ) && name == carried_name(l, input, more@)) by {
+    assert forall|name: Text| #[trigger]
+        part_among(l, left, input, all, name) <==> part_among(l, left, input, columns, name) || (
+        more@ != placeless(more@, false) && has_whole_left(left, input, placeless(more@, false))
+            && name == carried_name(l, input, more@)) by {
         if part_among(l, left, input, all, name) {
             let c = choose|c: int|
                 0 <= c < all.len() && (#[trigger] all[c])@ != placeless(all[c]@, false)
@@ -3009,12 +3003,9 @@ proof fn lemma_below_more(l: Lowering, left: Seq<Left>, input: int, columns: Seq
         0 <= input < l.inputs@.len(),
         forall|name: Text| #[trigger] l.inputs@[input].sets(name) <==> is_listed(columns, name),
     ensures
-        forall|name: Text| #[trigger] part_below(l, left, input + 1, name) <==> part_below(
-            l,
-            left,
-            input,
-            name,
-        ) || part_among(l, left, input, columns, name),
+        forall|name: Text| #[trigger]
+            part_below(l, left, input + 1, name) <==> part_below(l, left, input, name)
+                || part_among(l, left, input, columns, name),
 {
     assert forall|name: Text| #[trigger] part_below(l, left, input + 1, name) implies part_below(
         l,
@@ -3038,13 +3029,14 @@ proof fn lemma_below_more(l: Lowering, left: Seq<Left>, input: int, columns: Seq
             assert(columns[c]@ == column);
         }
     }
-    assert forall|name: Text| part_below(l, left, input, name) || part_among(
-        l,
-        left,
-        input,
-        columns,
-        name,
-    ) implies #[trigger] part_below(l, left, input + 1, name) by {
+    assert forall|name: Text|
+        part_below(l, left, input, name) || part_among(
+            l,
+            left,
+            input,
+            columns,
+            name,
+        ) implies #[trigger] part_below(l, left, input + 1, name) by {
         if part_below(l, left, input, name) {
             let (i, column) = choose|i: int, column: Text|
                 0 <= i < input && #[trigger] l.inputs@[i].sets(column) && column != placeless(
@@ -3081,7 +3073,9 @@ proof fn lemma_whole_more(
         forall|w: Text| #[trigger] wholes.has(w) <==> has_whole_left(left, input, w),
         forall|w: Text| #[trigger] wholes.has(w) == is_listed(listed, w),
     ensures
-        whole_below(l, left, input + 1, name) <==> whole_below(l, left, input, name) || exists|m: int|
+        whole_below(l, left, input + 1, name) <==> whole_below(l, left, input, name) || exists|
+            m: int,
+        |
             0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@),
 {
     if whole_below(l, left, input + 1, name) {
@@ -3106,8 +3100,10 @@ proof fn lemma_whole_more(
             );
         assert(has_whole_left(left, i, path));
     }
-    if exists|m: int| 0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@) {
-        let m = choose|m: int| 0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@);
+    if exists|m: int|
+        0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@) {
+        let m = choose|m: int|
+            0 <= m < listed.len() && name == carried_name(l, input, (#[trigger] listed[m])@);
         assert(is_listed(listed, listed[m]@));
         assert(wholes.has(listed[m]@));
         assert(has_whole_left(left, input, listed[m]@));
@@ -3118,7 +3114,8 @@ proof fn lemma_whole_more(
 proof fn lemma_mandatory_names(l: Lowering, input: int, kept: Seq<&str>, gone: Seq<String>)
     requires
         gone.len() == kept.len(),
-        forall|m: int| 0 <= m < kept.len() ==> (#[trigger] gone[m])@ == carried_name(l, input, kept[m]@),
+        forall|m: int|
+            0 <= m < kept.len() ==> (#[trigger] gone[m])@ == carried_name(l, input, kept[m]@),
         forall|k: int| 0 <= k < kept.len() ==> is_kept_field(#[trigger] kept[k]@),
         kept.len() > 0 ==> 0 <= input < l.inputs@.len() && (l.inputs@[input].source is Events
             || l.inputs@[input].source is Graph) && (forall|k: int|
@@ -3131,7 +3128,10 @@ proof fn lemma_mandatory_names(l: Lowering, input: int, kept: Seq<&str>, gone: S
     ensures
         forall|name: Text| #[trigger] is_listed(gone, name) <==> is_mandatory_name(l, name),
 {
-    assert forall|name: Text| #[trigger] is_listed(gone, name) implies is_mandatory_name(l, name) by {
+    assert forall|name: Text| #[trigger] is_listed(gone, name) implies is_mandatory_name(
+        l,
+        name,
+    ) by {
         let m = choose|m: int| 0 <= m < gone.len() && (#[trigger] gone[m])@ == name;
         assert(only_own(l, input));
         if l.inputs@[input].source is Events {
@@ -3140,14 +3140,20 @@ proof fn lemma_mandatory_names(l: Lowering, input: int, kept: Seq<&str>, gone: S
             assert(m == 0 || m == 1);
         }
     }
-    assert forall|name: Text| #[trigger] is_mandatory_name(l, name) implies is_listed(gone, name) by {
-        let n = choose|n: int| #[trigger] only_own(l, n) && (l.inputs@[n].source is Events && name
-            == carried_name(l, n, "metadata.enrichment_state"@) || l.inputs@[n].source is Graph && (
-        name == carried_name(l, n, "metadata.entity_type"@) || name == carried_name(
-            l,
-            n,
-            "metadata.interval.start_time"@,
-        )));
+    assert forall|name: Text| #[trigger] is_mandatory_name(l, name) implies is_listed(
+        gone,
+        name,
+    ) by {
+        let n = choose|n: int| #[trigger]
+            only_own(l, n) && (l.inputs@[n].source is Events && name == carried_name(
+                l,
+                n,
+                "metadata.enrichment_state"@,
+            ) || l.inputs@[n].source is Graph && (name == carried_name(
+                l,
+                n,
+                "metadata.entity_type"@,
+            ) || name == carried_name(l, n, "metadata.interval.start_time"@)));
         if l.inputs@[n].source is Events || name == carried_name(l, n, "metadata.entity_type"@) {
             assert(gone[0]@ == name);
         } else {
@@ -3166,17 +3172,22 @@ pub(super) open spec fn ctx_of(grouped: bool) -> Ctx {
 }
 
 /// The steps of `select` and `unselect`: none, as in a stage, or one for each section.
-pub(super) open spec fn shown_steps(staged: bool, parts: Query, shown: Seq<(After, ByteSpan)>) -> bool {
+pub(super) open spec fn shown_steps(
+    staged: bool,
+    parts: Query,
+    shown: Seq<(After, ByteSpan)>,
+) -> bool {
     &&& shown.len() == if staged {
         0int
     } else {
         (parts.select@.len() + parts.unselect@.len()) as int
     }
-    &&& forall|k: int| 0 <= k < shown.len() ==> if k < parts.select@.len() {
-        (#[trigger] shown[k]).0 is Select
-    } else {
-        shown[k].0 is Unselect
-    }
+    &&& forall|k: int|
+        0 <= k < shown.len() ==> if k < parts.select@.len() {
+            (#[trigger] shown[k]).0 is Select
+        } else {
+            shown[k].0 is Unselect
+        }
 }
 
 /// Whether the steps after the rows of a query are, section by section, what it says: those
@@ -3203,8 +3214,8 @@ pub(super) open spec fn in_sections(
     &&& forall|k: int| 0 <= k < dedup.len() ==> (#[trigger] dedup[k]).0 is Keep
     &&& proved_in(first) && parts.dedup@.len() == 1 && parts.dedup@[0].of@.len() > 0
         && list_covered(parts.dedup@[0].of@) && no_repeated_key(first, ctx, parts.dedup@[0].of@)
-        ==> dedup.len() == 1 && exists|then: Lowering|
-        #[trigger] dedup_step(first, then, ctx, parts.dedup@[0].of@, dedup[0].0)
+        ==> dedup.len() == 1 && exists|then: Lowering| #[trigger]
+        dedup_step(first, then, ctx, parts.dedup@[0].of@, dedup[0].0)
     &&& copies == (asked.search && asked.rows && exists|i: int|
         0 <= i < asked.inputs@.len() && #[trigger] asked.inputs@[i].unnests_some())
     &&& call_ensures(Lowering::copies, (&asked,), copies)
@@ -3218,8 +3229,8 @@ pub(super) open spec fn in_sections(
     &&& sorted.len() == parts.limit@.len()
     &&& forall|k: int| 0 <= k < sorted.len() ==> (#[trigger] sorted[k]).0 is Keep
     &&& export.len() == parts.export@.len()
-    &&& forall|k: int| 0 <= k < export.len() ==> (#[trigger] export[k]).0 is Export
-        || export[k].0 is Write
+    &&& forall|k: int|
+        0 <= k < export.len() ==> (#[trigger] export[k]).0 is Export || export[k].0 is Write
     &&& exists|staged: bool| #[trigger] shown_steps(staged, parts, shown)
     &&& options.len() == unknown + if held {
         1int
@@ -3262,8 +3273,8 @@ pub(super) open spec fn said_above(
             &&& joined.len() == raw.len()
             &&& forall|k: int| 0 <= k < raw.len() ==> joined_said(l, raw[k], #[trigger] joined[k])
             &&& parts.select@.len() > 0 ==> r == joined
-            &&& parts.select@.len() == 0 ==> exists|own: Option<usize>, at: ByteSpan|
-                #[trigger] alone_said(l, own, at, joined, r)
+            &&& parts.select@.len() == 0 ==> exists|own: Option<usize>, at: ByteSpan| #[trigger]
+                alone_said(l, own, at, joined, r)
         }
 }
 
@@ -3291,7 +3302,19 @@ pub(super) open spec fn tail_gives(
         #![trigger in_sections(first, parts, grouped, asked, copies, dedup, once, sorted, export, shown, options)]
         {
             let raw = dedup + once + sorted + export + shown + options;
-            &&& in_sections(first, parts, grouped, asked, copies, dedup, once, sorted, export, shown, options)
+            &&& in_sections(
+                first,
+                parts,
+                grouped,
+                asked,
+                copies,
+                dedup,
+                once,
+                sorted,
+                export,
+                shown,
+                options,
+            )
             &&& grouped ==> r == raw
             &&& !grouped ==> said_above(l, parts, raw, r)
         }
@@ -3382,7 +3405,11 @@ pub(super) open spec fn last_unselect(steps: Seq<(After, ByteSpan)>) -> Option<(
 }
 
 /// Whether an `unselect` of the steps lists a column that goes by this name without `prefix`.
-pub(super) open spec fn bare_listed(steps: Seq<(After, ByteSpan)>, prefix: Text, name: Text) -> bool {
+pub(super) open spec fn bare_listed(
+    steps: Seq<(After, ByteSpan)>,
+    prefix: Text,
+    name: Text,
+) -> bool {
     exists|k: int| 0 <= k < steps.len() && #[trigger] lists_bare(steps[k].0, prefix, name)
 }
 
@@ -3425,27 +3452,27 @@ pub(super) open spec fn shown_as_one(
                 None => is_first_box(was, place) && span == at,
             }
             &&& unders.len() == l.inputs@.len()
-            &&& forall|n: int| 0 <= n < unders.len() ==> call_ensures(
-                Lowering::under_name,
-                (&l, n as usize, at),
-                #[trigger] unders[n],
-            )
-            &&& forall|name: Text| #[trigger] is_listed(names@, name) <==> bare_listed(
-                was,
-                above(l.inputs@[own], Seq::empty()),
-                name,
-            ) || named_under(l, own, unders, name)
+            &&& forall|n: int|
+                0 <= n < unders.len() ==> call_ensures(
+                    Lowering::under_name,
+                    (&l, n as usize, at),
+                    #[trigger] unders[n],
+                )
+            &&& forall|name: Text| #[trigger]
+                is_listed(names@, name) <==> bare_listed(
+                    was,
+                    above(l.inputs@[own], Seq::empty()),
+                    name,
+                ) || named_under(l, own, unders, name)
         }
 }
 
 /// What one step more lists.
 proof fn lemma_bare_more(steps: Seq<(After, ByteSpan)>, more: (After, ByteSpan), prefix: Text)
     ensures
-        forall|name: Text| #[trigger] bare_listed(steps.push(more), prefix, name) <==> bare_listed(
-            steps,
-            prefix,
-            name,
-        ) || lists_bare(more.0, prefix, name),
+        forall|name: Text| #[trigger]
+            bare_listed(steps.push(more), prefix, name) <==> bare_listed(steps, prefix, name)
+                || lists_bare(more.0, prefix, name),
 {
     let all = steps.push(more);
     assert forall|name: Text| #[trigger] bare_listed(all, prefix, name) implies bare_listed(
@@ -3458,10 +3485,15 @@ proof fn lemma_bare_more(steps: Seq<(After, ByteSpan)>, more: (After, ByteSpan),
             assert(steps[k] == all[k]);
         }
     }
-    assert forall|name: Text| bare_listed(steps, prefix, name) || lists_bare(more.0, prefix, name)
-        implies #[trigger] bare_listed(all, prefix, name) by {
+    assert forall|name: Text|
+        bare_listed(steps, prefix, name) || lists_bare(
+            more.0,
+            prefix,
+            name,
+        ) implies #[trigger] bare_listed(all, prefix, name) by {
         if bare_listed(steps, prefix, name) {
-            let k = choose|k: int| 0 <= k < steps.len() && #[trigger] lists_bare(steps[k].0, prefix, name);
+            let k = choose|k: int|
+                0 <= k < steps.len() && #[trigger] lists_bare(steps[k].0, prefix, name);
             assert(all[k] == steps[k]);
         } else {
             assert(all[steps.len() as int] == more);
@@ -3477,14 +3509,11 @@ proof fn lemma_under_more(
     more: Vec<(String, Term)>,
 )
     ensures
-        forall|name: Text| #[trigger] named_under(l, own, unders.push(more), name) <==> named_under(
-            l,
-            own,
-            unders,
-            name,
-        ) || exists|m: int|
-            0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (unders.len() == own || name
-                == above(l.inputs@[unders.len() as int], ROW@)),
+        forall|name: Text| #[trigger]
+            named_under(l, own, unders.push(more), name) <==> named_under(l, own, unders, name)
+                || exists|m: int|
+                0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (unders.len() == own
+                    || name == above(l.inputs@[unders.len() as int], ROW@)),
 {
     let all = unders.push(more);
     let last = unders.len() as int;
@@ -3507,11 +3536,15 @@ proof fn lemma_under_more(
             assert(more@[k].0@ == name);
         }
     }
-    assert forall|name: Text| named_under(l, own, unders, name) || (exists|m: int|
-        0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (last == own || name == above(
-            l.inputs@[last],
-            ROW@,
-        ))) implies #[trigger] named_under(l, own, all, name) by {
+    assert forall|name: Text|
+        named_under(l, own, unders, name) || (exists|m: int|
+            0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (last == own || name
+                == above(l.inputs@[last], ROW@))) implies #[trigger] named_under(
+        l,
+        own,
+        all,
+        name,
+    ) by {
         if named_under(l, own, unders, name) {
             let (i, k) = choose|i: int, k: int|
                 0 <= i < unders.len() && 0 <= k < unders[i]@.len() && (#[trigger] unders[i]@[k]).0@
@@ -3531,16 +3564,20 @@ proof fn lemma_under_more(
 pub(super) open spec fn contained(l: Lowering, e: Part, held: bool) -> bool {
     if held {
         &&& e.is is Field || e.is is Column
-        &&& e.is matches Kind::Field(path) ==> (located(l, path) matches Some((input, said))
-            && !(l.inputs@[input].source is Stage || l.inputs@[input].source is Table)
-            && exists|typed: Seq<Step>, whole: fields::Path|
+        &&& e.is matches Kind::Field(path) ==> (located(l, path) matches Some((input, said)) && !(
+        l.inputs@[input].source is Stage || l.inputs@[input].source is Table) && exists|
+            typed: Seq<Step>,
+            whole: fields::Path,
+        |
             #![trigger all_said(typed), reads_part(typed, whole)]
             all_said(typed) == said && is_whole_of(l.inputs@[input].source, typed, whole)
                 && reads_part(typed, whole))
     } else {
         e.is matches Kind::Field(path) ==> (located(l, path) matches Some((input, said))
-            ==> l.inputs@[input].source is Stage || l.inputs@[input].source is Table
-            || exists|typed: Seq<Step>, whole: fields::Path|
+            ==> l.inputs@[input].source is Stage || l.inputs@[input].source is Table || exists|
+            typed: Seq<Step>,
+            whole: fields::Path,
+        |
             #![trigger all_said(typed), reads_part(typed, whole)]
             all_said(typed) == said && is_whole_of(l.inputs@[input].source, typed, whole)
                 && !reads_part(typed, whole))
@@ -3615,7 +3652,10 @@ proof fn lemma_sent_within(lines: Seq<Line>, n: int)
         0 <= n <= lines.len(),
     ensures
         sent(lines.take(n)).len() <= sent(lines).len(),
-        forall|k: int| 0 <= k < sent(lines.take(n)).len() ==> #[trigger] sent(lines)[k] == sent(lines.take(n))[k],
+        forall|k: int|
+            0 <= k < sent(lines.take(n)).len() ==> #[trigger] sent(lines)[k] == sent(
+                lines.take(n),
+            )[k],
     decreases lines.len(),
 {
     if n == lines.len() {
@@ -3633,7 +3673,10 @@ proof fn lemma_valued_within(args: Seq<opentide_yaral::reading::Argument>, n: in
         0 <= n <= args.len(),
     ensures
         values_of(args.take(n)).len() <= values_of(args).len(),
-        forall|k: int| 0 <= k < values_of(args.take(n)).len() ==> #[trigger] values_of(args)[k] == values_of(args.take(n))[k],
+        forall|k: int|
+            0 <= k < values_of(args.take(n)).len() ==> #[trigger] values_of(args)[k] == values_of(
+                args.take(n),
+            )[k],
     decreases args.len(),
 {
     if n == args.len() {
@@ -3642,7 +3685,8 @@ proof fn lemma_valued_within(args: Seq<opentide_yaral::reading::Argument>, n: in
         let rest = args.drop_last();
         lemma_valued_within(rest, n);
         assert(rest.take(n) =~= args.take(n));
-        assert forall|k: int| 0 <= k < values_of(rest).len() implies #[trigger] values_of(args)[k] == values_of(rest)[k] by {
+        assert forall|k: int| 0 <= k < values_of(rest).len() implies #[trigger] values_of(args)[k]
+            == values_of(rest)[k] by {
             if args.last().value is Some {
                 assert(valued(args) == valued(rest).push(args.last()));
             }
@@ -3684,8 +3728,8 @@ pub(super) open spec fn root_of_source(source: Source) -> fields::Root {
 /// Whether a path is that of the whole that holds what `typed` reads: the names before the
 /// first key, typed by the catalogue.
 pub(super) open spec fn is_whole_of(source: Source, typed: Seq<Step>, whole: fields::Path) -> bool {
-    exists|raw: Seq<Raw>|
-        #[trigger] names_raw(raw, names_before_key(typed)) && all_said(whole.steps@) == walked(
+    exists|raw: Seq<Raw>| #[trigger]
+        names_raw(raw, names_before_key(typed)) && all_said(whole.steps@) == walked(
             meant(root_of_source(source)),
             raw,
         ).steps
@@ -3754,7 +3798,11 @@ pub(super) open spec fn made_by_join(l: Lowering, name: Text) -> bool {
 }
 
 /// What a step is once each write says which of its columns a join has made.
-pub(super) open spec fn joined_said(l: Lowering, was: (After, ByteSpan), is: (After, ByteSpan)) -> bool {
+pub(super) open spec fn joined_said(
+    l: Lowering,
+    was: (After, ByteSpan),
+    is: (After, ByteSpan),
+) -> bool {
     match was.0 {
         After::Write(table, set, joined) => is.1 == was.1 && (is.0 matches After::Write(t, s, j)
             && t == table && s == set && texts_of(j@) == texts_of(joined@) + names_of(set@).filter(
@@ -3787,13 +3835,21 @@ proof fn lemma_made_more(
     ensures
         forall|name: Text| #[trigger] is_listed(made, name) <==> made_below(l, input + 1, name),
 {
-    assert forall|name: Text| #[trigger] is_listed(made, name) implies made_below(l, input + 1, name) by {
+    assert forall|name: Text| #[trigger] is_listed(made, name) implies made_below(
+        l,
+        input + 1,
+        name,
+    ) by {
         let k = choose|k: int| 0 <= k < made.len() && (#[trigger] made[k])@ == name;
         if k < before.len() {
             assert(before[k]@ == name);
             assert(is_listed(before, name));
             let (i, column) = choose|i: int, column: Text|
-                0 <= i < input && #[trigger] l.inputs@[i].sets(column) && name == carried_name(l, i, column);
+                0 <= i < input && #[trigger] l.inputs@[i].sets(column) && name == carried_name(
+                    l,
+                    i,
+                    column,
+                );
             assert(l.inputs@[i].sets(column));
         } else {
             let c = k - before.len();
@@ -3803,9 +3859,16 @@ proof fn lemma_made_more(
             assert(l.inputs@[input].sets(columns[c]@));
         }
     }
-    assert forall|name: Text| #[trigger] made_below(l, input + 1, name) implies is_listed(made, name) by {
+    assert forall|name: Text| #[trigger] made_below(l, input + 1, name) implies is_listed(
+        made,
+        name,
+    ) by {
         let (i, column) = choose|i: int, column: Text|
-            0 <= i < input + 1 && #[trigger] l.inputs@[i].sets(column) && name == carried_name(l, i, column);
+            0 <= i < input + 1 && #[trigger] l.inputs@[i].sets(column) && name == carried_name(
+                l,
+                i,
+                column,
+            );
         if i < input {
             assert(made_below(l, input, name));
             assert(is_listed(before, name));
@@ -3856,7 +3919,6 @@ pub(super) open spec fn unknown_options(of: Seq<Setting>) -> int
 }
 
 } // verus!
-
 verus! {
 
 /// A text behind the `$`s that it starts with.
@@ -3871,7 +3933,6 @@ pub(super) open spec fn without_dollars(text: Seq<char>) -> Seq<char>
 }
 
 } // verus!
-
 /// The text of what is no field, as a column's name.
 #[verus_verify]
 #[verus_spec(r =>

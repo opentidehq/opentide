@@ -11,7 +11,6 @@
 //! count beside a literal asks for an event is what the meaning says (`lemma_leaf_forces`). What
 //! `match` lists (`field_paths`) and what the sections behind `condition` name (`variables_shown`)
 //! are said too.
-
 #[cfg(verus_keep_ghost)]
 use super::apart::stands_up;
 #[cfg(verus_keep_ghost)]
@@ -260,10 +259,7 @@ verus! {
 /// Whether a part of one of the first sections of lists reads a name.
 pub(super) open spec fn listed_reads(sections: Seq<Listed>, n: int, v: Text) -> bool {
     exists|s: int, k: int|
-        0 <= s < n && 0 <= k < sections[s].of@.len() && reads_name(
-            #[trigger] sections[s].of@[k],
-            v,
-        )
+        0 <= s < n && 0 <= k < sections[s].of@.len() && reads_name(#[trigger] sections[s].of@[k], v)
 }
 
 /// The same of the sections of `order`.
@@ -283,7 +279,6 @@ pub(super) open spec fn shown_reads(query: Query, staged: bool, v: Text) -> bool
 }
 
 } // verus!
-
 /// The event variables, tables and bare fields a part reads, in order.
 #[verus_spec(
     ensures
@@ -953,7 +948,6 @@ pub(super) open spec fn assembled<'a, 's, 'p>(
 }
 
 } // verus!
-
 #[verus_verify]
 impl<'a> Lowering<'a, '_> {
     /// Reads all of a query before its `outcome`.
@@ -1677,7 +1671,6 @@ pub(super) open spec fn match_lists(query: Query, of: Text, path: Text) -> bool 
 }
 
 } // verus!
-
 /// Whether another of some fields has the path of this one.
 #[verus_spec(
     requires
@@ -1708,7 +1701,6 @@ pub(super) open spec fn has_column_of(one: Matched) -> bool {
 }
 
 } // verus!
-
 /// Whether one of some names is this one.
 #[verus_spec(r =>
     ensures
@@ -1958,7 +1950,6 @@ pub(super) open spec fn are_sorted(
 }
 
 } // verus!
-
 /// Adds the lines that a part is.
 #[verus_spec(
     ensures
@@ -2094,7 +2085,6 @@ pub(super) proof fn lemma_leaf_forces(query: Query, part: Part, var: Text)
 }
 
 } // verus!
-
 verus! {
 
 /// Whether a query has no line that reads or says what to read.

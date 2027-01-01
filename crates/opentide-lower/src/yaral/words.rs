@@ -6,7 +6,6 @@
 //! list, where a value of one of them has the pattern or is in the list, and `!=` where
 //! none does ([`Lowering::word_among`]). The pattern has to find the same in two cases that
 //! fold its own source alike, and have no `(?i)`.
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -33,7 +32,9 @@ use super::compare::{sign_of, single};
 use super::each::{are_items, lemma_items};
 #[cfg(verus_keep_ghost)]
 use super::expr::{lemma_placed_true, lemma_placed_worth, lemma_still};
-use super::fields::{self, Raw, Zero};
+#[cfg(verus_keep_ghost)]
+use super::fields::Zero;
+use super::fields::{self, Raw};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     fits, grows, here, input_grows, input_of, lemma_fits_fewer, lemma_same_input, listing, located,
@@ -547,10 +548,7 @@ spec fn zeroed_among(q: Asked, of: Typing, sought: Among) -> spec_fn(Value) -> b
 
 /// Whether one of the values that steps lead to from an element is among what is sought.
 spec fn any_under(q: Asked, of: Typing, x: Value, under: Seq<Step>, sought: Among) -> bool {
-    some_hit(
-        reached(of, x, Seq::empty(), under),
-        zeroed_among(q, typed_after(of, under), sought),
-    )
+    some_hit(reached(of, x, Seq::empty(), under), zeroed_among(q, typed_after(of, under), sought))
 }
 
 /// The same at each element of a list.
@@ -601,14 +599,7 @@ proof fn lemma_any_one(q: Asked, of: Typing, x: Value, under: Seq<Step>, sought:
 }
 
 /// One of what names lead to is among it where one is from one element.
-proof fn lemma_any_through(
-    q: Asked,
-    of: Typing,
-    x: Value,
-    under: Seq<Step>,
-    k: int,
-    sought: Among,
-)
+proof fn lemma_any_through(q: Asked, of: Typing, x: Value, under: Seq<Step>, k: int, sought: Among)
     requires
         names_only(under),
         0 <= k < under.len(),
@@ -656,12 +647,8 @@ proof fn lemma_among_one(q: Asked, sought: Among)
         one(a) == one(b) implies among_of(q, sought)(a) == among_of(q, sought)(b) by {
         if let Among::Rows(within, rows, nocase) = sought {
             let case = letter_case(q, nocase);
-            assert forall|of: Value| #[trigger] member(within, a, of, case) == member(
-                within,
-                b,
-                of,
-                case,
-            ) by {}
+            assert forall|of: Value| #[trigger]
+                member(within, a, of, case) == member(within, b, of, case) by {}
             assert(found_among(q, within, a, rows.is, case) == found_among(
                 q,
                 within,
@@ -712,13 +699,7 @@ pub(super) open spec fn among_asked<'a>(expr: &'a Part) -> Option<(Seq<Text>, Am
                 Some((side, pattern)) => if (*sign is Eq || *sign is Ne) && grouped_names(
                     side,
                 ) is Some {
-                    Some(
-                        (
-                            grouped_names(side)->0,
-                            Among::Pattern(pattern, *nocase),
-                            *sign is Ne,
-                        ),
-                    )
+                    Some((grouped_names(side)->0, Among::Pattern(pattern, *nocase), *sign is Ne))
                 } else {
                     None
                 },
@@ -832,7 +813,6 @@ proof fn lemma_one_column(q: Asked, path: WrittenPath, name: Text, sought: Among
 }
 
 } // verus!
-
 /// The names between the dots of a name.
 #[verus_spec(r =>
     ensures
@@ -954,7 +934,6 @@ pub(super) open spec fn among_ready(q: Asked, sought: Among) -> bool {
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
@@ -1840,7 +1819,6 @@ proof fn lemma_denied(
 }
 
 } // verus!
-
 /// The fields a grouped field of Search stands for, as the search syntax
 /// reference lists them.
 #[verus_spec(r =>

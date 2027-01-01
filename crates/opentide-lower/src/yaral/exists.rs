@@ -11,7 +11,6 @@
 //! ([`denies_none`], [`may_hold_of_none`]). Which inputs the condition needs is not.
 //!
 //! Verus: pending #5246
-
 #[cfg(verus_keep_ghost)]
 use super::boxes::{lemma_same_readable, readable, readable_one, simple};
 #[cfg(verus_keep_ghost)]
@@ -336,7 +335,6 @@ pub(super) proof fn lemma_lacks_alike(a: Lowering, b: Lowering, lines: Seq<Line>
 }
 
 } // verus!
-
 /// Those of the first `n` numbers that at least `least` of the sets have.
 #[verus_spec(r =>
     ensures
@@ -598,7 +596,6 @@ pub(super) open spec fn list_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) 
 }
 
 } // verus!
-
 impl Lowering<'_, '_> {
     /// The input that `$e`, `#e` or, for a data table, `#table` names.
     #[verus_spec(r =>
@@ -1442,7 +1439,6 @@ pub(super) open spec fn is_apart(zero: Names, part: Part) -> bool {
 }
 
 } // verus!
-
 /// What a condition says of a window without events, if that is known. `zero`
 /// has the outcome variables that are 0 there.
 #[verus_spec(r =>
