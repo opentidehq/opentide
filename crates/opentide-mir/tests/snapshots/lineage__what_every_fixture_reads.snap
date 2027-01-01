@@ -386,6 +386,12 @@ group-two-keys-every
 hash
   reads events: no column
   decides events: no column
+held-copy-and-side
+  reads a: d k; b: copy e k plain
+  decides a: d k; b: copy e k plain
+held-list-of-one
+  reads events: d m m.k
+  decides events: d m m.k
 hop
   reads events: $time
   decides events: $time

@@ -27,7 +27,9 @@ pub open spec fn named(of: Part) -> Option<Name> {
     match of {
         Part::Term(Term::Param(name)) => Some(Name::Param(name)),
         Part::Term(Term::Element(name)) => Some(Name::Element(name)),
-        Part::Term(Term::Field(_, Some(side))) => Some(Name::Side(side)),
+        Part::Term(Term::Field(_, Some(side)) | Term::Held(_, Some(side))) => Some(
+            Name::Side(side),
+        ),
         _ => None,
     }
 }

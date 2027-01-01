@@ -37,6 +37,7 @@ format-of-nothing: a date's format is expected, whose letters after a `%` this f
 format-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%Y %U"}]]}},"profile":"
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
 guardrail-per-of-nothing: the `per` of a guardrail is above 0: {"alert":{"guardrails":[
+held-side-outside-a-join: a plan reads a name that nothing gives it `left`: {"held":"u","of":"left"}
 hop-size-of-nothing: a window's `size` is above 0: {"as":["from","to"],"inp
 hop-step-of-nothing: a window's `step` is above 0: {"as":["from","to"],"inp
 hours-not-a-time: `active` hours start and end at a time of day, `00:00` to `23:59`: {"alert":{"active":[{"da

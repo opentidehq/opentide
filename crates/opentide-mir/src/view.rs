@@ -642,6 +642,13 @@ pub open spec fn term_of(of: Term) -> formal::Term
                 None => None,
             },
         ),
+        Term::Held(a, b) => formal::Term::Held(
+            a@,
+            match b {
+                Some(v) => Some(v@),
+                None => None,
+            },
+        ),
         Term::Const(a) => formal::Term::Const(value_of(a)),
         Term::Call(a, b, c) => formal::Term::Call(function_of(a), terms_of(b), c),
         Term::Choose(a, b) => formal::Term::Choose(
