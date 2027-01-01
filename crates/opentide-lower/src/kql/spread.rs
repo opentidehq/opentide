@@ -1244,6 +1244,7 @@ proof fn lemma_opened(
 }
 
 /// Where no element is asked as a type, the node gives the rows that the stage allows.
+#[verifier::spinoff_prover]
 proof fn lemma_spread_here(
     q: Asked,
     t: Tabled,
@@ -1289,7 +1290,11 @@ proof fn lemma_spread_here(
         lemma_bare_each(made.len(), f, g, good);
         lemma_each_alone(made, made.len());
         assert(made.take(made.len() as int) =~= made);
-        lemma_good_fit(q, expanded(q, t, s), bare_rows(made), good);
+        assert(each_row(made.len(), f) == Ok::<Tuples, Stop>(made));
+        assert(each_row(made.len(), g) == Ok::<Seq<Record>, Stop>(bare_rows(made)));
+        let all = each_row(made.len(), g)->Ok_0;
+        assert forall|j: int| 0 <= j < all.len() implies good(#[trigger] all[j]) by {}
+        lemma_good_fit(q, expanded(q, t, s), all, good);
     }
 }
 
