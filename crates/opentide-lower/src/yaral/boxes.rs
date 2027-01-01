@@ -443,7 +443,7 @@ pub(super) open spec fn plain(q: Asked, part: Part) -> bool
 pub(super) open spec fn readable_one(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
     match part.is {
         Kind::Field(path) => !(ctx is Grouped) && reads_column(l, path, false, ctx, q),
-        Kind::Column(table, _) => !(ctx is Grouped) && reads_table(l, table@, ctx),
+        Kind::Column(table, _) => !(ctx is Grouped) && reads_table(l, table@, ctx, q),
         Kind::Variable(name) => result_column(l, name@, ctx) || placeholder_column(l, name@, ctx),
         Kind::Count(_) => ctx is Grouped,
         _ => true,

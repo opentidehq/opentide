@@ -404,12 +404,18 @@ impl Lowerer<'_> {
             plainly(r.formal()),
             forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, read(q, name@))]
                 q.row == s.row ==> worth(w, r, s, read(q, name@)),
+            forall|x: means::Term| #[trigger]
+                says_term(r.formal(), x) ==> x == means::Term::Field(name@, None),
     )]
     pub(super) fn column_of_row(&self, name: &str, at: ByteSpan) -> Term {
         let made = Term::field(name, None);
         proof_decl! { let ghost asked = made; }
         let r = plain_term(&self.s, made, at);
         proof! {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies x
+                == means::Term::Field(name@, None) by {
+                assert(says_term(asked.formal(), x));
+            }
             assert forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, read(q, name@))]
                 q.row == s.row implies worth(w, r, s, read(q, name@)) by {
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies crate::told::gives(w, x, s, read(q, name@)) by {

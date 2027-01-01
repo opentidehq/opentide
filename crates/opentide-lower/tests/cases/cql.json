@@ -3945,7 +3945,7 @@
   ],
   "rows": [
    {
-    "_max": 5.0,
+    "_max": 5,
     "c": 5
    }
   ]
@@ -6424,6 +6424,168 @@
    {
     "u": "b",
     "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "count() and max() in groupBy read a number as they do alone",
+  "query": "groupBy(u, function=[count(), max(n)])",
+  "covers": [
+   "function::groupBy",
+   "function::count",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2,
+    "_max": 9007199254740993
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "avg() in groupBy is the mean of the numbers of each group",
+  "query": "groupBy(u, function=[avg(n), count()])",
+  "covers": [
+   "function::groupBy",
+   "function::avg",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_avg": 1.5,
+    "_count": 3
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "avg() in a list reads the numbers that max() beside it reads",
+  "query": "[avg(n), max(n)]",
+  "covers": [
+   "function::avg",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 1.5,
+    "_max": 2
+   }
+  ]
+ },
+ {
+  "name": "avg() alone is the mean of the numbers",
+  "query": "avg(n)",
+  "covers": [
+   "function::avg"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 1.5
    }
   ]
  },
@@ -11321,6 +11483,156 @@
   ]
  },
  {
+  "name": "a branch that drops @timestamp leaves the other branches theirs",
+  "query": "case { x=a | drop([@timestamp]) ; * } | @timestamp > 0",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the branches of a case leave the events in the order of the sort before them",
+  "query": "sort(n, order=asc) | case { x=a | y := n | z := y ; * } | accumulate(count(as=c)) | table([n, c], sortby=n, order=asc)",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "1",
+     "x": "b"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "c": 1
+   },
+   {
+    "n": "2",
+    "c": 2
+   },
+   {
+    "n": "3",
+    "c": 3
+   }
+  ]
+ },
+ {
+  "name": "a case in a branch of a case takes each event once",
+  "query": "case { x=b | case { t := 1 | x=b ; * } ; * | w := 1 } | table([x, t, w], sortby=x, order=asc)",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "w": 1
+   },
+   {
+    "x": "b",
+    "t": 1
+   }
+  ]
+ },
+ {
+  "name": "a time that one branch sets is not taken from the events of the others",
+  "query": "case { x=a | z := \"1\" | @timestamp := z ; * } | @timestamp > 0",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an event without the field that sets its time keeps its time",
+  "query": "@timestamp := x | head(1) | table([n])",
+  "covers": [
+   "function::head"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "fields": {
+     "n": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "b",
+     "x": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "b"
+   }
+  ]
+ },
+ {
   "name": "a row that every later filter refuses is dropped",
   "query": "case { x := a | x = 1; y := b | y = 1 }",
   "covers": [
@@ -13688,6 +14000,16 @@
     "fields": {
      "t": "Mar   5 2024 07:48:13"
     }
+   },
+   {
+    "fields": {
+     "t": "Mar 15 2500 07:48:13"
+    }
+   },
+   {
+    "fields": {
+     "t": "mar 15 2500 07:48:13"
+    }
    }
   ],
   "rows": [
@@ -13698,8 +14020,19 @@
     "ms": 1710488893000
    },
    {},
+   {},
+   {
+    "ms": "?"
+   },
    {}
-  ]
+  ],
+  "environment": {
+   "boxes": {
+    "parseTimestamp": {
+     "else": "?"
+    }
+   }
+  }
  },
  {
   "name": "groupBy with tail keeps the last events of each group",
@@ -14908,6 +15241,16 @@
     "fields": {
      "f": "18446744073709551615"
     }
+   },
+   {
+    "fields": {
+     "f": "+5"
+    }
+   },
+   {
+    "fields": {
+     "f": "-9223372036854775809"
+    }
    }
   ],
   "rows": [
@@ -14925,6 +15268,14 @@
    },
    {
     "f": "18446744073709551615",
+    "s": "?"
+   },
+   {
+    "f": "+5",
+    "s": "?"
+   },
+   {
+    "f": "-9223372036854775809",
     "s": "?"
    }
   ],
@@ -17311,6 +17662,54 @@
   ]
  },
  {
+  "name": "parseTimestamp reads a fraction of a second, and a date past 64 bits is the vendor's",
+  "query": "parseTimestamp(\"dd/MM/yyyy HH:mm:ss.SSS\", field=t, timezone=\"UTC\", as=ms) | select([ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "t": "01/01/2026 00:00:00.250"
+    }
+   },
+   {
+    "fields": {
+     "t": "01/01/1000 00:00:00.250"
+    }
+   },
+   {
+    "fields": {
+     "t": "31/02/1000 00:00:00.250"
+    }
+   },
+   {
+    "fields": {
+     "t": "01/01/2026 00:00:00"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ms": 1767225600250
+   },
+   {
+    "ms": "?"
+   },
+   {},
+   {}
+  ],
+  "environment": {
+   "boxes": {
+    "parseTimestamp": {
+     "else": "?"
+    }
+   }
+  }
+ },
+ {
   "name": "parseTimestamp in a zone with a short name",
   "query": "parseTimestamp(\"yyyy-MM-dd HH:mm:ss\", field=t, timezone=EST, as=ms) | select([ms])",
   "covers": [
@@ -17323,13 +17722,62 @@
     "fields": {
      "t": "2026-01-01 00:00:00"
     }
+   },
+   {
+    "fields": {
+     "t": "1000-01-01 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "2262-04-12 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "1000-02-30 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "1900-02-29 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "2000-02-29 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "none"
+    }
    }
   ],
   "rows": [
    {
     "ms": 1767243600000
+   },
+   {
+    "ms": "?"
+   },
+   {
+    "ms": "?"
+   },
+   {},
+   {},
+   {
+    "ms": 951800400000
+   },
+   {}
+  ],
+  "environment": {
+   "boxes": {
+    "parseTimestamp": {
+     "else": "?"
+    }
    }
-  ]
+  }
  },
  {
   "name": "groupBy with head keeps the first events of each group",
@@ -23289,6 +23737,441 @@
   "events": [],
   "rows": [
    {}
+  ]
+ },
+ {
+  "name": "parseTimestamp takes seconds with a fraction as they are written",
+  "query": "parseTimestamp(\"unixtime\", field=a, as=ms) | select([n, ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "1690480444.589"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "soon"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "ms": 1690480444589
+   },
+   {
+    "n": "2"
+   }
+  ]
+ },
+ {
+  "name": "parseTimestamp cuts nanoseconds to milliseconds",
+  "query": "parseTimestamp(\"Nanos\", field=a, as=ms) | select([ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1451606399999998965"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ms": 1451606399999
+   }
+  ]
+ },
+ {
+  "name": "time:millisecond is computed where the event names a zone",
+  "query": "x := time:millisecond(field=a) | select([x])",
+  "covers": [
+   "function::time:millisecond"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1756284711312",
+     "@timezone": "Europe/Copenhagen"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 312
+   }
+  ]
+ },
+ {
+  "name": "a list tells two whole numbers apart as max() alone does",
+  "query": "[max(n), min(n)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::max",
+   "function::min"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html: \"Finds the largest number for the specified field\"; a function in a list reads its numbers as it does alone",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_max": 9007199254740993,
+    "_min": 9007199254740992
+   }
+  ]
+ },
+ {
+  "name": "a bool is no number to a list of min() and max()",
+  "query": "stats([min(n), max(n)])",
+  "covers": [
+   "function::stats",
+   "function::max",
+   "function::min"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html: \"Finds the largest number for the specified field\"; a bool is a text to LogScale, so true is no number",
+  "events": [
+   {
+    "fields": {
+     "n": true
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_min": 3,
+    "_max": 7
+   }
+  ]
+ },
+ {
+  "name": "a list of top() and a count of no event is one empty row where the count gives none",
+  "query": "[top(h), count()]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): so is top() of no event",
+  "events": [],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "a list of groupBy() and max() of no event is one empty row",
+  "query": "[groupBy(h), max(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): neither gives a row or a value of no event",
+  "events": [],
+  "rows": [
+   {}
+  ]
+ },
+ {
+  "name": "a list of counts and max() counts each in one row",
+  "query": "[count(), count(h, as=seen), max(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "\"the result will be one combined row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html)",
+  "events": [
+   {
+    "fields": {
+     "h": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2,
+    "seen": 1,
+    "_max": 7
+   }
+  ]
+ },
+ {
+  "name": "a list of two counts of no event has no column of either where a count gives no row",
+  "query": "stats([count(), count(h, as=seen)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html)",
+  "events": [],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "parseTimestamp reads an ISO time with an offset, to the millisecond below",
+  "query": "parseTimestamp(field=t, as=ms) | select([n, ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "t": "2018-09-08T17:51:04.777Z"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "t": "2017-12-18T20:39:35-04:00"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "t": "1969-12-31T23:59:59.9999Z"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "ms": 1536429064777
+   },
+   {
+    "n": "2",
+    "ms": 1513643975000
+   },
+   {
+    "n": "3",
+    "ms": -1
+   },
+   {
+    "n": "4"
+   }
+  ]
+ },
+ {
+  "name": "a value of a branch reads what the branch has set before it, and a field may be set twice",
+  "query": "case { x=a | y := n * 2 | z := y + 1 | y := z + 1 ; x=b | w := n ; * | y := n } | select([x, y, z, w])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "n": "7",
+     "y": "9"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "y": 4.0,
+    "z": 3.0
+   },
+   {
+    "x": "b",
+    "w": "5"
+   },
+   {
+    "x": "c",
+    "y": "7"
+   }
+  ]
+ },
+ {
+  "name": "a branch of match reads what it has set, and the other branches do not",
+  "query": "x match { a => n := n + 1 | y := n ; b => y := n | n := 0 } | select([x, n, y])",
+  "covers": [
+   "statement::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "n": "7",
+     "y": "9"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": 2.0,
+    "y": 2.0
+   },
+   {
+    "x": "b",
+    "n": 0,
+    "y": "5"
+   }
+  ]
+ },
+ {
+  "name": "a branch of a case writes its named group over the field it read, and an assignment reads it",
+  "query": "case { n=/v(?<n>\\d+)/ | m := n ; * | m := n } | select([n, m])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "v12"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "12",
+    "m": "12"
+   },
+   {
+    "n": "x",
+    "m": "x"
+   }
+  ]
+ },
+ {
+  "name": "each branch of a case sets the named groups of its own filter",
+  "query": "case { a=/k=(?<k>\\w+)/ | v := k ; b=/k=(?<w>\\w+)/ | v := w ; * | v := c } | select([k, w, v])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "a": "k=1",
+     "b": "k=2",
+     "c": "3"
+    }
+   },
+   {
+    "fields": {
+     "b": "k=2",
+     "c": "3"
+    }
+   },
+   {
+    "fields": {
+     "c": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "1",
+    "v": "1"
+   },
+   {
+    "w": "2",
+    "v": "2"
+   },
+   {
+    "v": "3"
+   }
   ]
  }
 ]

@@ -214,6 +214,9 @@ impl Lowerer<'_> {
                 return false;
             }
         }
+        // The function of several rows is one of the list's too, so the others are not one
+        // function alone: of no event they make a row beside its none (functions-stats).
+        folds.functions += 1;
         let name = self.name("events");
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
         let input = self.s.plan(&name, input, true);

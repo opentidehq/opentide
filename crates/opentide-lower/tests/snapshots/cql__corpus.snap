@@ -7,6 +7,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
     10  open cql:ignore_case
      9  box saved search (unresolved)
      9  open cql:number_equality
+     8  box parseTimestamp (unsupported)
      7  box formatTime (unsupported)
      7  open cql:sort_missing
      7  open cql:unicode_case

@@ -56,6 +56,8 @@ use super::spelled::{
 #[cfg(verus_keep_ghost)]
 use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
+use crate::form::Aggregate;
+#[cfg(verus_keep_ghost)]
 use crate::profile::{LowersSays, Profile};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::single::{DEEP, reads_lists_at, some_reads_lists};
@@ -209,10 +211,24 @@ pub(super) open spec fn is_bound_of(l: Lowering, source: Source, written: Text) 
 
 /// Whether an input is one that a row of `ctx` reads: under `Below(one)` the row
 /// is that of the one input, whose columns have no prefix, so no other input has
-/// a column in it.
+/// a column in it. The row of a group has the keys, the outcomes and the counts, and no
+/// input's column.
 pub(super) open spec fn here(ctx: Ctx, input: int) -> bool {
     match ctx {
         Ctx::Below(one) => input == one as int,
+        Ctx::Grouped => false,
+        _ => true,
+    }
+}
+
+/// Whether such an input has a row here. In the `where` of a join the later inputs of the joins
+/// have none yet: `q` is asked of the events so far, and has none of theirs. Above the joins
+/// each event is there but one that may be absent, whose columns say so, and a key of a join is
+/// read above them of the rows of one side, which have the columns of that side alone.
+pub(super) open spec fn stands_here(l: Lowering, ctx: Ctx, q: Asked, input: int) -> bool {
+    here(ctx, input) && match ctx {
+        Ctx::Where { .. } => seen(q, l.inputs@[input].var@).there,
+        Ctx::Above => seen(q, l.inputs@[input].var@).there || l.optional@.contains(input as usize),
         _ => true,
     }
 }
@@ -296,7 +312,7 @@ pub(super) open spec fn path_fits(
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = read_name(steps, all);
-            here(ctx, i) && !(source is Stage) && !(names_itself(source) && own_name(
+            stands_here(l, ctx, q, i) && !(source is Stage) && !(names_itself(source) && own_name(
                 written_as(steps),
             ) is Some) && has(l.inputs@[i], name) ==> gives(
                 w,
@@ -323,11 +339,8 @@ pub(super) open spec fn stage_fits(
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = written_as(steps);
-            here(ctx, i) && source is Stage && has(l.inputs@[i], name) ==> if is_bound_of(
-                l,
-                source,
-                name,
-            ) {
+            stands_here(l, ctx, q, i) && source is Stage && has(l.inputs@[i], name)
+                ==> if is_bound_of(l, source, name) {
                 exists|time: int| #[trigger]
                     gives(w, read_term(l, i, name, ctx), at, Value::Time(time)) && field_value(
                         q,
@@ -356,8 +369,10 @@ pub(super) open spec fn fits_stages(l: Lowering, ctx: Ctx, q: Asked, w: World, a
 pub(super) open spec fn fits_tables(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|table: Text, name: Text|
         #![trigger column_value(q, table, name)]
-        input_of(l, "%"@ + table) matches Some(i) ==> here(ctx, i) ==> has(l.inputs@[i], name)
-            ==> gives(w, read_term(l, i, name, ctx), at, column_value(q, table, name))
+        input_of(l, "%"@ + table) matches Some(i) ==> stands_here(l, ctx, q, i) ==> has(
+            l.inputs@[i],
+            name,
+        ) ==> gives(w, read_term(l, i, name, ctx), at, column_value(q, table, name))
 }
 
 /// Whether a source's rows have the module's `$id` and `$time`.
@@ -370,8 +385,8 @@ pub(super) open spec fn has_own(source: Source) -> bool {
 pub(super) open spec fn fits_own(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|i: int, name: Text|
         #![trigger read_term(l, i, name, ctx)]
-        0 <= i < l.inputs@.len() && here(ctx, i) && has_own(l.inputs@[i].source) && (name == "$id"@
-            || name == "$time"@) ==> gives(
+        0 <= i < l.inputs@.len() && stands_here(l, ctx, q, i) && has_own(l.inputs@[i].source) && (
+        name == "$id"@ || name == "$time"@) ==> gives(
             w,
             read_term(l, i, name, ctx),
             at,
@@ -430,11 +445,26 @@ pub(super) open spec fn count_column(name: Text) -> Text {
     "$count."@ + name
 }
 
-/// In the groups, the row has the number of each `#` variable.
-pub(super) open spec fn fits_counts(ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
+/// Whether the groups have the number of a `#` variable by now.
+pub(super) open spec fn has_counted(l: Lowering, name: Text) -> bool {
+    counts_one(l.counts@, name)
+}
+
+/// Whether one of some counts is of a variable.
+pub(super) open spec fn counts_one(counts: Seq<(String, Aggregate)>, name: Text) -> bool {
+    exists|k: int| 0 <= k < counts.len() && (#[trigger] counts[k]).0@ == name
+}
+
+/// In the groups, the row has the number of each `#` variable that the lowering counts.
+pub(super) open spec fn fits_counts(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     ctx is Grouped ==> forall|name: Text|
         #![trigger counted(q, name)]
-        gives(w, means::Term::Field(count_column(name), None), at, counted(q, name))
+        has_counted(l, name) ==> gives(
+            w,
+            means::Term::Field(count_column(name), None),
+            at,
+            counted(q, name),
+        )
 }
 
 /// The host answers a box as the meaning says the vendor does, by its name and
@@ -513,7 +543,7 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
     &&& l.session.large().len() == 0
     &&& admits(w.module, w.env)
     &&& answers_boxes(q, w)
-    &&& fits_counts(ctx, q, w, at)
+    &&& fits_counts(l, ctx, q, w, at)
     &&& l.profile.says().language == "yaral"@
     &&& forall|i: int|
         0 <= i < l.inputs@.len() ==> comes_from(
@@ -614,6 +644,7 @@ pub(super) open spec fn widens(was: Lowering, is: Lowering) -> bool {
     &&& is.keys == was.keys
     &&& is.optional == was.optional
     &&& is.matched == was.matched
+    &&& forall|name: Text| #[trigger] has_counted(was, name) ==> has_counted(is, name)
     &&& is.inputs@.len() == was.inputs@.len()
     &&& forall|i: int|
         0 <= i < was.inputs@.len() ==> input_grows(was.inputs@[i], #[trigger] is.inputs@[i])
@@ -736,10 +767,12 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_tables(was, ctx, q, w, at)) by {
         assert forall|table: Text, name: Text|
             #![trigger column_value(q, table, name)]
-            input_of(was, "%"@ + table) is Some && here(ctx, input_of(was, "%"@ + table)->0) && has(
-                was.inputs@[input_of(was, "%"@ + table)->0],
-                name,
-            ) implies gives(
+            input_of(was, "%"@ + table) is Some && stands_here(
+                was,
+                ctx,
+                q,
+                input_of(was, "%"@ + table)->0,
+            ) && has(was.inputs@[input_of(was, "%"@ + table)->0], name) implies gives(
             w,
             read_term(was, input_of(was, "%"@ + table)->0, name, ctx),
             at,
@@ -754,8 +787,9 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_own(was, ctx, q, w, at)) by {
         assert forall|i: int, name: Text|
             #![trigger read_term(was, i, name, ctx)]
-            0 <= i < was.inputs@.len() && here(ctx, i) && has_own(was.inputs@[i].source) && (name
-                == "$id"@ || name == "$time"@) implies gives(
+            0 <= i < was.inputs@.len() && stands_here(was, ctx, q, i) && has_own(
+                was.inputs@[i].source,
+            ) && (name == "$id"@ || name == "$time"@) implies gives(
             w,
             read_term(was, i, name, ctx),
             at,
@@ -787,6 +821,9 @@ pub(super) proof fn lemma_fits_fewer(
         ) by {
             assert(placeholder_column(is, name, ctx));
             let i = placeholder_input(was.placeholders.at(name)->0, ctx);
+            if 0 <= i < was.inputs@.len() {
+                assert(input_grows(was.inputs@[i], is.inputs@[i]));
+            }
             assert(read_term(was, i, "$ph."@ + name, ctx) == read_term(is, i, "$ph."@ + name, ctx));
         }
     }

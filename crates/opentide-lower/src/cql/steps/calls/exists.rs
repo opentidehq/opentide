@@ -452,6 +452,7 @@ proof fn lemma_exists_only(of: Place, call: Call, names: Seq<&str>, depth: nat)
 
 /// It is without an array or a condition, with a name for the element that is not written
 /// out, and with a name that can't be one.
+#[verifier::rlimit(60)]
 proof fn lemma_exists_left(of: Place, call: Call, depth: nat)
     requires
         ({

@@ -1475,7 +1475,7 @@ fn sed(of: &str) -> Option<(String, String, bool)> {
 /// goes on one character later, where others first ask for a longer match at the same place
 /// (measured: `s/\\b\\d/N/g` of `12` is `NN`, and `s/x*/-/g` of `abc` is `-a-b-c`).
 // unproved(pending #5244)
-fn goes_on(regex: &str, new: &str) -> bool {
+pub(in crate::spl) fn goes_on(regex: &str, new: &str) -> bool {
     use regex_syntax::hir::Look;
     // `\A` holds at the start of each rest, and `^` only at the start of the text.
     if regex.contains("\\A") || regex.len() > LONG || !simple_classes(regex) {

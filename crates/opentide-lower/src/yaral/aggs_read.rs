@@ -5,7 +5,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::aggregated;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
+use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Table, is_order, taken, taken_if};
 #[cfg(verus_keep_ghost)]
@@ -25,13 +25,19 @@ use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::expr::{covered, gives_value, ready};
+use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, proved_in};
+use super::columns::reads;
+#[cfg(verus_keep_ghost)]
+use super::depths::{lemma_alike_at, lemma_shallower, shallow};
+#[cfg(verus_keep_ghost)]
+use super::expr::{covered, gives_value, lemma_same_ready, ready};
+#[cfg(verus_keep_ghost)]
+use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
-use super::meaning::value_in as meant;
+use super::meaning::{value, value_in as meant};
 #[cfg(verus_keep_ghost)]
 use super::{Ctx as Level, Lowering};
 
@@ -48,7 +54,7 @@ use crate::made::nodes::{
     aggregate_json, by_whom, lemma_aggregate_says, lemma_count, lemma_set, says_aggregate,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_absent, lemma_there, says, says_term};
+use crate::made::{lemma_absent, lemma_there, put_in, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::groups::is_said;
 #[cfg(verus_keep_ghost)]
@@ -63,20 +69,23 @@ macro_rules! letters {
 
 verus! {
 
-/// The functions whose aggregate is proved here. Not `stddev` and `window.stddev`, whose root
-/// the pages take of a rounded number ([`super::totals::is_same`]), not `window.first` and
-/// `window.last`, which read in an order, and not `window.median` and `window.range`, which
+/// The functions whose aggregate is proved here. Not `stddev`, of which it is open what it is
+/// over, not `window.first` and `window.last`, which read in an order ([`super::ended`]) and
+/// have two arguments, and not `window.median` and `window.range`, which
 /// are made of two aggregates.
 pub open spec fn is_proved(name: Text) -> bool {
     name == "count"@ || name == "count_distinct"@ || name == "sum"@ || name == "avg"@ || name
         == "window.avg"@ || name == "min"@ || name == "max"@ || name == "earliest"@ || name
         == "latest"@ || name == "array"@ || name == "array_distinct"@ || name == "window.variance"@
+        || name == "window.stddev"@
 }
 
 /// The word and the options of the aggregate that the lowering makes of a function.
 pub open spec fn said_by(name: Text) -> (Seq<char>, Seq<(Seq<char>, formal::Json)>) {
     if name == "window.variance"@ {
         ("variance"@, seq![("over"@, Over::Sample.formal()), ("one"@, OfOne::Missing.formal())])
+    } else if name == "window.stddev"@ {
+        ("stdev"@, seq![("over"@, Over::Sample.formal()), ("one"@, OfOne::Missing.formal())])
     } else {
         (
             if name == "count"@ {
@@ -185,6 +194,355 @@ pub(super) open spec fn is_total_of(
             Level::Above,
             depth,
         )
+}
+
+/// Whether a call is one of the functions proved here, of one argument whose value is proved.
+pub(super) open spec fn reads_one(call: Call, depth: nat) -> bool {
+    &&& is_proved(call.name@)
+    &&& call.args@.len() == 1
+    &&& call.args@[0].name is None
+    &&& call.args@[0].value matches Some(of) && covered(of, depth)
+}
+
+/// Whether the profile has a function, as it has each that is proved here.
+pub(super) open spec fn has_function(l: Lowering, name: Text) -> bool {
+    l.profile.says().rows.contains_key(("function"@, name))
+}
+
+/// Whether an aggregate reads every row whatever is absent: a `sum`, or where the condition
+/// lets no event be absent.
+pub(super) open spec fn leaves_none(l: Lowering, name: Text) -> bool {
+    name == "sum"@ || l.optional@.len() == 0
+}
+
+/// The same as [`is_total_of`], but where it is not `whole` perhaps with rows left out.
+pub(super) open spec fn is_total_but(
+    was: Lowering,
+    is: Lowering,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+    whole: bool,
+) -> bool {
+    exists|agg: Agg, t: Term| #[trigger]
+        is_said_of(made, name, column, is.search, agg, t) && gives_value(
+            was,
+            is,
+            t,
+            of,
+            Level::Above,
+            depth,
+        ) && (whole ==> get(made.formal(), "where"@) is None)
+}
+
+/// Whether this is what the lowering writes of a function under a column, of this term, with
+/// any condition.
+pub(super) open spec fn is_said_of(
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    search: bool,
+    agg: Agg,
+    of: Term,
+) -> bool {
+    &&& agg.reads() == Some(of)
+    &&& agg.says() == said_by(name)
+    &&& is_total_json(made.formal(), aggregate_json(column, agg), name, search)
+}
+
+/// Whether this is a count of the different values of a term under a column, which reads every
+/// row where it is `whole`.
+pub(super) open spec fn is_count_of(
+    made: Aggregate,
+    column: Text,
+    search: bool,
+    x: means::Term,
+    whole: bool,
+) -> bool {
+    &&& exists|agg: Agg, t: Term| #[trigger]
+        is_said_of(made, "count_distinct"@, column, search, agg, t) && reads(t, x)
+    &&& whole ==> get(made.formal(), "where"@) is None
+}
+
+/// The same of the value that the pages have for the argument, which they read as a part of its
+/// own: at whatever depth the lowering reads it, as long as all of it is above the limit.
+pub(super) proof fn lemma_total_asked(
+    was: Lowering,
+    is: Lowering,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+    a: means::Aggregate,
+)
+    requires
+        proved_in(was),
+        is_proved(name),
+        is_total_but(was, is, made, name, column, of, depth, true),
+        says_aggregate(made.formal(), a),
+        shallow(of, depth),
+    ensures
+        a.name == column && a.condition is None && !a.each,
+        forall|e: Env| #[trigger] is_agg_of(e, is.search, name, a),
+        a.of matches Some(x) && forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, Level::Above, q, w, s), value(q, of, 0)]
+            fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, of, depth) ==> gives(
+                w,
+                x,
+                s,
+                value(q, of, 0),
+            ),
+{
+    lemma_total_whole(was, is, made, name, column, of, depth);
+    lemma_total_reads(was, is, made, name, column, of, depth, a);
+    lemma_shallower(of, 0, depth);
+    let x = a.of->Some_0;
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, Level::Above, q, w, s), value(q, of, 0)]
+        fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, of, depth) implies gives(
+        w,
+        x,
+        s,
+        value(q, of, 0),
+    ) by {
+        lemma_alike_at(q, of, 0, depth);
+        assert(meant(q, of, 0, None) == meant(q, of, depth, None));
+    }
+}
+
+/// What the module has for a count of the different values of a term.
+pub(super) proof fn lemma_count_reads(
+    made: Aggregate,
+    column: Text,
+    search: bool,
+    x: means::Term,
+    a: means::Aggregate,
+)
+    requires
+        is_count_of(made, column, search, x, true),
+        says_aggregate(made.formal(), a),
+    ensures
+        a.name == column && a.condition is None,
+        !a.each && a.order is None && a.estimate is None,
+        a.agg is Distinct,
+        a.of == Some(x),
+{
+    let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
+        is_said_of(made, "count_distinct"@, column, search, agg, t) && reads(t, x);
+    lemma_total_read(made.formal(), column, agg, t, "count_distinct"@, search, a);
+    let e = arbitrary::<Env>();
+    assert(is_agg_of(e, search, "count_distinct"@, a));
+    lemma_names();
+}
+
+/// An aggregate that leaves out no row is the function's.
+pub(super) proof fn lemma_total_whole(
+    was: Lowering,
+    is: Lowering,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+)
+    requires
+        is_total_but(was, is, made, name, column, of, depth, true),
+    ensures
+        is_total_of(was, is, made, name, column, of, depth),
+{
+    let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
+        is_said_of(made, name, column, is.search, agg, t) && gives_value(
+            was,
+            is,
+            t,
+            of,
+            Level::Above,
+            depth,
+        ) && get(made.formal(), "where"@) is None;
+    assert(is_total_with(made, name, column, is.search, agg, t));
+}
+
+/// A term has the value of a part also where the lowering has grown since.
+proof fn lemma_value_later(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    t: Term,
+    of: Part,
+    depth: nat,
+)
+    requires
+        gives_value(was, mid, t, of, Level::Above, depth),
+        grows(mid, is),
+    ensures
+        gives_value(was, is, t, of, Level::Above, depth),
+{
+    if proved_in(was) {
+        lemma_grows_on(was, mid, is);
+        assert forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, Level::Above, q, w, s), meant(q, of, depth, None)]
+            fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, of, depth) implies worth(
+            w,
+            t,
+            s,
+            meant(q, of, depth, None),
+        ) by {
+            lemma_fits_fewer(mid, is, Level::Above, q, w, s);
+        }
+    }
+}
+
+/// A function's aggregate, whose rows a condition may leave out.
+pub(super) proof fn lemma_total_but(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    first: Aggregate,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+)
+    requires
+        is_total_of(was, mid, first, name, column, of, depth),
+        grows(mid, is),
+        made == first || exists|p: formal::Json| #[trigger]
+            put_in(first.formal(), "where"@, p, made.formal()) && !leaves_none(was, name),
+    ensures
+        is_total_but(was, is, made, name, column, of, depth, leaves_none(was, name)),
+{
+    lemma_option_names();
+    let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
+        is_total_with(first, name, column, mid.search, agg, t) && gives_value(
+            was,
+            mid,
+            t,
+            of,
+            Level::Above,
+            depth,
+        );
+    lemma_value_later(was, mid, is, t, of, depth);
+    assert(is_said_of(made, name, column, is.search, agg, t));
+}
+
+/// An aggregate is what it was where the lowering has grown since.
+pub(super) proof fn lemma_total_later(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+    whole: bool,
+)
+    requires
+        is_total_but(was, mid, made, name, column, of, depth, whole),
+        grows(mid, is),
+    ensures
+        is_total_but(was, is, made, name, column, of, depth, whole),
+{
+    let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
+        is_said_of(made, name, column, mid.search, agg, t) && gives_value(
+            was,
+            mid,
+            t,
+            of,
+            Level::Above,
+            depth,
+        ) && (whole ==> get(made.formal(), "where"@) is None);
+    lemma_value_later(was, mid, is, t, of, depth);
+    assert(is_said_of(made, name, column, is.search, agg, t));
+}
+
+/// Under another name an aggregate is that of the same function, under that column.
+pub(super) proof fn lemma_total_named(
+    was: Lowering,
+    start: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    first: Aggregate,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    new: Text,
+    of: Part,
+    whole: bool,
+)
+    requires
+        is_total_but(start, mid, first, name, column, of, 1, whole),
+        put_in(first.formal(), "name"@, formal::Json::Str(new), made.formal()),
+        grows(was, start) && grows(start, was),
+        grows(mid, is),
+    ensures
+        is_total_but(was, is, made, name, new, of, 1, whole),
+{
+    let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
+        is_said_of(first, name, column, mid.search, agg, t) && gives_value(
+            start,
+            mid,
+            t,
+            of,
+            Level::Above,
+            1,
+        ) && (whole ==> get(first.formal(), "where"@) is None);
+    lemma_value_later(start, mid, is, t, of, 1);
+    assert(gives_value(was, is, t, of, Level::Above, 1)) by {
+        if proved_in(was) {
+            lemma_grows_on(was, start, is);
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(is, Level::Above, q, w, s), meant(q, of, 1, None)]
+                fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, of, 1) implies worth(
+                w,
+                t,
+                s,
+                meant(q, of, 1, None),
+            ) by {
+                lemma_same_ready(was, start, Level::Above, q, of, 1);
+            }
+        }
+    }
+    lemma_names();
+    lemma_option_names();
+    letters!["name" "agg" "of" "where" "max" "over" "one" "at" "via" "written"];
+    let a = aggregate_json(column, agg)->Object_0;
+    let b = aggregate_json(new, agg)->Object_0;
+    lemma_there(b, 0);
+    assert(b[0] == ("name"@, formal::Json::Str(new)));
+    assert forall|k: Seq<char>| k != "name"@ implies #[trigger] get(aggregate_json(new, agg), k)
+        == get(aggregate_json(column, agg), k) by {
+        lemma_other_names(a, b, k);
+    }
+    assert(is_said_of(made, name, new, is.search, agg, t));
+}
+
+/// Members that differ in the first alone say the same under every other name.
+proof fn lemma_other_names(
+    a: Seq<(Seq<char>, formal::Json)>,
+    b: Seq<(Seq<char>, formal::Json)>,
+    k: Seq<char>,
+)
+    requires
+        a.len() == b.len(),
+        a.len() > 0,
+        a[0].0 == b[0].0 && a[0].0 != k,
+        forall|i: int| 1 <= i < a.len() ==> a[i] == b[i],
+    ensures
+        get(formal::Json::Object(a), k) == get(formal::Json::Object(b), k),
+    decreases a.len(),
+{
+    reveal_with_fuel(member, 2);
+    if a.len() > 1 {
+        assert(a.last() == b.last());
+        lemma_other_names(a.drop_last(), b.drop_last(), k);
+    } else {
+        assert(a.drop_last().len() == 0 && b.drop_last().len() == 0);
+    }
 }
 
 /// What an aggregate says without a condition has none.
@@ -300,7 +658,7 @@ pub proof fn lemma_total_read(
     lemma_there(all, 1);
     lemma_there(all, 2);
     assert(all[0] == head[0] && all[1] == head[1] && all[2] == head[2]);
-    if name == "window.variance"@ {
+    if name == "window.variance"@ || name == "window.stddev"@ {
         assert(all[3] == ("over"@, Over::Sample.formal()));
         assert(all[4] == ("one"@, OfOne::Missing.formal()));
         lemma_there(all, 3);
@@ -328,6 +686,13 @@ pub proof fn lemma_total_read(
         }
     } else if name == "window.variance"@ {
         if let means::Agg::Variance(over, _) = a.agg {
+            lemma_set(Over::Sample, over);
+            assert forall|e: Env| #[trigger] is_agg_of(e, search, name, a) by {
+                assert(taken(e, over) == Over::Sample);
+            }
+        }
+    } else if name == "window.stddev"@ {
+        if let means::Agg::Stdev(over, _) = a.agg {
             lemma_set(Over::Sample, over);
             assert forall|e: Env| #[trigger] is_agg_of(e, search, name, a) by {
                 assert(taken(e, over) == Over::Sample);

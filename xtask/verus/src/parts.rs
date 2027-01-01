@@ -222,6 +222,13 @@ pub fn problems(
     problems
 }
 
+/// The solver limit of each proof of a crate that is proved in parts, in the unit of
+/// `#[verifier::rlimit(..)]`; Verus's own is 10. Such a crate is so large that what its other
+/// modules declare costs each proof some of its limit: with Verus's own, a pull request that
+/// adds modules fails proofs that it doesn't touch. What a part may cost in all stays held by
+/// its budget. An `rlimit` at a proof still decides for that proof.
+pub const SPLIT_RLIMIT: &str = "30";
+
 /// Verus's arguments for `selection`.
 pub fn verus_args(selection: &Selection) -> Vec<String> {
     let mut args = Vec::new();

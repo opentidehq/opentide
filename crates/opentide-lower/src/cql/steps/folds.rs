@@ -1,4 +1,10 @@
 //! An aggregate function that stands as a stage of its own: a `group` of all rows.
+#[cfg(verus_keep_ghost)]
+use super::super::flow::aggregates::members::{
+    lemma_in_all, lemma_in_extreme, lemma_in_values, says_in,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::folds_mean::{lemma_in_mean, lemma_says_mean, says_mean};
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
@@ -33,16 +39,18 @@ use super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::columns::set_in;
 #[cfg(verus_keep_ghost)]
-use super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none};
+use super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none, says_of};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::folds_count::{
     a_row_of_none, count_said, lemma_count_flows, lemma_says_all, lemma_says_values,
 };
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 use super::super::flow::folds_extreme::{
-    extreme_kind, lemma_extreme_flows, lemma_says_extreme, lemma_settled_field, says_extreme,
+    extreme_kind, lemma_number_flows, lemma_says_extreme, lemma_settled_field, says_extreme,
 };
+#[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use super::super::flow::folds_list::{Worth, gives_by, reads_as_column, said_by};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sets::lemma_as_flows;
 #[cfg(verus_keep_ghost)]
@@ -60,10 +68,12 @@ use super::super::names::{Names, bare};
 use super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, called_reading, count_reading, gathered,
+    OneField, one_field_gives, one_field_of, one_field_read,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::aggregates::{one_field_of, one_field_read};
+use super::super::stages::read::aggregates::{
+    Reading, alone, called_reading, count_reading, gathered,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
 #[cfg(verus_keep_ghost)]
@@ -228,6 +238,142 @@ pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>
     Some((name, of))
 }
 
+/// The column that a call of `min()` or `max()` writes and the field it reads, where the call
+/// is one that is read.
+#[verus_spec(r =>
+    ensures
+        r matches Some(asked) ==> asked.0@.len() > 0 && asked.1@.len() > 0 && (one_field_read(
+            extreme_kind(greatest),
+            if greatest {
+                aggregates::max_as()
+            } else {
+                aggregates::min_as()
+            },
+            args_of(*call),
+            call.stray,
+        ) matches Some(reading) && reads_as_column(
+            reading,
+            asked.0@,
+            Worth::Furthest(asked.1@, greatest),
+        )),
+)]
+pub(in crate::cql) fn extreme_asked(call: &Call, greatest: bool) -> Option<(String, String)> {
+    proof! {
+        reveal_strlit("field");
+        reveal_strlit("as");
+        reveal_strlit("_min");
+        reveal_strlit("_max");
+    }
+    let parameters = ["field", "as"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "as"@]);
+    }
+    let name = match given(call, "as") {
+        Some(arg) => {
+            let text = text_written(arg)?;
+            bare(text.as_str())
+        }
+        None => {
+            if greatest {
+                "_max".to_owned()
+            } else {
+                "_min".to_owned()
+            }
+        }
+    };
+    let arg = given(call, "field")?;
+    let of = match field_written(arg) {
+        Some(of) if !of.is_empty() => of,
+        _ => return None,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, of))
+}
+
+/// The column that a call of `avg()` writes and the field it reads, where the call
+/// is one that is read.
+#[verus_spec(r =>
+    ensures
+        r matches Some(asked) ==> asked.0@.len() > 0 && asked.1@.len() > 0 && (one_field_read(
+            OneField::Avg,
+            aggregates::avg_as(),
+            args_of(*call),
+            call.stray,
+        ) matches Some(reading) && reads_as_column(
+            reading,
+            asked.0@,
+            Worth::Mean(asked.1@),
+        )),
+)]
+pub(in crate::cql) fn mean_asked(call: &Call) -> Option<(String, String)> {
+    proof! {
+        reveal_strlit("field");
+        reveal_strlit("as");
+        reveal_strlit("_avg");
+    }
+    let parameters = ["field", "as"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "as"@]);
+    }
+    let name = match given(call, "as") {
+        Some(arg) => {
+            let text = text_written(arg)?;
+            bare(text.as_str())
+        }
+        None => "_avg".to_owned(),
+    };
+    let arg = given(call, "field")?;
+    let of = match field_written(arg) {
+        Some(of) if !of.is_empty() => of,
+        _ => return None,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, of))
+}
+
+verus! {
+
+/// The function of one field that a step of `min()`, `max()` or `avg()` is of: the greatest
+/// where the flag holds, and the mean where there is no flag.
+pub(in crate::cql) open spec fn number_kind(kind: Option<bool>) -> OneField {
+    match kind {
+        Some(greatest) => extreme_kind(greatest),
+        None => OneField::Avg,
+    }
+}
+
+/// The name of its column where `as` names none.
+pub(in crate::cql) open spec fn number_name(kind: Option<bool>) -> Text {
+    match kind {
+        Some(greatest) => if greatest {
+            aggregates::max_as()
+        } else {
+            aggregates::min_as()
+        },
+        None => aggregates::avg_as(),
+    }
+}
+
+/// What its column is worth.
+pub(in crate::cql) open spec fn number_worth(kind: Option<bool>, field: Text) -> Worth {
+    match kind {
+        Some(greatest) => Worth::Furthest(field, greatest),
+        None => Worth::Mean(field),
+    }
+}
+
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// `count()` as a stage: a `group` of all rows with one aggregate. Where the
@@ -281,7 +427,6 @@ impl Lowerer<'_> {
             final(flow).may() == flow::behind(old(flow).may(), alone(reading)),
             final(flow).cols.layout() == set_in(gathered(), name@, true),
     )]
-    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn count_rows(
         &self,
         name: String,
@@ -290,56 +435,18 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let column = stored(name.as_str());
         proof_decl! {
             let ghost was = *flow;
             let ghost (query, names) = (self.query@, self.plans());
             let ghost s = was.shape(query);
             let ghost asked: Option<Text> = written_of(of);
+            let ghost column = column_of(name@);
         }
-        let aggregate = match &of {
-            Some(of) => {
-                let (read, _) = self.field(of.as_str(), &flow.cols, written);
-                proof_decl! { let ghost term = read; }
-                proof! {
-                    assert(flow::worth_there(
-                        names,
-                        query,
-                        s.cols,
-                        term,
-                        |q: super::super::meaning::Asked| field(q, of@),
-                    ));
-                }
-                Aggregate::new(&column, Agg::Count(read))
-            }
-            None => Aggregate::new(&column, Agg::Rows),
-        };
-        proof_decl! { let ghost made = aggregate.formal(); }
-        let aggregate = aggregate.at(self.s.place(written), self.s.via());
+        proof_with! { Ghost(s) }
+        let aggregate = self.count_aggregate(name.as_str(), of.as_ref(), &flow.cols, written);
         proof_decl! {
             let ghost counted = aggregate.formal();
             let ghost said: Said = count_said(asked);
-        }
-        proof! {
-            assert(column@ == column_of(name@));
-            match &of {
-                Some(of) => {
-                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
-                        column@,
-                        Agg::Count(term),
-                    ) && flow::worth_there(
-                        names,
-                        query,
-                        s.cols,
-                        term,
-                        |q: super::super::meaning::Asked| field(q, of@),
-                    );
-                    lemma_says_values(names, s, counted, column@, of@, term);
-                }
-                None => {
-                    lemma_says_all(names, s, counted, column@);
-                }
-            }
         }
         let why = self.open_value("empty_aggregate");
         let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
@@ -367,7 +474,7 @@ impl Lowerer<'_> {
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
-            let columns = seq![column@];
+            let columns = seq![column];
             let each_said = seq![said];
             let of_all = seq![counted];
             reveal_strlit("cql:");
@@ -423,90 +530,117 @@ impl Lowerer<'_> {
         }
     }
 
-    /// `min()` or `max()` as a stage: a `group` of all rows with one aggregate, of the number
-    /// that each row's field is. Where the call is not one that is read, the flow is as it was.
+    /// The aggregate that is `count()` of all rows, or of those that have a field, under the
+    /// name of its column, at its place.
     #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
         requires
-            old(flow).told(self.query@, self.plans()),
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of matches Some(of) ==> of@.len() > 0,
         ensures
-            r ==> final(flow).told(self.query@, self.plans()) && staged(*final(flow)) && (
-            one_field_read(
-                extreme_kind(greatest),
-                if greatest {
-                    aggregates::max_as()
-                } else {
-                    aggregates::min_as()
-                },
-                args_of(*call),
-                call.stray,
-            ) matches Some(reading) && final(flow).may() == flow::behind(
-                old(flow).may(),
-                alone(reading),
-            ) && final(flow).cols.layout() == flow::layouts::sets_in(gathered(), reading.columns)),
-            !r ==> *final(flow) == *old(flow),
+            says_of(self.plans(), s, r.formal(), column_of(name@), count_said(match of {
+                Some(of) => Some(of@),
+                None => None,
+            })),
+            says_in(self.plans(), s, r.formal(), column_of(name@), count_said(match of {
+                Some(of) => Some(of@),
+                None => None,
+            })),
     )]
-    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
-    pub(in crate::cql) fn extreme_step(
+    pub(in crate::cql) fn count_aggregate(
         &self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        greatest: bool,
-    ) -> bool {
-        proof! {
-            reveal_strlit("field");
-            reveal_strlit("as");
-            reveal_strlit("_min");
-            reveal_strlit("_max");
+        name: &str,
+        of: Option<&String>,
+        cols: &Columns,
+        written: ByteSpan,
+    ) -> Aggregate {
+        let column = stored(name);
+        proof_decl! {
+            let ghost (query, names) = (self.query@, self.plans());
         }
-        let parameters = ["field", "as"];
-        if call.stray || !each_once(call, &parameters) {
-            return false;
-        }
-        proof! {
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "as"@]);
-        }
-        let name = match given(call, "as") {
-            Some(arg) => {
-                let Some(text) = text_written(arg) else {
-                    return false;
-                };
-                bare(text.as_str())
+        let aggregate = match of {
+            Some(of) => {
+                let (read, _) = self.field(of, cols, written);
+                proof_decl! { let ghost term = read; }
+                proof! {
+                    assert(flow::worth_there(
+                        names,
+                        query,
+                        s.cols,
+                        term,
+                        |q: super::super::meaning::Asked| field(q, of@),
+                    ));
+                }
+                Aggregate::new(&column, Agg::Count(read))
             }
-            None => {
-                if greatest {
-                    "_max".to_owned()
-                } else {
-                    "_min".to_owned()
+            None => Aggregate::new(&column, Agg::Rows),
+        };
+        proof_decl! { let ghost made = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(written), self.s.via());
+        proof! {
+            assert(column@ == column_of(name@));
+            match of {
+                Some(of) => {
+                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
+                        column@,
+                        Agg::Count(term),
+                    ) && flow::worth_there(
+                        names,
+                        query,
+                        s.cols,
+                        term,
+                        |q: super::super::meaning::Asked| field(q, of@),
+                    );
+                    lemma_says_values(names, s, aggregate.formal(), column@, of@, term);
+                    lemma_in_values(names, s, aggregate.formal(), column@, of@, term);
+                }
+                None => {
+                    lemma_says_all(names, s, aggregate.formal(), column@);
+                    lemma_in_all(names, s, aggregate.formal(), column@);
                 }
             }
-        };
-        let Some(arg) = given(call, "field") else {
-            return false;
-        };
-        let of = match field_written(arg) {
-            Some(of) if !of.is_empty() => of,
-            _ => return false,
-        };
-        if name.is_empty() {
-            return false;
         }
-        let column = stored(name.as_str());
+        aggregate
+    }
+
+    /// The aggregate that is `min()` or `max()` of a field, of rows with these columns, under
+    /// the name of its column.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of@.len() > 0,
+        ensures
+            says_of(self.plans(), s, r.formal(), column_of(name@), says_extreme(of@, greatest)),
+            says_in(self.plans(), s, r.formal(), column_of(name@), says_extreme(of@, greatest)),
+    )]
+    pub(in crate::cql) fn extreme_aggregate(
+        &self,
+        name: &str,
+        of: &str,
+        greatest: bool,
+        cols: &Columns,
+        written: ByteSpan,
+    ) -> Aggregate {
+        let column = stored(name);
         proof_decl! {
-            let ghost was = *flow;
             let ghost (query, names) = (self.query@, self.plans());
-            let ghost s = was.shape(query);
-            let ghost cols_g = flow.cols.layout();
+            let ghost cols_g = cols.layout();
             let ghost says = |q: Asked| field(q, of@);
         }
-        let (read, _) = self.field(of.as_str(), &flow.cols, call.at);
+        let (read, _) = self.field(of, cols, written);
         proof! {
-            assert(s.cols == cols_g);
             assert(flow::worth_there(names, query, cols_g, read, says));
             lemma_settled_field(names, query, cols_g, of@);
         }
         proof_with! { Ghost(cols_g), Ghost(says) }
-        let number = self.number_of_key(&read, call.at);
+        let number = self.number_of_key(&read, written);
         proof_decl! { let ghost number_g = number; }
         let aggregate = if greatest {
             Aggregate::new(&column, Agg::Max(number))
@@ -514,11 +648,7 @@ impl Lowerer<'_> {
             Aggregate::new(&column, Agg::Min(number))
         };
         proof_decl! { let ghost made = aggregate.formal(); }
-        let aggregate = aggregate.at(self.s.place(call.at), self.s.via());
-        proof_decl! {
-            let ghost counted = aggregate.formal();
-            let ghost said: Said = says_extreme(of@, greatest);
-        }
+        let aggregate = aggregate.at(self.s.place(written), self.s.via());
         proof! {
             assert(column@ == column_of(name@));
             assert(made == aggregate_json(
@@ -529,7 +659,124 @@ impl Lowerer<'_> {
                     Agg::Min(number_g)
                 },
             ));
-            lemma_says_extreme(names, s, counted, column@, of@, number_g, greatest);
+            lemma_says_extreme(names, s, aggregate.formal(), column@, of@, number_g, greatest);
+            lemma_in_extreme(names, s, aggregate.formal(), column@, of@, number_g, greatest);
+        }
+        aggregate
+    }
+
+    /// The aggregate of `avg()` of a field.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of@.len() > 0,
+        ensures
+            says_of(self.plans(), s, r.formal(), column_of(name@), says_mean(of@)),
+            says_in(self.plans(), s, r.formal(), column_of(name@), says_mean(of@)),
+    )]
+    pub(in crate::cql) fn mean_aggregate(
+        &self,
+        name: &str,
+        of: &str,
+        cols: &Columns,
+        written: ByteSpan,
+    ) -> Aggregate {
+        let column = stored(name);
+        proof_decl! {
+            let ghost (query, names) = (self.query@, self.plans());
+            let ghost cols_g = cols.layout();
+            let ghost says = |q: Asked| field(q, of@);
+        }
+        let (read, _) = self.field(of, cols, written);
+        proof! {
+            assert(flow::worth_there(names, query, cols_g, read, says));
+            lemma_settled_field(names, query, cols_g, of@);
+        }
+        proof_with! { Ghost(cols_g), Ghost(says) }
+        let number = self.number_of_key(&read, written);
+        proof_decl! { let ghost number_g = number; }
+        let aggregate = Aggregate::new(&column, Agg::Avg(number));
+        proof_decl! { let ghost made = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(written), self.s.via());
+        proof! {
+            assert(column@ == column_of(name@));
+            assert(made == aggregate_json(column@, Agg::Avg(number_g)));
+            lemma_says_mean(names, s, aggregate.formal(), column@, of@, number_g);
+            lemma_in_mean(names, s, aggregate.formal(), column@, of@, number_g);
+        }
+        aggregate
+    }
+
+    /// `min()`, `max()` or `avg()` as a stage: a `group` of all rows with one aggregate, of the
+    /// number that each row's field is. Where the call is not one that is read, the flow is as it
+    /// was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(self.query@, self.plans()),
+        ensures
+            r ==> final(flow).told(self.query@, self.plans()) && staged(*final(flow)) && (
+            one_field_read(
+                number_kind(kind),
+                number_name(kind),
+                args_of(*call),
+                call.stray,
+            ) matches Some(reading) && final(flow).may() == flow::behind(
+                old(flow).may(),
+                alone(reading),
+            ) && final(flow).cols.layout() == flow::layouts::sets_in(gathered(), reading.columns)),
+            !r ==> *final(flow) == *old(flow),
+    )]
+    #[expect(
+        clippy::let_and_return,
+        reason = "the ghost argument goes with a statement"
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    pub(in crate::cql) fn number_step(
+        &self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+        kind: Option<bool>,
+    ) -> bool {
+        let asked = match kind {
+            Some(greatest) => extreme_asked(call, greatest),
+            None => mean_asked(call),
+        };
+        let Some((name, of)) = asked else {
+            return false;
+        };
+        proof_decl! {
+            let ghost column = column_of(name@);
+            let ghost was = *flow;
+            let ghost (query, names) = (self.query@, self.plans());
+            let ghost s = was.shape(query);
+        }
+        let aggregate = match kind {
+            Some(greatest) => {
+                proof_with! { Ghost(s) }
+                let made = self.extreme_aggregate(
+                    name.as_str(),
+                    of.as_str(),
+                    greatest,
+                    &flow.cols,
+                    call.at,
+                );
+                made
+            }
+            None => {
+                proof_with! { Ghost(s) }
+                let made = self.mean_aggregate(name.as_str(), of.as_str(), &flow.cols, call.at);
+                made
+            }
+        };
+        proof_decl! {
+            let ghost counted = aggregate.formal();
+            let ghost w = number_worth(kind, of@);
+            let ghost said: Said = said_by(w);
         }
         let why = self.open_value("empty_aggregate");
         let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
@@ -555,16 +802,13 @@ impl Lowerer<'_> {
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
-            let kind = extreme_kind(greatest);
-            let left_out = if greatest {
-                aggregates::max_as()
-            } else {
-                aggregates::min_as()
-            };
-            let of_call = one_field_read(kind, left_out, args_of(*call), call.stray);
+            let of_call = one_field_read(number_kind(kind), number_name(kind), args_of(*call), call.stray);
             assert(of_call is Some);
             let reading = of_call->Some_0;
-            let columns = seq![column@];
+            assert(reads_as_column(reading, name_of, w));
+            assert forall|q: Stated, before: Events, after: Events| #[trigger]
+                (reading.gives)(q, before, after) == gives_by(w, q, before, name_of, after) by {}
+            let columns = seq![column];
             let each_said = seq![said];
             let of_all = seq![counted];
             reveal_strlit("cql:");
@@ -603,7 +847,7 @@ impl Lowerer<'_> {
                 assert(flow.cols.kept().0.contains(name_of) == false);
             }
             let behind = flow::behind(was.said@, alone(reading));
-            lemma_extreme_flows(node, names, s, was.said@, t, reading, of@, name_of, greatest);
+            lemma_number_flows(node, names, s, was.said@, t, reading, w, name_of);
             lemma_as_flows(flow.plan.formal(), node, names, t, behind);
             flow.said@ = behind;
             lemma_behind_closed(was.said@, alone(reading));
@@ -664,9 +908,11 @@ impl Lowerer<'_> {
             }
         }
         let greatest = call.name.as_str() == "max";
-        if greatest || call.name.as_str() == "min" {
+        let mean = call.name.as_str() == "avg";
+        if greatest || mean || call.name.as_str() == "min" {
+            let kind = if mean { None } else { Some(greatest) };
             let before = flow.cols.clone();
-            if self.extreme_step(call, flow, at, greatest) {
+            if self.number_step(call, flow, at, kind) {
                 // The rows from here on have columns of their own.
                 self.closes(&before);
                 proof! {
@@ -676,18 +922,15 @@ impl Lowerer<'_> {
                     reveal_strlit("min");
                     reveal_strlit("max");
                     reveal_strlit("appendAggregation");
-                    assert(call.name@ == if greatest { "max"@ } else { "min"@ });
+                    assert(call.name@ == if mean { "avg"@ } else if greatest { "max"@ } else { "min"@ });
+                    assert("avg"@[0] == 'a' && "sum"@[0] == 's' && "min"@[0] == 'm' && "max"@[0] == 'm');
+                    assert("min"@[1] == 'i' && "max"@[1] == 'a' && "count"@.len() == 5);
                     assert(call.name@ != "appendAggregation"@);
                     assert(call.name@ != "count"@);
                     reveal_with_fuel(called_reading, 2);
-                    let kind = extreme_kind(greatest);
-                    let left_out = if greatest {
-                        aggregates::max_as()
-                    } else {
-                        aggregates::min_as()
-                    };
-                    assert(one_field_of(call.name@) == Some((kind, left_out)));
-                    let reading = one_field_read(kind, left_out, args_of(*call), call.stray)->Some_0;
+                    let (field_kind, left_out) = (number_kind(kind), number_name(kind));
+                    assert(one_field_of(call.name@) == Some((field_kind, left_out)));
+                    let reading = one_field_read(field_kind, left_out, args_of(*call), call.stray)->Some_0;
                     assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == Some(reading));
                     let s = alone(reading);
                     assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
@@ -697,8 +940,19 @@ impl Lowerer<'_> {
                 return;
             }
         }
+        if self.stats_list_step(call, flow) {
+            proof! {
+                let s = choose|s: Stage|
+                    aggregate_means(query, layout, *call, depth, s, flow.cols.layout())
+                        && flow.may() == #[trigger] flow::behind(was, s);
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
+        }
         if call.name.as_str() == "groupBy"
-            && (self.group_count_step(call, flow, at) || self.group_all_step(call, flow, at))
+            && (self.group_count_step(call, flow, at)
+                || self.group_all_step(call, flow, at)
+                || self.group_function_step(call, flow, at))
         {
             proof! {
                 let s = choose|s: Stage|

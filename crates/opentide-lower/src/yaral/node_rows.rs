@@ -19,10 +19,14 @@ use opentide_semantics::words::{DropKeep, Maps};
 use opentide_yaral::reading::{Path, Step as Raw};
 use vstd::prelude::*;
 
+use super::beside::{
+    answers, beside, gives_some, lemma_own_has, lemma_read_alike, lemma_reading_plain,
+    lemma_set_alike, lemma_spread_alike, lemma_value_in, own_of, rows_alike, set_in, value_in,
+};
 use super::event_rows::{
-    Layout, event_shaped, has_no_element, has_value, laid, lemma_event_rows, lemma_lists_closed,
-    lists_at, made, many, opening_of, reads_well, rows_at, set_of, setter, spreader, stands,
-    whole_of,
+    Layout, event_shaped, has_no_element, has_value, laid, lemma_each_pair, lemma_event_rows,
+    lemma_lists_closed, lists_at, made, many, opening_of, opens_well, reads_well, rows_at, set_of,
+    setter, spreader, stands, whole_of,
 };
 use super::fields::Input;
 use super::fits::{
@@ -80,18 +84,21 @@ pub(super) open spec fn made_as(
         0 <= d < depths.len() ==> level_as(#[trigger] depths[d], l.of, l.reads[d], l.lists[d])
 }
 
-/// Whether those of one level are.
+/// Whether those of one level are: the columns of paths of names, in their order. Another one,
+/// of a path with a place or a key ([`beside`]), only has to have some value.
 pub(super) open spec fn level_as(
     level: (Vec<(String, Term)>, Vec<(String, String)>),
     of: Typing,
     reads: Seq<Reading>,
     lists: Seq<Seq<Step>>,
 ) -> bool {
-    &&& level.0@.len() == reads.len()
+    &&& own_of(level.0@).len() == reads.len()
     &&& level.1@.len() == lists.len()
     &&& forall|i: int|
-        0 <= i < reads.len() ==> (#[trigger] level.0@[i]).0@ == column_of(of, reads[i])
-            && reading_right(of, level.0@[i].1, reads[i])
+        0 <= i < reads.len() ==> (#[trigger] own_of(level.0@)[i]).0@ == column_of(of, reads[i])
+            && reading_right(of, own_of(level.0@)[i].1, reads[i])
+    &&& forall|i: int|
+        0 <= i < level.0@.len() && beside((#[trigger] level.0@[i]).0@) ==> answers(level.0@[i].1)
     &&& forall|k: int|
         0 <= k < lists.len() ==> (#[trigger] level.1@[k]).0@ == column_of(of, whole_of(lists[k]))
             && level.1@[k].1@ == element_of(lists[k])
@@ -261,7 +268,108 @@ proof fn lemma_each_single<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, ys: Seq<B>
     assert(xs.map_values(f) =~= ys.map_values(g));
 }
 
-/// The rows that a plan of levels gives, of those of its source: `rows_at`, and it stops
+/// What is done of a row where a level's columns are set, those beside the paths' too.
+pub(super) open spec fn full_setter(w: World, s: Scope, set: Seq<(String, Term)>) -> spec_fn(
+    Tuple,
+) -> Table {
+    |t: Tuple| seq![Tuple { row: over(t.row, set_in(w, s, set, t.row)), ..t }]
+}
+
+/// The rows that some rows give, where `ns` levels are set and `k` lists of the last one
+/// unnested: those of `event_rows::rows_at` with the columns beside them.
+pub(super) open spec fn full_rows(
+    w: World,
+    s: Scope,
+    l: Layout,
+    depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>,
+    ts: Table,
+    ns: int,
+    k: int,
+) -> Table
+    decreases ns, k,
+{
+    if ns <= 0 {
+        ts
+    } else if k <= 0 {
+        each_of(
+            full_rows(w, s, l, depths, ts, ns - 1, many(l, ns - 1)),
+            full_setter(w, s, depths[ns - 1].0@),
+        )
+    } else {
+        each_of(full_rows(w, s, l, depths, ts, ns, k - 1), spreader(l.of, l.lists[ns - 1][k - 1]))
+    }
+}
+
+/// Whether the definition reads each term of the first levels.
+pub(super) open spec fn all_read(
+    depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>,
+    ns: int,
+) -> bool {
+    forall|d: int, i: int|
+        #![trigger depths[d].0@[i]]
+        0 <= d < ns && 0 <= i < depths[d].0@.len() ==> readable_as(depths[d].0@[i].1)
+}
+
+/// Whether the definition reads a term.
+pub(super) open spec fn readable_as(term: Term) -> bool {
+    exists|x: means::Term| #[trigger] says_term(term.formal(), x)
+}
+
+/// One more level that is read.
+proof fn lemma_read_more(depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>, d: int)
+    requires
+        0 <= d,
+        all_read(depths, d),
+        forall|i: int| 0 <= i < depths[d].0@.len() ==> readable_as((#[trigger] depths[d].0@[i]).1),
+    ensures
+        all_read(depths, d + 1),
+{
+}
+
+/// Each term that a level sets gives the value that the rows have.
+proof fn lemma_level_gives(
+    q: Asked,
+    w: World,
+    s: Scope,
+    level: (Vec<(String, Term)>, Vec<(String, String)>),
+    of: Typing,
+    reads: Seq<Reading>,
+    lists: Seq<Seq<Step>>,
+    i: int,
+    x: means::Term,
+    here: Scope,
+)
+    requires
+        q.env == w.env,
+        level_as(level, of, reads, lists),
+        0 <= i < level.0@.len(),
+        says_term(level.0@[i].1.formal(), x),
+        within(here, s),
+    ensures
+        gives(w, x, here, value_in(w, level.0@[i].1, Scope { row: here.row, ..s })),
+{
+    let set = level.0@;
+    let term = set[i].1;
+    let there = Scope { row: here.row, ..s };
+    lemma_own_has(set);
+    if beside(set[i].0@) {
+        assert(answers(term));
+        assert(gives_some(w, term, there));
+        let v = choose|v: Value| #[trigger] worth(w, term, there, v);
+        lemma_value_in(w, term, x, there, here, v);
+    } else {
+        let own = own_of(set);
+        assert(own.contains(set[i]));
+        let k = choose|k: int| 0 <= k < own.len() && own[k] == set[i];
+        let r = reads[k];
+        assert(own[k].0@ == column_of(of, r));
+        let v = filling(q, of, r, cell_of(there, source_of(of, r)));
+        assert(worth(w, term, there, v));
+        lemma_value_in(w, term, x, there, here, v);
+    }
+}
+
+/// The rows that a plan of levels gives, of those of its source: `full_rows`, and it stops
 /// where its source does.
 #[verifier::spinoff_prover]
 proof fn lemma_chain(
@@ -273,11 +381,13 @@ proof fn lemma_chain(
     j: formal::Json,
     p: means::Plan,
     at: Scope,
+    s: Scope,
     ns: int,
     k: int,
 ) -> (source: (means::Plan, Scope))
     requires
         q.env == w.env,
+        within(at, s),
         made_as(depths, l),
         chained(depths, j, from, ns, k),
         says_plan(j, p),
@@ -285,9 +395,11 @@ proof fn lemma_chain(
         0 <= k <= last_of(depths, ns),
     ensures
         says_plan(from, source.0),
+        within(source.1, s),
+        all_read(depths, ns),
         table(w, p, at) == match table(w, source.0, source.1) {
             Err(stop) => Err::<Table, Stop>(stop),
-            Ok(rows) => Ok::<Table, Stop>(rows_at(q, l, rows, ns, k)),
+            Ok(rows) => Ok::<Table, Stop>(full_rows(w, s, l, depths, rows, ns, k)),
         },
     decreases ns, k,
 {
@@ -302,16 +414,17 @@ proof fn lemma_chain(
         }
         let m = choose|m: formal::Json| #[trigger]
             sets_over(j, m, set) && chained(depths, m, from, d, last_of(depths, d));
-        let f = setter(q, l, d);
+        let f = full_setter(w, s, set);
         if set.len() == 0 {
-            let source = lemma_chain(q, w, l, depths, from, m, p, at, d, last_of(depths, d));
+            let source = lemma_chain(q, w, l, depths, from, m, p, at, s, d, last_of(depths, d));
+            lemma_read_more(depths, d);
             if let Ok(rows) = table(w, source.0, source.1) {
-                let xs = rows_at(q, l, rows, d, many(l, d));
+                let xs = full_rows(w, s, l, depths, rows, d, many(l, d));
                 assert forall|i: int| 0 <= i < xs.len() implies #[trigger] f(xs[i]) == seq![
                     xs[i],
                 ] by {
-                    assert(set_of(q, l, d, xs[i].row).len() == 0);
-                    assert(over(xs[i].row, set_of(q, l, d, xs[i].row)) == xs[i].row);
+                    assert(set_in(w, s, set, xs[i].row).len() == 0);
+                    assert(over(xs[i].row, set_in(w, s, set, xs[i].row)) == xs[i].row);
                 }
                 lemma_each_itself(xs, f);
             }
@@ -324,7 +437,8 @@ proof fn lemma_chain(
             let input = *p->Map_input;
             let named = p->Map_set;
             let nothing = means::Naming { names: Seq::empty(), like: Seq::empty() };
-            let values = |row: Record| Seq::new(named.len(), |i: int| set_of(q, l, d, row)[i].1);
+            let values = |row: Record|
+                Seq::new(named.len(), |i: int| value_in(w, set[i].1, Scope { row, ..s }));
             let good = |row: Record| true;
             assert forall|here: Scope, i: int|
                 within(here, at) && good(here.row) && 0 <= i < named.len() implies #[trigger] gives(
@@ -333,12 +447,19 @@ proof fn lemma_chain(
                 here,
                 values(here.row)[i],
             ) by {
-                let r = l.reads[d][i];
-                assert(set[i].0@ == column_of(l.of, r));
-                let v = filling(q, l.of, r, cell_of(here, source_of(l.of, r)));
-                assert(worth(w, set[i].1, here, v));
                 assert(named[i].0 == set[i].0@);
-                assert(says_term(set[i].1.formal(), named[i].1));
+                lemma_level_gives(
+                    q,
+                    w,
+                    s,
+                    depths[d],
+                    l.of,
+                    l.reads[d],
+                    l.lists[d],
+                    i,
+                    named[i].1,
+                    here,
+                );
             }
             lemma_map_on(w, p, at, values, good);
             let source = lemma_chain(
@@ -350,11 +471,17 @@ proof fn lemma_chain(
                 m,
                 input,
                 at.part(0),
+                s,
                 d,
                 last_of(depths, d),
             );
+            assert forall|i: int| 0 <= i < set.len() implies readable_as((#[trigger] set[i]).1) by {
+                assert(named[i].0 == set[i].0@);
+                assert(says_term(set[i].1.formal(), named[i].1));
+            }
+            lemma_read_more(depths, d);
             if let Ok(rows) = table(w, source.0, source.1) {
-                let xs = rows_at(q, l, rows, d, many(l, d));
+                let xs = full_rows(w, s, l, depths, rows, d, many(l, d));
                 let ys = table(w, p, at)->Ok_0;
                 assert(table(w, input, at.part(0)) == Ok::<Table, Stop>(xs));
                 assert forall|i: int| 0 <= i < xs.len() implies f(#[trigger] xs[i]) == seq![
@@ -363,9 +490,9 @@ proof fn lemma_chain(
                     let row = xs[i].row;
                     lemma_all_stay(row);
                     let more = Seq::new(named.len(), |k: int| (named[k].0, values(row)[k]));
-                    assert(more =~= set_of(q, l, d, row)) by {
+                    assert(more =~= set_in(w, s, set, row)) by {
                         assert forall|k: int| 0 <= k < more.len() implies more[k]
-                            == #[trigger] set_of(q, l, d, row)[k] by {
+                            == #[trigger] set_in(w, s, set, row)[k] by {
                             assert(named[k].0 == set[k].0@);
                         }
                     }
@@ -397,11 +524,11 @@ proof fn lemma_chain(
         lemma_dressed_plan(j, n, p);
         lemma_spread_node(n, m, pair, p);
         let input = *p->Expand_input;
-        let source = lemma_chain(q, w, l, depths, from, m, input, at.part(0), ns, k - 1);
+        let source = lemma_chain(q, w, l, depths, from, m, input, at.part(0), s, ns, k - 1);
         let o = opening_of(l.of, list);
         match table(w, source.0, source.1) {
             Ok(rows) => {
-                let xs = rows_at(q, l, rows, ns, k - 1);
+                let xs = full_rows(w, s, l, depths, rows, ns, k - 1);
                 lemma_expand_tells(w, p, at, xs);
                 assert(xs.map_values(|t: Tuple| rows_of(t, o)) =~= xs.map_values(
                     spreader(l.of, list),
@@ -417,17 +544,32 @@ proof fn lemma_chain(
 }
 
 /// What is done of one event.
-pub(super) open spec fn event_of(q: Asked, l: Layout, ns: int, k: int) -> spec_fn(Tuple) -> Table {
-    |t: Tuple| rows_at(q, l, seq![t], ns, k)
+pub(super) open spec fn event_of(
+    w: World,
+    s: Scope,
+    l: Layout,
+    depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>,
+    ns: int,
+    k: int,
+) -> spec_fn(Tuple) -> Table {
+    |t: Tuple| full_rows(w, s, l, depths, seq![t], ns, k)
 }
 
 /// The rows of several events are those of each.
-proof fn lemma_rows_each(q: Asked, l: Layout, ts: Table, ns: int, k: int)
+proof fn lemma_rows_each(
+    w: World,
+    s: Scope,
+    l: Layout,
+    depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>,
+    ts: Table,
+    ns: int,
+    k: int,
+)
     ensures
-        rows_at(q, l, ts, ns, k) == each_of(ts, event_of(q, l, ns, k)),
+        full_rows(w, s, l, depths, ts, ns, k) == each_of(ts, event_of(w, s, l, depths, ns, k)),
     decreases ns, k,
 {
-    let f = event_of(q, l, ns, k);
+    let f = event_of(w, s, l, depths, ns, k);
     if ns <= 0 {
         lemma_each_itself(ts, f);
     } else {
@@ -437,16 +579,130 @@ proof fn lemma_rows_each(q: Asked, l: Layout, ts: Table, ns: int, k: int)
             (ns, k - 1)
         };
         let g = if k <= 0 {
-            setter(q, l, ns - 1)
+            full_setter(w, s, depths[ns - 1].0@)
         } else {
             spreader(l.of, l.lists[ns - 1][k - 1])
         };
-        lemma_rows_each(q, l, ts, m, j);
+        lemma_rows_each(w, s, l, depths, ts, m, j);
         assert forall|i: int| 0 <= i < ts.len() implies #[trigger] f(ts[i]) == each_of(
-            event_of(q, l, m, j)(ts[i]),
+            event_of(w, s, l, depths, m, j)(ts[i]),
             g,
         ) by {}
-        lemma_each_each(ts, event_of(q, l, m, j), g, f);
+        lemma_each_each(ts, event_of(w, s, l, depths, m, j), g, f);
+    }
+}
+
+/// Whether two rows are of the same events, and alike but for columns beside.
+pub(super) open spec fn tuples_alike(a: Tuple, b: Tuple) -> bool {
+    a.behind == b.behind && rows_alike(a.row, b.row)
+}
+
+/// A level's columns set leave two rows alike.
+proof fn lemma_level_alike(
+    q: Asked,
+    w: World,
+    s: Scope,
+    l: Layout,
+    depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>,
+    d: int,
+    a: Tuple,
+    b: Tuple,
+)
+    requires
+        q.env == w.env,
+        laid(l),
+        made_as(depths, l),
+        0 <= d < depths.len(),
+        all_read(depths, d + 1),
+        tuples_alike(a, b),
+    ensures
+        tuples_alike(full_setter(w, s, depths[d].0@)(a)[0], setter(q, l, d)(b)[0]),
+{
+    let set = depths[d].0@;
+    let own = set_of(q, l, d, b.row);
+    let there = Scope { row: a.row, ..s };
+    assert(level_as(depths[d], l.of, l.reads[d], l.lists[d]));
+    lemma_own_has(set);
+    assert forall|i: int| 0 <= i < own.len() implies (#[trigger] own[i]) == (
+        own_of(set)[i].0@,
+        value_in(w, own_of(set)[i].1, there),
+    ) by {
+        let r = l.reads[d][i];
+        let one_of = own_of(set)[i];
+        assert(reads_well(l, d, r));
+        assert(one_of.0@ == column_of(l.of, r));
+        lemma_reading_plain(l.of, r);
+        lemma_read_alike(a.row, b.row, source_of(l.of, r));
+        let v = filling(q, l.of, r, cell_of(there, source_of(l.of, r)));
+        assert(worth(w, one_of.1, there, v));
+        assert(set.contains(one_of));
+        let k = choose|k: int| 0 <= k < set.len() && set[k] == one_of;
+        assert(depths[d].0@[k] == one_of);
+        let x = choose|x: means::Term| says_term(depths[d].0@[k].1.formal(), x);
+        lemma_value_in(w, one_of.1, x, there, there, v);
+    }
+    lemma_set_alike(w, s, set, a.row, b.row, own);
+}
+
+/// The rows with the columns beside are those without them but for these.
+#[verifier::spinoff_prover]
+proof fn lemma_rows_alike(
+    q: Asked,
+    w: World,
+    s: Scope,
+    l: Layout,
+    depths: Seq<(Vec<(String, Term)>, Vec<(String, String)>)>,
+    ts: Table,
+    ns: int,
+    k: int,
+)
+    requires
+        q.env == w.env,
+        laid(l),
+        made_as(depths, l),
+        0 <= ns <= depths.len(),
+        0 <= k <= many(l, ns),
+        all_read(depths, ns),
+    ensures
+        full_rows(w, s, l, depths, ts, ns, k).len() == rows_at(q, l, ts, ns, k).len(),
+        forall|i: int|
+            0 <= i < full_rows(w, s, l, depths, ts, ns, k).len() ==> tuples_alike(
+                #[trigger] full_rows(w, s, l, depths, ts, ns, k)[i],
+                rows_at(q, l, ts, ns, k)[i],
+            ),
+    decreases ns, k,
+{
+    let good = |a: Tuple, b: Tuple| tuples_alike(a, b);
+    if ns <= 0 {
+    } else if k <= 0 {
+        let d = ns - 1;
+        lemma_rows_alike(q, w, s, l, depths, ts, d, many(l, d));
+        let xs = full_rows(w, s, l, depths, ts, d, many(l, d));
+        let ys = rows_at(q, l, ts, d, many(l, d));
+        let (f, g) = (full_setter(w, s, depths[d].0@), setter(q, l, d));
+        assert forall|i: int| 0 <= i < xs.len() implies f(#[trigger] xs[i]).len() == g(ys[i]).len()
+            && forall|j: int|
+            0 <= j < f(xs[i]).len() ==> good(#[trigger] f(xs[i])[j], g(ys[i])[j]) by {
+            assert(tuples_alike(xs[i], ys[i]));
+            lemma_level_alike(q, w, s, l, depths, d, xs[i], ys[i]);
+        }
+        lemma_each_pair(xs, ys, f, g, good);
+    } else {
+        lemma_rows_alike(q, w, s, l, depths, ts, ns, k - 1);
+        let list = l.lists[ns - 1][k - 1];
+        let o = opening_of(l.of, list);
+        let xs = full_rows(w, s, l, depths, ts, ns, k - 1);
+        let ys = rows_at(q, l, ts, ns, k - 1);
+        let f = spreader(l.of, list);
+        assert(opens_well(l, ns - 1, list));
+        lemma_reading_plain(l.of, whole_of(list));
+        assert forall|i: int| 0 <= i < xs.len() implies f(#[trigger] xs[i]).len() == f(ys[i]).len()
+            && forall|j: int|
+            0 <= j < f(xs[i]).len() ==> good(#[trigger] f(xs[i])[j], f(ys[i])[j]) by {
+            assert(tuples_alike(xs[i], ys[i]));
+            lemma_spread_alike(xs[i], ys[i], o);
+        }
+        lemma_each_pair(xs, ys, f, f, good);
     }
 }
 
@@ -467,7 +723,8 @@ pub(super) open spec fn seen_as(from: From, e: Record, c: Copy) -> Seen {
 
 /// Whether a row is that of a copy of an event: each path that is read has its value of
 /// the copy in its own column, a list of the event's own that is unnested or read whole is
-/// as the event has it, and every other column and the events behind are the event's.
+/// as the event has it, and every other column, but for those of paths with a place or a
+/// key, and the events behind are the event's.
 pub(super) open spec fn row_of_copy(
     q: Asked,
     l: Layout,
@@ -492,7 +749,7 @@ pub(super) open spec fn row_of_copy(
         ) == super::own::or_none(one(column(Value::Map(e.row), spelled(l.reads[0][i].under))))
     &&& forall|name: Text| #[trigger]
         holds(t.row, name) != holds(e.row, name) || value_at(t.row, name) != value_at(e.row, name)
-            ==> made(l, name, l.reads.len() as int, many(l, l.reads.len() as int))
+            ==> made(l, name, l.reads.len() as int, many(l, l.reads.len() as int)) || beside(name)
 }
 
 /// Whether some rows are those of the copies of an event, one for each.
@@ -519,13 +776,23 @@ pub(super) open spec fn rows_of_event(
 
 /// The row of a copy has the values that the meaning gives.
 #[verifier::spinoff_prover]
-proof fn lemma_row_meant(q: Asked, l: Layout, root: Root, from: From, e: Tuple, c: Copy, t: Tuple)
+proof fn lemma_row_meant(
+    q: Asked,
+    l: Layout,
+    root: Root,
+    from: From,
+    e: Tuple,
+    c: Copy,
+    bare_row: Tuple,
+    t: Tuple,
+)
     requires
+        tuples_alike(t, bare_row),
         laid(l),
         l.of == start(root),
         one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
         event_shaped(l, e.row),
-        stands(q, l, e, c, t, l.reads.len() as int, many(l, l.reads.len() as int)),
+        stands(q, l, e, c, bare_row, l.reads.len() as int, many(l, l.reads.len() as int)),
     ensures
         row_of_copy(q, l, root, from, e, c, t),
 {
@@ -539,7 +806,10 @@ proof fn lemma_row_meant(q: Asked, l: Layout, root: Root, from: From, e: Tuple, 
         let r = l.reads[d][i];
         assert(reads_well(l, d, r));
         assert(shaped_in(l.of, v, r));
-        assert(has_value(t.row, column_of(l.of, r), wanted(q, c, l.of, v, r)));
+        assert(has_value(bare_row.row, column_of(l.of, r), wanted(q, c, l.of, v, r)));
+        lemma_reading_plain(l.of, r);
+        assert(!beside(column_of(l.of, r)));
+        assert(holds(t.row, column_of(l.of, r)));
         lemma_whole_column(t.row, column_of(l.of, r));
         lemma_no_key(r.under);
         lemma_found(c, l.of, v, r.under);
@@ -568,7 +838,10 @@ proof fn lemma_row_meant(q: Asked, l: Layout, root: Root, from: From, e: Tuple, 
         let r = l.reads[0][i];
         let n = r.under.len() as int;
         assert(reads_well(l, 0, r));
-        assert(has_value(t.row, column_of(l.of, r), wanted(q, c, l.of, v, r)));
+        assert(has_value(bare_row.row, column_of(l.of, r), wanted(q, c, l.of, v, r)));
+        lemma_reading_plain(l.of, r);
+        assert(!beside(column_of(l.of, r)));
+        assert(holds(t.row, column_of(l.of, r)));
         lemma_whole_column(t.row, column_of(l.of, r));
         super::unnested::lemma_depth(l.of, r.under, 0, n - 1);
         super::unnested::lemma_text_there(r.under);
@@ -590,9 +863,11 @@ pub(super) proof fn lemma_unnested_rows(
     j: formal::Json,
     p: means::Plan,
     at: Scope,
+    s: Scope,
 ) -> (source: (means::Plan, Scope))
     requires
         q.env == w.env,
+        within(at, s),
         one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
         laid(l),
         l.of == start(root),
@@ -601,12 +876,13 @@ pub(super) proof fn lemma_unnested_rows(
         says_plan(j, p),
     ensures
         says_plan(from, source.0),
+        within(source.1, s),
         match table(w, source.0, source.1) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
             Ok(events) => {
                 let n = l.reads.len() as int;
                 &&& table(w, p, at) == Ok::<Table, Stop>(
-                    each_of(events, event_of(q, l, n, many(l, n))),
+                    each_of(events, event_of(w, s, l, depths, n, many(l, n))),
                 )
                 &&& forall|i: int|
                     0 <= i < events.len() && event_shaped(l, events[i].row) && has_no_element(
@@ -617,7 +893,7 @@ pub(super) proof fn lemma_unnested_rows(
                         root,
                         came,
                         #[trigger] events[i],
-                        event_of(q, l, n, many(l, n))(events[i]),
+                        event_of(w, s, l, depths, n, many(l, n))(events[i]),
                     )
             },
         },
@@ -626,9 +902,9 @@ pub(super) proof fn lemma_unnested_rows(
     if n > 0 {
         assert(level_as(depths[n - 1], l.of, l.reads[n - 1], l.lists[n - 1]));
     }
-    let source = lemma_chain(q, w, l, depths, from, j, p, at, n, many(l, n));
+    let source = lemma_chain(q, w, l, depths, from, j, p, at, s, n, many(l, n));
     if let Ok(events) = table(w, source.0, source.1) {
-        lemma_rows_each(q, l, events, n, many(l, n));
+        lemma_rows_each(w, s, l, depths, events, n, many(l, n));
         assert forall|i: int|
             0 <= i < events.len() && event_shaped(l, events[i].row) && has_no_element(
                 events[i].row,
@@ -638,11 +914,13 @@ pub(super) proof fn lemma_unnested_rows(
             root,
             came,
             #[trigger] events[i],
-            event_of(q, l, n, many(l, n))(events[i]),
+            event_of(w, s, l, depths, n, many(l, n))(events[i]),
         ) by {
             let e = events[i];
             lemma_event_rows(q, l, e, n, many(l, n));
-            let rows = rows_at(q, l, seq![e], n, many(l, n));
+            lemma_rows_alike(q, w, s, l, depths, seq![e], n, many(l, n));
+            let bare_rows = rows_at(q, l, seq![e], n, many(l, n));
+            let rows = full_rows(w, s, l, depths, seq![e], n, many(l, n));
             assert forall|m: int| 0 <= m < rows.len() implies row_of_copy(
                 q,
                 l,
@@ -652,7 +930,8 @@ pub(super) proof fn lemma_unnested_rows(
                 copies_by(l, e.row)[m],
                 #[trigger] rows[m],
             ) by {
-                lemma_row_meant(q, l, root, came, e, copies_by(l, e.row)[m], rows[m]);
+                assert(tuples_alike(rows[m], bare_rows[m]));
+                lemma_row_meant(q, l, root, came, e, copies_by(l, e.row)[m], bare_rows[m], rows[m]);
             }
         }
     }

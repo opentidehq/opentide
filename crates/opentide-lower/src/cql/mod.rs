@@ -122,6 +122,19 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     PROFILE.as_ref()
 }
 
+/// The stages of a query that parses. It gives the reading of the text a name,
+/// `read_as`, which the meaning of a table's name asks. It parses the text itself, so
+/// that the name says nothing of what a caller passes.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(p) ==> p == stages::read::joins::read_as(query@),
+)]
+fn read_written(query: &str) -> Option<Pipeline> {
+    let (tree, _) = opentide_cql::parser::parse(query);
+    reading::pipeline(query, &tree)
+}
+
 /// A CQL query as a module. A call of a saved search that `definitions` has is
 /// read as the stages of that search.
 ///
@@ -135,7 +148,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         let at = ByteSpan::new(usize::from(error.gap.start()), usize::from(error.gap.end()));
         return Err(Refused::Syntax(Some(at), error.message.clone()));
     }
-    let Some(pipeline) = reading::pipeline(query, &tree) else {
+    let Some(pipeline) = read_written(query) else {
         return Err(Refused::Empty);
     };
     if pipeline.steps.is_empty() {
@@ -324,6 +337,9 @@ struct Lowerer<'q> {
     profile: &'static Profile,
     /// How deep in filters, expressions, branches and subqueries.
     depth: usize,
+    /// Whether the query may read what `parseTimestamp()` writes beside its value,
+    /// `@timezone` and `@error`.
+    stamp_read: bool,
     /// The tables `defineTable()` made.
     tables: BTreeMap<String, join::Table>,
     /// How many names were made up.
@@ -895,6 +911,37 @@ impl Columns {
         }
     }
 
+    /// Whether the rows are ordered by this column.
+    #[verus_spec(r =>
+        ensures
+            !r ==> !flow::ways::columns(self.kept().1).contains(column@),
+    )]
+    fn sorts_by(&self, column: &str) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.sorted@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.sorted@[k]).column@ != column@,
+            decreases self.sorted@.len() - i,
+        ))]
+        while i < self.sorted.len() {
+            if self.sorted[i].column.as_str() == column {
+                return true;
+            }
+            i += 1;
+        }
+        proof! {
+            let ways = self.kept().1;
+            assert(ways.len() == self.sorted@.len());
+            if flow::ways::columns(ways).contains(column@) {
+                let k = choose|k: int| 0 <= k < ways.len() && flow::ways::columns(ways)[k] == column@;
+                assert(ways[k] == self.sorted@[k].says());
+                self.sorted@[k].lemma_says_column();
+            }
+        }
+        false
+    }
+
     /// An array that is one column from here on, whatever elements it had.
     #[verus_spec(
         ensures
@@ -1276,6 +1323,7 @@ impl<'q> Lowerer<'q> {
             base: 0,
             profile,
             depth: 0,
+            stamp_read: times::reads_stamp_fields(query, saved),
             tables: BTreeMap::new(),
             names: 0,
             orders: 0,
@@ -1347,6 +1395,26 @@ impl<'q> Lowerer<'q> {
 mod tests {
     use super::*;
     use crate::form::{list, object, text};
+
+    /// A table's name stands for the `defineTable()` that is one of the query's own
+    /// stages, so those are stages of the reading, in their order, and one inside a
+    /// subquery is not.
+    #[test]
+    fn a_reading_has_the_querys_own_define_tables_as_its_stages() {
+        let query = "defineTable(query={a=1}, name=\"t\", include=[a]) \
+                     | join(query={defineTable(query={b=1}, name=\"u\", include=[b])}, field=a)";
+        assert!(opentide_cql::parser::parse(query).1.errors.is_empty());
+        let read = read_written(query).expect("stages");
+        let calls: Vec<&str> = read
+            .steps
+            .iter()
+            .filter_map(|step| match &step.is {
+                Stage::Call(call) => Some(call.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, ["defineTable", "join"]);
+    }
 
     /// A plan is deep from the 21st plan that nests in one, through whichever member
     /// a node holds what is under it.

@@ -21,26 +21,42 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{
-    all_covered, is_proved, is_total_json, is_total_of, is_total_with, lemma_no_condition,
-    lemma_option_names, said_by,
+    all_covered, has_function, is_count_of, is_proved, is_said_of, is_total_but, is_total_json,
+    is_total_of, is_total_with, leaves_none, lemma_no_condition, lemma_option_names,
+    lemma_total_but, lemma_total_later, lemma_total_named, reads_one, said_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
-use super::expr::{gives_value, lemma_placed_worth, lemma_same_ready, ready};
+use super::columns::lemma_placed;
+#[cfg(verus_keep_ghost)]
+use super::counts::counts_term;
+#[cfg(verus_keep_ghost)]
+use super::ended::{is_end_made, is_end_name, is_order_by};
+#[cfg(verus_keep_ghost)]
+use super::exists::counted_input;
+#[cfg(verus_keep_ghost)]
+use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, ready};
 use super::fields::Source;
 #[cfg(verus_keep_ghost)]
-use super::fits::{count_column, fits, grows, lemma_fits_fewer, proved_in};
-use super::funcs::arguments;
+use super::fits::{count_column, fits, grows, has_counted, lemma_fits_fewer, proved_in};
+use super::funcs::{ARGUMENTS, arguments, names_arguments};
+use super::kinds::aggregates;
+#[cfg(verus_keep_ghost)]
+use super::lines::{is_bare, lemma_value_aside};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{counted, value_in as meant};
+#[cfg(verus_keep_ghost)]
+use super::parts::values_of;
 #[cfg(verus_keep_ghost)]
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST, walk};
@@ -99,9 +115,18 @@ impl Lowering<'_, '_> {
         }
         let mut column = "$count.".to_owned();
         column.push_str(name);
+        proof_decl! { let ghost was = *self; }
         if let Some(made) = self.new_count(name, column.as_str(), place) {
             self.counts.push(made);
+            proof! {
+                assert(self.counts@.last().0@ == name@);
+                assert forall|n: Text| #[trigger] has_counted(was, n) implies has_counted(*self, n) by {
+                    let k = choose|k: int| 0 <= k < was.counts@.len() && (#[trigger] was.counts@[k]).0@ == n;
+                    assert(self.counts@[k].0@ == n);
+                }
+            }
         }
+        proof! { assert(has_counted(*self, name@)); }
         let made = Term::field(column.as_str(), None);
         proof_decl! { let ghost first = made; }
         let r = made.at(place, self.session.via());
@@ -120,45 +145,114 @@ impl Lowering<'_, '_> {
     }
 
     /// How a variable that `condition` counts is counted, where it is not yet.
-    // unproved(library): it claims nothing; the column's value is what the
-    // groups have under it (`fits_counts`)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(one) ==> one.0@ == name@ && (counts_term(*self, name@) matches Some(x) ==> is_count_of(
+                one.1,
+                column@,
+                self.search,
+                x,
+                counted_input(*self, name@) is Some || self.optional@.len() == 0,
+            )),
+            r is None ==> has_counted(*self, name@),
+    )]
     fn new_count(&self, name: &str, column: &str, place: ByteSpan) -> Option<(String, Aggregate)> {
-        if self.counts.iter().any(|(n, _)| n == name) {
+        if self.has_count(name) {
             return None;
         }
         let input = self.input_counted(name);
-        let of = if let Some(input) = input {
-            self.there(input, Ctx::Above).at(place, self.session.via())
+        let mut told = true;
+        let first = if let Some(input) = input {
+            // A row that is there has a marker and no id: such rows are only
+            // ever counted as none or some.
+            told = !self.has_no_id(input);
+            self.there(input, Ctx::Above)
         } else if let Some(found) = self.placeholders.get(name) {
-            let input = found.inputs.first().copied().unwrap_or(0);
-            let value = format!("$ph.{name}");
-            self.named(input, &value, Ctx::Above)
-                .at(place, self.session.via())
+            let input = if found.inputs.is_empty() {
+                0
+            } else {
+                found.inputs[0]
+            };
+            proof! { reveal_strlit("$ph."); }
+            let mut value = "$ph.".to_owned();
+            value.push_str(name);
+            self.named(input, value.as_str(), Ctx::Above)
         } else {
-            Term::constant(Constant::Missing).at(place, self.session.via())
+            Term::constant(Constant::Missing)
         };
-        // A row that is there has a marker and no id: such rows are only
-        // ever counted as none or some.
-        let of = if input.is_some_and(|i| self.has_no_id(i)) {
-            Agg::Count(of)
-        } else {
+        proof_decl! { let ghost bare = first; }
+        let of = first.at(place, self.session.via());
+        proof_decl! { let ghost t = of; }
+        let agg = if told {
             Agg::Distinct(of)
+        } else {
+            Agg::Count(of)
         };
-        let mut made = Aggregate::new(column, of).at(place, self.session.via());
-        let sharing = match (input, self.placeholders.get(name)) {
-            (None, Some(found)) => found.inputs.iter().copied().collect(),
-            _ => BTreeSet::new(),
+        proof_decl! { let ghost given = agg; }
+        let all = Aggregate::new(column, agg).at(place, self.session.via());
+        proof_decl! { let ghost whole = all; }
+        let shared = if input.is_some() || self.optional.is_empty() {
+            None
+        } else {
+            self.without_shared(name, place)
         };
-        let sharing: Vec<_> = sharing.into_iter().map(|i| BTreeSet::from([i])).collect();
-        if let Some(there) = self.all_there(&sharing, place) {
-            made = made.only(Predicate::open(
-                &self.profile.unknown("absent_shared"),
-                there,
-                Predicate::literal(Truth::True).at(place, &[]),
-            ));
+        let made = match shared {
+            Some(meets) => all.only(meets),
+            None => all,
+        };
+        proof! {
+            if let Some(x) = counts_term(*self, name@) {
+                lemma_names();
+                lemma_option_names();
+                lemma_no_condition(column@, given, "count_distinct"@);
+                lemma_placed(t, bare, x);
+                assert(is_said_of(whole, "count_distinct"@, column@, self.search, given, t));
+                assert(is_said_of(made, "count_distinct"@, column@, self.search, given, t));
+            }
         }
         Some((name.to_owned(), made))
+    }
+
+    /// Whether a variable that `condition` counts is counted already.
+    #[verus_spec(r =>
+        ensures
+            r == has_counted(*self, name@),
+    )]
+    fn has_count(&self, name: &str) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.counts@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.counts@[k]).0@ != name@,
+            decreases self.counts@.len() - i,
+        ))]
+        while i < self.counts.len() {
+            if self.counts[i].0.as_str() == name {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The rows without an event that shares a placeholder: whether its value counts there
+    /// is open.
+    // unproved(pending #5246): it claims nothing: the proof of a count of values is of a query that
+    // no event may be absent in
+    #[verus_verify(external_body)]
+    fn without_shared(&self, name: &str, place: ByteSpan) -> Option<Predicate> {
+        let sharing: BTreeSet<usize> = self
+            .placeholders
+            .get(name)
+            .map(|found| found.inputs.iter().copied().collect())
+            .unwrap_or_default();
+        let sharing: Vec<_> = sharing.into_iter().map(|i| BTreeSet::from([i])).collect();
+        let there = self.all_there(&sharing, place)?;
+        Some(Predicate::open(
+            &self.profile.unknown("absent_shared"),
+            there,
+            Predicate::literal(Truth::True).at(place, &[]),
+        ))
     }
 
     /// The aggregate of a function of many rows, of what its arguments are worth, or
@@ -172,6 +266,8 @@ impl Lowering<'_, '_> {
                 &&& agg.says() == said_by(name@)
             },
             is_proved(name@) && count == 1 && values@.len() > 0 ==> r is Some,
+            is_end_name(name@) && count == 2 && values@.len() == 2 ==> (r matches Some(agg)
+                && is_end_made(name@, agg, values@[0], values@[1])),
     )]
     fn aggregate_of(name: &str, count: usize, flag: bool, values: Vec<Term>) -> Option<Agg> {
         let read = if name == "window.first" || name == "window.last" {
@@ -214,10 +310,17 @@ impl Lowering<'_, '_> {
         } else if name == "window.first" || name == "window.last" {
             let value = values.pop()?;
             let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
+            proof_decl! { let ghost order = by; }
+            let by = Choice::of(by);
+            proof! {
+                assert(order.0@.len() == 1);
+                assert(by.formal() == order.formal());
+                assert(is_order_by(by, first));
+            }
             Some(if name == "window.first" {
-                Agg::First(value, Choice::of(by))
+                Agg::First(value, by)
             } else {
-                Agg::Last(value, Choice::of(by))
+                Agg::Last(value, by)
             })
         } else {
             None
@@ -229,6 +332,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             r@.len() == if args@.len() < 4 { args@.len() } else { 4 },
+            final(self).aggregating == old(self).aggregating,
             depth < NEST && args@.len() > 0 && all_covered(args@, depth as nat + 1) ==> gives_value(
                 *old(self),
                 *final(self),
@@ -313,6 +417,7 @@ impl Lowering<'_, '_> {
                 *args@[0].1,
                 depth as nat + 1,
             ),
+            final(self).aggregating == old(self).aggregating,
             depth < NEST && is_proved(name@) && args@.len() == 1 && all_covered(
                 args@,
                 depth as nat + 1,
@@ -373,54 +478,167 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// A function of many rows, which only `outcome` has.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            name@ == call.name@,
+        ensures
+            old(self).aggregating matches Some(had) ==> reads_one(*call, depth as nat + 1) && proved_in(*old(self)) ==> {
+                &&& final(self).aggregating matches Some(all)
+                &&& all@.len() == had@.len() + 1
+                &&& all@.take(had@.len() as int) == had@
+                &&& exists|column: Text| #[trigger] is_total_but(
+                    *old(self),
+                    *final(self),
+                    all@[had@.len() as int],
+                    name@,
+                    column,
+                    values_of(call.args@)[0],
+                    depth as nat + 1,
+                    leaves_none(*old(self), name@),
+                )
+            },
+    )]
     pub(super) fn aggregate(&mut self, expr: &Part, name: &str, call: &Call, depth: u32) -> Term {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all = reads_one(*call, depth as nat + 1) && proved_in(was);
+            let ghost of = values_of(call.args@)[0];
+        }
         let at = expr.at;
         let place = self.session.place(at);
         if self.aggregating.is_none() {
-            return self.boxed_call(expr, Why::Unsupported, Ctx::Above);
+            return self.boxed_term(expr, "yaral", Why::Unsupported, Ctx::Above);
         }
         let args = arguments(call);
+        proof! {
+            if all {
+                reveal_with_fuel(values_of, 2);
+                assert(values_of(call.args@) =~= seq![of]);
+                assert(*args@[0].1 == of);
+                assert(all_covered(args@, depth as nat + 1));
+            }
+        }
         // What is aggregated is read over the joined rows, and aggregates do
         // not nest: no other column is made on the way.
-        let column = format!("$agg.{}", self.made);
-        let Some(mut aggregate) = self.total(name, &args, &column, place, depth) else {
-            return self.boxed_call(expr, Why::Unsupported, Ctx::Above);
+        let column = self.own_column();
+        let Some(total) = self.total(name, &args, column.as_str(), place, depth) else {
+            return self.boxed_term(expr, "yaral", Why::Unsupported, Ctx::Above);
         };
-        self.made += 1;
+        proof_decl! { let ghost (mid, bare) = (*self, total); }
+        self.made = self.made.saturating_add(1);
         let skips = self.ignoring_zeros(name, &args, place);
         let ignores = skips.is_some();
-        if let Some(where_) = skips {
-            aggregate = aggregate.only(where_);
-        } else if name != "sum"
-            && let Some((_, of)) = args.first()
-            && let Some(there) = self.all_there(&self.needs_of(of), place)
-        {
-            let inputs = &self.inputs;
-            let table =
-                |i: &usize| matches!(inputs.get(*i).map(|x| &x.source), Some(Source::Table(_)));
-            aggregate = aggregate.only(if self.reads_of(of).iter().any(table) {
-                there
-            } else {
-                Predicate::open(
-                    &self.profile.unknown("absent_values"),
-                    Predicate::literal(Truth::True).at(place, &[]),
-                    there,
-                )
-            });
+        proof_decl! { let ghost later = *self; }
+        let left = match skips {
+            Some(zeros) => Some(zeros),
+            None => self.without_absent(name, &args, place),
+        };
+        let aggregate = match left {
+            Some(meets) => total.only(meets),
+            None => total,
+        };
+        proof! {
+            if all {
+                let (agg, t) = choose|agg: Agg, t: Term| #[trigger] is_total_with(bare, name@, column@, mid.search, agg, t)
+                    && gives_value(was, mid, t, of, Ctx::Above, depth as nat + 1);
+                assert(grows(was, mid));
+                assert(later.optional == was.optional);
+                lemma_total_but(was, mid, later, bare, aggregate, name@, column@, of, depth as nat + 1);
+            }
         }
+        proof_decl! { let ghost made = aggregate; }
         if let Some(all) = &mut self.aggregating {
             all.push(aggregate);
         }
+        proof! {
+            if all && was.aggregating is Some {
+                let had = was.aggregating->0@;
+                let now = self.aggregating->0@;
+                assert(now.take(had.len() as int) =~= had);
+                assert(now[had.len() as int] == made);
+                lemma_total_later(was, later, *self, made, name@, column@, of, depth as nat + 1, leaves_none(was, name@));
+            }
+        }
+        if ignores || name == "window.range" || name == "window.median" {
+            return self.total_read(name, &args, column.as_str(), ignores, place, depth);
+        }
+        Term::field(column.as_str(), None).at(place, self.session.via())
+    }
+
+    /// The name of a column that no other has.
+    // unproved(pending #5246): it claims nothing; the only aggregate of a line of `outcome` gets
+    // the line's name
+    #[verus_verify(external_body)]
+    fn own_column(&self) -> String {
+        format!("$agg.{}", self.made)
+    }
+
+    /// The rows that an aggregate leaves out for an event that may be absent, or nothing
+    /// where it leaves out none: `sum` does not, and there is none where no event may be.
+    #[verus_spec(r =>
+        ensures
+            leaves_none(*self, name@) ==> r is None,
+    )]
+    fn without_absent(
+        &self,
+        name: &str,
+        args: &[(Option<&str>, &Part)],
+        place: ByteSpan,
+    ) -> Option<Predicate> {
+        if name == "sum" || self.optional.is_empty() {
+            return None;
+        }
+        self.absent_left_out(args, place)
+    }
+
+    /// The rows without an event that the first argument reads.
+    // unproved(pending #5246): it claims nothing: whether an absent event is counted is open, and
+    // the proof of an aggregate is of a query that none is absent in
+    #[verus_verify(external_body)]
+    fn absent_left_out(
+        &self,
+        args: &[(Option<&str>, &Part)],
+        place: ByteSpan,
+    ) -> Option<Predicate> {
+        let (_, of) = args.first()?;
+        let there = self.all_there(&self.needs_of(of), place)?;
+        let inputs = &self.inputs;
+        let table = |i: &usize| matches!(inputs.get(*i).map(|x| &x.source), Some(Source::Table(_)));
+        Some(if self.reads_of(of).iter().any(table) {
+            there
+        } else {
+            Predicate::open(
+                &self.profile.unknown("absent_values"),
+                Predicate::literal(Truth::True).at(place, &[]),
+                there,
+            )
+        })
+    }
+
+    /// What is read of an aggregate that is not its column alone: what leaves zeros out,
+    /// `window.range` and `window.median`.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn total_read(
+        &mut self,
+        name: &str,
+        args: &[(Option<&str>, &Part)],
+        column: &str,
+        ignores: bool,
+        place: ByteSpan,
+        depth: u32,
+    ) -> Term {
         // `window.range` answers with the least and the greatest.
         let greatest = (name == "window.range")
-            .then(|| self.greatest(&args, place, depth))
+            .then(|| self.greatest(args, place, depth))
             .flatten();
-        let mut made = Term::field(&column, None).at(place, self.session.via());
+        let mut made = Term::field(column, None).at(place, self.session.via());
         if name == "window.median"
-            && let Some(upper) = self.upper_median(&args, place, depth)
+            && let Some(upper) = self.upper_median(args, place, depth)
         {
             let one = self.profile.unknown("median_pick");
             made = Term::open(&one, made, upper).at(place, self.session.via());
@@ -441,6 +659,141 @@ impl Lowering<'_, '_> {
         made
     }
 
+    /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
+    #[verus_spec(r =>
+        ensures
+            args@.len() == 1 ==> r is None && *final(self) == *old(self),
+    )]
+    fn ignoring_zeros(
+        &mut self,
+        name: &str,
+        args: &[(Option<&str>, &Part)],
+        place: ByteSpan,
+    ) -> Option<Predicate> {
+        let takes = name == "window.avg" || name == "window.median" || name == "window.range";
+        if !takes || args.len() != 2 || !matches!(args[1].1.is, Kind::Bool(true)) {
+            return None;
+        }
+        let held = self.aggregating.take();
+        let of = self.value(args[0].1, Ctx::Above, NEST - 8);
+        self.aggregating = held;
+        let zero = Term::constant(Constant::Int(0)).at(place, &[]);
+        Some(
+            Predicate::test(of, crate::form::Op::Eq(None), vec![zero], Truth::False)
+                .negated()
+                .at(place, &[]),
+        )
+    }
+
+    /// What a line of `outcome` that aggregates is: the aggregates of the group, and what the
+    /// line reads of them after it. A line that is one aggregate alone is that aggregate,
+    /// under the name of the line, and reads nothing more.
+    #[verus_spec(r =>
+        ensures
+            value.is matches Kind::Call(call) ==> reads_one(call, 1) && has_function(*old(self), call.name@) && proved_in(*old(self)) ==> {
+                &&& r.1 is None
+                &&& r.0@.len() == 1
+                &&& is_total_but(
+                    *old(self),
+                    *final(self),
+                    r.0@[0],
+                    call.name@,
+                    name@,
+                    values_of(call.args@)[0],
+                    1,
+                    leaves_none(*old(self), call.name@),
+                )
+            },
+            !is_bare(*value) && covered(*value, 0) ==> (r.1 matches Some(term) && gives_value(
+                *old(self),
+                *final(self),
+                term,
+                *value,
+                Ctx::Grouped,
+                0,
+            )),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::manual_unwrap_or_default,
+            reason = "Verus knows no contract of `unwrap_or_default` for a list"
+        )
+    )]
+    pub(super) fn total_line(
+        &mut self,
+        value: &Part,
+        name: &str,
+    ) -> (Vec<Aggregate>, Option<Term>) {
+        proof_decl! { let ghost (was, said) = (*self, *value); }
+        self.aggregating = Some(Vec::new());
+        proof_decl! { let ghost start = *self; }
+        let mut bare = false;
+        let term = match &value.is {
+            Kind::Call(call) if aggregates(call.name.as_str()) => {
+                bare = true;
+                if self.is_function(call) {
+                    self.aggregate(value, call.name.as_str(), call, 0)
+                } else {
+                    self.value(value, Ctx::Grouped, 0)
+                }
+            }
+            _ => self.value(value, Ctx::Grouped, 0),
+        };
+        proof_decl! { let ghost mid = *self; }
+        let mut made = match self.aggregating.take() {
+            Some(made) => made,
+            None => Vec::new(),
+        };
+        proof! {
+            if !is_bare(said) && covered(said, 0) && proved_in(was) {
+                lemma_value_aside(was, start, mid, *self, term, said);
+            }
+        }
+        if !bare || made.len() != 1 {
+            return (made, Some(term));
+        }
+        let one = made.swap_remove(0);
+        proof_decl! { let ghost first = one; }
+        let renamed = one.with("name", name);
+        proof! {
+            if let Kind::Call(call) = said.is {
+                if reads_one(call, 1) && has_function(was, call.name@) && proved_in(was) {
+                    let of = values_of(call.args@)[0];
+                    let whole = leaves_none(was, call.name@);
+                    let column = choose|column: Text| #[trigger] is_total_but(start, mid, first, call.name@, column, of, 1, whole);
+                    lemma_total_named(was, start, mid, *self, first, renamed, call.name@, column, name@, of, whole);
+                }
+            }
+        }
+        (vec![renamed], None)
+    }
+
+    /// Whether an expression calls a function of many rows.
+    #[verus_spec(r =>
+        ensures
+            is_bare(*expr) ==> r,
+    )]
+    pub(super) fn aggregates_in(expr: &Part) -> bool {
+        match &expr.is {
+            Kind::Call(call) if aggregates(call.name.as_str()) => true,
+            _ => Self::aggregates_among(expr),
+        }
+    }
+
+    /// Whether a call is one that [`Self::aggregate`] is asked of.
+    #[verus_spec(r =>
+        ensures
+            reads_one(*call, 1) && has_function(*self, call.name@) ==> r,
+    )]
+    fn is_function(&self, call: &Call) -> bool {
+        call.args.len() <= ARGUMENTS
+            && !names_arguments(call)
+            && self.profile.row("function", call.name.as_str()).is_some()
+    }
+}
+
+impl Lowering<'_, '_> {
     /// That a joined row has an event of one of the inputs of each set, or nothing
     /// where it always has.
     // unproved(pending #5246)
@@ -512,37 +865,10 @@ impl Lowering<'_, '_> {
         Some(Term::field(&column, None).at(place, self.session.via()))
     }
 
-    /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
-    // unproved(pending #5246)
-    fn ignoring_zeros(
-        &mut self,
-        name: &str,
-        args: &[(Option<&str>, &Part)],
-        place: ByteSpan,
-    ) -> Option<Predicate> {
-        if !matches!(name, "window.avg" | "window.median" | "window.range") {
-            return None;
-        }
-        let [(_, of), (_, flag)] = args else {
-            return None;
-        };
-        if flag.is != Kind::Bool(true) {
-            return None;
-        }
-        let held = self.aggregating.take();
-        let of = self.value(of, Ctx::Above, NEST - 8);
-        self.aggregating = held;
-        let zero = Term::constant(Constant::Int(0)).at(place, &[]);
-        Some(
-            Predicate::test(of, crate::form::Op::Eq(None), vec![zero], Truth::False)
-                .negated()
-                .at(place, &[]),
-        )
-    }
-
-    /// Whether an expression calls a function of many rows.
-    // unproved(pending #5246)
-    pub(super) fn aggregates_in(expr: &Part) -> bool {
+    /// Whether one is called anywhere in an expression.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn aggregates_among(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
     }
 }

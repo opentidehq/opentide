@@ -14,7 +14,9 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
-use opentide_yaral::reading::{Call, Kind, Part, Write};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Call;
+use opentide_yaral::reading::{Argument as Written, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -142,52 +144,62 @@ pub(super) fn is_literal(part: &Part) -> bool {
     }
 }
 
+verus! {
+
+/// Whether all that has changed of a lowering is what its session was told of the query.
+pub(super) open spec fn only_told(was: Lowering, is: Lowering) -> bool {
+    &&& is == (Lowering { session: is.session, ..was })
+    &&& is.session.source() == was.session.source()
+    &&& is.session.large() == was.session.large()
+}
+
+} // verus!
+
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// Says of every `and`, `or` and `not` in an expression where it is and
     /// where its parts are, before anything is made of it.
-    // unproved(pending #5246)
+    #[verus_spec(
+        requires
+            depth < NEST + 3,
+        ensures
+            only_told(*old(self), *final(self)),
+        decreases NEST + 3 - depth, 0nat,
+    )]
     pub(super) fn tell(&mut self, expr: &Part, depth: u32) {
+        proof_decl! { let ghost was = *self; }
+        proof! { assert(only_told(was, was)); }
         if depth >= NEST {
             return;
         }
         let at = expr.at;
         match &expr.is {
-            Kind::And(parts) | Kind::Or(parts) => {
-                let what = match expr.is {
-                    Kind::And(_) => Connective::All,
-                    _ => Connective::Any,
-                };
-                let places: Vec<ByteSpan> = parts.iter().map(|p| p.at).collect();
-                self.session.connective(at, what, &places);
-                for part in parts {
-                    self.tell(part, depth + 1);
-                }
+            Kind::And(parts) => {
+                self.session
+                    .connective(at, Connective::All, &places_of(parts));
+                proof! { assert(only_told(was, *self)); }
+                self.tell_each(parts, depth + 1);
+            }
+            Kind::Or(parts) => {
+                self.session
+                    .connective(at, Connective::Any, &places_of(parts));
+                proof! { assert(only_told(was, *self)); }
+                self.tell_each(parts, depth + 1);
             }
             Kind::Not(of) => {
                 self.session.connective(at, Connective::Not, &[of.at]);
+                proof! { assert(only_told(was, *self)); }
                 self.tell(of, depth + 1);
             }
             // Parts of a call or of an `if` may hold connectives too. An
             // argument is a level below the list of arguments, and a named one
             // a level below its name and value.
-            Kind::Call(Call { args, .. }) | Kind::Write(Write { args, .. }) => {
-                for argument in args {
-                    if let Some(value) = &argument.value {
-                        let below = if argument.name.is_some() { 3 } else { 2 };
-                        self.tell(value, depth + below);
-                    }
-                }
-            }
+            Kind::Call(call) => self.tell_arguments(&call.args, depth),
+            Kind::Write(write) => self.tell_arguments(&write.args, depth),
             // The list of `any of [..]` is a level of its own.
-            Kind::Of(_, parts) => {
-                for part in parts {
-                    self.tell(part, depth + 2);
-                }
-            }
+            Kind::Of(_, parts) => self.tell_each(parts, depth + 2),
             Kind::If(parts) | Kind::Array(parts) | Kind::Broken(parts) | Kind::Deep(parts, _) => {
-                for part in parts {
-                    self.tell(part, depth + 1);
-                }
+                self.tell_each(parts, depth + 1);
             }
             Kind::Compare(left, _, right, _) | Kind::In(left, _, right, _) => {
                 self.tell(left, depth + 1);
@@ -195,8 +207,17 @@ impl Lowering<'_, '_> {
             }
             Kind::Math(first, rest) => {
                 self.tell(first, depth + 1);
-                for (_, part) in rest {
-                    self.tell(part, depth + 1);
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= rest@.len(),
+                        depth < NEST,
+                        only_told(was, *self),
+                    decreases rest@.len() - i,
+                ))]
+                while i < rest.len() {
+                    self.tell(&rest[i].1, depth + 1);
+                    i += 1;
                 }
             }
             Kind::Minus(of) | Kind::Each(_, of) => self.tell(of, depth + 1),
@@ -215,6 +236,80 @@ impl Lowering<'_, '_> {
             | Kind::Bool(_) => {}
         }
     }
+
+    /// The same of each of some parts.
+    #[verus_spec(
+        requires
+            depth < NEST + 3,
+        ensures
+            only_told(*old(self), *final(self)),
+        decreases NEST + 3 - depth, 1nat,
+    )]
+    fn tell_each(&mut self, parts: &[Part], depth: u32) {
+        proof_decl! { let ghost was = *self; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                depth < NEST + 3,
+                only_told(was, *self),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            self.tell(&parts[i], depth);
+            i += 1;
+        }
+    }
+
+    /// The same of the values of arguments.
+    #[verus_spec(
+        requires
+            depth < NEST,
+        ensures
+            only_told(*old(self), *final(self)),
+        decreases NEST + 2 - depth, 2nat,
+    )]
+    fn tell_arguments(&mut self, args: &[Written], depth: u32) {
+        proof_decl! { let ghost was = *self; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= args@.len(),
+                depth < NEST,
+                only_told(was, *self),
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            if let Some(value) = &args[i].value {
+                let below = if args[i].name.is_some() { 3 } else { 2 };
+                self.tell(value, depth + below);
+            }
+            i += 1;
+        }
+    }
+}
+
+/// Where each of some parts is.
+#[verus_spec(r =>
+    ensures
+        r@ == parts@.map_values(|part: Part| part.at),
+)]
+fn places_of(parts: &[Part]) -> Vec<ByteSpan> {
+    let mut out: Vec<ByteSpan> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            out@.len() == i,
+            forall|k: int| 0 <= k < i ==> out@[k] == (#[trigger] parts@[k]).at,
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        out.push(parts[i].at);
+        i += 1;
+    }
+    proof! { assert(out@ =~= parts@.map_values(|part: Part| part.at)); }
+    out
 }
 
 #[verus_verify]

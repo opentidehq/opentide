@@ -35,6 +35,9 @@ use super::rows::within;
 #[cfg(verus_keep_ghost)]
 use super::*;
 
+#[cfg(verus_keep_ghost)]
+pub mod members;
+
 verus! {
 
 /// The numbers of so many rows.

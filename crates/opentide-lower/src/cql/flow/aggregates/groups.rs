@@ -403,7 +403,7 @@ proof fn lemma_together(by: KeyedBy, rows: Table, at: Scope, n: nat)
 }
 
 /// Where each value is one, there is one way to take one of each.
-proof fn lemma_one_way(values: Seq<Value>)
+pub(super) proof fn lemma_one_way(values: Seq<Value>)
     requires
         forall|i: int| 0 <= i < values.len() ==> one(#[trigger] values[i]) == values[i],
     ensures
@@ -615,7 +615,7 @@ pub open spec fn made_tuples(
 }
 
 /// Two ways to give the rows one by one that give the same give the same rows.
-proof fn lemma_same_rows_given<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<T>)
+pub(super) proof fn lemma_same_rows_given<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<T>)
     requires
         of.len() == n,
         forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<T>, Stop>(seq![of[k]]),
@@ -693,7 +693,7 @@ pub open spec fn group_taken(
 
 /// The node, taken one group after another.
 #[verifier::spinoff_prover]
-proof fn lemma_node_taken(
+pub(super) proof fn lemma_node_taken(
     e: Env,
     rows: Table,
     names: Seq<Text>,
@@ -945,7 +945,7 @@ proof fn lemma_grouped_wide(
 }
 
 /// Some of the rows of a group are one at least.
-proof fn lemma_some_rows(e: Env, site: opentide_semantics::env::Site, rows: Seq<int>)
+pub(super) proof fn lemma_some_rows(e: Env, site: opentide_semantics::env::Site, rows: Seq<int>)
     requires
         rows.len() > 0,
     ensures
@@ -970,7 +970,7 @@ proof fn lemma_one_key(a: Value, b: Value)
 }
 
 /// The text of a key is one value with the field.
-proof fn lemma_text_same(a: Value)
+pub(super) proof fn lemma_text_same(a: Value)
     requires
         one_string(a),
     ensures
@@ -1013,7 +1013,12 @@ pub open spec fn counted_by(
 }
 
 /// No more groups than kinds of key that the events have.
-proof fn lemma_few_kinds(read: Events, fields: Seq<Text>, groups: Seq<Seq<int>>, kinds: Seq<Event>)
+pub(super) proof fn lemma_few_kinds(
+    read: Events,
+    fields: Seq<Text>,
+    groups: Seq<Seq<int>>,
+    kinds: Seq<Event>,
+)
     requires
         forall|i: int|
             0 <= i < groups.len() ==> (#[trigger] groups[i]).len() > 0 && 0 <= groups[i][0]
@@ -1079,7 +1084,7 @@ proof fn lemma_few_kinds(read: Events, fields: Seq<Text>, groups: Seq<Seq<int>>,
 }
 
 /// Where each part is one event, the parts are the events.
-proof fn lemma_parts(all: Events)
+pub(super) proof fn lemma_parts(all: Events)
     ensures
         Seq::new(all.len(), |k: int| seq![all[k]]).flatten() == all,
     decreases all.len(),
@@ -1187,7 +1192,13 @@ pub open spec fn keys_held(
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_keys_held(g: Ground, s: Shape, fields: Seq<Text>, rows: Table, groups: Seq<Group>)
+pub(super) proof fn lemma_keys_held(
+    g: Ground,
+    s: Shape,
+    fields: Seq<Text>,
+    rows: Table,
+    groups: Seq<Group>,
+)
     requires
         can_group(fields),
         is_grouped(rows, text_keys(g, s, fields), groups),
@@ -1960,7 +1971,7 @@ proof fn lemma_group_facts(
 
 /// The node reads the text of each field as its key.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_keys(
+pub(super) proof fn lemma_reads_keys(
     w: World,
     at: Scope,
     names: Names,
@@ -2765,7 +2776,7 @@ proof fn lemma_turned_whole(
 }
 
 /// Groups in another order are the groups still.
-proof fn lemma_regrouped(
+pub(super) proof fn lemma_regrouped(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
     groups: Seq<Group>,
@@ -2824,7 +2835,7 @@ proof fn lemma_regrouped(
 }
 
 /// Keys that are the same on every row of a table group it the same way.
-proof fn lemma_same_keys(
+pub(super) proof fn lemma_same_keys(
     rows: Table,
     a: spec_fn(Record) -> Seq<Seq<Value>>,
     b: spec_fn(Record) -> Seq<Seq<Value>>,

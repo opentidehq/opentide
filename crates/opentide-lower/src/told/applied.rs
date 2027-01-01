@@ -245,7 +245,11 @@ proof fn lemma_passed(
 }
 
 /// Where no row stops, the rows of each come one after the other.
-proof fn lemma_all_rows_given<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<Seq<T>>)
+pub(crate) proof fn lemma_all_rows_given<T>(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<T>>,
+    of: Seq<Seq<T>>,
+)
     requires
         n <= of.len(),
         forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<T>, Stop>(of[k]),
