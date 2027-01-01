@@ -372,8 +372,10 @@ fn two(tables: Vec<Table>, streams: bool) -> Result<Table, Vec<Table>> {
     }
     proof_decl! { let ghost all = tables@; }
     let mut tables = tables;
-    let other = tables.pop().unwrap();
-    let one = tables.pop().unwrap();
+    let (Some(other), Some(one)) = (tables.pop(), tables.pop()) else {
+        proof! { assert(false); }
+        return Err(tables);
+    };
     let both = if streams {
         woven(one, other)
     } else {
@@ -433,6 +435,7 @@ fn keep_arrival(tables: &[Table]) -> bool {
             0 <= i < r@.len() && flows(me, tables@[i], may) && none_counted(said_once(tables@), i)
                 ==> flows(me, r@[i], retimed(cols_of(tables@[i]), cols_of(r@[i]), may)),
 )]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
 fn alike(tables: Vec<Table>) -> Vec<Table> {
     let n = tables.len();
     // Rows with the event's own time beside rows with a column of that name have the column

@@ -42,11 +42,11 @@ impl Places<'_> {
             return out;
         };
         let mut i = 0;
-        #[verus_spec(
+        #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= piece.chain.len(),
             decreases piece.chain.len() - i,
-        )]
+        ))]
         while i < piece.chain.len() {
             let name = &piece.chain[i];
             let mut definition = "macro::".to_owned();

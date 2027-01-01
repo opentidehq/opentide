@@ -27,6 +27,7 @@ use crate::tested::asking;
 use crate::told::{lemma_text_worth, true_when, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
+#[cfg(verus_keep_ghost)]
 use crate::words::Dialect;
 #[cfg(verus_keep_ghost)]
 use crate::worked::one_case;
@@ -213,7 +214,7 @@ fn may_stay_empty(bare: &str) -> bool {
         }
         i += 1;
     }
-    s.len() == 0
+    s.is_empty()
 }
 
 /// A text with what a pattern matches replaced. An empty text stays, also where

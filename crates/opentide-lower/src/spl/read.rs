@@ -1031,6 +1031,10 @@ fn each(sides: &[Node], places: &Places<'_>) -> Vec<(Expr, Range)> {
             ),
         parts@.len() == 1 ==> r.0 == parts@[0].0.says,
 )]
+#[expect(
+    clippy::explicit_counter_loop,
+    reason = "the prover takes no `enumerate`"
+)]
 fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says, Range) {
     let mut held: Vec<(Expr, Range)> = Vec::new();
     let mut i: usize = 0;
@@ -1084,7 +1088,7 @@ fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says,
                 }
             }
         }
-        i = i + 1;
+        i += 1;
     }
     proof! { assert(all.take(all.len() as int) =~= all); }
     proof_decl! { let ghost last = held@; }

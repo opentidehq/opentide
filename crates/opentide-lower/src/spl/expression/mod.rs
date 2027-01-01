@@ -976,13 +976,13 @@ fn levels(of: &Json) -> usize {
     let mut i: usize = 0;
     match &of.kind {
         Is::List(items) => {
-            #[verus_spec(
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     of.kind == Is::List(*items),
                     i <= items.len(),
                     deep == most(deepest(*of, i as int)),
                 decreases items.len() - i,
-            )]
+            ))]
             while i < items.len() {
                 let one = levels(&items[i]);
                 if one > deep {
@@ -993,13 +993,13 @@ fn levels(of: &Json) -> usize {
             deep.saturating_add(1)
         }
         Is::Object(members) => {
-            #[verus_spec(
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     of.kind == Is::Object(*members),
                     i <= members.len(),
                     deep == most(deepest(*of, i as int)),
                 decreases members.len() - i,
-            )]
+            ))]
             while i < members.len() {
                 let one = levels(&members[i].1);
                 if one > deep {
@@ -1025,13 +1025,13 @@ fn parts(of: &Json) -> usize {
     match &of.kind {
         Is::List(items) =>
         {
-            #[verus_spec(
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     of.kind == Is::List(*items),
                     i <= items.len(),
                     sum == most(1 + counted(*of, i as int)),
                 decreases items.len() - i,
-            )]
+            ))]
             while i < items.len() {
                 sum = sum.saturating_add(parts(&items[i]));
                 i += 1;
@@ -1039,13 +1039,13 @@ fn parts(of: &Json) -> usize {
         }
         Is::Object(members) =>
         {
-            #[verus_spec(
+            #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     of.kind == Is::Object(*members),
                     i <= members.len(),
                     sum == most(1 + counted(*of, i as int)),
                 decreases members.len() - i,
-            )]
+            ))]
             while i < members.len() {
                 sum = sum.saturating_add(parts(&members[i].1));
                 i += 1;
