@@ -2588,7 +2588,7 @@ proof fn lemma_lookup(
 // ----- The pages -----
 /// The parameters of the calls of this form.
 spec fn included_parameters() -> Seq<Text> {
-    seq!["file"@, "field"@, "column"@, "include"@, "strict"@]
+    seq!["file"@, "field"@, "column"@, "include"@, "strict"@, "mode"@, "ignoreCase"@]
 }
 
 proof fn lemma_not_written(args: Seq<(Text, Arg)>, name: Text)
@@ -2657,6 +2657,7 @@ proof fn lemma_says_included(
         file.len() > 0,
         defined_table(query, file) is None,
         switch(args_of(call), "strict"@, true) == Some(strict),
+        super::usual_words::usual_words(args_of(call)),
     ensures
         join_means(
             query,
@@ -2667,6 +2668,7 @@ proof fn lemma_says_included(
             after,
         ),
 {
+    reveal(super::usual_words::usual_words);
     let args = args_of(call);
     let five = included_parameters();
     reveal_strlit("file");
@@ -2693,7 +2695,7 @@ proof fn lemma_says_included(
     assert("match"@ != "selfJoinFilter"@) by {
         assert("match"@.len() != "selfJoinFilter"@.len());
     }
-    let others = seq!["table"@, "mode"@, "glob"@, "ignoreCase"@, "nrows"@, "asArray"@];
+    let others = seq!["table"@, "glob"@, "nrows"@, "asArray"@];
     assert forall|k: int| 0 <= k < others.len() implies argument(
         args,
         #[trigger] others[k],
@@ -2709,8 +2711,6 @@ proof fn lemma_says_included(
     assert(argument(args, others[1]) is None);
     assert(argument(args, others[2]) is None);
     assert(argument(args, others[3]) is None);
-    assert(argument(args, others[4]) is None);
-    assert(argument(args, others[5]) is None);
     let parameters = seq![
         "column"@,
         "field"@,
@@ -2728,8 +2728,9 @@ proof fn lemma_says_included(
     ) by {
         assert(five.contains(args[k].0));
         let j = choose|j: int| 0 <= j < five.len() && five[j] == args[k].0;
-        assert(parameters[0] == five[2] && parameters[1] == five[1] && parameters[2] == five[0]
-            && parameters[6] == five[3] && parameters[9] == five[4]);
+        assert(parameters[2] == five[0] && parameters[1] == five[1] && parameters[0] == five[2]
+            && parameters[6] == five[3] && parameters[9] == five[4] && parameters[7] == five[5]
+            && parameters[5] == five[6]);
     }
     assert(of_parameters(args, parameters));
     let rows = file_rows(file);
@@ -3722,10 +3723,19 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let parameters = ["file", "field", "column", "include", "strict"];
+        let parameters = [
+            "file",
+            "field",
+            "column",
+            "include",
+            "strict",
+            "mode",
+            "ignoreCase",
+        ];
         if call.name.as_str() != "match"
             || call.stray
             || !each_once(call, &parameters)
+            || !super::usual_words::usual_words_written(call)
             || !flow.cols.sorted.is_empty()
             || !flow.cols.lists.is_empty()
         {
@@ -3825,7 +3835,7 @@ impl Lowerer<'_> {
             assert(staged(*flow));
 
             // The stage is what the pages say of the call.
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "strict"@]);
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "strict"@, "mode"@, "ignoreCase"@]);
             if argument(args_of(*call), "column"@) is None {
                 assert(names_given(args_of(*call), "field"@) == Some(texts_of(columns@)));
                 assert(names_given(args_of(*call), "field"@) == Some(texts_of(fields@)));
