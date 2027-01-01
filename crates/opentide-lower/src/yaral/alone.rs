@@ -197,7 +197,8 @@ pub(super) proof fn lemma_made_lefts(
         }
     }
     assert(all_vars(e).to_set() =~= some.to_set().union(others.to_set())) by {
-        assert forall|x: Text| some.to_set().union(others.to_set()).contains(x) implies all_vars(
+        assert forall|x: Text|
+            some.to_set().union(others.to_set()).contains(x) implies #[trigger] all_vars(
             e,
         ).to_set().contains(x) by {
             if some.contains(x) {

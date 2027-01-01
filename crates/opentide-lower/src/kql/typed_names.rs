@@ -912,7 +912,8 @@ pub(in crate::kql) proof fn lemma_retyped_row(
     let x = reshaped(moved, row);
     let y = with_types_named(of, columns, row);
     let some = exists|m: int| 0 <= m < columns.len() && clashes(of, (#[trigger] columns[m]).0);
-    columns.filter_lemma(clashing(of));
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
     assert(some <==> moved.len() > 0) by {
         if some {
             let m = choose|m: int| 0 <= m < columns.len() && clashes(of, (#[trigger] columns[m]).0);
@@ -1014,7 +1015,8 @@ proof fn lemma_moved_names(of: Seq<Seq<(Text, Type)>>, columns: Seq<(Text, Type)
             && clashes(of, name),
 {
     let moved = columns.filter(clashing(of));
-    columns.filter_lemma(clashing(of));
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
     if names_of(moved).contains(name) {
         let k = choose|k: int| 0 <= k < names_of(moved).len() && names_of(moved)[k] == name;
         assert(clashing(of)(moved[k]));

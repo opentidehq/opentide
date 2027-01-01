@@ -36,14 +36,9 @@ use opentide_semantics::text::fits;
 use opentide_semantics::value::{Value, key, keys, listed, one};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names of the functions of the module that are called here.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! called_here {
     () => { letters!["split" "join" "size" "list" "get" "concat" "least" "slice" "list_sort"
         "list_distinct" "list_concat" "list_zip" "index_of"] };
@@ -287,6 +282,20 @@ pub(super) open spec fn stands_at(v: Value, what: Value) -> Value {
     }
 }
 
+/// [`lemma_index`] of the function alone, which the solver has to read by itself.
+proof fn lemma_position(e: Env, v: Value, what: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        !(v is Str),
+    ensures
+        function(e, Function::IndexOf, seq![v, what], inner) == Ok::<Value, Stop>(
+            position_of(listed(v), what, 0),
+        ),
+{
+    reveal(function);
+    let args = seq![v, what];
+    assert(args[0] == v && args[1] == what);
+}
+
 proof fn lemma_index(e: Env, v: Value, what: Value)
     requires
         !(v is Str),
@@ -298,12 +307,12 @@ proof fn lemma_index(e: Env, v: Value, what: Value)
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(e, Function::IndexOf, args, false, inner) == Ok::<Value, Stop>(stands_at(v, what)) by {
         reveal(call);
-        reveal(function);
         assert(args[0] == v && args[1] == what);
         if v is Missing {
             assert(some_missing(args));
         } else {
             assert(!some_missing(args));
+            lemma_position(e, v, what, inner);
         }
     }
 }

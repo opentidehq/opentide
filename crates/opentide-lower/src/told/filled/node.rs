@@ -18,11 +18,6 @@ use super::{
 use crate::fill::{Hole, breadth, hole_of, lemma_more, part, parts, parts_to};
 use crate::made::{lemma_one, one, plainly};
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether an object is a node of this shape that is tidy inside the elements

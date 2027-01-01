@@ -341,7 +341,7 @@ pub(super) proof fn lemma_lacks_alike(a: Lowering, b: Lowering, lines: Seq<Line>
 #[verus_spec(r =>
     ensures
         btree_set_inv(&r),
-        least >= 1 && (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(&#[trigger] sets@[k]))
+        least >= 1 && (forall|k: int| #![trigger sets@[k]] 0 <= k < sets@.len() ==> btree_set_inv(&sets@[k]))
             ==> forall|i: usize| #[trigger]
             r@.contains(i) <==> i < n && holders(sets@, i) >= least,
 )]
@@ -355,7 +355,7 @@ fn shared(sets: &[BTreeSet<usize>], least: usize, n: usize) -> BTreeSet<usize> {
         invariant
             i <= n,
             btree_set_inv(&all),
-            least >= 1 && (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(&#[trigger] sets@[k]))
+            least >= 1 && (forall|k: int| #![trigger sets@[k]] 0 <= k < sets@.len() ==> btree_set_inv(&sets@[k]))
                 ==> forall|x: usize| #[trigger]
                 all@.contains(x) <==> x < i && holders(sets@, x) >= least,
         decreases n - i,
@@ -367,7 +367,7 @@ fn shared(sets: &[BTreeSet<usize>], least: usize, n: usize) -> BTreeSet<usize> {
             invariant
                 k <= sets@.len(),
                 held <= k,
-                (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(&#[trigger] sets@[k]))
+                (forall|k: int| #![trigger sets@[k]] 0 <= k < sets@.len() ==> btree_set_inv(&sets@[k]))
                     ==> held == holders(sets@.take(k as int), i),
             decreases sets@.len() - k,
         ))]
@@ -763,7 +763,7 @@ impl Lowering<'_, '_> {
                 depth < NEST,
                 k <= parts@.len(),
                 sets@.len() == k,
-                forall|j: int| 0 <= j < k ==> btree_set_inv(&#[trigger] sets@[j]),
+                forall|j: int| #![trigger sets@[j]] 0 <= j < k ==> btree_set_inv(&sets@[j]),
                 forall|i: usize| #[trigger]
                     holders(sets@, i) <= needing(*self, parts@.take(k as int), sense, (depth + 1) as u32, i),
                 forall|i: usize| i < self.inputs@.len() ==> #[trigger]

@@ -43,11 +43,6 @@ use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::told::outcomes::{Comes, called, drawn, just, nothing_own, worth_any};
 use crate::told::{lemma_each, value_in};
 
-/// Names, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ which calls

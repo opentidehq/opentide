@@ -373,7 +373,8 @@ pub(super) proof fn lemma_set_push(names: Seq<Text>, v: Text)
         names.push(v).to_set() == names.to_set().insert(v),
 {
     let all = names.push(v);
-    assert forall|x: Text| all.to_set().contains(x) == names.to_set().insert(v).contains(x) by {
+    assert forall|x: Text| #[trigger]
+        all.to_set().contains(x) == names.to_set().insert(v).contains(x) by {
         if names.contains(x) {
             let i = choose|i: int| 0 <= i < names.len() && names[i] == x;
             assert(all[i] == x);

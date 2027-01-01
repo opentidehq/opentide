@@ -27,11 +27,6 @@ use crate::made::{
 };
 use crate::told::lemma_each;
 
-/// The names of keys and functions, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The row of `concat`, as the profile writes it.

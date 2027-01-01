@@ -334,7 +334,7 @@ proof fn lemma_pushed(was: Seq<Seq<char>>, one: Seq<char>)
         was.push(one).to_set() == was.to_set().insert(one),
 {
     let is = was.push(one);
-    assert forall|x: Seq<char>|
+    assert forall|x: Seq<char>| #[trigger]
         is.to_set().contains(x) <==> was.to_set().insert(one).contains(x) by {
         if was.contains(x) {
             let i = choose|i: int| 0 <= i < was.len() && was[i] == x;

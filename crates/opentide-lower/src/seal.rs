@@ -121,7 +121,7 @@ pub open spec fn is_span(v: Json, at: Place) -> bool {
 
 /// Whether a part says it is at a place.
 pub open spec fn located(p: Json, at: Place) -> bool {
-    exists|v: Json| has(p, "at"@, v) && is_span(v, at)
+    exists|v: Json| has(p, "at"@, v) && #[trigger] is_span(v, at)
 }
 
 /// The names under which stands a constant, which has no place.

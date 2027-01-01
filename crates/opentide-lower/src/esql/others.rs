@@ -283,6 +283,7 @@ impl Lower<'_> {
             final(self).text == old(self).text,
             final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             final(self).carried@.len() == 0,
             cols_of(final(self).env) == nothing_known(),
             final(pipe).most is None,
@@ -506,6 +507,7 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
             sets is None ==> *final(self) == *old(self),
             sets matches Some(names) ==> cols_of(final(self).env)

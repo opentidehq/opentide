@@ -339,7 +339,7 @@ pub open spec fn is_row_given(
 
 // ---- Each key of a row once
 /// Whether no two of some keys are one.
-pub(super) open spec fn distinct_keys(of: Seq<Seq<Value>>) -> bool {
+pub(crate) open spec fn distinct_keys(of: Seq<Seq<Value>>) -> bool {
     forall|i: int, j: int|
         0 <= i < j < of.len() ==> as_keys(#[trigger] of[i]) != as_keys(#[trigger] of[j])
 }
@@ -350,7 +350,7 @@ pub(super) open spec fn all_wide(of: Seq<Seq<Value>>, width: nat) -> bool {
 }
 
 /// The keys once each are distinct, and of the given ones.
-proof fn lemma_different(all: Seq<Seq<Value>>)
+pub(crate) proof fn lemma_different(all: Seq<Seq<Value>>)
     ensures
         distinct_keys(different_keys(all)),
         forall|i: int|
@@ -1167,7 +1167,7 @@ pub(crate) proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
     order.unique_seq_to_set();
     let all = vstd::set_lib::set_int_range(0, len as int);
     vstd::set_lib::lemma_int_range(0, len as int);
-    assert forall|y: int| order.to_set().contains(y) implies all.contains(y) by {
+    assert forall|y: int| order.to_set().contains(y) implies #[trigger] all.contains(y) by {
         let k = choose|k: int| 0 <= k < order.len() && order[k] == y;
         assert(0 <= order[k] < len);
     }

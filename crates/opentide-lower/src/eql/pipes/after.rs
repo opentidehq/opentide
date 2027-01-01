@@ -42,10 +42,6 @@ use opentide_semantics::value::{
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a plan skips the first `skip` rows of a plan, from an end.

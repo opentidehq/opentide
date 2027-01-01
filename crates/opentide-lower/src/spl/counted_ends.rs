@@ -75,12 +75,6 @@ use crate::told::rows::within;
 use crate::told::{alike, gives, lemma_each, worth};
 use crate::words::{Dir, Place};
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a function is one of the two.

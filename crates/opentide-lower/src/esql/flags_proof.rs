@@ -24,7 +24,8 @@ use vstd::prelude::*;
 
 use super::chained_proof::{fields_flat, lemma_cols_apart, lemma_field_apart, lemma_with_at};
 use super::columns_proof::{
-    apart, flat, known_to, lemma_doubled_one, lemma_flat_reads, lemma_with_flat, tidy, tidy_row,
+    apart, flat, known_to, lemma_doubled_one, lemma_flat_reads, lemma_unmarked_names,
+    lemma_with_flat, lemma_with_unmarked, tidy, tidy_row,
 };
 use super::evaluated_proof::{
     all_values_proved, cols_at, covers_eval, eval_given, eval_ok, eval_static, field_cols,
@@ -320,6 +321,8 @@ proof fn lemma_field_single(t: Told, cols: Columns, name: Text, e: Expr, flag: b
     let v = value(asked(t, cols, row), e);
     lemma_field_apart(cols, name, e, flag);
     lemma_with_flat(row, doubled(name), v);
+    lemma_unmarked_names();
+    lemma_with_unmarked(row, doubled(name), v);
     assert forall|s: Text| #[trigger]
         value_at(out, s) == if s == doubled(name) {
             v

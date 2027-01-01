@@ -107,11 +107,6 @@ use crate::told::outcomes::{
 use crate::told::{lemma_constant_is, value_in};
 use crate::words::Quantor;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ the row
@@ -4593,10 +4588,8 @@ pub(in crate::kql) proof fn lemma_long_sum(
         == row0 && (ready(q, k, after) ==> means(r, q, w, at, of)) by {
         lemma_parts_covered(q, of);
         if ready(q, k, after) {
-            assert forall|i: int| 0 <= i < made.len() implies types_in(made)[i] == types_of(
-                q,
-                of,
-            )[i] by {
+            assert forall|i: int| 0 <= i < made.len() implies #[trigger] types_in(made)[i]
+                == types_of(q, of)[i] by {
                 assert(means_term(made[i], q, w, at, parts_of(of)[i]));
             }
             assert(types_in(made) =~= types_of(q, of));

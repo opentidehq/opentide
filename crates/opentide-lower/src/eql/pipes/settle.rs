@@ -112,7 +112,7 @@ proof fn lemma_arranges_perm(a: Seq<int>, b: Seq<int>)
     requires
         arranges(a, b),
     ensures
-        exists|p: Seq<int>| is_order(p, b.len()) && a =~= taken_by(b, p),
+        exists|p: Seq<int>| is_order(p, b.len()) && a =~= #[trigger] taken_by(b, p),
 {
     let p = Seq::new(a.len(), |i: int| place_in(b, a[i]));
     assert forall|i: int| 0 <= i < a.len() implies 0 <= #[trigger] p[i] < b.len() && b[p[i]]
@@ -161,7 +161,7 @@ proof fn lemma_line(of: Rows, pipes: Seq<Pipe>, context: Context<'_>, before: Ta
     lemma_states(of, pipes, r);
     lemma_front(of, pipes, r);
     lemma_nodes(before, steps, front, context, rs, r);
-    let curs = choose|curs: Seq<Seq<int>>|
+    let curs = choose|curs: Seq<Seq<int>>| #[trigger]
         curs.len() == r + 1 && curs[0] == places(before.len()) && (forall|j: int|
             0 <= j <= r ==> are_places(#[trigger] curs[j], before.len()) && rs[j] == rows_at(
                 before,
@@ -178,7 +178,7 @@ proof fn lemma_line(of: Rows, pipes: Seq<Pipe>, context: Context<'_>, before: Ta
     lemma_chain(steps, front, before.len(), curs, ok, r);
     assert(steps.take(r as int) =~= steps);
     let l = choose|l: Seq<int>|
-        is_order(l, before.len()) && sorted_by(l, ok) && arranges(
+        is_order(l, before.len()) && #[trigger] sorted_by(l, ok) && arranges(
             curs[r as int],
             applied(steps.take(r as int), front, l),
         );
@@ -234,7 +234,7 @@ proof fn lemma_multiset(of: Rows, pipes: Seq<Pipe>, before: Table, l: Seq<int>, 
     lemma_applied_map(steps, front, l, |i: int| before[i]);
     let app = applied(steps, front, l);
     lemma_arranges_perm(c, app);
-    let p = choose|p: Seq<int>| is_order(p, app.len()) && c =~= taken_by(app, p);
+    let p = choose|p: Seq<int>| is_order(p, app.len()) && c =~= #[trigger] taken_by(app, p);
     lemma_taken_multiset(rows_at(before, app), p);
     assert(rows_at(before, c) =~= taken_by(rows_at(before, app), p));
 }
