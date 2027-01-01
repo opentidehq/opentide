@@ -8,3 +8,9 @@
   - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.
   - `window.median` and `window.range` give floats, of whole numbers too: `2.0`, where they gave `2`.
   - The order of `window.last` has a missing value first, so it is not the last.
+  - `earliest` and `latest` read their `min` or `max` through a `bin` of a microsecond, under the open value `yaral:microsecond_round`.
+  - The columns behind `select` and `unselect` have `metadata.enrichment_state` in a search of single events, and `metadata.entity_type` and `metadata.interval.start_time` in one of entities.
+  - `arrays.min` and `arrays.max` give floats, of whole numbers too: `2.0`, where they gave `2`.
+  - A grouped field beside a regular expression or a reference list is the tests of its fields, where it was a box.
+  - The number of a variable of a data table is that of its rows, where it was a box.
+  - `dedup` on a repeated field is a box, where it was a `keep` for each list.

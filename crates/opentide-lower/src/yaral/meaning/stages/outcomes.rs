@@ -217,6 +217,16 @@ pub open spec fn deviation(values: Seq<Value>, over: Over, one: OfOne) -> Value 
     }
 }
 
+/// Whether a value is the deviation of some. No page says what its last digit is: it is the root
+/// of the variance as it is rounded, or of the variance before that.
+pub open spec fn is_deviation(v: Value, values: Seq<Value>, over: Over, one: OfOne) -> bool {
+    v == deviation(values, over, one) || v == opentide_semantics::aggregate::deviation(
+        values,
+        over,
+        one,
+    )
+}
+
 /// A time to whole microseconds: `earliest` and `latest` have "microsecond resolution"
 /// (statistics in search), which does not say whether it cuts or rounds (open
 /// `microsecond_round`: it cuts, or it rounds to the nearest, half up).
@@ -306,6 +316,20 @@ pub open spec fn of_nothing(env: Env, zero: Value) -> Value {
     }
 }
 
+/// Whether a value is the least of some, or the greatest: one of them that none is further
+/// than. Of a whole number and the float that equals it, as 1 and 1.0, no page says which.
+pub open spec fn is_extreme(v: Value, values: Seq<Value>, greatest: bool) -> bool {
+    values.contains(v) && forall|i: int|
+        0 <= i < values.len() ==> {
+            let stands = keys(key(#[trigger] values[i]), key(v));
+            if greatest {
+                !(stands is After)
+            } else {
+                !(stands is Before)
+            }
+        }
+}
+
 /// Whether `v` may be what an aggregate of the values gives. With no value a count is 0 and an
 /// array is empty; the others are [`of_nothing`].
 pub open spec fn is_of(
@@ -335,10 +359,10 @@ pub open spec fn is_of(
             mean(values)
         }
     } else if name == "min"@ || name == "max"@ {
-        v == if none {
-            of_nothing(env, Value::Int(0))
+        if none {
+            v == of_nothing(env, Value::Int(0))
         } else {
-            extreme(values, name == "max"@)
+            is_extreme(v, values, name == "max"@)
         }
     } else if name == "earliest"@ || name == "latest"@ {
         v == if none {
@@ -347,10 +371,11 @@ pub open spec fn is_of(
             to_microseconds(env, extreme(values, name == "latest"@))
         }
     } else if name == "stddev"@ {
-        v == if none {
-            of_nothing(env, as_float(Value::Int(0)))
+        if none {
+            v == of_nothing(env, as_float(Value::Int(0)))
         } else {
-            deviation(
+            is_deviation(
+                v,
                 values,
                 if second(env, "yaral:stdev_over"@) {
                     Over::Population
@@ -383,11 +408,11 @@ pub open spec fn is_of(
             Value::List(seq![as_float(extreme(left, false)), as_float(extreme(left, true))])
         }
     } else if name == "window.stddev"@ {
-        v == if none {
-            of_nothing(env, as_float(Value::Int(0)))
+        if none {
+            v == of_nothing(env, as_float(Value::Int(0)))
         } else {
             // "The examples of `window.stddev` are a sample's" (profile).
-            deviation(values, Over::Sample, of_one(env))
+            is_deviation(v, values, Over::Sample, of_one(env))
         }
     } else if name == "window.variance"@ {
         v == if none {

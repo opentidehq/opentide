@@ -1,13 +1,13 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-136 queries: 33 with neither, 11 with a box, 98 with an open value
+136 queries: 33 with neither, 12 with a box, 98 with an open value
     68  open yaral:hop_origin
     68  open yaral:hop_step
     33  open yaral:case_folding
     21  open yaral:search_case
     13  open yaral:same_event
-     7  box yaral (unsupported)
+     8  box yaral (unsupported)
      6  open yaral:column_type
      4  open yaral:window_edges
      3  open yaral:int_fraction

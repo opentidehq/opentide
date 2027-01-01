@@ -1129,6 +1129,7 @@ proof fn lemma_joined_found(
 
 /// The rows of the `group` show the groups of the joined rows, each of which can be asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_joined_groups(
     steps: Steps,
     l: Lowering,

@@ -87,11 +87,12 @@ pub(super) open spec fn counted_input(l: Lowering, name: Seq<char>) -> Option<in
     }
 }
 
-/// Whether a part counts the rows of an input that have no id.
+/// Whether a part counts the rows of an input that have neither an id nor, as those of a data
+/// table, a number.
 pub(super) open spec fn counts_rows(l: Lowering, part: Part) -> bool {
     match part.is {
         Kind::Variable(name) | Kind::Count(name) => counted_input(l, name@) matches Some(i)
-            && !has_own(l.inputs@[i].source),
+            && !has_own(l.inputs@[i].source) && !(l.inputs@[i].source is Table),
         _ => false,
     }
 }
@@ -210,7 +211,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a side of a comparison is the count of an input whose rows have
-    /// no id: how many there are is known only as none or some.
+    /// no id and no number: how many there are is known only as none or some.
     #[verus_spec(r =>
         ensures
             r == counts_rows(*self, *side),
@@ -222,7 +223,7 @@ impl Lowering<'_, '_> {
         match self.input_counted(name.as_str()) {
             Some(input) => !matches!(
                 self.inputs[input].source,
-                Source::Events | Source::Detections
+                Source::Events | Source::Detections | Source::Table(_)
             ),
             None => false,
         }

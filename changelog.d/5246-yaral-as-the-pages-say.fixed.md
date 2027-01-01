@@ -7,3 +7,9 @@
   - A detection of a composite rule is in each hop window that its own time window overlaps, not only in those of its time. Whether that holds of the other windows is open.
   - `window.median` and `window.range` give floats, of whole numbers too.
   - `window.last` takes no event without a value to sort by, where it took that one first.
+  - `earliest` and `latest` give a time in microseconds. Whether it is cut or rounded to them is open.
+  - `select` and `unselect` of a search of single events keep `metadata.enrichment_state`, and of entities `metadata.entity_type` and the start of the interval.
+  - `arrays.min` and `arrays.max` give floats, of whole numbers too.
+  - A search compares a grouped field with a regular expression or a list (`ip in %watched`), where it left that to the platform.
+  - `#t` of a data table in a condition counts its rows, where it left that to the platform.
+  - `dedup` on a repeated field is left to Google Security Operations: no page says which rows it leaves.

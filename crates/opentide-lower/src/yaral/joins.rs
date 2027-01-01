@@ -362,6 +362,18 @@ impl Lowering<'_, '_> {
         false
     }
 
+    /// Whether the rows of an input without ids get a number each: where they are copied, and
+    /// those of a data table that the condition counts, `#table > 1`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn numbers(&self, input: usize) -> bool {
+        self.has_no_id(input)
+            && (self.copies()
+                || matches!(self.inputs[input].source, Source::Table(_))
+                    && (self.counts.iter())
+                        .any(|(name, _)| self.input_counted(name) == Some(input)))
+    }
+
     /// The rows of the source of an input, before anything is read of them.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
@@ -384,7 +396,7 @@ impl Lowering<'_, '_> {
         .at(at, &[]);
         // Two rows of a table may be alike, so each has a number before it is
         // copied. Whichever the engine gives it, no other row has it.
-        if self.copies() && self.has_no_id(input) {
+        if self.numbers(input) {
             let number = Aggregate::new(ROW, Agg::RowNumber).at(at, &[]);
             base.window(Keys::None, Order::default(), Frame::All, vec![number])
                 .at(at, &[])
@@ -485,7 +497,7 @@ impl Lowering<'_, '_> {
         }
         let one = &self.inputs[input];
         let marked = self.has_no_id(input);
-        let mark = if marked && self.copies() {
+        let mark = if marked && self.numbers(input) {
             Some((ROW.to_owned(), Term::field(ROW, None).at(at, &[])))
         } else if marked && self.optional.contains(&input) {
             Some((

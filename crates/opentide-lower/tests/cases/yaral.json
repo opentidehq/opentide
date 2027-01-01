@@ -4433,7 +4433,7 @@
     "u": "u",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z",
-    "m": 20
+    "m": 20.0
    }
   ]
  },
@@ -4473,8 +4473,8 @@
     "u": "u",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z",
-    "m": 0,
-    "z": 10
+    "m": 0.0,
+    "z": 10.0
    }
   ]
  },
@@ -8751,6 +8751,28 @@
     }
    }
   ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "1",
+        "principal.ip"
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "2",
+        "principal.ip"
+       ],
+       "gives": "2"
+      }
+     ]
+    }
+   }
+  },
   "ids": [
    "a",
    "b"
@@ -10147,7 +10169,7 @@
    "section::dedup"
   ],
   "says": "hand",
-  "source": "By hand: the page has no search that is deduplicated by a repeated field; each address is kept once, and each event is there once.",
+  "source": "By hand: the page lists \"non-repeated, non-array\" fields for a search, so that the key of a repeated one is the vendor's answer; here each address, and each event is there once.",
   "events": [
    {
     "fields": {
@@ -10168,6 +10190,42 @@
     }
    }
   ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "1",
+        "principal.ip"
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "2",
+        "principal.ip"
+       ],
+       "gives": "2"
+      },
+      {
+       "args": [
+        "3",
+        "principal.ip"
+       ],
+       "gives": "3"
+      },
+      {
+       "args": [
+        "4",
+        "principal.ip"
+       ],
+       "gives": "4"
+      }
+     ]
+    }
+   }
+  },
   "ids": [
    "a",
    "b"
@@ -17539,6 +17597,370 @@
     "last": "y",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the earliest and latest times are cut to microseconds",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $lo = earliest($e.metadata.event_timestamp)\n    $hi = latest($e.metadata.event_timestamp)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::earliest",
+   "function::latest"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search; whether it cuts or rounds is open (microsecond_round)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456600Z"
+    },
+    "time": "2026-01-01T00:00:01.123456600Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456789Z"
+    },
+    "time": "2026-01-01T00:00:01.123456789Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:microsecond_round": 0
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "lo": "2026-01-01T00:00:01.123456Z",
+    "hi": "2026-01-01T00:00:01.123456Z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the earliest and latest times are rounded to microseconds",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $lo = earliest($e.metadata.event_timestamp)\n    $hi = latest($e.metadata.event_timestamp)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::earliest",
+   "function::latest"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search; whether it cuts or rounds is open (microsecond_round)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456600Z"
+    },
+    "time": "2026-01-01T00:00:01.123456600Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456789Z"
+    },
+    "time": "2026-01-01T00:00:01.123456789Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:microsecond_round": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "lo": "2026-01-01T00:00:01.123457Z",
+    "hi": "2026-01-01T00:00:01.123457Z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select keeps the enrichment state",
+  "query": "principal.hostname = \"h\"\nselect:\n  principal.port",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.enrichment_state": "ENRICHED"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 1,
+    "metadata.enrichment_state": "ENRICHED"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect keeps the enrichment state",
+  "query": "principal.hostname = \"h\"\nunselect:\n  metadata.enrichment_state, principal.port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.enrichment_state": "ENRICHED"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "metadata.enrichment_state": "ENRICHED"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the least and the greatest of an array are floats",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $lo = array(arrays.min([10, 20]))\n    $hi = array(arrays.max([10, 20]))\n    $none = array(arrays.min([0, 0], true))\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.min",
+   "function::arrays.max"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "lo": 10.0,
+    "hi": 20.0,
+    "none": 0.0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the number of a data table's variable is that of its rows",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n    $u = %t.u\n  match:\n    $u by 1h\n  condition:\n    $e and #t > 1\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "u": "u",
+      "x": "1"
+     },
+     {
+      "u": "u",
+      "x": "2"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a grouped field is compared with a pattern",
+  "query": "ip = /^10\\./\nselect:\n  principal.port",
+  "covers": [
+   "operator::/regex/"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.1"
+     ],
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "target.ip": [
+      "11.1"
+     ],
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a grouped field is looked up in a list",
+  "query": "ip in %l\nselect:\n  principal.port",
+  "covers": [
+   "operator::in %list"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference",
+  "events": [
+   {
+    "fields": {
+     "target.ip": [
+      "10.1"
+     ],
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "target.ip": [
+      "11.1"
+     ],
+     "principal.port": 2
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "l": [
+     {
+      "value": "10.1"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "arrays.contains of two lists",
+  "query": "arrays.contains(principal.ip, target.ip)\nselect:\n  principal.port",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "target.ip": [
+      "2",
+      "3"
+     ],
+     "principal.port": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the key of a repeated field of dedup is the vendor's answer",
+  "query": "principal.hostname = \"h\"\ndedup:\n  principal.ip\nselect:\n  principal.hostname",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral (\"Any non-repeated, non-array, and non-grouped event fields\")",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "1",
+        "principal.ip"
+       ],
+       "gives": "k"
+      },
+      {
+       "args": [
+        "2",
+        "principal.ip"
+       ],
+       "gives": "k"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h"
    }
   ],
   "quiet": true

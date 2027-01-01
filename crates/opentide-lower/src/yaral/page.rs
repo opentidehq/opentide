@@ -12,19 +12,20 @@ use opentide_semantics::keys::{Group, as_keys, those};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Key, Order as Way, Record, Value, key, keys, one, then, turned};
-use opentide_yaral::reading::{Limited, Part, Query, Sorted};
+use opentide_yaral::reading::{Kind, Limited, Part, Query, Sorted};
 use vstd::prelude::*;
 
 use super::boxes::lemma_grows_on;
 use super::expr::{covered, gives_value, lemma_same_ready, ready};
-use super::fits::{fits, grows, input_grows, lemma_fits_fewer, proved_in};
+use super::fits::{fits, grows, input_grows, lemma_fits_fewer, located, proved_in};
 use super::meaning::asked::Asked;
 use super::meaning::stages::after::{
-    Found, has_picked, is_deduped, is_in_order, is_sorted_by, key_on, limited, listed_of,
-    listed_value, one_of_each, sorts, stands,
+    Found, has_picked, is_deduped, is_in_order, is_list_of_event, is_sorted_by, key_on, limited,
+    listed_of, listed_value, one_of_each, sorts, stands, unique_on, unique_value,
 };
 use super::meaning::stages::events::Ctx as Meant;
 use super::meaning::{value, value_in};
+use super::spelled::Said;
 use super::steps::{is_over, keys_read, lemma_keep_read, same_keys};
 use super::tail::After;
 use super::{Ctx, Lowering};
@@ -152,6 +153,11 @@ pub(super) open spec fn listed_ready(l: Lowering, ctx: Ctx, f: Found, parts: Seq
             f,
             parts[k],
         ) == value(f.asked, parts[k], 0)
+}
+
+/// Whether none of the parts is a repeated field of an event, of which `dedup` is a box.
+pub(super) open spec fn no_list_listed(f: Found, parts: Seq<Part>) -> bool {
+    forall|k: int| 0 <= k < parts.len() ==> !is_list_of_event(f, #[trigger] parts[k])
 }
 
 /// The values that are listed of a row.
@@ -687,6 +693,11 @@ pub(super) proof fn lemma_deduped_rows(
                 #[trigger] found[i],
                 listed_of(meant.query.dedup@),
             ),
+        forall|i: int|
+            0 <= i < found.len() ==> no_list_listed(
+                #[trigger] found[i],
+                listed_of(meant.query.dedup@),
+            ),
         table(w, *p->Keep_input, at.part(0)) matches Ok(rows) ==> rows_fit(
             l,
             ctx,
@@ -732,7 +743,24 @@ pub(super) proof fn lemma_deduped_rows(
                     )
                 &&& out == those(rows, picked.flatten())
             };
-        let of = found.map_values(|f: Found| key_on(f, parts));
+        let of = found.map_values(|f: Found| unique_on(f, parts));
+        assert forall|i: int| 0 <= i < found.len() implies #[trigger] of[i] == key_on(
+            found[i],
+            parts,
+        ) by {
+            let f = found[i];
+            let here = Scope { row: rows[i].row, ..at };
+            assert(fits(l, ctx, f.asked, w, here));
+            assert(no_list_listed(f, parts));
+            assert forall|k: int| 0 <= k < parts.len() implies unique_value(f, #[trigger] parts[k])
+                == listed_value(f, parts[k]) by {
+                assert(!is_list_of_event(f, parts[k]));
+            }
+            assert(parts.map_values(|p: Part| unique_value(found[i], p)) =~= listed(
+                found[i],
+                parts,
+            ));
+        }
         assert forall|i: int| #![trigger rows[i]] 0 <= i < rows.len() implies by_keys(rows[i].row)
             == seq![ones(values(rows[i].row))] && of[i] == as_keys(values(rows[i].row)) by {
             lemma_one_key_in(values(rows[i].row));
@@ -1026,6 +1054,20 @@ pub(super) open spec fn dedup_step(
 ) -> bool {
     step matches After::Keep(most, per, order) && most == 1 && order.0@.len() == 0 && same_keys(per)
         && terms_worth(first, l, ctx, per.of(), parts, true)
+}
+
+/// Whether a part is a repeated field of an event here, which `dedup` asks a box of.
+pub(super) open spec fn repeated_key(l: Lowering, ctx: Ctx, part: Part) -> bool {
+    !(ctx is Grouped) && (part.is matches Kind::Field(path) && (located(l, path) matches Some(
+        (_, steps),
+    ) && exists|k: int|
+        0 <= k < steps.len() && ((#[trigger] steps[k]) matches Said::Field(_, repeated)
+            && repeated)))
+}
+
+/// Whether none of the parts is a repeated field of an event.
+pub(super) open spec fn no_repeated_key(l: Lowering, ctx: Ctx, parts: Seq<Part>) -> bool {
+    forall|k: int| 0 <= k < parts.len() ==> !#[trigger] repeated_key(l, ctx, parts[k])
 }
 
 /// Whether each part that a section of `dedup` lists is one whose value is proved.
