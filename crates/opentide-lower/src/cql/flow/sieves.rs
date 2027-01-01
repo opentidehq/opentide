@@ -27,7 +27,9 @@ use super::joins_meets::{lemma_cell, lemma_one_key_of, right_values};
 #[cfg(verus_keep_ghost)]
 use super::joins_pairs::{lemma_marks, lemma_own_unmet, lemma_unmet_pairs};
 #[cfg(verus_keep_ghost)]
-use super::joins_right::{by_classes, lemma_kept, lemma_max_of_each, lemma_right_set, row_key};
+use super::joins_right::{
+    by_classes, is_class, lemma_kept, lemma_max_of_each, lemma_right_set, row_key, taken_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::maps::says_map;
 #[cfg(verus_keep_ghost)]
@@ -44,7 +46,8 @@ use crate::made::{says, says_plan, says_term};
 use crate::session::refers;
 #[cfg(verus_keep_ghost)]
 use crate::told::joined::{
-    has_pair, is_pair, lacks_key, lemma_join_exists, lemma_join_pairs, with_pair, without_pair,
+    has_pair, is_pair, lacks_key, lemma_join_exists, lemma_join_pairs, pairs_of, with_pair,
+    without_pair,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names, ground, has_plans, lemma_a_ref, table_of};
@@ -72,7 +75,7 @@ use opentide_semantics::nodes::paired;
 use opentide_semantics::value::{Record, Text, Value, key, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    JoinKind as Kinds, KeepTies, ListKey, MissingKey as Missing, PastKeep,
+    Clash, JoinKind as Kinds, KeepTies, ListKey, MissingKey as Missing, PastKeep,
 };
 use vstd::prelude::*;
 
@@ -1320,6 +1323,246 @@ proof fn lemma_one_of_each_pairs(
     }
 }
 
+/// No row of the query has the mark.
+#[verifier::spinoff_prover]
+proof fn lemma_none_marked(g: Ground, s: Shape, may: May, all: Table)
+    requires
+        sits(g, s, may, all),
+        forall|g: Ground, row: Record| #[trigger]
+            (s.also)(g, row) ==> value_at(row, mark()) is Missing,
+    ensures
+        forall|i: int| 0 <= i < all.len() ==> unmet(#[trigger] all[i].row),
+{
+    hide(unmet);
+    hide(sound);
+    assert forall|i: int| 0 <= i < all.len() implies unmet(#[trigger] all[i].row) by {
+        assert(fit(g, s, all[i].row));
+        lemma_own_unmet(g, s, all[i].row);
+    }
+}
+
+/// Each pair of a row of the query and a row of the right side has the mark: `few` are the
+/// rows that the right side is made of, and `kat` the places of those that are kept.
+#[verifier::spinoff_prover]
+proof fn lemma_all_marked(
+    g: Ground,
+    s: Shape,
+    may: May,
+    fields: Seq<Text>,
+    all: Table,
+    few: Table,
+    made: Table,
+    kat: Seq<int>,
+    right: Table,
+    way: Clash,
+)
+    requires
+        sits(g, s, may, all),
+        forall|g: Ground, row: Record| #[trigger]
+            (s.also)(g, row) ==> value_at(row, mark()) is Missing,
+        fields.len() > 0,
+        forall|i: int| 0 <= i < fields.len() ==> (#[trigger] fields[i]).len() > 0,
+        forall|j: int| 0 <= j < few.len() ==> sound(g, s.query, s.cols, #[trigger] few[j].row),
+        made.len() == few.len(),
+        forall|j: int|
+            0 <= j < made.len() ==> carries(
+                g,
+                s,
+                joining(fields, true),
+                few[j].row,
+                #[trigger] made[j].row,
+            ),
+        by_classes(made, row_key(fields.len()), 1, kat),
+        right == those(made, kat),
+    ensures
+        forall|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < right.len() ==> !unmet(
+                #[trigger] paired(all[i].row, right[k].row, way),
+            ),
+{
+    hide(unmet);
+    hide(sound);
+    hide(carries);
+    hide(row_key);
+    hide(is_class);
+    hide(taken_of);
+    let a = joining(fields, true);
+    assert forall|i: int, k: int| 0 <= i < all.len() && 0 <= k < right.len() implies !unmet(
+        #[trigger] paired(all[i].row, right[k].row, way),
+    ) by {
+        let y = kat[k];
+        assert(0 <= y < made.len());
+        assert(right[k] == made[y]);
+        assert(fit(g, s, all[i].row));
+        assert(carries(g, s, a, few[y].row, made[y].row));
+        lemma_marks(g, s, s, a, all[i].row, few[y].row, right[k].row, way);
+    }
+}
+
+/// The right side of the negated call: a marked row for each row of the side, and one of
+/// each key.
+#[verifier::spinoff_prover]
+proof fn lemma_marked_keys(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    q: means::Plan,
+    by: Scope,
+    j_side: formal::Json,
+    j_base: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+    side: Keeps,
+    fields: Seq<Text>,
+    of: Seq<(String, Term)>,
+) -> (x: (Table, Seq<int>))
+    requires
+        has_plans(w, names),
+        says_plan(j_base, q),
+        at.site.run == by.site.run,
+        flows(j_base, names, s, may),
+        sieves(j_side, j_base, names, side),
+        fields.len() > 0,
+        forall|i: int| 0 <= i < fields.len() ==> (#[trigger] fields[i]).len() > 0,
+        one_of_each(p, j_side, names, s, fields, of),
+    ensures
+        table(w, q, by) matches Ok(all) && ({
+            let g = ground(w);
+            let few = kept(all, |row: Record| side(g, all, row));
+            &&& x.0.len() == few.len()
+            &&& forall|j: int|
+                0 <= j < few.len() ==> sound(g, s.query, s.cols, #[trigger] few[j].row)
+            &&& forall|j: int|
+                0 <= j < x.0.len() ==> carries(
+                    g,
+                    s,
+                    joining(fields, true),
+                    few[j].row,
+                    #[trigger] x.0[j].row,
+                )
+            &&& by_classes(x.0, row_key(fields.len()), 1, x.1)
+            &&& table(w, p, at) == Ok::<Table, Stop>(those(x.0, x.1))
+        }),
+{
+    hide(sits);
+    hide(sound);
+    hide(carries);
+    hide(row_key);
+    hide(by_classes);
+    let g = ground(w);
+    let m = *p->Keep_input;
+    let r_in = *m->Map_input;
+    lemma_flow_rows(w, q, by, j_base, names, s, may);
+    let all = table(w, q, by)->Ok_0;
+    let holds = |row: Record| side(g, all, row);
+    assert(says_plan(j_side, r_in));
+    lemma_sieved(j_side, j_base, names, side, w, r_in, q, at.part(0).part(0), by);
+    let few = kept(all, holds);
+    assert forall|i: int| 0 <= i < few.len() implies sound(
+        g,
+        s.query,
+        s.cols,
+        #[trigger] few[i].row,
+    ) by {
+        lemma_kept_members(all, holds);
+        let k = choose|k: int| 0 <= k < all.len() && all[k] == few[i];
+        lemma_sound_there(g, s, may, all, k);
+    }
+    let a = joining(fields, true);
+    let made = lemma_right_set(w, j_side, names, s, a, of, m, at.part(0), few);
+    let (kat, right) = lemma_max_of_each(w, p, at, fields.len(), 1, made);
+    (made, kat)
+}
+
+/// What the left join gives of its two sides: the pairs, and the rows without one.
+#[verifier::spinoff_prover]
+proof fn lemma_left_pairs(
+    w: World,
+    join: means::Plan,
+    jat: Scope,
+    names: Names,
+    s: Shape,
+    may: May,
+    fields: Seq<Text>,
+    keys: Seq<Term>,
+    test: Test,
+    all: Table,
+    right: Table,
+)
+    requires
+        has_plans(w, names),
+        sits(ground(w), s, may, all),
+        join matches means::Plan::Join {
+            kind,
+            left,
+            right: other,
+            on,
+            missing,
+            list,
+            condition,
+            names: renames,
+            ..
+        } && {
+            &&& kind == Kinds::Left
+            &&& table(w, *left, jat.part(0)) == Ok::<Table, Stop>(all)
+            &&& table(w, *other, jat.part(1)) == Ok::<Table, Stop>(right)
+            &&& keys.len() == fields.len()
+            &&& on.len() == fields.len()
+            &&& forall|i: int|
+                0 <= i < on.len() ==> says_term(keys[i].formal(), (#[trigger] on[i]).0) && on[i].1
+                    == means::Term::Field(keyed(i), None) && worth_there(
+                    names,
+                    s.query,
+                    s.cols,
+                    keys[i],
+                    key_if(fields[i], Some(test)),
+                )
+            &&& missing == Some(means::Choice::Set(Missing::Alone))
+            &&& list == means::Choice::Set(ListKey::Whole)
+            &&& condition is None
+            &&& renames == Map::<Text, Text>::empty()
+        },
+    ensures
+        ({
+            let lv = |row: Record| values_if(ground(w), s, fields, test, row);
+            let rv = right_values(fields.len());
+            table(w, join, jat) == Ok::<Table, Stop>(
+                pairs_of(Missing::Alone, all, right, lv, rv, taken(w.env, join->Join_clash))
+                    + without_pair(Missing::Alone, all, right, lv, rv),
+            )
+        }),
+{
+    hide(sits);
+    hide(sound);
+    hide(key_of);
+    hide(cell_of);
+    hide(says_of);
+    hide(values_if);
+    hide(right_values);
+    let g = ground(w);
+    let on = join->Join_on;
+    let lv = |row: Record| values_if(g, s, fields, test, row);
+    let rv = right_values(fields.len());
+    let good_left = |row: Record| sound(g, s.query, s.cols, row);
+    let good_right = |row: Record| true;
+    assert forall|i: int| 0 <= i < all.len() implies good_left(#[trigger] all[i].row) by {
+        lemma_sound_there(g, s, may, all, i);
+    }
+    assert forall|i: int| 0 <= i < fields.len() implies #[trigger] key_if(fields[i], Some(test))
+        == key_when(fields[i], test) by {
+        lemma_key_when(fields[i], Some(test), test);
+    }
+    lemma_on_gives(w, names, s, fields, keys, Some(test), test, on, jat);
+    assert forall|row: Record| (#[trigger] lv(row)).len() == on.len() by {
+        reveal(values_if);
+    }
+    assert forall|row: Record| (#[trigger] rv(row)).len() == on.len() by {
+        reveal(right_values);
+    }
+    lemma_join_pairs(w, join, jat, Missing::Alone, lv, rv, good_left, good_right);
+}
+
 /// What the left join and the filter of the negated call give of all the rows: those that
 /// have no pair among the rows of the keys.
 #[verifier::spinoff_prover]
@@ -1389,9 +1632,7 @@ proof fn lemma_unmet_join(
     let g = ground(w);
     let join = *p->Filter_input;
     let jat = at.part(0);
-    let (l, rp, on) = (*join->Join_left, *join->Join_right, join->Join_on);
-    let m = *rp->Keep_input;
-    let r_in = *m->Map_input;
+    let (l, rp) = (*join->Join_left, *join->Join_right);
     lemma_flow_rows(w, q, by, j_base, names, s, may);
     let all = table(w, q, by)->Ok_0;
     let holds = |row: Record| side(g, all, row);
@@ -1410,62 +1651,29 @@ proof fn lemma_unmet_join(
     lemma_kept_all(all, every);
     lemma_kept_same(all, every, |row: Record| true);
     assert(table(w, l, jat.part(0)) == Ok::<Table, Stop>(all));
-    assert(says_plan(j_side, r_in));
-    lemma_sieved(j_side, j_base, names, side, w, r_in, q, jat.part(1).part(0).part(0), by);
+    let (made, kat) = lemma_marked_keys(
+        w,
+        rp,
+        jat.part(1),
+        q,
+        by,
+        j_side,
+        j_base,
+        names,
+        s,
+        may,
+        side,
+        fields,
+        of,
+    );
     let few = kept(all, holds);
-    assert forall|i: int| 0 <= i < few.len() implies sound(
-        g,
-        s.query,
-        s.cols,
-        #[trigger] few[i].row,
-    ) by {
-        lemma_kept_members(all, holds);
-        let k = choose|k: int| 0 <= k < all.len() && all[k] == few[i];
-        lemma_sound_there(g, s, may, all, k);
-    }
-    let a = joining(fields, true);
-    let made = lemma_right_set(w, j_side, names, s, a, of, m, jat.part(1).part(0), few);
-    let (kat, right) = lemma_max_of_each(w, rp, jat.part(1), fields.len(), 1, made);
+    let right = those(made, kat);
     let lv = |row: Record| values_if(g, s, fields, test, row);
     let rv = right_values(fields.len());
-    let good_left = |row: Record| sound(g, s.query, s.cols, row);
-    let good_right = |row: Record| true;
-    assert forall|i: int| 0 <= i < all.len() implies good_left(#[trigger] all[i].row) by {
-        lemma_sound_there(g, s, may, all, i);
-    }
-    assert forall|i: int| 0 <= i < fields.len() implies #[trigger] key_if(fields[i], Some(test))
-        == key_when(fields[i], test) by {
-        lemma_key_when(fields[i], Some(test), test);
-    }
-    lemma_on_gives(w, names, s, fields, keys, Some(test), test, on, jat);
-    assert forall|row: Record| (#[trigger] lv(row)).len() == on.len() by {
-        reveal(values_if);
-    }
-    assert forall|row: Record| (#[trigger] rv(row)).len() == on.len() by {
-        reveal(right_values);
-    }
-    lemma_join_pairs(w, join, jat, Missing::Alone, lv, rv, good_left, good_right);
+    lemma_left_pairs(w, join, jat, names, s, may, fields, keys, test, all, right);
     let way = taken(w.env, join->Join_clash);
-    assert forall|i: int| 0 <= i < all.len() implies unmet(#[trigger] all[i].row) by {
-        lemma_sound_there(g, s, may, all, i);
-        reveal(sits);
-        assert(fit(g, s, all[i].row));
-        lemma_own_unmet(g, s, all[i].row);
-    }
-    assert(by_classes(made, row_key(fields.len()), 1, kat));
-    assert forall|i: int, k: int| 0 <= i < all.len() && 0 <= k < right.len() implies !unmet(
-        #[trigger] paired(all[i].row, right[k].row, way),
-    ) by {
-        reveal(by_classes);
-        let y = kat[k];
-        assert(0 <= y < made.len());
-        assert(right[k] == made[y]);
-        lemma_sound_there(g, s, may, all, i);
-        reveal(sits);
-        assert(fit(g, s, all[i].row));
-        assert(carries(g, s, a, few[y].row, made[y].row));
-        lemma_marks(g, s, s, a, all[i].row, few[y].row, right[k].row, way);
-    }
+    lemma_none_marked(g, s, may, all);
+    lemma_all_marked(g, s, may, fields, all, few, made, kat, right, way);
     lemma_unmet_pairs(all, right, lv, rv, way);
     lemma_unmet_rows(w, p, at, r);
     (made, kat)
