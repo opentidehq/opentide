@@ -1233,7 +1233,8 @@ proof fn lemma_events_give(
             assert(of[i] == event_row(mine[i]));
             q.events.lemma_filter_contains_rev(own, mine[i]);
             assert(mine.contains(mine[i]));
-            q.events.filter_lemma(own);
+            broadcast use vstd::seq_lib::group_filter_ensures;
+
             let at = choose|at: int| 0 <= at < q.events.len() && q.events[at] == mine[i];
             assert(q.events[at].source == name);
             lemma_row_fits(q, k, name, columns, mine[i]);
@@ -2687,11 +2688,10 @@ proof fn lemma_plans_there(
     }
 }
 
-/// As many plans as have names are among those of a module that is finite.
+/// As many plans as have names are among those of a module.
 proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
     requires
         all_apart(named),
-        m.plans.dom().finite(),
         forall|i: int| 0 <= i < named.len() ==> m.plans.dom().contains((#[trigger] named[i]).0),
     ensures
         m.plans.dom().len() >= named.len(),
@@ -2705,7 +2705,9 @@ proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
     }
     names.unique_seq_to_set();
     assert(names.to_set().subset_of(m.plans.dom())) by {
-        assert forall|n: Text| names.to_set().contains(n) implies m.plans.dom().contains(n) by {
+        assert forall|n: Text| #[trigger] names.to_set().contains(n) implies m.plans.dom().contains(
+            n,
+        ) by {
             let i = choose|i: int| 0 <= i < names.len() && names[i] == n;
             assert(named[i].0 == n);
         }

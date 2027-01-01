@@ -265,7 +265,7 @@ proof fn lemma_with_key(row: Record, v: Value)
     lemma_filter_in_order(more, |c: (Text, Value)| !gone(c.0));
     assert(as_map(less(more, gone)) =~= as_map(row)) by {
         assert forall|n: Text|
-            as_map(less(more, gone)).contains_key(n) == as_map(row).contains_key(n) by {
+            as_map(less(more, gone)).contains_key(n) == #[trigger] as_map(row).contains_key(n) by {
             assert(as_map(more).contains_key(n) == (as_map(row).contains_key(n) || n == name));
         }
         assert forall|n: Text| #[trigger] as_map(less(more, gone)).contains_key(n) implies as_map(

@@ -1,4 +1,11 @@
 //! Numbers and versions in the texts of a query.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use opentide_mir::spelled::{characters, digits, part, writes_number};
 use opentide_mir::{Value as Read, ceil, floor, read_number};

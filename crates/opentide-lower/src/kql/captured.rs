@@ -65,8 +65,8 @@ use super::scanned::{
 };
 use super::sourced::lemma_map_read;
 use super::staged::{
-    after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, lemma_fits,
-    reads_table, runs, sees, stands, walks_stage,
+    after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
+    gives_so, lemma_fits, reads_table, runs, sees, stands, walks_stage,
 };
 use super::sure::{
     all_covered, all_fated, all_given, given, is_sure, lemma_fated_alike, lemma_name_column,
@@ -99,6 +99,15 @@ use crate::told::outcomes::{
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 use crate::told::{alike, lemma_each};
 use opentide_semantics::env::each;
+
+pub(in crate::kql) mod regex;
+
+#[cfg(verus_keep_ghost)]
+use self::regex::{covers_regex, regex_made, walks_regex};
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::parsed::regex_covered;
+#[cfg(verus_keep_ghost)]
+use crate::kql::texts::groups_counted;
 
 verus! {
 
@@ -239,10 +248,59 @@ pub(in crate::kql) open spec fn covers_rows(q: Asked, t: Tabled, p: Parse) -> bo
     }
 }
 
+/// Whether each text of a pattern of `kind=regex` is one whose groups are counted, and there
+/// are few enough of them and of the pieces that the numbers of the groups stay in an `i64`.
+pub(in crate::kql) open spec fn written_regex(p: Parse) -> bool {
+    &&& p.parts@.len() < 0x1_0000_0000
+    &&& forall|i: int|
+        0 <= i < p.parts@.len() ==> (#[trigger] p.parts@[i] matches Piece::Text(t)
+            ==> groups_counted(t@) matches Some(many) && many < 0x8000_0000)
+}
+
 /// Whether the proof covers a `parse` over the rows of a table.
 pub(in crate::kql) open spec fn covers_parse(q: Asked, t: Tabled, p: Parse) -> bool {
-    &&& is_simple(p)
-    &&& covers_rows(q, t, p)
+    ||| is_simple(p) && covers_rows(q, t, p)
+    ||| covers_regex(q, t, p) && written_regex(p)
+}
+
+/// The walk of a stage of `kind=regex` is the walk of the stage.
+pub(in crate::kql) proof fn lemma_regex_parsed(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    p: Parse,
+)
+    requires
+        p.regex || p.flags@.len() > 0,
+        written_regex(p) && regex_covered(p.parts@, p.flags@) && all_apart(named(p.parts@))
+            ==> walks_regex(before, from, after, to, p),
+    ensures
+        walks_parse(before, from, after, to, p),
+{
+    assert forall|s: Stage|
+        (s.is matches Does::Parse(of) && of == p) implies #[trigger] walks_stage(
+        before,
+        from,
+        after,
+        to,
+        s,
+    ) by {
+        assert forall|q: Asked, w: World, t: Tabled|
+            #![trigger at_work(before, from, q, t), sees(q, w)]
+            at_work(before, from, q, t) && sees(q, w) && covers_stage(q, t, s) implies carries(
+            before,
+            from,
+            after,
+            to,
+            q,
+            t,
+            after_stage(q, t, s),
+        ) by {
+            assert(covers_regex(q, t, p) && written_regex(p));
+            assert(after_stage(q, t, s) == regex_made(q, t, p, p.of->0));
+        }
+    }
 }
 
 /// What the text comes to at a row.
@@ -2820,6 +2878,7 @@ pub(in crate::kql) proof fn lemma_parsed(
             &&& names_texts(columns, p.parts@)
         },
         from.copies.keeps_none() ==> is_parsed(from, to, p.only, fits, set, columns),
+        !p.regex,
     ensures
         walks_parse(k, from, after, to, p),
 {
@@ -2918,6 +2977,7 @@ proof fn lemma_parsed_for(
         at_work(k, from, q, t),
         sees(q, w0),
         covers_parse(q, t, p),
+        !p.regex,
     ensures
         carries(k, from, after, to, q, t, after_stage(q, t, s)),
 {
@@ -3018,7 +3078,7 @@ pub(in crate::kql) proof fn lemma_are_apart(columns: Seq<(String, Type)>, parts:
 /// A `parse` that is not covered promises nothing.
 pub(in crate::kql) proof fn lemma_no_steps(k: Kql, from: Table, after: Kql, to: Table, p: Parse)
     requires
-        p.of is None || !is_simple(p),
+        forall|q: Asked, t: Tabled| !#[trigger] covers_parse(q, t, p),
     ensures
         walks_parse(k, from, after, to, p),
 {

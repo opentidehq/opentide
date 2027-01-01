@@ -37,12 +37,6 @@ use crate::made::{Reads as _, lemma_absent, lemma_there, open_json};
 #[cfg(verus_keep_ghost)]
 use crate::words::{Dialect, Elements};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- One of two
@@ -131,7 +125,7 @@ pub proof fn lemma_open_option<T: crate::made::Reads>(why: Unknown, a: T, b: T, 
                 a
             },
 {
-    spelled!["open" "id" "reason"];
+    letters!["open" "id" "reason"];
     a.lemma_reads();
     b.lemma_reads();
     let j = open_json(why, formal::Json::List(seq![a.formal(), b.formal()]));
@@ -160,7 +154,7 @@ pub proof fn lemma_open_name(why: Unknown, a: Text, b: Text, c: means::Choice<Te
                 a
             },
 {
-    spelled!["open" "id" "reason"];
+    letters!["open" "id" "reason"];
     let j = open_json(why, formal::Json::List(seq![formal::Json::Str(a), formal::Json::Str(b)]));
     let all = j->Object_0;
     lemma_absent(all);
@@ -384,7 +378,7 @@ pub proof fn lemma_every_re2(j: formal::Json, pattern: Text, f: means::Function)
     ensures
         f == every_re2(pattern),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "pattern" "dialect" "case" "all" "flags" "group" "no_match" "max" "re2" "exact"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "pattern" "dialect" "case" "all" "flags" "group" "no_match" "max" "re2" "exact"];
     reveal(says_function);
     reveal(form::function_form);
     reveal(form::capture_form);

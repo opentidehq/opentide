@@ -30,6 +30,8 @@ use super::absent_all::left_spine;
 use super::carried::carried;
 #[cfg(verus_keep_ghost)]
 use super::carried::carries;
+use super::carried::{column_term, names_of, under};
+use super::columns::begins_ph;
 #[cfg(verus_keep_ghost)]
 use super::columns::reads;
 use super::exists::ROW;
@@ -561,6 +563,77 @@ impl Lowering<'_, '_> {
             }
         }
         carried(one, plan, mark, bound, at)
+    }
+
+    /// The one input that is no data table, of a search of events beside data tables: its
+    /// event keeps every field under its own name, as a search of one event alone does. A
+    /// search after a named stage gives statistics, and one with `match` or an aggregate
+    /// gives groups.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(n) ==> self.search && n < self.inputs@.len(),
+    )]
+    pub(super) fn beside_tables(&self) -> Option<usize> {
+        if !self.search
+            || !self.rows
+            || self.staged
+            || !self.stages.is_empty()
+            || self.inputs.len() < 2
+        {
+            return None;
+        }
+        let mut only: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.search,
+                i <= self.inputs@.len(),
+                only matches Some(n) ==> n < i,
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if !matches!(self.inputs[i].source, Source::Table(_)) {
+                if only.is_some() {
+                    return None;
+                }
+                only = Some(i);
+            }
+            i += 1;
+        }
+        match only {
+            Some(n) if !matches!(self.inputs[n].source, Source::Stage(_)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The columns of an input under its variable's name, each with its value, as
+    /// `projected` has them. Those of the placeholders keep their own names.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn under_name(&self, input: usize, at: ByteSpan) -> Vec<(String, Term)> {
+        let one = &self.inputs[input];
+        let mut set: Vec<(String, Term)> = names_of(one)
+            .listed()
+            .iter()
+            .filter(|name| !begins_ph(name))
+            .map(|name| (under(one, name), column_term(name, at)))
+            .collect();
+        let marked = self.has_no_id(input);
+        if marked && self.numbers(input) {
+            set.push((under(one, ROW), column_term(ROW, at)));
+        } else if marked && self.optional.contains(&input) {
+            let there = Term::constant(Constant::Bool(true)).at(at, &[]);
+            set.push((under(one, ROW), there));
+        }
+        set
+    }
+
+    /// The rows of the input of `beside_tables` for a join: what `projected` gives
+    /// them, beside every column that they have.
+    // unproved(pending #5246): it claims nothing, as `under_name` does not
+    #[verus_spec]
+    fn beside_own(&self, input: usize, plan: Plan, at: ByteSpan) -> Plan {
+        plan.map(self.under_name(input, at)).at(at, &[])
     }
 }
 
@@ -1157,16 +1230,18 @@ fn unset(value: &Term, at: ByteSpan) -> Predicate {
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The inputs joined, in order, each with the conditions of its join. An
-    /// input's columns are those that something read before this.
+    /// input's columns are those that something read before this, and all that it
+    /// has where `beside_tables` names it, which only a search's can be.
     #[verus_spec(r =>
         ensures
-            joins@.len() == 1 && joins@[0]@.len() == 1 && all_there(*self) && events_sized(*self, *events)
+            !self.search && joins@.len() == 1 && joins@[0]@.len() == 1 && all_there(*self) && events_sized(*self, *events)
                 && joins@[0]@[0]@.len() > 0
                 && (forall|i: int| 0 <= i < joins@[0]@[0]@.len() ==> (#[trigger] joins@[0]@[0]@[i]).0 < self.inputs@.len())
                 ==> exists|links: Seq<Link>| #[trigger]
                     joined_as(*self, *events, window_of(window), joins@[0]@[0]@, links)
                         && spine(r.formal(), links, links.len() as int),
-            stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self) && events_sized(*self, *events)
+            !self.search && stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self)
+                && events_sized(*self, *events)
                 ==> exists|apart: Apart| #[trigger] joined_apart_as(*self, *events, window_of(window), joins@, r.formal(), apart),
     )]
     pub(super) fn joined(
@@ -1178,10 +1253,12 @@ impl Lowering<'_, '_> {
     ) -> Plan {
         let at = self.place_of_input(0);
         let mut plans: Vec<Plan> = Vec::new();
+        let beside = self.beside_tables();
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 plans@.len() <= self.inputs@.len(),
-                events_sized(*self, *events) ==> forall|i: int| 0 <= i < plans@.len() ==> plan_of(
+                beside is Some ==> self.search,
+                !self.search && events_sized(*self, *events) ==> forall|i: int| 0 <= i < plans@.len() ==> plan_of(
                     *self, *events, window_of(window), i, (#[trigger] plans@[i]).formal()),
             decreases self.inputs@.len() - plans@.len(),
         ))]
@@ -1189,9 +1266,13 @@ impl Lowering<'_, '_> {
             let input = plans.len();
             let plan = self.input_plan(input, events, window);
             proof_decl! { let ghost below = plan.formal(); }
-            let whole = self.projected(input, plan, events, at);
+            let whole = if beside == Some(input) {
+                self.beside_own(input, plan, at)
+            } else {
+                self.projected(input, plan, events, at)
+            };
             proof! {
-                if events_sized(*self, *events) {
+                if !self.search && events_sized(*self, *events) {
                     let base = choose|base: formal::Json| #[trigger] input_over(*self, *events, window_of(window), input as int, below, base);
                     assert(plan_of(*self, *events, window_of(window), input as int, whole.formal()));
                 }
@@ -1216,7 +1297,7 @@ impl Lowering<'_, '_> {
                         assert(all_need(*self, joins@[0]@[0]@));
                     }
                 }
-                if all_there(*self) && events_sized(*self, *events) && joins@[0]@[0]@.len() > 0
+                if !self.search && all_there(*self) && events_sized(*self, *events) && joins@[0]@[0]@.len() > 0
                     && (forall|i: int| 0 <= i < joins@[0]@[0]@.len() ==> (#[trigger] joins@[0]@[0]@[i]).0 < self.inputs@.len()) {
                     let chain = joins@[0]@[0]@;
                     let links = choose|links: Seq<Link>| #[trigger] chain_links(*self, *events, window_of(window), plans@, chain, links)

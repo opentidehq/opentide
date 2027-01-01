@@ -627,7 +627,7 @@ fn another_workspaces_tenants_are_compared_by_their_setup() {
     let url = |url: &str| format!("url = \"{url}\"");
     let own = config("graylog", &[("lab", "", &url("https://one.example"))]);
     let found = |own: &Config, other: &Config, tenant: &str| -> Vec<(String, bool, Vec<String>)> {
-        peers_of(own, "graylog", tenant, other, &env)
+        peers_of(own, "graylog", tenant, other, Holds::Rules, &env)
             .into_iter()
             .map(|it| (it.peer.tenant, it.peer.certain, it.unset))
             .collect()
@@ -658,7 +658,7 @@ fn another_workspaces_tenants_are_compared_by_their_setup() {
     assert_eq!(found(&own, &other, "absent"), []);
     // A plugin's platform names no key: any tenant of the other may be it.
     let plugin = config("acme", &[("lab", "", &url("https://one.example"))]);
-    let peers = peers_of(&plugin, "acme", "lab", &plugin, &env);
+    let peers = peers_of(&plugin, "acme", "lab", &plugin, Holds::Rules, &env);
     assert_eq!(peers.len(), 1);
     assert!(!peers[0].peer.certain && peers[0].unset.is_empty());
 }
@@ -679,7 +679,7 @@ fn every_part_of_a_key_names_its_unset_variables() {
     ] {
         let setup = format!("{setting} = \"$NOT_SET\"");
         let one = config(platform, &[("lab", "", &setup)]);
-        let peers = peers_of(&one, platform, "lab", &one, &env);
+        let peers = peers_of(&one, platform, "lab", &one, Holds::Rules, &env);
         let unset: Vec<&[String]> = peers.iter().map(|it| it.unset.as_slice()).collect();
         assert_eq!(unset, [["NOT_SET".to_owned()]], "{platform} {setting}");
     }

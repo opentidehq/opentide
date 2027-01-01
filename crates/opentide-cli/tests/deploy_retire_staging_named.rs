@@ -1285,3 +1285,178 @@ fn a_name_keyed_record_that_cannot_be_written_is_named_and_fails_the_run() {
     assert!(message.starts_with("could not be written ("), "{message}");
     assert!(entries(&report, "removed").is_empty(), "{report:?}");
 }
+
+const B_SPLUNK_STATE: &str = "b/.opentide/states/splunk-macros/lab.json";
+const B_FALCO_STATE: &str = "b/.opentide/states/sysdig-falco/eu3.json";
+
+/// A repository at its default-branch tip with the workspaces `a/`, whose
+/// records hold the macro `corp` and the Falco macro `m` (id 7) and list `l`
+/// (a displaced id 5) for pull request 41, and `b/`, whose Splunk tenant is
+/// at *url* in the app `other`, with *files* written before the commit.
+fn two_workspaces(url: &str, files: &[(&str, String)]) -> tempfile::TempDir {
+    let top = tempfile::tempdir().unwrap();
+    for (at, url, app) in [("a", "splunk.invalid", "search"), ("b", url, "other")] {
+        let made = workspace("[\"PREVIEW\"]", ("", ""), &[]);
+        std::fs::remove_dir_all(made.path().join(".git")).unwrap();
+        let splunk = made
+            .path()
+            .join(".opentide/configurations/platforms/splunk.toml");
+        let text = std::fs::read_to_string(&splunk)
+            .unwrap()
+            .replace("splunk.invalid", url)
+            .replace("app = \"search\"", &format!("app = \"{app}\""));
+        std::fs::write(splunk, text).unwrap();
+        std::fs::rename(made.path(), top.path().join(at)).unwrap();
+    }
+    let falco = serde_json::to_string_pretty(&json!({
+        "displaced": [{"append": false, "id": "5", "kind": "list", "name": "l"}],
+        "entries": [{"append": false, "changes": [change(41)], "id": "7", "kind": "macro",
+                     "name": "m"}],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    let records = [
+        (
+            format!("a/{MACROS_RECORD}"),
+            macros_record(&[("corp", &[41])]),
+        ),
+        (format!("a/{FALCO_RECORD}"), falco),
+    ];
+    let files = files
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), text.clone()));
+    for (path, text) in records.into_iter().chain(files) {
+        let path = top.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(top.path(), &["init", "-q", "-b", "main"]);
+    git(top.path(), &["add", "-A"]);
+    git(top.path(), &["commit", "-q", "-m", "tip"]);
+    git(
+        top.path(),
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    top
+}
+
+/// `b/`'s state files naming `corp`, `m` (id 7) and the list (id 5).
+fn theirs() -> [(&'static str, String); 2] {
+    let splunk = json!({
+        "entries": [{"app": "search", "arity": 0, "name": "corp", "owner": "nobody",
+                     "sharing": "app"}],
+        "schema": "splunk.macros.state::1.0",
+        "tenant": "lab",
+    });
+    let falco = json!({
+        "entries": [
+            {"append": false, "id": "5", "kind": "list", "name": "l"},
+            {"append": false, "id": "7", "kind": "macro", "name": "m"},
+        ],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    [
+        (B_SPLUNK_STATE, splunk.to_string()),
+        (B_FALCO_STATE, falco.to_string()),
+    ]
+}
+
+/// Both tenants, holding everything the records name.
+fn holding_all() -> Stand {
+    Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(7, "m", false)])),
+        ("GET", "/api/secure/falco/lists/5") => (200, falco(5, "l", false)),
+        ("GET", "/api/secure/falco/lists/groups?name=l") => (200, json!([falco(5, "l", false)])),
+        ("DELETE", _) => (200, json!({})),
+        _ => not_found(),
+    })
+}
+
+/// A name-keyed object another workspace's state names on the same backend is
+/// bound elsewhere, whatever app its tenant has (#6106).
+#[test]
+fn what_another_workspaces_state_names_is_left() {
+    let top = two_workspaces("splunk.invalid", &theirs());
+    let a = top.path().join("a");
+    let stand = holding_all();
+    let report = retire(&a, &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let left = entries(&report, "staging_retired");
+    assert_eq!(left.len(), 3, "{left:?}");
+    for entry in left {
+        assert_eq!(field(entry, "outcome"), "left");
+        assert_eq!(field(entry, "reason"), "bound elsewhere");
+    }
+    assert!(!a.join(MACROS_RECORD).exists());
+    assert!(!a.join(FALCO_RECORD).exists());
+}
+
+/// A state that names the same names on another backend, or other objects,
+/// keeps nothing.
+#[test]
+fn what_another_workspace_has_on_another_backend_is_deleted() {
+    let [(splunk, text), _] = theirs();
+    let other_ids = json!({
+        "entries": [{"append": false, "id": "70", "kind": "macro", "name": "m"}],
+        "schema": "sysdig.falco.state::1.0",
+        "tenant": "eu3",
+    });
+    let top = two_workspaces(
+        "other.invalid",
+        &[(splunk, text), (B_FALCO_STATE, other_ids.to_string())],
+    );
+    let stand = holding_all();
+    let report = retire(&top.path().join("a"), &stand);
+    let deleted: Vec<String> = stand
+        .seen()
+        .into_iter()
+        .filter(|request| request.starts_with("DELETE "))
+        .collect();
+    assert!(
+        deleted.contains(&"DELETE /api/secure/falco/macros/7".to_owned())
+            && deleted.contains(&"DELETE /api/secure/falco/lists/5".to_owned()),
+        "{report:?}"
+    );
+    assert!(
+        stand
+            .seen()
+            .iter()
+            .any(|request| request.contains("/conf-macros/corp")),
+        "{:?}",
+        stand.seen()
+    );
+}
+
+/// A state file of the other workspace that does not read fails the record,
+/// as for a rule: nothing is sent, and it is kept.
+#[test]
+fn another_workspaces_unreadable_state_keeps_the_record_and_fails_the_run() {
+    let [(splunk, _), (falco_state, _)] = theirs();
+    let broken = "{ not a state\n".to_owned();
+    let top = two_workspaces(
+        "splunk.invalid",
+        &[(splunk, broken.clone()), (falco_state, broken)],
+    );
+    let a = top.path().join("a");
+    let stand = holding_all();
+    let report = retire(&a, &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let unread = entries(&report, "records_unread");
+    assert_eq!(unread.len(), 2, "{unread:?}");
+    for entry in unread {
+        let message = field(entry, "message");
+        assert!(
+            message.contains(
+                "the deployment state of the workspace b/ of the repository cannot be read"
+            ),
+            "{message}"
+        );
+    }
+    assert!(a.join(MACROS_RECORD).exists());
+    assert!(a.join(FALCO_RECORD).exists());
+}

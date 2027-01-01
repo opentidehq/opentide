@@ -16,12 +16,6 @@ use super::super::meaning::numbers::{duration_millis, unit_millis};
 use super::super::meaning::texts::written_of;
 use super::super::steps::given;
 
-/// The names of the units, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// How many milliseconds a unit is.
 #[verus_spec(r =>
     ensures

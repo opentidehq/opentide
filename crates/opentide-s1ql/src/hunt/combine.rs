@@ -212,11 +212,12 @@ fn all_columns(queries: &[Query]) -> Vec<String> {
 
 /// One query of a `join` or a `union`, and what its commands say of its names.
 // unproved(library): it reads a `rowan` tree or the catalogue
-fn branch(cx: &Cx, of: &ast::Branch) -> (Cx, Made) {
+fn branch(cx: &mut Cx, of: &ast::Branch) -> (Cx, Made) {
     let mut inner = cx.inner();
     let stages: Vec<ast::Stage> = of.stages().collect();
     let at = spanned(of.syntax());
     let made = pipeline(&mut inner, of.expr(), &stages, at, MOST_LEVELS);
+    cx.scope.stored.extend(inner.scope.stored.iter().cloned());
     (inner, made)
 }
 

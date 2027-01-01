@@ -122,7 +122,8 @@ verus! {
 
 /// Whether `options` keeps what has a zero value: the last value that it gives
 /// `allow_zero_values` is `true`, in any case of its letters. The meaning's `allows_zero` holds
-/// then; it takes any `true`, and no page says what two settings do (opentide#6025).
+/// then. It takes any `true`: two settings are a box ([`Lowering::refused_events`]), whose rows
+/// are the vendor's.
 pub(super) open spec fn zeros_kept(query: Query) -> bool {
     option_said(query.options@, "allow_zero_values"@) matches Some(v) && fold(Case::Ascii, v.1@)
         == "true"@
@@ -178,11 +179,15 @@ pub(super) open spec fn is_filter_of(
 ) -> bool {
     &&& get(bare.formal(), "field"@) == Some(formal::Json::Str("$ph."@ + name))
     &&& dressed(column.formal(), bare.formal())
-    &&& exists|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, test)
     &&& if zero is EnumOpen {
-        unmarked.formal() == one("present"@, column.formal())
+        unmarked.formal() == one("present"@, column.formal()) && dressed(
+            test.formal(),
+            unmarked.formal(),
+        )
     } else {
-        exists|compared: Predicate| #[trigger] is_other_than(l, zero, column, compared, unmarked)
+        &&& exists|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, test)
+        &&& exists|compared: Predicate| #[trigger]
+            is_other_than(l, zero, column, compared, unmarked)
     }
 }
 
@@ -398,6 +403,112 @@ pub(super) open spec fn each_put(
             ==> has_filter(is.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1)
 }
 
+/// Whether the inputs have one test more than they had, as often as it names each.
+spec fn adds_one(had: Events, is: Events, one: (Vec<usize>, Predicate)) -> bool {
+    &&& is.filters@.len() == had.filters@.len()
+    &&& forall|k: int|
+        #![trigger is.filters@[k]]
+        0 <= k < had.filters@.len() ==> {
+            &&& is.filters@[k]@.len() == had.filters@[k]@.len() + times(
+                one.0@,
+                k,
+                one.0@.len() as int,
+            )
+            &&& had.filters@[k]@.is_prefix_of(is.filters@[k]@)
+            &&& forall|g: int|
+                had.filters@[k]@.len() <= g < is.filters@[k]@.len() ==> (
+                #[trigger] is.filters@[k]@[g]).formal() == one.1.formal()
+        }
+}
+
+/// A test is put on an input just where it names it.
+proof fn lemma_named_once(on: Seq<usize>, k: int)
+    requires
+        0 <= k <= usize::MAX,
+    ensures
+        times(on, k, on.len() as int) > 0 <==> on.contains(k as usize),
+{
+    lemma_times(on, k, on.len() as int);
+    if on.contains(k as usize) {
+        let m = choose|m: int| 0 <= m < on.len() && on[m] == k as usize;
+        assert(on[m] == k);
+    }
+    if exists|m: int| 0 <= m < on.len() && #[trigger] on[m] == k {
+        let m = choose|m: int| 0 <= m < on.len() && #[trigger] on[m] == k;
+        assert(on[m] == k as usize);
+    }
+}
+
+/// With one test more, a filter that an input has more is still that of a test.
+proof fn lemma_none_else_on(
+    was: Events,
+    had: Events,
+    is: Events,
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+    k: int,
+    g: int,
+)
+    requires
+        0 <= n < tests.len(),
+        only_filters(was, had),
+        none_else(was, had, tests, n),
+        adds_one(had, is, tests[n]),
+        0 <= k < was.filters@.len() <= usize::MAX,
+        was.filters@[k]@.len() <= g < is.filters@[k]@.len(),
+    ensures
+        is_put(tests, n + 1, k, is.filters@[k]@[g]),
+{
+    let filter = is.filters@[k]@[g];
+    assert(had.filters@[k]@.is_prefix_of(is.filters@[k]@));
+    if g < had.filters@[k]@.len() {
+        assert(filter == had.filters@[k]@[g]);
+        assert(is_put(tests, n, k, had.filters@[k]@[g]));
+        let j = choose|j: int|
+            0 <= j < n && (#[trigger] tests[j]).0@.contains(k as usize) && filter.formal()
+                == tests[j].1.formal();
+        assert(tests[j].0@.contains(k as usize));
+    } else {
+        lemma_named_once(tests[n].0@, k);
+        assert(tests[n].0@.contains(k as usize));
+    }
+}
+
+/// With one test more, each is still on the inputs that it names.
+proof fn lemma_each_put_on(
+    was: Events,
+    had: Events,
+    is: Events,
+    tests: Seq<(Vec<usize>, Predicate)>,
+    n: int,
+    j: int,
+    k: int,
+)
+    requires
+        0 <= j <= n < tests.len(),
+        only_filters(was, had),
+        each_put(was, had, tests, n),
+        adds_one(had, is, tests[n]),
+        0 <= k < was.filters@.len() <= usize::MAX,
+        tests[j].0@.contains(k as usize),
+    ensures
+        has_filter(is.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1),
+{
+    assert(had.filters@[k]@.is_prefix_of(is.filters@[k]@));
+    assert(was.filters@[k]@.is_prefix_of(had.filters@[k]@));
+    if j < n {
+        assert(has_filter(had.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1));
+        let g = choose|g: int|
+            was.filters@[k]@.len() <= g < had.filters@[k]@.len() && (
+            #[trigger] had.filters@[k]@[g]).formal() == tests[j].1.formal();
+        assert(is.filters@[k]@[g] == had.filters@[k]@[g]);
+    } else {
+        lemma_named_once(tests[n].0@, k);
+        let g = had.filters@[k]@.len() as int;
+        assert(is.filters@[k]@[g].formal() == tests[n].1.formal());
+    }
+}
+
 /// One test more, put on its inputs.
 proof fn lemma_put_on(
     was: Events,
@@ -410,75 +521,24 @@ proof fn lemma_put_on(
         0 <= n < tests.len(),
         only_filters(was, had),
         put_on(was, had, tests, n),
-        is.filters@.len() == had.filters@.len(),
         was.filters@.len() <= usize::MAX,
-        forall|k: int|
-            #![trigger is.filters@[k]]
-            0 <= k < had.filters@.len() ==> {
-                &&& is.filters@[k]@.len() == had.filters@[k]@.len() + times(
-                    tests[n].0@,
-                    k,
-                    tests[n].0@.len() as int,
-                )
-                &&& had.filters@[k]@.is_prefix_of(is.filters@[k]@)
-                &&& forall|g: int|
-                    had.filters@[k]@.len() <= g < is.filters@[k]@.len() ==> (
-                    #[trigger] is.filters@[k]@[g]).formal() == tests[n].1.formal()
-            },
+        adds_one(had, is, tests[n]),
     ensures
         put_on(was, is, tests, n + 1),
 {
-    let on = tests[n].0@;
-    assert forall|k: int| 0 <= k < was.filters@.len() implies (#[trigger] times(
-        on,
-        k,
-        on.len() as int,
-    ) > 0 <==> on.contains(k as usize)) by {
-        lemma_times(on, k, on.len() as int);
-        if on.contains(k as usize) {
-            let m = choose|m: int| 0 <= m < on.len() && on[m] == k as usize;
-            assert(on[m] == k);
-        }
-        if exists|m: int| 0 <= m < on.len() && #[trigger] on[m] == k {
-            let m = choose|m: int| 0 <= m < on.len() && #[trigger] on[m] == k;
-            assert(on[m] == k as usize);
-        }
-    }
     assert forall|k: int, g: int|
         #![trigger is.filters@[k]@[g]]
         0 <= k < was.filters@.len() && was.filters@[k]@.len() <= g
             < is.filters@[k]@.len() implies is_put(tests, n + 1, k, is.filters@[k]@[g]) by {
-        assert(had.filters@[k]@.is_prefix_of(is.filters@[k]@));
-        assert(was.filters@[k]@.is_prefix_of(had.filters@[k]@));
-        if g < had.filters@[k]@.len() {
-            assert(is.filters@[k]@[g] == had.filters@[k]@[g]);
-            assert(is_put(tests, n, k, had.filters@[k]@[g]));
-        } else {
-            assert(times(on, k, on.len() as int) > 0);
-            assert(tests[n].0@.contains(k as usize));
-        }
+        lemma_none_else_on(was, had, is, tests, n, k, g);
     }
     assert forall|j: int, k: int|
         #![trigger tests[j].0@.contains(k as usize)]
         0 <= j < n + 1 && 0 <= k < was.filters@.len() && tests[j].0@.contains(
             k as usize,
         ) implies has_filter(is.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1) by {
-        assert(had.filters@[k]@.is_prefix_of(is.filters@[k]@));
-        assert(was.filters@[k]@.is_prefix_of(had.filters@[k]@));
-        if j < n {
-            assert(has_filter(had.filters@[k]@, was.filters@[k]@.len() as int, tests[j].1));
-            let g = choose|g: int|
-                was.filters@[k]@.len() <= g < had.filters@[k]@.len() && (
-                #[trigger] had.filters@[k]@[g]).formal() == tests[j].1.formal();
-            assert(is.filters@[k]@[g] == had.filters@[k]@[g]);
-        } else {
-            assert(times(on, k, on.len() as int) > 0);
-            let g = had.filters@[k]@.len() as int;
-            assert(is.filters@[k]@[g].formal() == tests[n].1.formal());
-        }
+        lemma_each_put_on(was, had, is, tests, n, j, k);
     }
-    assert(none_else(was, is, tests, n + 1));
-    assert(each_put(was, is, tests, n + 1));
 }
 
 } // verus!
@@ -588,6 +648,7 @@ impl Lowering<'_, '_> {
             proof_decl! { let ghost bare = column; }
             let column = column.at(place, &[]);
             proof_decl! { let ghost said = column; }
+            proof_decl! { let ghost mut unmarked: Predicate = arbitrary(); }
             let test = match (zero, zero.term(self.profile)) {
                 (_, Some(value)) => {
                     proof_decl! { let ghost made = value; }
@@ -599,23 +660,27 @@ impl Lowering<'_, '_> {
                     proof_decl! { let ghost compared = same; }
                     let test = same.negated();
                     proof! {
+                        unmarked = test;
                         assert(dressed(held.formal(), made.formal()));
                         assert(is_other_than(*self, *zero, said, compared, test));
                     }
+                    test.from(From::Engine)
+                }
+                // Only a comparison says who wrote it.
+                (fields::Zero::EnumOpen(_), None) => {
+                    let test = Predicate::present(column);
+                    proof! { unmarked = test; }
                     test
                 }
-                (fields::Zero::EnumOpen(_), None) => Predicate::present(column),
                 _ => {
                     proof! { lemma_none_filtered(*self, keys@, by, tests@, k); }
                     continue;
                 }
             };
-            proof_decl! { let ghost unmarked = test; }
-            let test = test.from(From::Engine);
             proof_decl! { let ghost marked = test; }
             let test = test.at(place, &[]);
             proof! {
-                assert(is_by_engine(unmarked, marked, test));
+                assert(!(zero is EnumOpen) ==> is_by_engine(unmarked, marked, test));
                 assert(is_filter_of(*self, name@, *zero, bare, said, unmarked, test));
                 lemma_is_zero_filter(*self, name@, *found, (on, test), bare, said, unmarked);
                 lemma_one_filtered(*self, keys@, by, tests@, k, (on, test));
@@ -923,6 +988,9 @@ impl Lowering<'_, '_> {
             ("yaral.limit", "several `limit` sections")
         } else if parts.dedup.len() > 1 {
             ("yaral.dedup", "several `dedup` sections")
+        } else if twice(parts.options.iter().map(|option| option.name.clone())) {
+            // No page says which of them counts.
+            ("yaral.options", "an option given twice")
         } else {
             return None;
         };

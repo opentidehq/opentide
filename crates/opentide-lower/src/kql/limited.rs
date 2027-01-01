@@ -213,7 +213,7 @@ pub(in crate::kql) proof fn lemma_limit_tells(
             may(k),
         ) by {
             assert(from_one(rows, o, k));
-            let (i, j) = choose|i: int, j: int|
+            let (i, j) = choose|i: int, j: int| #[trigger]
                 comes_from(rows, o, rows.len() as int, k, i, j) && all[k] == row_at(rows[i], o, j);
             let here = at.part(9).on(k as nat, all[k].row);
             lemma_before(w, of, index, n, j, here);

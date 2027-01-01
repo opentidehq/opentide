@@ -148,12 +148,6 @@ pub mod windowed;
 #[cfg(verus_keep_ghost)]
 pub mod windows;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether the same can be read in two places of a module.
@@ -1989,7 +1983,7 @@ proof fn lemma_first_rows(e: Env, rows: Table, n: nat, per: KeyedBy, at: Scope)
 }
 
 /// With no key, every row is in one group, in the input's order.
-proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
+pub(crate) proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
     requires
         by.terms.len() == 0,
         n <= rows.len(),

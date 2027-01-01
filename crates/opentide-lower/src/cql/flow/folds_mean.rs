@@ -638,7 +638,7 @@ proof fn lemma_mean_said(
     }
     if plain_in(read, f) {
         assert forall|i: int| 0 <= i < n implies plain(
-            field(asked(g0, s.query, s.cols, rows[i].row), f),
+            field(asked(g0, s.query, s.cols, (#[trigger] rows[i]).row), f),
         ) by {
             lemma_order_covers(turn, n, i);
             let j = choose|j: int| 0 <= j < turn.len() && turn[j] == i;

@@ -46,14 +46,17 @@ use super::kv_reads::{
 
 verus! {
 
+/// The members of `[\s,]`.
 pub open spec fn space_ms() -> Seq<(bool, char)> {
     seq![(true, 's'), (false, ',')]
 }
 
+/// What the class of a word in `part` leaves out.
 pub open spec fn word_ms() -> Seq<(bool, char)> {
     seq![(true, 's'), (false, ','), (false, '='), (false, '"'), (false, '\''), (true, '\\')]
 }
 
+/// What the class of a key without quotes leaves out.
 pub open spec fn key_ms() -> Seq<(bool, char)> {
     seq![
         (true, 's'),
@@ -76,6 +79,7 @@ pub open spec fn key_ms() -> Seq<(bool, char)> {
     ]
 }
 
+/// What the class of a value without quotes leaves out.
 pub open spec fn plain_ms() -> Seq<(bool, char)> {
     seq![
         (true, 's'),
@@ -102,14 +106,17 @@ pub open spec fn name_ms(quote: char) -> Seq<(bool, char)> {
     seq![(false, quote), (true, '\\'), (false, '=')]
 }
 
+/// What a quoted value inside `part` leaves out: its quote and `\`.
 pub open spec fn in_ms(quote: char) -> Seq<(bool, char)> {
     seq![(false, quote), (true, '\\')]
 }
 
+/// What the quoted value that is taken leaves out: its quote only.
 pub open spec fn not_ms(quote: char) -> Seq<(bool, char)> {
     seq![(false, quote)]
 }
 
+/// `.:!?`, which a value without quotes may not end with.
 pub open spec fn mark_ms() -> Seq<(bool, char)> {
     seq![(false, '.'), (false, ':'), (false, '!'), (false, '?')]
 }
@@ -155,10 +162,12 @@ pub open spec fn keys_text() -> Text {
     ) + (seq!['|'] + (many_text(key_ms()) + seq![')'])))))
 }
 
+/// `(?:(?: = |=)value)`, what makes a key in `part` a pair.
 pub open spec fn pair_text() -> Text {
     seq!['(', '?', ':'] + (sign_text() + (given_text() + seq![')']))
 }
 
+/// `part`: a key with its sign and value, or a word.
 pub open spec fn part_text() -> Text {
     seq!['(', '?', ':'] + (keys_text() + (pair_text() + (seq!['|'] + (many_text(word_ms()) + seq![
         ')',
@@ -196,6 +205,7 @@ pub open spec fn quoted_key(q: char, name: Text) -> Text {
     seq![q] + escaped(name) + seq![q]
 }
 
+/// `(?:k|"k"|'k')`, the key that is looked for in its three forms.
 pub open spec fn names_text(name: Text) -> Text {
     seq!['(', '?', ':'] + (escaped(name) + (seq!['|'] + (quoted_key('"', name) + (seq!['|'] + (
     quoted_key('\'', name) + seq![')'])))))
@@ -206,6 +216,7 @@ pub open spec fn quoted_alt_text(q: char) -> Text {
     seq![q] + (seq!['('] + (class_text(true, not_ms(q)) + (seq!['*'] + (seq![')'] + seq![q]))))
 }
 
+/// The sign behind the key, the value in one of three groups, and `(?=[\s,]|$)`.
 pub open spec fn value_text() -> Text {
     seq!['(', '?', ':'] + (sign_text() + (seq!['(', '?', ':'] + (quoted_alt_text('"') + (seq!['|']
         + (quoted_alt_text('\'') + (seq!['|'] + (seq!['('] + (raw_text() + (seq![')'] + (seq![')']
@@ -225,22 +236,27 @@ pub open spec fn one_of(ms: Seq<(bool, char)>, negated: bool) -> Tree {
     Tree::One(members(ms), negated)
 }
 
+/// The tree of `a` and then `b`.
 pub open spec fn row(a: Tree, b: Tree) -> Tree {
     Tree::Row(Box::new(a), Box::new(b))
 }
 
+/// The tree of `a|b`.
 pub open spec fn either(a: Tree, b: Tree) -> Tree {
     Tree::Either(Box::new(a), Box::new(b))
 }
 
+/// A row of one item, as `read_perl` ends each row.
 pub open spec fn single(a: Tree) -> Tree {
     row(a, Tree::Empty)
 }
 
+/// `q[^…]q`, the class `least` or more times.
 pub open spec fn between_tree(q: char, ms: Seq<(bool, char)>, least: nat) -> Tree {
     row(exactly(q), row(repetition(one_of(ms, true), least), single(exactly(q))))
 }
 
+/// The tree of [`raw_text`], a value without quotes.
 pub open spec fn raw_tree() -> Tree {
     row(
         repetition(one_of(plain_ms(), true), 1),
@@ -251,14 +267,17 @@ pub open spec fn raw_tree() -> Tree {
     )
 }
 
+/// The tree of `(?: = |=)`.
 pub open spec fn sign_tree() -> Tree {
     either(row(exactly(' '), row(exactly('='), single(exactly(' ')))), single(exactly('=')))
 }
 
+/// The tree of a value inside `part`, quoted or not.
 pub open spec fn given_tree() -> Tree {
     either(between_tree('"', in_ms('"'), 0), either(between_tree('\'', in_ms('\''), 0), raw_tree()))
 }
 
+/// The tree of `KEY`: a key in double quotes, in single quotes or without.
 pub open spec fn keys_tree() -> Tree {
     either(
         between_tree('"', name_ms('"'), 1),
@@ -266,6 +285,7 @@ pub open spec fn keys_tree() -> Tree {
     )
 }
 
+/// The tree of `part`: a pair, or a word.
 pub open spec fn part_tree() -> Tree {
     either(
         row(keys_tree(), single(row(sign_tree(), single(given_tree())))),
@@ -273,14 +293,17 @@ pub open spec fn part_tree() -> Tree {
     )
 }
 
+/// The tree of `(?:part[\s,]+)*`, which passes what stands before a pair.
 pub open spec fn skip_tree() -> Tree {
     repetition(row(part_tree(), single(repetition(one_of(space_ms(), false), 1))), 0)
 }
 
+/// The tree of `(?<! = )`.
 pub open spec fn behind_tree() -> Tree {
     Tree::Behind(Box::new(row(exactly(' '), row(exactly('='), single(exactly(' '))))), true, 3, 3)
 }
 
+/// The tree of the key that is looked for: bare, in `"` or in `'`.
 pub open spec fn names_tree(name: Text) -> Tree {
     either(
         literal(more_classes(), name),
@@ -291,6 +314,7 @@ pub open spec fn names_tree(name: Text) -> Tree {
     )
 }
 
+/// `q([^q]*)q`, a quoted value held in the group `number`.
 pub open spec fn quoted_alt_tree(q: char, number: nat) -> Tree {
     row(
         exactly(q),
@@ -301,6 +325,7 @@ pub open spec fn quoted_alt_tree(q: char, number: nat) -> Tree {
     )
 }
 
+/// The tree of `(?=[\s,]|$)`, which stands behind the value.
 pub open spec fn ahead_tree() -> Tree {
     Tree::Ahead(
         Box::new(either(single(one_of(space_ms(), false)), single(Tree::At(Place::LastLineEnd)))),
@@ -308,6 +333,7 @@ pub open spec fn ahead_tree() -> Tree {
     )
 }
 
+/// The tree of the sign, the value in groups 1 to 3 and what must follow it.
 pub open spec fn value_tree() -> Tree {
     row(
         sign_tree(),
@@ -1358,6 +1384,7 @@ proof fn lemma_value_part(q: Quoted, i: nat, met: Met)
     lemma_plain_group(q, i, met, value_tree(), end, m3);
 }
 
+/// What is met before any of the pattern is read: no group, name or reference.
 pub open spec fn nothing_met() -> Met {
     Met { groups: 0, closed: Seq::empty(), names: Seq::empty(), refers: false, by_number: false }
 }

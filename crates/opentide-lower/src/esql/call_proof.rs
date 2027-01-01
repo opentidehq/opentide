@@ -1423,7 +1423,7 @@ proof fn lemma_call_types(q: Asked, of: Expr, c: Call)
     meaning::lemma_types_to(q.cols, of, n);
     assert(meaning::types_to(q.cols, of, n) =~= meaning::argument_types(q, c)) by {
         assert forall|i: int| 0 <= i < n implies meaning::types_to(q.cols, of, n)[i]
-            == meaning::argument_types(q, c)[i] by {
+            == #[trigger] meaning::argument_types(q, c)[i] by {
             assert(meaning::type_at(q.cols, of, i) == meaning::type_of(q.cols, c.args@[i]));
             assert(!written_only(c.args@[i]));
             assert(meaning::written(c, i) == Some(c.args@[i]));

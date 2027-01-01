@@ -59,11 +59,6 @@ use crate::told::keyed::{lemma_by_node, lemma_no_key_node};
 use crate::told::outcomes::{Comes, comes};
 use crate::told::windowed::ones;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 mod asked;
 mod ended;
 mod given;

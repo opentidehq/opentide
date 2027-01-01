@@ -274,6 +274,7 @@ pub(super) fn string_of(part: &Part) -> Option<String> {
 
 /// The names of the functions of texts, letter by letter.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! name_letters {
     () => {
         verus_proof_expr! {{
@@ -302,6 +303,7 @@ macro_rules! name_letters {
 
 /// The names of the open values, letter by letter.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! open_letters {
     () => {
         verus_proof_expr! {{

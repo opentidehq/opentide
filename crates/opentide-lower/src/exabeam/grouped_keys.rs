@@ -302,7 +302,8 @@ pub proof fn lemma_columns_apart(keys: Seq<Named>, counted: Seq<Seq<char>>)
     let all = counted + any_names(keys);
     lemma_group_names(keys);
     lemma_any_places(keys, keys.len() as int);
-    assert forall|a: int, b: int| 0 <= a < b < keys.len() implies keys[a].name != keys[b].name by {
+    assert forall|a: int, b: int| 0 <= a < b < keys.len() implies (#[trigger] keys[a]).name != (
+    #[trigger] keys[b]).name by {
         assert(lower(keys[a].name) != lower(keys[b].name));
     }
     assert forall|a: int, b: int| 0 <= a < b < names.len() implies names[a] != names[b] by {
