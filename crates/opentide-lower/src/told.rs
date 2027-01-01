@@ -79,6 +79,8 @@ pub mod algebra;
 #[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
+pub mod arranged;
+#[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
 pub mod either;

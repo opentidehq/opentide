@@ -37,14 +37,16 @@ use crate::form::{Term, under};
 use crate::words::BoxRows;
 
 mod added;
+pub(in crate::kql) mod after;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
 mod columns;
+mod computed;
 mod cut;
 mod distinct;
 mod expand;
-mod grouped;
+pub(super) mod grouped;
 mod join;
 mod lists;
 mod narrowed;
@@ -393,6 +395,11 @@ impl Kql<'_> {
             }
             Does::Expand(expand) => {
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
+                    if computed::are_computed(&table, expand) {
+                        let r = self.computed(table, expand);
+                        proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
+                        return r;
+                    }
                     let r = self.other_stage(of, table);
                     proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
                     return r;

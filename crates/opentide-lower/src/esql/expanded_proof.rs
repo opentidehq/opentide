@@ -100,6 +100,7 @@ pub(super) open spec fn opening(cols: Columns, name: Text) -> Opening {
         missing: DropKeep::Keep,
         empty: DropKeep::Keep,
         maps: Maps::One,
+        most: None,
     }
 }
 

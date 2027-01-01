@@ -491,7 +491,7 @@ pub(in crate::kql) open spec fn all_without(rows: Seq<Record>, gone: Seq<Text>) 
 }
 
 /// A `map` without some columns gives the rows without them.
-proof fn lemma_drop_here(w: World, p: means_as::Plan, at: Scope, gone: Seq<Text>)
+pub(in crate::kql) proof fn lemma_drop_here(w: World, p: means_as::Plan, at: Scope, gone: Seq<Text>)
     requires
         p matches means_as::Plan::Map { set, keep, drop, .. } && set.len() == 0 && keep is None
             && drop == (means_as::Naming { names: gone, like: Seq::empty() }),

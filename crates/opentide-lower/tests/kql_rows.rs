@@ -433,22 +433,14 @@ fn an_aggregate_has_its_value_its_test_and_its_limit() {
     assert!(!aggs("count_distinct(AppId)").contains("estimate"));
 }
 
-/// Of a key, the least of no text is the empty text, which the stage makes after its group. It reads the
-/// least from an aggregate of its own, last in the group, that no one sees.
+/// Of a key, the least of no text is the empty text, and the aggregate says so itself.
 #[test]
-fn the_least_text_is_made_after_the_group() {
+fn the_least_text_is_made_by_the_group_alone() {
     let made = module("SigninLogs | summarize x = min(AppId), n = count() by UserId");
-    let (n, hidden) = (
-        made.find("\"name\":\"n\""),
-        made.find("\"name\":\"agg::1\""),
-    );
-    assert!(n.is_some() && n < hidden, "{made}");
-    for part in [
-        "\"set\":[[\"x\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"agg::1\"},{\"const\":\"\"}],\"at\":[27,37]}]]",
-        "\"drop\":[\"agg::1\"]",
-    ] {
-        assert!(made.contains(part), "{part}: {made}");
-    }
+    let least = r#"{"name":"x","agg":"min","of":{"call":"coalesce","args":[{"field":"AppId","at":[31,36]}],"empty":true},"empty":"""#;
+    assert!(made.contains(least), "{made}");
+    assert!(!made.contains("agg::"), "{made}");
+    assert!(!made.contains(r#"[["x","#), "{made}");
 }
 
 /// `mv-expand` makes a row of each element of its lists, side by side, under the names that the
@@ -497,4 +489,78 @@ fn an_expand_makes_its_elements_the_types_that_are_asked() {
         "{made}"
     );
     assert!(!after.contains("[\"DeviceDetail\""), "{made}");
+}
+
+/// An aggregate that no name is given has Kusto's: its own and its argument's, as measured.
+#[test]
+fn an_aggregate_with_no_name_has_the_one_that_kusto_gives_it() {
+    let made = module(
+        "SigninLogs | summarize count(), dcount(AppId), make_set(AppId), countif(AppId == 'a'), max(TimeGenerated) by UserId",
+    );
+    for name in [
+        "count_",
+        "dcount_AppId",
+        "set_AppId",
+        "countif_",
+        "max_TimeGenerated",
+    ] {
+        assert!(
+            made.contains(&format!(r#"{{"name":"{name}","agg":"#)),
+            "{name}: {made}"
+        );
+    }
+    assert!(!made.contains("agg::"), "{made}");
+}
+
+/// The mean of no number is NaN, which no constant writes: a box says so, and never a number. A
+/// mean of times is null there, and needs none.
+#[test]
+fn the_mean_of_no_number_is_a_box_that_says_so() {
+    let made = module("SigninLogs | summarize x = avg(strlen(AppId)) by UserId");
+    let says = r#"{"field":"x"},"op":"eq","values":[{"const":"nothing"}]"#;
+    assert!(made.contains(says), "{made}");
+    assert!(made.contains(r#""box":"the mean of no value""#), "{made}");
+    let times = module("SigninLogs | summarize x = avg(TimeGenerated) by UserId");
+    assert!(!times.contains("the mean of no value"), "{times}");
+}
+
+/// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
+/// so the text of a list is not that of a text.
+#[test]
+fn an_expand_reads_every_list_before_it_types_one() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\")",
+    );
+    let applied = module(
+        "SigninLogs | mv-apply ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\") on (project b)",
+    );
+    for made in [made, applied] {
+        let (_, before) = made.split_once("\"list::2\",").expect("the second list");
+        let (list, _) = before.split_once("]]").expect("the end of the list");
+        assert!(list.contains("\"box\":\"tostring\""), "{made}");
+    }
+}
+
+/// A list that the query computes has a column of its own until its elements are out. One that
+/// may be a column itself is read where it is, so that a list of one in it stays a list.
+#[test]
+fn a_computed_list_of_an_expand_leaves_no_column_behind() {
+    let split = module(r#"T | mv-expand p = split(s, ",") to typeof(string), n = split(s, " ")"#);
+    assert!(split.contains(r#""drop":["list::p","list::n"]"#), "{split}");
+    let own = module("T | mv-expand p = a");
+    assert!(!own.contains("list::"), "{own}");
+}
+
+/// Where only a limit asks for the number of each element, it is taken away again, and where the
+/// query names it, it stays.
+#[test]
+fn a_limit_of_an_expand_leaves_no_number_behind() {
+    let hidden = module("T | mv-expand a to typeof(long) limit 2");
+    assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
+    assert!(hidden.contains("\"drop\":[\"index::1\"]"), "{hidden}");
+    let named = module("T | mv-expand with_itemindex=i a limit 2");
+    assert!(named.contains("\"index\":\"i\""), "{named}");
+    assert!(!named.contains("index::1"), "{named}");
+    let all = module("T | mv-expand a");
+    assert!(!all.contains("index::1"), "{all}");
 }
