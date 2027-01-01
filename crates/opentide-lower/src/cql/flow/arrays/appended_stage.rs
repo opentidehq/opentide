@@ -50,7 +50,7 @@ use super::super::maps::last_of;
 #[cfg(verus_keep_ghost)]
 use super::super::puts::heeds;
 #[cfg(verus_keep_ghost)]
-use super::super::sort_nodes::{same_columns, steady};
+use super::super::sort_nodes::same_columns;
 #[cfg(verus_keep_ghost)]
 use super::super::{
     May, Shape, alike, all_alike, arranged, asked, behind, changes, each_by, event_of, events, fit,
@@ -121,6 +121,23 @@ pub open spec fn place_says(q: Asked, array: Text, k: nat) -> Value {
 /// The values of `array:append()` that are there.
 pub open spec fn new_values(q: Asked, args: Seq<Arg>, depth: nat) -> Seq<Value> {
     args.map_values(|v: Arg| arg_value(q, v, depth)).filter(|v: Value| there(v))
+}
+
+/// Whether the new values read only what the fields of a row read.
+pub(in crate::cql) open spec fn same_new(
+    query: Text,
+    cols: Layout,
+    args: Seq<Arg>,
+    depth: nat,
+) -> bool {
+    forall|g: Ground, row: Record, new: Record|
+        #![trigger new_values(asked(g, query, cols, new), args, depth), sound(g, query, cols, row)]
+        sound(g, query, cols, row) && sound(g, query, cols, new) && same_columns(row, new)
+            ==> new_values(asked(g, query, cols, new), args, depth) == new_values(
+            asked(g, query, cols, row),
+            args,
+            depth,
+        )
 }
 
 /// The fields that the third node sets.
@@ -209,7 +226,7 @@ proof fn lemma_unsaid_stays(
 
 /// A row that differs from one of the flow in one column of the module's own is a row of
 /// it, and every field reads the same of it.
-proof fn lemma_own_column(
+pub(in crate::cql) proof fn lemma_own_column(
     g: Ground,
     query: Text,
     cols: Layout,
@@ -318,7 +335,7 @@ pub(in crate::cql) proof fn lemma_append_row(
         !cols.lists.contains(list_column(array)),
         ELEMENTS + args.len() <= reach <= i64::MAX,
         forall|k: nat| k < reach ==> can_set(cols, #[trigger] nth(array, k)),
-        steady(query, cols, |q: Asked| Value::List(new_values(q, args, depth))),
+        same_new(query, cols, args, depth),
         forall|i: int|
             0 <= i < new_values(asked(g, query, cols, row0), args, depth).len() ==> one_string(
                 #[trigger] new_values(asked(g, query, cols, row0), args, depth)[i],
@@ -389,10 +406,7 @@ pub(in crate::cql) proof fn lemma_append_row(
         assert forall|name: Text| #[trigger] of_asked(q0)(name) == x(name) by {}
     }
     assert(value_at(row1, first_col()) == Value::Int(n as int));
-    assert(new_values(q1, args, depth) == new) by {
-        let says = |q: Asked| Value::List(new_values(q, args, depth));
-        assert(says(q1) == says(q0));
-    }
+    assert(new_values(q1, args, depth) == new);
     lemma_unsaid_stays(g, query, cols, row0, row1, at);
     assert(value_at(row2, written_col()) == held(n, new, answer));
     assert(value_at(row2, first_col()) == Value::Int(n as int));
