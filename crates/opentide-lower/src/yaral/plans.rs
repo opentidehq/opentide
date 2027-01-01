@@ -892,8 +892,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a `select` has a column twice.
-    // unproved(pending #5246): it claims nothing; it says no more than `selects_twice`, which has no
-    // contract.
+    // unproved(pending #5246): it claims nothing; it keeps a closure over `selects_twice`.
     #[verus_verify(external_body)]
     fn shows_twice(&mut self, parts: &Query, grouped: bool) -> bool {
         (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
