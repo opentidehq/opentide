@@ -2,7 +2,9 @@
 //! the counts, the least and the greatest of some values are those of [`stages`](super::stages).
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_semantics::aggregate::{mean, sort_of, squares, sum, summed, total, variance};
+use opentide_semantics::aggregate::{
+    deviation, mean, sort_of, squares, sum, summed, total, variance,
+};
 use opentide_semantics::env::{Table, is_order};
 use opentide_semantics::function::{different, extreme, present};
 use opentide_semantics::number::{clocked, fraction, operand};
@@ -512,6 +514,8 @@ pub(super) proof fn lemma_added_taken(of: Seq<Value>, taken: Seq<Value>, whole: 
         taken.len() == of.len(),
         forall|over: Over, one: OfOne| #[trigger]
             variance(taken, over, one) == variance(of, over, one),
+        forall|over: Over, one: OfOne| #[trigger]
+            deviation(taken, over, one) == deviation(of, over, one),
 {
     broadcast use group_to_multiset_ensures, group_multiset_axioms;
 

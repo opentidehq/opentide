@@ -134,9 +134,9 @@ pub(super) open spec fn shown(c: Call, v: Value) -> Value {
     }
 }
 
-/// Whether an aggregate is `VARIANCE`.
+/// Whether an aggregate is `VARIANCE` or `STD_DEV`.
 pub(super) open spec fn varies(c: Call) -> bool {
-    c.name@ == "variance"@
+    c.name@ == "variance"@ || c.name@ == "std_dev"@
 }
 
 /// The type of what one of the aggregates that are proved gives.
@@ -204,9 +204,9 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`,
+/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
-/// and with no condition of the field, `WEIGHTED_AVG`, those that only the engine computes,
+/// and with no condition of the field, `WEIGHTED_AVG` but by a constant, those that only the engine computes,
 /// and each of an expression that waits or that names no column.
 pub(super) open spec fn agg_proved(of: Expr) -> bool {
     of.says matches Says::Call(c) && c.kind is Aggregate && (counts_rows(c) || reads_one(c))
@@ -1231,7 +1231,11 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& flags(c) ==> a.agg is Count
     &&& means(c) ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
-    &&& varies(c) ==> a.agg == means::Agg::Variance(
+    &&& c.name@ == "variance"@ ==> a.agg == means::Agg::Variance(
+        means::Choice::Set(Over::Population),
+        means::Choice::Set(OfOne::Zero),
+    )
+    &&& c.name@ == "std_dev"@ ==> a.agg == means::Agg::Stdev(
         means::Choice::Set(Over::Population),
         means::Choice::Set(OfOne::Zero),
     )
@@ -1685,8 +1689,10 @@ proof fn lemma_agg_folds(
                 } else {
                     opentide_semantics::aggregate::mean(values)
                 }
-            } else if varies(c) {
+            } else if c.name@ == "variance"@ {
                 v == super::stages::variance_of(values)
+            } else if c.name@ == "std_dev"@ {
+                v == super::stages::deviation_of(values)
             } else {
                 v == Value::Int(values.len() as int)
             }
@@ -1793,7 +1799,8 @@ proof fn lemma_agg_folds(
         }
         lemma_read_each(each, number);
         super::stats_values::lemma_added_taken(values, there, whole_type(type_of(cols, x)));
-        assert(v == super::stages::variance_of(values));
+        assert(c.name@ == "variance"@ ==> v == super::stages::variance_of(values));
+        assert(c.name@ == "std_dev"@ ==> v == super::stages::deviation_of(values));
     } else {
         assert(v == Value::Int(values.len() as int));
     }

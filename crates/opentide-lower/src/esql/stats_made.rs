@@ -417,6 +417,8 @@ pub(super) open spec fn word_of(c: Call) -> Text {
         "last"@
     } else if super::stats_proof::weighed(c) {
         "avg"@
+    } else if c.name@ == "std_dev"@ {
+        "stdev"@
     } else {
         c.name@
     }
@@ -440,7 +442,7 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
     } else {
         None
     }) && get(of, "max"@) is None && (word != "distinct"@ ==> get(of, "estimate"@) is None)
-    &&& word == "variance"@ ==> {
+    &&& word == "variance"@ || word == "stdev"@ ==> {
         &&& get(of, "over"@) == Some(Over::Population.formal())
         &&& get(of, "one"@) == Some(OfOne::Zero.formal())
     }
@@ -450,7 +452,7 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
 proof fn lemma_written(name: Text, of: Agg)
     requires
         of is Rows || of is Count || of is Min || of is Max || of is Sum || of is Avg
-            || of is Distinct || of is Set || of is List || of is Variance,
+            || of is Distinct || of is Set || of is List || of is Variance || of is Stdev,
     ensures
         ({
             let j = aggregate_json(name, of);
@@ -463,7 +465,8 @@ proof fn lemma_written(name: Text, of: Agg)
                 | Agg::Distinct(x)
                 | Agg::Set(x)
                 | Agg::List(x)
-                | Agg::Variance(x, _, _) => Some(x.formal()),
+                | Agg::Variance(x, _, _)
+                | Agg::Stdev(x, _, _) => Some(x.formal()),
                 _ => None,
             };
             &&& j is Object
@@ -489,6 +492,8 @@ proof fn lemma_written(name: Text, of: Agg)
                                 "list"@
                             } else if of is Variance {
                                 "variance"@
+                            } else if of is Stdev {
+                                "stdev"@
                             } else {
                                 "count"@
                             },
@@ -496,6 +501,20 @@ proof fn lemma_written(name: Text, of: Agg)
                     )
                 } else if k == "of"@ {
                     x
+                } else if of is Stdev && k == "over"@ {
+                    Some(
+                        match of {
+                            Agg::Stdev(_, over, _) => over.formal(),
+                            _ => arbitrary(),
+                        },
+                    )
+                } else if of is Stdev && k == "one"@ {
+                    Some(
+                        match of {
+                            Agg::Stdev(_, _, one) => one.formal(),
+                            _ => arbitrary(),
+                        },
+                    )
                 } else if of is Variance && k == "over"@ {
                     Some(
                         match of {
@@ -515,7 +534,8 @@ proof fn lemma_written(name: Text, of: Agg)
                 }
         }),
 {
-    letters!["name" "agg" "of" "over" "one"];
+    letters!["name" "agg" "of" "over" "one" "stdev" "variance"];
+    assert("stdev"@.len() == 5 && "variance"@.len() == 8 && "stdev"@[0] == 's');
     assert("over"@.len() == 4 && "over"@[0] == 'o' && "one"@.len() == 3 && "name"@[0] == 'n');
     assert("name"@.len() == 4 && "agg"@.len() == 3 && "of"@.len() == 2);
     reveal_with_fuel(member, 5);
@@ -527,7 +547,7 @@ proof fn lemma_written(name: Text, of: Agg)
     assert(two.drop_last().drop_last() =~= Seq::<(Text, Written)>::empty());
     if of is Rows {
         assert(all =~= two);
-    } else if of is Variance {
+    } else if of is Variance || of is Stdev {
         assert(all.len() == 5 && all[2].0 == "of"@ && all[3].0 == "over"@ && all[4].0 == "one"@);
         assert(all.drop_last() =~= seq![all[0], all[1], all[2], all[3]]);
         assert(all.drop_last().drop_last() =~= seq![all[0], all[1], all[2]]);
@@ -774,7 +794,9 @@ proof fn lemma_plain_reads(
     Over::Population.lemma_reads();
     OfOne::Zero.lemma_reads();
     letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct" "values" "set" "missing"
-        "first" "last" "variance" "over" "one"];
+        "first" "last" "variance" "stdev" "std_dev" "over" "one"];
+    assert("stdev"@.len() == 5 && "stdev"@[0] == 's' && "std_dev"@.len() == 7 && "stdev"@[1] == 't'
+        && "set"@[1] == 'e' && "count"@[0] == 'c');
     assert("variance"@[0] == 'v' && "variance"@.len() == 8 && "variance"@[1] == 'a' && "values"@[1]
         == 'a' && "variance"@[2] == 'r' && "values"@[2] == 'l');
     assert("first"@[0] == 'f' && "last"@[0] == 'l' && "first"@.len() == 5 && "last"@.len() == 4
@@ -2401,7 +2423,8 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("each");
             letters!["count" "min" "max" "sum" "avg" "distinct" "count_distinct" "first" "last" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing"
-                "empty" "order" "estimate" "values" "set" "missing" "max" "variance" "present" "absent"];
+                "empty" "order" "estimate" "values" "set" "missing" "max" "variance" "present" "absent" "std_dev" "stdev"];
+            assert("std_dev"@.len() == 7 && "std_dev"@[0] == 's' && "stdev"@.len() == 5 && "sum"@[0] == 's');
             assert("present"@.len() == 7 && "absent"@.len() == 6 && "present"@[0] == 'p' && "absent"@[0] == 'a');
             assert("variance"@.len() == 8 && "variance"@[0] == 'v' && "variance"@[2] == 'r' && "values"@[2] == 'l');
             assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3);
@@ -2463,7 +2486,8 @@ impl Lower<'_> {
         let weighed = function == "weighted_avg" && args.len() == 2 && is_written(&args[1]);
         let means = function == "avg" || weighed;
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
-        let spreads = function == "variance";
+        let deviates = function == "std_dev";
+        let spreads = function == "variance" || deviates;
         let added =
             (sums || means || spreads) && (whole || matches!(of.ty, Ty::Double | Ty::Unknown));
         let limit = if function == "count_distinct" {
@@ -2543,6 +2567,8 @@ impl Lower<'_> {
             Agg::Sum(term)
         } else if means {
             Agg::Avg(term)
+        } else if deviates {
+            Agg::Stdev(term, Over::Population, OfOne::Zero)
         } else if spreads {
             Agg::Variance(term, Over::Population, OfOne::Zero)
         } else if least {
@@ -2636,14 +2662,14 @@ impl Lower<'_> {
     ensures
         function@ == "count"@ || function@ == "min"@ || function@ == "max"@
             || function@ == "sum"@  || function@ == "avg"@
-            || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ ==> r >= 1,
+            || function@ == "count_distinct"@ || function@ == "values"@ || function@ == "variance"@ || function@ == "std_dev"@ ==> r >= 1,
         function@ == "count_distinct"@ || function@ == "weighted_avg"@ ==> r == 2,
         function@ == "first"@ || function@ == "last"@ ==> r == 2,
         function@ == "earliest"@ || function@ == "latest"@ ==> r >= 1,
         function@ == "present"@ || function@ == "absent"@ ==> r >= 1,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest" "present" "absent"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest" "present" "absent" "std_dev"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"

@@ -37,7 +37,7 @@
 //!   compensated one: in the last bit. So is a `VARIANCE`, which the engine
 //!   computes of doubles one value at a time (Welford): in the last bit, and of
 //!   whole numbers past 2^53 by more (of 9007199254740993 and 9007199254740991
-//!   it is 0.5, here 1.0).
+//!   it is 0.5, here 1.0). And a `STD_DEV`, its root.
 //! - A `SUM` of a column whose type only the mapping says, where the sum of some of the
 //!   rows passes a `long`: the engine gives null, and here it is the exact sum.
 //! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
@@ -96,7 +96,7 @@ use opentide_esql::reading::{
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{mean, percentile, total, variance};
+use opentide_semantics::aggregate::{deviation, mean, percentile, total, variance};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, Tuple, behind, is_order};
 #[cfg(verus_keep_ghost)]
@@ -1409,13 +1409,14 @@ pub open spec fn variance_of(values: Seq<Value>) -> Value {
     }
 }
 
-/// `STD_DEV`: the root of the variance.
+/// `STD_DEV`: the root of the exact variance of the population, rounded once.
+/// Elasticsearch's may differ in the last bit, as its `SUM` of doubles does: it
+/// takes the root of a variance that it computed one value at a time.
 pub open spec fn deviation_of(values: Seq<Value>) -> Value {
-    let v = variance_of(values);
-    if v is Missing {
-        v
+    if values.len() == 0 {
+        Value::Missing
     } else {
-        real_call(RealFunction::Sqrt, v, v)
+        deviation(values, Over::Population, OfOne::Zero)
     }
 }
 
