@@ -225,6 +225,14 @@ pub open spec fn parts_written(x: Event, y: Event, to: Text, parts: Seq<Value>) 
             ))(name)
 }
 
+/// Whether an event is another but for the elements of an array and a field named `a[]`, as
+/// [`parts_written`] says of it.
+pub open spec fn but_for_the_array(x: Event, y: Event, array: Text) -> bool {
+    forall|name: Text|
+        name.len() > 0 && name != array + seq!['[', ']'] && !(exists|i: nat|
+            name == #[trigger] nth(array, i)) ==> #[trigger] y(name) == x(name)
+}
+
 /// What `splitString()` makes of one event: "Splits a string using a regular expression
 /// into an array of values" ([`split_string_parts`]), "part[0], part[1], and part[2]"
 /// (functions-splitstring). No page says whether the elements past the parts that an
@@ -242,7 +250,7 @@ pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: T
             row_asked(g, query, cols, x, q) && match split_string_parts(q, args_of(call)) {
                 Some(Value::List(items)) => y matches Some(e) && parts_written(x, e, to, items),
                 Some(Value::Missing) => y matches Some(e) && parts_written(x, e, to, Seq::empty()),
-                _ => y matches Some(e) && but_for_array(x, e, to),
+                _ => y matches Some(e) && but_for_the_array(x, e, to),
             }
 }
 
