@@ -25,16 +25,21 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, on_texts};
+use opentide_semantics::test::{compare, lemma_compared_plain, on_texts, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{fits, starts};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::Truth as Said;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as Folds;
 use vstd::prelude::*;
 
-use super::convert::{calls, converted, is_exact, member, whole_of};
+use super::as_list::keeps_its_lists;
+#[cfg(verus_keep_ghost)]
+use super::as_list::lemma_made_type_of;
+use super::convert::{calls, converted, member, whole_of};
 use super::first::in_a_list;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{element, indexed, mapped, reading, readings};
@@ -70,12 +75,13 @@ use crate::profile::Profile;
 use crate::told::exact::{comes_to, lemma_settled, may_be, settled};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{
-    lemma_choose_worth_any, lemma_plain_worth_any, lemma_wider_worth_any, lemma_worth_just,
+    lemma_choose_worth_any, lemma_plain_worth_any, lemma_usual_test_may_be, lemma_wider_worth_any,
+    lemma_worth_just, usual_test,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{
-    Comes, called as called_by, chooses, chosen, drawn, in_order, just, nothing_own, of_each,
-    worth_any,
+    Comes, called as called_by, chooses, chosen, compared, drawn, in_order, just, nothing_own,
+    of_each, tried, worth_any,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_tests_tell, one_meets, plain, tests, worth};
@@ -459,6 +465,99 @@ fn of_a_list(of: Term, number: Term) -> Term {
     r
 }
 
+/// The element of a column that is read as the row has it: a list or nothing, as it is.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        constant_int(number) matches Some(n) ==> (fits(n) ==> is_element(of, n, r)),
+)]
+fn of_a_held_list(of: Term, number: Term) -> Term {
+    let typed_args = vec![of.again()];
+    proof_decl! { let ghost given_typed = typed_args@; }
+    let typed = Term::call("type_of", typed_args);
+    let list_text = vec![Term::text("list")];
+    proof_decl! { let ghost given_text = list_text@; }
+    let same = Op::Eq(None);
+    proof_decl! { let ghost op = same; }
+    let is_list = Predicate::test(typed, same, list_text, Truth::False);
+    let found_args = vec![of, number];
+    proof_decl! { let ghost given_found = found_args@; }
+    let found = Term::call("get", found_args);
+    let cases = vec![(is_list, found)];
+    proof_decl! { let ghost given_cases = cases@; }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert(given_typed =~= seq![given_typed[0]]);
+        assert(given_text =~= seq![given_text[0]]);
+        assert(given_found =~= seq![of, number]);
+        assert(given_cases =~= seq![(is_list, found)]);
+        assert(each(given_typed)->List_0 =~= each(seq![of])->List_0);
+        lemma_made_type_of(typed, seq![of]);
+        lemma_made_get(found, given_found);
+        if constant_int(number) is Some && fits(constant_int(number)->0) {
+            let n = constant_int(number)->0;
+            assert forall|w: World, at: Scope, a: Comes|
+                #![trigger worth_any(w, of, at, a)]
+                worth_any(w, of, at, a) implies worth_any(w, r, at, picked(a, n)) by {
+                let text = given_text[0];
+                let named = Value::Str("list"@);
+                lemma_plain_worth_any(w, text, means::Term::Const(named), at);
+                let types = type_of_a(a);
+                assert forall|out: Fate<Value>| #[trigger]
+                    of_each(seq![a], called_by(w.env, means::Function::TypeOf, false))(out)
+                        implies types(out) by {
+                    let module = called_by(w.env, means::Function::TypeOf, false);
+                    let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+                        drawn(seq![a], fates) && out == match in_order(fates) {
+                            Ok(values) => module(values),
+                            Err(stop) => Err(stop),
+                        };
+                    assert(seq![a][0](fates[0]));
+                    lemma_single(fates);
+                    if let Ok(v) = fates[0] {
+                        reveal(call);
+                        reveal(function);
+                        let args = seq![v];
+                        assert(args[0] == v);
+                        assert(a(Ok::<Value, Stop>(v)));
+                        if !(v is Missing) {
+                            assert(!some_missing(args));
+                        }
+                    }
+                }
+                lemma_comes_through(
+                    w, typed, means::Function::TypeOf, seq![of], at, seq![a], types,
+                );
+                let b = seq![just(named)];
+                assert forall|i: int| 0 <= i < 1 implies worth_any(
+                    w, #[trigger] seq![text][i], at, b[i],
+                ) by {}
+                Truth::False.lemma_reads();
+                let shape = usual_test(means::Op::Eq, Folds::Exact, Said::False);
+                let when = tried(w.env, w.module.tokenizers, shape, types, b);
+                lemma_usual_test_may_be(
+                    w, is_list, typed, op, seq![text], Said::False, means::Op::Eq, Folds::Exact,
+                    at, types, b,
+                );
+                lemma_number_worth(w, number, at, n);
+                lemma_get_worth(w, of, number, found, at, a, n);
+                let got = mapped(a, |v: Value| item(v, n));
+                let may = seq![(when, got)];
+                lemma_choose_worth_any(w, r, given_cases, None, at, may, None);
+                assert forall|out: Fate<Value>| #[trigger] chosen(may, None)(out)
+                    implies picked(a, n)(out) by {
+                    reveal_with_fuel(chooses, 2);
+                    assert(may.drop_first().len() == 0);
+                    lemma_held_case(w, shape, a, n, out);
+                }
+                lemma_wider_worth_any(w, r, at, chosen(may, None), picked(a, n));
+            }
+        }
+    }
+    r
+}
+
 /// The element of a list with a number. A column that has a list of one reads as
 /// its element, so a call that is of a list makes it one again; no module can tell
 /// the two, and an array is what a query means that asks for its first element.
@@ -478,7 +577,7 @@ pub(super) fn nth(of: Term, number: Term) -> Term {
         Some(n) => n != 0 && n != -1,
         None => false,
     };
-    if !is_exact(of.draft()) {
+    if !keeps_its_lists(of.draft()) {
         let whole_args = vec![of, Term::constant(Constant::Int(0))];
         proof_decl! { let ghost given_whole = whole_args@; }
         let whole = Term::call("slice", whole_args);
@@ -532,6 +631,8 @@ pub(super) fn nth(of: Term, number: Term) -> Term {
             }
         }
         r
+    } else if crate::form::under(of.draft(), "held").is_some() {
+        of_a_held_list(of, number)
     } else {
         of_a_list(of, number)
     }
@@ -767,6 +868,102 @@ proof fn lemma_either(w: World, p: Parts, at: Scope, v: Value, n: int)
     }
     lemma_wider_worth_any(w, p.either, at, chosen(may, None), out);
     lemma_worth_just(w, p.either, at, of_list(v, n));
+}
+
+/// What `type_of` may say of a value of `a`: `list` of a list.
+spec fn type_of_a(a: Comes) -> Comes {
+    |f: Fate<Value>|
+        match f {
+            Ok(t) => exists|v: Value| #[trigger]
+                a(Ok::<Value, Stop>(v)) && (v is List ==> t == Value::Str("list"@)),
+            Err(stop) => a(Err(stop)),
+        }
+}
+
+/// What the `choose` of [`of_a_held_list`] gives is an element: its case fails only for a
+/// value that is no list.
+proof fn lemma_held_case(w: World, shape: means::Test, a: Comes, n: int, out: Fate<Value>)
+    requires
+        shape == usual_test(means::Op::Eq, Folds::Exact, Said::False),
+        ({
+            let when = tried(
+                w.env,
+                w.module.tokenizers,
+                shape,
+                type_of_a(a),
+                seq![just(Value::Str("list"@))],
+            );
+            ||| out matches Err(stop) && when(Err(stop))
+            ||| when(Ok(Said::True)) && mapped(a, |v: Value| item(v, n))(out)
+            ||| (when(Ok(Said::False)) || when(Ok(Said::Unknown))) && out == Ok::<Value, Stop>(
+                Value::Missing,
+            )
+        }),
+    ensures
+        picked(a, n)(out),
+{
+    let named = Value::Str("list"@);
+    let b = seq![just(named)];
+    let when = tried(w.env, w.module.tokenizers, shape, type_of_a(a), b);
+    // What each outcome of the test is made of.
+    assert forall|said: Fate<Said>| #[trigger] when(said) implies match said {
+        Err(stop) => a(Err(stop)),
+        Ok(t) => !(t is True) ==> exists|v: Value| #[trigger]
+            a(Ok::<Value, Stop>(v)) && !(v is List),
+    } by {
+        let (f, fates) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
+            #![trigger type_of_a(a)(f), drawn(b, fates)]
+            type_of_a(a)(f) && drawn(b, fates) && said == compared(
+                w.env,
+                w.module.tokenizers,
+                shape,
+                f,
+                in_order(fates),
+            );
+        assert(b[0](fates[0]));
+        lemma_single(fates);
+        if let Ok(t) = f {
+            let v = choose|v: Value| #[trigger]
+                a(Ok::<Value, Stop>(v)) && (v is List ==> t == named);
+            if v is List {
+                lemma_named_is_named(w.env, w.module.tokenizers, shape);
+            }
+        }
+    }
+    if let Err(stop) = out {
+        if when(Err(stop)) {
+            assert(a(Err(stop)));
+        }
+    } else if !mapped(a, |v: Value| item(v, n))(out) {
+        assert(when(Ok(Said::False)) || when(Ok(Said::Unknown)));
+        let v = choose|v: Value| #[trigger] a(Ok::<Value, Stop>(v)) && !(v is List);
+        assert(a(Ok::<Value, Stop>(v)));
+    }
+}
+
+/// The text `list` is the text `list`, as a test of a module asks it.
+proof fn lemma_named_is_named(e: Env, tokenizers: Map<Text, Text>, shape: means::Test)
+    requires
+        shape == usual_test(means::Op::Eq, Folds::Exact, Said::False),
+    ensures
+        test(e, tokenizers, shape, Value::Str("list"@), seq![Value::Str("list"@)]) is True,
+{
+    hide(compare);
+    let v = Value::Str("list"@);
+    assert(one(v) == v);
+    let how = opentide_semantics::env::taken(e, shape.elements);
+    assert(opentide_semantics::test::tested_as(v, how) == v);
+    assert forall|i: int| 0 <= i < seq![v].len() implies !((#[trigger] seq![v][i]) is List) by {}
+    lemma_compared_plain(seq![v], how);
+    let each = seq![v].map_values(|x: Value| compare(e, tokenizers, shape, v, x));
+    assert(compare(e, tokenizers, shape, v, v) is True) by {
+        reveal(compare);
+    }
+    assert(each =~= seq![Said::True]);
+    assert(opentide_semantics::truth::any(each) is True) by {
+        assert(each[0] is True);
+    }
+    reveal(test);
 }
 
 /// The list of a value that is there, and the empty one of none.

@@ -57,9 +57,10 @@ use opentide_semantics::words::{NoMatch, TextUnit};
 use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
 use vstd::prelude::*;
 
+use super::as_list::keeps_its_lists;
 #[cfg(verus_keep_ghost)]
 use super::convert::exact;
-use super::convert::{converted, is_exact, member, text_of, whole_of, without_flag};
+use super::convert::{converted, member, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
 use super::element::lemma_number_worth;
 #[cfg(verus_keep_ghost)]
@@ -700,7 +701,7 @@ pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
     // nothing tells that it is no list.
     // A constant is exact: it is a list, or what the test below says is none.
     let sure = surely_list(&of);
-    if sure || (of.as_constant().is_none() && !is_exact(of.draft())) {
+    if sure || (of.as_constant().is_none() && !keeps_its_lists(of.draft())) {
         let args = vec![of, from, count];
         proof_decl! { let ghost given = args@; }
         let r = Term::call("slice", args);

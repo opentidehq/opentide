@@ -1592,6 +1592,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 )]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
+        || under(term.draft(), "held").is_some()
         || under(term.draft(), "const").is_some()
         || under(term.draft(), "row").is_some()
 }
@@ -1801,6 +1802,9 @@ proof fn lemma_member_below(of: Seq<(Text, formal::Json)>, name: Text)
     decreases json(*of), 1int,
 )]
 pub(super) fn is_exact(of: &Json) -> bool {
+    if under(of, "held").is_some() {
+        return true;
+    }
     if let Some(cases) = under(of, "choose") {
         proof! { lemma_part_below(json(*of), "choose"@); }
         return cases_are_exact(cases) && else_is_exact(of);

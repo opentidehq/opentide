@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use vstd::prelude::*;
 
+use super::as_list::keeps_its_lists;
 use super::convert::is_exact;
 #[cfg(verus_keep_ghost)]
 use super::staged::{expands, lemma_expands};
@@ -22,7 +23,7 @@ use super::tree::{
     Stage, Stands, Tabular,
 };
 use super::types::{Table, Type};
-use crate::form::Term;
+use crate::form::{Term, under};
 use opentide_core::ByteSpan;
 
 /// What a stage gives a column.
@@ -30,8 +31,11 @@ use opentide_core::ByteSpan;
 pub(super) enum Gets {
     /// What the column of this name has.
     Copy(String),
-    /// A value of which a list of one is told from its element.
+    /// A value of which a list of one is told from its element, and so in its elements.
     List,
+    /// The same of the value itself, not of what is in it: a list of one among its
+    /// elements may have been read as its element.
+    Top,
     /// Any other value.
     Value,
 }
@@ -56,6 +60,8 @@ pub(super) struct Copies {
     lists: bool,
     /// The columns of which the opposite holds.
     others: BTreeSet<String>,
+    /// The columns that have their own list and not those in their elements.
+    top: BTreeSet<String>,
 }
 
 verus! {
@@ -83,6 +89,7 @@ impl Copies {
             wanted: None,
             lists: false,
             others: BTreeSet::new(),
+            top: BTreeSet::new(),
         }
     }
 
@@ -118,6 +125,7 @@ impl Copies {
             },
             lists: self.lists,
             others: self.others.clone(),
+            top: self.top.clone(),
         }
     }
 
@@ -136,10 +144,12 @@ impl Copies {
         names: &[(String, String)],
     ) -> Self {
         let (of, lists, others) = parts_beside(left, right, columns, ours, names);
+        let top = top_beside(left, right, ours, columns, names);
         Self {
             of,
             lists,
             others,
+            top,
             ..Self::none()
         }
     }
@@ -152,9 +162,11 @@ impl Copies {
     )]
     pub(super) fn under(tables: &[Table]) -> Self {
         let (lists, others) = parts_under(tables);
+        let top = top_under(tables);
         Self {
             lists,
             others,
+            top,
             ..Self::none()
         }
     }
@@ -215,7 +227,13 @@ impl Copies {
             old(self).keeps_none() ==> final(self).keeps_none(),
     )]
     pub(super) fn forget(&mut self, name: &str) {
-        set_apart(&mut self.of, self.lists, &mut self.others, name);
+        set_apart(
+            &mut self.of,
+            self.lists,
+            &mut self.others,
+            &mut self.top,
+            name,
+        );
         if !self.kept.is_empty() {
             self.keep_no_more(name);
         }
@@ -247,9 +265,16 @@ impl Copies {
     pub(super) fn made(&self, set: &[(String, Term)]) -> Vec<(String, Gets)> {
         set.iter()
             .map(|(name, term)| {
-                let gets = match field_of(term).map(|of| self.source(of)) {
-                    Some(source) if !source.contains("::") => Gets::Copy(source.to_owned()),
-                    None if is_exact(term.draft()) => Gets::List,
+                // A column set to another as the row has it has the lists itself.
+                let held = under(term.draft(), "held").is_some();
+                let column = field_of(term).map(|of| self.source(of));
+                let gets = match column {
+                    Some(source) if !held && !source.contains("::") => {
+                        Gets::Copy(source.to_owned())
+                    }
+                    Some(source) if held && self.top.contains(source) => Gets::Top,
+                    _ if keeps_its_lists(term.draft()) => Gets::List,
+                    _ if is_exact(term.draft()) => Gets::Top,
                     _ => Gets::Value,
                 };
                 (name.clone(), gets)
@@ -264,7 +289,13 @@ impl Copies {
     )]
     pub(super) fn all_stay(&mut self, made: Vec<(String, Gets)>) {
         if self.kept.is_empty() {
-            follow_all(&mut self.of, self.lists, &mut self.others, made);
+            follow_all(
+                &mut self.of,
+                self.lists,
+                &mut self.others,
+                &mut self.top,
+                made,
+            );
         } else {
             self.kept_all_stay(made);
         }
@@ -284,7 +315,14 @@ impl Copies {
     )]
     pub(super) fn these_stay(&mut self, made: Vec<(String, Gets)>, stay: &[String]) -> Vec<String> {
         if self.kept.is_empty() && self.wanted.is_none() {
-            follow_these(&mut self.of, self.lists, &mut self.others, made, stay);
+            follow_these(
+                &mut self.of,
+                self.lists,
+                &mut self.others,
+                &mut self.top,
+                made,
+                stay,
+            );
             return Vec::new();
         }
         self.held_for(made, stay)
@@ -306,7 +344,14 @@ impl Copies {
     )]
     pub(super) fn these_go(&mut self, made: Vec<(String, Gets)>, gone: &[String]) -> Vec<String> {
         if self.kept.is_empty() && self.wanted.is_none() {
-            leave_out(&mut self.of, self.lists, &mut self.others, made, gone);
+            leave_out(
+                &mut self.of,
+                self.lists,
+                &mut self.others,
+                &mut self.top,
+                made,
+                gone,
+            );
             return Vec::new();
         }
         self.held_of(made, gone)
@@ -326,6 +371,12 @@ impl Copies {
         self.holds_list(self.source(name))
     }
 
+    /// The same of the column and of all that is in it.
+    pub(super) fn has_lists_within(&self, name: &str) -> bool {
+        let source = self.source(name);
+        self.holds_list(source) && !self.top.contains(source)
+    }
+
     /// The same of the column's own value, copy or not.
     fn holds_list(&self, name: &str) -> bool {
         self.lists != self.others.contains(name)
@@ -337,7 +388,27 @@ impl Copies {
             old(self).keeps_none() ==> final(self).keeps_none(),
     )]
     pub(super) fn says(&mut self, name: &str, has_list: bool) {
-        say(self.lists, &mut self.others, name, has_list);
+        say(self.lists, &mut self.others, &mut self.top, name, has_list);
+    }
+
+    /// Says that a column has its own list, and may have lost those in its elements.
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
+    pub(super) fn says_top(&mut self, name: &str) {
+        self.says(name, true);
+        note_top(&mut self.top, name);
+    }
+
+    /// Says that a column has its lists: its own alone where `top` names it.
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
+    pub(super) fn says_listed(&mut self, name: &str, top: &[String]) {
+        self.says(name, true);
+        note_named(&mut self.top, name, top);
     }
 
     /// The column that has this one's value as it came: itself, or what it copies.
@@ -355,10 +426,10 @@ impl Copies {
         stays: impl Fn(&str) -> bool,
     ) -> Vec<String> {
         let set: BTreeSet<String> = made.iter().map(|(name, _)| name.clone()).collect();
-        let (of, others) = (&mut self.of, &mut self.others);
+        let (of, others, top) = (&mut self.of, &mut self.others, &mut self.top);
         let none = BTreeSet::new();
         let wanted = self.wanted.as_deref().unwrap_or(&none);
-        let held = follow(of, self.lists, others, wanted, made, &stays);
+        let held = follow(of, self.lists, others, top, wanted, made, &stays);
         self.kept.retain(|kept| !set.contains(kept) && stays(kept));
         self.kept.extend(held.iter().cloned());
         held
@@ -393,16 +464,23 @@ fn parts_beside(
     let (mine, theirs) = columns.split_at(ours);
     let lists = left.lists && right.lists;
     let mut others = BTreeSet::new();
+    let mut unused = BTreeSet::new();
     // A column that no side is known to have has no list where either says so of it.
     if lists {
         others.extend(left.others.iter().cloned());
         others.extend(right.others.iter().map(|name| now(name)));
     }
     for (name, _) in mine {
-        say(lists, &mut others, name, left.holds_list(name));
+        say(lists, &mut others, &mut unused, name, left.holds_list(name));
     }
     for (name, _) in theirs {
-        say(lists, &mut others, name, right.holds_list(&was(name)));
+        say(
+            lists,
+            &mut others,
+            &mut unused,
+            name,
+            right.holds_list(&was(name)),
+        );
     }
     // A copy of the right's stays one where it and its source are both columns of
     // its own after the `join`.
@@ -430,21 +508,72 @@ fn parts_under(tables: &[Table]) -> (bool, BTreeSet<String>) {
         names.extend(&table.copies.others);
     }
     let mut others = BTreeSet::new();
+    let mut unused = BTreeSet::new();
     for name in names {
         let mut may = tables
             .iter()
             .filter(|table| table.open || table.columns.iter().any(|(one, _)| one == name))
             .peekable();
         let has = may.peek().is_some() && may.all(|table| table.copies.holds_list(name));
-        say(lists, &mut others, name, has);
+        say(lists, &mut others, &mut unused, name, has);
     }
     (lists, others)
+}
+
+/// The columns of [`Copies::beside`] that have their own list alone.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn top_beside(
+    left: &Copies,
+    right: &Copies,
+    ours: usize,
+    columns: &[(String, Type)],
+    names: &[(String, String)],
+) -> BTreeSet<String> {
+    let (_, theirs) = columns.split_at(ours);
+    let mut top = left.top.clone();
+    for (name, _) in theirs {
+        let was = names.iter().find(|(_, new)| new == name);
+        if right.top.contains(was.map_or(name, |(old, _)| old)) {
+            top.insert(name.clone());
+        }
+    }
+    top
+}
+
+/// The columns of [`Copies::under`] that have their own list alone: in any of the tables.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn top_under(tables: &[Table]) -> BTreeSet<String> {
+    let all = tables.iter().flat_map(|table| table.copies.top.iter());
+    all.cloned().collect()
+}
+
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn note_top(top: &mut BTreeSet<String>, name: &str) {
+    top.insert(name.to_owned());
+}
+
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn note_named(top: &mut BTreeSet<String>, name: &str, of: &[String]) {
+    if of.iter().any(|one| one == name) {
+        note_top(top, name);
+    }
 }
 
 /// Says whether a column has its lists, where the others have them or not.
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
-fn say(lists: bool, others: &mut BTreeSet<String>, name: &str, has_list: bool) {
+fn say(
+    lists: bool,
+    others: &mut BTreeSet<String>,
+    top: &mut BTreeSet<String>,
+    name: &str,
+    has_list: bool,
+) {
+    top.remove(name);
     if lists == has_list {
         others.remove(name);
     } else {
@@ -459,9 +588,10 @@ fn set_apart(
     of: &mut Vec<(String, String)>,
     lists: bool,
     others: &mut BTreeSet<String>,
+    top: &mut BTreeSet<String>,
     name: &str,
 ) {
-    say(lists, others, name, false);
+    say(lists, others, top, name, false);
     of.retain(|(copy, source)| copy != name && source != name);
 }
 
@@ -472,9 +602,10 @@ fn follow_all(
     of: &mut Vec<(String, String)>,
     lists: bool,
     others: &mut BTreeSet<String>,
+    top: &mut BTreeSet<String>,
     made: Vec<(String, Gets)>,
 ) {
-    follow(of, lists, others, &BTreeSet::new(), made, &|_| true);
+    follow(of, lists, others, top, &BTreeSet::new(), made, &|_| true);
 }
 
 /// [`follow`], where these other columns stay and no copy is wanted.
@@ -484,11 +615,12 @@ fn follow_these(
     of: &mut Vec<(String, String)>,
     lists: bool,
     others: &mut BTreeSet<String>,
+    top: &mut BTreeSet<String>,
     made: Vec<(String, Gets)>,
     stay: &[String],
 ) {
     let stays = |name: &str| stay.iter().any(|s| s == name);
-    follow(of, lists, others, &BTreeSet::new(), made, &stays);
+    follow(of, lists, others, top, &BTreeSet::new(), made, &stays);
 }
 
 /// [`follow`], where these columns go and no copy is wanted.
@@ -498,11 +630,12 @@ fn leave_out(
     of: &mut Vec<(String, String)>,
     lists: bool,
     others: &mut BTreeSet<String>,
+    top: &mut BTreeSet<String>,
     made: Vec<(String, Gets)>,
     gone: &[String],
 ) {
     let stays = |name: &str| !gone.iter().any(|one| one == name);
-    follow(of, lists, others, &BTreeSet::new(), made, &stays);
+    follow(of, lists, others, top, &BTreeSet::new(), made, &stays);
 }
 
 /// The copies after a stage that makes columns, and leaves of the others those that `stays`
@@ -511,6 +644,7 @@ fn follow(
     of: &mut Vec<(String, String)>,
     lists: bool,
     others: &mut BTreeSet<String>,
+    top: &mut BTreeSet<String>,
     wanted: &BTreeSet<String>,
     made: Vec<(String, Gets)>,
     stays: &impl Fn(&str) -> bool,
@@ -518,7 +652,16 @@ fn follow(
     let set: BTreeSet<String> = made.iter().map(|(name, _)| name.clone()).collect();
     of.retain(|(copy, _)| !set.contains(copy) && stays(copy));
     for (name, gets) in made {
-        say(lists, others, &name, matches!(gets, Gets::List));
+        say(
+            lists,
+            others,
+            top,
+            &name,
+            matches!(gets, Gets::List | Gets::Top),
+        );
+        if matches!(gets, Gets::Top) {
+            note_top(top, &name);
+        }
         if let Gets::Copy(source) = gets {
             of.push((name, source));
         }
@@ -1375,8 +1518,24 @@ mod tests {
         let made = some().made(&set);
         assert!(matches!(&made[0], (x, Gets::Copy(d)) if x == "x" && d == "d"));
         assert!(matches!(made[1].1, Gets::Value));
-        assert!(matches!(made[2].1, Gets::List));
+        // A member of a column read as a value has its own list, not those within.
+        assert!(matches!(made[2].1, Gets::Top));
         assert!(matches!(made[3].1, Gets::Value));
+    }
+
+    /// A column has its lists at the top only until it is set anew, and so has a copy of it.
+    #[test]
+    fn a_column_with_its_own_list_alone_says_so() {
+        let mut table = some();
+        table.says_top("d");
+        assert!(table.has_list("d") && !table.has_lists_within("d"));
+        assert!(!table.has_lists_within("f") && table.has_lists_within("e"));
+        let made = table.made(&[(text("h"), Term::held("d", None))]);
+        assert!(matches!(made[0].1, Gets::Top));
+        table.all_stay(made);
+        assert!(!table.has_lists_within("h") && table.has_list("h"));
+        table.says("d", true);
+        assert!(table.has_lists_within("d"));
     }
 
     fn columns(names: &[&str]) -> Vec<(String, Type)> {
