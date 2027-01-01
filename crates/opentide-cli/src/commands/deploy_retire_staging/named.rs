@@ -8,7 +8,9 @@
 //! tenant's state file names neither the key nor (Sysdig) the id, and Sysdig
 //! reads the entry by id and finds the same kind, name and append and no
 //! Sysdig management; Splunk finds the stanza removable and called by
-//! nothing.
+//! nothing. An object that another workspace of the repository names in its
+//! state file on the same backend, by key (Splunk) or id (Sysdig), is bound
+//! elsewhere too (#6106).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -33,7 +35,7 @@ use opentide_workspace::state::retire_named::{
 use opentide_workspace::sysdig_falco::{self, Key, StateEntry as FalcoStateEntry};
 use opentide_workspace::{OsFs, Workspace};
 
-use super::{Entry, Ran, Retiring, Tenants, Unread, left_reason, outcome_name, relative};
+use super::{Entry, Ran, Retiring, Tenants, Unread, left_reason, others, outcome_name, relative};
 use crate::env::Env;
 use crate::json::{Json, Object};
 
@@ -318,12 +320,38 @@ impl Retiring<'_> {
         ))
     }
 
+    /// Whether the state file of another workspace of the repository names,
+    /// as *names* reads one, an object of *tenant* of *platform* on the same
+    /// backend.
+    ///
+    /// # Errors
+    ///
+    /// None is known to, and one cannot be read.
+    fn another_names(
+        &self,
+        platform: &str,
+        tenant: &str,
+        names: impl Fn(&Path, &str) -> Result<bool, String>,
+    ) -> Answer {
+        let others = self.neighbours()?.iter().map(|neighbour| &neighbour.other);
+        let config = (self.compile.config, self.env);
+        others::named_by_another(others, config, (platform, tenant), names)
+            .map(|holder| holder.is_some())
+    }
+
     /// The tenants of *platform* that accept `RELEASE` and are, or may be, of
     /// one backend with *tenant*, for its name-keyed entries: Falco
     /// definitions, or Splunk macros, whose key names their app.
     fn named_peers(&self, platform: &str, tenant: &str) -> Vec<Peer> {
         let env = |name: &str| self.env.get(name).map(str::to_owned);
         backend::release_peers(self.compile.config, platform, tenant, Holds::Named, &env)
+    }
+
+    /// [`Retiring::another_names`], of the Falco definition *id*.
+    fn another_binds(&self, tenant: &str, id: &str) -> Answer {
+        self.another_names(SYSDIG, tenant, |root, peer| {
+            super::super::deploy_definitions::state_binds(&OsFs, root, peer, id)
+        })
     }
 
     fn falco(&self, record: &FalcoRecord, tips: &Tips, tenants: &mut Tenants<'_>, ran: &mut Ran) {
@@ -366,12 +394,13 @@ impl Retiring<'_> {
                             return Ok(true);
                         }
                     }
-                    Ok(false)
+                    id.map_or(Ok(false), |id| self.another_binds(tenant, id))
                 };
                 let bound = |id: &str| -> Answer {
-                    Ok(std::iter::once(&state)
+                    let own = std::iter::once(&state)
                         .chain(others.iter().map(|(_, state)| state))
-                        .any(|state| state.entries.iter().any(|held| held.id == id)))
+                        .any(|state| state.entries.iter().any(|held| held.id == id));
+                    Ok(own || self.another_binds(tenant, id)?)
                 };
                 retire_named::plan_falco(
                     record,
@@ -501,9 +530,16 @@ impl Retiring<'_> {
                     if state.get(&identity(key)).is_some() {
                         return Ok(true);
                     }
-                    Ok(others
+                    if others
                         .iter()
-                        .any(|(_, state)| state.get(&identity(key)).is_some()))
+                        .any(|(_, state)| state.get(&identity(key)).is_some())
+                    {
+                        return Ok(true);
+                    }
+                    let identity = identity(key);
+                    self.another_names(SPLUNK, tenant, |root, peer| {
+                        super::super::deploy_macros::state_names(&OsFs, root, peer, &identity)
+                    })
                 };
                 retire_named::plan_macros(
                     record,

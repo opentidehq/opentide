@@ -1438,7 +1438,7 @@ mod tests {
     use opentide_core::ByteSpan;
 
     use super::{deeper, query};
-    use crate::kql::tree::{Expr, Let, Lets, Of, Reach, Says, Stands};
+    use crate::kql::tree::{Does, Expr, Let, Lets, Of, Reach, Says, Stands};
     use crate::kql::{Catalog, Dialect, profile};
     use crate::session::Session;
     #[test]
@@ -1468,6 +1468,27 @@ mod tests {
         let tables = read.own.iter().filter(|one| matches!(one.of, Of::Table(_)));
         let tables: Vec<&str> = tables.map(|one| one.name.as_str()).collect();
         assert_eq!(tables, ["a", "b", "e"]);
+    }
+
+    /// A member or an element of a column is no copy of it, also where the column is one.
+    #[test]
+    fn a_member_of_a_copy_is_no_copy() {
+        let is_copied = |list: &str| {
+            let text = format!("AuditLogs | extend d = TargetResources | mv-expand x = {list}");
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, &text);
+            let mut session = Session::new(profile().unwrap(), &text);
+            let read = query(&mut session, &text, Dialect::Sentinel, &catalog).unwrap();
+            let last = read.body.stages.last().unwrap();
+            let Does::Expand(of) = &last.is else {
+                panic!("an mv-expand");
+            };
+            of.copied
+        };
+        assert!(is_copied("d"));
+        assert!(!is_copied("TargetResources"));
+        assert!(!is_copied("d.a"));
+        assert!(!is_copied("d[0]"));
+        assert!(!is_copied("d[0].a"));
     }
 
     /// Each `let` holds the one before it: dropped by recursion, they would
