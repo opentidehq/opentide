@@ -14,9 +14,13 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, in_order, listed, one, over, value_at};
 use vstd::prelude::*;
 
+use super::columns_proof::{
+    apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, lemma_sort_own,
+    lemma_stored_kinds, lemma_unmarked_names, tidy_row, unmarked,
+};
 use super::expr::Lower;
 use super::fits::cols_of;
-use super::meaning::Columns;
+use super::meaning::{Columns, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
 use super::staged::{How, then};
 use super::stages::{
@@ -32,6 +36,7 @@ use super::stats_proof::{
 use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{covers_stats, quiet_keys};
 use super::value::doubled;
+use crate::told::applied::{lemma_staying_dropped, less};
 use crate::told::groups::each::beside::{is_beside, is_of_groups};
 use crate::told::groups::each::is_told;
 use crate::told::groups::{counted, has_key, is_grouped, keys_by};
@@ -487,10 +492,7 @@ pub(super) proof fn lemma_window_turned(
                 == turn_values(turns)(before.rows[p[k]].row),
         forall|f: Seq<int>| #[trigger]
             is_order(f, after.rows.len()) ==> step(
-                Flow {
-                    rows: in_turn(before.rows, Seq::new(f.len(), |k: int| p[f[k]])),
-                    ..before
-                },
+                Flow { rows: in_turn(before.rows, Seq::new(f.len(), |k: int| p[f[k]])), ..before },
                 Flow { rows: in_turn(after.rows, f), ..after },
             ),
     ensures
@@ -502,7 +504,8 @@ pub(super) proof fn lemma_window_turned(
         let n = before.rows.len();
         let g = Seq::new(f.len(), |k: int| p[f[k]]);
         assert(is_order(g, n)) by {
-            assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] g[i] != #[trigger] g[j] by {
+            assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] g[i]
+                != #[trigger] g[j] by {
                 assert(f[i] != f[j]);
                 if f[i] < f[j] {
                     assert(p[f[i]] != p[f[j]]);
@@ -518,13 +521,172 @@ pub(super) proof fn lemma_window_turned(
             ways(turns).len(),
         ) is After) by {
             let (a, b) = (f[i], f[j]);
-            assert(turn_values(turns)(after.rows[a].row) == turn_values(turns)(before.rows[p[a]].row));
-            assert(turn_values(turns)(after.rows[b].row) == turn_values(turns)(before.rows[p[b]].row));
+            assert(turn_values(turns)(after.rows[a].row) == turn_values(turns)(
+                before.rows[p[a]].row,
+            ));
+            assert(turn_values(turns)(after.rows[b].row) == turn_values(turns)(
+                before.rows[p[b]].row,
+            ));
         }
         assert(allowed(turns, before.rows, g));
         let was = Flow { rows: in_turn(before.rows, g), ..before };
         assert(may(was));
         assert(step(was, Flow { rows: in_turn(after.rows, f), ..after }));
+    }
+}
+
+/// The columns after are those before with each of `named` under its own name.
+pub(super) open spec fn with_named(cols: Columns, after: Columns, named: Seq<Text>) -> bool {
+    &&& after.open == cols.open
+    &&& after.clock == cols.clock
+    &&& forall|n: Text| #[trigger]
+        named.contains(n) ==> after.known.contains_key(n) && after.known[n].stored == doubled(n)
+    &&& forall|n: Text|
+        !named.contains(n) ==> (#[trigger] after.known.contains_key(n) <==> cols.known.contains_key(
+            n,
+        ))
+    &&& forall|n: Text|
+        !named.contains(n) && cols.known.contains_key(n) ==> #[trigger] after.known[n]
+            == cols.known[n]
+}
+
+/// Columns with such names are apart where those before were.
+proof fn lemma_window_apart(cols: Columns, after: Columns, named: Seq<Text>)
+    requires
+        apart(cols),
+        with_named(cols, after, named),
+    ensures
+        apart(after),
+{
+    assert forall|a: Text, b: Text| #[trigger]
+        stored(after, a) == #[trigger] stored(after, b) implies a == b by {
+        lemma_doubled_one(a, b);
+        assert(named.contains(a) ==> stored(after, a) == doubled(a));
+        assert(named.contains(b) ==> stored(after, b) == doubled(b));
+        assert(!named.contains(a) ==> stored(after, a) == stored(cols, a));
+        assert(!named.contains(b) ==> stored(after, b) == stored(cols, b));
+        if named.contains(a) && !named.contains(b) {
+            assert(stored(cols, b) == doubled(a));
+            lemma_stored_kinds(cols, b);
+            lemma_sort_own(stored(cols, b));
+            lemma_doubled_one(b, a);
+        } else if named.contains(b) && !named.contains(a) {
+            assert(stored(cols, a) == doubled(b));
+            lemma_stored_kinds(cols, a);
+            lemma_sort_own(stored(cols, a));
+            lemma_doubled_one(a, b);
+        }
+    }
+}
+
+/// The row the window and its `map` leave is tidy where the row that came in was, and what is
+/// set is flat.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_window_tidy(
+    cols: Columns,
+    after: Columns,
+    named: Seq<Text>,
+    r: Record,
+    more: Seq<Text>,
+    said: Seq<Value>,
+    set: Seq<(Text, means::Term)>,
+    vals: Seq<Value>,
+    drop: means::Naming,
+)
+    requires
+        apart(cols),
+        with_named(cols, after, named),
+        tidy_row(cols, r),
+        set.len() == vals.len(),
+        more.len() == said.len(),
+        forall|i: int, j: int| 0 <= i < j < more.len() ==> #[trigger] more[i] != #[trigger] more[j],
+        forall|i: int, j: int|
+            0 <= i < j < set.len() ==> (#[trigger] set[i]).0 != (#[trigger] set[j]).0,
+        forall|j: int|
+            0 <= j < set.len() ==> exists|k: int|
+                0 <= k < named.len() && doubled(#[trigger] named[k]) == (#[trigger] set[j]).0,
+        forall|k: int| 0 <= k < said.len() ==> flat(#[trigger] said[k]),
+        forall|j: int| 0 <= j < vals.len() ==> flat(#[trigger] vals[j]),
+        drop.like.len() == 0,
+        forall|i: int| 0 <= i < more.len() ==> drop.names.contains(#[trigger] more[i]),
+    ensures
+        apart(after),
+        tidy_row(
+            after,
+            set_on(
+                over(r, Seq::new(more.len(), |k: int| (more[k], said[k]))),
+                set,
+                None,
+                drop,
+                vals,
+            ),
+        ),
+{
+    lemma_window_apart(cols, after, named);
+    let added = Seq::new(more.len(), |k: int| (more[k], said[k]));
+    let beside = over(r, added);
+    let mapped = set_on(beside, set, None, drop, vals);
+    let names = Seq::new(set.len(), |j: int| set[j].0);
+    assert(flat_row(mapped)) by {
+        assert forall|k: int| 0 <= k < added.len() implies flat((#[trigger] added[k]).1) by {
+            assert(flat(said[k]));
+        }
+        lemma_over_flat(r, added);
+        let gone = |name: Text| drop.names.contains(name);
+        lemma_staying_dropped(beside, drop);
+        let left = less(beside, gone);
+        let stays = |c: (Text, Value)| !gone(c.0);
+        assert(left == beside.filter(stays));
+        assert forall|i: int| 0 <= i < left.len() implies flat((#[trigger] left[i]).1) by {
+            assert(beside.filter(stays).contains(left[i]));
+            beside.lemma_filter_contains_rev(stays, left[i]);
+            let at = choose|at: int| 0 <= at < beside.len() && beside[at] == left[i];
+            assert(flat(beside[at].1));
+        }
+        let sets = Seq::new(set.len(), |k: int| (set[k].0, vals[k]));
+        assert forall|k: int| 0 <= k < sets.len() implies flat((#[trigger] sets[k]).1) by {
+            assert(flat(vals[k]));
+        }
+        lemma_over_flat(left, sets);
+    }
+    // A name that no column is set under reads as it came, but for those dropped.
+    assert forall|s: Text|
+        (forall|k: int| 0 <= k < named.len() ==> doubled(#[trigger] named[k]) != s) && value_at(
+            r,
+            s,
+        ) is Missing implies #[trigger] value_at(mapped, s) is Missing by {
+        lemma_over_at(r, more, said, s);
+        lemma_based_at(beside, names, vals, drop.names, set, drop, s);
+        assert forall|j: int| 0 <= j < names.len() implies #[trigger] names[j] != s by {
+            let k = choose|k: int| 0 <= k < named.len() && doubled(#[trigger] named[k]) == set[j].0;
+        }
+        if !drop.names.contains(s) {
+            assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] != s by {
+                assert(drop.names.contains(more[i]));
+            }
+        }
+    }
+    assert(unmarked(mapped)) by {
+        lemma_unmarked_names();
+        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+            mapped,
+            c,
+        ) is Missing by {
+            assert(value_at(r, c) is Missing);
+        }
+    }
+    assert forall|name: Text|
+        !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
+        mapped,
+        #[trigger] doubled(name),
+    ) is Missing by {
+        assert(!named.contains(name));
+        assert(value_at(r, doubled(name)) is Missing);
+        assert forall|k: int| 0 <= k < named.len() implies doubled(#[trigger] named[k]) != doubled(
+            name,
+        ) by {
+            lemma_doubled_one(named[k], name);
+        }
     }
 }
 
