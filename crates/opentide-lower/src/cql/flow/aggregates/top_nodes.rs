@@ -14,9 +14,9 @@ use opentide_semantics::words::ListKey;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::taken;
-#[cfg(verus_keep_ghost)]
 use crate::told::windows::{is_over, is_parted, lemma_window_on};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
 
 verus! {
 
