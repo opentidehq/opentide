@@ -538,7 +538,7 @@ impl Lowerer<'_> {
             forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> (
                 p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
                     &&& says_plan(main.formal(), *read)
-                    &&& !left
+                    &&& left == !strict
                     &&& max is None
                     &&& params.len() == 1
                     &&& params[0].0 == "key0"@
@@ -547,11 +547,18 @@ impl Lowerer<'_> {
                 }),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    pub(super) fn kept_matched(&self, main: Plan, key: Term, inner: Plan, at: ByteSpan) -> Plan {
+    pub(super) fn kept_matched(
+        &self,
+        main: Plan,
+        key: Term,
+        inner: Plan,
+        strict: bool,
+        at: ByteSpan,
+    ) -> Plan {
         proof_decl! { let ghost (from, taken, key_term) = (main.formal(), inner.formal(), key); }
         let params: Vec<(String, Term)> = vec![("key0".to_owned(), key)];
         proof_decl! { let ghost params_said = params@; }
-        let applied = main.apply(params, inner, false);
+        let applied = main.apply(params, inner, !strict);
         proof_decl! { let ghost b_apply = applied.formal(); }
         let applied = placed::plan(&self.s, applied, at);
         proof! {
@@ -559,7 +566,7 @@ impl Lowerer<'_> {
             assert forall|p: means::Plan| #[trigger] says_plan(applied.formal(), p) implies (
             p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
                 &&& says_plan(from, *read)
-                &&& !left
+                &&& left == !strict
                 &&& max is None
                 &&& params.len() == 1
                 &&& params[0].0 == "key0"@
@@ -567,7 +574,7 @@ impl Lowerer<'_> {
                 &&& says_plan(taken, *plan)
             }) by {
                 assert(says_plan(b_apply, p));
-                lemma_applies(b_apply, from, params_said, taken, false, p);
+                lemma_applies(b_apply, from, params_said, taken, !strict, p);
             }
         }
         applied
@@ -649,7 +656,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost cond = test; }
         let inner = self.one_row_of(file, column_name, test, false, at);
         proof_decl! { let ghost taken = inner.formal(); }
-        flow.plan = self.kept_matched(main, key, inner, at);
+        flow.plan = self.kept_matched(main, key, inner, true, at);
 
         proof! {
             let (file_, field_, column) = (file@, fields@[0]@, columns@[0]@);

@@ -276,7 +276,6 @@ pub open spec fn one_field(t: Lookup, field: Text, name: Text, names: Seq<Text>)
     &&& !t.ignore_case
     &&& t.include == Include::Only(names)
     &&& t.nrows == 1
-    &&& t.strict
 }
 
 /// What is made of an event: nothing where no row meets it, its row's columns where one
@@ -291,7 +290,11 @@ pub open spec fn made_of(
 ) -> Events {
     let at = hits(refs, name, v);
     if at.len() == 0 {
-        Seq::empty()
+        if t.strict {
+            Seq::empty()
+        } else {
+            seq![e]
+        }
     } else if at.len() == 1 {
         seq![enriched(e, file_row(refs[at[0]]), t)]
     } else {
@@ -383,8 +386,10 @@ pub proof fn lemma_event_said(
         assert(found(q, rows, t, e, at));
         if at.len() == 1 {
             assert(made =~= at.map_values(|j: int| enriched(e, rows[j], t)));
-        } else {
+        } else if t.strict {
             assert(made =~= Seq::<Event>::empty());
+        } else {
+            assert(made =~= seq![e]);
         }
         assert(match_event(q, rows, t, e, made));
     }

@@ -105,6 +105,8 @@ impl Lowerer<'_> {
                     s,
                     above(s.row, count@, most),
                 ),
+            forall|w: World, s: Scope|
+                holding(s.row, count@) is Missing ==> #[trigger] true_when(w, r, s, false),
     ))]
     pub(super) fn more_rows(&self, count: &str, most: u32, at: ByteSpan) -> Predicate {
         let counted = plain_term(&self.s, Term::field(count, None), at);
@@ -127,6 +129,21 @@ impl Lowerer<'_> {
                     let values = seq![Value::Int(most as int)];
                     lemma_tests_tell(w, p, x, Op::Gt, seq![bound], s, Value::Int(n), values);
                     lemma_above(w.env, w.module.tokenizers, n, most as int);
+                }
+            }
+            assert forall|w: World, s: Scope| holding(s.row, count@) is Missing implies #[trigger] true_when(
+                w,
+                r,
+                s,
+                false,
+            ) by {
+                lemma_plain_gives(w, means::Term::Field(count@, None), s, Value::Missing);
+                assert(worth(w, x, s, Value::Missing));
+                assert(worth(w, bound, s, Value::Int(most as int)));
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::tells(
+                    w, p, s, false) by {
+                    let values = seq![Value::Int(most as int)];
+                    lemma_tests_tell(w, p, x, Op::Gt, seq![bound], s, Value::Missing, values);
                 }
             }
         }
