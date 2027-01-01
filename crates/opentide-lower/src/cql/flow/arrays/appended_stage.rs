@@ -6,7 +6,11 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Table, is_order};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
@@ -14,7 +18,7 @@ use opentide_semantics::value::{Record, Text, Value, listed, own, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::Ground;
+use crate::told::plans::{Ground, Names, lemma_table_less, table_of};
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::held::numeral;
@@ -44,9 +48,14 @@ use super::super::layouts::{
 #[cfg(verus_keep_ghost)]
 use super::super::maps::last_of;
 #[cfg(verus_keep_ghost)]
+use super::super::puts::heeds;
+#[cfg(verus_keep_ghost)]
 use super::super::sort_nodes::{same_columns, steady};
 #[cfg(verus_keep_ghost)]
-use super::super::{alike, asked, event_of, sound};
+use super::super::{
+    May, Shape, alike, all_alike, arranged, asked, behind, changes, each_by, event_of, events, fit,
+    flows, in_turn, sits, sound,
+};
 #[cfg(verus_keep_ghost)]
 use super::appended::{lemma_places_apart, new_of, one_of};
 #[cfg(verus_keep_ghost)]
@@ -460,6 +469,124 @@ pub(in crate::cql) proof fn lemma_append_row(
     assert(super::super::is_row(g, q0, x));
     assert(super::super::super::stages::parsed::row_asked(g, query, cols, x, q0));
     assert(append_does(query, cols, depth, array, args, at)(g, x, y));
+}
+
+/// The rows behind some nodes are those before them, one for one, each as `rel` has it.
+pub open spec fn one_for_one(
+    g: Ground,
+    before: Table,
+    rows: Table,
+    rel: spec_fn(Ground, Record, Record) -> bool,
+) -> bool {
+    rows.len() == before.len() && forall|i: int|
+        0 <= i < rows.len() ==> rel(g, before[i].row, (#[trigger] rows[i]).row)
+}
+
+/// Nodes that give one row for each row of a flow, each the event that `does` states of the
+/// one before, and with the same in the columns that the order reads, are that stage.
+pub proof fn lemma_rows_flow(
+    j: formal::Json,
+    names: Names,
+    s: Shape,
+    t: Shape,
+    may: May,
+    does: spec_fn(Ground, Event, Event) -> bool,
+    rel: spec_fn(Ground, Record, Record) -> bool,
+    keys: Seq<Text>,
+)
+    requires
+        table_of(
+            j,
+            names,
+            |g: Ground, rows: Table|
+                exists|before: Table| #[trigger]
+                    sits(g, s, may, before) && one_for_one(g, before, rows, rel),
+        ),
+        t.by == s.by,
+        t.query == s.query,
+        heeds(s.by, keys),
+        forall|g: Ground, a: Record, b: Record|
+            #![trigger rel(g, a, b)]
+            fit(g, s, a) && rel(g, a, b) ==> {
+                &&& fit(g, t, b)
+                &&& changes(
+                    g,
+                    does,
+                    event_of(g, s.query, s.cols, a),
+                    event_of(g, t.query, t.cols, b),
+                )
+                &&& forall|c: Text| #[trigger] keys.contains(c) ==> value_at(b, c) == value_at(a, c)
+            },
+    ensures
+        flows(j, names, t, behind(may, each_by(does))),
+{
+    let stage = each_by(does);
+    let first = |g: Ground, rows: Table|
+        exists|before: Table| #[trigger]
+            sits(g, s, may, before) && one_for_one(g, before, rows, rel);
+    let last = |g: Ground, rows: Table| sits(g, t, behind(may, stage), rows);
+    assert forall|g: Ground, out: Table| #[trigger] first(g, out) implies last(g, out) by {
+        let rows = choose|before: Table| #[trigger]
+            sits(g, s, may, before) && one_for_one(g, before, out, rel);
+        let (old, new) = (events(g, s, rows), events(g, t, out));
+        assert forall|i: int| 0 <= i < rows.len() implies {
+            &&& fit(g, t, (#[trigger] out[i]).row)
+            &&& changes(g, does, old[i], new[i])
+            &&& forall|c: Text| #[trigger]
+                keys.contains(c) ==> value_at(out[i].row, c) == value_at(rows[i].row, c)
+        } by {
+            assert(fit(g, s, rows[i].row));
+            assert(rel(g, rows[i].row, out[i].row));
+        }
+        assert forall|i: int, k: int|
+            0 <= i < rows.len() && 0 <= k < rows.len() implies #[trigger] (t.by)(
+            g,
+            out[i].row,
+            out[k].row,
+        ) == (s.by)(g, rows[i].row, rows[k].row) by {
+            assert(fit(g, t, out[i].row) && fit(g, t, out[k].row));
+        }
+        assert forall|order: Seq<int>| #[trigger] in_turn(g, t.by, out, order) implies behind(
+            may,
+            stage,
+        )(g, arranged(new, order)) by {
+            assert forall|i: int, k: int| 0 <= i < k < order.len() implies (s.by)(
+                g,
+                rows[#[trigger] order[i]].row,
+                rows[#[trigger] order[k]].row,
+            ) by {
+                assert(0 <= order[i] < rows.len() && 0 <= order[k] < rows.len());
+                assert((t.by)(g, out[order[i]].row, out[order[k]].row));
+            }
+            let (before, after) = (arranged(old, order), arranged(new, order));
+            assert(in_turn(g, s.by, rows, order));
+            assert(may(g, before));
+            let made = Seq::new(
+                before.len(),
+                |i: int| choose|e: Event| #[trigger] does(g, before[i], e) && alike(e, after[i]),
+            );
+            assert forall|i: int| 0 <= i < before.len() implies does(
+                g,
+                before[i],
+                #[trigger] made[i],
+            ) && alike(made[i], after[i]) by {
+                assert(0 <= order[i] < rows.len());
+                assert(changes(g, does, old[order[i]], new[order[i]]));
+            }
+            assert(may(g, before) && stage(g, before, made) && all_alike(made, after));
+        }
+        let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
+        assert(in_turn(g, t.by, out, was)) by {
+            assert forall|i: int, k: int| 0 <= i < k < was.len() implies (t.by)(
+                g,
+                out[#[trigger] was[i]].row,
+                out[#[trigger] was[k]].row,
+            ) by {
+                assert(0 <= was[i] < rows.len() && 0 <= was[k] < rows.len());
+            }
+        }
+    }
+    lemma_table_less(j, names, first, last);
 }
 
 } // verus!
