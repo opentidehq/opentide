@@ -39,6 +39,7 @@ mod holding;
 mod join;
 mod json;
 mod keyed_test;
+mod matched;
 mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
@@ -48,6 +49,9 @@ mod numbers;
 mod passing;
 mod patterns;
 mod place;
+// Nothing calls it before a stage that sets a query's names is proved.
+#[allow(dead_code)]
+mod query_words;
 mod read;
 mod reshape;
 mod saved;
@@ -1260,6 +1264,14 @@ impl Lowerer<'_> {
 proof fn lemma_plans_vendors(l: Lowerer<'_>)
     ensures
         forall|g: crate::told::plans::Ground| #[trigger] (l.plans().given)(g) ==> flow::vendors(g),
+{
+}
+
+/// And of the lookup files.
+proof fn lemma_plans_files(l: Lowerer<'_>)
+    ensures
+        forall|g: crate::told::plans::Ground| #[trigger]
+            (l.plans().given)(g) ==> flow::text_files(g),
 {
 }
 

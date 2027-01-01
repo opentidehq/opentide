@@ -588,21 +588,13 @@ pub open spec fn element_path(at: Text, i: nat) -> Text {
 /// `a[0]`. An empty object or array stands as itself, a leaf: no page says what it
 /// writes.
 pub open spec fn json_leaves(j: Json, at: Text) -> Seq<(Text, Json)>
-    decreases j,
+    decreases j, 2nat,
 {
     match j {
         Json::List(items) => if items.len() == 0 {
             seq![(at, j)]
         } else {
-            Seq::new(
-                items.len(),
-                |i: int|
-                    if 0 <= i < items.len() {
-                        json_leaves(items[i], element_path(at, i as nat))
-                    } else {
-                        Seq::empty()
-                    },
-            ).flatten()
+            element_runs(items, at).flatten()
         },
         Json::Object(members) => if members.len() == 0 {
             seq![(at, j)]
@@ -613,9 +605,24 @@ pub open spec fn json_leaves(j: Json, at: Text) -> Seq<(Text, Json)>
     }
 }
 
-/// The fields that the members of an object under a path write.
-pub open spec fn member_leaves(members: Seq<(Text, Json)>, at: Text) -> Seq<(Text, Json)>
-    decreases members,
+/// The fields that each element of an array under a path writes.
+pub open spec fn element_runs(items: Seq<Json>, at: Text) -> Seq<Seq<(Text, Json)>>
+    decreases items, 0nat,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                json_leaves(items[i], element_path(at, i as nat))
+            } else {
+                Seq::empty()
+            },
+    )
+}
+
+/// The fields that each member of an object under a path writes.
+pub open spec fn member_runs(members: Seq<(Text, Json)>, at: Text) -> Seq<Seq<(Text, Json)>>
+    decreases members, 0nat,
 {
     Seq::new(
         members.len(),
@@ -625,7 +632,14 @@ pub open spec fn member_leaves(members: Seq<(Text, Json)>, at: Text) -> Seq<(Tex
             } else {
                 Seq::empty()
             },
-    ).flatten()
+    )
+}
+
+/// The fields that the members of an object under a path write.
+pub open spec fn member_leaves(members: Seq<(Text, Json)>, at: Text) -> Seq<(Text, Json)>
+    decreases members, 1nat,
+{
+    member_runs(members, at).flatten()
 }
 
 /// The digits of a whole number, with a `-` before a negative one.

@@ -359,7 +359,7 @@ proof fn lemma_one_still(was: Lowering, is: Lowering, part: Part)
 }
 
 /// A part reads the same inputs in a lowering that has grown.
-proof fn lemma_reads_still(was: Lowering, is: Lowering, parts: Seq<Part>)
+pub(super) proof fn lemma_reads_still(was: Lowering, is: Lowering, parts: Seq<Part>)
     requires
         grows(was, is),
     ensures

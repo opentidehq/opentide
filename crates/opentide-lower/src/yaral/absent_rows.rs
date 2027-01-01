@@ -4,7 +4,8 @@
 //! there with those of the one that may be absent gives a row for each member of
 //! `stages::events::joined`, as often and no other: beside each event that meets the rest, and
 //! with none where no event does. That is the meaning's "a variable has no event only where
-//! none joins" (`unextended`). A row's window is no part of a pick, as in `members`.
+//! none joins" (`unextended`). A row's window is no part of a pick, as in `members`. Several
+//! events that may be absent are in `absent_all`.
 //!
 //! Ghost only.
 
@@ -111,6 +112,77 @@ proof fn lemma_matched_add<A, B>(
     assert(along(a + b, u + v, is));
 }
 
+/// The rows of two tables that a left join gives, where whether a row passes is told of what the
+/// rows stand for.
+pub(super) proof fn lemma_met_left(
+    a: Table,
+    b: Table,
+    passes: spec_fn(Record, Record) -> bool,
+    is_left: spec_fn(Tuple, Picks) -> bool,
+    is_right: spec_fn(Tuple, Bound) -> bool,
+    before: Seq<Picks>,
+    var: Text,
+    of: Seq<Bound>,
+    meets: spec_fn(Picks) -> bool,
+)
+    requires
+        matched(a, before, is_left),
+        matched(b, of, is_right),
+        forall|t: Tuple, p: Picks, u: Tuple, c: Bound| #[trigger]
+            is_left(t, p) && #[trigger] is_right(u, c) ==> passes(t.row, u.row) == meets(
+                p.insert(var, c),
+            ),
+    ensures
+        matched(
+            met(a, b, passes, Clash::Left) + alone(a, b, passes),
+            with_or_without(before, var, of, meets),
+            left_row(is_left, is_right, var),
+        ),
+{
+    let ys = choose|ys: Seq<Picks>| #[trigger]
+        along(a, ys, is_left) && ys.to_multiset() == before.to_multiset();
+    let zs = choose|zs: Seq<Bound>| #[trigger]
+        along(b, zs, is_right) && zs.to_multiset() == of.to_multiset();
+    lemma_met_matched(a, b, passes, is_left, is_right, ys, zs, before, var, of, meets);
+    let none = lone(var, of, meets);
+    let f = |t: Tuple| kept(b, |row: Record| passes(t.row, row)).len() == 0;
+    assert forall|i: int| 0 <= i < a.len() implies f(#[trigger] a[i]) == none(ys[i]) by {
+        let (t, q) = (a[i], ys[i]);
+        assert(is_left(t, q));
+        let left_of = |u: Tuple| passes(t.row, u.row);
+        let right_of = |c: Bound| meets(q.insert(var, c));
+        assert forall|n: int| 0 <= n < b.len() implies left_of(#[trigger] b[n]) == right_of(
+            zs[n],
+        ) by {
+            assert(is_right(b[n], zs[n]));
+        }
+        lemma_along_filter(b, zs, is_right, left_of, right_of);
+        let of_row = |row: Record| passes(t.row, row);
+        lemma_filter_same(b, |one: Tuple| of_row(one.row), left_of);
+        assert(kept(b, of_row) == b.filter(left_of));
+        lemma_filter_permuted(zs, of, right_of);
+        broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+        assert(zs.filter(right_of).len() == zs.filter(right_of).to_multiset().len());
+        assert(of.filter(right_of).len() == of.filter(right_of).to_multiset().len());
+    }
+    lemma_along_filter(a, ys, is_left, f, none);
+    lemma_filter_permuted(ys, before, none);
+    let by_row = |one: Record| kept(b, |row: Record| passes(one, row)).len() == 0;
+    lemma_filter_same(a, |one: Tuple| by_row(one.row), f);
+    assert(alone(a, b, passes) == a.filter(f));
+    assert(matched(alone(a, b, passes), before.filter(none), is_left));
+    lemma_matched_add(
+        met(a, b, passes, Clash::Left),
+        alone(a, b, passes),
+        spread(before, with_those(var, of, meets)),
+        before.filter(none),
+        joined_row(is_left, is_right, var),
+        is_left,
+        left_row(is_left, is_right, var),
+    );
+}
+
 /// The rows of a left join: each row of some picks beside each row of one variable more that
 /// they may have, and alone where they may have none.
 pub(super) proof fn lemma_left_rows(
@@ -172,44 +244,7 @@ pub(super) proof fn lemma_left_rows(
             zs,
         );
         let passes = |l: Record, r: Record| pass(w, keys, tests, s, l, r);
-        lemma_met_matched(a, b, passes, is_left, is_right, ys, zs, before, var, of, meets);
-        let none = lone(var, of, meets);
-        let f = |t: Tuple| kept(b, |row: Record| passes(t.row, row)).len() == 0;
-        assert forall|i: int| 0 <= i < a.len() implies f(#[trigger] a[i]) == none(ys[i]) by {
-            let (t, q) = (a[i], ys[i]);
-            assert(is_left(t, q));
-            let left_of = |u: Tuple| passes(t.row, u.row);
-            let right_of = |c: Bound| meets(q.insert(var, c));
-            assert forall|n: int| 0 <= n < b.len() implies left_of(#[trigger] b[n]) == right_of(
-                zs[n],
-            ) by {
-                assert(is_right(b[n], zs[n]));
-            }
-            lemma_along_filter(b, zs, is_right, left_of, right_of);
-            let of_row = |row: Record| passes(t.row, row);
-            lemma_filter_same(b, |one: Tuple| of_row(one.row), left_of);
-            assert(kept(b, of_row) == b.filter(left_of));
-            lemma_filter_permuted(zs, of, right_of);
-            broadcast use vstd::seq_lib::group_to_multiset_ensures;
-
-            assert(zs.filter(right_of).len() == zs.filter(right_of).to_multiset().len());
-            assert(of.filter(right_of).len() == of.filter(right_of).to_multiset().len());
-        }
-        lemma_along_filter(a, ys, is_left, f, none);
-        lemma_filter_permuted(ys, before, none);
-        let by_row = |one: Record| kept(b, |row: Record| passes(one, row)).len() == 0;
-        lemma_filter_same(a, |one: Tuple| by_row(one.row), f);
-        assert(alone(a, b, passes) == a.filter(f));
-        assert(matched(alone(a, b, passes), before.filter(none), is_left));
-        lemma_matched_add(
-            met(a, b, passes, Clash::Left),
-            alone(a, b, passes),
-            spread(before, with_those(var, of, meets)),
-            before.filter(none),
-            joined_row(is_left, is_right, var),
-            is_left,
-            left_row(is_left, is_right, var),
-        );
+        lemma_met_left(a, b, passes, is_left, is_right, before, var, of, meets);
     } else {
         opentide_semantics::equation::join_is(w, p, at);
     }
@@ -321,7 +356,7 @@ proof fn lemma_picks_lacking(vars: Seq<Text>, a: Text, of: spec_fn(Text) -> Seq<
 }
 
 /// What one thing gives.
-proof fn lemma_single<A, B>(x: A, f: spec_fn(A) -> Seq<B>)
+pub(super) proof fn lemma_single<A, B>(x: A, f: spec_fn(A) -> Seq<B>)
     ensures
         spread(seq![x], f) == f(x),
 {
@@ -333,7 +368,7 @@ proof fn lemma_single<A, B>(x: A, f: spec_fn(A) -> Seq<B>)
 }
 
 /// The names with one more.
-proof fn lemma_set_push(names: Seq<Text>, v: Text)
+pub(super) proof fn lemma_set_push(names: Seq<Text>, v: Text)
     ensures
         names.push(v).to_set() == names.to_set().insert(v),
 {
@@ -391,7 +426,7 @@ proof fn lemma_picks_without(vars: Seq<Text>, a: Text, of: spec_fn(Text) -> Seq<
 }
 
 /// Which members stand alone says nothing of their order.
-proof fn lemma_unextended_permuted(xs: Seq<Member>, ys: Seq<Member>)
+pub(super) proof fn lemma_unextended_permuted(xs: Seq<Member>, ys: Seq<Member>)
     requires
         xs.to_multiset() == ys.to_multiset(),
     ensures
@@ -424,7 +459,7 @@ proof fn lemma_unextended_permuted(xs: Seq<Member>, ys: Seq<Member>)
 }
 
 /// Whether a pick is good and no other extends it.
-spec fn stays(
+pub(super) open spec fn stays(
     a: Text,
     of: Seq<Bound>,
     good: spec_fn(Picks) -> bool,
@@ -474,7 +509,7 @@ spec fn bare(
 }
 
 /// Whether a pick with a row is good where it is so without, and the two go together.
-spec fn goes_with(
+pub(super) open spec fn goes_with(
     base: Seq<Picks>,
     a: Text,
     of: Seq<Bound>,
@@ -541,7 +576,7 @@ proof fn lemma_most(
 
 /// Those picks, as the joins give them.
 #[verifier::spinoff_prover]
-proof fn lemma_most_picks(
+pub(super) proof fn lemma_most_picks(
     base: Seq<Picks>,
     a: Text,
     of: Seq<Bound>,
@@ -791,7 +826,7 @@ proof fn lemma_has_from(
 
 /// The rows of a variable that its filters leave, of which the test of its join holds, are those
 /// of which both do.
-proof fn lemma_left_of(
+pub(super) proof fn lemma_left_of(
     p: Picks,
     a: Text,
     of: Seq<Bound>,

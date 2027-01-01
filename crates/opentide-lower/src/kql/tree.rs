@@ -349,7 +349,8 @@ pub(super) enum Says {
 pub(super) struct Literal {
     /// Its value and type; none for one whose form nobody could read.
     pub(super) value: Option<(Constant, Type)>,
-    /// The text that a column it names would have: `d["a"]` names `d_a`.
+    /// The text that a column it names would have: `d["a"]` names `d_a`. Of `real(5)` it is `5`,
+    /// and of a `decimal` there is none.
     pub(super) key: String,
     /// Its strings, run together; empty for one that is no string.
     pub(super) strings: String,
