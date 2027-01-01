@@ -57,7 +57,11 @@ use super::order::{carried_keys, has, numbered};
 use super::order_told::{lemma_count_set, lemma_field_read, reads_column};
 use super::rows::named_once;
 #[cfg(verus_keep_ghost)]
-use super::union_told::{all_plain, given_by, is_ranked, with_carried};
+use super::union_told::{
+    all_plain, column_read, given_by, is_ranked, lemma_renamed, read_at, with_carried,
+};
+#[cfg(verus_keep_ghost)]
+use super::rows_told::key_count;
 #[cfg(verus_keep_ghost)]
 use super::whole::{
     finds, from_box, from_events, from_query, from_start, grows, lemma_less, read_branches, read_hunt,
@@ -377,8 +381,7 @@ impl Making<'_, '_> {
     /// order where it is asked for. A time that is a number in the result is made the
     /// number it is. Each column is set, also one that keeps its name: a table may hold
     /// more columns than the query gives, and a list of one null is read as none.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             neat(knows(*known)),
@@ -390,6 +393,8 @@ impl Making<'_, '_> {
                 given_by(*of, false)),
             ordered ==> flows(r.formal(), names_of(*self), hunting(*self),
                 with_carried(knows(*known)), given_by(*of, true)),
+            !ordered && key_count(knows(*known)) == 0 ==> flows(r.formal(), names_of(*self),
+                hunting(*self), with_carried(knows(*known)), given_by(*of, true)),
     )]
     fn renamed(
         &self,
@@ -399,26 +404,80 @@ impl Making<'_, '_> {
         ordered: bool,
         at: ByteSpan,
     ) -> Plan {
-        let mut set: Vec<(String, Term)> = Vec::new();
+        proof_decl! {
+            let ghost (from, names, hunt, k) =
+                (plan.formal(), names_of(*self), hunting(*self), knows(*known));
+        }
+        let mut set: Vec<(String, Term)> = Vec::with_capacity(of.columns.len());
         let mut keep: Vec<String> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of.columns@.len(),
+                set@.len() == i,
+                keep@.len() == 0,
+                k == knows(*known),
+                names == names_of(*self),
+                hunt == hunting(*self),
+                forall|j: int|
+                    0 <= j < i ==> (#[trigger] set@[j]).0@ == of.columns@[j].name@
+                        && column_read(hunt, *of, k, set@[j].1, j),
+            decreases of.columns@.len() - i,
+        ))]
         while i < of.columns.len() {
             let given = &of.columns[i];
             let column = known.column(&given.from);
-            let read = self.term_at(Term::field(&column, None), at);
+            let field = Term::field(&column, None);
+            proof_decl! { let ghost bare_field = field.formal(); }
+            let read = self.term_at(field, at);
+            proof! { lemma_field_read(read, bare_field, column@); }
+            proof_decl! { let ghost plain_read = read; }
             let read = if given.counted {
                 self.lower(&[]).computed(Some(Kind::Time), read, at)
             } else {
                 read
             };
+            proof! {
+                let (col, counted) = (column@, of.columns@[i as int].counted);
+                assert forall|w: World, here: Scope| #[trigger] worth(w, read, here,
+                    taken_read(hunted(ground(w), hunt), counted, here.row, col)) by {
+                    assert(worth(w, plain_read, here, one(cell(here.row, col))));
+                }
+                assert(col == read_at(k, of.columns@[i as int].from@));
+            }
             set.push((given.name.clone(), read));
             i += 1;
         }
+        proof_decl! { let ghost mine = set@; }
         if ordered {
             self.carried(known, &mut set, &mut keep, at);
         }
-        plan.project(set, keep)
-            .at(self.session.place(at), self.session.via())
+        proof_decl! { let ghost (all, keeps) = (set@, keep@); }
+        proof! {
+            let n = of.columns@.len() as int;
+            assert(mine.len() == n);
+            if ordered {
+                assert(all.skip(mine.len() as int) == all.skip(n));
+                assert(keeps.skip(0) =~= keeps);
+                assert forall|j: int| 0 <= j < n implies #[trigger] all[j] == mine[j] by {
+                    assert(all.take(n)[j] == mine[j]);
+                }
+            }
+        }
+        let made = plan.project(set, keep);
+        proof_decl! { let ghost bare = made.formal(); }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if !ordered {
+                lemma_renamed(r.formal(), bare, from, names, hunt, *of, all, keeps, k,
+                    new_table(true), false, false);
+            }
+            if ordered || key_count(k) == 0 {
+                lemma_renamed(r.formal(), bare, from, names, hunt, *of, all, keeps, k,
+                    with_carried(k), ordered, true);
+            }
+        }
+        r
     }
 
     /// `union (…), (…)`: the rows of every query.
