@@ -197,7 +197,7 @@ pub(in crate::spl) open spec fn all_times(cols: Layout, cs: Seq<Converted>) -> b
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_convert(cols: Layout, of: Stage, words: Seq<Word>) -> bool {
     &&& options_in(of, seq!["timeformat"@])
-    &&& shares_letters(time_format(of))
+    &&& time_format(of).len() > 0 && shares_letters(time_format(of))
     &&& conversions(words) matches Some(cs) && 0 < cs.len() <= 16 && read_once(cs) && all_times(
         cols,
         cs,
@@ -1129,7 +1129,7 @@ pub(super) fn dated(
         return Err(table);
     };
     let format = format.unwrap_or("%m/%d/%Y %H:%M:%S");
-    if !is_as_written(format) {
+    if characters(format).is_empty() || !is_as_written(format) {
         return Err(table);
     }
     let Some(pairs) = times(words.as_slice()) else {

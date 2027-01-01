@@ -1767,6 +1767,24 @@ fn spl_boxes_a_rex_of_too_many_groups() {
     }
 }
 
+/// What the meaning has no answer for is left out by the name of its command.
+#[test]
+fn spl_leaves_out_an_option_it_has_no_reading_of() {
+    for (command, name) in [
+        ("mvexpand a limit=\"+2\"", "mvexpand"),
+        ("convert timeformat=\"\" ctime(a)", "convert"),
+        ("dedup a consecutive=F", "dedup"),
+    ] {
+        let lowered = lower("spl", &format!("index=main | {command}"));
+        assert!(lowered.as_drafted, "{command}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(r#""box""#) && module.contains(name),
+            "{command}: {module}"
+        );
+    }
+}
+
 /// A command that orders or changes rows is kept whole with thousands of keys or fields, and an
 /// order that is turned round again and again does not grow without end.
 #[test]
