@@ -78,7 +78,7 @@ fn events(query: &str, stages: Vec<Stage>) -> Hunt {
 fn made(query: &str, hunt: &Hunt) -> Lowered {
     let mut session = Session::new(search_profile().unwrap(), query);
     let plan = super::plan(&mut session, query, hunt);
-    let lowered = session.finish_boxing(plan).unwrap();
+    let lowered = session.finish_boxing(plan.0).unwrap();
     assert_eq!(lowered.gave_up, None, "{query}");
     assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
     assert!(lowered.as_drafted, "{query}");
@@ -553,7 +553,7 @@ fn a_large_value_is_a_column_that_a_command_reads() {
         let parsed = opentide_parse::ast::AstNode::cast(root).unwrap();
         let hunt = opentide_s1ql::hunt::read(&parsed).unwrap();
         let plan = super::plan(&mut session, &query, &hunt);
-        let made = session.finish_boxing(plan).unwrap().module.write();
+        let made = session.finish_boxing(plan.0).unwrap().module.write();
         for n in 0..4 {
             if made.contains(&format!("\"$value{n}\"")) {
                 names.push(n);
