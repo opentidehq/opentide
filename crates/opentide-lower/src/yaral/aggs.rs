@@ -67,7 +67,7 @@ use super::kinds::aggregates;
 use super::kinds::is_aggregate;
 use super::kinds::without_fields;
 #[cfg(verus_keep_ghost)]
-use super::lines::{is_bare, lemma_value_aside};
+use super::lines::{is_bare, lemma_value_aside, totals_somewhere};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -76,9 +76,7 @@ use super::meaning::{counted, value_in as meant};
 use super::needs::{lemma_every_grows, needs_one, reads_every};
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
-use super::parts::values_of;
-#[cfg(verus_keep_ghost)]
-use super::parts::{pointed, preorder};
+use super::parts::{lemma_preorder, pointed, preorder, values_of};
 #[cfg(verus_keep_ghost)]
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST};
@@ -1466,12 +1464,48 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             is_bare(*expr) ==> r,
+            r == totals_somewhere(*expr),
     )]
     pub(super) fn aggregates_in(expr: &Part) -> bool {
+        proof! {
+            lemma_preorder(*expr);
+            assert(preorder(*expr)[0] == *expr);
+        }
         match &expr.is {
             Kind::Call(call) if aggregates(call.name.as_str()) => true,
             _ => Self::aggregates_among(expr),
         }
+    }
+
+    /// Whether one is called anywhere in an expression.
+    #[verus_spec(r =>
+        ensures
+            r == totals_somewhere(*expr),
+    )]
+    fn aggregates_among(expr: &Part) -> bool {
+        let mut parts = Vec::new();
+        parts_of(expr, &mut parts);
+        let mut n = 0;
+        proof! { assert(pointed(parts@) =~= preorder(*expr)); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                pointed(parts@) == preorder(*expr),
+                forall|k: int| 0 <= k < n ==> !is_bare(#[trigger] preorder(*expr)[k]),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
+            match &parts[n].is {
+                Kind::Call(call) if aggregates(call.name.as_str()) => {
+                    proof! { assert(is_bare(preorder(*expr)[n as int])); }
+                    return true;
+                }
+                _ => {}
+            }
+            n += 1;
+        }
+        false
     }
 
     /// Whether a call is one that [`Self::aggregate`] is asked of.
@@ -1664,36 +1698,5 @@ impl Lowering<'_, '_> {
             assert(adds_upper_median(was, *self, args@, r, last.formal(), depth as nat));
         }
         Some(r)
-    }
-
-    /// Whether one is called anywhere in an expression: by [`AGGREGATES`], which has not every
-    /// `window.*` that the meaning's `outcomes::is_aggregate` has.
-    #[verus_spec(r =>
-        ensures
-            r == exists|j: int| 0 <= j < preorder(*expr).len() && calls_many(#[trigger] preorder(*expr)[j]),
-    )]
-    fn aggregates_among(expr: &Part) -> bool {
-        let mut under = Vec::new();
-        parts_of(expr, &mut under);
-        proof! { assert(pointed(under@) =~= preorder(*expr)); }
-        let mut j = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                j <= under@.len(),
-                pointed(under@) == preorder(*expr),
-                forall|m: int| 0 <= m < j ==> !calls_many(#[trigger] preorder(*expr)[m]),
-            decreases under@.len() - j,
-        ))]
-        while j < under.len() {
-            let part: &Part = under[j];
-            proof! { assert(preorder(*expr)[j as int] == *part); }
-            if let Kind::Call(call) = &part.is {
-                if aggregates(call.name.as_str()) {
-                    return true;
-                }
-            }
-            j += 1;
-        }
-        false
     }
 }
