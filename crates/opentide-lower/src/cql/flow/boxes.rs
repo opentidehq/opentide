@@ -1161,6 +1161,7 @@ proof fn lemma_sits_any(
     ensures
         sits(g, t, behind(may, left_open(name, BoxRows::Any, None)), out),
 {
+    reveal(left_open);
     let made = events(g, t, out);
     let stage = left_open(name, BoxRows::Any, None);
     let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
@@ -1320,6 +1321,7 @@ pub proof fn lemma_box_rows(
         flows(j, names, t, behind(may, left_open(of.name@, kind, fields))),
 {
     reveal(table_of);
+    reveal(left_open);
     assert forall|w: World, p: means::Plan, at: Scope|
         has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
         w,

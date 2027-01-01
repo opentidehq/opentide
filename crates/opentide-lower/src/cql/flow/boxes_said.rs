@@ -347,6 +347,7 @@ pub proof fn lemma_a_named_box_is_not_nothing(m: Module) -> (w: World)
         forall|name: Text, fields: Option<Set<Text>>|
             !#[trigger] left_open(name, BoxRows::Any, fields)(ground(w), one_event(), one_event()),
 {
+    reveal(left_open);
     lemma_answering(m);
     let w = World { env: answering(m), ..nowhere(m) };
     let g = ground(w);
@@ -401,6 +402,7 @@ proof fn lemma_none_present(g: Ground, name: Text, fields: Option<Set<Text>>)
     ensures
         !left_open(name, BoxRows::Any, fields)(g, one_event(), one_event()),
 {
+    reveal(left_open);
     let e = one_event();
     if from_all(name, fields)(g, e, e) {
         let v = choose|v: Value| #[trigger]
@@ -444,6 +446,7 @@ pub proof fn lemma_a_box_is_not_nothing(m: Module) -> (w: World)
         forall|name: Text, rows: BoxRows|
             !#[trigger] left_open(name, rows, None)(ground(w), one_event(), one_event()),
 {
+    reveal(left_open);
     lemma_answering(m);
     let w = World { env: one_row(m), ..nowhere(m) };
     let g = ground(w);
