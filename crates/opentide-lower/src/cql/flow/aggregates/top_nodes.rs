@@ -448,7 +448,7 @@ pub open spec fn keeps_most(w: World, p: means::Plan, count: Text, limit: nat) -
         &&& order is Set && order->Set_0.len() == 1
         &&& directions(w.env, order->Set_0) == most_first()
         &&& forall|here: Scope|
-            holds(here.row, count) ==> #[trigger] gives(
+            holds(here.row, count) && value_at(here.row, count) is Int ==> #[trigger] gives(
                 w,
                 order->Set_0[0].by,
                 here,
@@ -688,7 +688,7 @@ proof fn lemma_top_passed(
     let n_of = kept_node->Keep_n;
     let order = kept_node->Keep_order->Set_0;
     let by_count = count_read(count);
-    let has = |r: Record| holds(r, count);
+    let has = |r: Record| holds(r, count) && value_at(r, count) is Int;
     assert forall|here: Scope, k: int|
         within(here, at3) && has(here.row) && 0 <= k < order.len() implies #[trigger] gives(
         w,
