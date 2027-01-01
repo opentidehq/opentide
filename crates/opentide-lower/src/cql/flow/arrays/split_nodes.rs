@@ -21,6 +21,8 @@ use opentide_semantics::demand::lemma_place;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::longest;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{decimal, digit};
@@ -47,7 +49,7 @@ use crate::told::rows::set_on;
 use super::super::super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    Asked, Layout, column_of, field, item, list_column, list_of, read,
+    Asked, Layout, column_of, field, index_of, item, list_column, list_of, read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::one_string;
@@ -79,7 +81,13 @@ use super::super::{
     sound, worth_there,
 };
 #[cfg(verus_keep_ghost)]
-use super::mapped::{expands_mapped, lemma_mapped_behind, made_of};
+use super::expands::opening_in;
+#[cfg(verus_keep_ghost)]
+use super::mapped::{expands_mapped, given_by, lemma_mapped_behind, made_of};
+#[cfg(verus_keep_ghost)]
+use super::super::drops::lemma_weaker;
+#[cfg(verus_keep_ghost)]
+use super::super::arranged;
 #[cfg(verus_keep_ghost)]
 use super::pieces::{lemma_runs_agree, same_named};
 #[cfg(verus_keep_ghost)]
@@ -670,8 +678,36 @@ proof fn lemma_element_field(g: Ground, query: Text, cols: Layout, row: Record, 
     lemma_lists(g, query, cols, row, array);
     assert(list_of(q, name) == Some(array));
     let v = value_at(row, list_column(array));
-    reveal_with_fuel(one, 3);
+    assert(flat(v)) by {
+        lemma_list_not_own(array);
+    }
+    assert(cols.elements == Map::<Text, Text>::empty());
+    assert(!q.cols.elements.contains_key(name));
+    assert(index_of(name) == Some(k));
     assert(field(q, name) == item(q, array, k));
+    let held = get(v, Value::Int(k as int));
+    assert(item(q, array, k) == one(held));
+    let items = listed(held_list(row, array));
+    assert(held == if k < items.len() {
+        items[k as int]
+    } else {
+        Value::Missing
+    }) by {
+        assert(one(Value::Int(k as int)) == Value::Int(k as int)) by {
+            reveal_with_fuel(one, 2);
+        }
+        assert(opentide_semantics::number::whole(Value::Int(k as int)) == Some(k as int)) by {
+            reveal_with_fuel(one, 2);
+        }
+        assert(items == if v is Missing {
+            Seq::empty()
+        } else {
+            listed(v)
+        });
+    }
+    assert(one(Value::Missing) == Value::Missing) by {
+        reveal_with_fuel(one, 2);
+    }
 }
 
 /// The rows that the two nodes make of one row are sound, and are what the row was but
@@ -1082,6 +1118,417 @@ proof fn lemma_whole_is_numeral(i: int)
         numeral(one(Value::Int(i))),
 {
     reveal_with_fuel(one, 2);
+}
+
+// ---- The three together
+/// The two nodes behind the first `map` are a flow behind `split()`'s meaning of a list
+/// column.
+#[verifier::spinoff_prover]
+proof fn lemma_remade_flow(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    t: Shape,
+    may: spec_fn(Ground, Events) -> bool,
+    array: Text,
+    named: spec_fn(Text) -> bool,
+)
+    requires
+        flows(input, names, s, may),
+        s.by == any_order(),
+        t.by == any_order(),
+        s.query == t.query,
+        t.cols == split_cols(s.cols, array),
+        splittable(s.cols, array),
+        s.cols.lists.contains(list_column(array)),
+        !s.cols.lists.contains("@id"@),
+        !s.cols.numbers.contains("@id"@),
+        forall|i: int| 0 <= i < array.len() ==> array[i] != '*',
+        forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !inside(array, name),
+        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        forall|g: Ground, row: Record| #[trigger]
+            (s.also)(g, row) ==> value_at(row, pieces()) == held_list(row, array),
+        forall|w: World, p: means::Plan| #[trigger]
+            says_plan(j, p) && #[trigger] has_plans(w, names) ==> says_remade(p, input, array)
+                && gives_remade(w, p, array),
+    ensures
+        flows(j, names, t, behind(may, on_named(in_any_order(split_lists(array)), named))),
+{
+    let does = listed_does(array, named);
+    let values: spec_fn(World, Record) -> Seq<Value> = |w: World, row: Record|
+        remakes(array)(row);
+    assert(Shape { by: any_order(), ..s } == s);
+    assert forall|w: World, p: means::Plan| #[trigger]
+        says_plan(j, p) && #[trigger] has_plans(w, names) implies expands_mapped(
+        w,
+        p,
+        input,
+        Shape { by: any_order(), ..s },
+        t,
+        does,
+        |row: Record| values(w, row),
+    ) by {
+        assert(says_remade(p, input, array) && gives_remade(w, p, array));
+        lemma_mapped_plan(w, p, input, names, s, t, array, named, |row: Record| values(w, row));
+    }
+    lemma_listed_said(array, named);
+    lemma_mapped_behind(
+        j,
+        input,
+        names,
+        s,
+        t,
+        may,
+        does,
+        values,
+        split_lists(array),
+        named,
+    );
+}
+
+/// The plan of the two nodes has the runs of `split()`.
+#[verifier::spinoff_prover]
+proof fn lemma_mapped_plan(
+    w: World,
+    p: means::Plan,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    t: Shape,
+    array: Text,
+    named: spec_fn(Text) -> bool,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        says_remade(p, input, array),
+        gives_remade(w, p, array),
+        forall|row: Record| #[trigger] values(row) == remakes(array)(row),
+        s.query == t.query,
+        t.cols == split_cols(s.cols, array),
+        splittable(s.cols, array),
+        s.cols.lists.contains(list_column(array)),
+        !s.cols.lists.contains("@id"@),
+        !s.cols.numbers.contains("@id"@),
+        forall|i: int| 0 <= i < array.len() ==> array[i] != '*',
+        forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !inside(array, name),
+        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        forall|g: Ground, row: Record| #[trigger]
+            (s.also)(g, row) ==> value_at(row, pieces()) == held_list(row, array),
+    ensures
+        expands_mapped(w, p, input, s, t, listed_does(array, named), values),
+{
+    let g = ground(w);
+    if let means::Plan::Map { input: e, set, keep, drop } = p {
+        let o = opening_in(w, *e);
+        assert(opens_pieces(o));
+        let of = made_of(w, p, values);
+        assert forall|r: Tuple| #[trigger] fit(g, s, r.row) implies {
+            &&& forall|i: int|
+                0 <= i < of(r).len() ==> fit(g, t, (#[trigger] of(r)[i]).row)
+            &&& listed_does(array, named)(
+                g,
+                event_of(g, s.query, s.cols, r.row),
+                events(g, t, of(r)),
+            )
+        } by {
+            assert(of(r) =~= rows_of(r, o).map_values(
+                |x: Tuple|
+                    Tuple { row: set_on(x.row, set, None, gone(array), remakes(array)(x.row)), ..x },
+            ));
+            lemma_run(g, s.query, s.cols, r, o, array, set, t, named, of(r));
+        }
+        assert forall|here: Scope, k: int|
+            given_by(w, p, s, here.row) && 0 <= k < set.len() implies #[trigger] gives(
+            w,
+            set[k].1,
+            here,
+            values(here.row)[k],
+        ) by {
+            let (r, i) = choose|r: Tuple, i: int|
+                fit(g, s, r.row) && 0 <= i < rows_of(r, opening_in(w, *e)).len() && here.row == (
+                #[trigger] rows_of(r, opening_in(w, *e))[i]).row;
+            lemma_readable(g, s.query, s.cols, r, o, i, array);
+            assert(values(here.row) == remakes(array)(here.row));
+        }
+        assert forall|r: Tuple, i: int|
+            fit(g, s, r.row) && 0 <= i < of(r).len() implies fit(
+            g,
+            t,
+            (#[trigger] of(r)[i]).row,
+        ) by {}
+    }
+}
+
+/// The rows that the `expand` gives of a sound row are ones that the second `map` reads.
+proof fn lemma_readable(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    r: Tuple,
+    o: Opening,
+    i: int,
+    array: Text,
+)
+    requires
+        splittable(cols, array),
+        !cols.lists.contains("@id"@),
+        opens_pieces(o),
+        sound(g, query, cols, r.row),
+        value_at(r.row, pieces()) == held_list(r.row, array),
+        0 <= i < rows_of(r, o).len(),
+    ensures
+        readable(rows_of(r, o)[i].row),
+{
+    lemma_own_three();
+    lemma_set_names();
+    lemma_list_not_own(array);
+    assert(flat(value_at(r.row, list_column(array))));
+    lemma_expanded_row(r, o, i);
+    let row = rows_of(r, o)[i].row;
+    assert(one_string(value_at(r.row, "@id"@)));
+    assert("@id"@ != one_piece() && "@id"@ != place()) by {
+        assert(!own("@id"@));
+    }
+    assert forall|c: Text| !own(c) implies flat(#[trigger] value_at(row, c)) by {
+        assert(c != one_piece() && c != place());
+        assert(flat(value_at(r.row, c)));
+    }
+}
+
+/// The meaning's stage gives of events that are alike what it gives of the others, in the
+/// named fields.
+proof fn lemma_split_alike(
+    g: Ground,
+    array: Text,
+    a: Events,
+    b: Events,
+    made: Events,
+    named: spec_fn(Text) -> bool,
+)
+    requires
+        all_alike(a, b),
+        split_lists(array)(g, b, made),
+        array.len() > 0,
+        array != "_index"@,
+        array[0] != '@',
+    ensures
+        exists|m: Events| #[trigger] split_lists(array)(g, a, m) && agree_on(m, made, named),
+{
+    let runs = choose|runs: Seq<Events>|
+        {
+            &&& #[trigger] runs.len() == b.len()
+            &&& forall|i: int| 0 <= i < b.len() ==> listed_run(array, b[i], #[trigger] runs[i])
+            &&& made == runs.flatten()
+        };
+    let like = |i: int, run: Events|
+        listed_run(array, a[i], run) && agree_on(run, runs[i], named);
+    let mine = Seq::new(a.len(), |i: int| choose|run: Events| #[trigger] like(i, run));
+    assert forall|i: int| 0 <= i < a.len() implies like(i, #[trigger] mine[i]) by {
+        assert(alike(a[i], b[i]));
+        assert(listed_run(array, b[i], runs[i]));
+        lemma_run_alike(array, a[i], b[i], runs[i], named);
+        let run = choose|run: Events|
+            listed_run(array, a[i], run) && agree_on(run, runs[i], named);
+        assert(like(i, run));
+    }
+    assert forall|i: int| 0 <= i < a.len() implies listed_run(array, a[i], #[trigger] mine[i]) by {
+        assert(like(i, mine[i]));
+    }
+    assert forall|i: int| 0 <= i < mine.len() implies agree_on(
+        #[trigger] mine[i],
+        runs[i],
+        named,
+    ) by {
+        assert(like(i, mine[i]));
+    }
+    lemma_runs_agree(mine, runs, named);
+    assert(split_lists(array)(g, a, mine.flatten()));
+}
+
+/// The same of one event's run.
+proof fn lemma_run_alike(
+    array: Text,
+    x: Event,
+    y: Event,
+    run: Events,
+    named: spec_fn(Text) -> bool,
+)
+    requires
+        alike(x, y),
+        listed_run(array, y, run),
+        array.len() > 0,
+        array != "_index"@,
+        array[0] != '@',
+    ensures
+        exists|mine: Events| #[trigger] listed_run(array, x, mine) && agree_on(mine, run, named),
+{
+    assert forall|i: nat| x(#[trigger] nth(array, i)) == y(nth(array, i)) by {
+        assert(nth(array, i).len() > 0);
+    }
+    if unnumbered(y, array) {
+        assert(x(nth(array, i64::MAX as nat)) == y(nth(array, i64::MAX as nat)));
+        assert(listed_run(array, x, run) && agree_on(run, run, named));
+    } else {
+        let n = choose|n: nat|
+            {
+                &&& #[trigger] values_end(y, array, n) || ends_at(y, array, n)
+                &&& if n > 0 {
+                    run == Seq::new(n, |k: int| piece(y, array, k as nat))
+                } else {
+                    run == Seq::<Event>::empty() || run == seq![y]
+                }
+            };
+        let mine = if n > 0 {
+            Seq::new(n, |k: int| piece(x, array, k as nat))
+        } else if run.len() == 0 {
+            Seq::empty()
+        } else {
+            seq![x]
+        };
+        assert(values_end(x, array, n) || ends_at(x, array, n)) by {
+            if values_end(y, array, n) {
+                assert(values_end(x, array, n));
+            } else {
+                assert forall|i: nat| has_element(x, array, i) == has_element(y, array, i) by {
+                    assert forall|rest: Text|
+                        x(#[trigger] within(array, i, rest)) == y(within(array, i, rest)) by {
+                        assert(within(array, i, rest).len() > 0);
+                    }
+                }
+                assert(ends_at(x, array, n));
+            }
+        }
+        assert(listed_run(array, x, mine));
+        assert forall|k: int, name: Text|
+            0 <= k < mine.len() && name.len() > 0 && #[trigger] named(name) implies (
+        #[trigger] mine[k])(name) == run[k](name) by {
+            if n > 0 {
+                let rest = name.skip(array.len() as int);
+                let w = within(array, k as nat, rest);
+                assert(w.len() > 0);
+                assert(x(w) == y(w));
+                assert(x(name) == y(name));
+                assert(piece(x, array, k as nat)(name) == piece(y, array, k as nat)(name));
+            } else {
+                assert(x(name) == y(name));
+            }
+        }
+        assert(agree_on(mine, run, named));
+    }
+}
+
+/// `split()` behind a flow that only took the events in another order is `split()` behind
+/// the flow as it was.
+proof fn lemma_order_absorbed(
+    g: Ground,
+    may: spec_fn(Ground, Events) -> bool,
+    array: Text,
+    named: spec_fn(Text) -> bool,
+    after: Events,
+)
+    requires
+        behind(
+            behind(shuffled(may), each_by(as_it_was())),
+            on_named(in_any_order(split_lists(array)), named),
+        )(g, after),
+        array.len() > 0,
+        array != "_index"@,
+        array[0] != '@',
+    ensures
+        behind(may, on_named(in_any_order(split_lists(array)), named))(g, after),
+{
+    let first = behind(shuffled(may), each_by(as_it_was()));
+    let stage = on_named(in_any_order(split_lists(array)), named);
+    let (b, made) = choose|b: Events, made: Events| #[trigger]
+        first(g, b) && #[trigger] stage(g, b, made) && all_alike(made, after);
+    let (b0, m0) = choose|b0: Events, m0: Events| #[trigger]
+        shuffled(may)(g, b0) && #[trigger] each_by(as_it_was())(g, b0, m0) && all_alike(m0, b);
+    let (a, order) = choose|a: Events, order: Seq<int>|
+        {
+            &&& #[trigger] may(g, a)
+            &&& #[trigger] is_order(order, a.len())
+            &&& b0 == arranged(a, order)
+        };
+    let said = choose|said: Events| #[trigger]
+        in_any_order(split_lists(array))(g, b, said) && agree_on(said, made, named);
+    let (taken, parts, given) = choose|taken: Seq<int>, parts: Events, given: Seq<int>|
+        {
+            &&& #[trigger] is_order(taken, b.len())
+            &&& split_lists(array)(g, reordered(b, taken), parts)
+            &&& #[trigger] is_order(given, parts.len())
+            &&& said == reordered(parts, given)
+        };
+    assert(m0 =~= b0);
+    let both = Seq::new(taken.len(), |i: int| order[taken[i]]);
+    assert(is_order(both, a.len()));
+    assert(all_alike(reordered(a, both), reordered(b, taken))) by {
+        assert forall|i: int| 0 <= i < both.len() implies alike(
+            #[trigger] reordered(a, both)[i],
+            reordered(b, taken)[i],
+        ) by {
+            let k = taken[i];
+            assert(alike(b0[k], b[k]));
+        }
+    }
+    lemma_split_alike(g, array, reordered(a, both), reordered(b, taken), parts, named);
+    let mine = choose|m: Events| #[trigger]
+        split_lists(array)(g, reordered(a, both), m) && agree_on(m, parts, named);
+    assert(is_order(given, mine.len()));
+    assert(in_any_order(split_lists(array))(g, a, reordered(mine, given)));
+    assert(agree_on(reordered(mine, given), after, named)) by {
+        assert forall|i: int, name: Text|
+            0 <= i < given.len() && name.len() > 0 && #[trigger] named(name) implies (
+        #[trigger] reordered(mine, given)[i])(name) == after[i](name) by {
+            let k = given[i];
+            assert(mine[k](name) == parts[k](name));
+            assert(said[i](name) == made[i](name));
+            assert(alike(made[i], after[i]));
+        }
+    }
+    assert(stage(g, a, after));
+    assert(all_alike(after, after));
+}
+
+/// The three nodes of `split()` of a list column are a flow behind its meaning.
+pub(in crate::cql) proof fn lemma_split_column(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    t: Shape,
+    may: spec_fn(Ground, Events) -> bool,
+    array: Text,
+    named: spec_fn(Text) -> bool,
+)
+    requires
+        flows(input, names, with_pieces(s, array), behind(shuffled(may), each_by(as_it_was()))),
+        t.by == any_order(),
+        s.query == t.query,
+        t.cols == split_cols(s.cols, array),
+        splittable(s.cols, array),
+        s.cols.lists.contains(list_column(array)),
+        !s.cols.lists.contains("@id"@),
+        !s.cols.numbers.contains("@id"@),
+        forall|i: int| 0 <= i < array.len() ==> array[i] != '*',
+        forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !inside(array, name),
+        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+        forall|w: World, p: means::Plan| #[trigger]
+            says_plan(j, p) && #[trigger] has_plans(w, names) ==> says_remade(p, input, array)
+                && gives_remade(w, p, array),
+    ensures
+        flows(j, names, t, behind(may, on_named(in_any_order(split_lists(array)), named))),
+{
+    let first = behind(shuffled(may), each_by(as_it_was()));
+    let stage = on_named(in_any_order(split_lists(array)), named);
+    lemma_remade_flow(j, input, names, with_pieces(s, array), t, first, array, named);
+    assert forall|g: Ground, a: Events| #[trigger] behind(first, stage)(g, a) implies behind(
+        may,
+        stage,
+    )(g, a) by {
+        lemma_order_absorbed(g, may, array, named, a);
+    }
+    lemma_weaker(j, names, t, behind(first, stage), behind(may, stage));
 }
 
 } // verus!
