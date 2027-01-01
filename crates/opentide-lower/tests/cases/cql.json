@@ -3257,6 +3257,29 @@
   "ids": []
  },
  {
+  "name": "array:append to a list that splitString made",
+  "query": "parts := splitString(field=a, by=\",\") | array:append(\"parts[]\", values=[b, \"z\"]) | v := concatArray(\"parts\", separator=\"-\") | select([v])",
+  "covers": [
+   "function::array:append",
+   "function::splitString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "a": "x,y",
+     "b": "w"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "v": "x-y-w-z"
+   }
+  ]
+ },
+ {
   "name": "split of an empty list gives the event that is kept no place",
   "query": "parts := splitString(field=a, by=\",\") | array:filter(\"parts[]\", var=p, function={p=nothing}) | split(parts) | _index=*",
   "covers": [
