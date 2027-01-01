@@ -278,23 +278,54 @@ unverified = [
 
 # A crate whose proof does not fit one job of CI (30 minutes) is proved in parts, each a job of
 # its own (`cargo xtask verify -p <crate> --part N`, scripts/ci/changes.py plans them). For each
-# such crate, the top-level modules of every part but the last, which proves the crate's root and
-# every module no part names: a module added to the crate is proved without a line here. Each
-# part's budget and time are in tests/bench/verus.toml under `<crate>:<part>`, and `cargo xtask
-# verify` checks that each module named is the crate's own and is in one part only. To rebalance,
-# move a module between the lists and record the parts' budgets and times again.
+# such crate, the modules of every part but the last, which proves the crate's root and every
+# module no part names: a module added to the crate is proved without a line here. An entry is a
+# top-level module, or one inside it (`esql::condition`, which then leaves the part that lists
+# `esql`; what is left of `esql`, and a module added to it later, stays there). Each part's budget
+# and time are in tests/bench/verus.toml under `<crate>:<part>`, and `cargo xtask verify` checks
+# that each module named is the crate's own and is in one part only. To rebalance, move a module
+# between the lists and record the parts' budgets and times again.
 [parts]
-# `opentide-lower`: 8,559 M of solver work on 31 December 2026, and growing (#5237). A part is a job
-# of its own, and a job has 30 minutes. The languages whose proofs still grow have the first four
-# parts, and the last is the rest: the languages that are done, the shared modules and the root.
+# `opentide-lower`: 10,524 M of solver work on 31 December 2026, and growing (#5237). A part is a job
+# of its own, and a job has 30 minutes. Each language whose proofs still grow, and `eql`, has a
+# part, and the last is the rest: the other languages, the shared modules and the root.
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
 # minutes (#5567, #5770, #5896); the rest was one part until #5858, and `cql`, `kql`, `spl` and
-# `yaral` were one until they took 20.
+# `yaral` were one until they took 20, then two (#5927). `esql` took 23 minutes and is two: what
+# conditions and their operands come to has a part of its own, half of the work (#5242).
 opentide-lower = [
   ["esql"],
   ["eql"],
-  ["cql", "yaral"],
-  ["kql", "spl"],
+  ["cql"],
+  ["kql"],
+  ["spl"],
+  ["yaral"],
+  [
+    "esql::among",
+    "esql::among_proof",
+    "esql::asked_proof",
+    "esql::cased",
+    "esql::cased_proof",
+    "esql::compared",
+    "esql::compared_proof",
+    "esql::compared_said",
+    "esql::condition",
+    "esql::condition_proof",
+    "esql::dates",
+    "esql::dates_proof",
+    "esql::expr",
+    "esql::expr_proof",
+    "esql::fits",
+    "esql::like_proof",
+    "esql::matched",
+    "esql::matched_proof",
+    "esql::ordered_proof",
+    "esql::same",
+    "esql::texts",
+    "esql::texts_proof",
+    "esql::unsorted_proof",
+    "esql::value",
+  ],
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
