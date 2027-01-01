@@ -1599,7 +1599,7 @@ mod tests {
             ),
             (
                 r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(dynamic))"#,
-                r##"[["x",{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}],"at":[27,84]}"##,
+                r##"[["x",{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1,"at":[27,84]}"##,
             ),
             (
                 r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(foo))"#,
