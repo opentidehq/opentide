@@ -625,11 +625,15 @@ pub proof fn check_powers()
     assert("2.0"@ =~= seq!['2', '.', '0']);
     assert("20e-1"@ =~= seq!['2', '0', 'e', '-', '1']);
     assert("1.0e+1"@ =~= seq!['1', '.', '0', 'e', '+', '1']);
-    assert(decimals(seq!['1', '.', '0', 'e', '1']) == 1 && power_read(seq!['1', '.', '0', 'e', '1']) == 1) by (compute);
+    assert(decimals(seq!['1', '.', '0', 'e', '1']) == 1 && power_read(seq!['1', '.', '0', 'e', '1'])
+        == 1) by (compute);
     assert(decimals(seq!['1', 'e', '1']) == 0 && power_read(seq!['1', 'e', '1']) == 1) by (compute);
     assert(decimals(seq!['2', '.', '0']) == 1 && power_read(seq!['2', '.', '0']) == 0) by (compute);
-    assert(decimals(seq!['2', '0', 'e', '-', '1']) == 0 && power_read(seq!['2', '0', 'e', '-', '1']) == -1) by (compute);
-    assert(decimals(seq!['1', '.', '0', 'e', '+', '1']) == 1 && power_read(seq!['1', '.', '0', 'e', '+', '1']) == 0) by (compute);
+    assert(decimals(seq!['2', '0', 'e', '-', '1']) == 0 && power_read(seq!['2', '0', 'e', '-', '1'])
+        == -1) by (compute);
+    assert(decimals(seq!['1', '.', '0', 'e', '+', '1']) == 1 && power_read(
+        seq!['1', '.', '0', 'e', '+', '1'],
+    ) == 0) by (compute);
 }
 
 /// `exactperc50(id)` of 2 and 1: "the value at the place floor(n·p), from 0, of the

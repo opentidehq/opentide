@@ -1247,14 +1247,14 @@ proof fn lemma_small_parts(a: Seq<Value>, b: Seq<Value>)
         small_numbers(b),
 {
     hide(meaning::stages::statistics::amount);
-    assert forall|i: int| 0 <= i < a.len() implies (
-    #[trigger] meaning::stages::statistics::amount(a[i]) matches Some(Value::Int(n))
-        ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+    assert forall|i: int| 0 <= i < a.len() implies (#[trigger] meaning::stages::statistics::amount(
+        a[i],
+    ) matches Some(Value::Int(n)) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
         assert((a + b)[i] == a[i]);
     }
-    assert forall|i: int| 0 <= i < b.len() implies (
-    #[trigger] meaning::stages::statistics::amount(b[i]) matches Some(Value::Int(n))
-        ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+    assert forall|i: int| 0 <= i < b.len() implies (#[trigger] meaning::stages::statistics::amount(
+        b[i],
+    ) matches Some(Value::Int(n)) ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
         assert((a + b)[a.len() + i] == b[i]);
     }
 }
