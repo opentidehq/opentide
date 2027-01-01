@@ -109,7 +109,7 @@ use crate::form::{Chosen as _, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{compares, each, one, put_in};
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, nodes::is_node, plainly, says_plan};
+use crate::made::{dressed, lemma_dressed_term, nodes::is_node, plainly, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
 use crate::words::{BoxRows, MissingKey, OnEmpty, Truth};
@@ -178,6 +178,7 @@ pub(super) open spec fn is_filter_of(
 ) -> bool {
     &&& get(bare.formal(), "field"@) == Some(formal::Json::Str("$ph."@ + name))
     &&& dressed(column.formal(), bare.formal())
+    &&& reads(column, means::Term::Field("$ph."@ + name, None))
     &&& exists|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, test)
     &&& if zero is EnumOpen {
         unmarked.formal() == one("present"@, column.formal())
@@ -588,6 +589,12 @@ impl Lowering<'_, '_> {
             proof_decl! { let ghost bare = column; }
             let column = column.at(place, &[]);
             proof_decl! { let ghost said = column; }
+            proof! {
+                assert forall|x: means::Term| #[trigger] says_term(said.formal(), x) implies x
+                    == means::Term::Field("$ph."@ + name@, None) by {
+                    lemma_dressed_term(said.formal(), bare.formal(), x);
+                }
+            }
             let test = match (zero, zero.term(self.profile)) {
                 (_, Some(value)) => {
                     proof_decl! { let ghost made = value; }
