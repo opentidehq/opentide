@@ -35,7 +35,7 @@ use crate::words::BoxRows;
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 } // verus!
 
@@ -98,7 +98,7 @@ impl Lower<'_> {
                 i <= fields@.len(),
                 *self == start,
                 start == *old(self),
-                forall|j: int| 0 <= j < i ==> !(fields@[j].name is Parameter),
+                forall|j: int| 0 <= j < i ==> !((#[trigger] fields@[j]).name is Parameter),
             decreases fields@.len() - i,
         ))]
         while i < fields.len() {
@@ -152,7 +152,7 @@ impl Lower<'_> {
                 i <= fields@.len(),
                 flags.len() == i,
                 start == *old(self),
-                forall|j: int| 0 <= j < fields@.len() ==> !(fields@[j].name is Parameter),
+                forall|j: int| 0 <= j < fields@.len() ==> !((#[trigger] fields@[j]).name is Parameter),
                 extends(start, *self),
                 start.aggs is None ==> self.carried == start.carried && self.last_cut == start.last_cut && self.env.series == start.env.series,
                 self.text@ == start.text@,
@@ -203,7 +203,7 @@ impl Lower<'_> {
             let eased = self.s.eased(placed);
             proof! {
                 assert forall|t: Told| t.text == start.text@
-                    implies named_by(t, fields@[i as int]) == label by {
+                    implies #[trigger] named_by(t, fields@[i as int]) == label by {
                     assert(title(t, fields@[i as int]) is Some);
                 }
                 lemma_flags_step(start, before, read, fields@, flags, i as nat);
