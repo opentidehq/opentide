@@ -1525,6 +1525,73 @@ proof fn lemma_leads_first(
     }
 }
 
+// A walk from a table that is given ----------------------------------------------------------
+/// Whether `start` says of a walk that starts from a plan, at a lowering `first`, no more than
+/// there is: the plan gives the start's tables with the lowering's columns, which are tidy,
+/// wherever the start's premise holds, and no `SORT` is before.
+pub(super) open spec fn is_given(first: Lower<'_>, pipe: Pipe, input: Json, start: Start) -> bool {
+    &&& start.from == 0
+    &&& first.aggs is None
+    &&& first.carried@.len() == 0
+    &&& pipe.turns().len() == 0
+    &&& pipe.most == start.most
+    &&& first.env.series == start.series
+    &&& forall|t: Told| #[trigger]
+        is_for(t, first, start) ==> {
+            let h = How { t, named: first.s.named() };
+            &&& (start.cols)(t, Seq::empty(), cols_of(first.env))
+            &&& gives(
+                input,
+                h,
+                cols_of(first.env),
+                start.series,
+                turned(Seq::empty(), (start.may)(t, Seq::empty())),
+            )
+            &&& tidy(input, h, cols_of(first.env))
+        }
+}
+
+/// A walk from a given table, before its first command.
+proof fn lemma_leads_given(
+    first: Lower<'_>,
+    start: Start,
+    steps: Seq<Step>,
+    pipe: Pipe,
+    input: Json,
+)
+    requires
+        is_given(first, pipe, input, start),
+    ensures
+        leads_by(first, start, steps, Seq::empty(), 0, first, pipe, input),
+{
+    broadcast use {lemma_extends_refl, lemma_extends_trans};
+
+    assert(pipe.turns() =~= Seq::empty());
+    assert(texts_in(first.carried@) =~= Seq::empty());
+    assert forall|t: Told| #[trigger]
+        all_ready(t, 0, steps, Seq::empty(), 0) && is_for(t, first, start) implies {
+        let h = How { t, named: first.s.named() };
+        &&& first.text@ == first.text@
+        &&& extends(first, first)
+        &&& is_steady(first, pipe.turns())
+        &&& first.env.series == is_serial(start.series, 0, steps, 0)
+        &&& pinned(t, start, steps, Seq::empty(), 0, cols_of(first.env))
+        &&& gives(
+            input,
+            h,
+            cols_of(first.env),
+            is_serial(start.series, 0, steps, 0),
+            turned(
+                pipe.turns(),
+                led_by(begins(t, start, Seq::empty()), 0, t, steps, Seq::empty(), 0),
+            ),
+        )
+        &&& tidy(input, h, cols_of(first.env))
+    } by {
+        assert(start_flags(start, Seq::empty()) =~= Seq::<bool>::empty());
+    }
+}
+
 } // verus!
 
 #[verus_verify]
@@ -1533,7 +1600,9 @@ impl Lower<'_> {
     /// given.
     ///
     /// A query of the commands that are proved, from a `FROM` of indices or a `ROW`, gives what
-    /// [`stages`](super::stages) says of each of them, one after the other.
+    /// [`stages`](super::stages) says of each of them, one after the other. So do commands that
+    /// start from a plan which is given, as a branch of a `FORK` does ([`is_given`]).
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -1541,6 +1610,11 @@ impl Lower<'_> {
                 #[trigger] leads_by(
                     *old(self), source_start(*old(self), old(pipe).most, *of), of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
                 ),
+            input matches Some(p) ==> forall|start: Start| #[trigger]
+                is_given(*old(self), *old(pipe), p.formal(), start) ==> exists|been: Seq<Been<'_>>|
+                    #[trigger] leads_by(
+                        *old(self), start, of.steps@, been, of.steps@.len(), *final(self), *final(pipe), r.formal(),
+                    ),
     )]
     pub(super) fn pipeline(&mut self, of: &Pipeline, input: Option<Plan>, pipe: &mut Pipe) -> Plan {
         let mut plan = input;
@@ -1550,12 +1624,27 @@ impl Lower<'_> {
             let ghost begun = *pipe;
             let ghost mut been: Seq<Been<'_>> = Seq::empty();
             let ghost is_mine = input is None && starts(*self, *pipe, *of);
+            let ghost given = input;
+            let ghost mut walked: Seq<Been<'_>> = Seq::empty();
+        }
+        proof! {
+            if let Some(p) = given {
+                assert forall|start: Start| #[trigger] is_given(first, begun, p.formal(), start)
+                    implies leads_by(first, start, of.steps@, walked, 0, first, begun, p.formal()) by {
+                    lemma_leads_given(first, start, of.steps@, begun, p.formal());
+                }
+            }
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= of.steps@.len(),
                 is_mine == (input is None && starts(first, begun, *of)),
-                n == 0 ==> *self == first && *pipe == begun && plan == input,
+                n == 0 ==> *self == first && *pipe == begun && plan == input && walked =~= Seq::empty(),
+                given == input,
+                given is Some ==> plan is Some && walked.len() == n && (plan matches Some(q) && forall|start: Start| #[trigger]
+                    is_given(first, begun, given->0.formal(), start) ==> leads_by(
+                        first, start, of.steps@, walked, n as nat, *self, *pipe, q.formal(),
+                    )),
                 is_mine && n > 0 ==> (plan matches Some(p) && leads_by(
                     first, source_start(first, begun.most, *of), of.steps@, been, n as nat, *self, *pipe, p.formal(),
                 )),
@@ -1620,6 +1709,19 @@ impl Lower<'_> {
                     lemma_leads_first(
                         first, begun.most, *of, been, mid, *pipe, *self, bare, placed, eased.formal(),
                     );
+                } else if given is Some {
+                    let way = choose|way: Way| #[trigger] moves(
+                        before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
+                    );
+                    let more = walked.push(Been { l: before, turns: had.turns(), input: so_far, way });
+                    assert forall|start: Start| #[trigger] is_given(first, begun, given->0.formal(), start)
+                        implies leads_by(first, start, of.steps@, more, (n + 1) as nat, *self, *pipe, eased.formal()) by {
+                        lemma_leads_on(
+                            first, start, of.steps@, walked, more, n as nat, before, had, so_far, way, mid, *pipe, *self,
+                            bare, placed, eased.formal(),
+                        );
+                    }
+                    walked = more;
                 } else if is_mine {
                     let way = choose|way: Way| #[trigger] moves(
                         before, had, so_far, *step, of.steps@.skip((n + 1) as int), way, mid, *pipe, bare,
