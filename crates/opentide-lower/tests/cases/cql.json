@@ -14024,7 +14024,9 @@
    {
     "ms": "?"
    },
-   {}
+   {
+    "ms": "?"
+   }
   ],
   "environment": {
    "boxes": {
@@ -17698,7 +17700,9 @@
    {
     "ms": "?"
    },
-   {},
+   {
+    "ms": "?"
+   },
    {}
   ],
   "environment": {
@@ -17764,7 +17768,9 @@
    {
     "ms": "?"
    },
-   {},
+   {
+    "ms": "?"
+   },
    {},
    {
     "ms": 951800400000
@@ -21616,7 +21622,7 @@
    "references": {
     "test.csv": [
      {
-      "column1": "c",
+      "column1": "b",
       "column2": "b",
       "column3": "a"
      },
@@ -21648,6 +21654,65 @@
     "field1": "c",
     "column2": "d",
     "column3": "a"
+   }
+  ]
+ },
+ {
+  "name": "match on a key that the file repeats asks which row gives its columns",
+  "query": "match(test.csv, field=field1, column=column1, include=column2) | table([field1, column2])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "field1": "c"
+    }
+   },
+   {
+    "fields": {
+     "field1": "a"
+    }
+   },
+   {
+    "fields": {
+     "field1": "z"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "test.csv": [
+     {
+      "column1": "c",
+      "column2": "first"
+     },
+     {
+      "column1": "a",
+      "column2": "only"
+     },
+     {
+      "column1": "c",
+      "column2": "last"
+     }
+    ]
+   },
+   "boxes": {
+    "match row": {
+     "else": "last"
+    }
+   }
+  },
+  "rows": [
+   {
+    "field1": "c",
+    "column2": "last"
+   },
+   {
+    "field1": "a",
+    "column2": "only"
    }
   ]
  },

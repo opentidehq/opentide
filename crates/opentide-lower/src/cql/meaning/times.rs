@@ -9,7 +9,7 @@ use opentide_semantics::dated::{Piece, day_name, month_name, parse_time, pieces,
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::date_part;
+use opentide_semantics::function::{between, date_part, length};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
@@ -26,9 +26,13 @@ use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::DatePart;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::words::TextUnit;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::{ahead, shown_at};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::fields::held_number;
 #[cfg(verus_keep_ghost)]
 use super::numbers::double;
 #[cfg(verus_keep_ghost)]
@@ -862,10 +866,116 @@ pub open spec fn dates(f: Text) -> bool {
     }
 }
 
+/// The characters that the parts of a format before its year take, where each of
+/// them takes the same of every text; none where one does not, and without a year.
+pub open spec fn before_year(ps: Seq<Piece>) -> Option<int>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        None
+    } else if ps[0] is Year {
+        Some(0int)
+    } else {
+        match (width(ps[0]), before_year(ps.skip(1))) {
+            (Some(w), Some(b)) => Some(w + b),
+            _ => None,
+        }
+    }
+}
+
+/// The characters that the parts of a format behind its year take, on the same
+/// terms.
+pub open spec fn after_year(ps: Seq<Piece>) -> Option<int>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        None
+    } else if ps.last() is Year {
+        Some(0int)
+    } else {
+        match (width(ps.last()), after_year(ps.drop_last())) {
+            (Some(w), Some(a)) => Some(w + a),
+            _ => None,
+        }
+    }
+}
+
+/// How many characters a part of a format reads, where that is one number.
+pub open spec fn width(p: Piece) -> Option<int> {
+    match p {
+        Piece::Plain(_) => Some(1int),
+        Piece::Year => Some(4int),
+        Piece::Month { short } => if short {
+            None
+        } else {
+            Some(2int)
+        },
+        Piece::Day { short } => if short {
+            None
+        } else {
+            Some(2int)
+        },
+        Piece::Hour { short } => if short {
+            None
+        } else {
+            Some(2int)
+        },
+        Piece::Minute | Piece::Second => Some(2int),
+        Piece::MonthName { short } => if short {
+            Some(3int)
+        } else {
+            None
+        },
+        Piece::Milli => Some(3int),
+        Piece::Micro => Some(6int),
+        Piece::Nano => Some(9int),
+        _ => None,
+    }
+}
+
+/// The four characters of a text where a format has its year, counted from the
+/// start, else from the end; none where the format has it at no fixed place.
+pub open spec fn written_year(ps: Seq<Piece>, s: Text) -> Option<Text> {
+    match (before_year(ps), after_year(ps)) {
+        (Some(b), _) => Some(between(s, TextUnit::Char, b, b + 4)),
+        (None, Some(a)) => {
+            let from = length(s, TextUnit::Char) - (a + 4);
+            Some(between(s, TextUnit::Char, from, from + 4))
+        },
+        _ => None,
+    }
+}
+
+/// Whether the first and the last month of a year of four digits start within
+/// 64 bits of nanoseconds: 1678 to 2261.
+pub open spec fn near_year(year: Text) -> bool {
+    &&& parse_time("%Y"@, "UTC"@, year) matches Some(at) && fits(at)
+    &&& parse_time("%Y%m"@, "UTC"@, year + "12"@) matches Some(at) && fits(at)
+}
+
+/// Whether a text that is read as no time may be a date of the format that does not
+/// fit: the format has its year at no fixed place, or the number there is a year
+/// outside 1678 to 2261.
+pub open spec fn far_year(f: Text, s: Text) -> bool {
+    match pieces(f) {
+        Some(ps) => match written_year(ps, s) {
+            Some(year) => held_number(Value::Str(year)) is Some && !near_year(year),
+            None => true,
+        },
+        None => true,
+    }
+}
+
 /// `parseTimestamp()` of a value by a pattern of Java's: a year is needed, "a
 /// pattern with another letter or without a year … the vendor guesses"
 /// (`parseTimestamp`). An offset in the pattern with a `timezone` beside it has
 /// no meaning here, nor one in an optional part, which a time may lack.
+///
+/// A date outside 64 bits of nanoseconds (before 1677 or after 2262) is the
+/// vendor's. A module's reader of times gives nothing for such a date, as for a text
+/// that is no date of the pattern, so a text that is read as no time is the vendor's
+/// too where its year is outside 1678 to 2261 (`far_year`): an invalid date of such
+/// a year is asked of the vendor with the rest.
 pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: Value) -> Option<
     Value,
 > {
@@ -891,13 +1001,13 @@ pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: 
             match zone {
                 Some(Some(zone)) => match as_text(v) {
                     Some(s) => match first_read(formats, zone, s) {
-                        // A date outside 64 bits of nanoseconds is the vendor's.
-                        Some(at) => if fits(at) {
-                            Some(epoch_millis(at))
-                        } else {
+                        Some(at) if fits(at) => Some(epoch_millis(at)),
+                        _ => if exists|i: int|
+                            0 <= i < formats.len() && far_year(#[trigger] formats[i], s) {
                             None
+                        } else {
+                            Some(Value::Missing)
                         },
-                        None => Some(Value::Missing),
                     },
                     None => Some(Value::Missing),
                 },
