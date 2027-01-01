@@ -738,6 +738,9 @@ pub(super) struct Expand {
     pub(super) limit: Option<Expr>,
     /// Whether a list may be a column that is a copy of another, whose own list is then read.
     pub(super) copied: bool,
+    /// The columns that the query shows the rows to have, by reading them before the stage or in
+    /// its lists ([`super::shown`]).
+    pub(super) shown: BTreeSet<String>,
 }
 
 /// `parse` and `parse-where`.
