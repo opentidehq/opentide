@@ -85,29 +85,6 @@ impl Lowerer<'_> {
         self.split(call, flow, at);
     }
 
-    /// Stated and not proved yet: `splitString()` to a list.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
-    #[verus_spec(
-        requires
-            crate::cql::steps::pending_holds(),
-            old(flow).told(old(self).query@, old(self).plans()),
-            staged(*old(flow)),
-            call.name@ == "splitString"@,
-        ensures
-            final(self).query == old(self).query,
-            final(self).depth == old(self).depth,
-            has_all(final(self).plans(), old(self).plans()),
-            final(flow).told(final(self).query@, final(self).plans()),
-            staged(*final(flow)),
-            exists|s: Stage|
-                (array_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
-                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
-    )]
-    fn split_list_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        self.split_list(call, flow, at);
-    }
-
     /// Stated and not proved yet: `array:sort()`.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
