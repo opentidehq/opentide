@@ -1,15 +1,19 @@
 //! KQL's calendar: the parts of a time, times moved and counted, and
 //! `format_datetime`. All in UTC, as KQL keeps them.
 #[cfg(verus_keep_ghost)]
-use super::values::{anything, bind};
+use super::values::{anything, bind, mapped, pair, real_of, year_one};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Stop};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{date, day_number, decimal, last_digits, month_days, second};
+use opentide_semantics::text::{date, day_number, decimal, fold, last_digits, month_days, second};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 verus! {
@@ -233,6 +237,77 @@ pub(in crate::kql) open spec fn of_time(t: Comes, make: spec_fn(int) -> Option<V
                 _ => anything(),
             },
     )
+}
+
+/// `now(d)` and `ago(d)`: the time of the run with a length put to it or taken from it.
+/// As measured, of a null that the row has null, and of one that the query writes the time
+/// of the run itself.
+pub(in crate::kql) open spec fn run_moved(
+    now: int,
+    op: Operation,
+    d: Comes,
+    c: Option<Value>,
+) -> Comes {
+    if c == Some(Value::Missing) {
+        just(Value::Time(now))
+    } else {
+        mapped(d, |d: Value| arithmetic(op, Value::Time(now), d))
+    }
+}
+
+/// The boundaries of a period between two times, those after the second and up to the first.
+/// Of weeks a `real`, as measured: `tostring` of 2 weeks is "2.0" and a quarter of them 0.5
+/// (`kql.json`). Kusto's analyser 12.4.1 types it as a `long`; the engine's answer wins.
+pub(in crate::kql) open spec fn boundaries(period: Text, a: int, b: int) -> Option<Value> {
+    let unit = fold(Case::Ascii, period);
+    match (period_of(unit, a), period_of(unit, b)) {
+        (Some(x), Some(y)) => Some(
+            if unit == "week"@ {
+                real_of(Value::Int(x - y))
+            } else {
+                Value::Int(x - y)
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// `datetime_diff(period, a, b)` of two values.
+pub(in crate::kql) open spec fn apart(period: Text, a: Value, b: Value) -> Comes {
+    match one(a) {
+        Value::Time(a) => of_time(just(b), |b: int| boundaries(period, a, b)),
+        Value::Missing => just(Value::Missing),
+        _ => anything(),
+    }
+}
+
+/// `datetime_diff(period, a, b)`: the first less the second, by the boundaries between them.
+/// Of two stops either: KQL has none, and a module reports the one of what it reads first.
+pub(in crate::kql) open spec fn difference(a: Comes, b: Comes, period: Text) -> Comes {
+    |r: Fate<Value>|
+        exists|x: Fate<Value>, y: Fate<Value>| #[trigger]
+            pair(a, b, x, y) && match (x, y) {
+                (Ok(x), Ok(y)) => apart(period, x, y)(r),
+                _ => r is Err && (r == x || r == y),
+            }
+}
+
+/// `datetime_part(name, t)`, of a name in small letters.
+pub(in crate::kql) open spec fn part(time: Comes, name: Text) -> Comes {
+    of_time(
+        time,
+        |at: int|
+            match part_of(name, at) {
+                Some(k) => Some(Value::Int(k)),
+                None => None,
+            },
+    )
+}
+
+/// Whether a time starts a bin of this width, where bins are counted from the year 1: it is
+/// a whole number of widths from there. "`bin(t, 7d)` is the Monday."
+pub(in crate::kql) open spec fn starts_a_bin(at: int, width: Value) -> bool {
+    at == year_one() || (width matches Value::Duration(k) && k > 0 && (at - year_one()) % k == 0)
 }
 
 } // verus!

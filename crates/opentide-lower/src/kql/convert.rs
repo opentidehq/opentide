@@ -1438,16 +1438,6 @@ fn minus_of(term: &Term) -> Option<Constant> {
     }
 }
 
-// unproved(pending #5243)
-/// The test that a term of a `bool` is, negated where asked.
-pub(super) fn negated_test(made: Term, negated: bool) -> Predicate {
-    let test = match under(made.draft(), "bool") {
-        Some(test) => Predicate::from_json(crate::form::copy(test)),
-        None => Predicate::truth(made.again()),
-    };
-    if negated { Predicate::not(test) } else { test }
-}
-
 /// The text a value is, where it is one.
 #[verus_spec(r =>
     ensures
@@ -1525,7 +1515,10 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 
 /// Whether a term is a column, a constant or the whole row, and so holds
 /// nothing else of the query.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        get(term.formal(), "const"@) is Some ==> r,
+)]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
         || under(term.draft(), "const").is_some()

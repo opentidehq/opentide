@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 
 use opentide_kql::CatalogRef;
 use opentide_semantics::canonical::get;
-use opentide_semantics::env::{Event, Scope, Tuple, as_map, taken};
-use opentide_semantics::equation::source_is;
+use opentide_semantics::env::{Crumb, Event, Scope, Site, Tuple, as_map, taken};
+use opentide_semantics::equation::{ref_is, source_is};
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::{first_in, last_in};
 use opentide_semantics::meaning::{World, reached, table};
@@ -38,21 +38,21 @@ use super::meaning::tables::{
     self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_table, on_row, own_kept,
     source, staged, step, tabled, texts_kept, workspace,
 };
-use super::meaning::{Asked, Tabled, found, kept_as};
+use super::meaning::{Asked, Tabled, found, kept_as, outside};
 use super::projected::lemma_made_columns;
 use super::staged::{
     after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
     covers_stages, fits_row, gives, gives_so, in_window, is_in, lemma_gives, lemma_placed_plan,
     moves_on, runs, sees, stands, walks_stages, works,
 };
-use super::tree::{Does, Primary, Query, Source, Stage, Stands, Tabular};
+use super::tree::{Does, Name, Of, Primary, Query, Source, Stage, Stands, Tabular};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
 use crate::form::{Plan, Term, Value as _};
-use crate::made::nodes::{lemma_map_says, map_says, pairs_say};
+use crate::made::nodes::{lemma_map_says, lemma_ref_says, map_says, pairs_say};
 use crate::made::{call_json, dressed, each, says_plan, says_term};
 use crate::made::{lemma_under, module_says};
-use crate::session::{Lowered, Refused};
+use crate::session::{Lowered, Refused, is_named, refers};
 use crate::told::applied::{
     lemma_column_there, lemma_event_row_in_order, lemma_keys, lemma_over_in_order, lemma_over_map,
     lemma_with_map,
@@ -88,8 +88,10 @@ pub(in crate::kql) open spec fn own_fields(hunting: bool) -> Map<Text, Text> {
     }
 }
 
-/// Whether a meaning is asked with what the lowering knows.
+/// Whether a meaning is asked with what the lowering knows. No table of a `let` is made yet:
+/// what is covered reads each of them once.
 pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
+    &&& k.made@.len() == 0
     &&& q.rows == k.s.follows().says().rows
     &&& q.names == names_of_query(k.names)
     &&& q.fields == own_fields(hunts(k.catalog))
@@ -135,12 +137,28 @@ pub(in crate::kql) open spec fn covers_workspace(q: Asked, name: Text) -> bool {
 }
 
 /// Whether the proof covers what a pipeline begins with.
-pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool {
-    of.is matches Primary::Named(name) && name.stands is Nothing && covers_workspace(q, name.text@)
+pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
+    decreases of,
+{
+    match of.is {
+        Primary::Named(name) => match name.stands {
+            Stands::Nothing => covers_workspace(q, name.text@),
+            Stands::Let(one) => match one.of {
+                Of::Table(value) => covers_tabular(outside(q), value),
+                _ => false,
+            },
+            _ => false,
+        },
+        Primary::Of(inner) => covers_tabular(q, inner),
+        Primary::Once(inner) => covers_tabular(q, inner),
+        _ => false,
+    }
 }
 
 /// Whether it covers a pipeline.
-pub(in crate::kql) open spec fn covers_tabular(q: Asked, of: Tabular) -> bool {
+pub(in crate::kql) open spec fn covers_tabular(q: Asked, of: Tabular) -> bool
+    decreases of,
+{
     &&& covers_source(q, *of.source)
     &&& covers_stages(q, source(q, *of.source), of.stages@, of.stages@.len())
 }
@@ -172,6 +190,26 @@ pub(in crate::kql) open spec fn walks_source(
         #![trigger knows(before, q), sees(q, w)]
         knows(before, q) && sees(q, w) && all_apart(before.s.named()) && covers_source(q, of)
             ==> makes(before, after, r, q, source(q, of))
+}
+
+/// What a `let` of a table stands for, where a pipeline begins with its name.
+pub(in crate::kql) open spec fn let_table(q: Asked, value: Tabular) -> Tabled {
+    Tabled { given: q.given, ..tabled(outside(q), value) }
+}
+
+/// What the walk of such a table promises.
+pub(in crate::kql) open spec fn walks_let_table(
+    before: Kql,
+    after: Kql,
+    r: Table,
+    value: Tabular,
+) -> bool {
+    forall|q: Asked, w: World|
+        #![trigger knows(before, q), sees(q, w)]
+        knows(before, q) && sees(q, w) && all_apart(before.s.named()) && covers_tabular(
+            outside(q),
+            value,
+        ) ==> makes(before, after, r, q, let_table(q, value))
 }
 
 /// What the walk of a pipeline does.
@@ -1006,7 +1044,13 @@ pub(in crate::kql) proof fn lemma_workspace(
 pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
     requires
         match of.is {
-            Primary::Named(n) => n.stands is Nothing ==> catalog_says(k.catalog, n.text@) is None,
+            Primary::Named(n) => match n.stands {
+                Stands::Nothing => catalog_says(k.catalog, n.text@) is None,
+                Stands::Let(one) => !(one.of is Table),
+                _ => true,
+            },
+            Primary::Of(_) => false,
+            Primary::Once(_) => false,
             _ => true,
         },
     ensures
@@ -1055,6 +1099,238 @@ pub(in crate::kql) proof fn lemma_source_placed(
         assert(makes(deeper, done, bare, q, t));
         if had_room(k, after) {
             lemma_placed_plan(r.plan.formal(), bare.plan.formal(), done.s.named(), q, t);
+        }
+    }
+}
+
+/// A pipeline that begins with a table of a `let`, or with a pipeline in parentheses.
+pub(in crate::kql) proof fn lemma_begins(k: Kql, after: Kql, r: Table, of: Source)
+    requires
+        match of.is {
+            Primary::Named(n) => n.stands matches Stands::Let(one) && one.of matches Of::Table(
+                value,
+            ) && walks_let_table(k, after, r, value),
+            Primary::Of(inner) => walks_tabular(k, after, r, inner),
+            Primary::Once(inner) => walks_tabular(k, after, r, inner),
+            _ => false,
+        },
+    ensures
+        walks_source(k, after, r, of),
+{
+    assert forall|q: Asked, w: World|
+        #![trigger knows(k, q), sees(q, w)]
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_source(q, of) implies makes(
+        k,
+        after,
+        r,
+        q,
+        source(q, of),
+    ) by {
+        if let Primary::Named(n) = of.is {
+            assert(source(q, of) == named_table(q, n));
+        }
+    }
+}
+
+/// "Every `ref` reads that table": a plan's name gives what the plan does. It has the last
+/// name that was given, and reads only those before it.
+proof fn lemma_name_gives(
+    j: formal::Json,
+    r: formal::Json,
+    name: Text,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        gives(j, named, q, t),
+        refers(r, name),
+    ensures
+        gives(r, named.push((name, j)), q, t),
+{
+    reveal(gives);
+    let more = named.push((name, j));
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(r, p) && runs(q, w, more) && bare(at) implies #[trigger] gives_so(
+        q,
+        t,
+        w,
+        p,
+        at,
+    ) by {
+        assert("plan"@ != "node"@) by {
+            reveal_strlit("node");
+            reveal_strlit("plan");
+        }
+        lemma_node(r, "ref"@, seq![("plan"@, formal::Json::Str(name))]);
+        assert(seq![("plan"@, formal::Json::Str(name))][0].0 == "plan"@);
+        lemma_ref_says(r, p);
+        ref_is(w, p, at);
+        assert(more[named.len() as int] == (name, j));
+        let deeper = w.deeper();
+        assert(runs(q, deeper, named)) by {
+            assert forall|i: int| 0 <= i < named.len() implies deeper.module.plans.contains_key(
+                (#[trigger] named[i]).0,
+            ) && says_plan(named[i].1, deeper.module.plans[named[i].0]) by {
+                assert(named[i] == more[i]);
+            }
+        }
+        assert(p matches means_as::Plan::Ref { plan } && plan == name);
+        let there = if w.module.once.contains(name) {
+            Scope::empty(Site { run: at.site.run, way: seq![Crumb::Plan(name)] })
+        } else {
+            Scope { site: at.site.at(Crumb::Plan(name)), ..at }
+        };
+        assert(bare(there));
+        assert(gives_so(q, t, deeper, w.module.plans[name], there));
+    }
+}
+
+/// What is asked outside of every row allows a plan the same.
+proof fn lemma_gives_outside(
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+)
+    requires
+        gives(j, named, outside(q), t),
+        u == (Tabled { given: u.given, ..t }),
+    ensures
+        gives(j, named, q, u),
+{
+    reveal(gives);
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        q,
+        u,
+        w,
+        p,
+        at,
+    ) by {
+        assert(runs(outside(q), w, named));
+        assert(gives_so(outside(q), t, w, p, at));
+        if let Ok(rows) = table(w, p, at) {
+            let all = bare_rows(rows);
+            assert forall|i: int| 0 <= i < all.len() implies fits_row(q, u, #[trigger] all[i]) by {
+                assert(fits_row(outside(q), t, all[i]));
+            }
+        }
+    }
+}
+
+/// One plan more has a name that none had.
+proof fn lemma_one_more_named(named: Seq<(Text, formal::Json)>, name: Text, j: formal::Json)
+    requires
+        all_apart(named),
+        !is_named(named, name),
+        name != "main"@,
+    ensures
+        all_apart(named.push((name, j))),
+{
+    let more = named.push((name, j));
+    assert forall|i: int| 0 <= i < more.len() implies (#[trigger] more[i]).0 != "main"@ by {
+        if i < named.len() {
+            assert(more[i] == named[i]);
+        }
+    }
+    assert forall|a: int, b: int| 0 <= a < b < more.len() implies (#[trigger] more[a]).0 != (
+    #[trigger] more[b]).0 by {
+        assert(more[a] == named[a]);
+        if b < named.len() {
+            assert(more[b] == named[b]);
+        }
+    }
+}
+
+/// A table gets a name for its plan, and is read by it.
+pub(in crate::kql) proof fn lemma_table_named(
+    k: Kql,
+    before: Kql,
+    was: Table,
+    after: Kql,
+    r: Table,
+    name: Text,
+    of: Tabular,
+)
+    requires
+        walks_tabular(k, before, was, of),
+        after.work == before.work,
+        after.s.follows() == before.s.follows(),
+        after.s.named() == before.s.named().push((name, was.plan.formal())),
+        after.s.large().len() >= before.s.large().len(),
+        after.s.large().len() == before.s.large().len() ==> !is_named(before.s.named(), name)
+            && name != "main"@,
+        refers(r.plan.formal(), name),
+        r == (Table { plan: r.plan, split: r.split, ..was }),
+    ensures
+        walks_tabular(k, after, r, of),
+{
+    assert forall|q: Asked, w: World|
+        #![trigger knows(k, q), sees(q, w)]
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_tabular(q, of) implies makes(
+        k,
+        after,
+        r,
+        q,
+        tabled(q, of),
+    ) by {
+        let t = tabled(q, of);
+        assert(makes(k, before, was, q, t));
+        if after.s.large().len() == k.s.large().len() {
+            assert(works(before, was, q, t));
+            if after.work < super::MOST_WORK {
+                lemma_one_more_named(before.s.named(), name, was.plan.formal());
+                assert(at_work(after, r, q, t));
+                assert(had_room(k, before));
+                lemma_name_gives(was.plan.formal(), r.plan.formal(), name, before.s.named(), q, t);
+            }
+        }
+    }
+}
+
+/// The table of a `let` is its pipeline, asked outside of every row.
+pub(in crate::kql) proof fn lemma_let_table(
+    k: Kql,
+    begun: Kql,
+    done: Kql,
+    after: Kql,
+    r: Table,
+    of: Tabular,
+)
+    requires
+        walks_tabular(begun, done, r, of),
+        begun.made@ == k.made@,
+        begun.names == k.names,
+        begun.catalog == k.catalog,
+        begun.work >= k.work,
+        begun.s.follows() == k.s.follows(),
+        begun.s.named() == k.s.named(),
+        begun.s.large().len() == k.s.large().len(),
+        after.s == done.s,
+        after.work == done.work,
+    ensures
+        walks_let_table(k, after, r, of),
+{
+    assert forall|q: Asked, w: World|
+        #![trigger knows(k, q), sees(q, w)]
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_tabular(
+            outside(q),
+            of,
+        ) implies makes(k, after, r, q, let_table(q, of)) by {
+        let (o, t, u) = (outside(q), tabled(outside(q), of), let_table(q, of));
+        assert(knows(begun, o)) by {
+            assert forall|name: Text| #[trigger]
+                (o.catalog)(name) == catalog_says(begun.catalog, name) by {
+                assert((q.catalog)(name) == catalog_says(k.catalog, name));
+            }
+        }
+        assert(sees(o, w));
+        assert(makes(begun, done, r, o, t));
+        if had_room(k, after) {
+            assert(had_room(begun, done));
+            lemma_gives_outside(r.plan.formal(), done.s.named(), q, t, u);
         }
     }
 }
@@ -1160,6 +1436,85 @@ proof fn lemma_same_project(q: Asked, was: Tabled, before: Tabled, stage: Stage)
     lemma_made_columns(q, before, stage);
 }
 
+/// Whether two tables are of the same columns.
+spec fn same_columns(a: Tabled, b: Tabled) -> bool {
+    a.columns == b.columns && a.open == b.open && a.stored == b.stored && a.given == b.given
+}
+
+/// A pipeline that begins with a `let` of a table is covered where the pipeline of the `let`
+/// and its own stages are.
+proof fn check_a_let_is_covered(q: Asked, of: Source, value: Tabular)
+    requires
+        of.is matches Primary::Named(name) && name.stands matches Stands::Let(one) && one.of
+            == Of::Table(value),
+        covers_tabular(outside(q), value),
+    ensures
+        covers_source(q, of),
+        source(q, of).may == tabled(outside(q), value).may,
+{
+    reveal_with_fuel(covers_source, 2);
+}
+
+/// The columns of a name of rows are asked of its shape, where those of its pipeline are.
+proof fn lemma_name_shape(q: Asked, name: Name)
+    requires
+        match name.stands {
+            Stands::Nothing => true,
+            Stands::Let(one) => one.of matches Of::Table(value) && same_columns(
+                tables::shapes::shape(outside(q), value),
+                tabled(outside(q), value),
+            ),
+            _ => false,
+        },
+    ensures
+        same_columns(tables::shapes::shape_named(q, name), named_table(q, name)),
+{
+}
+
+/// The columns of what a pipeline begins with are asked of its shape.
+proof fn lemma_source_shape(q: Asked, of: Source)
+    requires
+        covers_source(q, of),
+    ensures
+        same_columns(tables::shapes::shape_source(q, of), source(q, of)),
+    decreases of, 0nat,
+{
+    match of.is {
+        Primary::Named(name) => {
+            if let Stands::Let(one) = name.stands {
+                if let Of::Table(value) = one.of {
+                    lemma_pipeline_shape(outside(q), value);
+                }
+            }
+            lemma_name_shape(q, name);
+            assert(source(q, of) == named_table(q, name));
+            assert(tables::shapes::shape_source(q, of) == tables::shapes::shape_named(q, name));
+        },
+        Primary::Of(inner) => {
+            lemma_pipeline_shape(q, inner);
+            assert(source(q, of) == tabled(q, inner));
+            assert(tables::shapes::shape_source(q, of) == tables::shapes::shape(q, inner));
+        },
+        Primary::Once(inner) => {
+            lemma_pipeline_shape(q, inner);
+            assert(source(q, of) == tabled(q, inner));
+            assert(tables::shapes::shape_source(q, of) == tables::shapes::shape(q, inner));
+        },
+        _ => {},
+    }
+}
+
+/// The same of a pipeline.
+proof fn lemma_pipeline_shape(q: Asked, of: Tabular)
+    requires
+        covers_tabular(q, of),
+    ensures
+        same_columns(tables::shapes::shape(q, of), tabled(q, of)),
+    decreases of, of.stages@.len() + 1,
+{
+    lemma_staged(q, of, of.stages@.len());
+}
+
 /// What the stages make of the table is what the pipeline gives.
 proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
     requires
@@ -1171,9 +1526,10 @@ proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
         tables::shapes::shape_staged(q, of, n).open == staged(q, of, n).open,
         tables::shapes::shape_staged(q, of, n).stored == staged(q, of, n).stored,
         tables::shapes::shape_staged(q, of, n).given == staged(q, of, n).given,
-    decreases n,
+    decreases of, n,
 {
     let t = source(q, *of.source);
+    lemma_source_shape(q, *of.source);
     if n > 0 {
         let m = (n - 1) as nat;
         lemma_staged(q, of, m);
@@ -1291,6 +1647,7 @@ pub(in crate::kql) proof fn lemma_answers(
 )
     requires
         begun.level == k.level,
+        k.made@.len() == 0 ==> begun.made@.len() == 0,
         begun.catalog == k.catalog,
         begun.names == k.names,
         begun.s.named() == k.s.named(),
