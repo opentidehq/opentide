@@ -11,7 +11,8 @@
 //! order, and each order keeps the rows that no other gives.
 //!
 //! Nothing is proved here. Those that are not tested against each other are joined by
-//! `yaral::apart`, which is proved.
+//! `yaral::apart`, which is proved. What is known of the others by hand and by cases is in the
+//! row of `yaral::absent_all` of `docs/internal/proofs.md`.
 //!
 //! Verus: pending #5246
 
