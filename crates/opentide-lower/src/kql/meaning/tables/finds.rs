@@ -184,10 +184,7 @@ pub(in crate::kql) open spec fn each_called(
     f: Fate<Seq<Record>>,
 ) -> bool {
     names.len() == rows.len() && f == Ok::<Seq<Record>, Stop>(
-        Seq::new(
-            rows.len(),
-            |i: int| set_value(Map::empty(), rows[i], tag, Value::Str(names[i])),
-        ),
+        Seq::new(rows.len(), |i: int| set_value(Map::empty(), rows[i], tag, Value::Str(names[i]))),
     )
 }
 
@@ -226,10 +223,7 @@ pub(in crate::kql) open spec fn searched(
                 with_rows(before, as_read(before.stored, found))
             } else {
                 let tagged = Tabled { columns: tag_first(before.columns, "$table"@), ..before };
-                with_rows(
-                    tagged,
-                    as_read(tagged.stored, called_rows(found, "$table"@, called)),
-                )
+                with_rows(tagged, as_read(tagged.stored, called_rows(found, "$table"@, called)))
             }
         },
         _ => before,
