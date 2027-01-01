@@ -65,8 +65,9 @@ use opentide_yaral::reading::{Part, Query, Window as Matched};
 use vstd::prelude::*;
 
 use super::Lowering;
-use super::aboved::{lemma_joined_matches, rows_read};
+use super::aboved::{lemma_joined_matches, none_too_large, read_below, rows_read};
 use super::absently::lemma_whole_over;
+use super::aggs_read::leaves_none;
 use super::allowed::{
     aggregates_alone, events_allowed, first_is_free, ids_apart, lemma_events_allowed,
     lemma_rows_allowed, plain_rule, rows_allowed,
@@ -85,11 +86,14 @@ use super::fed::{
     Fed, feeds, input_right, lemma_source_stored, names_right, own_of_feds, source_right,
     source_stored,
 };
-use super::fits::{grows, input_grows, proved_in};
+use super::fits::{grows, has_counted, input_grows, proved_in};
 use super::group_row::{comes_before, in_turn, lemma_before_on, lemma_steps_before};
 use super::grouped::Aim;
-use super::grouping::{are_keys, are_said, has_bounds};
-use super::handing::{has_values, is_put, lemma_given_apart, lemma_put_placed};
+use super::grouping::{adds_bounds, are_keys, are_said, has_bounds};
+use super::handing::{lemma_all_assigned, has_values, is_put, lemma_given_apart, lemma_put_placed};
+use super::headed::{
+    groups_asked, keys_headed, lemma_headed, lemma_totals_read, names_stand_apart,
+};
 use super::joins::{events_at, may_time};
 use super::joint::{named_apart, rows_apart};
 use super::kept_once::are_kept_ids;
@@ -122,15 +126,16 @@ use super::single::{
 };
 use super::spans::Lie;
 use super::started::{
-    asks_each, is_new, joins_some, lemma_groups, lemma_named_apart, names_apart, names_plain,
-    starts_plainly,
+    asks_each, is_new, joins_some, keys_said, lemma_groups, lemma_named_apart, names_apart,
+    names_plain, outcomes_said, starts_plainly,
 };
-use super::stood::{all_given, keeps_case, plain_lines, plain_query};
+use super::stood::{all_given, assigns, keeps_case, plain_lines, plain_query};
 use super::tail::After;
 use super::tied::{
     are_chained, are_named, are_tied, fed_with, feds_made, lemma_feds_made, lemma_query_made,
     lemma_rows_read,
 };
+use super::totalled::{aims_of, arguments_ready, rows_fitted, totals_alone};
 use super::whole::{
     Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, reads_time, says_values,
 };
@@ -316,7 +321,6 @@ pub(super) open spec fn is_fed_joined(
 pub(super) ghost struct Grouped {
     /// How many of the first lines of `outcome` are an aggregate alone; none behind them is.
     pub m: int,
-    pub aims: Seq<Aim>,
 }
 
 /// Whether the end of each window is a time that fits, as the code asks of it where it adds the
@@ -388,11 +392,39 @@ spec fn groups_all(
         )
 }
 
+/// Whether what stands above the `group` can be asked of its groups (`headed::groups_asked`),
+/// whichever keys the code made of `match`.
+pub(super) open spec fn groups_all_asked(
+    steps: Steps,
+    of: Lowering,
+    last: Lowering,
+    bounds: Option<(int, super::query::WindowKind, int)>,
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    keys: Seq<(String, Term)>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+) -> bool {
+    forall|by: Seq<(String, Term)>| #[trigger]
+        are_keys(of, keys, bounds, by) && are_said(by) ==> groups_asked(
+            steps,
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            by,
+            own,
+        )
+}
+
 /// Whether each joined row reads what `match` asks of its events (`row_keys::reads_match`): of
 /// several inputs from what `aboved::rows_read` asks (`aboved::lemma_joined_matches`), of one it is
 /// asked as it is. And whether the
-/// aggregates read what the pages read of the events (`row_keys::totals_read`). That the keys do is
-/// then proved (`entire::group_reads`, [`lemma_by_keys`]).
+/// argument of each aggregate can be asked of the events of a row, and what stands above the
+/// `group` of each group. That the aggregates and the keys then read what the pages read of the
+/// events is proved ([`lemma_grouped_totals`], [`lemma_by_keys`]).
 pub(super) open spec fn is_grouped(
     g: Grouped,
     f: Given,
@@ -407,16 +439,18 @@ pub(super) open spec fn is_grouped(
 ) -> bool {
     &&& in_turn(ctx.query.outcome@, g.m)
     &&& made.by || g.m == ctx.query.outcome@.len()
+    &&& none_too_large(join.l)
     &&& join.links.len() == 1 ==> read_matches(
         Lowering { rows: false, ..made.first },
         ctx,
         w,
         at,
         own_of(f, ctx, lines, join),
-    )
+    ) && rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join))
     &&& 1 < join.links.len() ==> rows_read(f, ctx, w, at, made, lines, join)
     &&& ends_fit(ctx)
-    &&& totals_all(
+    &&& arguments_ready(steps, ctx, g.m, own_of(f, ctx, lines, join))
+    &&& groups_all_asked(
         steps,
         of.l,
         made.last,
@@ -426,8 +460,6 @@ pub(super) open spec fn is_grouped(
         w,
         at,
         made.keys,
-        made.outcomes.aggregates@ + of.counts,
-        g.aims,
         own_of(f, ctx, lines, join),
     )
 }
@@ -529,8 +561,8 @@ proof fn lemma_by_keys(
     }
 }
 
-/// What is asked of the aggregates.
-proof fn lemma_grouped_totals(
+/// What is asked of a group by itself, as `is_grouped` says it.
+proof fn lemma_grouped_rest(
     g: Grouped,
     f: Given,
     ctx: Pages,
@@ -545,6 +577,225 @@ proof fn lemma_grouped_totals(
     requires
         is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
     ensures
+        in_turn(ctx.query.outcome@, g.m),
+        none_too_large(join.l),
+        arguments_ready(steps, ctx, g.m, own_of(f, ctx, lines, join)),
+        groups_all_asked(
+            steps,
+            of.l,
+            made.last,
+            of.bounds,
+            ctx,
+            g.m,
+            w,
+            at,
+            made.keys,
+            own_of(f, ctx, lines, join),
+        ),
+{
+    hide(own_of);
+    hide(read_matches);
+    hide(rows_read);
+    hide(ends_fit);
+    hide(groups_all_asked);
+    hide(arguments_ready);
+    hide(in_turn);
+}
+
+/// Whether the aggregates of a `group` are those of the lines of `outcome` alone, in a lowering that
+/// counts nothing, by which (`below`) the joined rows are read after all else.
+spec fn totals_made(
+    steps: Steps,
+    last: Lowering,
+    below: Lowering,
+    made: Seq<Aggregate>,
+    query: Query,
+) -> bool {
+    let n = query.outcome@.len() as int;
+    &&& steps_through(steps, query.outcome@, true, true)
+    &&& made == steps.made[n].aggregates
+    &&& proved_in(steps.at[0])
+    &&& are_lines(steps.at[0], query.outcome@, true)
+    &&& leaves_none(steps.at[0])
+    &&& comes_before(steps.at[n], last)
+    &&& comes_before(last, below)
+    &&& !below.rows && !below.search
+    &&& outcomes_said(last, query)
+    &&& keys_said(last, query)
+    &&& forall|name: Text| #[trigger]
+        last.placeholders.at(name) is Some ==> assigns(query, name)
+    &&& forall|name: Text| !#[trigger] has_counted(last, name)
+}
+
+/// What the lowering of such a query says of its aggregates: they are those of the lines of
+/// `outcome` alone, and the lowering by which the joined rows are read comes after all others.
+#[verifier::spinoff_prover]
+proof fn lemma_tied_totals(
+    of: Whole,
+    made: Made,
+    query: Query,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        are_tied(of, made, query, steps, parts, lines, join),
+        made.grouped,
+        0 < made.keys.len(),
+        of.counted.len() == 0,
+        plain_lines(query),
+        are_lines(made.first, query.outcome@, true),
+    ensures
+        totals_made(
+            steps,
+            made.last,
+            read_below(made, join),
+            made.outcomes.aggregates@ + of.counts,
+            query,
+        ),
+{
+    hide(are_conditions);
+    hide(made_right);
+    hide(steps_through);
+    let n = query.outcome@.len() as int;
+    assert(made.outcomes.aggregates@ + of.counts =~= made.outcomes.aggregates@);
+    assert(steps_through(steps, query.outcome@, true, true));
+    lemma_steps_before(steps, query.outcome@, true, true, 0, n);
+    lemma_before_on(made.first, steps.at[n], made.last);
+    assert forall|name: Text| !#[trigger] has_counted(made.last, name) by {
+        if has_counted(made.last, name) {
+            assert(has_counted(join.l, name));
+        }
+    }
+    assert forall|name: Text| #[trigger] made.last.placeholders.at(name) is Some implies assigns(
+        query,
+        name,
+    ) by {
+        reveal(made_right);
+        lemma_all_assigned(
+            lines.was,
+            lines.mid,
+            lines.is,
+            query,
+            lines.lines,
+            lines.at,
+            lines.used,
+            lines.none,
+            lines.had,
+            lines.sides,
+            lines.steps,
+            lines.by,
+            name,
+        );
+    }
+}
+
+/// `headed::lemma_totals_read`, whichever keys the code made.
+#[verifier::spinoff_prover]
+proof fn lemma_totals_by(
+    steps: Steps,
+    last: Lowering,
+    below: Lowering,
+    of: Lowering,
+    bounds: (int, super::query::WindowKind, int),
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    keys: Seq<(String, Term)>,
+    made: Seq<Aggregate>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+)
+    requires
+        0 < match_by(ctx.query).len(),
+        !ctx.base.search,
+        in_turn(ctx.query.outcome@, m),
+        totals_alone(ctx.query),
+        names_stand_apart(ctx.query),
+        totals_made(steps, last, below, made, ctx.query),
+        keys_headed(keys, ctx.query),
+        rows_fitted(below, ctx, w, at, own),
+        arguments_ready(steps, ctx, m, own),
+        groups_all_asked(steps, of, last, Some(bounds), ctx, m, w, at, keys, own),
+    ensures
+        totals_all(
+            steps,
+            of,
+            last,
+            Some(bounds),
+            ctx,
+            m,
+            w,
+            at,
+            keys,
+            made,
+            aims_of(ctx.query.outcome@, m),
+            own,
+        ),
+{
+    hide(rows_fitted);
+    hide(arguments_ready);
+    hide(groups_asked);
+    hide(steps_through);
+    hide(comes_before);
+    hide(totals_read);
+    hide(adds_bounds);
+    hide(are_said);
+    hide(keys_headed);
+    hide(names_stand_apart);
+    hide(totals_alone);
+    hide(in_turn);
+    hide(are_lines);
+    hide(leaves_none);
+    hide(proved_in);
+    hide(outcomes_said);
+    hide(keys_said);
+    hide(has_counted);
+    assert forall|by: Seq<(String, Term)>| #[trigger]
+        are_keys(of, keys, Some(bounds), by) && are_said(by) implies totals_read(
+        steps,
+        last,
+        ctx,
+        m,
+        w,
+        at,
+        by,
+        made,
+        aims_of(ctx.query.outcome@, m),
+        own,
+    ) by {
+        assert(adds_bounds(of, bounds.0, bounds.1, bounds.2, keys, by));
+        assert(groups_asked(steps, last, ctx, m, w, at, by, own));
+        lemma_totals_read(steps, last, below, of, bounds, ctx, m, w, at, keys, by, made, own);
+    }
+}
+
+/// The aggregates read what the pages read of the events of each row, from what the rows fit.
+#[verifier::spinoff_prover]
+proof fn lemma_grouped_totals<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    steps: Steps<'a, 's>,
+    parts: Seq<Part>,
+    lines: Lines<'a, 's, 'p>,
+    join: Joining<'a, 's, 'p>,
+    f: Given,
+    g: Grouped,
+)
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+        rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join)),
+    ensures
         totals_all(
             steps,
             of.l,
@@ -556,14 +807,159 @@ proof fn lemma_grouped_totals(
             at,
             made.keys,
             made.outcomes.aggregates@ + of.counts,
-            g.aims,
+            aims_of(ctx.query.outcome@, g.m),
             own_of(f, ctx, lines, join),
         ),
 {
-    hide(totals_all);
+    hide(is_asked);
+    hide(is_grouped);
+    hide(are_tied);
     hide(own_of);
-    hide(read_matches);
-    hide(ends_fit);
+    hide(rows_fitted);
+    hide(arguments_ready);
+    hide(groups_all_asked);
+    hide(totals_made);
+    hide(totals_all);
+    hide(read_below);
+    hide(aims_of);
+    hide(keys_headed);
+    hide(names_stand_apart);
+    hide(totals_alone);
+    hide(in_turn);
+    let all = made.outcomes.aggregates@ + of.counts;
+    let own = own_of(f, ctx, lines, join);
+    let below = read_below(made, join);
+    lemma_totals_ready(before, of, made, j, ctx, read, asked, w, at, steps, parts, lines, join, f, g);
+    let b = of.bounds->0;
+    lemma_totals_by(steps, made.last, below, of.l, b, ctx, g.m, w, at, made.keys, all, own);
+}
+
+/// What `lemma_totals_by` asks is so where the rule is such a one.
+#[verifier::spinoff_prover]
+proof fn lemma_totals_ready<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    steps: Steps<'a, 's>,
+    parts: Seq<Part>,
+    lines: Lines<'a, 's, 'p>,
+    join: Joining<'a, 's, 'p>,
+    f: Given,
+    g: Grouped,
+)
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+        rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join)),
+    ensures
+        of.bounds == Some(of.bounds->0),
+        0 < match_by(ctx.query).len(),
+        !ctx.base.search,
+        in_turn(ctx.query.outcome@, g.m),
+        totals_alone(ctx.query),
+        names_stand_apart(ctx.query),
+        keys_headed(made.keys, ctx.query),
+        arguments_ready(steps, ctx, g.m, own_of(f, ctx, lines, join)),
+        totals_made(
+            steps,
+            made.last,
+            read_below(made, join),
+            made.outcomes.aggregates@ + of.counts,
+            ctx.query,
+        ),
+        groups_all_asked(
+            steps,
+            of.l,
+            made.last,
+            Some(of.bounds->0),
+            ctx,
+            g.m,
+            w,
+            at,
+            made.keys,
+            own_of(f, ctx, lines, join),
+        ),
+{
+    hide(is_asked);
+    hide(is_grouped);
+    hide(are_tied);
+    hide(own_of);
+    hide(rows_fitted);
+    hide(arguments_ready);
+    hide(groups_all_asked);
+    hide(totals_made);
+    hide(read_below);
+    hide(super::row_keys::keys_first);
+    hide(zeros_plain);
+    hide(zeros_typed);
+    hide(values_plain);
+    hide(values_typed);
+    hide(names_plain);
+    hide(names_apart);
+    hide(plain_lines);
+    hide(may_lack);
+    hide(groups_read);
+    hide(spans_of);
+    hide(is_of);
+    hide(keys_headed);
+    hide(names_stand_apart);
+    hide(totals_alone);
+    hide(in_turn);
+    hide(are_lines);
+    hide(starts_plainly);
+    hide(plain_query);
+    hide(ordinary_lines);
+    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
+    lemma_asked_lines(before, of, made, j, ctx, read, asked, w, at);
+    lemma_asked_keys(before, of, made, j, ctx, read, asked, w, at);
+    lemma_asked_names(before, of, made, j, ctx, read, asked, w, at);
+    lemma_grouped_rest(g, f, ctx, w, at, of, made, steps, lines, join);
+    assert(plain_lines(ctx.query)) by {
+        reveal(plain_query);
+        reveal(plain_lines);
+    }
+    lemma_tied_totals(of, made, ctx.query, steps, parts, lines, join);
+}
+
+/// What [`is_asked`] says of the names and the aggregates of `outcome`, and how the keys are named.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_names<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+)
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+    ensures
+        names_stand_apart(ctx.query),
+        totals_alone(ctx.query),
+        keys_headed(made.keys, ctx.query),
+        are_lines(made.first, ctx.query.outcome@, true),
+        of.counted.len() == 0,
+        !ctx.base.search,
+{
+    hide(is_fed_so);
+    hide(lists_plain);
+    hide(starts_plainly);
+    hide(ordinary_lines);
+    hide(names_stand_apart);
+    hide(totals_alone);
+    hide(are_lines);
+    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
+    lemma_headed(before, ctx.query, made.first, read);
 }
 
 /// Each input has a placeholder by a line of its own, as the lines of the query are.
@@ -982,7 +1378,10 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     // What `assemble` gives.
     &&& is_plan_of(of, made, j, ctx.query)
     &&& has_joins(before, of, made, ctx.query, read)
+    // `condition` counts nothing (`#e`).
+    &&& of.counted.len() == 0
     // The query.
+    &&& !ctx.base.search
     &&& may_lack(ctx.query) == Set::<Text>::empty()
     &&& groups_read(ctx.query).len() == 0
     &&& plain_query(ctx)
@@ -993,6 +1392,8 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& names_plain(ctx.query)
     &&& lists_plain(ctx.query)
     &&& names_apart(ctx.query)
+    &&& names_stand_apart(ctx.query)
+    &&& totals_alone(ctx.query)
     &&& zeros_plain(ctx)
     &&& zeros_typed(ctx)
     &&& values_plain(ctx)
@@ -1589,6 +1990,7 @@ proof fn lemma_asked_grouped<'a, 's, 'p>(
             at,
             own_of(f, ctx, lines, join),
         ),
+        rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join)),
         ends_fit(ctx),
 {
     hide(is_grouped);
@@ -1602,6 +2004,8 @@ proof fn lemma_asked_grouped<'a, 's, 'p>(
     hide(plain_query);
     hide(ordinary_lines);
     hide(own_of);
+    hide(rows_fitted);
+    hide(rows_fitted);
     hide(joins_right);
     hide(feds_made);
     hide(all_panes);
@@ -1660,7 +2064,9 @@ proof fn lemma_ends_read<'a, 's, 'p>(
             at,
             own_of(f, ctx, lines, join),
         ),
+        rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join)),
 {
+    hide(rows_fitted);
     hide(reads_match);
     hide(has_bounds);
     hide(is_grouped);
@@ -1679,7 +2085,6 @@ proof fn lemma_ends_read<'a, 's, 'p>(
     hide(are_tied);
     hide(is_fed_joined);
     hide(is_fed_lone);
-    hide(totals_read);
     hide(starts_plainly);
     hide(plain_query);
     hide(ordinary_lines);
@@ -1840,8 +2245,18 @@ proof fn lemma_grouped_asks(
         ),
         1 < join.links.len() ==> rows_read(f, ctx, w, at, made, lines, join),
         ends_fit(ctx),
+        none_too_large(join.l),
+        join.links.len() == 1 ==> rows_fitted(
+            read_below(made, join),
+            ctx,
+            w,
+            at,
+            own_of(f, ctx, lines, join),
+        ),
 {
-    hide(totals_all);
+    hide(rows_fitted);
+    hide(arguments_ready);
+    hide(groups_all_asked);
     hide(in_turn);
     hide(own_of);
     hide(read_matches);
@@ -1909,6 +2324,7 @@ proof fn lemma_grouped_rows(
             at,
             own_of(f, ctx, lines, join),
         ),
+        rows_fitted(read_below(made, join), ctx, w, at, own_of(f, ctx, lines, join)),
         ends_fit(ctx),
 {
     hide(is_grouped);
@@ -1922,6 +2338,7 @@ proof fn lemma_grouped_rows(
     hide(named_apart);
     hide(feds_made);
     hide(all_panes);
+    hide(rows_fitted);
     hide(joins_right);
     hide(plain_query);
     hide(ordinary_lines);
@@ -2124,7 +2541,23 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     lemma_ends_read(before, of, made, j, ctx, read, asked, w, at, steps, parts, lines, join, f, g);
     lemma_asked_keys(before, of, made, j, ctx, read, asked, w, at);
     lemma_windows_alike(ctx);
-    lemma_grouped_totals(g, f, ctx, w, at, of, made, steps, lines, join);
+    lemma_grouped_totals(
+        before,
+        of,
+        made,
+        j,
+        ctx,
+        read,
+        asked,
+        w,
+        at,
+        steps,
+        parts,
+        lines,
+        join,
+        f,
+        g,
+    );
     lemma_by_keys(
         steps,
         Lowering { rows: false, ..made.first },
@@ -2137,7 +2570,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         at,
         made.keys,
         made.outcomes.aggregates@ + of.counts,
-        g.aims,
+        aims_of(ctx.query.outcome@, g.m),
         own_of(f, ctx, lines, join),
     );
     let own = own_of(f, ctx, lines, join);
@@ -2161,7 +2594,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
             made.keys,
             window,
             made.outcomes,
-            g.aims,
+            aims_of(ctx.query.outcome@, g.m),
             made.filters,
             parts,
             lines,
@@ -2193,7 +2626,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         made.keys,
         window,
         made.outcomes,
-        g.aims,
+        aims_of(ctx.query.outcome@, g.m),
         made.filters,
         parts,
         lines,

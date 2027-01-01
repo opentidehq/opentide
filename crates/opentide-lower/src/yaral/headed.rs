@@ -26,7 +26,7 @@ use super::row_keys::{is_of_some, totals_read};
 use super::shown::{are_apart, columns_named, is_named, is_variable, name_in, part_in};
 use super::started::{
     has_named, in_match, is_new, keys_said, keys_told, line_assigns, lines_assign, may_name,
-    names_apart, names_field, names_first, starts_plainly, window_kept,
+    names_apart, names_field, names_first, outcomes_said, starts_plainly, window_kept,
 };
 use super::stood::assigns;
 use super::totalled::{
@@ -64,11 +64,6 @@ pub(super) open spec fn is_bound(v: Text) -> bool {
 /// Whether it is a name that no such column has, without a dot.
 pub(super) open spec fn is_own_name(v: Text) -> bool {
     is_flat(v) && !is_bound(v)
-}
-
-/// Whether the names that a lowering has for `outcome` are those that its lines assign.
-pub(super) open spec fn outcomes_said(l: Lowering, query: Query) -> bool {
-    forall|v: Text| #[trigger] l.outcomes.has(v) ==> lines_assign(query.outcome@, v)
 }
 
 /// Whether the keys that the code makes of `match` have the names of what it lists, each once.

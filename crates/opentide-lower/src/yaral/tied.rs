@@ -37,6 +37,7 @@ use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
     are_found, asks_each, is_new, joins_some, keys_said, lemma_joins_plainly, lemma_names_read,
+    outcomes_said,
     lemma_none_absent, lemma_starts, nothing_later, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
@@ -113,6 +114,9 @@ pub(super) open spec fn are_tied(
 ) -> bool {
     let n = query.outcome@.len() as int;
     &&& steps_through(steps, query.outcome@, made.by, made.grouped)
+    &&& made.by == (made.keys.len() > 0)
+    &&& made.grouped == !made.first.rows
+    &&& made.first.optional@.len() == 0
     &&& steps.at[0] == made.first
     &&& proved_in(steps.at[0])
     &&& columns_of(made.outcomes) == steps.made[n]
@@ -131,6 +135,7 @@ pub(super) open spec fn are_tied(
     &&& lines.last == join.last
     &&& zeros_put(made.last, query, lines.now, lines.last)
     &&& keys_said(made.last, query)
+    &&& outcomes_said(made.last, query)
     &&& !made.last.search
     &&& made.last.profile == lines.l.profile
     &&& join.l.placeholders == lines.mid.placeholders
@@ -139,6 +144,8 @@ pub(super) open spec fn are_tied(
     &&& are_chained(lines, join)
     &&& are_named(lines, join, query)
     &&& of.tail.len() == 0
+    &&& of.counts.len() == join.l.counts@.len()
+    &&& made.grouped ==> of.counted.len() == of.counts.len()
     &&& grows(made.last, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
 }
@@ -189,6 +196,9 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     lemma_joins_plainly(before, first, then, query, made.first, made.last, read);
     assert(keys_said(made.last, query)) by {
         assert(made.last.keys == made.first.keys);
+    }
+    assert(outcomes_said(made.last, query)) by {
+        assert(made.last.outcomes == made.first.outcomes);
     }
     let parts = choose|parts: Seq<Part>| #[trigger]
         are_conditions(
