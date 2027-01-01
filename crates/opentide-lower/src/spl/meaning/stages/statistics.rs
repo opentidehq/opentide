@@ -533,7 +533,7 @@ pub open spec fn exact_until() -> nat {
 /// The place of `exactperc` in `n` sorted values, from 0: the whole part of `n * p / 100`,
 /// where the product and the quotient are each the double nearest. Splunk: `exactperc29`,
 /// 57 and 58 of 1 to 100 are 30, 58 and 59, where `n * (p / 100)` gives one less; of 220
-/// shares and counts where these doubles and the exact quotient part, each is by this.
+/// shares and counts where this, `n * (p / 100)` and the exact quotient part, each is by this.
 pub open spec fn place_of_share(p: Value, n: nat) -> int {
     match double_of(fraction(p).0 * n, fraction(p).1) {
         Some((product, unit)) => match double_of(product, 100 * unit) {
@@ -579,7 +579,7 @@ pub open spec fn power_read(t: Text) -> int {
 
 /// How sure it is that a value is a whole number to `median`: a whole number, or a text
 /// with no more digits after the point than its power moves it by; not one with more, or
-/// with a fraction; and nobody says of a double that is whole. Splunk, of 130 texts: `1e1`,
+/// with a fraction; and nobody says of a double that is whole. Splunk, of 127 texts: `1e1`,
 /// `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and `2.0`, `20e-1`, `1.00e1` and `1.0e+1`
 /// are not.
 pub open spec fn counts_whole(x: Value) -> Option<bool> {

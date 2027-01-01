@@ -157,7 +157,7 @@ const DECIMAL: &str = r"^[+-]?(?:\d+\.?|\.(?=\d))(\d*)(?:[eE](?:\+\d+|(-?\d+)))?
 /// Whether one of some values is a number that `median` takes for one with a fraction: it has more
 /// digits after the point than its power moves it by. Splunk passes over a power with a plus.
 ///
-/// Measured on Splunk 10.6.1, of 130 texts: `1e1`, `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and
+/// Measured on Splunk 10.6.1, of 127 texts: `1e1`, `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and
 /// `2.0`, `20e-1`, `1.00e1` and `1.0e+1` are not.
 // unproved(pending #5244): it goes by a pattern.
 fn fractional(of: Term) -> Predicate {
