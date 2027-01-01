@@ -2381,7 +2381,7 @@ proof fn lemma_no_clock_cols(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, afte
 
 /// Without a time among the keys it is the table of their texts.
 #[verifier::spinoff_prover]
-proof fn lemma_no_clock(
+pub(in crate::spl) proof fn lemma_no_clock(
     me: Lowering,
     from: Table,
     to: Table,
@@ -2484,6 +2484,7 @@ proof fn lemma_all_few(
         of.does == Does::Counts(counts),
         counts.by is Some,
         !is_beside_stage(of),
+        of.name@ != "chart"@,
         reached(whole, cols, of, may),
     ensures
         all_few(whole, cols, texts_of(counts.by->0@), all_asked(counts.items@), may),
@@ -2613,9 +2614,11 @@ proof fn lemma_stats_flow(
     hide(turns_known);
     let (whole, cols) = (me.whole(), cols_of(from));
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
-    assert(keyed_groups(cols, by, asks) && counts.by is Some && !is_beside_stage(of)) by {
+    assert(keyed_groups(cols, by, asks) && counts.by is Some && !is_beside_stage(of) && of.name@
+        != "chart"@) by {
         reveal(told_stats);
-        letters!["stats" "eventstats" "streamstats"];
+        letters!["stats" "eventstats" "streamstats" "chart"];
+        assert("stats"@[0] != "chart"@[0]);
     }
     lemma_all_few(whole, cols, of, counts, may);
     let less = tables_of(whole, cols, by, asks, may);

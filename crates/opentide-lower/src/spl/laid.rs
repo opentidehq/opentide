@@ -19,6 +19,8 @@ use super::beside_seen::is_beside_stage;
 #[cfg(verus_keep_ghost)]
 use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
+use super::charted::chart_by;
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, clock_column, clocked_cols, grouped_cols, has_clock};
@@ -73,7 +75,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
         Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) => true,
-        Does::Counts(_) => of.name@ == "stats"@ || is_beside_stage(of),
+        Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "chart"@ || is_beside_stage(of),
         _ => false,
     }
 }
@@ -154,6 +156,8 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
             if of.name@ == "stats"@ {
                 stats_layout(cols, by, asks)
+            } else if of.name@ == "chart"@ {
+                stats_layout(cols, chart_by(counts), asks)
             } else {
                 beside_cols(cols, by, asks, asks.len())
             }
@@ -204,6 +208,8 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         },
         Does::Counts(_) => if of.name@ == "stats"@ {
             1
+        } else if of.name@ == "chart"@ {
+            0
         } else {
             before
         },

@@ -77,6 +77,7 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Unread if !shown_only(&of.name) => turned,
         Does::Dedup(dedup) if !dedup.keys.is_empty() => 1,
         Does::Counts(_) if of.name == "stats" => 1,
+        Does::Counts(_) if of.name == "chart" => 0,
         Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) | Does::Top(_) => 0,
         _ => before,
