@@ -1376,8 +1376,7 @@ pub(in crate::kql) open spec fn in_some_order(
 pub(in crate::kql) open spec fn around(q: Asked, t: Tabled, rows: Seq<Record>, e: Expr) -> Comes
     decreases e, 3nat, 0nat,
 {
-    |f: Fate<Value>|
-        exists|r: Record| value(#[trigger] of_members(q, t, rows, r), e)(f)
+    |f: Fate<Value>| exists|r: Record| value(#[trigger] of_members(q, t, rows, r), e)(f)
 }
 
 /// Whether `vs` are what the aggregate with this number gives a group: the
@@ -1623,29 +1622,25 @@ pub(in crate::kql) open spec fn aggregate_type(name: Text, ty: Type) -> Type {
     }
 }
 
-/// The types of the columns of an aggregate that gives several: of a column
+/// The types of the columns of an aggregate that gives a row's: of a column
 /// that it takes, its own.
 pub(in crate::kql) open spec fn several_types(t: Tabled, keys: Seq<Item>, c: Call) -> Seq<Type> {
-    if c.name@ == "percentiles"@ {
-        Seq::new((c.args@.len() - 1) as nat, |i: int| Type::Unknown)
-    } else {
-        gets_of(t, keys, c, c.args@.len()).map_values(
-            |get: Gets|
-                {
-                    let of = match get {
-                        Gets::Column(x) => Some(x),
-                        Gets::Arg(i) => column_argument(c.args@[i]),
-                    };
-                    match of {
-                        Some(x) => match found(t.columns, x) {
-                            Some(ty) => ty,
-                            None => Type::Unknown,
-                        },
+    gets_of(t, keys, c, c.args@.len()).map_values(
+        |get: Gets|
+            {
+                let of = match get {
+                    Gets::Column(x) => Some(x),
+                    Gets::Arg(i) => column_argument(c.args@[i]),
+                };
+                match of {
+                    Some(x) => match found(t.columns, x) {
+                        Some(ty) => ty,
                         None => Type::Unknown,
-                    }
-                },
-        )
-    }
+                    },
+                    None => Type::Unknown,
+                }
+            },
+    )
 }
 
 /// The types of the columns of the first `n` aggregates: of a column an
@@ -1678,7 +1673,13 @@ pub(in crate::kql) open spec fn types_given(q: Asked, t: Tabled, keys: Seq<Item>
     decreases e, 3nat, 0nat,
 {
     match e.says {
-        Says::Call(c) => if gives_several(e) {
+        Says::Call(c) => if c.name@ == "percentiles"@ {
+            // Each column has the type of one `percentile(x, p)`, as measured.
+            Seq::new(
+                (c.args@.len() - 1) as nat,
+                |i: int| aggregate_type("percentile"@, first_type(of_group(q, t, Seq::empty()), e)),
+            )
+        } else if gives_several(e) {
             several_types(t, keys, c)
         } else if is_bare(e) {
             seq![aggregate_type(c.name@, first_type(of_group(q, t, Seq::empty()), e))]

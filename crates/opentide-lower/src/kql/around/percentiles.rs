@@ -11,14 +11,16 @@ use opentide_semantics::{aggregate::percentile, function::sorted};
 use vstd::prelude::*;
 
 use super::super::grouped::{
-    Beside, Said, argument_at, ask_own, ask_says, ask_ty, ask_xs, gives_of, percent_at,
+    Beside, Said, argument_at, ask_kept, ask_own, ask_says, ask_ty, ask_xs, gives_of, percent_at,
+    result_type,
 };
 use super::super::meaning::tables::grouped::{
-    estimated, in_order, keeps, kept_rows, of_group, places, present_at, several_of, values_at,
+    aggregate_type, estimated, first_type, in_order, keeps, kept_rows, member, of_group, places,
+    present_at, several_of, types_given, values_at,
 };
 use super::super::meaning::tables::on_row;
 use super::super::meaning::tables::rows::{any_order, in_order_of};
-use super::super::meaning::{Asked, Tabled, constant, value};
+use super::super::meaning::{Asked, Tabled, constant, type_of, value};
 use super::super::tabular::asks::Which;
 use super::super::tree::{Argument, Call, Expr, Item, Says};
 use super::super::types::Type;
@@ -42,6 +44,109 @@ pub(in crate::kql) open spec fn percentile_said(c: Call, i: int) -> Option<Said>
     } else {
         None
     }
+}
+
+/// The type of one `percentile`.
+#[verifier::spinoff_prover]
+proof fn lemma_percentile_type(ty: Type)
+    ensures
+        aggregate_type("percentile"@, ty) == result_type(Which::Percentile, ty),
+{
+    reveal(aggregate_type);
+    reveal_strlit("percentile");
+    reveal_strlit("count");
+    reveal_strlit("countif");
+    reveal_strlit("dcount");
+    reveal_strlit("dcountif");
+    reveal_strlit("count_distinct");
+    reveal_strlit("count_distinctif");
+    reveal_strlit("avg");
+    reveal_strlit("avgif");
+    reveal_strlit("anyif");
+    reveal_strlit("take_anyif");
+    reveal_strlit("any");
+    reveal_strlit("take_any");
+    reveal_strlit("stdev");
+    reveal_strlit("stdevif");
+    reveal_strlit("stdevp");
+    reveal_strlit("variance");
+    reveal_strlit("varianceif");
+    reveal_strlit("variancep");
+    reveal_strlit("variancepif");
+    reveal_strlit("make_list");
+    reveal_strlit("makelist");
+    reveal_strlit("make_list_if");
+    reveal_strlit("make_set");
+    reveal_strlit("makeset");
+    reveal_strlit("make_set_if");
+    reveal_strlit("sum");
+    reveal_strlit("sumif");
+}
+
+proof fn lemma_group_first_type(q: Asked, t: Tabled, e: Expr, c: Call, x: Expr)
+    requires
+        e.says == Says::Call(c),
+        c.args@.len() >= 1,
+        c.args@[0] == Argument::Of(x),
+    ensures
+        first_type(of_group(q, t, Seq::empty()), e) == type_of(on_row(q, t, Seq::empty()), x),
+{
+    reveal(first_type);
+    assert(member(of_group(q, t, Seq::empty()), Seq::empty()) == on_row(q, t, Seq::empty()));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_percentiles_given_types(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr, c: Call)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "percentiles"@,
+    ensures
+        types_given(q, t, keys, e) == Seq::new(
+            (c.args@.len() - 1) as nat,
+            |i: int| aggregate_type("percentile"@, first_type(of_group(q, t, Seq::empty()), e)),
+        ),
+{
+    reveal(types_given);
+}
+
+/// Each column of a `percentiles` has the type that its one `percentile` has.
+pub(in crate::kql) proof fn lemma_percentiles_types(
+    q: Asked,
+    t: Tabled,
+    keys: Seq<Item>,
+    e: Expr,
+    c: Call,
+)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "percentiles"@,
+        c.args@.len() >= 1,
+    ensures
+        types_given(q, t, keys, e).len() == c.args@.len() - 1,
+        forall|i: int|
+            0 <= i < c.args@.len() - 1 && #[trigger] percentile_said(c, i) is Some ==> types_given(
+                q,
+                t,
+                keys,
+                e,
+            )[i] == result_type(Which::Percentile, ask_ty(q, t, percentile_said(c, i)->0)),
+{
+    let at = of_group(q, t, Seq::empty());
+    let ty = first_type(at, e);
+    assert forall|i: int|
+        0 <= i < c.args@.len() - 1 && #[trigger] percentile_said(
+            c,
+            i,
+        ) is Some implies aggregate_type("percentile"@, ty) == result_type(
+        Which::Percentile,
+        ask_ty(q, t, percentile_said(c, i)->0),
+    ) by {
+        let x = argument_at(c, 0)->0;
+        assert(c.args@[0] == Argument::Of(x));
+        lemma_group_first_type(q, t, e, c, x);
+        lemma_percentile_type(ty);
+    }
+    lemma_percentiles_given_types(q, t, keys, e, c);
 }
 
 /// The percentile of some values.
@@ -201,11 +306,11 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
         ) by {
             assert(ask_own(q, t, of, rows[j]));
         }
-        assert forall|j: int|
-            0 <= j < n implies #[trigger] super::super::meaning::tables::grouped::member(
-            at,
+        assert forall|j: int| 0 <= j < n implies #[trigger] member(at, rows[j]) == on_row(
+            q,
+            t,
             rows[j],
-        ) == on_row(q, t, rows[j]) by {}
+        ) by {}
     }
     assert(!(exists|j: int| 0 <= j < xs.len() && (#[trigger] xs[j]) is Err));
     lemma_all_kept(n);
@@ -232,18 +337,15 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
                     q,
                     mine.which,
                     ask_ty(q, t, mine),
-                    super::super::grouped::ask_kept(q, t, mine, turned).len(),
-                    present_at(
-                        ask_xs(q, t, mine, turned),
-                        super::super::grouped::ask_kept(q, t, mine, turned),
-                    ),
+                    ask_kept(q, t, mine, turned).len(),
+                    present_at(ask_xs(q, t, mine, turned), ask_kept(q, t, mine, turned)),
                     mine.most,
                     vals[i],
                 )
             };
         let turned = in_order_of(rows, order);
         let read = read_of_rows(q, t, mine, turned);
-        assert(super::super::grouped::ask_kept(q, t, mine, turned) == kept_rows(n, None));
+        assert(ask_kept(q, t, mine, turned) == kept_rows(n, None));
         assert(places(n).map_values(|j: int| ask_xs(q, t, mine, turned)[j]->Ok_0) =~= read);
         let theirs = present_at(ask_xs(q, t, mine, turned), kept_rows(n, None));
         assert(theirs == read.filter(there));
@@ -262,10 +364,7 @@ pub(in crate::kql) proof fn lemma_percentiles_given(
         }
     }
     assert forall|i: int| 0 <= i < vals.len() implies match c.args@[i + 1] {
-        Argument::Of(a) => match constant(
-            super::super::meaning::tables::grouped::member(q, Seq::empty()),
-            a,
-        ) {
+        Argument::Of(a) => match constant(member(q, Seq::empty()), a) {
             Some(p) => if values.len() == 0 {
                 vals[i] == Value::Missing
             } else {
