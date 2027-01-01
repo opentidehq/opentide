@@ -445,6 +445,7 @@ pub(super) fn bare(name: &str) -> String {
 #[verus_spec(r =>
     ensures
         column_of(r@) == list_column(name@),
+        r@ == name@ + seq!['[', ']'],
 )]
 pub(super) fn of_no_number(name: &str) -> String {
     let mut out = name.to_owned();

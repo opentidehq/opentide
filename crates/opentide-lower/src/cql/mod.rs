@@ -976,6 +976,7 @@ impl Columns {
     #[verus_spec(
         ensures
             final(self).layout() == flow::columns::list_in(old(self).layout(), name@),
+            final(self).kept().0 == old(self).kept().0.remove(name@ + seq!['[', ']']),
             final(self).kept().1 == old(self).kept().1,
             final(self).kept().2 == old(self).kept().2,
     )]
