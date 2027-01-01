@@ -8,9 +8,10 @@
 //! does not know) is shown and not held.
 //!
 //! The solver warns too, of a trigger it can't use and drops (`WARNING: (12,4): 'if' cannot be used
-//! in patterns.`). It names no file, only a line of what Verus sent it. So its place is that line,
-//! under the module that Verus named last, in the crate that cargo named last. The module is a hint:
-//! modules are proved side by side, and the definition with the trigger may be another module's.
+//! in patterns.`). It names no file and no crate, only a line of what Verus sent it. So its place
+//! is that line, near the module that Verus named last, and counts for [`SOLVER`], not for a crate.
+//! The module is a hint: modules are proved side by side, and the definition with the trigger may
+//! be another module's.
 //!
 //! [`Reader`] takes the output line by line, says which lines to show, and keeps the places.
 //! [`judge`] holds each crate to none, but for the crates that `xtask/verus.toml`'s `[warnings]`
@@ -26,8 +27,15 @@ use std::path::Path;
 /// as a warning is. Its other notes say how far a run is, or belong to one of these.
 const CHOSE_TRIGGERS: &str = "automatically chose triggers";
 
+/// Whose places the solver's warnings are: a run may prove several crates, and neither the solver
+/// nor what stands before its warning says which one it read.
+const SOLVER: &str = "the solver's input";
+
 /// How Verus names the module it proves.
 const VERIFYING: &str = "note: verifying module ";
+
+/// What is added where a number that is wrong fails nothing yet.
+const NOT_ENFORCED: &str = " (printed only: [warnings] enforce is false)";
 
 /// One warning at one place.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -42,7 +50,7 @@ pub struct Place {
     pub message: String,
 }
 
-/// The places with a warning, by the crate whose file it is.
+/// The places with a warning, by the crate whose file it is, or [`SOLVER`].
 pub type Places = BTreeMap<String, BTreeSet<Place>>;
 
 /// Reads a run's messages as they come.
@@ -59,8 +67,8 @@ pub struct Reader {
     places: Places,
     /// The crates cargo says were compiled with warnings.
     warned: BTreeSet<String>,
-    /// The crate that cargo compiles, and the module that Verus proves, as they were last named.
-    now: (String, String),
+    /// The module that Verus named last.
+    module: String,
 }
 
 impl Reader {
@@ -73,7 +81,7 @@ impl Reader {
             dropped: false,
             places: Places::new(),
             warned: BTreeSet::new(),
-            now: (String::new(), String::new()),
+            module: String::new(),
         }
     }
 
@@ -95,23 +103,19 @@ impl Reader {
             show.push(line.to_owned());
             return show;
         }
-        if let Some(name) = compiled(&text) {
-            self.now = (name.to_owned(), String::new());
-        } else if let Some(module) = text.strip_prefix(VERIFYING) {
+        if let Some(module) = text.strip_prefix(VERIFYING) {
             let module = module.split([',', ' ']).next().unwrap_or(module);
-            module.clone_into(&mut self.now.1);
+            module.clone_into(&mut self.module);
         } else if let Some((line, column, said)) = solver(&text) {
-            let (name, module) = self.now.clone();
-            self.places.entry(name).or_default().insert(Place {
-                file: if module.is_empty() {
-                    "in what the solver reads".to_owned()
-                } else {
-                    format!("near module {module}, in what the solver reads")
-                },
-                line,
-                column,
-                message: format!("the solver drops a trigger: {said}"),
-            });
+            self.places
+                .entry(SOLVER.to_owned())
+                .or_default()
+                .insert(Place {
+                    file: format!("near module {}", self.module),
+                    line,
+                    column,
+                    message: format!("the solver drops a trigger: {said}"),
+                });
         }
         // A `note:` below the lines of a message is a part of it. Cargo's own messages end with no
         // blank line: Verus's note on a trigger, and cargo's progress, never belong to one.
@@ -221,15 +225,6 @@ fn is_progress(text: &str) -> bool {
     })
 }
 
-/// The crate that cargo says it compiles: `   Compiling x v1.0.0 (/path)`.
-fn compiled(text: &str) -> Option<&str> {
-    let text = text.trim_start();
-    let rest = text
-        .strip_prefix("Compiling ")
-        .or_else(|| text.strip_prefix("Checking "))?;
-    rest.split_once(" v").map(|(name, _)| name)
-}
-
 /// The place and the text of a warning of the solver: `WARNING: (12,4): x`.
 fn solver(text: &str) -> Option<(usize, usize, &str)> {
     let (at, said) = text.strip_prefix("WARNING: (")?.split_once("): ")?;
@@ -264,8 +259,8 @@ fn crate_of(file: &str) -> Option<&str> {
 /// A crate has none. One with a number in `[warnings.left]` has no more than it, and, when
 /// `whole` holds it (it was proved, and not in parts), no fewer: a number that falls is written
 /// down, so that it cannot rise again unseen. A part, and a crate that was only compiled, prints
-/// some of its crate's. While `[warnings] enforce` is `false`, those crates' numbers are printed
-/// and fail nothing.
+/// some of its crate's. While `[warnings] enforce` is `false`, those crates' numbers and the
+/// places of [`SOLVER`] are printed and fail nothing.
 pub fn judge(places: &Places, allowed: &Warnings, whole: &[&str]) -> (String, bool) {
     let mut out = String::new();
     let mut passed = true;
@@ -280,12 +275,14 @@ pub fn judge(places: &Places, allowed: &Warnings, whole: &[&str]) -> (String, bo
         let count = found.len();
         let Some(&left) = allowed.left.get(name) else {
             if count > 0 {
-                passed = false;
+                let held = name != SOLVER || allowed.enforce;
+                passed &= !held;
                 let _ = writeln!(
                     out,
                     "verify: {name} has {}, and may have none: change the code rather than allow it \
-                     (.agents/skills/verus/SKILL.md, section 3)",
-                    counted(count)
+                     (.agents/skills/verus/SKILL.md, section 3){}",
+                    counted(count),
+                    if held { "" } else { NOT_ENFORCED }
                 );
                 for place in found {
                     let _ = writeln!(
@@ -315,7 +312,7 @@ pub fn judge(places: &Places, allowed: &Warnings, whole: &[&str]) -> (String, bo
             if allowed.enforce {
                 passed = false;
             } else {
-                out.push_str(" (printed only: [warnings] enforce is false)");
+                out.push_str(NOT_ENFORCED);
             }
         }
         out.push('\n');
@@ -495,9 +492,11 @@ warning: `opentide-analysis` (manifest) generated 1 warning
     }
 
     #[test]
-    fn a_trigger_that_the_solver_drops_is_a_place_of_the_module() {
+    fn a_trigger_that_the_solver_drops_is_a_place_of_no_crate() {
+        // Cargo starts crates side by side: the one it named last is not the one being proved.
         let text = "\
-    Checking opentide-lower v1.5.2 (/w/crates/opentide-lower)
+   Compiling opentide-lower v1.5.2 (/w/crates/opentide-lower)
+    Checking opentide-mir v1.5.2 (/w/crates/opentide-mir)
 note: verifying module kql::applied
 
 WARNING: (77206,8): 'if' cannot be used in patterns.
@@ -510,16 +509,27 @@ WARNING: (77206,8): 'if' cannot be used in patterns.
         let (shown, places) = read(text);
         assert_eq!(shown, text);
         let place = |module: &str| Place {
-            file: format!("near module {module}, in what the solver reads"),
+            file: format!("near module {module}"),
             line: 77206,
             column: 8,
             message: "the solver drops a trigger: 'if' cannot be used in patterns.".to_owned(),
         };
         let expected = BTreeSet::from([place("kql::applied"), place("kql::applied_plan")]);
-        assert_eq!(
-            places,
-            Places::from([("opentide-lower".to_owned(), expected)])
-        );
+        assert_eq!(places, Places::from([(SOLVER.to_owned(), expected)]));
+
+        let mut allowed = Warnings {
+            enforce: false,
+            left: BTreeMap::new(),
+        };
+        let (said, passed) = judge(&places, &allowed, &["opentide-lower"]);
+        assert!(passed);
+        assert!(said.contains("the solver's input has 2 places with a warning"));
+        assert!(said.contains("printed only"));
+        assert!(said.contains("near module kql::applied:77206:8: the solver drops a trigger"));
+        allowed.enforce = true;
+        let (said, passed) = judge(&places, &allowed, &["opentide-lower"]);
+        assert!(!passed);
+        assert!(!said.contains("printed only"));
     }
 
     #[test]
