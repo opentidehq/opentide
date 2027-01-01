@@ -10,7 +10,7 @@ use super::asks::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Aggregate, Keys, Term};
+use crate::form::{Aggregate, Constant, Keys, Term};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
@@ -25,13 +25,16 @@ use crate::kql::grouped::{
     suits_made, tells_groups, walks_calls, which_of,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::grouped::result_prefix;
+use crate::kql::meaning::tables::grouped::{in_a_name, percent_name, percent_text, result_prefix};
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::rows::number_text;
 use crate::kql::scalar::Row;
-use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Says, Stage};
+use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Of, Says, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, each, put_in};
 use crate::words::{MissingKey, OnEmpty};
+use opentide_core::duration::decimal_of;
 
 /// Whether a call that no name is given has the name of its first argument.
 #[verus_spec(r =>
@@ -146,6 +149,69 @@ fn title_of(call: &Call) -> Option<&str> {
     }
 }
 
+/// What an argument that has no name is called by its place.
+#[verus_spec(r =>
+    ensures
+        r@ == "arg_"@ + number_text(at as nat),
+)]
+fn by_place(at: u32) -> String {
+    let mut out = String::new();
+    out.push_str("arg_");
+    out.push_str(&decimal_of(u64::from(at)));
+    proof! {
+        assert(out@ =~= "arg_"@ + number_text(at as nat));
+    }
+    out
+}
+
+/// What a percentile's column has of the number that it is of: `50`, `90_5`.
+#[verus_spec(r =>
+    ensures
+        r@ == percent_text(*of, at as int),
+)]
+pub(in crate::kql) fn percent_title(of: &Expr, at: u32) -> String {
+    let says = match &of.says {
+        Says::Name(name) => match &name.stands {
+            Stands::Let(one) => match &one.of {
+                Of::Value(value) => &value.says,
+                _ => &of.says,
+            },
+            _ => &of.says,
+        },
+        _ => &of.says,
+    };
+    let Says::Literal(literal) = says else {
+        return by_place(at);
+    };
+    match &literal.value {
+        Some((Constant::Int(n), Type::Long)) => match u64::try_from(*n) {
+            Ok(n) => decimal_of(n),
+            Err(_) => by_place(at),
+        },
+        Some((Constant::Real(_), _)) => {
+            let mut out = String::new();
+            proof_decl! { let ghost all = literal.key@; }
+            proof! { assert(out@ =~= all.take(0).map_values(|c: char| in_a_name(c))); }
+            #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+                invariant
+                    it.seq() == all,
+                    out@ == all.take(it.index@ as int).map_values(|c: char| in_a_name(c)),
+            ))]
+            for c in literal.key.chars() {
+                let kept = matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9');
+                out.push(if kept { c } else { '_' });
+                proof! {
+                    assert(all.take(it.index@ + 1) =~= all.take(it.index@ as int).push(c));
+                    assert(out@ =~= all.take(it.index@ + 1).map_values(|c: char| in_a_name(c)));
+                }
+            }
+            proof! { assert(all.take(all.len() as int) =~= all); }
+            out
+        }
+        _ => by_place(at),
+    }
+}
+
 /// The column of a call of an aggregate that no name is given.
 #[verus_spec(r =>
     requires
@@ -186,6 +252,9 @@ fn called(call: &Call, of: &str) -> String {
         reveal_strlit("variancepif");
         reveal_strlit("anyif");
         reveal_strlit("take_anyif");
+        reveal_strlit("percentile");
+        reveal_strlit("any");
+        reveal_strlit("take_any");
         reveal_strlit("make_list_with_nulls");
         reveal_strlit("make_bag");
         reveal_strlit("make_bag_if");
@@ -198,7 +267,7 @@ fn called(call: &Call, of: &str) -> String {
         reveal_strlit("list_");
         reveal_strlit("_");
     }
-    if name == "take_anyif" {
+    if name == "take_anyif" || name == "take_any" {
         let titled = match call.args.first() {
             Some(Argument::Of(first)) => name_of(first).is_some(),
             _ => false,
@@ -206,10 +275,30 @@ fn called(call: &Call, of: &str) -> String {
         return if titled {
             of.to_owned()
         } else {
-            "anyif_arg0".to_owned()
+            let unnamed = if name == "take_any" {
+                "any_arg0"
+            } else {
+                "anyif_arg0"
+            };
+            unnamed.to_owned()
         };
     }
     let mut out = String::new();
+    if name == "percentile" && call.args.len() == 2 {
+        out.push_str("percentile_");
+        out.push_str(of);
+        out.push('_');
+        let percent = match &call.args[1] {
+            Argument::Of(of) => percent_title(of, 1),
+            _ => by_place(1),
+        };
+        out.push_str(&percent);
+        proof! {
+            reveal_strlit("percentile_");
+            assert(out@ =~= "percentile_"@ + of@ + "_"@ + percent_name(*call, 1));
+        }
+        return out;
+    }
     if name == "make_set" || name == "makeset" || name == "make_set_if" {
         out.push_str("set_");
     } else if name == "make_list" || name == "makelist" || name == "make_list_if" {
@@ -498,7 +587,14 @@ impl Kql<'_> {
                 let (agg, ty) = if suits(asks.which, ty) && (table.order.is_empty() || !gathers) {
                     let of = read_by(asks.which, value);
                     proof_decl! { let ghost read = of; }
-                    let agg = plainly_made(asks.which, &name, ty, of, asks.most, asks.stated);
+                    let agg = plainly_made(
+                        asks.which,
+                        &name,
+                        ty,
+                        of,
+                        (asks.most, asks.stated),
+                        asks.percent,
+                    );
                     proof! { from = read; }
                     if gathers {
                         more.lists.push(name.clone());

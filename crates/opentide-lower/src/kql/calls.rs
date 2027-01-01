@@ -1834,8 +1834,9 @@ proof fn lemma_or_else(w: World, r: Term, a: Term, b: Term, at: Scope, v: Value,
         assert(seq![u].drop_first() =~= Seq::<Value>::empty());
         lemma_kept_of_none(false);
     }
-    assert forall|i: int| 0 <= i < 2 implies worth_any(w, #[trigger] seq![a, b][i], at, all[i]) by {}
-    lemma_comes_through(w, r, f, seq![a, b], at, all, more);
+    let both = seq![a, b];
+    assert forall|i: int| 0 <= i < 2 implies worth_any(w, #[trigger] both[i], at, all[i]) by {}
+    lemma_comes_through(w, r, f, both, at, all, more);
 }
 
 /// A call of `coalesce`.

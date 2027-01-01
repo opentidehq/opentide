@@ -9,6 +9,7 @@ use super::Kql;
 use super::convert::{converted, whole_of};
 use super::scalar::{Expressed, Row};
 use super::tabular::asks::{Which, gives_type, most_of, plainly_made, rest_term};
+use super::tabular::grouped::percent_title;
 use super::tree::{Argument, Call, Expr, Says};
 use super::types::{Type, order_of};
 use crate::form::{
@@ -174,7 +175,7 @@ impl Kql<'_> {
                     "variancep" => Which::VarianceAll,
                     _ => Which::Any,
                 };
-                made_of(self.s.followed(), what, &column, first, None, &[])
+                made_of(self.s.followed(), (what, None), &column, first, None, &[])
             }
             ("make_list" | "make_set", Some(first)) => {
                 let most = match args.get(1) {
@@ -193,7 +194,7 @@ impl Kql<'_> {
                     Which::Set
                 };
                 let of = self.s.followed();
-                made_of(of, what, &column, first, most, &found.order)
+                made_of(of, (what, None), &column, first, most, &found.order)
             }
             ("percentile", first @ Some(_)) => {
                 let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
@@ -207,7 +208,7 @@ impl Kql<'_> {
                 (
                     Aggregate::new(&column, agg).estimate(None),
                     read(&column),
-                    ty,
+                    gives_type(Which::Percentile, ty),
                 )
             }
             ("arg_max" | "arg_min", Some((by, _))) => {
@@ -359,13 +360,11 @@ impl Kql<'_> {
                 }
                 for (n, arg) in args.iter().enumerate() {
                     let (of, ty) = self.term(arg, row);
-                    let title = self
-                        .title(arg, row)
-                        .unwrap_or_else(|| format!("any_arg{n}"));
-                    let title = if name == "any" {
-                        format!("any_{title}")
+                    let title = self.title(arg, row);
+                    let title = if name == "any" && (alone || title.is_some()) {
+                        format!("any_{}", title.unwrap_or_default())
                     } else {
-                        title
+                        title.unwrap_or_else(|| format!("any_arg{n}"))
                     };
                     let column = format!("agg::{}", found.aggregates.len() + 1);
                     if alone {
@@ -389,9 +388,10 @@ impl Kql<'_> {
                     .first()
                     .and_then(|a| self.title(a, row))
                     .unwrap_or_default();
-                for arg in args.iter().skip(1) {
+                let ty = gives_type(Which::Percentile, ty);
+                for (arg, place) in args.iter().skip(1).zip(1..) {
                     let p = self.term(arg, row).0;
-                    let written = self.text(arg.outer).replace('.', "_");
+                    let written = percent_title(arg, place);
                     let constant = p.as_constant();
                     let Some((p, _)) = constant.filter(|(p, _)| is_a_percentage(p)) else {
                         row.aggregates = Some(found);
@@ -428,7 +428,7 @@ impl Kql<'_> {
 // unproved(pending #5243)
 pub(super) fn made_of(
     profile: &Profile,
-    which: Which,
+    (which, percent): (Which, Option<&Constant>),
     column: &str,
     (term, ty): (Term, Type),
     most: Option<Limit<u32>>,
@@ -441,13 +441,14 @@ pub(super) fn made_of(
         | Which::Stdev
         | Which::StdevAll
         | Which::Variance
-        | Which::VarianceAll => {
+        | Which::VarianceAll
+        | Which::Percentile => {
             let (term, ty) = if ty.is_loose() {
                 (converted(profile, term, ty, Type::Real), Type::Real)
             } else {
                 (term, ty)
             };
-            let agg = plainly_made(which, column, ty, Some(term), 0, false);
+            let agg = plainly_made(which, column, ty, Some(term), (0, false), percent);
             let read = rest_term(which, ty, column).unwrap_or(read);
             (agg, read, gives_type(which, ty))
         }

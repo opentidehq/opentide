@@ -5,8 +5,10 @@
 //! number. So a key is covered where what it comes to is one value that is neither
 //! ([`only`]). Two columns of one name, which Kusto numbers apart or refuses, are not covered.
 //!
-//! Which aggregates are covered [`said`] says: those that count, `dcount`, lists, sets, sums, the
-//! least and the greatest, each with its test where its name says one. Each reads the rows of its
+//! Which aggregates are covered [`said`] says: those that count, `dcount`, lists, sets, sums, means,
+//! spreads, percentiles, the least, the greatest and any of one value, each with its test where its
+//! name says one. What a module's aggregate does not say of no value, the stage makes after the
+//! group (`ended`). Each reads the rows of its
 //! group in an order of its own, so the rows that come may have none.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -28,8 +30,8 @@ use super::frame::{asked, covered, goes_on, had_room, holds, known, walks_terms,
 use super::meaning::tables::grouped::{
     aggregate_names, aggregate_type, aggregate_types, aggregates_of, boxed_aggregate, first_name,
     first_type, gives_several, is_aggregate, key_types, keyed_plainly, keys_of, member, of_group,
-    one_name, result_prefix, stop_of, summaries, summarized, summary_columns, summary_names,
-    types_given, with_types,
+    one_name, percent_name, result_prefix, stop_of, summaries, summarized, summary_columns,
+    summary_names, types_given, with_types,
 };
 use super::meaning::tables::named::{argument_name, first_names, name_by};
 use super::meaning::tables::on_row;
@@ -163,6 +165,14 @@ pub(in crate::kql) open spec fn name_with(c: Call, of: Text) -> Text {
         } else {
             "anyif_arg0"@
         }
+    } else if c.name@ == "take_any"@ {
+        if is_titled(c) {
+            of
+        } else {
+            "any_arg0"@
+        }
+    } else if c.name@ == "percentile"@ && c.args@.len() == 2 {
+        "percentile_"@ + of + "_"@ + percent_name(c, 1)
     } else {
         result_prefix(c.name@) + of
     }
@@ -245,9 +255,11 @@ pub(in crate::kql) open spec fn covers_row(
 
 /// Whether each group has a value for an aggregate that is the mean of numbers, by how it is asked:
 /// it has a key, so there is no group of no rows, and no test. That of none is NaN, which no module
-/// writes.
+/// writes. A percentile of no value is null: a module only says that its engine estimates one, so
+/// that is of an engine that estimates nothing where there is no value.
 pub(in crate::kql) open spec fn has_values(shape: Asked, keys: Seq<Item>, e: Expr) -> bool {
-    is_mean(said(e)->0.which, read_type(shape, e)) ==> keys.len() > 0 && tested(e) is None
+    &&& is_mean(said(e)->0.which, read_type(shape, e)) ==> keys.len() > 0 && tested(e) is None
+    &&& said(e)->0.which is Percentile ==> guesses_no_null(shape.env)
 }
 
 /// Whether the proof covers a `summarize` over the rows of a table: over each that may come,
@@ -265,7 +277,8 @@ pub(in crate::kql) open spec fn covers_groups(
             == all_names(keys, aggs)[i]
     &&& forall|i: int|
         0 <= i < aggs.len() && read_of(item_value(#[trigger] aggs[i])) is Some ==> any_order(t)
-    &&& forall|i: int| 0 <= i < aggs.len() ==> has_values(shape, keys, item_value(#[trigger] aggs[i]))
+    &&& forall|i: int|
+        0 <= i < aggs.len() ==> has_values(shape, keys, item_value(#[trigger] aggs[i]))
     &&& exists|row: Record|
         fits_row(q, t, row) && #[trigger] covers_row(on_row(q, t, row), shape, keys, aggs)
     &&& forall|rows: Seq<Record>, i: int|
@@ -357,7 +370,7 @@ proof fn lemma_plain_name(t: Tabled, c: Call)
     reveal(which_of);
     letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
-        "max" "maxif" "take_any" "take_anyif" "anyif" "avg" "avgif" "stdev" "stdevif" "stdevp"
+        "max" "maxif" "any" "take_any" "take_anyif" "anyif" "avg" "avgif" "stdev" "stdevif" "stdevp"
         "variance" "varianceif" "variancep" "variancepif" "binary_all_and" "binary_all_or" "binary_all_xor"
         "percentile" "covariance" "covariancep" "covarianceif" "covariancepif"];
 }
@@ -1517,7 +1530,9 @@ proof fn lemma_counts_is(e: Expr)
     requires
         counts(e),
     ensures
-        said(e) == Some(Said { which: Which::Rows, value: None, test: None, most: 0 }),
+        said(e) == Some(
+            Said { which: Which::Rows, value: None, test: None, most: Beside::Nothing },
+        ),
         called_name(e) == Some("count_"@),
 {
     reveal(which_of);
@@ -1649,6 +1664,7 @@ proof fn check_a_value_is_covered(
         tested(e) is None,
         read_of(e) == Some(x),
         !(said(e)->0.which is Avg),
+        said(e)->0.which is Percentile ==> guesses_no_null(q.env),
         x.says matches Says::Name(name) && name.text@ == "n"@ && name.stands is Nothing,
         t.columns == seq![("n"@, Type::Long)],
         t.stored == Map::<Text, Text>::empty(),
@@ -1714,8 +1730,12 @@ proof fn check_what_a_set_asks(e: Expr, c: Call, x: Expr, p: Expr, most: Expr)
         c.args@ == seq![Argument::Of(x), Argument::Of(p), Argument::Of(most)],
         most.says matches Says::Literal(five) && five.value matches Some((Constant::Int(n), _)) && n
             == 5,
+        !(x.says is Star),
+        !(p.says is Star),
     ensures
-        said(e) == Some(Said { which: Which::Set, value: Some(x), test: Some(p), most: 5 }),
+        said(e) == Some(
+            Said { which: Which::Set, value: Some(x), test: Some(p), most: Beside::Most(5) },
+        ),
 {
     reveal(which_of);
     letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"

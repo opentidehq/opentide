@@ -45,7 +45,7 @@ mod columns;
 mod cut;
 mod distinct;
 mod expand;
-mod grouped;
+pub(super) mod grouped;
 mod join;
 mod lists;
 mod narrowed;

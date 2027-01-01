@@ -5,7 +5,7 @@
 //!
 //! Verus: pending #5243
 use opentide_semantics::canonical::get;
-use opentide_semantics::env::{Fate, Scope, Stop};
+use opentide_semantics::env::{Env, Fate, Scope, Site, Stop};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred, term};
@@ -13,7 +13,8 @@ use opentide_semantics::module as means_as;
 use opentide_semantics::number::is_finite;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, one};
-use opentide_semantics::words::{OfOne, Over};
+use opentide_semantics::words::{Method, OfOne, Over};
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 use super::super::Kql;
@@ -33,10 +34,12 @@ use super::super::tree::{Argument, Call, Expr, Item, Says};
 use super::super::types::Type;
 use super::told::is_good;
 use super::*;
-use crate::form::{Agg, Constant, Predicate, Term, Value as _};
+use crate::form::{Agg, Choice, Constant, Json, Predicate, Term, Value as _};
 use crate::kql::calls::{no_empty, passes_over, without_empty};
-use crate::made::nodes::{aggregate_json, lemma_agg_spread, lemma_aggregate_says, says_aggregate};
-use crate::made::{dressed, put_in, says, says_term};
+use crate::made::nodes::{
+    aggregate_json, lemma_agg_percentile, lemma_agg_spread, lemma_aggregate_says, says_aggregate,
+};
+use crate::made::{Reads as _, dressed, put_in, says, says_term};
 use crate::told::exact::{comes_to, may_be};
 use crate::told::outcomes::{Comes, comes, worth_any};
 use crate::told::{alike, gives as term_gives, tells};
@@ -44,13 +47,41 @@ use crate::told::{alike, gives as term_gives, tells};
 verus! {
 
 // ------------------------------------------------------------------ which calls
+/// What the number that an aggregate has beside its value says.
+pub(in crate::kql) ghost enum Beside {
+    /// It has none.
+    Nothing,
+    /// How many values a list or a set holds.
+    Most(nat),
+    /// Of how many in a hundred a percentile is.
+    Percent(Value),
+}
+
+impl Beside {
+    /// How many values it gives.
+    pub(in crate::kql) open spec fn many(self) -> nat {
+        match self {
+            Beside::Most(n) => n,
+            _ => 0,
+        }
+    }
+
+    /// Of how many in a hundred it is.
+    pub(in crate::kql) open spec fn percent(self) -> Option<Value> {
+        match self {
+            Beside::Percent(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
 /// What a call of an aggregate that is covered asks: what it gives of its values, its value and
-/// its test where it has them, and how many values it holds.
+/// its test where it has them, and the number beside them.
 pub(in crate::kql) ghost struct Said {
     pub(in crate::kql) which: Which,
     pub(in crate::kql) value: Option<Expr>,
     pub(in crate::kql) test: Option<Expr>,
-    pub(in crate::kql) most: nat,
+    pub(in crate::kql) most: Beside,
 }
 
 /// The aggregate by its name, and whether its name says that it has a test.
@@ -108,6 +139,10 @@ pub(in crate::kql) open spec fn which_of(name: Text) -> Option<(Which, bool)> {
         Some((Which::VarianceAll, true))
     } else if name == "anyif"@ || name == "take_anyif"@ {
         Some((Which::Any, true))
+    } else if name == "any"@ || name == "take_any"@ {
+        Some((Which::Any, false))
+    } else if name == "percentile"@ {
+        Some((Which::Percentile, false))
     } else {
         None
     }
@@ -127,11 +162,15 @@ pub(in crate::kql) open spec fn collects(which: Which) -> bool {
     which is List || which is Set
 }
 
-/// The argument with this number.
+/// The argument with this number, where it is an expression: `*` is none.
 pub(in crate::kql) open spec fn argument_at(c: Call, k: int) -> Option<Expr> {
     if 0 <= k < c.args@.len() {
         match c.args@[k] {
-            Argument::Of(e) => Some(e),
+            Argument::Of(e) => if e.says is Star {
+                None
+            } else {
+                Some(e)
+            },
             _ => None,
         }
     } else {
@@ -147,6 +186,31 @@ pub(in crate::kql) open spec fn limit_at(c: Call, k: int) -> Option<nat> {
             Says::Literal(literal) => match literal.value {
                 Some((Constant::Int(n), _)) => if 1 <= n <= 1048576 {
                     Some(n as nat)
+                } else {
+                    None
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// Of how many in a hundred the argument with this number says that a percentile is: a number
+/// that the query writes, from 0 to 100. The bits of a `real` from 0 are in the order of their
+/// numbers, and the last of these are those of 100.
+pub(in crate::kql) open spec fn percent_at(c: Call, k: int) -> Option<Value> {
+    match argument_at(c, k) {
+        Some(e) => match e.says {
+            Says::Literal(literal) => match literal.value {
+                Some((Constant::Int(n), _)) => if 0 <= n <= 100 {
+                    Some(Value::Int(n as int))
+                } else {
+                    None
+                },
+                Some((Constant::Real(x), _)) => if x.to_bits_spec() <= 0x4059_0000_0000_0000u64 {
+                    Some(Value::Real(x.to_bits_spec()))
                 } else {
                     None
                 },
@@ -188,15 +252,24 @@ pub(in crate::kql) open spec fn said_of(c: Call, which: Which, tests: bool) -> O
     } else {
         None
     };
-    let most = if !collects(which) {
-        Some(0nat)
+    let most = if which is Percentile {
+        match percent_at(c, few) {
+            Some(p) => Some(Beside::Percent(p)),
+            None => None,
+        }
+    } else if !collects(which) {
+        Some(Beside::Nothing)
     } else if c.args@.len() == few + 1 {
-        limit_at(c, few)
+        match limit_at(c, few) {
+            Some(n) => Some(Beside::Most(n)),
+            None => None,
+        }
     } else {
-        Some(most_held(c.name@) as nat)
+        Some(Beside::Most(most_held(c.name@) as nat))
     };
-    if (which is Rows || value is Some) && (tests ==> test is Some) && most is Some && (
-    c.args@.len() == few || (collects(which) && c.args@.len() == few + 1)) {
+    if (which is Rows || value is Some) && (tests ==> test is Some) && most is Some && ((!(
+    which is Percentile) && c.args@.len() == few) || ((collects(which) || which is Percentile)
+        && c.args@.len() == few + 1)) {
         Some(Said { which, value, test, most: most->0 })
     } else {
         None
@@ -241,7 +314,7 @@ pub(in crate::kql) open spec fn fits_type(which: Which, ty: Type) -> bool {
         Which::Rows | Which::Distinct | Which::Near => true,
         Which::List | Which::Set | Which::Any => !loose(ty),
         Which::Sum => number_type(ty) || ty == Type::Span,
-        Which::Avg => number_type(ty) || ty == Type::Time || ty == Type::Span,
+        Which::Avg | Which::Percentile => number_type(ty) || ty == Type::Time || ty == Type::Span,
         Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => number_type(ty),
         Which::Min | Which::Max => number_type(ty) || ty == Type::Time || ty == Type::Span || ty
             == Type::Str,
@@ -253,7 +326,7 @@ pub(in crate::kql) open spec fn result_type(which: Which, ty: Type) -> Type {
     match which {
         Which::Rows | Which::Distinct | Which::Near => Type::Long,
         Which::List | Which::Set => Type::Dyn,
-        Which::Sum => if ty == Type::Int {
+        Which::Sum | Which::Percentile => if ty == Type::Int {
             Type::Long
         } else {
             ty
@@ -268,15 +341,20 @@ pub(in crate::kql) open spec fn result_type(which: Which, ty: Type) -> Type {
     }
 }
 
-/// Whether it adds up what it reads.
+/// Whether it adds up what it reads, or reads it as numbers that it could.
 pub(in crate::kql) open spec fn adds(which: Which) -> bool {
     which is Sum || which is Avg || which is Stdev || which is StdevAll || which is Variance
-        || which is VarianceAll
+        || which is VarianceAll || which is Percentile
 }
 
 /// Whether it is a standard deviation or a variance.
 pub(in crate::kql) open spec fn spreads(which: Which) -> bool {
     which is Stdev || which is StdevAll || which is Variance || which is VarianceAll
+}
+
+/// Whether an engine estimates nothing of a group that has no value.
+pub(in crate::kql) open spec fn guesses_no_null(env: Env) -> bool {
+    forall|site: Site| #[trigger] (env.estimates)(site, Value::Missing) is Missing
 }
 
 /// Whether it passes over the empty texts of a column of them.
@@ -638,12 +716,7 @@ pub(super) open spec fn truth_at(q: Asked, t: Tabled, p: Expr, row: Record) -> T
 /// What a value comes to at a row, where that is one.
 pub(super) open spec fn value_at(q: Asked, t: Tabled, which: Which, x: Expr, row: Record) -> Value {
     choose|v: Value| #[trigger]
-        gives_one(
-            which,
-            type_of(on_row(q, t, Seq::empty()), x),
-            value(on_row(q, t, row), x),
-            v,
-        )
+        gives_one(which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v)
 }
 
 /// The rows that an aggregate reads, where it has a test: those that it is true of.
@@ -699,9 +772,12 @@ pub(super) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -
     )
     &&& read_of(e) matches Some(x) ==> {
         let v = value_at(q, t, said(e)->0.which, x, row);
-        gives_one(said(e)->0.which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v) && value(on_row(q, t, row), x)(
-            Ok::<Value, Stop>(v),
-        )
+        gives_one(
+            said(e)->0.which,
+            type_of(on_row(q, t, Seq::empty()), x),
+            value(on_row(q, t, row), x),
+            v,
+        ) && value(on_row(q, t, row), x)(Ok::<Value, Stop>(v))
     }
 }
 
@@ -809,10 +885,12 @@ pub(super) proof fn lemma_value_given(
         ({
             let (which, of) = (said(e)->0.which, read_of(e)->0);
             let v = value_at(q, t, which, of, here.row);
-            gives_one(which, type_of(on_row(q, t, Seq::empty()), of), value(on_row(q, t, here.row), of), v) && value(
-                on_row(q, t, here.row),
-                of,
-            )(Ok::<Value, Stop>(v))
+            gives_one(
+                which,
+                type_of(on_row(q, t, Seq::empty()), of),
+                value(on_row(q, t, here.row), of),
+                v,
+            ) && value(on_row(q, t, here.row), of)(Ok::<Value, Stop>(v))
         }),
 {
     let (which, of) = (said(e)->0.which, read_of(e)->0);
@@ -884,6 +962,8 @@ pub(in crate::kql) open spec fn agg_of(which: Which, value: Option<Term>) -> Agg
             Which::Variance => Agg::Variance(of, Over::Sample, OfOne::Zero),
             Which::VarianceAll => Agg::Variance(of, Over::Population, OfOne::Zero),
             Which::Any => Agg::Any(of),
+            // One of these says its number too: [`is_percentile`].
+            Which::Percentile => Agg::Rows,
         },
     }
 }
@@ -903,6 +983,23 @@ pub(in crate::kql) open spec fn is_most(j: formal::Json, most: nat) -> bool {
         form::count(j) == Some(c) ==> c == means_as::Choice::Set(most)
 }
 
+/// An aggregate of a module that is a percentile, by the nearest rank.
+pub(in crate::kql) open spec fn is_percentile(
+    j: formal::Json,
+    column: Text,
+    value: Option<Term>,
+    at: Option<Value>,
+) -> bool {
+    exists|p: Json, method: Choice<Method>, v: formal::Json|
+        form::a_number(opentide_mir::json(p)) == at && method.formal() == Method::Nearest.formal()
+            && #[trigger] put_in(
+            aggregate_json(column, Agg::Percentile(value->0, p, method)),
+            "estimate"@,
+            v,
+            j,
+        )
+}
+
 /// An aggregate of a module that gives what KQL's does of a value of a type that suits it.
 pub(in crate::kql) open spec fn is_base(
     j: formal::Json,
@@ -910,13 +1007,13 @@ pub(in crate::kql) open spec fn is_base(
     which: Which,
     ty: Type,
     value: Option<Term>,
-    most: nat,
+    most: Beside,
 ) -> bool {
     let base = aggregate_json(column, agg_of(which, value));
     match which {
         Which::Near => exists|v: formal::Json| #[trigger] put_in(base, "estimate"@, v, j),
         Which::List | Which::Set => exists|v: formal::Json|
-            is_most(v, most) && #[trigger] put_in(base, "max"@, v, j),
+            is_most(v, most.many()) && #[trigger] put_in(base, "max"@, v, j),
         Which::Sum => put_in(
             base,
             "empty"@,
@@ -937,6 +1034,7 @@ pub(in crate::kql) open spec fn is_base(
         } else {
             j == base
         },
+        Which::Percentile => value is Some && is_percentile(j, column, value, most.percent()),
         _ => j == base,
     }
 }
@@ -1036,7 +1134,7 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
     let s = said(e)->0;
     &&& !a.each
     &&& a.order is None
-    &&& a.estimate is Some ==> s.which is Near
+    &&& a.estimate is Some ==> s.which is Near || s.which is Percentile
     &&& match s.which {
         Which::Rows => a.agg is Count,
         Which::Distinct | Which::Near => a.agg is Distinct,
@@ -1047,6 +1145,8 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
         Which::Max => a.agg is Max,
         Which::Avg => a.agg is Avg,
         Which::Any => a.agg is Any,
+        Which::Percentile => a.agg matches means_as::Agg::Percentile(p, method) && Some(p)
+            == s.most.percent() && method == means_as::Choice::Set(Method::Nearest),
         Which::Stdev | Which::StdevAll => a.agg == means_as::Agg::Stdev(
             means_as::Choice::Set(over_of(s.which)),
             means_as::Choice::Set(OfOne::Zero),
@@ -1056,7 +1156,7 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
             means_as::Choice::Set(OfOne::Zero),
         ),
     }
-    &&& collects(s.which) ==> a.max == Some(means_as::Choice::Set(s.most)) && a.empty is None
+    &&& collects(s.which) ==> a.max == Some(means_as::Choice::Set(s.most.many())) && a.empty is None
     &&& s.which is Sum ==> a.empty == Some(
         if made_ty(made) == Type::Span {
             Value::Str("nothing"@)
@@ -1093,7 +1193,7 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
 /// What stands under the names of the aggregate alone.
 proof fn lemma_base_has(column: Text, agg: Agg)
     requires
-        agg.says().1.len() == 0 || agg is Stdev || agg is Variance,
+        agg.says().1.len() == 0 || agg is Stdev || agg is Variance || agg is Percentile,
     ensures
         ({
             let j = aggregate_json(column, agg);
@@ -1114,9 +1214,13 @@ proof fn lemma_base_has(column: Text, agg: Agg)
                 && get(j, "one"@) == Some(one.formal())
             &&& agg matches Agg::Variance(_, over, one) ==> get(j, "over"@) == Some(over.formal())
                 && get(j, "one"@) == Some(one.formal())
+            &&& agg matches Agg::Percentile(_, p, method) ==> get(j, "p"@) == Some(
+                opentide_mir::json(p),
+            ) && get(j, "method"@) == Some(method.formal())
         }),
 {
-    letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "over" "one"];
+    letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "over" "one"
+        "p" "method"];
     let j = aggregate_json(column, agg);
     let head = seq![
         ("name"@, formal::Json::Str(column)),
@@ -1133,7 +1237,7 @@ proof fn lemma_base_has(column: Text, agg: Agg)
     if agg.reads() is Some {
         crate::made::lemma_there(all, 2);
     }
-    if agg is Stdev || agg is Variance {
+    if agg is Stdev || agg is Variance || agg is Percentile {
         crate::made::lemma_there(all, 3);
         crate::made::lemma_there(all, 4);
     }
@@ -1157,7 +1261,7 @@ pub(super) proof fn lemma_agg_read(
         is_read(a, e, made),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "at" "via"
-        "written" "over" "one"];
+        "written" "over" "one" "p" "method"];
     letters!["count" "distinct" "list" "set" "sum" "min" "max" "avg" "stdev" "variance"
         "percentile" "first" "last" "any" "missing" "nothing"];
     let s = said(e)->0;
@@ -1186,7 +1290,19 @@ pub(super) proof fn lemma_agg_read(
             from,
             s.most,
         );
-    let agg = agg_of(s.which, value);
+    let agg = if s.which is Percentile {
+        let (p, method, _) = choose|p: Json, method: Choice<Method>, v: formal::Json|
+            form::a_number(opentide_mir::json(p)) == s.most.percent() && method.formal()
+                == Method::Nearest.formal() && #[trigger] put_in(
+                aggregate_json(column, Agg::Percentile(value->0, p, method)),
+                "estimate"@,
+                v,
+                base,
+            );
+        Agg::Percentile(value->0, p, method)
+    } else {
+        agg_of(s.which, value)
+    };
     lemma_base_has(column, agg);
     let first = aggregate_json(column, agg);
     assert(get(base, "name"@) == get(first, "name"@));
@@ -1204,14 +1320,28 @@ pub(super) proof fn lemma_agg_read(
         "elements"@,
     ));
     assert(get(j, "order"@) == get(bare, "order"@) && get(bare, "order"@) == get(base, "order"@));
-    assert(get(j, "over"@) == get(bare, "over"@) && get(bare, "over"@) == get(base, "over"@)
-        && get(base, "over"@) == get(first, "over"@));
+    assert(get(j, "over"@) == get(bare, "over"@) && get(bare, "over"@) == get(base, "over"@) && get(
+        base,
+        "over"@,
+    ) == get(first, "over"@));
     assert(get(j, "one"@) == get(bare, "one"@) && get(bare, "one"@) == get(base, "one"@) && get(
         base,
         "one"@,
     ) == get(first, "one"@));
     if spreads(s.which) {
         lemma_agg_spread(j, a.agg, agg.says().0, over_of(s.which), OfOne::Zero);
+    }
+    if let Agg::Percentile(_, p, method) = agg {
+        assert(get(j, "p"@) == get(bare, "p"@) && get(bare, "p"@) == get(base, "p"@) && get(
+            base,
+            "p"@,
+        ) == get(first, "p"@));
+        assert(get(j, "method"@) == get(bare, "method"@) && get(bare, "method"@) == get(
+            base,
+            "method"@,
+        ) && get(base, "method"@) == get(first, "method"@));
+        lemma_agg_percentile(j, a.agg, opentide_mir::json(p), method.formal());
+        Method::Nearest.lemma_reads();
     }
     assert(get(j, "max"@) == get(bare, "max"@) && get(bare, "max"@) == get(base, "max"@));
     assert(get(j, "empty"@) == get(bare, "empty"@) && get(bare, "empty"@) == get(base, "empty"@));

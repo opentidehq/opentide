@@ -124,7 +124,10 @@ proof fn lemma_is_word(e: Env, own: Map<Text, Text>, v: Value, s: Text)
     reveal(opentide_semantics::test::test);
     let word = Value::Str(s);
     let p = usual_test(means::Op::Eq, Case::Exact, Said::False);
-    opentide_semantics::test::lemma_compared_plain(seq![word], opentide_semantics::env::taken(e, p.elements));
+    opentide_semantics::test::lemma_compared_plain(
+        seq![word],
+        opentide_semantics::env::taken(e, p.elements),
+    );
     lemma_is_word_alone(e, own, v, s);
     let each = seq![word].map_values(|x: Value| opentide_semantics::test::compare(e, own, p, v, x));
     assert(each =~= seq![opentide_semantics::test::compare(e, own, p, v, word)]);

@@ -4,19 +4,21 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::aggregate::{aggregated, deviation, mean, summed, total, variance};
+use opentide_semantics::aggregate::{
+    aggregated, deviation, mean, percentile, summed, total, variance,
+};
 use opentide_semantics::env::{Env, Fate, Site, Stop, Table as Tuples, is_order};
 use opentide_semantics::function::{different, extreme, present};
 use opentide_semantics::module as means_as;
 use opentide_semantics::truth::Truth;
-use opentide_semantics::value::{Record, Value, one};
-use opentide_semantics::words::{OfOne, Over};
+use opentide_semantics::value::{Record, Value, key, keys, one};
+use opentide_semantics::words::{Method, OfOne, Over};
 use vstd::prelude::*;
 
 use super::super::extended::item_value;
 use super::super::meaning::tables::grouped::{
     aggregate, aggregate_type, aggregated_of, any_of_values, boxed_aggregate, estimated,
-    first_type, gives_several, in_some_order, is_aggregate, keeps, kept_rows, limit_of,
+    first_type, gives_several, in_order, in_some_order, is_aggregate, keeps, kept_rows, limit_of,
     limit_place, member, most_values, none_of, of_each_row, of_group, of_outcomes, one_value,
     or_zero, places, present_at, rows_at, stop_of, test_place, tests_at, values_at,
 };
@@ -45,7 +47,7 @@ pub(super) proof fn lemma_by_name(c: Call, which: Which, tests: bool)
         !boxed_aggregate(c.name@),
         (c.name@ == "count"@) == (which is Rows && !tests),
         (c.name@ == "countif"@) == (which is Rows && tests),
-        c.name@ != "percentile"@,
+        (c.name@ == "percentile"@) == (which is Percentile),
         said_of(c, which, tests) is Some ==> test_place(c.name@, c.args@.len()) == if tests {
             Some(before_test(which))
         } else {
@@ -70,7 +72,8 @@ pub(super) proof fn lemma_by_name(c: Call, which: Which, tests: bool)
     letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
         "max" "maxif" "avg" "avgif" "stdev" "stdevif" "stdevp" "variance" "varianceif" "variancep"
-        "variancepif" "percentile" "anyif" "take_anyif"];
+        "variancepif" "percentile" "anyif" "take_anyif" "any"
+        "take_any"];
     letters!["hll_merge" "binary_all_and" "binary_all_or" "binary_all_xor" "buildschema" "make_bag"
         "make_bag_if" "make_dictionary" "make_list_with_nulls" "hll" "hll_if" "percentilesw"
         "percentilesw_array" "tdigest" "tdigest_merge" "covariance" "covarianceif" "covariancep"
@@ -91,7 +94,7 @@ pub(super) proof fn lemma_gives_one_column(e: Expr)
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
         "max" "maxif"];
     letters!["avg" "avgif" "stdev" "stdevif" "stdevp" "variance" "varianceif" "variancep" "variancepif"
-        "take_anyif" "anyif"];
+        "take_anyif" "anyif" "percentile" "any" "take_any"];
     letters!["arg_max" "arg_min" "argmax" "argmin" "percentiles" "take_any" "any"];
 }
 
@@ -122,15 +125,15 @@ spec fn gives_of(
     ty: Type,
     many: nat,
     values: Seq<Value>,
-    most: nat,
+    most: Beside,
     v: Value,
 ) -> bool {
     match which {
         Which::Rows => v == Value::Int(many as int),
         Which::Distinct => v == Value::Int(different(values).len() as int),
         Which::Near => estimated(q, Value::Int(different(values).len() as int))(Ok(v)),
-        Which::List => v == Value::List(at_most(values, most)),
-        Which::Set => v == Value::List(at_most(different(values), most)),
+        Which::List => v == Value::List(at_most(values, most.many())),
+        Which::Set => v == Value::List(at_most(different(values), most.many())),
         Which::Sum => v == if ty == Type::Span && values.len() == 0 {
             Value::Duration(0)
         } else {
@@ -144,6 +147,14 @@ spec fn gives_of(
         Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => v == or_zero(
             spread_of(which, values),
         ),
+        Which::Percentile => if values.len() == 0 {
+            v is Missing
+        } else {
+            most.percent() is Some && estimated(
+                q,
+                percentile(in_order(values), most.percent()->0, Method::Nearest),
+            )(Ok(v))
+        },
         Which::Any => any_of_values(
             values.filter(|v: Value| v != Value::Str(Seq::empty())),
             values,
@@ -181,26 +192,17 @@ proof fn lemma_one_value(
     ty: Type,
     xs: Seq<Fate<Value>>,
     ps: Option<Seq<Fate<Truth>>>,
-    most: nat,
+    most: Beside,
     v: Value,
 )
     requires
         which_of(name) == Some((which, tests)),
         which is Rows ==> tests,
         which is Rows || fits_type(which, ty),
-        gives_of(
-            q,
-            which,
-            ty,
-            kept_rows(n, ps).len(),
-            present_at(xs, kept_rows(n, ps)),
-            most,
-            v,
-        ),
+        gives_of(q, which, ty, kept_rows(n, ps).len(), present_at(xs, kept_rows(n, ps)), most, v),
     ensures
-        one_value(q, name, n, ty, xs, ps, Some(most as int), None)(Ok(v)),
-        which is Rows ==> one_value(q, name, n, ty, xs, ps, None, None)(Ok(v)),
-        !collects(which) ==> one_value(q, name, n, ty, xs, ps, None, None)(Ok(v)),
+        one_value(q, name, n, ty, xs, ps, Some(most.many() as int), most.percent())(Ok(v)),
+        !collects(which) ==> one_value(q, name, n, ty, xs, ps, None, most.percent())(Ok(v)),
 {
     reveal(which_of);
     reveal(one_value);
@@ -209,7 +211,7 @@ proof fn lemma_one_value(
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
         "max" "maxif" "percentile"];
     letters!["avg" "avgif" "stdev" "stdevif" "stdevp" "variance" "varianceif" "variancep" "variancepif"
-        "take_anyif" "anyif"];
+        "take_anyif" "anyif" "any" "take_any"];
 }
 
 // ------------------------------------------------------------------ what the module gives
@@ -319,6 +321,7 @@ proof fn lemma_exact(
                 Seq::empty(),
             ),
         is_mean(said(e)->0.which, made_ty(made)) ==> got.len() > 0 && !(got[0] is Missing),
+        said(e)->0.which is Percentile ==> guesses_no_null(q.env),
         exact == aggregated(q.env, a, every, present(every)),
         v == exact || (a.estimate is Some && exists|site: Site| #[trigger]
             (q.env.estimates)(site, exact) == v),
@@ -343,9 +346,7 @@ proof fn lemma_exact(
     let read = present(every);
     if adds(which) {
         lemma_some_stay(every, |v: Value| !(v is Missing));
-        assert forall|i: int| 0 <= i < read.len() implies is_summed(
-            #[trigger] read[i],
-        ) by {
+        assert forall|i: int| 0 <= i < read.len() implies is_summed(#[trigger] read[i]) by {
             assert(every.contains(read[i]));
         }
         lemma_summed(read);
@@ -366,8 +367,8 @@ proof fn lemma_exact(
         } else {
             different(read)
         };
-        assert(opentide_semantics::env::taken_if(q.env, a.max) == Some(said(e)->0.most));
-        assert(exact == Value::List(at_most(values, said(e)->0.most))) by {
+        assert(opentide_semantics::env::taken_if(q.env, a.max) == Some(said(e)->0.most.many()));
+        assert(exact == Value::List(at_most(values, said(e)->0.most.many()))) by {
             if values.len() == 0 {
                 assert(values =~= Seq::empty());
             }
@@ -376,7 +377,12 @@ proof fn lemma_exact(
     if which is Any {
         lemma_any_there(got, every, ty, v);
     }
-    if which is Near {
+    if which is Percentile && read.len() > 0 {
+        assert((|a: Value, b: Value| keys(key(a), key(b))) =~= (|x: Value, y: Value|
+            keys(key(x), key(y))));
+        assert(exact == percentile(in_order(read), said(e)->0.most.percent()->0, Method::Nearest));
+    }
+    if which is Near || which is Percentile {
         let f = Ok::<Value, Stop>(v);
         if v != exact {
             let site = choose|site: Site| #[trigger] (q.env.estimates)(site, exact) == v;
@@ -510,7 +516,14 @@ proof fn lemma_extreme_of(of: Seq<Value>, greatest: bool)
 }
 
 /// The least or the greatest of texts is there.
-proof fn lemma_text_there(q: Asked, which: Which, many: nat, got: Seq<Value>, most: nat, v: Value)
+proof fn lemma_text_there(
+    q: Asked,
+    which: Which,
+    many: nat,
+    got: Seq<Value>,
+    most: Beside,
+    v: Value,
+)
     requires
         which is Min || which is Max || which is Any,
         gives_of(q, which, Type::Str, many, present(got), most, v),
@@ -739,7 +752,7 @@ proof fn lemma_gives_at(
     ty: Type,
     many: nat,
     values: Seq<Value>,
-    most: nat,
+    most: Beside,
     v: Value,
 )
     requires
@@ -770,7 +783,7 @@ proof fn lemma_limit(at: Asked, e: Expr, c: Call)
         e.says == Says::Call(c),
     ensures
         limit_of(at, c) == if collects(said(e)->0.which) {
-            Some(said(e)->0.most as int)
+            Some(said(e)->0.most.many() as int)
         } else {
             None
         },
@@ -843,6 +856,42 @@ proof fn lemma_counts_all(at: Asked, e: Expr, c: Call, v: Value)
 {
 }
 
+/// Of how many in a hundred the meaning says that a call's percentile is.
+spec fn percent_in(at: Asked, c: Call) -> Option<Value> {
+    if c.name@ == "percentile"@ && c.args@.len() == 2 {
+        match c.args@[1] {
+            Argument::Of(a) => constant(member(at, Seq::empty()), a),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// It is what the query writes there.
+proof fn lemma_percent(at: Asked, e: Expr, c: Call)
+    requires
+        said(e) is Some,
+        e.says == Says::Call(c),
+    ensures
+        percent_in(at, c) == said(e)->0.most.percent(),
+{
+    lemma_is_call(e);
+    let (which, tests) = which_of(c.name@)->0;
+    lemma_by_name(c, which, tests);
+    if which is Percentile {
+        assert(!tests) by {
+            reveal(which_of);
+            letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif"
+                "make_list" "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum"
+                "sumif" "min" "minif" "max" "maxif" "avg" "avgif" "stdev" "stdevif" "stdevp"
+                "variance" "varianceif" "variancep" "variancepif" "percentile" "anyif"
+                "take_anyif" "any" "take_any"];
+        }
+        assert(percent_at(c, 1) is Some);
+    }
+}
+
 /// Any other gives what it does of the outcomes at each row.
 proof fn lemma_gives_of_each(
     at: Asked,
@@ -855,7 +904,6 @@ proof fn lemma_gives_of_each(
     requires
         e.says == Says::Call(c),
         c.name@ != "count"@,
-        c.name@ != "percentile"@,
         !boxed_aggregate(c.name@),
         at.group matches Some(rows) && of_each_row(rows.len(), xs, ps) && aggregated_of(
             at,
@@ -864,7 +912,7 @@ proof fn lemma_gives_of_each(
             c.name@ != "countif"@,
             test_place(c.name@, c.args@.len()),
             limit_of(at, c),
-            None,
+            percent_in(at, c),
             xs,
             ps,
             f,
@@ -886,11 +934,12 @@ proof fn lemma_by_type(
     xs: Seq<Fate<Value>>,
     ps: Option<Seq<Fate<Truth>>>,
     limit: Option<int>,
+    p: Option<Value>,
 )
     requires
         e.says == Says::Call(c),
     ensures
-        of_outcomes(at, e, n, xs, ps, limit, None) == one_value(
+        of_outcomes(at, e, n, xs, ps, limit, p) == one_value(
             at,
             c.name@,
             n,
@@ -898,7 +947,7 @@ proof fn lemma_by_type(
             xs,
             ps,
             limit,
-            None,
+            p,
         ),
 {
     reveal(of_outcomes);
@@ -913,6 +962,7 @@ proof fn lemma_gives_told(
     n: nat,
     tests: Option<int>,
     limit: Option<int>,
+    p: Option<Value>,
     xs: Seq<Fate<Value>>,
     ps: Seq<Fate<Truth>>,
     v: Value,
@@ -939,10 +989,10 @@ proof fn lemma_gives_told(
                 None
             },
             limit,
-            None,
+            p,
         )(Ok(v)),
     ensures
-        aggregated_of(at, e, n, c.name@ != "countif"@, tests, limit, None, xs, ps, Ok(v)),
+        aggregated_of(at, e, n, c.name@ != "countif"@, tests, limit, p, xs, ps, Ok(v)),
 {
     hide(stop_of);
     reveal(values_at);
@@ -977,7 +1027,7 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
             xs_of(q, t, e, rows),
             told_ps(q, t, e, rows),
             limit_of(of_group(q, t, rows), c),
-            None,
+            percent_in(of_group(q, t, rows), c),
         )(Ok(v)),
 {
     let at = of_group(q, t, rows);
@@ -989,6 +1039,7 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
     let (which, tests) = which_of(c.name@)->0;
     lemma_by_name(c, which, tests);
     lemma_limit(at, e, c);
+    lemma_percent(at, e, c);
     lemma_first_type(q, t, e, rows);
     let (many, values) = (kept_rows(n, told).len(), present_at(xs, kept_rows(n, told)));
     lemma_gives_at(q, at, which, reads_ty(q, t, e), many, values, s.most, v);
@@ -1033,10 +1084,11 @@ proof fn lemma_aggregate_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, 
         } else {
             let (xs, ps) = (xs_of(q, t, e, rows), ps_of(q, t, e, rows));
             let asks = test_place(c.name@, c.args@.len());
+            let p = percent_in(at, c);
             lemma_outcomes(q, t, e, c, rows);
             lemma_one_gives(q, t, e, c, rows, v);
-            lemma_by_type(at, e, c, n, xs, told_ps(q, t, e, rows), limit_of(at, c));
-            lemma_gives_told(at, e, c, n, asks, limit_of(at, c), xs, ps, v);
+            lemma_by_type(at, e, c, n, xs, told_ps(q, t, e, rows), limit_of(at, c), p);
+            lemma_gives_told(at, e, c, n, asks, limit_of(at, c), p, xs, ps, v);
             lemma_gives_of_each(at, e, c, xs, ps, Ok(v));
         }
     }
@@ -1076,6 +1128,7 @@ pub(super) proof fn lemma_said_of(
         ),
         is_mean(said(item_value(it))->0.which, reads_ty(q, t, item_value(it))) ==> members.len() > 0
             && tested(item_value(it)) is None,
+        said(item_value(it))->0.which is Percentile ==> guesses_no_null(q.env),
     ensures
         may_say(q, t, it, rows_at(bare_rows(rows), members), finish_of(q, t, item_value(it), v)),
         reads_ty(q, t, item_value(it)) == Type::Str && gives_read(said(item_value(it))->0.which)
@@ -1209,6 +1262,7 @@ proof fn lemma_reads_some(
         v == exact || (a.estimate is Some && exists|site: Site| #[trigger]
             (q.env.estimates)(site, exact) == v),
         is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> members.len() > 0 && tested(e) is None,
+        said(e)->0.which is Percentile ==> guesses_no_null(q.env),
     ensures
         in_some_order(q, t, rows_at(bare_rows(rows), members), e)(Ok(finish_of(q, t, e, v))),
         reads_ty(q, t, e) == Type::Str && gives_read(said(e)->0.which) ==> !(one(
@@ -1282,7 +1336,8 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
                     reads_ty(q, t, e),
                     xs_of(q, t, e, turned)[i]->Ok_0,
                 )
-            &&& forall|i: int| 0 <= i < order.len() ==> takes_read(said(e)->0.which, #[trigger] every[i])
+            &&& forall|i: int|
+                0 <= i < order.len() ==> takes_read(said(e)->0.which, #[trigger] every[i])
             &&& forall|i: int|
                 0 <= i < order.len() ==> one((#[trigger] xs_of(q, t, e, turned)[i])->Ok_0) == xs_of(
                     q,

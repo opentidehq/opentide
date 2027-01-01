@@ -17,7 +17,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::super::super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, Stage};
+use super::super::super::tree::{Argument, Call, Does, Expr, Gives, Item, Of, Says, Stage, Stands};
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
@@ -35,6 +35,8 @@ use super::rows::{
     any_order, boxed, has_column, in_any_order, in_order_of, names_of, number_text, refused_table,
     set_column, set_value, then, with_rows,
 };
+#[cfg(verus_keep_ghost)]
+use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
@@ -731,18 +733,52 @@ pub(in crate::kql) open spec fn first_name(t: Tabled, c: Call) -> Text {
     }
 }
 
-/// The digits of a percentile in the name of its column: `50`, `90_5`.
+/// A character of a number in the name of its column: what no name has is `_`.
+pub(in crate::kql) open spec fn in_a_name(c: char) -> char {
+    if 'a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9' {
+        c
+    } else {
+        '_'
+    }
+}
+
+/// The digits of a percentile in the name of its column, as measured: `50` of `50` and of
+/// `0x32`, `90_5` of `90.5`, `2e_1` of `2e-1`. One that is no `long` and no `real` has its
+/// argument's number: `arg_1` of `int(50)` and of `40+10`.
 pub(in crate::kql) open spec fn percent_name(c: Call, i: int) -> Text {
     if 0 <= i < c.args@.len() {
         match c.args@[i] {
-            Argument::Of(a) => match a.says {
-                Says::Literal(l) => l.key@,
-                _ => number_text(i as nat),
-            },
-            _ => number_text(i as nat),
+            Argument::Of(a) => percent_text(a, i),
+            _ => "arg_"@ + number_text(i as nat),
         }
     } else {
         Seq::empty()
+    }
+}
+
+/// The same of the argument. One that a `let` names is what that one says.
+pub(in crate::kql) open spec fn percent_text(a: Expr, i: int) -> Text {
+    let says = match a.says {
+        Says::Name(n) => match n.stands {
+            Stands::Let(l) => match l.of {
+                Of::Value(v) => v.says,
+                _ => a.says,
+            },
+            _ => a.says,
+        },
+        _ => a.says,
+    };
+    match says {
+        Says::Literal(l) => match l.value {
+            Some((Constant::Int(n), Type::Long)) => if n >= 0 {
+                number_text(n as nat)
+            } else {
+                "arg_"@ + number_text(i as nat)
+            },
+            Some((Constant::Real(_), _)) => l.key@.map_values(|c: char| in_a_name(c)),
+            _ => "arg_"@ + number_text(i as nat),
+        },
+        _ => "arg_"@ + number_text(i as nat),
     }
 }
 
@@ -882,7 +918,7 @@ pub(in crate::kql) open spec fn better(a: Value, b: Value, greatest: bool) -> bo
 
 /// Whether `f` is what an aggregate of several columns gives of a group:
 /// `arg_max(e, …)` the row with the greatest `e` (ties the engine picks; rows
-/// whose `e` is null do not count), `take_any(a, b)` one row's, `percentiles`
+/// whose `e` is null count only where each is), `take_any(a, b)` one row's, `percentiles`
 /// one value for each.
 pub(in crate::kql) open spec fn several_of(
     q: Asked,
@@ -929,8 +965,20 @@ pub(in crate::kql) open spec fn several_of(
                         let counted = Seq::new(rows.len(), |i: int| i).filter(
                             |i: int| !(xs[i]->Ok_0 is Missing),
                         );
-                        if counted.len() == 0 {
+                        if rows.len() == 0 {
                             f == Ok::<Seq<Value>, Stop>(none_picked(q, t, e, gets))
+                        } else if counted.len() == 0 {
+                            // As measured: a row without one is taken where each is without.
+                            exists|i: int, ys: Seq<Fate<Value>>|
+                                0 <= i < rows.len() && #[trigger] picked_row(
+                                    q,
+                                    t,
+                                    e,
+                                    rows[i],
+                                    gets,
+                                    ys,
+                                    f,
+                                ) && ys.len() > 0 && ys[0] == xs[i]
                         } else {
                             exists|i: int, ys: Seq<Fate<Value>>|
                                 counted.contains(i) && (forall|j: int| #[trigger]
@@ -1398,15 +1446,16 @@ pub(in crate::kql) open spec fn aggregate_type(name: Text, ty: Type) -> Type {
         } else {
             Type::Real
         }
-    } else if name == "anyif"@ || name == "take_anyif"@ {
+    } else if name == "anyif"@ || name == "take_anyif"@ || name == "any"@ || name == "take_any"@ {
         ty
-    } else if name == "stdev"@ || name == "stdevif"@ || name == "stdevp"@ || name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
-        == "variancepif"@ {
+    } else if name == "stdev"@ || name == "stdevif"@ || name == "stdevp"@ || name == "variance"@
+        || name == "varianceif"@ || name == "variancep"@ || name == "variancepif"@ {
         Type::Real
     } else if name == "make_list"@ || name == "makelist"@ || name == "make_list_if"@ || name
         == "make_set"@ || name == "makeset"@ || name == "make_set_if"@ {
         Type::Dyn
-    } else if name == "sum"@ || name == "sumif"@ {
+    } else if name == "sum"@ || name == "sumif"@ || name == "percentile"@ {
+        // Of an `int` a `long`, as measured.
         if ty == Type::Int {
             Type::Long
         } else {

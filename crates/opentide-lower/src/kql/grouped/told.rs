@@ -880,14 +880,7 @@ proof fn lemma_last_rows(
             reads_ty(q, t, item_value(items[k])),
             #[trigger] told[g][k],
         ) by {
-            assert(says_well(
-                q,
-                t,
-                s,
-                k,
-                rows_at(bare_rows(rows), groups[g].rows),
-                told[g][k],
-            ));
+            assert(says_well(q, t, s, k, rows_at(bare_rows(rows), groups[g].rows), told[g][k]));
         }
         lemma_ended_row(q, t, s, own, from, groups[g], told[g], out[g].row);
     }
@@ -994,28 +987,89 @@ proof fn lemma_last_row(
     ) && (item_type(on_row(q, t, Seq::empty()), items[n]) == Type::Str ==> !(one(
         after[g][n],
     ) is Missing)) by {
-        assert(says_well(
-            q,
-            t,
-            s,
-            n,
-            rows_at(bare_rows(rows), groups[g].rows),
-            told[g][n],
-        ));
+        assert(says_well(q, t, s, n, rows_at(bare_rows(rows), groups[g].rows), told[g][n]));
     }
-    lemma_told_rows(
+    lemma_told_rows(q, t, s, after_stage(q, t, s), w, by, own, rows, groups, after, last);
+}
+
+/// The row of one group is its key and what its aggregates give, each as the stage may say.
+proof fn lemma_group_told(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    calls: Seq<Made>,
+    w: World,
+    few: Seq<Text>,
+    own: Seq<means_as::Aggregate>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    whole: Seq<Option<spec_fn(Record) -> bool>>,
+    rows: Tuples,
+    of: Group,
+    out: opentide_semantics::env::Tuple,
+)
+    requires
+        covers_groups(q, t, keys_of(s), aggregates_of(s)),
+        sees(q, w),
+        own.len() == aggregates_of(s).len(),
+        calls.len() == own.len(),
+        forall|k: int|
+            0 <= k < calls.len() ==> made_ty(#[trigger] calls[k]) == reads_ty(
+                q,
+                t,
+                item_value(aggregates_of(s)[k]),
+            ),
+        read == Seq::new(own.len(), |k: int| reads_what(q, t, item_value(aggregates_of(s)[k]))),
+        whole == Seq::new(own.len(), |k: int| reads_where(q, t, item_value(aggregates_of(s)[k]))),
+        forall|k: int|
+            0 <= k < own.len() ==> is_read(
+                #[trigger] own[k],
+                item_value(aggregates_of(s)[k]),
+                calls[k],
+            ),
+        forall|k: int|
+            0 <= k < own.len() ==> is_whole(#[trigger] calls[k], item_value(aggregates_of(s)[k])),
+        forall|i: int, n: int|
+            #![trigger rows[i], aggregates_of(s)[n]]
+            0 <= i < rows.len() && 0 <= n < aggregates_of(s).len() ==> has_its_own(
+                q,
+                t,
+                item_value(aggregates_of(s)[n]),
+                rows[i].row,
+            ),
+        forall|i: int| 0 <= i < of.rows.len() ==> 0 <= #[trigger] of.rows[i] < rows.len(),
+        keys_of(s).len() > 0 ==> of.rows.len() > 0,
+        is_row_given(w.env, rows, few, own, read, whole, of, out),
+    ensures
+        ({
+            let told = values_told(w, rows, few, own, read, whole, of, out);
+            &&& told.len() == own.len()
+            &&& out.row == told_row(few, own, of, told)
+            &&& forall|n: int|
+                0 <= n < own.len() ==> says_well(
+                    q,
+                    t,
+                    s,
+                    n,
+                    rows_at(bare_rows(rows), of.rows),
+                    #[trigger] told[n],
+                )
+        }),
+{
+    lemma_values_told(w, rows, few, own, read, whole, of, out);
+    let told = values_told(w, rows, few, own, read, whole, of, out);
+    assert forall|n: int| 0 <= n < own.len() implies says_well(
         q,
         t,
         s,
-        after_stage(q, t, s),
-        w,
-        by,
-        own,
-        rows,
-        groups,
-        after,
-        last,
-    );
+        n,
+        rows_at(bare_rows(rows), of.rows),
+        #[trigger] told[n],
+    ) by {
+        lemma_own_of(q, t, rows, aggregates_of(s), n);
+        assert(is_read(own[n], item_value(aggregates_of(s)[n]), calls[n]));
+        assert(is_whole(calls[n], item_value(aggregates_of(s)[n])));
+        lemma_one_given(q, t, s, calls[n], w, few, own, read, whole, rows, of, out, n);
+    }
 }
 
 /// The rows that a `group` makes of such rows are what the stage gives of them.
@@ -1116,17 +1170,25 @@ proof fn lemma_rows_given(
         groups.len(),
         |g: int| values_told(w, rows, few, own, read, whole, groups[g], out[g]),
     );
-    lemma_after(q, t, s);
     assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] out[g]).row == told_row(
         few,
         own,
         groups[g],
         told[g],
-    ) && told[g].len() == own.len() by {
-        lemma_values_told(w, rows, few, own, read, whole, groups[g], out[g]);
+    ) && told[g].len() == own.len() && (forall|n: int|
+        0 <= n < own.len() ==> says_well(
+            q,
+            t,
+            s,
+            n,
+            rows_at(bare_rows(rows), groups[g].rows),
+            #[trigger] told[g][n],
+        )) by {
+        lemma_members_are(w, by, values, rows, groups, g);
+        lemma_group_told(q, t, s, calls, w, few, own, read, whole, rows, groups[g], out[g]);
     }
     assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] told[g]).len() == own.len() by {
-        lemma_values_told(w, rows, few, own, read, whole, groups[g], out[g]);
+        assert(out[g].row == out[g].row);
     }
     assert forall|g: int, n: int| 0 <= g < groups.len() && 0 <= n < own.len() implies says_well(
         q,
@@ -1136,9 +1198,7 @@ proof fn lemma_rows_given(
         rows_at(bare_rows(rows), groups[g].rows),
         #[trigger] told[g][n],
     ) by {
-        lemma_members_are(w, by, values, rows, groups, g);
-        lemma_own_of(q, t, rows, items, n);
-        lemma_one_given(q, t, s, calls[n], w, few, own, read, whole, rows, groups[g], out[g], n);
+        assert(out[g].row == out[g].row);
     }
     lemma_last_rows(q, t, s, w, keys_by(w.env, by, values), own, rows, groups, told, out, from);
 }
@@ -1484,14 +1544,8 @@ pub(super) proof fn lemma_groups_here(
                     out,
                     from,
                 );
-                assert forall|last: Tuples| #[trigger] is_ended(
-                    q,
-                    t,
-                    s,
-                    from,
-                    out,
-                    last,
-                ) implies (after_stage(q, t, s).may)(Ok(bare_rows(last))) && all_fit(
+                assert forall|last: Tuples| #[trigger] is_ended(q, t, s, from, out, last) implies (
+                after_stage(q, t, s).may)(Ok(bare_rows(last))) && all_fit(
                     q,
                     after_stage(q, t, s),
                     bare_rows(last),
@@ -1504,6 +1558,7 @@ pub(super) proof fn lemma_groups_here(
 }
 
 /// What the aggregates give of a group.
+#[verifier::opaque]
 pub(super) open spec fn values_told(
     w: World,
     rows: Tuples,
@@ -1630,6 +1685,7 @@ pub(super) proof fn lemma_values_told(
             &&& out.row == told_row(names, own, of, told)
         }),
 {
+    reveal(values_told);
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
         said.len() == own.len() && (forall|k: int|

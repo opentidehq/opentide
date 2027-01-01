@@ -3,18 +3,22 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::Via;
-use crate::form::{Agg, Aggregate, Constant, Duration, From, Json, Limit, Plan, Term, under};
+use crate::form::{
+    Agg, Aggregate, Choice, Constant, Duration, From, Json, Limit, Plan, Term, under,
+};
 use crate::kql::aggregate::made_of;
 use crate::kql::calls::unless_empty;
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    Made, argument_at, collects, fits_type, is_base, is_most, limit_at, most_held, reads_from,
-    rest_of, result_type, said, which_of,
+    Beside, Made, argument_at, collects, fits_type, is_base, is_most, is_percentile, limit_at,
+    most_held, percent_at, reads_from, rest_of, result_type, said, which_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::tabular::after::{finishes, lemma_finishes_at};
@@ -26,10 +30,12 @@ use crate::made::nodes::{by_whom, is_node, lemma_count};
 #[cfg(verus_keep_ghost)]
 use crate::made::{each_pair, put_in};
 use crate::profile::Profile;
-use crate::words::{Dir, OfOne, Over, Place};
+use crate::words::{Dir, Method, OfOne, Over, Place};
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form as means_form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 
 /// What an aggregate gives of the values it reads.
 #[verus_verify]
@@ -64,6 +70,8 @@ pub(in crate::kql) enum Which {
     VarianceAll,
     /// One that the engine picks.
     Any,
+    /// The one that so many in a hundred are at most.
+    Percentile,
 }
 
 /// What a call of such an aggregate asks.
@@ -78,6 +86,8 @@ pub(in crate::kql) struct Asks<'a> {
     /// How many values it gives at most, and whether the query says so.
     pub(in crate::kql) most: u32,
     pub(in crate::kql) stated: bool,
+    /// Of how many in a hundred a percentile is.
+    pub(in crate::kql) percent: Option<&'a Constant>,
 }
 
 /// The aggregate by its name, and whether its name says that it has a test.
@@ -141,6 +151,10 @@ fn which_is(name: &str) -> Option<(Which, bool)> {
         Some((Which::VarianceAll, true))
     } else if name == "anyif" || name == "take_anyif" {
         Some((Which::Any, true))
+    } else if name == "any" || name == "take_any" {
+        Some((Which::Any, false))
+    } else if name == "percentile" {
+        Some((Which::Percentile, false))
     } else {
         None
     }
@@ -170,7 +184,13 @@ fn argument(call: &Call, at: usize) -> Option<&Expr> {
         return None;
     }
     match &call.args[at] {
-        Argument::Of(of) => Some(of),
+        Argument::Of(of) => {
+            if matches!(of.says, Says::Star) {
+                None
+            } else {
+                Some(of)
+            }
+        }
         _ => None,
     }
 }
@@ -202,6 +222,27 @@ fn limit(call: &Call, at: usize) -> Option<u32> {
         },
         _ => None,
     }
+}
+
+/// Of how many in a hundred the argument with this number says that a percentile is.
+#[verus_spec(r =>
+    ensures
+        r is Some == percent_at(*call, at as int) is Some,
+        r matches Some(p) ==> Some(percent_value(*p)) == percent_at(*call, at as int),
+)]
+fn percent(call: &Call, at: usize) -> Option<&Constant> {
+    let of = argument(call, at)?;
+    let Says::Literal(literal) = &of.says else {
+        return None;
+    };
+    let (value, _) = literal.value.as_ref()?;
+    let fits = match value {
+        Constant::Int(n) => 0 <= *n && *n <= 100,
+        // The bits of a number from 0 are in the order of their numbers: these are 100's.
+        Constant::Real(x) => x.to_bits() <= 0x4059_0000_0000_0000,
+        _ => false,
+    };
+    if fits { Some(value) } else { None }
 }
 
 /// What an expression asks, where it is a call of such an aggregate.
@@ -240,13 +281,18 @@ pub(in crate::kql) fn asks_of(of: &Expr) -> Option<Asks<'_>> {
     };
     let few = if tests { at + 1 } else { at };
     let count = call.args.len();
-    let (most, stated) = if gathers && count == few + 1 {
-        (limit(call, few)?, true)
+    let (most, stated, percent) = if matches!(which, Which::Percentile) {
+        if count != few + 1 {
+            return None;
+        }
+        (0, false, Some(percent(call, few)?))
+    } else if gathers && count == few + 1 {
+        (limit(call, few)?, true, None)
     } else {
         if count != few {
             return None;
         }
-        (most_of(&call.name), false)
+        (most_of(&call.name), false, None)
     };
     Some(Asks {
         which,
@@ -255,6 +301,7 @@ pub(in crate::kql) fn asks_of(of: &Expr) -> Option<Asks<'_>> {
         test,
         most,
         stated,
+        percent,
     })
 }
 
@@ -269,7 +316,7 @@ pub(in crate::kql) fn suits(which: Which, ty: Type) -> bool {
         Which::Rows | Which::Distinct | Which::Near => true,
         Which::List | Which::Set | Which::Any => !ty.is_loose(),
         Which::Sum => ty.is_number() || matches!(ty, Type::Span),
-        Which::Avg => ty.is_number() || matches!(ty, Type::Time | Type::Span),
+        Which::Avg | Which::Percentile => ty.is_number() || matches!(ty, Type::Time | Type::Span),
         Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => ty.is_number(),
         Which::Min | Which::Max => {
             ty.is_number() || matches!(ty, Type::Time | Type::Span | Type::Str)
@@ -286,7 +333,7 @@ pub(in crate::kql) fn gives_type(which: Which, ty: Type) -> Type {
     match which {
         Which::Rows | Which::Distinct | Which::Near => Type::Long,
         Which::List | Which::Set => Type::Dyn,
-        Which::Sum => {
+        Which::Sum | Which::Percentile => {
             if matches!(ty, Type::Int) {
                 Type::Long
             } else {
@@ -344,16 +391,17 @@ pub(in crate::kql) fn off_by(percent: f64) -> Json {
 #[verus_spec(r =>
     requires
         which is Rows == value is None,
+        which is Percentile ==> is_a_number(percent),
     ensures
-        is_base(r.formal(), column@, which, ty, value, most as nat),
+        is_base(r.formal(), column@, which, ty, value, beside(which, most, percent)),
 )]
 pub(in crate::kql) fn plainly_made(
     which: Which,
     column: &str,
     ty: Type,
     value: Option<Term>,
-    most: u32,
-    stated: bool,
+    (most, stated): (u32, bool),
+    percent: Option<&Constant>,
 ) -> Aggregate {
     let Some(of) = value else {
         return Aggregate::new(column, Agg::Rows);
@@ -389,6 +437,7 @@ pub(in crate::kql) fn plainly_made(
             Aggregate::new(column, Agg::Variance(of, Over::Population, OfOne::Zero))
         }
         Which::Any => Aggregate::new(column, Agg::Any(of)),
+        Which::Percentile => percentile_of(column, of, percent),
         Which::Min => or_no_text(
             Aggregate::new(column, Agg::Min(of)),
             matches!(ty, Type::Str),
@@ -398,6 +447,23 @@ pub(in crate::kql) fn plainly_made(
             matches!(ty, Type::Str),
         ),
     }
+}
+
+/// A percentile of a value, by the nearest rank, which Kusto estimates.
+#[verus_spec(r =>
+    requires
+        is_a_number(percent),
+    ensures
+        is_percentile(r.formal(), column@, Some(of), Some(percent_value(*percent->0))),
+)]
+fn percentile_of(column: &str, of: Term, percent: Option<&Constant>) -> Aggregate {
+    let percent = match percent {
+        Some(p) => p.again(),
+        None => Constant::Int(50),
+    };
+    let (p, _) = percent.json();
+    let method = Choice::of(Method::Nearest);
+    Aggregate::new(column, Agg::Percentile(of, p, method)).estimate(None)
 }
 
 /// An aggregate that gives the empty text where it has no value, if it is of texts.
@@ -526,7 +592,14 @@ impl More {
     ) -> (Aggregate, Type) {
         let value = value.unwrap_or_else(|| (Term::row(), Type::Unknown));
         let most = Some(limited(asks.most, asks.stated));
-        let (agg, term, ty) = made_of(profile, asks.which, column, value, most, order);
+        let (agg, term, ty) = made_of(
+            profile,
+            (asks.which, asks.percent),
+            column,
+            value,
+            most,
+            order,
+        );
         if under(term.draft(), "field").is_some() {
             if matches!(asks.which, Which::List | Which::Set) {
                 self.lists.push(column.to_owned());
@@ -556,6 +629,36 @@ pub(in crate::kql) fn completed(plan: Plan, set: Vec<(String, Term)>) -> Plan {
 
 verus! {
 
+/// Whether it is a number.
+pub(in crate::kql) open spec fn is_a_number(of: Option<&Constant>) -> bool {
+    &&& of is Some
+    &&& *of->0 is Int || *of->0 is Real
+}
+
+/// The number that a constant is, where it is one.
+pub(in crate::kql) open spec fn percent_value(of: Constant) -> Value {
+    match of {
+        Constant::Int(n) => Value::Int(n as int),
+        Constant::Real(x) => Value::Real(x.to_bits_spec()),
+        _ => Value::Missing,
+    }
+}
+
+/// What an aggregate says beside its value, apart from how the lowering keeps it.
+pub(in crate::kql) open spec fn beside(
+    which: Which,
+    most: u32,
+    percent: Option<&Constant>,
+) -> Beside {
+    if collects(which) {
+        Beside::Most(most as nat)
+    } else if which is Percentile && percent is Some {
+        Beside::Percent(percent_value(*percent->0))
+    } else {
+        Beside::Nothing
+    }
+}
+
 impl More {
     /// Whether the aggregates say it all.
     pub(in crate::kql) open spec fn is_none(self) -> bool {
@@ -576,11 +679,7 @@ impl Asks<'_> {
                 Some(e) => Some(*e),
                 None => None,
             },
-            most: if collects(self.which) {
-                self.most as nat
-            } else {
-                0
-            },
+            most: beside(self.which, self.most, self.percent),
         }
     }
 }

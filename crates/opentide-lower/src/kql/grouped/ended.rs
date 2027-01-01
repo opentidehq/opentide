@@ -131,8 +131,12 @@ pub(in crate::kql) proof fn lemma_ends_with(
 {
     let (more, few) = (calls.push(made), aggs.take(n + 1));
     let (ends, all) = (set.push(one), from.push(n));
-    assert forall|j: int| 0 <= j < all.len() implies 0 <= #[trigger] all[j] < few.len()
-        && ends_one(ends[j], names[all[j]], more[all[j]], few[all[j]]) by {
+    assert forall|j: int| 0 <= j < all.len() implies 0 <= #[trigger] all[j] < few.len() && ends_one(
+        ends[j],
+        names[all[j]],
+        more[all[j]],
+        few[all[j]],
+    ) by {
         if j < from.len() {
             assert(all[j] == from[j]);
             assert(few[from[j]] == aggs.take(n)[from[j]]);
@@ -159,13 +163,9 @@ spec fn there(row: Record, name: Text) -> Value {
 }
 
 /// What is set after the group, at a row of it.
-pub(super) open spec fn ends_of(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    from: Seq<int>,
-    row: Record,
-) -> Seq<(Text, Value)> {
+pub(super) open spec fn ends_of(q: Asked, t: Tabled, s: Stage, from: Seq<int>, row: Record) -> Seq<
+    (Text, Value),
+> {
     Seq::new(from.len(), |j: int| (own_at(s, from[j]), end_at(q, t, s, from[j], row)))
 }
 
@@ -197,15 +197,10 @@ pub(super) open spec fn is_ended(
 }
 
 /// Whether the columns made after the group can read a row of it.
-pub(super) open spec fn can_end(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    from: Seq<int>,
-) -> spec_fn(Record) -> bool {
-    |row: Record|
-        forall|j: int|
-            0 <= j < from.len() ==> ends_well(q, t, s, #[trigger] from[j], row)
+pub(super) open spec fn can_end(q: Asked, t: Tabled, s: Stage, from: Seq<int>) -> spec_fn(
+    Record,
+) -> bool {
+    |row: Record| forall|j: int| 0 <= j < from.len() ==> ends_well(q, t, s, #[trigger] from[j], row)
 }
 
 pub(super) open spec fn ends_well(q: Asked, t: Tabled, s: Stage, k: int, row: Record) -> bool {
@@ -281,10 +276,7 @@ pub(super) proof fn lemma_ended_row(
     let few = names.take(keys_of(s).len() as int);
     let mine = Seq::new(own.len(), |k: int| own[k].name);
     let after = ended(q, t, s, raw);
-    let base = over(
-        Seq::empty(),
-        Seq::new(few.len(), |c: int| (few[c], with_ints(of.values[c]))),
-    );
+    let base = over(Seq::empty(), Seq::new(few.len(), |c: int| (few[c], with_ints(of.values[c]))));
     let (a, b) = (
         Seq::new(own.len(), |k: int| (own[k].name, raw[k])),
         Seq::new(own.len(), |k: int| (own[k].name, after[k])),
@@ -292,7 +284,10 @@ pub(super) proof fn lemma_ended_row(
     let ends = ends_of(q, t, s, from, row);
     let titles = Seq::new(from.len(), |j: int| own_at(s, from[j]));
     assert(in_order(Seq::<(Text, Value)>::empty()));
-    lemma_over_in_order(Seq::empty(), Seq::new(few.len(), |c: int| (few[c], with_ints(of.values[c]))));
+    lemma_over_in_order(
+        Seq::empty(),
+        Seq::new(few.len(), |c: int| (few[c], with_ints(of.values[c]))),
+    );
     lemma_over_in_order(base, a);
     lemma_over_in_order(base, b);
     lemma_over_in_order(row, ends);
@@ -310,10 +305,8 @@ pub(super) proof fn lemma_ended_row(
     lemma_filled(a, mine);
     lemma_filled(b, mine);
     lemma_filled(ends, titles);
-    assert forall|k: int| 0 <= k < own.len() implies column(
-        Value::Map(row),
-        #[trigger] mine[k],
-    ) == raw[k] by {
+    assert forall|k: int| 0 <= k < own.len() implies column(Value::Map(row), #[trigger] mine[k])
+        == raw[k] by {
         assert(as_map(a).contains_key(mine[k]));
         lemma_column_there(row, mine[k]);
     }
@@ -419,8 +412,7 @@ pub(super) proof fn lemma_ends_here(
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
 {
-    let values = |row: Record|
-        Seq::new(from.len(), |j: int| end_at(q, t, s, from[j], row));
+    let values = |row: Record| Seq::new(from.len(), |j: int| end_at(q, t, s, from[j], row));
     let good = can_end(q, t, s, from);
     let others = all_names(keys_of(s), aggregates_of(s)).skip(keys_of(s).len() as int);
     if let means_as::Plan::Map { input, set: made, keep, drop } = p {
@@ -493,7 +485,14 @@ proof fn lemma_gives_just(w: World, r: Term, x: means_as::Term, here: Scope, v: 
 }
 
 /// With nothing made after it, a group gives what the stage allows.
-pub(super) proof fn lemma_no_ends(q: Asked, t: Tabled, s: Stage, w: World, p: means_as::Plan, at: Scope)
+pub(super) proof fn lemma_no_ends(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+)
     requires
         ends_allowed(q, t, s, Seq::empty(), table(w, p, at)),
     ensures
