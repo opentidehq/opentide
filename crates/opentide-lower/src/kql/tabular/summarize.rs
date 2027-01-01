@@ -320,10 +320,13 @@ impl Kql<'_> {
         let mut columns: Columns = Vec::new();
         let mut set = Vec::new();
         let mut listed = Vec::new();
-        for ((_, term, ty), name) in made.into_iter().zip(names) {
+        for ((_, mut term, ty), name) in made.into_iter().zip(names) {
             columns.push((name.clone(), ty));
-            if field_of(&term).is_some_and(|of| lists.iter().any(|list| list == of)) {
+            let list = field_of(&term).filter(|of| lists.iter().any(|list| list == of));
+            if let Some(list) = list {
                 listed.push(name.clone());
+                // Read as a value, a list of one would be its element from here on.
+                term = Term::held(list, None);
             }
             // Set to itself, a column would lose a list of one.
             if !reads(&term, &name) {
