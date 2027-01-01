@@ -126,7 +126,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 6nat,
+        decreases *expr, 6nat, 0nat,
     )]
     pub(super) fn within_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;

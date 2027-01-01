@@ -2948,7 +2948,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 6nat,
+        decreases *expr, 6nat, 0nat,
     )]
     pub(super) fn call_truth_of(
         &mut self,
