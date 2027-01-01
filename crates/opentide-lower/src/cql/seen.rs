@@ -82,8 +82,9 @@ pub open spec fn vendors(e: Env) -> bool {
     }
 }
 
-/// What an engine estimates for a count is a number. No page says how far off an estimate of
-/// the different values of a field may be (functions-count), so nothing else is taken of it.
+/// What an engine estimates for a count is a number. functions-count gives deviations that it
+/// measured for the different values of a field (up to about 1.5 %), and no limit of one, so
+/// nothing else is taken of it.
 #[verifier::opaque]
 pub open spec fn estimates_counts(e: Env) -> bool {
     forall|site: Site, n: int| #[trigger]

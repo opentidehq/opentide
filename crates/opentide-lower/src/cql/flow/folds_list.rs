@@ -24,7 +24,8 @@ use super::super::meaning::{Layout, column_of, field, last_open, list_of};
 use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates::{
-    self, averaged, bare, counted, estimated, gives_one, held_in, listing, numbers_of, shows,
+    self, averaged, bare, collected, counted, estimated, gives_one, held, held_in, listing,
+    numbers_of, shows, together,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
@@ -39,6 +40,8 @@ use super::super::stages::{Asked as Stated, Event, Events, there};
 use super::columns::{lemma_columns_apart, lemma_own_columns, lemma_reads, settled};
 #[cfg(verus_keep_ghost)]
 use super::folds::{Said, folded, lemma_folds_flows, read_from, row_event, row_of};
+#[cfg(verus_keep_ghost)]
+use super::folds_collect::says_collected;
 #[cfg(verus_keep_ghost)]
 use super::folds_count::count_said;
 #[cfg(verus_keep_ghost)]
@@ -71,19 +74,23 @@ pub ghost enum Worth {
     Mean(Text),
     /// `selectLast()` of one field, whose column has the name of the field.
     Latest(Text),
+    /// `collect()` of one field, whose column has the name of the field: how many texts it
+    /// keeps at most, and what stands between them.
+    Collected(Text, nat, Text),
 }
 
 /// Whether a column of this name can be what is said of a function: that of `selectLast()`
 /// has the name of its field, and only a field has different values.
 pub open spec fn sayable(w: Worth, name: Text) -> bool {
     &&& w matches Worth::Latest(f) ==> name == f
+    &&& w matches Worth::Collected(f, limit, _) ==> name == f && limit >= 1
     &&& w matches Worth::Count(of, distinct) ==> (distinct ==> of is Some)
 }
 
 /// Whether the column of a function is declared to hold a number. A value that is a field
 /// of an event may be any value, so its column is not.
 pub open spec fn numeric(w: Worth) -> bool {
-    !(w is Latest)
+    !(w is Latest) && !(w is Collected)
 }
 
 /// What the module's aggregate may say for the latest value of a field: the value that the
@@ -109,6 +116,7 @@ pub open spec fn said_by(w: Worth) -> Said {
         Worth::Furthest(f, greatest) => says_extreme(f, greatest),
         Worth::Mean(f) => says_mean(f),
         Worth::Latest(f) => says_latest(f),
+        Worth::Collected(f, limit, separator) => says_collected(f, limit, separator),
     }
 }
 
@@ -126,6 +134,15 @@ pub open spec fn gives_by(w: Worth, q: Stated, before: Events, name: Text, after
         ),
         Worth::Mean(f) => one_field_gives(OneField::Avg, q, before, f, name, after),
         Worth::Latest(f) => aggregates::select_last(q, before, seq![f], after),
+        Worth::Collected(f, limit, separator) => aggregates::collect(
+            q,
+            before,
+            seq![f],
+            limit,
+            separator,
+            true,
+            after,
+        ),
     }
 }
 
@@ -428,6 +445,9 @@ pub proof fn lemma_column_gives(w: Worth, name: Text, q: Stated, read: Events, v
         Worth::Latest(f) => {
             lemma_latest_gives(f, q, read, v);
         },
+        Worth::Collected(f, limit, separator) => {
+            lemma_collected_gives(f, limit, separator, q, read, v);
+        },
     }
 }
 
@@ -482,6 +502,54 @@ proof fn lemma_latest_gives(f: Text, q: Stated, read: Events, v: Value)
                 assert(there(read[k](n)));
                 assert(aggregates::latest_has(read, n, i) && out[0](n) == read[i](n));
             }
+        }
+    }
+}
+
+/// The column of the values that `collect()` put together is what it gives of its field.
+proof fn lemma_collected_gives(
+    f: Text,
+    limit: nat,
+    separator: Text,
+    q: Stated,
+    read: Events,
+    v: Value,
+)
+    requires
+        f.len() > 0,
+        says_collected(f, limit, separator)(q.env, read, v),
+    ensures
+        aggregates::collect(q, read, seq![f], limit, separator, true, part(q.env, read, f, v)),
+        v is Missing || v is Str,
+{
+    let out = part(q.env, read, f, v);
+    let fields = seq![f];
+    assert(fields[0] == f);
+    let texts = choose|kept: Seq<Text>| #[trigger]
+        collected(read, f, limit, kept) && v == together(kept, separator);
+    let kept = seq![texts];
+    assert(kept[0] == texts);
+    assert(aggregates::collect_kept(read, fields, limit, kept));
+    if out.len() > 0 {
+        assert(out[0] == only_field(f, v));
+    }
+    if texts.len() == 0 {
+        assert forall|i: int| 0 <= i < kept.len() implies (#[trigger] kept[i]).len() == 0 by {}
+        if !none_rows(q.env, read) {
+            assert(bare(out[0]));
+        }
+        assert(gives_one(q, read, f, Value::Missing, out));
+    } else {
+        assert(held(read, f, texts[0]));
+        assert(read.len() > 0);
+        assert(out.len() == 1);
+        assert(kept[0].len() > 0);
+        assert forall|i: int| 0 <= i < fields.len() implies out[0](#[trigger] fields[i])
+            == together(kept[i], separator) by {
+            assert(fields[i] == f);
+        }
+        assert forall|n: Text| !fields.contains(n) implies !there(#[trigger] out[0](n)) by {
+            assert(n != f);
         }
     }
 }

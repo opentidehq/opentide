@@ -31,7 +31,7 @@ use super::super::super::flow::{Stage, all_alike};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::numbers::duration_millis;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{DEPTH, Layout, args_of, argument, is_array, room};
+use super::super::super::meaning::{DEPTH, Layout, args_of, argument, is_array, room, source_at};
 #[cfg(verus_keep_ghost)]
 use super::super::joins::{
     Anchor, Correlate, Extra, Include, Link, Lookup, Mode, Node, by_time, file_row, join_limit,
@@ -908,16 +908,44 @@ pub open spec fn match_says(
             &&& of_parameters(args, parameters)
             &&& name.len() > 0
             &&& exists|rows: Rows| #[trigger]
-                rows_tried(rows) && named_rows(query, name, depth, rows) && stage == looked_up(
-                    rows,
-                    t,
-                    array,
-                    into,
-                    negated,
-                )
+                rows_tried(rows) && named_rows(query, name, depth, rows) && stage
+                    == if asks_for_many(t, array, negated) {
+                    looked_up_counted(rows, t, source_at(query, call.at))
+                } else {
+                    looked_up(rows, t, array, into, negated)
+                }
         },
         _ => false,
     }
+}
+
+/// Whether a module asks LogScale for a key with more rows than one: a plain `match()` of
+/// one row, by exact values, of columns that `include` names.
+pub open spec fn asks_for_many(t: Lookup, array: bool, negated: bool) -> bool {
+    &&& !array
+    &&& !negated
+    &&& t.mode is Exact
+    &&& t.nrows == 1
+    &&& t.include matches Include::Only(names) && names.len() > 0
+}
+
+/// The stage of such a lookup. The text `written` is that of the call.
+pub open spec fn looked_up_counted(rows: Rows, t: Lookup, written: Text) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        exists|table: Events| #[trigger]
+            rows(g, table) && joins::each_makes(
+                before,
+                |e: Event, made: Events|
+                    joins::match_event_counted(
+                        rows_asked(g),
+                        table,
+                        t,
+                        e,
+                        made,
+                        |name: Text| joins::row_answer(g.env, written, name, e, t.fields),
+                    ),
+                after,
+            )
 }
 
 /// The stage of a lookup in the rows `rows`.
