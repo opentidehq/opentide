@@ -7,10 +7,10 @@
 //! Verus: pending #5242
 use opentide_esql::reading::Stats;
 use opentide_semantics::env::{Env, Site, Table, Tuple, is_order};
+use opentide_semantics::function::present;
 use opentide_semantics::json::Json;
 use opentide_semantics::keys::{Group, as_keys};
 use opentide_semantics::module as means;
-use opentide_semantics::function::present;
 use opentide_semantics::value::{Record, Text, Value, in_order, listed, one, over, value_at};
 use vstd::prelude::*;
 
@@ -19,14 +19,14 @@ use super::fits::cols_of;
 use super::meaning::Columns;
 use super::staged::How;
 use super::stages::{
-    Flow, Told, field_is, group_values, inline_command, key_columns, keyed_row, on, put_all,
-    stats_groups, titles, in_any_order, of_its_groups, read_values, reordered, shaped,
+    Flow, Told, field_is, group_values, in_any_order, inline_command, key_columns, keyed_row,
+    of_its_groups, on, put_all, read_values, reordered, shaped, stats_groups, titles,
 };
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
 use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
 use super::stats_proof::{
-    call_in, differs, estimates_ok, key_values, lemma_field_is, lemma_groups, is_key, rendered, stats_ready,
-    stats_row_ok,
+    call_in, differs, estimates_ok, is_key, key_values, lemma_field_is, lemma_groups, rendered,
+    stats_ready, stats_row_ok,
 };
 use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{covers_stats, quiet_keys};
@@ -302,9 +302,8 @@ pub(super) proof fn lemma_in_one_group(
     lemma_whole_ways(ListKey::Whole, values(row));
     lemma_one_key(ones(values(row)));
     assert(keys(row).len() == 1);
-    assert forall|h: int| 0 <= h < groups.len() && (#[trigger] groups[h]).rows.contains(
-        i,
-    ) implies h == g by {
+    assert forall|h: int| 0 <= h < groups.len() && (#[trigger] groups[h]).rows.contains(i) implies h
+        == g by {
         assert(has_key(keys(row), groups[h].values));
         assert(has_key(keys(row), groups[g].values));
         assert(as_keys(groups[h].values) == as_keys(groups[g].values));
@@ -393,7 +392,8 @@ pub(super) proof fn lemma_window_mapped(
             0 <= j < set.len() ==> (exists|b: int|
                 0 <= b < by.len() && doubled(#[trigger] by[b]) == (#[trigger] set[j]).0) || (exists|
                 k: int,
-            | 0 <= k < gives.len() && doubled(#[trigger] gives[k]) == set[j].0),
+            |
+                0 <= k < gives.len() && doubled(#[trigger] gives[k]) == set[j].0),
         drop.like.len() == 0,
         forall|i: int| 0 <= i < more.len() ==> drop.names.contains(#[trigger] more[i]),
         forall|s: Text| #[trigger]
