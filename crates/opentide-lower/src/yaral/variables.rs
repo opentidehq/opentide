@@ -541,17 +541,61 @@ impl Lowering<'_, '_> {
     /// Whether a condition on variables that is said of `input`, and of the others
     /// that have them all, needs no other: the input has to be there, or where
     /// none of those is there, one of the variables has no value.
-    // unproved(pending #5246): an iterator chain over `having_all`, whose contract has no spec of "has all"
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> r == (!self.optional@.contains(input)
+                || has_a_narrow_one(*self, names_in(preorder(*condition)))),
+    )]
     pub(super) fn settles(&self, input: usize, condition: &Part) -> bool {
+        proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
         if !self.optional.contains(&input) {
             return true;
         }
         let on = self.having_all(condition);
-        placeholder_names(condition)
-            .iter()
-            .filter_map(|name| self.placeholders.get(name))
-            .any(|found| found.inputs.iter().all(|of| on.contains(of)))
+        let names = placeholder_names(condition);
+        proof_decl! { let ghost said = names_in(preorder(*condition)); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= names@.len(),
+                said == names@.map_values(|name: String| name@),
+                btree_set_inv(&self.optional) ==> self.optional@.contains(input),
+                said == names_in(preorder(*condition)),
+                has_all_of(*self, said, said.len() as int, on@),
+                forall|k: int| 0 <= k < n ==> !is_narrow(*self, said, #[trigger] said[k]),
+            decreases names@.len() - n,
+        ))]
+        while n < names.len() {
+            proof! { assert(said[n as int] == names@[n as int]@); }
+            if let Some(found) = self.placeholders.get(names[n].as_str()) {
+                let within = every_in(&found.inputs, &on);
+                proof! {
+                    assert(some_known(*self, said, said.len() as int));
+                    if within {
+                        assert forall|j: int| 0 <= j < found.inputs@.len() implies has_each(
+                            *self,
+                            said,
+                            said.len() as int,
+                            #[trigger] found.inputs@[j],
+                        ) by {
+                            assert(on@.contains(found.inputs@[j]));
+                        }
+                        assert(is_narrow(*self, said, said[n as int]));
+                    } else {
+                        let j = choose|j: int|
+                            0 <= j < found.inputs@.len() && !on@.contains(
+                                #[trigger] found.inputs@[j],
+                            );
+                        assert(!has_each(*self, said, said.len() as int, found.inputs@[j]));
+                    }
+                }
+                if within {
+                    return true;
+                }
+            }
+            n += 1;
+        }
+        false
     }
 
     /// The inputs an expression reads: those of its fields, and one that has
@@ -1451,6 +1495,61 @@ pub(super) fn column_named(name: &str) -> String {
     let mut column = "$ph.".to_owned();
     column.push_str(name);
     column
+}
+
+verus! {
+
+/// Whether the inputs that have a variable each have every variable of some names.
+pub(super) open spec fn is_narrow(l: Lowering, names: Seq<Text>, name: Text) -> bool {
+    l.placeholders.at(name) matches Some(of) && forall|j: int|
+        0 <= j < of.inputs@.len() ==> has_each(
+            l,
+            names,
+            names.len() as int,
+            #[trigger] of.inputs@[j],
+        )
+}
+
+/// Whether one of some names is such a variable.
+pub(super) open spec fn has_a_narrow_one(l: Lowering, names: Seq<Text>) -> bool {
+    exists|k: int| 0 <= k < names.len() && is_narrow(l, names, #[trigger] names[k])
+}
+
+} // verus!
+
+/// Whether each of some inputs is among others.
+#[verus_spec(r =>
+    ensures
+        r == forall|j: int| 0 <= j < of@.len() ==> on@.contains(#[trigger] of@[j]),
+)]
+fn every_in(of: &[usize], on: &[usize]) -> bool {
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= of@.len(),
+            forall|k: int| 0 <= k < j ==> on@.contains(#[trigger] of@[k]),
+        decreases of@.len() - j,
+    ))]
+    while j < of.len() {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= on@.len(),
+                j < of@.len(),
+                forall|k: int| 0 <= k < i ==> #[trigger] on@[k] != of@[j as int],
+            decreases on@.len() - i,
+        ))]
+        while i < on.len() && on[i] != of[j] {
+            i += 1;
+        }
+        if i == on.len() {
+            proof! { assert(!on@.contains(of@[j as int])); }
+            return false;
+        }
+        proof! { assert(on@[i as int] == of@[j as int]); }
+        j += 1;
+    }
+    true
 }
 
 /// Every expression of a query, but those of `options`, `setup` and `unselect`,

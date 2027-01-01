@@ -408,6 +408,7 @@ pub(super) open spec fn each_put(
 }
 
 /// One test more, put on its inputs.
+#[verifier::spinoff_prover]
 proof fn lemma_put_on(
     was: Events,
     had: Events,
