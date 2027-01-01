@@ -14,7 +14,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::value::{Text, Value, listed};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -88,9 +88,12 @@ pub(super) use opentide_yaral::reading::Step as Raw;
 use super::columns::epoch_seconds;
 #[cfg(verus_keep_ghost)]
 use super::nested::names_typed;
+use crate::called::mapped;
 use crate::called::plain_call;
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, lemma_call_worth, made_call};
+#[cfg(verus_keep_ghost)]
+use crate::called::{lemma_mapped_worth, over_each};
 use crate::cast::{as_a, count};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -100,7 +103,7 @@ use crate::kuery::meaning::under_keys;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::each_two;
 #[cfg(verus_keep_ghost)]
-use crate::made::{each, each_pair, pair, plainly, says_term};
+use crate::made::{dressed, each, each_pair, pair, plainly, says_term};
 use crate::profile::Profile;
 use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
@@ -262,39 +265,308 @@ impl Path {
     }
 }
 
+verus! {
+
+/// Whether `k` is the last step that is a repeated field of which no element is picked.
+pub(super) open spec fn is_last_open(open: Seq<bool>, k: int) -> bool {
+    &&& 0 <= k < open.len()
+    &&& open[k]
+    &&& forall|j: int| k < j < open.len() ==> !#[trigger] open[j]
+}
+
+/// Whether a function of arrays gets a column for a path: the steps reach to the last repeated
+/// field, and from behind the first one up to it each is a field.
+pub(super) open spec fn has_values(steps: Seq<Step>, open: Seq<bool>, first: int) -> bool {
+    exists|k: int|
+        #[trigger] is_last_open(open, k) && first + 1 <= steps.len() && k < steps.len()
+            && forall|j: int| first < j <= k ==> (#[trigger] steps[j]) is Field
+}
+
+/// The list that such a column holds, `first` and `last` being the first and last repeated
+/// fields: the column of the first, empty where it is missing; under it the names of the fields
+/// down to the last, which `get` reads of every element at once; and of each element of that,
+/// what the fields behind the last have, or the zero value.
+pub(super) open spec fn values_of(
+    w: World,
+    s: Scope,
+    steps: Seq<Step>,
+    zero: Zero,
+    first: int,
+    last: int,
+) -> Value {
+    let down = under_keys(
+        or_none(cell_of(s, written_as(all_said(steps.take(first + 1))))),
+        names_typed(steps.subrange(first + 1, last + 1)),
+    );
+    let list = if last == first {
+        down
+    } else {
+        or_none(down)
+    };
+    if last + 1 == steps.len() {
+        list
+    } else {
+        over_each(
+            list,
+            |x: Value| filled(w, false, zero, under_keys(x, names_typed(steps.skip(last + 1)))),
+        )
+    }
+}
+
+/// Whether a term is worth what the names have under the column, the column being empty where
+/// it is missing.
+spec fn gives_below(w: World, s: Scope, term: Term, column: Text, names: Seq<Text>) -> bool {
+    worth(w, term, s, under_keys(or_none(cell_of(s, column)), names))
+}
+
+proof fn lemma_one_last(open: Seq<bool>, a: int, b: int)
+    requires
+        is_last_open(open, a),
+        is_last_open(open, b),
+    ensures
+        a == b,
+{
+}
+
+/// The element that a list function looks at, as a term reads it.
+proof fn lemma_element_read(w: World, s: Scope, bare: Term, placed: Term, x: Value)
+    requires
+        plainly(bare.formal()),
+        dressed(placed.formal(), bare.formal()),
+        forall|t: means::Term| #[trigger] says_term(bare.formal(), t) ==> t == means::Term::Element("$value"@),
+    ensures
+        worth(w, placed, s.element(0, "$value"@, x), x),
+{
+    let here = s.element(0, "$value"@, x);
+    assert(worth(w, bare, here, x)) by {
+        assert forall|t: means::Term| #[trigger] says_term(bare.formal(), t) implies gives(w, t, here, x) by {
+            lemma_plain_gives(w, t, here, x);
+        }
+    }
+    lemma_placed_worth(w, placed, bare, here, x);
+}
+
+} // verus!
 #[verus_verify]
 impl Path {
     /// The list of [`Input::values_below`] and its column's name: `first` is the first
     /// repeated field, which is not the last step.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            first < self.open@.len(),
+            self.open@[first as int],
+        ensures
+            r is Some <==> has_values(self.steps@, self.open@, first as int),
+            r matches Some(made) ==> made.0@ == "$values."@ + written_as(all_said(self.steps@))
+                && plainly(made.1.formal())
+                && forall|k: int| #[trigger] is_last_open(self.open@, k) && profile.says().language == "yaral"@
+                    && all_fields(self.steps@) && !self.timed ==> forall|w: World, s: Scope|
+                    #![trigger worth(w, made.1, s, values_of(w, s, self.steps@, self.zero, first as int, k))]
+                    worth(w, made.1, s, values_of(w, s, self.steps@, self.zero, first as int, k)),
+    )]
     fn values(&self, profile: &Profile, first: usize, at: ByteSpan) -> Option<(String, Term)> {
-        let innermost = self.open.iter().rposition(|open| *open)?;
-        let (above, below) = self.steps.split_at_checked(first + 1)?;
-        let (levels, rest) = below.split_at_checked(innermost - first)?;
-        if !levels.iter().all(|s| matches!(s, Step::Field { .. })) {
+        let mut n = self.open.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.open@.len(),
+                first < n,
+                self.open@[first as int],
+                forall|j: int| n <= j < self.open@.len() ==> !#[trigger] self.open@[j],
+            decreases n,
+        ))]
+        while !self.open[n - 1] {
+            n -= 1;
+        }
+        let innermost = n - 1;
+        proof! {
+            assert(is_last_open(self.open@, innermost as int));
+            assert forall|k: int| #[trigger] is_last_open(self.open@, k) implies k == innermost by {
+                lemma_one_last(self.open@, k, innermost as int);
+            }
+        }
+        if first + 1 > self.steps.len() || innermost - first > self.steps.len() - (first + 1) {
             return None;
         }
-        let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
-        // `get` of a list reads each element, and gives one list.
-        for step in levels {
-            list = step_into(list, step, at);
+        let above = slice_subrange(self.steps.as_slice(), 0, first + 1);
+        let levels = slice_subrange(self.steps.as_slice(), first + 1, innermost + 1);
+        let rest = slice_subrange(self.steps.as_slice(), innermost + 1, self.steps.len());
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= levels@.len(),
+                levels@ == self.steps@.subrange(first + 1, innermost + 1),
+                first <= innermost < self.steps@.len(),
+                forall|j: int| 0 <= j < k ==> (#[trigger] levels@[j]) is Field,
+                is_last_open(self.open@, innermost as int),
+            decreases levels@.len() - k,
+        ))]
+        while k < levels.len() {
+            if !matches!(levels[k], Step::Field { .. }) {
+                proof! {
+                    assert(self.steps@[first + 1 + k] == levels@[k as int]);
+                    assert forall|j: int| #[trigger] is_last_open(self.open@, j) implies j == innermost by {
+                        lemma_one_last(self.open@, j, innermost as int);
+                    }
+                }
+                return None;
+            }
+            k += 1;
         }
+        proof! {
+            assert forall|j: int| first < j <= innermost implies (#[trigger] self.steps@[j]) is Field by {
+                assert(levels@[j - first - 1] == self.steps@[j]);
+            }
+        }
+        proof_decl! {
+            let ghost proved = profile.says().language == "yaral"@ && all_fields(self.steps@) && !self.timed;
+            let ghost names = names_typed(levels@);
+            let ghost column = written_as(all_said(self.steps@.take(first + 1)));
+        }
+        let head = value_of(None, above, at);
+        proof_decl! { let ghost head_read = head; }
+        let mut list = or_empty(head, at);
+        proof! {
+            assert(above@ =~= self.steps@.take(first + 1));
+            assert(names.take(0) =~= Seq::<Seq<char>>::empty());
+            if proved {
+                assert(all_fields(above@));
+                assert forall|w: World, s: Scope| #[trigger]
+                    gives_below(w, s, list, column, names.take(0)) by {
+                    assert(column_read(text_there(None), all_said(above@)) == column);
+                    assert(worth(w, head_read, s, cell_of(s, column)));
+                }
+            }
+        }
+        // `get` of a list reads each element, and gives one list.
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= levels@.len(),
+                forall|j: int| 0 <= j < levels@.len() ==> (#[trigger] levels@[j]) is Field,
+                names == names_typed(levels@),
+                plainly(list.formal()),
+                proved ==> forall|w: World, s: Scope| #[trigger]
+                    gives_below(w, s, list, column, names.take(i as int)),
+            decreases levels@.len() - i,
+        ))]
+        while i < levels.len() {
+            proof_decl! { let ghost before = list; }
+            list = step_into(list, &levels[i], at);
+            proof! {
+                assert(levels@[i as int] is Field);
+                assert(names.take(i + 1).drop_last() =~= names.take(i as int));
+                assert(names.take(i + 1).last() == names[i as int]);
+                if proved {
+                    assert forall|w: World, s: Scope| #[trigger]
+                        gives_below(w, s, list, column, names.take(i + 1)) by {
+                        assert(gives_below(w, s, before, column, names.take(i as int)));
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(names.take(levels@.len() as int) =~= names); }
         if !levels.is_empty() {
-            list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
+            proof_decl! { let ghost before = list; }
+            list = or_empty(list, at);
+            proof! {
+                if proved {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, or_none(under_keys(or_none(cell_of(s, column)), names))) by {
+                        assert(gives_below(w, s, before, column, names));
+                    }
+                }
+            }
+        } else {
+            proof! {
+                assert(names =~= Seq::<Seq<char>>::empty());
+                if proved {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, under_keys(or_none(cell_of(s, column)), names)) by {
+                        assert(gives_below(w, s, list, column, names));
+                    }
+                }
+            }
         }
         if !rest.is_empty() {
-            let element = Term::element("$value").at(at, &[]);
-            let mut value = steps_into(element, rest, self.timed, at);
-            if let Some(zero) = self.zero.term(profile) {
-                value = call("coalesce", vec![value, zero]).at(at, &[]);
+            proof_decl! {
+                let ghost whole = list;
+                let ghost behind = names_typed(rest@);
+                let ghost zero = self.zero;
             }
-            list = call("list_map", vec![list])
-                .with("as", "$value")
-                .with("do", value)
-                .at(at, &[]);
+            let element = Term::element("$value");
+            proof_decl! { let ghost bare = element; }
+            let element = element.at(at, &[]);
+            proof_decl! { let ghost placed = element; }
+            let mut value = steps_into(element, rest, self.timed, at);
+            proof_decl! { let ghost read = value; }
+            if let Some(zero) = self.zero.term(profile) {
+                proof_decl! { let ghost none = zero; }
+                value = or_else(value, zero);
+                proof! {
+                    if proved {
+                        assert(all_fields(rest@));
+                        assert forall|w: World, s: Scope, x: Value| #[trigger] worth(w, value, s.element(0, "$value"@, x), filled(w, false, self.zero, under_keys(x, behind))) by {
+                            let here = s.element(0, "$value"@, x);
+                            lemma_element_read(w, s, bare, placed, x);
+                            assert(worth(w, read, here, under_keys(x, behind)));
+                            assert(worth(w, none, here, zero_value(w, self.zero)));
+                        }
+                    }
+                }
+            } else {
+                proof! {
+                    if proved {
+                        assert(all_fields(rest@));
+                        assert forall|w: World, s: Scope, x: Value| #[trigger] worth(w, value, s.element(0, "$value"@, x), filled(w, false, self.zero, under_keys(x, behind))) by {
+                            lemma_element_read(w, s, bare, placed, x);
+                            assert(worth(w, read, s.element(0, "$value"@, x), under_keys(x, behind)));
+                        }
+                    }
+                }
+            }
+            let made = mapped(list, "$value", value);
+            proof_decl! { let ghost bare_list = made; }
+            list = made.at(at, &[]);
+            proof! {
+                if proved {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, values_of(w, s, self.steps@, self.zero, first as int, innermost as int)) by {
+                        let above_v = or_none(cell_of(s, column));
+                        let down = under_keys(above_v, names);
+                        let v = if innermost == first { down } else { or_none(down) };
+                        assert(levels@.len() == innermost - first);
+                        assert(worth(w, whole, s, v));
+                        let f = |x: Value| filled(w, false, self.zero, under_keys(x, behind));
+                        assert(behind =~= names_typed(self.steps@.skip(innermost + 1))) by {
+                            assert(rest@ =~= self.steps@.skip(innermost + 1));
+                        }
+                        assert forall|i: int| !(v is Missing) && 0 <= i < listed(v).len() implies worth(
+                            w,
+                            value,
+                            s.element(0, "$value"@, #[trigger] listed(v)[i]),
+                            f(listed(v)[i]),
+                        ) by {}
+                        lemma_mapped_worth(w, bare_list, whole, "$value"@, value, s, v, f);
+                        lemma_placed_worth(w, list, bare_list, s, over_each(v, f));
+                        assert(over_each(v, f) == values_of(w, s, self.steps@, self.zero, first as int, innermost as int));
+                    }
+                }
+            }
+        } else {
+            proof! {
+                if proved {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, list, s, values_of(w, s, self.steps@, self.zero, first as int, innermost as int)) by {
+                        let above_v = or_none(cell_of(s, column));
+                        assert(levels@.len() == innermost - first);
+                        assert(innermost + 1 == self.steps@.len());
+                    }
+                }
+            }
         }
-        Some((format!("$values.{}", written(&self.steps)), list))
+        let column_name = written(self.steps.as_slice());
+        proof! {
+            reveal_strlit("");
+            assert("$values."@ + column_name@ + ""@ =~= "$values."@ + column_name@);
+        }
+        Some((glued("$values.", column_name.as_str(), ""), list))
     }
 }
 
