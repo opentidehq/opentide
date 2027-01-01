@@ -82,7 +82,9 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn split_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        self.split(call, flow, at);
+        if !self.split_listed(call, flow, at) {
+            self.split(call, flow, at);
+        }
     }
 
     /// Stated and not proved yet: `array:sort()`.

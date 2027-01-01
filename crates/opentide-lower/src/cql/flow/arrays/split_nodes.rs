@@ -5,7 +5,13 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use crate::words::{DropKeep, Maps};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::demand::lemma_place;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Tuple, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -15,23 +21,17 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::nodes::{fits_name, names_it, staying};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::demand::lemma_place;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::longest;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::get;
+use opentide_semantics::nodes::{fits_name, names_it, staying};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{decimal, digit};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Record, Text, Value, column, holds, listed, one, own, over, value_at,
+    Record, Text, Value, column, holds, listed, one, over, own, value_at,
 };
-#[cfg(verus_keep_ghost)]
-use crate::words::{DropKeep, Maps};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -54,8 +54,6 @@ use super::super::super::meaning::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::{digits, text_of};
-#[cfg(verus_keep_ghost)]
 use super::super::super::stages::arrays::{
     in_any_order, listed_run, reordered, split_lists, unnumbered, values_end,
 };
@@ -66,28 +64,30 @@ use super::super::super::stages::rows::{ends_at, has_element, piece, within};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::{Event, Events, nth, there};
 #[cfg(verus_keep_ghost)]
-use super::super::columns::{lemma_columns_apart, lemma_lists, lemma_nothing_below, lemma_reads, settled};
+use super::super::super::stages::{digits, text_of};
+#[cfg(verus_keep_ghost)]
+use super::super::arranged;
+#[cfg(verus_keep_ghost)]
+use super::super::columns::{
+    lemma_columns_apart, lemma_lists, lemma_nothing_below, lemma_reads, settled,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
 use super::super::layouts::{lemma_fields_set, of_the_event};
 #[cfg(verus_keep_ghost)]
-use super::super::maps::{
-    is_behind, last_of, lemma_given, lemma_mapped, says_map, then_holds,
-};
+use super::super::maps::{is_behind, last_of, lemma_given, lemma_mapped, says_map, then_holds};
 #[cfg(verus_keep_ghost)]
 use super::super::sort_nodes::{any_order, lemma_forget, shuffled};
 #[cfg(verus_keep_ghost)]
 use super::super::{
-    Shape, all_alike, alike, asked, behind, changes, each_by, event_of, events, fit, flat, flows,
+    Shape, alike, all_alike, asked, behind, changes, each_by, event_of, events, fit, flat, flows,
     sound, worth_there,
 };
 #[cfg(verus_keep_ghost)]
 use super::expands::opening_in;
 #[cfg(verus_keep_ghost)]
 use super::mapped::{expands_mapped, given_by, lemma_mapped_behind, made_of};
-#[cfg(verus_keep_ghost)]
-use super::super::drops::lemma_weaker;
-#[cfg(verus_keep_ghost)]
-use super::super::arranged;
 #[cfg(verus_keep_ghost)]
 use super::pieces::{lemma_runs_agree, same_named};
 #[cfg(verus_keep_ghost)]
@@ -115,11 +115,29 @@ pub(in crate::cql) open spec fn place() -> Text {
 
 /// The elements of a list column of a row: none where it is not there.
 pub(in crate::cql) open spec fn held_list(row: Record, array: Text) -> Value {
-    let v = value_at(row, list_column(array));
+    let v = one(value_at(row, list_column(array)));
     if v is Missing {
         Value::List(Seq::empty())
     } else {
         v
+    }
+}
+
+/// A value that is one element of a list is that element: the list that it gives is the
+/// same.
+pub(in crate::cql) proof fn lemma_listed_one(v: Value)
+    requires
+        flat(v),
+    ensures
+        (one(v) is Missing) == (v is Missing),
+        !(v is Missing) ==> listed(one(v)) == listed(v),
+{
+    reveal_with_fuel(one, 3);
+    if let Value::List(items) = v {
+        if items.len() == 1 {
+            assert(!(items[0] is List) && !(items[0] is Map) && !(items[0] is Missing));
+            assert(listed(one(v)) =~= items);
+        }
     }
 }
 
@@ -367,10 +385,20 @@ pub(in crate::cql) open spec fn remakes(array: Text) -> spec_fn(Record) -> Seq<V
 }
 
 /// Whether the second `map`'s terms can be read of a row.
-pub(in crate::cql) open spec fn readable(row: Record) -> bool {
+pub(in crate::cql) open spec fn readable(row: Record, array: Text) -> bool {
     &&& !(value_at(row, pieces()) is Missing)
+    &&& flat(value_at(row, pieces()))
     &&& forall|c: Text| !own(c) ==> flat(#[trigger] value_at(row, c))
     &&& one_string(value_at(row, "@id"@))
+    &&& value_at(row, place()) is Int
+    &&& single(value_at(row, one_piece()))
+    &&& single(value_at(row, column_of(array)))
+    &&& single(value_at(row, "_index"@))
+}
+
+/// Whether a value is read as it stands.
+pub(in crate::cql) open spec fn single(v: Value) -> bool {
+    one(v) == v
 }
 
 /// The columns that the second `map` sets, and those that it drops.
@@ -415,7 +443,7 @@ pub(in crate::cql) open spec fn says_remade(
 /// Whether each term of the second `map` gives its value.
 pub(in crate::cql) open spec fn gives_remade(w: World, p: means::Plan, array: Text) -> bool {
     p matches means::Plan::Map { set, .. } && forall|here: Scope, k: int|
-        readable(here.row) && 0 <= k < set.len() ==> #[trigger] gives(
+        readable(here.row, array) && 0 <= k < set.len() ==> #[trigger] gives(
             w,
             set[k].1,
             here,
@@ -688,6 +716,7 @@ proof fn lemma_element_field(g: Ground, query: Text, cols: Layout, row: Record, 
     let held = get(v, Value::Int(k as int));
     assert(item(q, array, k) == one(held));
     let items = listed(held_list(row, array));
+    lemma_listed_one(v);
     assert(held == if k < items.len() {
         items[k as int]
     } else {
@@ -926,18 +955,20 @@ proof fn lemma_run(
     lemma_set_names();
     lemma_columns_apart(array, array);
     assert(c == array);
-    assert(flat(v) && !(held is Missing));
+    assert(flat(v));
+    lemma_listed_one(v);
+    assert(!(held is Missing));
     // Each element is a value that a field holds.
     assert forall|i: int| 0 <= i < n implies {
         let e = #[trigger] one(items[i]);
         !(e is Missing) && settled(e) && one_string(e)
     } by {
         reveal_with_fuel(one, 3);
-        if held is List {
-            assert(held == v || items =~= Seq::empty());
+        if v is List {
+            assert(items == v->List_0);
             assert(!(items[i] is Map) && !(items[i] is List) && !(items[i] is Missing));
         } else {
-            assert(items[i] == held);
+            assert(items[i] == v);
         }
     }
     let id = value_at(r.row, "@id"@);
@@ -1156,8 +1187,7 @@ proof fn lemma_remade_flow(
         flows(j, names, t, behind(may, on_named(in_any_order(split_lists(array)), named))),
 {
     let does = listed_does(array, named);
-    let values: spec_fn(World, Record) -> Seq<Value> = |w: World, row: Record|
-        remakes(array)(row);
+    let values: spec_fn(World, Record) -> Seq<Value> = |w: World, row: Record| remakes(array)(row);
     assert(Shape { by: any_order(), ..s } == s);
     assert forall|w: World, p: means::Plan| #[trigger]
         says_plan(j, p) && #[trigger] has_plans(w, names) implies expands_mapped(
@@ -1173,18 +1203,7 @@ proof fn lemma_remade_flow(
         lemma_mapped_plan(w, p, input, names, s, t, array, named, |row: Record| values(w, row));
     }
     lemma_listed_said(array, named);
-    lemma_mapped_behind(
-        j,
-        input,
-        names,
-        s,
-        t,
-        may,
-        does,
-        values,
-        split_lists(array),
-        named,
-    );
+    lemma_mapped_behind(j, input, names, s, t, may, does, values, split_lists(array), named);
 }
 
 /// The plan of the two nodes has the runs of `split()`.
@@ -1224,8 +1243,7 @@ proof fn lemma_mapped_plan(
         assert(opens_pieces(o));
         let of = made_of(w, p, values);
         assert forall|r: Tuple| #[trigger] fit(g, s, r.row) implies {
-            &&& forall|i: int|
-                0 <= i < of(r).len() ==> fit(g, t, (#[trigger] of(r)[i]).row)
+            &&& forall|i: int| 0 <= i < of(r).len() ==> fit(g, t, (#[trigger] of(r)[i]).row)
             &&& listed_does(array, named)(
                 g,
                 event_of(g, s.query, s.cols, r.row),
@@ -1234,7 +1252,10 @@ proof fn lemma_mapped_plan(
         } by {
             assert(of(r) =~= rows_of(r, o).map_values(
                 |x: Tuple|
-                    Tuple { row: set_on(x.row, set, None, gone(array), remakes(array)(x.row)), ..x },
+                    Tuple {
+                        row: set_on(x.row, set, None, gone(array), remakes(array)(x.row)),
+                        ..x
+                    },
             ));
             lemma_run(g, s.query, s.cols, r, o, array, set, t, named, of(r));
         }
@@ -1251,8 +1272,7 @@ proof fn lemma_mapped_plan(
             lemma_readable(g, s.query, s.cols, r, o, i, array);
             assert(values(here.row) == remakes(array)(here.row));
         }
-        assert forall|r: Tuple, i: int|
-            fit(g, s, r.row) && 0 <= i < of(r).len() implies fit(
+        assert forall|r: Tuple, i: int| fit(g, s, r.row) && 0 <= i < of(r).len() implies fit(
             g,
             t,
             (#[trigger] of(r)[i]).row,
@@ -1278,7 +1298,7 @@ proof fn lemma_readable(
         value_at(r.row, pieces()) == held_list(r.row, array),
         0 <= i < rows_of(r, o).len(),
     ensures
-        readable(rows_of(r, o)[i].row),
+        readable(rows_of(r, o)[i].row, array),
 {
     lemma_own_three();
     lemma_set_names();
@@ -1289,6 +1309,37 @@ proof fn lemma_readable(
     assert(one_string(value_at(r.row, "@id"@)));
     assert("@id"@ != one_piece() && "@id"@ != place()) by {
         assert(!own("@id"@));
+    }
+    let held = held_list(r.row, array);
+    let v = value_at(r.row, list_column(array));
+    assert(flat(held)) by {
+        reveal_with_fuel(one, 3);
+    }
+    lemma_listed_one(v);
+    assert(single(value_at(row, one_piece()))) by {
+        reveal_with_fuel(one, 3);
+        let items = listed(held);
+        if i < items.len() {
+            if held is List {
+                assert(!(items[i] is List) && !(items[i] is Map));
+            } else {
+                assert(items[i] == held);
+            }
+        }
+    }
+    let c = column_of(array);
+    lemma_columns_apart(array, array);
+    assert(c == array);
+    assert(!cols.lists.contains(c) && !cols.lists.contains("_index"@));
+    assert(c != one_piece() && c != place() && "_index"@ != one_piece() && "_index"@ != place())
+        by {
+        assert(!own(c) && !own("_index"@));
+    }
+    assert(single(value_at(r.row, c)) && single(value_at(r.row, "_index"@))) by {
+        assert(!own(c) && !own("_index"@));
+        assert(one_string(value_at(r.row, c)));
+        assert(one_string(value_at(r.row, "_index"@)));
+        reveal_with_fuel(one, 3);
     }
     assert forall|c: Text| !own(c) implies flat(#[trigger] value_at(row, c)) by {
         assert(c != one_piece() && c != place());
@@ -1321,15 +1372,13 @@ proof fn lemma_split_alike(
             &&& forall|i: int| 0 <= i < b.len() ==> listed_run(array, b[i], #[trigger] runs[i])
             &&& made == runs.flatten()
         };
-    let like = |i: int, run: Events|
-        listed_run(array, a[i], run) && agree_on(run, runs[i], named);
+    let like = |i: int, run: Events| listed_run(array, a[i], run) && agree_on(run, runs[i], named);
     let mine = Seq::new(a.len(), |i: int| choose|run: Events| #[trigger] like(i, run));
     assert forall|i: int| 0 <= i < a.len() implies like(i, #[trigger] mine[i]) by {
         assert(alike(a[i], b[i]));
         assert(listed_run(array, b[i], runs[i]));
         lemma_run_alike(array, a[i], b[i], runs[i], named);
-        let run = choose|run: Events|
-            listed_run(array, a[i], run) && agree_on(run, runs[i], named);
+        let run = choose|run: Events| listed_run(array, a[i], run) && agree_on(run, runs[i], named);
         assert(like(i, run));
     }
     assert forall|i: int| 0 <= i < a.len() implies listed_run(array, a[i], #[trigger] mine[i]) by {
@@ -1347,13 +1396,7 @@ proof fn lemma_split_alike(
 }
 
 /// The same of one event's run.
-proof fn lemma_run_alike(
-    array: Text,
-    x: Event,
-    y: Event,
-    run: Events,
-    named: spec_fn(Text) -> bool,
-)
+proof fn lemma_run_alike(array: Text, x: Event, y: Event, run: Events, named: spec_fn(Text) -> bool)
     requires
         alike(x, y),
         listed_run(array, y, run),
@@ -1488,6 +1531,46 @@ proof fn lemma_order_absorbed(
     }
     assert(stage(g, a, after));
     assert(all_alike(after, after));
+}
+
+/// The same of the terms of the first `map`, whatever they are.
+pub(in crate::cql) proof fn lemma_pieces_flow_of(
+    names: Names,
+    j: formal::Json,
+    input: formal::Json,
+    s: Shape,
+    may: spec_fn(Ground, Events) -> bool,
+    array: Text,
+)
+    requires
+        flows(input, names, s, may),
+        array.len() > 0,
+        array[0] != '$',
+        forall|g: Ground, row: Record| #[trigger] (s.also)(g, row),
+        exists|of: Seq<(String, crate::form::Term)>|
+            #![trigger of.len()]
+            of.len() == 1 && of[0].0@ == pieces() && (forall|p: means::Plan| #[trigger]
+                says_plan(j, p) ==> says_map(p, input, of, None, Seq::empty())) && worth_there(
+                names,
+                s.query,
+                s.cols,
+                of[0].1,
+                |q: Asked| held_list(q.row, array),
+            ),
+    ensures
+        flows(j, names, with_pieces(s, array), behind(shuffled(may), each_by(as_it_was()))),
+{
+    let of = choose|of: Seq<(String, crate::form::Term)>|
+        #![trigger of.len()]
+        of.len() == 1 && of[0].0@ == pieces() && (forall|p: means::Plan| #[trigger]
+            says_plan(j, p) ==> says_map(p, input, of, None, Seq::empty())) && worth_there(
+            names,
+            s.query,
+            s.cols,
+            of[0].1,
+            |q: Asked| held_list(q.row, array),
+        );
+    lemma_pieces_flow(j, input, of, names, s, may, array);
 }
 
 /// The three nodes of `split()` of a list column are a flow behind its meaning.
