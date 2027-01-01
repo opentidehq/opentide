@@ -236,6 +236,8 @@ The run counts the rules a status kept out, and `--json` lists them under `skipp
 | `N uncommitted object files are not in scope (…)` | Commit them, or deploy them with `--file` |
 | `rule file(s) in subfolders of objects/rules are not deployed` | Move the files up into `objects/rules/` |
 | `… needs a git checkout` | Run inside the repository, or pass `--all` |
+| `HEAD names no commit that can be read` | The clone is damaged, or its objects are elsewhere. Clone again, or pass `--all` |
+| `… uses SHA-256 object names` or `… the reftable reference format, which opentide cannot read` | Run in a SHA-1 clone with the files reference format, or pass `--all` |
 
 A new repository with no rules yet reports `skipped` with exit `0`.
 
