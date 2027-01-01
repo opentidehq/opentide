@@ -542,7 +542,8 @@ impl Lowering<'_, '_> {
     /// Whether a side of a comparison is `0`, written so.
     #[verus_spec(r =>
         ensures
-            r ==> (side.is matches Kind::Int(n) && n == 0),
+            r == ((side.is matches Kind::Int(n) && n == 0) && old(self.session).written_at(side.at)
+                == "0"@),
     )]
     fn is_written_zero(&self, side: &Part) -> bool {
         matches!(side.is, Kind::Int(0)) && self.session.written(side.at) == "0"
@@ -1171,6 +1172,167 @@ pub(super) open spec fn denies_none(query: Query) -> bool {
         0 <= i < query.condition@.len() && asks_an_event(query, #[trigger] query.condition@[i])
 }
 
+/// What a part of a condition says of a window without events, if that is known: a variable that
+/// is no zero outcome and a count are false there, and `not`, `and`, `or` and `N of` go by what
+/// their parts say.
+pub(super) open spec fn of_none(zero: Names, part: Part, depth: u32) -> Option<bool>
+    decreases NEST - depth, 0nat,
+{
+    if depth >= NEST {
+        None
+    } else {
+        match part.is {
+            Kind::Not(inner) => match of_none(zero, *inner, (depth + 1) as u32) {
+                Some(holds) => Some(!holds),
+                None => None,
+            },
+            Kind::And(of) => together(zero, of@, false, (depth + 1) as u32),
+            Kind::Or(of) => together(zero, of@, true, (depth + 1) as u32),
+            Kind::Variable(name) => if zero.has(name@) {
+                None
+            } else {
+                Some(false)
+            },
+            Kind::Count(_) => Some(false),
+            Kind::Compare(..) => compares_of_none(zero, part),
+            Kind::Of(asked, of) => {
+                let least: nat = match asked {
+                    Least::Any => 1,
+                    Least::All => of@.len(),
+                    Least::Number(n) => n as nat,
+                    Least::Past => usize::MAX as nat,
+                };
+                let held = counting(zero, of@, Some(true), (depth + 1) as u32);
+                let unknown = counting(zero, of@, None, (depth + 1) as u32);
+                if held >= least {
+                    Some(true)
+                } else if held + unknown < least {
+                    Some(false)
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        }
+    }
+}
+
+/// What parts say together, of which one that says `decides` says all.
+pub(super) open spec fn together(
+    zero: Names,
+    parts: Seq<Part>,
+    decides: bool,
+    depth: u32,
+) -> Option<bool>
+    decreases NEST - depth, parts.len() + 1,
+{
+    if counting(zero, parts, Some(decides), depth) > 0 {
+        Some(decides)
+    } else if counting(zero, parts, None, depth) > 0 {
+        None
+    } else {
+        Some(!decides)
+    }
+}
+
+/// How many of some parts say this of a window without events.
+pub(super) open spec fn counting(
+    zero: Names,
+    parts: Seq<Part>,
+    says: Option<bool>,
+    depth: u32,
+) -> nat
+    decreases NEST - depth, parts.len(),
+{
+    if parts.len() == 0 {
+        0
+    } else {
+        counting(zero, parts.drop_last(), says, depth) + if of_none(zero, parts.last(), depth)
+            == says {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// A part that is counted among the first of some is counted among all.
+pub(super) proof fn lemma_counting_grows(
+    zero: Names,
+    parts: Seq<Part>,
+    says: Option<bool>,
+    depth: u32,
+    n: int,
+)
+    requires
+        0 <= n <= parts.len(),
+    ensures
+        counting(zero, parts.take(n), says, depth) <= counting(zero, parts, says, depth),
+    decreases parts.len(),
+{
+    if n < parts.len() {
+        lemma_counting_grows(zero, parts.drop_last(), says, depth, n);
+        assert(parts.drop_last().take(n) =~= parts.take(n));
+    } else {
+        assert(parts.take(n) =~= parts);
+    }
+}
+
+/// `2 of ($a, $b, $c)` needs an input exactly where two of the three names stand on it: none does
+/// where each stands on an input of its own.
+pub(super) proof fn fact_two_of_three(l: Lowering, part: Part, of: Seq<Part>, depth: u32, i: usize)
+    requires
+        depth + 1 < NEST,
+        part.is matches Kind::Of(asked, inner) && asked == Least::Number(2) && inner@ == of,
+        of.len() == 3,
+        forall|k: int| 0 <= k < 3 ==> (#[trigger] of[k]).is is Variable,
+    ensures
+        ({
+            let on = |k: int| stands_on(l, named(of[k]), i);
+            needs(l, part, true, depth, i) == (on(0) && on(1) || on(0) && on(2) || on(1) && on(2))
+        }),
+{
+    let below = (depth + 1) as u32;
+    assert forall|k: int| 0 <= k < 3 implies needs(l, #[trigger] of[k], true, below, i)
+        == stands_on(l, named(of[k]), i) by {
+        assert(of[k].is is Variable);
+        assert(of_part(of[k]) == Some((named(of[k]), false)));
+    }
+    assert(beyond(3, 2) == 2);
+    assert(needs(l, part, true, depth, i) == quorum(3, 2, needing(l, of, true, below, i)));
+    let (two, one) = (of.drop_last(), of.drop_last().drop_last());
+    assert(one.drop_last().len() == 0);
+    assert(one.last() == of[0] && two.last() == of[1] && of.last() == of[2]);
+    assert(needing(l, one.drop_last(), true, below, i) == 0);
+    assert(needing(l, one, true, below, i) == if needs(l, of[0], true, below, i) {
+        1nat
+    } else {
+        0
+    });
+    assert(needing(l, two, true, below, i) == needing(l, one, true, below, i) + if needs(
+        l,
+        of[1],
+        true,
+        below,
+        i,
+    ) {
+        1nat
+    } else {
+        0
+    });
+    assert(needing(l, of, true, below, i) == needing(l, two, true, below, i) + if needs(
+        l,
+        of[2],
+        true,
+        below,
+        i,
+    ) {
+        1nat
+    } else {
+        0
+    });
+}
+
 /// Whether a part is a variable that is none of these.
 pub(super) open spec fn is_apart(zero: Names, part: Part) -> bool {
     part.is matches Kind::Variable(name) && !zero.has(name@)
@@ -1184,6 +1346,7 @@ pub(super) open spec fn is_apart(zero: Names, part: Part) -> bool {
     requires
         depth <= NEST,
     ensures
+        r == of_none(*zero, *expr, depth),
         depth < NEST && is_apart(*zero, *expr) ==> r == Some(false),
         depth + 1 < NEST && (expr.is matches Kind::And(parts) && exists|k: int|
             0 <= k < parts@.len() && is_apart(*zero, #[trigger] parts@[k])) ==> r == Some(false),
@@ -1226,6 +1389,7 @@ fn holds_of_none(expr: &Part, zero: &Names, depth: u32) -> Option<bool> {
     requires
         depth <= NEST,
     ensures
+        r == together(*zero, parts@, decides, depth),
         depth < NEST && !decides && (exists|k: int|
             0 <= k < parts@.len() && is_apart(*zero, #[trigger] parts@[k])) ==> r == Some(false),
     decreases 2 * (NEST - depth) + 1,
@@ -1238,12 +1402,18 @@ fn says_of_none(parts: &[Part], decides: bool, zero: &Names, depth: u32) -> Opti
             i <= parts@.len(),
             depth <= NEST,
             depth < NEST && !decides ==> forall|k: int| 0 <= k < i ==> !is_apart(*zero, #[trigger] parts@[k]),
+            counting(*zero, parts@.take(i as int), Some(decides), depth) == 0,
+            known == (counting(*zero, parts@.take(i as int), None, depth) == 0),
         decreases parts@.len() - i,
     ))]
     while i < parts.len() {
+        proof! { assert(parts@.take(i + 1).drop_last() =~= parts@.take(i as int)); }
         match holds_of_none(&parts[i], zero, depth) {
             Some(holds) => {
                 if holds == decides {
+                    proof! {
+                        lemma_counting_grows(*zero, parts@, Some(decides), depth, i + 1);
+                    }
                     return Some(decides);
                 }
             }
@@ -1251,6 +1421,7 @@ fn says_of_none(parts: &[Part], decides: bool, zero: &Names, depth: u32) -> Opti
         }
         i += 1;
     }
+    proof! { assert(parts@.take(i as int) =~= parts@); }
     if known { Some(!decides) } else { None }
 }
 
@@ -1309,6 +1480,7 @@ fn compares_none(expr: &Part, zero: &Names) -> Option<bool> {
     requires
         depth < NEST,
     ensures
+        expr.is is Of ==> r == of_none(*zero, *expr, depth),
         depth + 1 < NEST && (expr.is matches Kind::Of(asked, parts) && 0 < parts@.len() <= 100
             && !enough(asked, 0, parts@.len()) && forall|k: int|
             0 <= k < parts@.len() ==> is_apart(*zero, #[trigger] parts@[k])) ==> r == Some(false),
@@ -1324,12 +1496,15 @@ fn enough_of_none(expr: &Part, zero: &Names, depth: u32) -> Option<bool> {
             i <= parts@.len(),
             held + unknown <= i,
             depth < NEST,
+            held == counting(*zero, parts@.take(i as int), Some(true), (depth + 1) as u32),
+            unknown == counting(*zero, parts@.take(i as int), None, (depth + 1) as u32),
             depth + 1 < NEST && (forall|k: int|
                 0 <= k < parts@.len() ==> is_apart(*zero, #[trigger] parts@[k])) ==> held == 0
                 && unknown == 0,
         decreases parts@.len() - i,
     ))]
     while i < parts.len() {
+        proof! { assert(parts@.take(i + 1).drop_last() =~= parts@.take(i as int)); }
         match holds_of_none(&parts[i], zero, depth + 1) {
             Some(true) => held += 1,
             Some(false) => {}
@@ -1337,6 +1512,7 @@ fn enough_of_none(expr: &Part, zero: &Names, depth: u32) -> Option<bool> {
         }
         i += 1;
     }
+    proof! { assert(parts@.take(i as int) =~= parts@); }
     if held >= least {
         Some(true)
     } else if held + unknown < least {
