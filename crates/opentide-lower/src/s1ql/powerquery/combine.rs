@@ -63,11 +63,11 @@ use super::order::{carried_keys, has, numbered};
 use super::order_told::{lemma_count_set, lemma_field_read, reads_column};
 use super::rows::named_once;
 #[cfg(verus_keep_ghost)]
+use super::rows_told::{key_count, texts_of};
+#[cfg(verus_keep_ghost)]
 use super::union_told::{
     all_plain, column_read, given_by, is_ranked, lemma_renamed, lemma_union, read_at, with_carried,
 };
-#[cfg(verus_keep_ghost)]
-use super::rows_told::{key_count, texts_of};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
     box_after, finds, from_box, from_events, from_query, from_start, grows, lemma_less,
@@ -428,14 +428,7 @@ impl Making<'_, '_> {
             !ordered && key_count(knows(*known)) == 0 ==> flows(r.formal(), names_of(*self),
                 hunting(*self), with_carried(knows(*known)), given_by(*of, true)),
     )]
-    fn renamed(
-        &self,
-        plan: Plan,
-        known: &Known,
-        of: &Branch,
-        ordered: bool,
-        at: ByteSpan,
-    ) -> Plan {
+    fn renamed(&self, plan: Plan, known: &Known, of: &Branch, ordered: bool, at: ByteSpan) -> Plan {
         proof_decl! {
             let ghost (from, names, hunt, k) =
                 (plan.formal(), names_of(*self), hunting(*self), knows(*known));

@@ -33,10 +33,9 @@ use super::meaning::{
 use super::order_told::{copies_key, holds_key, keeps_key, key_seen, lemma_rank_settled, stays};
 use super::rows_told::commands::{is_copy, keep_index, key_value};
 use super::rows_told::{
-    carried_into, key_copied, key_count, key_name, kept_only, lemma_dotless, lemma_made_set,
-    lemma_made_unset,
-    lemma_nth, lemma_nth_key, lemma_rows_map, made_of, names_set, none, set_record, terms_worth,
-    texts_of,
+    carried_into, kept_only, key_copied, key_count, key_name, lemma_dotless, lemma_made_set,
+    lemma_made_unset, lemma_nth, lemma_nth_key, lemma_rows_map, made_of, names_set, none,
+    set_record, terms_worth, texts_of,
 };
 use super::whole::{from_query, from_start};
 use crate::form::{Order, Plan, Term, Value as _};
