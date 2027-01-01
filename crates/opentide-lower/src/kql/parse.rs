@@ -2,9 +2,9 @@
 //!
 //! Asked of Kusto on 2026-12-24: a text of the pattern is found anywhere when it
 //! is first; what a column takes is the least that lets the rest match, and all
-//! the rest when it is last; a `long` is digits with a sign, a `real` has no
-//! exponent; white space before a number is passed over; the whole text is
-//! covered unless no column is behind the pattern's last `*`.
+//! the rest when it is last; the whole text is covered unless no column is behind
+//! the pattern's last `*`. Where a column has a type other than `string`, the
+//! pattern is another, which `tabular::parse` writes.
 //!
 //! What is proved is the pattern of texts, `*`s and columns of a text: it is the one whose
 //! first match is KQL's (`kql::patterned`).
@@ -14,7 +14,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::lazy::{body, escaped, is_sign, sign_of};
+use opentide_semantics::lazy::{Bit, Must, bit_text, body, escaped, is_sign, sign_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -22,12 +22,12 @@ use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::tables::parsed::may_stop;
+use super::meaning::tables::parsed::{is_spaces, may_stop, texts_from};
 #[cfg(verus_keep_ghost)]
 use super::patterned::{
-    all_bits, all_plain, bit_of, fate, fitting, is_closed, is_plain, is_sought, lemma_closed_text,
-    lemma_escaped_more, lemma_group_taken, lemma_last_piece, lemma_one_more_bit, lemma_test_fits,
-    named, pattern_of, taken_of, takes_group, tests_fit, truth,
+    all_bits, all_plain, bit_at, bit_of, fate, first_bits, fitting, is_closed, is_plain, is_sought,
+    lemma_closed_text, lemma_escaped_more, lemma_group_taken, lemma_last_piece, lemma_one_more_bit,
+    lemma_test_fits, must_of, named, pattern_of, taken_of, takes_group, tests_fit, truth,
 };
 use super::tree::Piece;
 use super::types::Type;
@@ -92,7 +92,7 @@ pub(super) fn pattern(parts: &[Piece], raw: bool, flags: &str) -> Option<Written
         invariant
             n <= parts@.len(),
             stops == may_stop(parts@.take(n as int)),
-            !raw && all_plain(parts@) ==> text@ == "(?s)^"@ + body(all_bits(parts@.take(n as int)), false) && names_texts(columns@, parts@.take(n as int)),
+            !raw && all_plain(parts@) ==> text@ == "(?s)^"@ + body(first_bits(parts@, n as int), false) && names_texts(columns@, parts@.take(n as int)),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
@@ -106,7 +106,8 @@ pub(super) fn pattern(parts: &[Piece], raw: bool, flags: &str) -> Option<Written
         if n == 0 && matches!(part, Piece::Text(_)) {
             text.push_str(".*?");
         }
-        if !piece(part, raw, &mut text) {
+        let spaced = if raw { None } else { group_at(parts, n) };
+        if !piece(part, raw, spaced, &mut text) {
             return None;
         }
         if let Piece::Column(name, ty, _) = part {
@@ -119,7 +120,7 @@ pub(super) fn pattern(parts: &[Piece], raw: bool, flags: &str) -> Option<Written
                 lemma_one_more_bit(parts@, n as int);
                 reveal_strlit(".*?");
                 assert(".*?"@ =~= seq!['.', '*', '?']);
-                assert(text@ =~= "(?s)^"@ + body(all_bits(parts@.take(n + 1)), false));
+                assert(text@ =~= "(?s)^"@ + body(first_bits(parts@, n + 1), false));
             }
         }
         n += 1;
@@ -130,6 +131,11 @@ pub(super) fn pattern(parts: &[Piece], raw: bool, flags: &str) -> Option<Written
     proof! {
         assert(parts@.take(n as int) =~= parts@);
         if !raw && all_plain(parts@) {
+            if parts@.len() == 0 {
+                assert(all_bits(parts@) =~= first_bits(parts@, 0));
+            } else {
+                assert(all_bits(parts@) =~= first_bits(parts@, n as int));
+            }
             lemma_closed_text(all_bits(parts@));
             assert(is_closed(parts@) == !stops);
             assert(text@ =~= pattern_of(parts@));
@@ -166,12 +172,129 @@ fn has(flags: &[char], one: char) -> bool {
     false
 }
 
-/// One piece as it is written; `false` for one nobody can write.
+/// The group of the piece at `n`, where it is a `string` column whose text has to be more
+/// than anything.
+#[verus_spec(r =>
+    requires
+        n < parts@.len(),
+    ensures
+        match r {
+            Some(group) => parts@[n as int] is Column && group@ == bit_text(bit_at(parts@, n as int)),
+            None => must_of(parts@, n as int) == Must::Any,
+        },
+)]
+fn group_at(parts: &[Piece], n: usize) -> Option<&'static str> {
+    let column = match &parts[n] {
+        Piece::Column(_, ty, _) => ty.is(Type::Str),
+        _ => false,
+    };
+    if !column {
+        return None;
+    }
+    group_behind(parts, n + 1)
+}
+
+/// The group of a column before the texts that stand at `from`, as short as can be: before
+/// texts of spaces one that ends in a character that is no space, before texts that begin
+/// with a space one that has such a character, and before any other none of its own.
 #[verus_spec(r =>
     ensures
-        !raw && is_plain(*of) ==> r && final(out)@ == old(out)@ + opentide_semantics::lazy::bit_text(bit_of(*of)),
+        ({
+            let behind = texts_from(parts@, from as int);
+            match r {
+                Some(group) => behind.len() > 0 && behind[0] == ' ' && group@ == bit_text(
+                    Bit::Held(if is_spaces(behind) { Must::EndsSolid } else { Must::HasSolid }),
+                ),
+                None => !(behind.len() > 0 && behind[0] == ' '),
+            }
+        }),
 )]
-fn piece(of: &Piece, raw: bool, out: &mut String) -> bool {
+pub(super) fn group_behind(parts: &[Piece], from: usize) -> Option<&'static str> {
+    proof! {
+        reveal_strlit("(.*?[^ ])");
+        assert("(.*?[^ ])"@ =~= seq!['(', '.', '*', '?', '[', '^', ' ', ']', ')']);
+    }
+    let mut i = from;
+    let mut spaces = false;
+    proof_decl! { let ghost mut done = Seq::<char>::empty(); }
+    proof! { assert(done + texts_from(parts@, from as int) =~= texts_from(parts@, from as int)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            texts_from(parts@, from as int) == done + texts_from(parts@, i as int),
+            forall|k: int| 0 <= k < done.len() ==> #[trigger] done[k] == ' ',
+            spaces == (done.len() > 0),
+        ensures
+            !(i < parts@.len() && parts@[i as int] is Text),
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        let all = match &parts[i] {
+            Piece::Text(next) => glyphs::characters(next),
+            _ => {
+                break;
+            }
+        };
+        let mut j = 0;
+        proof! { assert(done + all@.take(0) =~= done); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < parts@.len(),
+                j <= all@.len(),
+                parts@[i as int] matches Piece::Text(next) && next@ == all@,
+                texts_from(parts@, from as int) == done + texts_from(parts@, i as int),
+                forall|k: int| 0 <= k < done.len() ==> #[trigger] done[k] == ' ',
+                forall|k: int| 0 <= k < j ==> #[trigger] all@[k] == ' ',
+                spaces == (done.len() + j > 0),
+            decreases all@.len() - j,
+        ))]
+        while j < all.len() {
+            if all[j] != ' ' {
+                proof! {
+                    reveal_strlit("( *[^ ].*?)");
+                    assert("( *[^ ].*?)"@ =~= seq!['(', ' ', '*', '[', '^', ' ', ']', '.', '*', '?', ')']);
+                    let behind = texts_from(parts@, from as int);
+                    assert(behind =~= done + (all@ + texts_from(parts@, i + 1)));
+                    assert(behind[done.len() + j] == all@[j as int]);
+                    if done.len() > 0 {
+                        assert(behind[0] == done[0]);
+                    } else {
+                        assert(behind[0] == all@[0]);
+                    }
+                    assert(!is_spaces(behind));
+                    if spaces && done.len() == 0 {
+                        assert(all@[0] == ' ');
+                    }
+                }
+                return if spaces { Some("( *[^ ].*?)") } else { None };
+            }
+            spaces = true;
+            j += 1;
+        }
+        proof! {
+            assert(done + texts_from(parts@, i as int) =~= (done + all@) + texts_from(parts@, i + 1));
+            done = done + all@;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(texts_from(parts@, i as int) =~= Seq::<char>::empty());
+        assert(texts_from(parts@, from as int) =~= done);
+    }
+    if spaces { Some("(.*?[^ ])") } else { None }
+}
+
+/// One piece as it is written; `false` for one nobody can write. `spaced` is the group of a
+/// column where it is one of its own.
+#[verus_spec(r =>
+    requires
+        spaced is Some ==> of is Column,
+    ensures
+        !raw && is_plain(*of) ==> r && final(out)@ == old(out)@ + match spaced {
+            Some(group) => group@,
+            None => bit_text(bit_of(*of, Must::Any)),
+        },
+)]
+fn piece(of: &Piece, raw: bool, spaced: Option<&str>, out: &mut String) -> bool {
     match of {
         Piece::Skip => {
             out.push_str(".*?");
@@ -193,6 +316,12 @@ fn piece(of: &Piece, raw: bool, out: &mut String) -> bool {
             out.push_str("(?:");
             out.push_str(piece);
             out.push(')');
+            true
+        }
+        Piece::Column(..) if spaced.is_some() => {
+            if let Some(group) = spaced {
+                out.push_str(group);
+            }
             true
         }
         Piece::Column(_, ty, _) => match group_of(*ty) {
@@ -240,7 +369,7 @@ fn group_of(ty: Type) -> Option<&'static str> {
     ensures
         final(out)@ == old(out)@ + escaped(of@),
 )]
-fn escape(of: &str, out: &mut String) {
+pub(super) fn escape(of: &str, out: &mut String) {
     let all = glyphs::characters(of);
     let mut i = 0;
     proof! { assert(out@ + escaped(Seq::empty()) =~= out@); }
@@ -367,7 +496,7 @@ mod tests {
         );
         assert_eq!(
             of(&[a(), text(" "), Piece::Skip]).as_deref(),
-            Some(r"(?s)^(.*?) .*?")
+            Some(r"(?s)^(.*?[^ ]) .*?")
         );
         // No column is behind the `*`, so what follows the last text is left alone.
         assert_eq!(

@@ -21,16 +21,21 @@ fn fits(query: &str) -> String {
 /// A value that is not of its type empties every column, unless `parse` is relaxed.
 #[test]
 fn a_typed_column_is_part_of_the_match_unless_parse_is_relaxed() {
+    // A number is scanned where it stands: the match itself asks for its digits.
     let strict = fits(r#"T | parse x with "n=" n:long"#);
-    assert!(strict.starts_with(r#"{"bool":{"all":["#), "{strict}");
-    assert!(strict.contains(r#"{"present":"#), "{strict}");
+    assert!(strict.contains(r#"[0-9]+)"#), "{strict}");
+    let time = fits(r#"T | parse x with "n=" n:datetime"#);
+    assert!(time.starts_with(r#"{"bool":{"all":["#), "{time}");
+    assert!(time.contains(r#"{"present":"#), "{time}");
     for query in [
         r#"T | parse x with "n=" n:string"#,
         r#"T | parse kind=relaxed x with "n=" n:long"#,
+        r#"T | parse kind=relaxed x with "n=" n:datetime"#,
     ] {
         let of = fits(query);
         assert!(of.starts_with(r#"{"bool":{"test":"#), "{of}");
         assert!(!of.contains(r#"{"present":"#), "{of}");
+        assert!(!of.contains(r#"[0-9]+)"#), "{of}");
     }
 }
 
