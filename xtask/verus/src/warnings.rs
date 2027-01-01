@@ -9,7 +9,7 @@
 //!
 //! The solver warns too, of a trigger it can't use and drops (`WARNING: (12,4): 'if' cannot be used
 //! in patterns.`). It names no file and no crate, only a line of what Verus sent it. So its place
-//! is that line, near the module that Verus named last, and counts for [`SOLVER`], not for a crate.
+//! is that line, near the module that Verus named last, and counts for `SOLVER`, not for a crate.
 //! The module is a hint: modules are proved side by side, and the definition with the trigger may
 //! be another module's.
 //!
@@ -50,7 +50,7 @@ pub struct Place {
     pub message: String,
 }
 
-/// The places with a warning, by the crate whose file it is, or [`SOLVER`].
+/// The places with a warning, by the crate whose file it is, or `SOLVER`.
 pub type Places = BTreeMap<String, BTreeSet<Place>>;
 
 /// Reads a run's messages as they come.
@@ -260,7 +260,7 @@ fn crate_of(file: &str) -> Option<&str> {
 /// `whole` holds it (it was proved, and not in parts), no fewer: a number that falls is written
 /// down, so that it cannot rise again unseen. A part, and a crate that was only compiled, prints
 /// some of its crate's. While `[warnings] enforce` is `false`, those crates' numbers and the
-/// places of [`SOLVER`] are printed and fail nothing.
+/// places of `SOLVER` are printed and fail nothing.
 pub fn judge(places: &Places, allowed: &Warnings, whole: &[&str]) -> (String, bool) {
     let mut out = String::new();
     let mut passed = true;
