@@ -1,12 +1,19 @@
 //! `group` and `top`, and the aggregates they take.
 
-use opentide_mir::Kind as Is;
+use std::cmp::Ordering;
+
+use opentide_mir::{Kind as Is, Value as Number, read_number, stand};
 use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
 use super::super::meaning;
 #[cfg(verus_keep_ghost)]
-use super::agg_numbers_told::{counted_above, is_draft, lemma_members, lemma_not_put};
+use super::super::meaning::written_number;
+#[cfg(verus_keep_ghost)]
+use super::agg_numbers_told::{
+    counted_above, is_draft, lemma_draft_kept, lemma_members, lemma_not_put, shown, shown_or_text,
+    tells_text,
+};
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
@@ -14,7 +21,7 @@ use super::ends_told::lemma_pushes_end;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
-    hunting, is_plain, knows, makes, may_be_put, meets, names_of, neat, orders, plain,
+    hunting, is_plain, knows, makes, may_be_put, meets, names_of, neat, nth_name, orders, plain,
     reads_written, starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
@@ -28,7 +35,13 @@ use super::grouped_told::{
     lemma_one_more_draft,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::groups::is_sure;
+use super::lookup_pattern_told::{kind_value, lemma_type_comes, lemma_type_test};
+#[cfg(verus_keep_ghost)]
+use super::lookup_read_told::{
+    lemma_called_worth, lemma_chosen_worth, lemma_dressed_worth, lemma_plain_functions,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::groups::{is_sure, nan, or_nan, percentage as is_percentage};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, cell, is_box, on};
 #[cfg(verus_keep_ghost)]
@@ -42,12 +55,11 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::lookup::lemma_above_zero;
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::aggregate_json;
-use crate::made::nodes::is_node;
+use crate::made::nodes::{aggregate_json, is_node};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, constant_says, dressed, each, each_pair, lemma_dressed, lemma_dressed_term,
-    lemma_usual, says, says_term,
+    lemma_usual, says, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
 use crate::tested::{lemma_made_so_tells, made_so};
@@ -56,7 +68,9 @@ use crate::told::passing::usual_how;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::ground;
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, tells, true_when, worth};
+use crate::told::{lemma_constant_worth, lemma_text_worth, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::Does;
 #[cfg(verus_keep_ghost)]
@@ -68,7 +82,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, Value as Means, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::{json as formal, module as means};
+use opentide_semantics::{form, json as formal, module as means};
 use vstd::prelude::*;
 
 use crate::form::{
@@ -88,6 +102,7 @@ use super::{Keys, Known, Making, Refused};
 const MOST_GROUPS: u32 = 100_000;
 
 /// What an aggregate of numbers gives where there is no number.
+#[verus_verify]
 const NAN: &str = "NaN";
 
 /// What an aggregate of numbers reads, to say when it is `NaN`.
@@ -137,16 +152,23 @@ fn over(name: &str, of: Agg, conditions: Vec<Predicate>) -> Aggregate {
 }
 
 /// The percentage of a percentile, from its digits as written.
-// unproved(library): it reads a number with the library
+#[verus_spec(r =>
+    ensures
+        r is Some == is_percentage(digits@),
+        r matches Some(p) ==> form::a_number(json(p)) == written_number(digits@),
+)]
 fn percentage(digits: &str) -> Option<Json> {
-    if let Ok(p) = digits.parse::<i64>() {
-        return (0..=100).contains(&p).then(|| int(p));
+    let p = read_number(digits)?;
+    let below = matches!(stand(&p, &Number::Int(0)), Ordering::Less);
+    let above = matches!(stand(&p, &Number::Int(100)), Ordering::Greater);
+    match p {
+        Number::Int(n) if !below && !above => Some(int(n)),
+        Number::Real(bits) if !below && !above => Some(Json {
+            at: 0,
+            kind: Is::Real(bits),
+        }),
+        _ => None,
     }
-    let x = digits.parse::<f64>().ok()?;
-    (0.0..=100.0).contains(&x).then(|| Json {
-        at: 0,
-        kind: Is::Real(x.to_bits()),
-    })
 }
 
 /// Whether an aggregate of numbers surely reads a number or null on every row:
@@ -755,41 +777,205 @@ impl Making<'_, '_> {
             agg = agg.with("one", Choice::open(&why, OfOne::Missing, OfOne::Zero));
         }
         self.push(aggs, agg, of);
-        self.numeric(of, numbers?, n, kept, aggs)
+        self.numeric(of, numbers?, &of.column, n, kept, aggs)
     }
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has
     /// a text. `None` where the column is that as it is.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            goes_on(*final(self), *old(self)),
+            r is None == (numbers.sure && !numbers.none_is_nan),
+            numbers.sure ==> final(aggs)@ == old(aggs)@,
+            numbers.sure ==> (r matches Some(t) ==> forall|w: World, here: Scope|
+                #[trigger] worth(w, t, here, or_nan(one(cell(here.row, column@))))),
+            !numbers.sure ==> final(aggs)@.len() == old(aggs)@.len() + 1,
+            !numbers.sure ==> final(aggs)@.take(old(aggs)@.len() as int) == old(aggs)@,
+            !numbers.sure ==> exists|p: Predicate| #[trigger]
+                tells_text(p, numbers.of) && is_draft(
+                    final(aggs)@.last().formal(),
+                    nth_name("$text"@, n as nat),
+                    Agg::Rows,
+                    conditions@.push(p),
+                ),
+            !numbers.sure ==> (r matches Some(t) ==> forall|w: World, here: Scope|
+                #![trigger worth(w, t, here, shown_or_text(
+                    one(cell(here.row, nth_name("$text"@, n as nat))),
+                    one(cell(here.row, column@)),
+                    numbers.none_is_nan,
+                ))]
+                one(cell(here.row, nth_name("$text"@, n as nat))) is Int
+                    && one(cell(here.row, nth_name("$text"@, n as nat)))->Int_0 >= 0 ==> worth(
+                    w,
+                    t,
+                    here,
+                    shown_or_text(
+                        one(cell(here.row, nth_name("$text"@, n as nat))),
+                        one(cell(here.row, column@)),
+                        numbers.none_is_nan,
+                    ),
+                )),
+    )]
     fn numeric(
         &mut self,
         of: &hunt::Agg,
         numbers: Numbers,
+        column: &str,
         n: usize,
-        mut conditions: Vec<Predicate>,
+        conditions: Vec<Predicate>,
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
+        proof_decl! { let ghost (met, drafts) = (conditions@, aggs@); }
+        let mut conditions = conditions;
         let at = of.at;
-        let read = self.term_at(Term::field(&of.column, None), at);
+        let field = Term::field(column, None);
+        proof_decl! { let ghost named = field.formal(); }
+        let read = self.term_at(field, at);
+        proof! { lemma_field_read(read, named, column@); }
+        proof_decl! { let ghost as_read = read; }
         let given = if numbers.none_is_nan {
             self.lower(&[]).or_nan(read, at)
         } else {
             read
         };
-        if numbers.sure {
-            return numbers.none_is_nan.then_some(given);
+        proof_decl! { let ghost held = given; }
+        proof! {
+            assert forall|w: World, here: Scope| #[trigger] worth(
+                w,
+                held,
+                here,
+                shown(one(cell(here.row, column@)), numbers.none_is_nan),
+            ) by {
+                assert(worth(w, as_read, here, one(cell(here.row, column@))));
+            }
         }
-        let column = numbered("$text", n);
-        let kind = self.term_at(Term::call("type_of", vec![numbers.of]), at);
-        let string = self.term_at(Term::text("string"), at);
-        let text = Predicate::test(kind, Op::Eq(None), vec![string], Truth::False);
-        conditions.push(self.pred_at(text, at));
-        self.push(aggs, over(&column, Agg::Rows, conditions), of);
-        let texts = self.some(&column, of);
-        let nan = self.term_at(Term::text(NAN), at);
-        let made = Term::choose(vec![(texts, nan)], Some(given));
-        Some(self.term_at(made, at))
+        if numbers.sure {
+            proof! {
+                assert forall|w: World, here: Scope| numbers.none_is_nan implies #[trigger] worth(
+                    w,
+                    held,
+                    here,
+                    or_nan(one(cell(here.row, column@))),
+                ) by {
+                    assert(worth(
+                        w,
+                        held,
+                        here,
+                        shown(one(cell(here.row, column@)), numbers.none_is_nan),
+                    ));
+                }
+            }
+            return if numbers.none_is_nan {
+                Some(given)
+            } else {
+                None
+            };
+        }
+        let text_column = numbered("$text", n);
+        proof_decl! { let ghost (value, none_is_nan) = (numbers.of, numbers.none_is_nan); }
+        let of_kind = vec![numbers.of];
+        proof_decl! { let ghost kind_args = of_kind@; }
+        let call = Term::call("type_of", of_kind);
+        proof_decl! { let ghost kind_made = call; }
+        let kind = self.term_at(call, at);
+        let word = Term::text("string");
+        proof_decl! { let ghost bare_word = word; }
+        let string = self.term_at(word, at);
+        proof_decl! { let ghost (kind_term, word_term) = (kind, string); }
+        let words = vec![string];
+        proof_decl! { let ghost listed = words@; }
+        let text = Predicate::test(kind, Op::Eq(None), words, Truth::False);
+        proof_decl! { let ghost made = text.formal(); }
+        proof! { assert(each(listed)->List_0 =~= seq![word_term.formal()]); }
+        let is = self.pred_at(text, at);
+        proof_decl! { let ghost is_text = is; }
+        conditions.push(is);
+        let counts = over(&text_column, Agg::Rows, conditions);
+        proof_decl! { let ghost counting = counts.formal(); }
+        self.push(aggs, counts, of);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, value, here, v)]
+                worth(w, value, here, v) implies true_when(w, is_text, here, v is Str) by {
+                assert forall|x: means::Term| #[trigger] says_term(kind_made.formal(), x) implies (
+                x matches means::Term::Call(g, xs, false) && terms_say(each(kind_args), xs) && g
+                    == means::Function::TypeOf) by {
+                    lemma_plain_functions(each(kind_args), x->Call_0);
+                }
+                lemma_type_comes(w.env, v);
+                lemma_called_worth(
+                    w,
+                    kind_term,
+                    kind_made,
+                    kind_args,
+                    means::Function::TypeOf,
+                    here,
+                    seq![v],
+                    kind_value(v),
+                );
+                lemma_text_worth(w, bare_word, here, "string"@);
+                lemma_dressed_worth(w, word_term, bare_word, here, Value::Str("string"@));
+                lemma_type_test(w, is_text, made, kind_term, word_term, here, v);
+            }
+            assert(tells_text(is_text, value));
+            lemma_draft_kept(
+                aggs@.last().formal(),
+                counting,
+                text_column@,
+                Agg::Rows,
+                met.push(is_text),
+            );
+        }
+        let texts = self.some(&text_column, of);
+        let word = Term::text(NAN);
+        proof_decl! { let ghost bare_nan = word; }
+        let nan_word = self.term_at(word, at);
+        proof_decl! { let ghost (some_text, nan_term) = (texts, nan_word); }
+        let cases = vec![(texts, nan_word)];
+        proof_decl! { let ghost said = cases@; }
+        let choice = Term::choose(cases, Some(given));
+        proof_decl! { let ghost chosen = choice; }
+        let r = self.term_at(choice, at);
+        proof! {
+            assert forall|w: World, here: Scope|
+                #![trigger worth(w, r, here, shown_or_text(
+                    one(cell(here.row, nth_name("$text"@, n as nat))),
+                    one(cell(here.row, column@)),
+                    none_is_nan,
+                ))]
+                one(cell(here.row, nth_name("$text"@, n as nat))) is Int
+                    && one(cell(here.row, nth_name("$text"@, n as nat)))->Int_0 >= 0
+            implies worth(
+                w,
+                r,
+                here,
+                shown_or_text(
+                    one(cell(here.row, nth_name("$text"@, n as nat))),
+                    one(cell(here.row, column@)),
+                    none_is_nan,
+                ),
+            ) by {
+                let count = one(cell(here.row, text_column@));
+                let v = shown_or_text(count, one(cell(here.row, column@)), none_is_nan);
+                assert(true_when(w, some_text, here, counted_above(count)));
+                lemma_text_worth(w, bare_nan, here, "NaN"@);
+                lemma_dressed_worth(w, nan_term, bare_nan, here, nan());
+                assert(worth(w, held, here, shown(one(cell(here.row, column@)), none_is_nan)));
+                lemma_chosen_worth(
+                    w,
+                    chosen,
+                    said,
+                    held,
+                    here,
+                    counted_above(count),
+                    nan(),
+                    shown(one(cell(here.row, column@)), none_is_nan),
+                    v,
+                );
+                lemma_dressed_worth(w, r, chosen, here, v);
+            }
+        }
+        Some(r)
     }
 
     /// Whether a count of rows is not 0.

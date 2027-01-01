@@ -3,6 +3,7 @@
 //! what the meaning says of what it gives.
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_s1ql::hunt::{self, Gives};
 use opentide_s1ql::reading::Part;
 use opentide_semantics::aggregate::{aggregated, percentile_at, summed, when_empty};
 use opentide_semantics::canonical::{get, has_key};
@@ -19,12 +20,20 @@ use opentide_semantics::value::{
 use opentide_semantics::words::{Method, OfOne, Over};
 use vstd::prelude::*;
 
-use super::agg_told::{rows_read, values_read};
+use super::agg_told::{lemma_gave, reads, rows_read, said_in, says_of, values_read};
 use super::flows::{Hunting, Knows, carries, flow_of, found_at, hunted, nth_name, plain, row_of};
-use super::group_told::{has_set, is_read, read_rows};
-use super::meaning::groups::{
-    computed_at, copied_at, in_size, in_this_turn, meets, numbers, or_nan, percentile_of, told_text,
+use super::group_told::{
+    aggs_named, aggs_say, all_set, always_gives, becomes, but_for, drafted, gave, has_set, is_read,
+    own_column,
+    passed, passes_on, read_off, read_rows, says_agg, says_written,
 };
+use super::groups_told::{lemma_any, lemma_same_values, lemma_turn};
+use super::meaning::Flow;
+use super::meaning::groups::{
+    allowed, computed_at, copied_at, gives, in_size, in_this_turn, meets, nan, numbers, or_nan, percentile_of,
+    told_text,
+};
+use super::super::meaning::holds;
 use super::meaning::{Hunted, cell, on, second};
 use super::rows_told::lemma_nth;
 use crate::form::{Agg, Aggregate, Predicate, Term, Value as _};
@@ -33,7 +42,8 @@ use crate::made::nodes::{
     says_aggregate,
 };
 use crate::made::{each_says, lemma_absent, lemma_there, says, says_term};
-use crate::told::plans::ground;
+use crate::told::plans::{Names, ground};
+use crate::told::groups::{are_rows, rises};
 use crate::told::repeated::lemma_sorted_bag;
 use crate::told::rows::{lemma_key_chain, lemma_key_turn};
 use crate::told::{gives as term_gives, lemma_all_tells, tells, true_when, worth};
@@ -114,6 +124,32 @@ pub proof fn lemma_draft_kept(
 /// Whether the number of rows that a column holds is above 0.
 pub open spec fn counted_above(v: Value) -> bool {
     v->Int_0 > 0
+}
+
+// ---- What `numeric` makes
+/// What the column of an aggregate of numbers is shown as.
+pub open spec fn shown(v: Value, none_is_nan: bool) -> Value {
+    if none_is_nan {
+        or_nan(v)
+    } else {
+        v
+    }
+}
+
+/// Whether a condition holds of a row where the value of a term is a text.
+pub open spec fn tells_text(p: Predicate, of: Term) -> bool {
+    forall|w: World, here: Scope, v: Value|
+        #![trigger worth(w, of, here, v)]
+        worth(w, of, here, v) ==> true_when(w, p, here, v is Str)
+}
+
+/// The same, or `NaN` where the count of the texts is above 0.
+pub open spec fn shown_or_text(count: Value, v: Value, none_is_nan: bool) -> Value {
+    if counted_above(count) {
+        nan()
+    } else {
+        shown(v, none_is_nan)
+    }
 }
 
 // ---- What a draft is read as
@@ -430,7 +466,7 @@ pub open spec fn feeds(
 
 /// The same in every run.
 pub open spec fn fed(
-    names: crate::told::plans::Names,
+    names: Names,
     of: Hunting,
     terms: Seq<Term>,
     set: Seq<(String, Term)>,
@@ -540,7 +576,7 @@ proof fn lemma_fed_set(
 /// A value that is no condition, read from the table's columns, feeds an aggregate: as it is, or
 /// from the column that it is set in before the node.
 pub proof fn lemma_fed(
-    names: crate::told::plans::Names,
+    names: Names,
     of: Hunting,
     terms: Seq<Term>,
     set: Seq<(String, Term)>,
@@ -905,6 +941,642 @@ proof fn lemma_deviation_plain(items: Seq<Value>, over: Over, of_one: OfOne)
     ensures
         !(opentide_semantics::aggregate::deviation(items, over, of_one) is List),
 {
+}
+
+// ---- The draft that stands for an aggregate of the query
+/// Whether these are the conditions of an aggregate, in every run.
+pub open spec fn conditioned(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    conditions: Seq<Predicate>,
+    when: Seq<Part>,
+) -> bool {
+    &&& conditions.len() == when.len()
+    &&& forall|w: World, found: Seq<Value>, i: int, here: Scope|
+        carries(w, names) && found_at(w, terms, found) && 0 <= i < conditions.len() && plain(here)
+            ==> #[trigger] true_when_of(w, conditions[i], here, found, of, when[i])
+}
+
+/// Whether a condition is true of a row that its expression is true of.
+pub open spec fn true_when_of(
+    w: World,
+    condition: Predicate,
+    here: Scope,
+    found: Seq<Value>,
+    of: Hunting,
+    x: Part,
+) -> bool {
+    true_when(w, condition, here, holds(on(hunted(ground(w), of), here.row, found), x, false))
+}
+
+/// The values that an aggregate of the query reads.
+pub open spec fn read_values(
+    s: Hunted,
+    found: Seq<Value>,
+    wide: Flow,
+    read: Seq<int>,
+    x: Part,
+    computed: bool,
+) -> Seq<Value> {
+    if computed {
+        computed_at(s, found, wide, read, x)
+    } else {
+        copied_at(s, found, wide, read, x)
+    }
+}
+
+/// What a draft gives of rows: how many there are, or what it makes of the values in some order.
+pub open spec fn given(e: Env, m: means::Aggregate, values: Seq<Value>, many: nat, v: Value) -> bool {
+    if m.of is None {
+        v == Value::Int(many as int)
+    } else {
+        exists|turn: Seq<int>| #[trigger] given_in(e, m, values, turn, v)
+    }
+}
+
+/// What it makes of them in one order.
+pub open spec fn given_in(
+    e: Env,
+    m: means::Aggregate,
+    values: Seq<Value>,
+    turn: Seq<int>,
+    v: Value,
+) -> bool {
+    is_order(turn, values.len()) && v == aggregated(
+        e,
+        m,
+        in_this_turn(values, turn),
+        present(in_this_turn(values, turn)),
+    )
+}
+
+/// Whether what the module's aggregate gives of rows of a table is given of those that the query's
+/// reads, and what that is.
+pub open spec fn gives_read(
+    w: World,
+    s: Hunted,
+    k: Knows,
+    found: Seq<Value>,
+    when: Seq<Part>,
+    x: Part,
+    computed: bool,
+    rows: Tuples,
+    members: Seq<int>,
+    m: means::Aggregate,
+    v: Value,
+) -> bool {
+    let wide = flow_of(s, k, rows);
+    let read = read_rows(s, when, found, wide, members);
+    given(w.env, m, read_values(s, found, wide, read, x, computed), read.len(), v)
+}
+
+/// A draft that `over` makes reads of a group what the query's aggregate does.
+pub proof fn lemma_read_by(
+    w: World,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    when: Seq<Part>,
+    conditions: Seq<Predicate>,
+    j: formal::Json,
+    name: Text,
+    draft: Agg,
+    m: means::Aggregate,
+    set: Seq<(String, Term)>,
+    x: Part,
+    computed: bool,
+    rows: Tuples,
+)
+    requires
+        carries(w, names),
+        found_at(w, terms, found),
+        is_draft(j, name, draft, conditions),
+        says_aggregate(j, m),
+        draft is Rows || draft is Sum || draft is Avg || draft is Min || draft is Max
+            || draft is Stdev || draft is Percentile || draft is Any,
+        conditioned(names, of, terms, conditions, when),
+        all_set(w, set, rows),
+        match draft.reads() {
+            Some(t) => fed(names, of, terms, set, t, x, computed),
+            None => draft is Rows,
+        },
+    ensures
+        m.name == name,
+        m.estimate is None,
+        form::agg(j) == Some(m.agg),
+        m.of is None <==> draft.reads() is None,
+        m.empty == Some(
+            if draft is Sum {
+                Value::Int(0)
+            } else {
+                Value::Missing
+            },
+        ),
+        always_gives(w, m, rows),
+        forall|members: Seq<int>, v: Value|
+            are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> gives_read(
+                w,
+                hunted(ground(w), of),
+                k,
+                found,
+                when,
+                x,
+                computed,
+                rows,
+                members,
+                m,
+                v,
+            ),
+{
+    let s = hunted(ground(w), of);
+    lemma_draft_reads(j, name, draft, conditions, m);
+    let good = |row: Record| has_set(w, set, row);
+    let only = |row: Record| meets(s, when, found, row);
+    let hold = |i: int, row: Record| holds(on(s, row, found), when[i], false);
+    let target = value_of_part(s, x, found, computed);
+    let f = match draft.reads() {
+        Some(t) => choose|f: spec_fn(Record) -> Value| #[trigger] feeds(w, set, t, f, target),
+        None => target,
+    };
+    if draft.reads() is Some {
+        let t = draft.reads()->0;
+        assert(feeds(w, set, t, f, target));
+        let y = m.of->0;
+        assert forall|here: Scope| plain(here) && good(here.row) implies #[trigger] term_gives(
+            w,
+            y,
+            here,
+            f(here.row),
+        ) by {
+            assert(worth(w, t, here, f(here.row)));
+        }
+    } else {
+        assert(get(j, "agg"@) == Some(formal::Json::Str("count"@)));
+        lemma_agg_plain(j, m.agg, "count"@);
+    }
+    assert(conds_hold(w, conditions, hold, good)) by {
+        assert forall|i: int, here: Scope|
+            0 <= i < conditions.len() && plain(here) && good(here.row) implies #[trigger] true_when(
+            w,
+            conditions[i],
+            here,
+            hold(i, here.row),
+        ) by {
+            assert(true_when_of(w, conditions[i], here, found, of, when[i]));
+        }
+    }
+    assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
+        0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
+        assert forall|i: int| only(row) && 0 <= i < conditions.len() implies #[trigger] hold(
+            i,
+            row,
+        ) by {
+            assert(holds(on(s, row, found), when[i], false));
+        }
+        if forall|i: int| 0 <= i < conditions.len() ==> #[trigger] hold(i, row) {
+            assert forall|c: int| 0 <= c < when.len() implies holds(
+                on(s, row, found),
+                #[trigger] when[c],
+                false,
+            ) by {
+                assert(hold(c, row));
+            }
+        }
+    }
+    lemma_where(w, j, conditions, m, hold, good, only);
+    assert(reads(w, m, f, only, good));
+    assert forall|i: int| 0 <= i < rows.len() implies good(#[trigger] rows[i].row) by {
+        assert(has_set(w, set, rows[i].row));
+    }
+    lemma_gave(w, m, rows, f, only, good);
+    assert forall|members: Seq<int>, v: Value|
+        are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies gives_read(
+        w,
+        s,
+        k,
+        found,
+        when,
+        x,
+        computed,
+        rows,
+        members,
+        m,
+        v,
+    ) by {
+        let wide = flow_of(s, k, rows);
+        let read = rows_read(rows, members, only);
+        lemma_same_read(s, k, when, found, rows, members, only);
+        let mine = values_read(rows, read, f);
+        assert(says_of(w.env, m, mine, v));
+        let (turn, exact) = choose|turn: Seq<int>, exact: Value|
+            #[trigger] said_in(w.env, m, mine, turn, exact) && (v == exact || (m.estimate is Some
+                && exists|site: Site| #[trigger] (w.env.estimates)(site, exact) == v));
+        assert(said_in(w.env, m, mine, turn, v));
+        if m.of is Some {
+            let t = draft.reads()->0;
+            assert(feeds(w, set, t, f, target));
+            assert forall|q: int| 0 <= q < read.len() implies {
+                let i = #[trigger] read[q];
+                &&& 0 <= i < rows.len()
+                &&& wide.rows[i].cols == rows[i].row
+                &&& one(f(rows[i].row)) == one(target(rows[i].row))
+            } by {
+                let i = read[q];
+                assert(has_set(w, set, rows[i].row));
+            }
+            lemma_values(s, k, x, found, computed, rows, read, f);
+            assert(given_in(w.env, m, mine, turn, v));
+        }
+    }
+}
+
+/// The same of one aggregate that `over` makes, in every run.
+pub open spec fn one_says(
+    w: World,
+    s: Hunted,
+    k: Knows,
+    of: hunt::Agg,
+    found: Seq<Value>,
+    set: Seq<(String, Term)>,
+    m: means::Aggregate,
+    term: Option<Term>,
+    name: Text,
+) -> bool {
+    &&& m.name == name
+    &&& forall|rows: Tuples| all_set(w, set, rows) ==> #[trigger] always_gives(w, m, rows)
+    &&& forall|rows: Tuples, members: Seq<int>, row: Record|
+        all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+            w,
+            m,
+            rows,
+            members,
+            value_at(row, name),
+        ) ==> comes_to(w, s, k, of, found, rows, members, row, term)
+    &&& of.gives is Count || of.gives is Sum ==> {
+        &&& m.estimate is None
+        &&& passes_on(w, term, of.column@)
+        &&& forall|rows: Tuples, members: Seq<int>, v: Value|
+            all_set(w, set, rows) && #[trigger] gave(w, m, rows, members, v) ==> !(v is Str) && (
+            of.gives is Count ==> !(v is Missing))
+    }
+}
+
+/// Whether the column becomes what the meaning allows of the rows.
+pub open spec fn comes_to(
+    w: World,
+    s: Hunted,
+    k: Knows,
+    of: hunt::Agg,
+    found: Seq<Value>,
+    rows: Tuples,
+    members: Seq<int>,
+    row: Record,
+    term: Option<Term>,
+) -> bool {
+    exists|v: Value| #[trigger]
+        becomes(w, term, of.column@, row, v) && gives(
+            s,
+            of.gives,
+            found,
+            flow_of(s, k, rows),
+            read_rows(s, of.when@, found, flow_of(s, k, rows), members),
+            v,
+        )
+}
+
+/// One aggregate that stands for the query's says it.
+pub proof fn lemma_drafted_one(
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    agg: hunt::Agg,
+    n: nat,
+    set: Seq<(String, Term)>,
+    aggs: Seq<Aggregate>,
+    term: Option<Term>,
+    name: Text,
+)
+    requires
+        set.len() <= 1,
+        set.len() == 1 ==> set[0].0@ == nth_name("$value"@, n) && says_written(
+            names,
+            of,
+            terms,
+            set[0].1,
+        ),
+        aggs.len() == 1,
+        own_column(n, agg.column@, name),
+        term is None ==> name == agg.column@,
+        agg.gives is Count || agg.gives is Sum ==> name == agg.column@,
+        forall|w: World, found: Seq<Value>, m: means::Aggregate|
+            carries(w, names) && found_at(w, terms, found) && says_aggregate(aggs[0].formal(), m)
+                ==> #[trigger] one_says(
+                w,
+                hunted(ground(w), of),
+                k,
+                agg,
+                found,
+                set,
+                m,
+                term,
+                name,
+            ),
+    ensures
+        drafted(names, of, terms, k, agg, n, set, aggs, term),
+{
+    assert forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
+        #![trigger found_at(w, terms, found), aggs_say(aggs, ms)]
+        carries(w, names) && found_at(w, terms, found) && aggs_say(aggs, ms) implies {
+        &&& forall|i: int| 0 <= i < ms.len() ==> own_column(n, agg.column@, #[trigger] ms[i].name)
+        &&& aggs_named(ms).no_duplicates()
+        &&& term is None ==> aggs_named(ms).contains(agg.column@)
+        &&& says_agg(w, hunted(ground(w), of), k, agg, found, set, ms, term)
+        &&& agg.gives is Count || agg.gives is Sum ==> {
+            &&& ms[0].name == agg.column@
+            &&& ms[0].estimate is None
+            &&& passes_on(w, term, agg.column@)
+            &&& forall|rows: Tuples, members: Seq<int>, v: Value|
+                all_set(w, set, rows) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
+                v is Str) && (agg.gives is Count ==> !(v is Missing))
+        }
+    } by {
+        let s = hunted(ground(w), of);
+        assert(ms.len() == 1 && says_aggregate(aggs[0].formal(), ms[0]));
+        let m = ms[0];
+        assert(one_says(w, s, k, agg, found, set, m, term, name));
+        let named = aggs_named(ms);
+        assert(named.len() == 1 && named[0] == m.name);
+        assert(named.contains(name));
+        assert forall|rows: Tuples, i: int|
+            0 <= i < ms.len() && all_set(w, set, rows) implies #[trigger] always_gives(
+            w,
+            ms[i],
+            rows,
+        ) by {
+            assert(always_gives(w, m, rows));
+        }
+        assert forall|rows: Tuples, members: Seq<int>, row: Record| #[trigger]
+            read_off(w, set, ms, rows, members, row) implies exists|v: Value| #[trigger]
+            becomes(w, term, agg.column@, row, v) && (allowed(flow_of(s, k, rows), agg) ==> gives(
+                s,
+                agg.gives,
+                found,
+                flow_of(s, k, rows),
+                read_rows(s, agg.when@, found, flow_of(s, k, rows), members),
+                v,
+            )) by {
+            assert(gave(w, ms[0], rows, members, value_at(row, ms[0].name)));
+            assert(comes_to(w, s, k, agg, found, rows, members, row, term));
+        }
+    }
+}
+
+// ---- Each aggregate
+/// `count`.
+pub proof fn lemma_one_count(
+    w: World,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    agg: hunt::Agg,
+    conditions: Seq<Predicate>,
+    j: formal::Json,
+    m: means::Aggregate,
+)
+    requires
+        carries(w, names),
+        found_at(w, terms, found),
+        agg.gives is Count,
+        is_draft(j, agg.column@, Agg::Rows, conditions),
+        says_aggregate(j, m),
+        conditioned(names, of, terms, conditions, agg.when@),
+    ensures
+        one_says(w, hunted(ground(w), of), k, agg, found, Seq::empty(), m, None, agg.column@),
+{
+    let s = hunted(ground(w), of);
+    let set = Seq::<(String, Term)>::empty();
+    let name = agg.column@;
+    assert forall|rows: Tuples| #[trigger] all_set(w, set, rows) implies always_gives(w, m, rows) && (
+    forall|members: Seq<int>, v: Value|
+        are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> v
+            == Value::Int(read_rows(s, agg.when@, found, flow_of(s, k, rows), members).len() as int))
+        by {
+        lemma_read_by(
+            w,
+            names,
+            of,
+            terms,
+            k,
+            found,
+            agg.when@,
+            conditions,
+            j,
+            name,
+            Agg::Rows,
+            m,
+            set,
+            arbitrary(),
+            false,
+            rows,
+        );
+    }
+    assert(all_set(w, set, Seq::empty()));
+    lemma_read_by(
+        w,
+        names,
+        of,
+        terms,
+        k,
+        found,
+        agg.when@,
+        conditions,
+        j,
+        name,
+        Agg::Rows,
+        m,
+        set,
+        arbitrary(),
+        false,
+        Seq::empty(),
+    );
+    assert forall|rows: Tuples, members: Seq<int>, row: Record|
+        all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+            w,
+            m,
+            rows,
+            members,
+            value_at(row, name),
+        ) implies comes_to(w, s, k, agg, found, rows, members, row, None) by {
+        assert(becomes(w, None, name, row, value_at(row, name)));
+    }
+    assert(passes_on(w, None, name)) by {
+        lemma_passes_on(w, name);
+    }
+    assert forall|rows: Tuples, members: Seq<int>, v: Value|
+        all_set(w, set, rows) && #[trigger] gave(w, m, rows, members, v) implies !(v is Str) && !(
+    v is Missing) by {
+        lemma_gave_of_rows(w, m, rows, members, v);
+    }
+}
+
+/// A column that nothing is done to is passed on.
+proof fn lemma_passes_on(w: World, column: Text)
+    ensures
+        passes_on(w, None, column),
+{
+    assert forall|a: Record, b: Record| #[trigger] but_for(a, b, column) implies exists|
+        none: bool,
+    | #[trigger] passed(w, None, column, a, none) && passed(w, None, column, b, none) by {
+        assert(passed(w, None, column, a, false) && passed(w, None, column, b, false));
+    }
+}
+
+/// What gives a value gives it of rows of the table.
+proof fn lemma_gave_of_rows(
+    w: World,
+    m: means::Aggregate,
+    rows: Tuples,
+    members: Seq<int>,
+    v: Value,
+)
+    requires
+        gave(w, m, rows, members, v),
+    ensures
+        are_rows(members, rows.len()),
+{
+}
+
+/// `any`.
+pub proof fn lemma_one_any(
+    w: World,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    agg: hunt::Agg,
+    y: Part,
+    conditions: Seq<Predicate>,
+    j: formal::Json,
+    m: means::Aggregate,
+    set: Seq<(String, Term)>,
+    t: Term,
+    term: Option<Term>,
+    name: Text,
+)
+    requires
+        carries(w, names),
+        found_at(w, terms, found),
+        agg.gives == Gives::Any(y),
+        is_draft(j, name, Agg::Any(t), conditions),
+        says_aggregate(j, m),
+        conditioned(names, of, terms, conditions, agg.when@),
+        fed(names, of, terms, set, t, y, false),
+        match term {
+            Some(term) => !name.contains('.') && super::order_told::reads_column(term, name),
+            None => name == agg.column@,
+        },
+    ensures
+        one_says(w, hunted(ground(w), of), k, agg, found, set, m, term, name),
+{
+    let s = hunted(ground(w), of);
+    let draft = Agg::Any(t);
+    assert(draft.reads() == Some(t));
+    assert forall|rows: Tuples| #[trigger] all_set(w, set, rows) implies always_gives(w, m, rows) by {
+        lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, rows);
+    }
+    assert forall|rows: Tuples, members: Seq<int>, row: Record|
+        all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(
+            w,
+            m,
+            rows,
+            members,
+            value_at(row, name),
+        ) implies comes_to(w, s, k, agg, found, rows, members, row, term) by {
+        let v = value_at(row, name);
+        lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, rows);
+        let wide = flow_of(s, k, rows);
+        let read = read_rows(s, agg.when@, found, wide, members);
+        let values = copied_at(s, found, wide, read, y);
+        assert(gives_read(w, s, k, found, agg.when@, y, false, rows, members, m, v));
+        let turn = choose|turn: Seq<int>| #[trigger] given_in(w.env, m, values, turn, v);
+        assert(get(j, "agg"@) == get(aggregate_json(name, draft), "agg"@)) by {
+            reveal_strlit("agg");
+            lemma_not_put();
+        }
+        lemma_members(name, draft);
+        lemma_agg_plain(j, m.agg, "any"@);
+        lemma_any(w.env, m, values, turn);
+        assert forall|i: int| 0 <= i < values.len() implies one(#[trigger] values[i]) == values[i] by {
+            lemma_one_is_settled(values[i]);
+        }
+        lemma_turned_settled(values, turn);
+        lemma_settled_gives(w.env, m, in_this_turn(values, turn));
+        lemma_read_back(w, term, agg.column@, name, row, v, false);
+        assert(becomes(w, term, agg.column@, row, v));
+    }
+}
+
+/// Values that are no lists of one stay so in another order.
+proof fn lemma_turned_settled(values: Seq<Value>, turn: Seq<int>)
+    requires
+        is_order(turn, values.len()),
+        forall|i: int| 0 <= i < values.len() ==> one(#[trigger] values[i]) == values[i],
+    ensures
+        forall|i: int|
+            0 <= i < in_this_turn(values, turn).len() ==> one(
+                #[trigger] in_this_turn(values, turn)[i],
+            ) == in_this_turn(values, turn)[i],
+{
+    lemma_turn(values, turn);
+    let all = in_this_turn(values, turn);
+    assert forall|i: int| 0 <= i < all.len() implies one(#[trigger] all[i]) == all[i] by {
+        lemma_same_values(all, values);
+        assert(all.contains(all[i]));
+        let q = choose|q: int| 0 <= q < values.len() && values[q] == all[i];
+        assert(one(values[q]) == values[q]);
+    }
+}
+
+/// The column, as the term after the node reads it: what the node gave, or `NaN` where that is
+/// nothing.
+proof fn lemma_read_back(
+    w: World,
+    term: Option<Term>,
+    column: Text,
+    name: Text,
+    row: Record,
+    v: Value,
+    none_is_nan: bool,
+)
+    requires
+        v == value_at(row, name),
+        one(v) == v,
+        match term {
+            Some(term) => !name.contains('.') && forall|here: Scope| #[trigger]
+                worth(w, term, here, shown(one(cell(here.row, name)), none_is_nan)),
+            None => name == column && !none_is_nan,
+        },
+    ensures
+        becomes(w, term, column, row, shown(v, none_is_nan)),
+{
+    if term is Some {
+        lemma_cell_one(row, name);
+        assert forall|here: Scope| plain(here) && here.row == row implies #[trigger] worth(
+            w,
+            term->0,
+            here,
+            shown(v, none_is_nan),
+        ) by {
+            assert(worth(w, term->0, here, shown(one(cell(here.row, name)), none_is_nan)));
+        }
+    }
 }
 
 } // verus!
