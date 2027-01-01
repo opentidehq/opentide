@@ -22,25 +22,25 @@ use super::columns_proof::{
     apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, lemma_sort_own,
     lemma_stored_kinds, lemma_unmarked_names, tidy_row, unmarked,
 };
-use super::expr::Lower;
 use super::evaluated_proof::plain;
+use super::expr::Lower;
 use super::fits::{cols_of, covered, proved, steady, typed, written_only};
 use super::meaning::{Columns, single, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
 use super::staged::{How, then};
 use super::staged::{is_read, singles};
 use super::stages::{
-    Flow, Told, asked, field_is, given_columns, group_values, in_any_order, inline_command, key_columns,
-    keyed_row, of_its_groups, on, put_all, read_values, reordered, shaped, single_keys,
-    stats_groups, titles,
+    Flow, Told, asked, field_is, given_columns, group_values, in_any_order, inline_command,
+    key_columns, keyed_row, of_its_groups, on, put_all, read_values, reordered, shaped,
+    single_keys, stats_groups, titles,
 };
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
 use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, plain_rows, reads_alike};
 use super::stats_proof::ends::{ends, gives_one, named};
 use super::stats_proof::{
-    among, call_in, counts_rows, estimates_ok, flags, is_key, key_ready, key_values, lemma_field_is,
-    lemma_groups, only_of, reads_one, rendered, rows_cols, shown, stats_ready, stats_row_ok,
-    value_of,
+    among, call_in, counts_rows, estimates_ok, flags, is_key, key_ready, key_values,
+    lemma_field_is, lemma_groups, only_of, reads_one, rendered, rows_cols, shown, stats_ready,
+    stats_row_ok, value_of,
 };
 use super::stats_whole::wide::{is_of_field, lemma_wide_reads};
 use super::stats_whole::{
@@ -156,11 +156,18 @@ pub(super) open spec fn stats_minds_no_sort(t: Told, cols: Columns, of: Stats) -
         0 <= i < of.gives@.len() ==> gives_mind_no_sort(t, cols, #[trigger] of.gives@[i])
 }
 
+/// Whether a row has no column of an aggregate: a `STATS` or an `INLINE STATS` before drops its
+/// own, and no event has one.
+pub(super) open spec fn no_aggregates(row: Record) -> bool {
+    forall|s: Text| "$agg."@.is_prefix_of(s) ==> #[trigger] value_at(row, s) is Missing
+}
+
 /// What is asked of the rows of a table before the `window`: each is what every row is, with
 /// aggregates beside it a key is worth the same, and without the keys of a `SORT`, in any
 /// order, they are what a `STATS` asks for.
 pub(super) open spec fn window_rows_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
     &&& plain_rows(rows)
+    &&& forall|i: int| 0 <= i < rows.len() ==> no_aggregates((#[trigger] rows[i]).row)
     &&& forall|i: int| 0 <= i < rows.len() ==> keys_beside(t, cols, of, (#[trigger] rows[i]).row)
     &&& forall|p: Seq<int>|
         is_order(p, rows.len()) ==> rows_ok(t, cols, of, #[trigger] in_turn(rows, p))
@@ -259,14 +266,15 @@ pub(super) proof fn lemma_window_group(
         rows.len() > 0 || of.by@.len() > 0,
     ensures
         stats_groups(t, cols, rows, of.by@, of.gives@, groups),
-        0 <= g < groups.len() && said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_told(
+        0 <= g < groups.len() && said.len() == aggs.len() && (forall|n: int|
+            #![trigger place[n]]
+            0 <= n < place.len() ==> is_told(
                 e,
-                aggs[k],
+                aggs[place[n]],
                 rows,
-                counted(rows, groups[g].rows, onlys[k]),
-                reads[k],
-                #[trigger] said[k],
+                counted(rows, groups[g].rows, onlys[place[n]]),
+                reads[place[n]],
+                said[place[n]],
             )) ==> {
             &&& group_values(
                 t,
@@ -299,14 +307,15 @@ pub(super) proof fn lemma_window_group(
     };
     assert(keys_by(e, keys, values) =~= keys_by(e, partition, values));
     lemma_groups(t, cols, of, rows, e, keys, of.by@.len() == 0, groups);
-    if 0 <= g < groups.len() && said.len() == aggs.len() && (forall|k: int|
-        0 <= k < aggs.len() ==> is_told(
+    if 0 <= g < groups.len() && said.len() == aggs.len() && (forall|n: int|
+        #![trigger place[n]]
+        0 <= n < place.len() ==> is_told(
             e,
-            aggs[k],
+            aggs[place[n]],
             rows,
-            counted(rows, groups[g].rows, onlys[k]),
-            reads[k],
-            #[trigger] said[k],
+            counted(rows, groups[g].rows, onlys[place[n]]),
+            reads[place[n]],
+            said[place[n]],
         )) {
         let group = groups[g];
         assert forall|k: int| 0 <= k < group.rows.len() implies 0 <= #[trigger] group.rows[k]
@@ -314,9 +323,7 @@ pub(super) proof fn lemma_window_group(
             assert(groups[g].rows.contains(group.rows[k]));
         }
         let key_row = put_all(Seq::empty(), titles(t, of.by@), group.values);
-        let members = group.rows.map_values(
-            |n: int| keyed_row(t, cols, rows, of.by@, rows[n].row),
-        );
+        let members = group.rows.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row));
         let got = fields_told(of, place, said);
         let kc = key_columns(t, cols, of.by@, false, cols);
         assert forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() implies field_is(
@@ -489,6 +496,11 @@ pub(super) open spec fn set_to(
     exists|j: int| 0 <= j < set.len() && (#[trigger] set[j]).0 == name && one(vals[j]) == one(v)
 }
 
+/// Whether a column is the one of some of these names.
+pub(super) open spec fn stands_under(names: Seq<Text>, s: Text) -> bool {
+    exists|k: int| 0 <= k < names.len() && doubled(#[trigger] names[k]) == s
+}
+
 /// The `map` after the window: a row reads like the input's row with the keys and then the
 /// fields put on it, where it sets each field, sets each key or finds it there already, and
 /// drops the columns of the aggregates.
@@ -533,11 +545,10 @@ pub(super) proof fn lemma_window_mapped(
                 &&& !drop.names.contains(doubled(by[b]))
             },
         forall|j: int|
-            0 <= j < set.len() ==> (exists|b: int|
-                0 <= b < by.len() && doubled(#[trigger] by[b]) == (#[trigger] set[j]).0) || (exists|
-                k: int,
-            |
-                0 <= k < gives.len() && doubled(#[trigger] gives[k]) == set[j].0),
+            0 <= j < set.len() ==> stands_under(by, (#[trigger] set[j]).0) || stands_under(
+                gives,
+                set[j].0,
+            ),
         drop.like.len() == 0,
         forall|i: int| 0 <= i < more.len() ==> drop.names.contains(#[trigger] more[i]),
         forall|s: Text| #[trigger]
@@ -578,7 +589,8 @@ pub(super) proof fn lemma_window_mapped(
                 assert(set_to(set, vals, doubled(gives[k]), values[k]));
                 assert(value_at(meant, s) == values[k]);
             } else {
-                let b = choose|b: int| 0 <= b < by.len() && doubled(#[trigger] by[b]) == set[j].0;
+                assert(stands_under(by, set[j].0) || stands_under(gives, set[j].0));
+                let b = choose|b: int| 0 <= b < by.len() && doubled(#[trigger] by[b]) == s;
                 assert(set_to(set, vals, doubled(by[b]), own[b]));
                 assert(value_at(meant, s) == own[b]);
             }
@@ -1367,11 +1379,7 @@ pub(super) proof fn lemma_window_table(
     let rows = table(w, *window->Window_input, at.part(0).part(0))->Ok_0;
     lemma_window_each(w, window, at.part(0), values, reads, onlys, good);
     let out = table(w, window, at.part(0))->Ok_0;
-    let (groups, which, said) = choose|
-        groups: Seq<Group>,
-        which: Seq<int>,
-        said: Seq<Seq<Value>>,
-    |
+    let (groups, which, said) = choose|groups: Seq<Group>, which: Seq<int>, said: Seq<Seq<Value>>|
         #![trigger groups.len(), which.len(), said.len()]
         {
             &&& said.len() == groups.len()

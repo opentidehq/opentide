@@ -145,6 +145,8 @@ mod unsorted_proof;
 pub(crate) mod value;
 mod whole;
 mod widened;
+#[cfg(verus_keep_ghost)]
+mod windowed_proof;
 
 use std::sync::LazyLock;
 

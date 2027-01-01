@@ -1942,7 +1942,7 @@ proof fn lemma_field_same(
 
 /// The columns of what a `STATS` gives, under a name.
 #[verifier::spinoff_prover]
-proof fn lemma_given_at(t: Told, kc: Columns, gives: Seq<Field>, to: Columns, name: Text)
+pub(super) proof fn lemma_given_at(t: Told, kc: Columns, gives: Seq<Field>, to: Columns, name: Text)
     requires
         forall|i: int| 0 <= i < gives.len() ==> title(t, #[trigger] gives[i]) is Some,
         forall|i: int, j: int|

@@ -733,14 +733,8 @@ proof fn lemma_no_items(
         a.of is None,
         a.order is None,
     ensures
-        opentide_semantics::aggregate::values_in_turn(
-            w.env,
-            agg(w, a),
-            table,
-            members,
-            turn,
-            own,
-        ) == Ok::<Seq<Value>, Stop>(Seq::empty()),
+        opentide_semantics::aggregate::values_in_turn(w.env, agg(w, a), table, members, turn, own)
+            == Ok::<Seq<Value>, Stop>(Seq::empty()),
 {
     reveal(agg);
     let made = agg(w, a);

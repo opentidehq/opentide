@@ -569,7 +569,7 @@ proof fn lemma_takes_dressed(l: Lower<'_>, of: Written, term: Written, placed: W
 }
 
 /// What the meaning knows of the column that an aggregate gives.
-proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: Field)
+pub(super) proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: Field)
     requires
         agg_proved(f.value),
         reads_one(call_in(f.value)) ==> kept_beside(cols, beside, call_in(f.value)),

@@ -591,14 +591,8 @@ proof fn lemma_beside_row(
         assert(within(here, top));
     }
     assert forall|a: int| 0 <= a < by.len() implies (#[trigger] f(a)) is Ok && by[a].agg == list[a]
-        && is_told(
-        w.env,
-        list[a],
-        table,
-        counted(table, members, only[a]),
-        read[a],
-        f(a)->Ok_0,
-    ) && f(a)->Ok_0 == row_told(w, list, table, part, at, part[i], read, only)[a] by {
+        && is_told(w.env, list[a], table, counted(table, members, only[a]), read[a], f(a)->Ok_0)
+        && f(a)->Ok_0 == row_told(w, list, table, part, at, part[i], read, only)[a] by {
         assert(by[a] == agg(w, list[a]));
         assert(by[a].agg == list[a]);
         assert(is_of_group(list[a]));
@@ -1042,10 +1036,7 @@ pub proof fn lemma_window_each(
         window_group(w, aggs_of(w, list), whole_frame(), None, None, rows, groups[g].rows, top);
     let outs = |g: int| f(g)->Ok_0;
     let whichs = |g: int| in_picked_order(w.env, rows, groups[g].rows, top.part(1));
-    let said = Seq::new(
-        n,
-        |g: int| group_told(w, list, rows, groups[g].rows, top, read, only),
-    );
+    let said = Seq::new(n, |g: int| group_told(w, list, rows, groups[g].rows, top, read, only));
     let pair = |i: int, t: Tuple|
         is_of_groups(w.env, rows, list, read, only, groups, i, t) && (computes_once(w.env)
             ==> is_of_groups_told(w.env, rows, list, read, only, groups, said, i, t));
