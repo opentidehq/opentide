@@ -347,11 +347,11 @@ pub open spec fn alnum(c: char) -> bool {
 }
 
 /// Whether a character may be in a value without quotes here: not a mark that
-/// `kv_form` names ("a bracket, a semicolon or `&` in a pair, a bar"), nor a `,`, which
+/// `kv_form` names ("a bracket, a semicolon or `&` in a pair, a bar"; `<` and `>` are brackets too), nor a `,`, which
 /// ends one ("id=123, name=..." gives `id=123`, functions-kvparse).
 pub open spec fn kv_bare(c: char, separator: char) -> bool {
     kv_word(c, separator) && c != ',' && c != ';' && c != '&' && c != '|' && c != '[' && c != ']'
-        && c != '(' && c != ')' && c != '{' && c != '}'
+        && c != '(' && c != ')' && c != '{' && c != '}' && c != '<' && c != '>'
 }
 
 /// How much of a text after a value ends it: the end, a space, or a `,` before either.
