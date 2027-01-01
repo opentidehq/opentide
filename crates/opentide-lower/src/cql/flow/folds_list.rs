@@ -23,6 +23,8 @@ use super::super::meaning::{Layout, column_of, field, last_open, list_of};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
+use super::super::stages::aggregates::summed;
+#[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates::{
     self, averaged, bare, collected, counted, estimated, gives_one, held, held_in, listing,
     numbers_of, shows, together,
@@ -51,6 +53,8 @@ use super::folds_extreme::{a_number, extreme_kind, says_extreme};
 #[cfg(verus_keep_ghost)]
 use super::folds_mean::{mean_or_none, says_mean};
 #[cfg(verus_keep_ghost)]
+use super::folds_sum::{nothing_sum, says_sum, sum_of, summable};
+#[cfg(verus_keep_ghost)]
 use super::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
 use super::ways::by_keys;
@@ -77,6 +81,8 @@ pub ghost enum Worth {
     /// `collect()` of one field, whose column has the name of the field: how many texts it
     /// keeps at most, and what stands between them.
     Collected(Text, nat, Text),
+    /// `sum()` of a field.
+    Sum(Text),
 }
 
 /// Whether a column of this name can be what is said of a function: that of `selectLast()`
@@ -117,6 +123,7 @@ pub open spec fn said_by(w: Worth) -> Said {
         Worth::Mean(f) => says_mean(f),
         Worth::Latest(f) => says_latest(f),
         Worth::Collected(f, limit, separator) => says_collected(f, limit, separator),
+        Worth::Sum(f) => says_sum(f),
     }
 }
 
@@ -133,6 +140,7 @@ pub open spec fn gives_by(w: Worth, q: Stated, before: Events, name: Text, after
             after,
         ),
         Worth::Mean(f) => one_field_gives(OneField::Avg, q, before, f, name, after),
+        Worth::Sum(f) => one_field_gives(OneField::Sum, q, before, f, name, after),
         Worth::Latest(f) => aggregates::select_last(q, before, seq![f], after),
         Worth::Collected(f, limit, separator) => aggregates::collect(
             q,
@@ -440,6 +448,35 @@ pub proof fn lemma_column_gives(w: Worth, name: Text, q: Stated, read: Events, v
                     assert(averaged(xs, x));
                 }
                 assert(aggregates::avg(q, read, f, name, out));
+            }
+        },
+        Worth::Sum(f) => {
+            if summable(read, f) {
+                let xs = numbers_of(read, f);
+                if !none_rows(q.env, read) {
+                    if v is Missing {
+                        assert(bare(out[0]));
+                    } else {
+                        assert(shows(out[0], name, v));
+                    }
+                }
+                if xs.len() > 0 {
+                    assert(says_sum(f)(q.env, read, v));
+                    let x = choose|x: Value| #[trigger]
+                        summed(xs, x) && key(x) == key(v) && (x is Missing <==> v is Missing);
+                    if !none_rows(q.env, read) {
+                        if x is Missing {
+                            assert(bare(out[0]));
+                        } else {
+                            assert(shows(out[0], name, x));
+                        }
+                    }
+                    assert(gives_one(q, read, name, x, out));
+                } else {
+                    assert(v == nothing_sum(q.env));
+                    assert(gives_one(q, read, name, v, out));
+                }
+                assert(aggregates::sum(q, read, f, name, out));
             }
         },
         Worth::Latest(f) => {
