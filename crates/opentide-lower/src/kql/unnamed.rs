@@ -12,11 +12,12 @@ use super::meaning::values::{self, Rowed};
 use crate::told::exact::May;
 use crate::told::outcomes::Comes;
 use super::meaning::{
-    Asked, adds_whole, argument_type, calls, chain, chain_type, constant, found,
+    Asked, adds_whole, argument_type, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
     guessed, is_test, kept_as, long_sum, outside, overflows, own_function, plain, read, shaped,
     test, tests, type_of, unsure, unsure_after, value, written_here,
 };
-use super::tree::{Argument, Call, Expr, Of, Primary, Says, Set, Sign, Stands};
+use super::tree::{Argument, Call, Expr, Function, Of, Primary, Says, Set, Sign, Stands};
+use crate::profile::RowsSay;
 use super::types::Type;
 
 verus! {
@@ -124,6 +125,126 @@ proof fn lemma_outside(a: Asked, b: Asked, n: vstd::set::Set<Text>)
 }
 
 // ------------------------------------------------------------------ types and constants
+proof fn lemma_declared(a: Asked, b: Asked, f: Function, k: nat)
+    requires
+        a.given == b.given,
+    ensures
+        declared(a, f, k) == declared(b, f, k),
+    decreases k,
+{
+    if 0 < k <= f.takes@.len() {
+        lemma_declared(a, b, f, (k - 1) as nat);
+    }
+}
+
+/// A value that a call is given names what the call does.
+proof fn lemma_given(e: Expr, c: Call, i: int, x: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        e.says == Says::Call(c),
+        0 <= i < c.args@.len(),
+        c.args@[i] == Argument::Of(x) || (c.args@[i] matches Argument::Named(_, Some(y), _) && y
+            == x),
+    ensures
+        writes(x, n),
+{
+    reveal_with_fuel(writes_args, 2);
+    assert(writes_args(c, n));
+    assert(match c.args@[i] {
+        Argument::Of(a) => writes(a, n),
+        Argument::Named(_, Some(a), _) => writes(a, n),
+        _ => true,
+    });
+}
+
+proof fn lemma_argument_types(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        like_for(a, b, n),
+    ensures
+        argument_types(a, e) == argument_types(b, e),
+    decreases e, 0nat, 1nat,
+{
+    if let Says::Call(c) = e.says {
+        let x = argument_types(a, e);
+        let y = argument_types(b, e);
+        assert(x.len() == y.len());
+        assert forall|i: int| 0 <= i < x.len() implies #[trigger] x[i] == y[i] by {
+            lemma_argument_type(a, b, e, i, n);
+        }
+        assert(x =~= y);
+    }
+}
+
+/// A function of KQL reads the columns for its type only as `column_ifexists`.
+proof fn lemma_call_type(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        like_for(a, b, n),
+        e.says is Call,
+    ensures
+        call_type(a, e) == call_type(b, e),
+    decreases e, 0nat, 2nat,
+{
+    lemma_outside(a, b, n);
+    if let Says::Call(c) = e.says {
+        if let Some(f) = own_function(c) {
+            lemma_declared(a, b, f, f.takes@.len());
+        } else {
+            lemma_argument_types(a, b, e, n);
+            if c.args@.len() > 0 {
+                match c.args@[0] {
+                    Argument::Of(x) => {
+                        lemma_given(e, c, 0, x, n);
+                        lemma_constant(a, b, x, n);
+                    },
+                    _ => {},
+                }
+            }
+            assert(constant_argument(a, c, 0) == constant_argument(b, c, 0));
+            let types = argument_types(a, e);
+            let first = if c.args@.len() > 0 {
+                constant_argument(a, c, 0)
+            } else {
+                None
+            };
+            lemma_builtin_type(
+                a.rows,
+                c.name@,
+                types,
+                first,
+                calls::typed_by(c.args@),
+                a.columns,
+                b.columns,
+            );
+        }
+    }
+}
+
+proof fn lemma_builtin_type(
+    rows: RowsSay,
+    name: Text,
+    types: Seq<Type>,
+    first: Option<Value>,
+    typed: Option<Type>,
+    x: Seq<(Text, Type)>,
+    y: Seq<(Text, Type)>,
+)
+    requires
+        name != "column_ifexists"@,
+        name != "columnifexists"@,
+    ensures
+        calls::builtin_type(rows, name, types, first, typed, x) == calls::builtin_type(
+            rows,
+            name,
+            types,
+            first,
+            typed,
+            y,
+        ),
+{
+}
+
 pub(in crate::kql) proof fn lemma_constant(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
     requires
         writes(e, n),
@@ -132,7 +253,11 @@ pub(in crate::kql) proof fn lemma_constant(a: Asked, b: Asked, e: Expr, n: vstd:
         constant(a, e) == constant(b, e),
     decreases e,
 {
-    assume(false);
+    lemma_outside(a, b, n);
+    match e.says {
+        Says::Minus(x) => lemma_constant(a, b, *x, n),
+        _ => {},
+    }
 }
 
 pub(in crate::kql) proof fn lemma_written_here(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
@@ -143,7 +268,14 @@ pub(in crate::kql) proof fn lemma_written_here(a: Asked, b: Asked, e: Expr, n: v
         written_here(a, e) == written_here(b, e),
     decreases e,
 {
-    assume(false);
+    lemma_outside(a, b, n);
+    match e.says {
+        Says::Minus(x) => lemma_written_here(a, b, *x, n),
+        Says::Plus(x) => lemma_written_here(a, b, *x, n),
+        Says::Member(x, _) => lemma_written_here(a, b, *x, n),
+        Says::Index(x, _) => lemma_written_here(a, b, *x, n),
+        _ => {},
+    }
 }
 
 pub(in crate::kql) proof fn lemma_type(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
@@ -154,7 +286,20 @@ pub(in crate::kql) proof fn lemma_type(a: Asked, b: Asked, e: Expr, n: vstd::set
         type_of(a, e) == type_of(b, e),
     decreases e, 1nat, 0nat,
 {
-    assume(false);
+    lemma_outside(a, b, n);
+    match e.says {
+        Says::Chain(_, rest) => lemma_chain_type(a, b, e, rest@.len(), n),
+        Says::Minus(x) => {
+            lemma_type(a, b, *x, n);
+            lemma_constant(a, b, *x, n);
+        },
+        Says::Plus(x) => {
+            lemma_type(a, b, *x, n);
+            lemma_constant(a, b, *x, n);
+        },
+        Says::Call(c) => lemma_call_type(a, b, e, n),
+        _ => {},
+    }
 }
 
 proof fn lemma_chain_type(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set<Text>)
@@ -165,7 +310,15 @@ proof fn lemma_chain_type(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set
         chain_type(a, e, k) == chain_type(b, e, k),
     decreases e, 0nat, k + 1,
 {
-    assume(false);
+    match e.says {
+        Says::Chain(first, rest) => if 0 < k <= rest@.len() {
+            lemma_chain_type(a, b, e, (k - 1) as nat, n);
+            lemma_type(a, b, rest@[k - 1].1, n);
+        } else {
+            lemma_type(a, b, *first, n);
+        },
+        _ => {},
+    }
 }
 
 proof fn lemma_argument_type(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::Set<Text>)
@@ -176,7 +329,18 @@ proof fn lemma_argument_type(a: Asked, b: Asked, e: Expr, i: int, n: vstd::set::
         argument_type(a, e, i) == argument_type(b, e, i),
     decreases e, 0nat, 0nat,
 {
-    assume(false);
+    match e.says {
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            match c.args@[i] {
+                Argument::Of(x) => {
+                    lemma_given(e, c, i, x, n);
+                    lemma_type(a, b, x, n);
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
 }
 
 pub(in crate::kql) proof fn lemma_unsure(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
@@ -187,7 +351,15 @@ pub(in crate::kql) proof fn lemma_unsure(a: Asked, b: Asked, e: Expr, n: vstd::s
         unsure(a, e) == unsure(b, e),
     decreases e, 1nat, 0nat,
 {
-    assume(false);
+    match e.says {
+        Says::Minus(x) => lemma_unsure(a, b, *x, n),
+        Says::Plus(x) => lemma_unsure(a, b, *x, n),
+        Says::Chain(first, rest) => {
+            lemma_unsure(a, b, *first, n);
+            lemma_unsure_after(a, b, e, rest@.len(), n);
+        },
+        _ => {},
+    }
 }
 
 proof fn lemma_unsure_after(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set<Text>)
@@ -198,7 +370,13 @@ proof fn lemma_unsure_after(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::S
         unsure_after(a, e, k) == unsure_after(b, e, k),
     decreases e, 0nat, k,
 {
-    assume(false);
+    match e.says {
+        Says::Chain(first, rest) => if 0 < k <= rest@.len() {
+            lemma_unsure(a, b, rest@[k - 1].1, n);
+            lemma_unsure_after(a, b, e, (k - 1) as nat, n);
+        },
+        _ => {},
+    }
 }
 
 } // verus!
