@@ -5,7 +5,7 @@ use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
 #[cfg(verus_keep_ghost)]
-use super::draft_told::{is_draft, lemma_pushes_listed};
+use super::draft_told::{is_draft, lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes, may_be_put, meets,
@@ -25,6 +25,8 @@ use super::whole::read_stage;
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::dressed;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::Does;
 use vstd::prelude::*;
@@ -663,8 +665,7 @@ impl Making<'_, '_> {
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[verifier::spinoff_prover]
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -690,20 +691,63 @@ impl Making<'_, '_> {
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
+        proof_decl! {
+            let ghost read = conditions@;
+            let ghost before = aggs@;
+        }
         let mut meets = self.condition(x, false, found);
         if all {
-            let settled = self.pred_at(Predicate::settle(meets), at);
-            meets = self.pred_at(Predicate::not(settled), at);
+            proof_decl! { let ghost base = meets; }
+            let settled = Predicate::settle(meets);
+            proof_decl! { let ghost unplaced = settled; }
+            let settled = self.pred_at(settled, at);
+            proof_decl! { let ghost placed = settled; }
+            let negated = Predicate::not(settled);
+            proof_decl! { let ghost bare = negated; }
+            meets = self.pred_at(negated, at);
+            proof! { lemma_unmet(*self, found@, *x, base, unplaced, placed, bare, meets); }
         }
+        proof! {
+            if !all {
+                lemma_met(*self, found@, *x, meets);
+            }
+        }
+        proof_decl! { let ghost first = meets; }
         let column = numbered("$met", n);
         conditions.insert(0, meets);
-        self.push(aggs, over(&column, Agg::Rows, conditions), of);
-        let zero = self.term_at(Term::constant(Constant::Int(0)), at);
-        let count = self.term_at(Term::field(&column, None), at);
+        let agg = over(&column, Agg::Rows, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        self.push(aggs, agg, of);
+        let nought = Term::constant(Constant::Int(0));
+        proof_decl! { let ghost constant = nought; }
+        let zero = self.term_at(nought, at);
+        let field = Term::field(&column, None);
+        proof_decl! { let ghost named = field; }
+        let count = self.term_at(field, at);
         let op = if all { Op::Eq(None) } else { Op::Gt };
-        let test = Predicate::test(count, op, vec![zero], Truth::False);
-        let made = Term::bool(self.pred_at(test, at));
-        Some(self.term_at(made, at))
+        proof_decl! {
+            let ghost tested = count;
+            let ghost against = zero;
+            let ghost by = op;
+        }
+        let values = vec![zero];
+        proof! {
+            assert(values@.len() == 1 && values@[0] == against);
+            assert(crate::made::each(values@)->List_0 =~= seq![against.formal()]);
+        }
+        let test = Predicate::test(count, op, values, Truth::False);
+        proof_decl! { let ghost unplaced = test; }
+        let test = self.pred_at(test, at);
+        proof_decl! { let ghost placed = test; }
+        let made = Term::bool(test);
+        proof_decl! { let ghost said = made; }
+        let made = self.term_at(made, at);
+        proof! {
+            lemma_pushes_counted(*self, found@, knows(*known), *of, n as nat, *x, all, first, read,
+                column@, drawn, named, tested, constant, against, by, unplaced, placed, said, made,
+                before, aggs@);
+        }
+        Some(made)
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.

@@ -10,23 +10,29 @@ use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, one, value_at};
 use vstd::prelude::*;
 
 use super::agg_told::reads;
 use super::flows::{Knows, carries, found_at, gives_value, hunted, hunting, names_of, plain};
 use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
+use super::flows;
 use super::meaning::groups::meets;
-use super::said_told::{any_row, lemma_said_listed, met, reckoned};
+use super::said_told::{
+    any_row, counting, lemma_said_counted, lemma_said_listed, met, reckoned, said_of_count,
+};
 use super::{Making, meaning};
-use crate::form::{Agg, Aggregate, Predicate, Term, Value as _};
+use crate::form::{Agg, Aggregate, Op, Predicate, Term, Value as _};
+use crate::made::{Reads, compares, constant_says, dressed, lemma_dressed, lemma_dressed_term, lemma_usual};
+use crate::words::Truth;
 use crate::told::plans::ground;
 use crate::told::worth;
-use crate::made::dressed;
 use crate::made::nodes::{aggregate_json, aggregate_says, lemma_agg_plain, lemma_aggregate_says,
     says_aggregate};
 use crate::made::{each_says, lemma_absent, lemma_there, put_in, says, says_term};
-use crate::told::{lemma_all_tells, tells, true_when};
+use crate::told::{
+    lemma_all_tells, lemma_not_tells, lemma_plain_gives, lemma_test_tells, tells, true_when, usual,
+};
 
 verus! {
 
@@ -433,6 +439,485 @@ proof fn lemma_reads_of(
         assert(found_at(w, terms, found));
         assert(worth(w, value, here, val(here.row)));
     }
+}
+
+// ---- `any_true` and `all_true`
+/// Whether a row is one of those that are counted: the expression is true of it, or, for `all`, is
+/// not.
+pub(in crate::s1ql) open spec fn told_of(
+    w: World,
+    me: Making<'_, '_>,
+    found: Seq<Value>,
+    x: Part,
+    all: bool,
+    row: Record,
+) -> bool {
+    super::super::meaning::holds(
+        meaning::on(hunted(ground(w), hunting(me)), row, found),
+        x,
+        false,
+    ) != all
+}
+
+/// The condition of the rows that an expression is not true of: not what it is, settled.
+pub(in crate::s1ql) proof fn lemma_unmet(
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    x: Part,
+    base: Predicate,
+    settled: Predicate,
+    placed: Predicate,
+    negated: Predicate,
+    last: Predicate,
+)
+    requires
+        flows::meets(me, terms, base, x, false),
+        forall|p: means::Predicate| #[trigger]
+            says(settled.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                base.formal(),
+                *q,
+            )),
+        dressed(placed.formal(), settled.formal()),
+        forall|p: means::Predicate| #[trigger]
+            says(negated.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                placed.formal(),
+                *q,
+            )),
+        dressed(last.formal(), negated.formal()),
+    ensures
+        forall|w: World, here: Scope, found: Seq<Value>|
+            carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found)
+                ==> #[trigger] true_when(w, last, here, told_of(w, me, found, x, true, here.row)),
+{
+    assert forall|w: World, here: Scope, found: Seq<Value>|
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] true_when(w, last, here, told_of(w, me, found, x, true, here.row)) by {
+        let h = super::super::meaning::holds(
+            meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+            x,
+            false,
+        );
+        assert(flows::meets(me, terms, base, x, false));
+        assert(found_at(w, terms, found));
+        assert(true_when(
+            w,
+            base,
+            here,
+            super::super::meaning::holds(
+                super::meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+                x,
+                false,
+            ),
+        ));
+        assert forall|p: means::Predicate| #[trigger] says(last.formal(), p) implies tells(
+            w,
+            p,
+            here,
+            !h,
+        ) by {
+            lemma_dressed(last.formal(), negated.formal(), p);
+            let q = *p->Not_0;
+            lemma_dressed(placed.formal(), settled.formal(), q);
+            let r = *q->Settle_0;
+            assert(tells(w, r, here, h));
+            lemma_not_tells(w, r, here, h);
+        }
+    }
+}
+
+/// The condition of an expression is that of the rows that are counted for `any_true`.
+pub(in crate::s1ql) proof fn lemma_met(
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    x: Part,
+    base: Predicate,
+)
+    requires
+        flows::meets(me, terms, base, x, false),
+    ensures
+        forall|w: World, here: Scope, found: Seq<Value>|
+            carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found)
+                ==> #[trigger] true_when(w, base, here, told_of(w, me, found, x, false, here.row)),
+{
+    assert forall|w: World, here: Scope, found: Seq<Value>|
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] true_when(w, base, here, told_of(w, me, found, x, false, here.row)) by {
+        let h = super::super::meaning::holds(
+            meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+            x,
+            false,
+        );
+        assert(flows::meets(me, terms, base, x, false));
+        assert(found_at(w, terms, found));
+        assert(true_when(
+            w,
+            base,
+            here,
+            super::super::meaning::holds(
+                super::meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+                x,
+                false,
+            ),
+        ));
+        assert(told_of(w, me, found, x, false, here.row) == h);
+    }
+}
+
+/// A test with the defaults is `true` or `false` as a value.
+proof fn lemma_test_gives(w: World, t: means::Test, at: Scope, holds: bool)
+    requires
+        usual(t),
+        tells(w, means::Predicate::Test(t), at, holds),
+    ensures
+        crate::told::gives(
+            w,
+            means::Term::Bool(Box::new(means::Predicate::Test(t))),
+            at,
+            Value::Bool(holds),
+        ),
+{
+    reveal(tells);
+    reveal(crate::told::gives);
+    reveal(opentide_semantics::test::test);
+    let p = means::Predicate::Test(t);
+    let x = means::Term::Bool(Box::new(p));
+    assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies (
+    opentide_semantics::meaning::term(w, x, here) matches Ok(u) && u == Value::Bool(holds)) by {
+        opentide_semantics::spelled::lemma_bool(w, Box::new(p), here);
+        opentide_semantics::spelled::lemma_pred(w, p, here);
+    }
+}
+
+/// A power of two is more than 0.
+proof fn lemma_two_positive(n: nat)
+    ensures
+        opentide_semantics::value::two_to(n) > 0,
+    decreases n,
+{
+    reveal_with_fuel(opentide_semantics::value::two_to, 2);
+    if n > 0 {
+        lemma_two_positive((n - 1) as nat);
+    }
+}
+
+/// Whether a count is 0, or, unless `all`, that it is not, is what the test after the `group` says.
+#[verifier::spinoff_prover]
+proof fn lemma_count_test(
+    w: World,
+    here: Scope,
+    column: Text,
+    all: bool,
+    c: nat,
+    field: Term,
+    count: Term,
+    nought: Term,
+    zero: Term,
+    op: Op,
+    test: Predicate,
+    placed: Predicate,
+    said: Term,
+    made: Term,
+)
+    requires
+        value_at(here.row, column) == Value::Int(c as int),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(column, None),
+        dressed(count.formal(), field.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(nought.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                crate::form::Constant::Int(0).says(),
+                v,
+            )),
+        dressed(zero.formal(), nought.formal()),
+        if all {
+            op matches Op::Eq(None)
+        } else {
+            op is Gt
+        },
+        compares(
+            test.formal(),
+            count.formal(),
+            op,
+            formal::Json::List(seq![zero.formal()]),
+            Truth::False.formal(),
+        ),
+        dressed(placed.formal(), test.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(said.formal(), x) ==> (x matches means::Term::Bool(p) && says(
+                placed.formal(),
+                *p,
+            )),
+        dressed(made.formal(), said.formal()),
+    ensures
+        worth(w, made, here, Value::Bool(said_of_count(all, c))),
+{
+    let holds = said_of_count(all, c);
+    assert forall|x: means::Term| #[trigger]
+        says_term(made.formal(), x) implies crate::told::gives(w, x, here, Value::Bool(holds)) by {
+        lemma_dressed_term(made.formal(), said.formal(), x);
+        let q = *x->Bool_0;
+        lemma_dressed(placed.formal(), test.formal(), q);
+        let values = formal::Json::List(seq![zero.formal()]);
+        lemma_usual(test.formal(), count.formal(), op, values, Truth::False.formal(), q);
+        Truth::False.lemma_reads();
+        let t = q->Test_0;
+        assert(usual(t));
+        assert(values->List_0[0] == zero.formal());
+        assert(t.values.len() == 1 && says_term(zero.formal(), t.values[0]));
+        lemma_dressed_term(count.formal(), field.formal(), t.test);
+        lemma_dressed_term(zero.formal(), nought.formal(), t.values[0]);
+        let n = Value::Int(c as int);
+        assert(opentide_semantics::value::holds(here.row, column));
+        assert(opentide_semantics::value::column(Value::Map(here.row), column) == n) by {
+            reveal(opentide_semantics::value::column);
+        }
+        lemma_plain_gives(w, t.test, here, n);
+        let none = Value::Int(0);
+        assert(t.values[0] == means::Term::Const(none)) by {
+            reveal(opentide_semantics::form::constant);
+        }
+        lemma_plain_gives(w, t.values[0], here, none);
+        let values = seq![none];
+        lemma_test_tells(w, t, here, n, values);
+        assert(opentide_semantics::value::listed(one(n)) =~= seq![n]);
+        assert(if all {
+            t.op is Eq
+        } else {
+            t.op is Gt
+        });
+        assert(t.case == means::Choice::Set(opentide_semantics::words::Case::Exact));
+        let met = crate::told::meets(w, t, n, none);
+        assert(met == holds) by {
+            reveal(opentide_semantics::test::compare);
+            reveal_with_fuel(opentide_semantics::value::key, 2);
+            reveal_with_fuel(opentide_semantics::value::keys, 2);
+            assert(one(n) == n && one(none) == none);
+            lemma_two_positive(1074);
+            let unit = opentide_semantics::value::two_to(1074) as int;
+            assert((c * unit == 0) == (c == 0)) by (nonlinear_arith)
+                requires
+                    unit > 0,
+            ;
+            assert((c * unit > 0) == (c > 0)) by (nonlinear_arith)
+                requires
+                    unit > 0,
+            ;
+        }
+        let some = exists|i: int, j: int|
+            0 <= i < opentide_semantics::value::listed(one(n)).len() && 0 <= j < values.len()
+                && #[trigger] crate::told::meets(
+                w,
+                t,
+                opentide_semantics::value::listed(one(n))[i],
+                values[j],
+            );
+        assert(some == met) by {
+            if met {
+                assert(crate::told::meets(
+                    w,
+                    t,
+                    opentide_semantics::value::listed(one(n))[0],
+                    values[0],
+                ));
+            }
+        }
+        lemma_test_gives(w, t, here, holds);
+    }
+}
+
+/// The count of the rows that meet an expression, or of those that do not, and the test after it are
+/// what [`drafted`] says.
+#[verifier::spinoff_prover]
+pub(in crate::s1ql) proof fn lemma_pushes_counted(
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    k: Knows,
+    agg: hunt::Agg,
+    n: nat,
+    x: Part,
+    all: bool,
+    first: Predicate,
+    conditions: Seq<Predicate>,
+    column: Text,
+    j0: formal::Json,
+    field: Term,
+    count: Term,
+    nought: Term,
+    zero: Term,
+    op: Op,
+    test: Predicate,
+    placed: Predicate,
+    said: Term,
+    made: Term,
+    before: Seq<Aggregate>,
+    after: Seq<Aggregate>,
+)
+    requires
+        agg.gives == (if all {
+            Gives::AllTrue(x)
+        } else {
+            Gives::AnyTrue(x)
+        }),
+        conditions_are(me, terms, conditions, agg.when@),
+        forall|w: World, here: Scope, found: Seq<Value>|
+            carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found)
+                ==> #[trigger] true_when(w, first, here, told_of(w, me, found, x, all, here.row)),
+        column == flows::nth_name("$met"@, n),
+        is_draft(j0, column, Agg::Rows, conditions.insert(0, first)),
+        after.len() == before.len() + 1,
+        after.take(before.len() as int) == before,
+        dressed(after.last().formal(), j0),
+        forall|y: means::Term| #[trigger]
+            says_term(field.formal(), y) ==> y == means::Term::Field(column, None),
+        dressed(count.formal(), field.formal()),
+        forall|y: means::Term| #[trigger]
+            says_term(nought.formal(), y) ==> (y matches means::Term::Const(v) && constant_says(
+                crate::form::Constant::Int(0).says(),
+                v,
+            )),
+        dressed(zero.formal(), nought.formal()),
+        if all {
+            op matches Op::Eq(None)
+        } else {
+            op is Gt
+        },
+        compares(
+            test.formal(),
+            count.formal(),
+            op,
+            formal::Json::List(seq![zero.formal()]),
+            Truth::False.formal(),
+        ),
+        dressed(placed.formal(), test.formal()),
+        forall|y: means::Term| #[trigger]
+            says_term(said.formal(), y) ==> (y matches means::Term::Bool(p) && says(
+                placed.formal(),
+                *p,
+            )),
+        dressed(made.formal(), said.formal()),
+    ensures
+        pushes(me, terms, k, agg, n, Seq::empty(), before, after, Some(made)),
+{
+    let tail = after.skip(before.len() as int);
+    let set = Seq::<(String, Term)>::empty();
+    let all_of = conditions.insert(0, first);
+    assert(tail =~= seq![after.last()]);
+    assert forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
+        #![trigger found_at(w, terms, found), aggs_say(tail, ms)]
+        carries(w, names_of(me)) && found_at(w, terms, found) && aggs_say(tail, ms) implies {
+        &&& forall|i: int|
+            0 <= i < ms.len() ==> super::group_told::own_column(n, agg.column@, #[trigger] ms[i].name)
+        &&& aggs_named(ms).no_duplicates()
+        &&& super::group_told::says_agg(
+            w,
+            hunted(ground(w), hunting(me)),
+            k,
+            agg,
+            found,
+            set,
+            ms,
+            Some(made),
+        )
+    } by {
+        let s = hunted(ground(w), hunting(me));
+        let m = ms[0];
+        assert(says_aggregate(tail[0].formal(), m));
+        lemma_listed_reads(j0, j0, after.last().formal(), column, Agg::Rows, all_of, None, m);
+        let hold = |i: int, row: Record|
+            if i == 0 {
+                super::super::meaning::holds(meaning::on(s, row, found), x, false) != all
+            } else {
+                super::super::meaning::holds(meaning::on(s, row, found), agg.when@[i - 1], false)
+            };
+        let only = counting(s, agg, found, x, all);
+        assert forall|i: int, here: Scope|
+            0 <= i < all_of.len() && plain(here) && any_row()(here.row) implies #[trigger] true_when(
+            w,
+            all_of[i],
+            here,
+            hold(i, here.row),
+        ) by {
+            assert(found_at(w, terms, found));
+            if i > 0 {
+                assert(all_of[i] == conditions[i - 1]);
+                assert(flows::meets(me, terms, conditions[i - 1], agg.when@[i - 1], false));
+                assert(true_when(
+                    w,
+                    conditions[i - 1],
+                    here,
+                    super::super::meaning::holds(
+                        meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+                        agg.when@[i - 1],
+                        false,
+                    ),
+                ));
+            } else {
+                assert(all_of[i] == first);
+                assert(true_when(w, first, here, told_of(w, me, found, x, all, here.row)));
+            }
+        }
+        assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
+            0 <= i < all_of.len() ==> #[trigger] hold(i, row) by {
+            if only(row) {
+                assert forall|i: int| 0 <= i < all_of.len() implies #[trigger] hold(i, row) by {
+                    if i > 0 {
+                        assert(super::super::meaning::holds(
+                            meaning::on(s, row, found),
+                            agg.when@[i - 1],
+                            false,
+                        ));
+                    }
+                }
+            }
+            if forall|i: int| 0 <= i < all_of.len() ==> #[trigger] hold(i, row) {
+                assert(hold(0, row));
+                assert forall|i: int| 0 <= i < agg.when@.len() implies super::super::meaning::holds(
+                    meaning::on(s, row, found),
+                    #[trigger] agg.when@[i],
+                    false,
+                ) by {
+                    assert(hold(i + 1, row));
+                }
+            }
+        }
+        lemma_where(w, j0, all_of, m, hold, any_row(), only);
+        let val = |row: Record| Value::Missing;
+        assert(reads(w, m, val, only, any_row()));
+        assert forall|here: Scope, c: nat|
+            plain(here) && value_at(here.row, m.name) == Value::Int(c as int) implies #[trigger] worth(
+            w,
+            made,
+            here,
+            Value::Bool(said_of_count(all, c)),
+        ) by {
+            lemma_count_test(
+                w,
+                here,
+                column,
+                all,
+                c,
+                field,
+                count,
+                nought,
+                zero,
+                op,
+                test,
+                placed,
+                said,
+                made,
+            );
+        }
+        lemma_said_counted(w, s, k, agg, found, m, x, all, made, val);
+        assert(ms =~= seq![m]);
+        assert(aggs_named(ms) =~= seq![column]);
+    }
+    assert(drafted(names_of(me), hunting(me), terms, k, agg, n, set, tail, Some(made)));
 }
 
 } // verus!
