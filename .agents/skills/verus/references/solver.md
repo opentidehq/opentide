@@ -107,7 +107,7 @@ Look in the pinned `vstd` before you write a lemma about sequences, sets, maps o
 
 An `assert` that Verus does not ask for can still be what keeps the proof from failing another day. In
 `opentide-lower`'s `yaral::dates`, 44 of 63 plain assertions could go and every proof still passed.
-With another seed, `lemma_days_before`, which had lost eight of them, failed on two seeds of four. With
+With another seed, `lemma_days_before`, which had lost seven of them, failed on two seeds of four. With
 its assertions it passed on all four. `cql::terms` without 13 of its 14 passed on all four, with 29 M of
 solver work on average where it took 20 M before.
 
