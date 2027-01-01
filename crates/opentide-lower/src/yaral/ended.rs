@@ -31,8 +31,8 @@ use crate::made::nodes::{
     aggregate_json, lemma_aggregate_says, lemma_order, lemma_order_key, lemma_set, says_aggregate,
 };
 use crate::made::{lemma_absent, lemma_there, says, says_term};
-use crate::told::groups::counted;
 use crate::told::groups::ended::{has_value, is_end_of, is_ending, one_said, order_of, stands_out};
+use crate::told::groups::{counted, is_said};
 use crate::words::{Dir, Place};
 
 verus! {
@@ -193,6 +193,13 @@ pub proof fn lemma_end_told(
         is_total(ctx, at.map_values(|i: int| members[i]), call, v),
 {
     hide(value);
+    hide(outcomes::is_of);
+    hide(is_said);
+    hide(keys);
+    hide(key);
+    hide(one);
+    hide(outcomes::counted);
+    hide(opentide_semantics::meaning::by);
     let of = at.map_values(|i: int| members[i]);
     let all = pairs(ctx, of, argument(call, 0)->0, argument(call, 1)->0);
     let some = counted(rows, at, only);
