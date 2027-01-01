@@ -1014,6 +1014,7 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
     for (query, columns) in [
         ("groupBy(u, function=max(n))", &["_max"][..]),
         ("groupBy(u, function=count(f))", &["_count"]),
+        ("groupBy(u, function=avg(n))", &["_avg"]),
         (
             "groupBy(u, function=[count(), max(n)])",
             &["_count", "_max"],
@@ -2293,6 +2294,42 @@ fn the_flags_as_one_text_read_digits_alone_and_stand_from_the_lowest_bit() {
         assert!(
             !lowered.contains("\"call\":\"bit_and\""),
             "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
+    // The year is read again where it stands: at the start, or behind it to the end.
+    for format in ["yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy", "MMM d HH:mm:ss yyyy"] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{format}\", field=t, timezone=UTC)"
+        ));
+        assert!(
+            lowered.contains("\"box\":\"parseTimestamp\""),
+            "{format}: {lowered}"
+        );
+        assert!(
+            lowered.contains("\"call\":\"modulo\""),
+            "{format}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn the_letters_of_a_java_pattern_of_digits_are_read_as_java_has_them() {
+    for (pattern, format) in [
+        ("yyyy-MM-dd HH:mm:ss.SSS", "%Y-%m-%d %H:%M:%S.%3f"),
+        ("yyyy-MM-dd'T'HH:mm:ss", "%Y-%m-%dT%H:%M:%S"),
+        ("d/M/yyyy HH:mm", "%-d/%-m/%Y %H:%M"),
+        ("yyyy ''%''", "%Y '%%'"),
+    ] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{pattern}\", field=t, timezone=UTC)"
+        ));
+        assert!(
+            lowered.contains(&format!("\"format\":\"{format}\"")),
+            "{pattern}: {lowered}"
         );
     }
 }

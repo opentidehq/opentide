@@ -23,10 +23,12 @@ use super::super::meaning::{Layout, column_of, field, last_open, list_of};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::aggregates::{self, bare, counted, gives_one, numbers_of, shows};
+use super::super::stages::aggregates::{
+    self, averaged, bare, counted, gives_one, numbers_of, shows,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{
-    Reading, alone, as_function, columns_of as reading_columns, functions_of, gathered,
+    OneField, Reading, alone, as_function, columns_of as reading_columns, functions_of, gathered,
     one_field_gives, plain_in, stats_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -41,6 +43,8 @@ use super::folds::{Said, folded, lemma_folds_flows, read_from, row_event, row_of
 use super::folds_count::count_said;
 #[cfg(verus_keep_ghost)]
 use super::folds_extreme::{a_number, extreme_kind, says_extreme};
+#[cfg(verus_keep_ghost)]
+use super::folds_mean::{mean_or_none, says_mean};
 #[cfg(verus_keep_ghost)]
 use super::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
@@ -60,6 +64,8 @@ pub ghost enum Worth {
     Count(Option<Text>),
     /// `min()` or `max()` of a field: the greatest where the flag holds.
     Furthest(Text, bool),
+    /// `avg()` of a field.
+    Mean(Text),
 }
 
 /// What the module's aggregate may say of the rows it reads.
@@ -67,6 +73,7 @@ pub open spec fn said_by(w: Worth) -> Said {
     match w {
         Worth::Count(of) => count_said(of),
         Worth::Furthest(f, greatest) => says_extreme(f, greatest),
+        Worth::Mean(f) => says_mean(f),
     }
 }
 
@@ -82,6 +89,7 @@ pub open spec fn gives_by(w: Worth, q: Stated, before: Events, name: Text, after
             name,
             after,
         ),
+        Worth::Mean(f) => one_field_gives(OneField::Avg, q, before, f, name, after),
     }
 }
 
@@ -189,6 +197,25 @@ pub proof fn lemma_column_gives(w: Worth, name: Text, q: Stated, read: Events, v
                 } else {
                     assert(aggregates::min(q, read, f, name, out));
                 }
+            }
+        },
+        Worth::Mean(f) => {
+            if plain_in(read, f) {
+                let xs = numbers_of(read, f);
+                let x = mean_or_none(xs);
+                assert(v == x);
+                if !none_rows(q.env, read) {
+                    if x is Missing {
+                        assert(bare(out[0]));
+                    } else {
+                        assert(shows(out[0], name, x));
+                    }
+                }
+                assert(gives_one(q, read, name, x, out));
+                if xs.len() > 0 {
+                    assert(averaged(xs, x));
+                }
+                assert(aggregates::avg(q, read, f, name, out));
             }
         },
     }
