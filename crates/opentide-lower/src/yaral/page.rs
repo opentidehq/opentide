@@ -5,13 +5,15 @@
 //! Only ghost code: a normal build has none of it.
 
 use opentide_core::ByteSpan;
-use opentide_semantics::env::{Scope, Stop, Table, is_order, taken};
+use opentide_semantics::env::{Env, Scope, Stop, Table, is_order, taken};
 use opentide_semantics::equation::keep_is;
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::{Group, as_keys, those};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Key, Order as Way, Record, Value, key, keys, one, then, turned};
+use opentide_semantics::value::{
+    Key, Order as Way, Record, Text, Value, key, keys, one, then, turned,
+};
 use opentide_yaral::reading::{Kind, Limited, Part, Query, Sorted};
 use vstd::prelude::*;
 
@@ -29,9 +31,9 @@ use super::spelled::Said;
 use super::steps::{is_over, keys_read, lemma_keep_read, same_keys};
 use super::tail::After;
 use super::{Ctx, Lowering};
-use crate::form::{Choice, Keys, Order, Term, Unknown, Value as _, open_json};
+use crate::form::{Choice, Keys, Order, Term, Unknown, Value as _};
 use crate::made::nodes::{lemma_order_key, lemma_set};
-use crate::made::{Reads as _, says_plan, says_term};
+use crate::made::{Reads as _, open_json, says_plan, says_term};
 use crate::told::fields::lemma_open_option;
 use crate::told::groups::one::lemma_ones;
 use crate::told::groups::{
@@ -369,6 +371,11 @@ pub(super) open spec fn order_terms(order: Order) -> Seq<Term> {
     order.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| k.0)
 }
 
+/// What a place of what is missing that no page settles writes: first, or last.
+pub(super) open spec fn first_or_last(why: Unknown) -> formal::Json {
+    open_json(why, formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]))
+}
+
 /// Whether a place of what is missing is that of a key: last where the greatest comes first,
 /// and else open between first and last (`missing_order` of the profile's language).
 pub(super) open spec fn is_missing_place(language: Text, j: formal::Json, down: bool) -> bool {
@@ -376,10 +383,8 @@ pub(super) open spec fn is_missing_place(language: Text, j: formal::Json, down: 
         j == Place::Last.formal()
     } else {
         exists|why: Unknown|
-            why.name() == language + seq![':'] + "missing_order"@ && #[trigger] open_json(
-                why,
-                formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
-            ) == j
+            why.name() == language + seq![':'] + "missing_order"@ && #[trigger] first_or_last(why)
+                == j
     }
 }
 
@@ -513,11 +518,9 @@ pub(super) proof fn lemma_limited_rows(
     let of = p->Keep_order->Set_0;
     let xs = of.map_values(|k: means::OrderKey| k.by);
     let terms = order_terms(order);
-    proof {
-        reveal_strlit("yaral");
-        reveal_strlit("missing_order");
-        reveal_strlit("yaral:missing_order");
-    }
+    reveal_strlit("yaral");
+    reveal_strlit("missing_order");
+    reveal_strlit("yaral:missing_order");
     assert("yaral"@ + seq![':'] + "missing_order"@ =~= "yaral:missing_order"@);
     assert forall|k: int| 0 <= k < of.len() implies says_term((#[trigger] terms[k]).formal(), xs[k])
         && taken(w.env, of[k].dir) == ways(down, later)[k].0 && taken(w.env, of[k].missing) == ways(
@@ -531,9 +534,8 @@ pub(super) proof fn lemma_limited_rows(
             lemma_set(Place::Last, of[k].missing);
         } else {
             let why = choose|why: Unknown|
-                why.name() == "yaral"@ + seq![':'] + "missing_order"@ && #[trigger] open_json(
+                why.name() == "yaral"@ + seq![':'] + "missing_order"@ && #[trigger] first_or_last(
                     why,
-                    formal::Json::List(seq![Place::First.formal(), Place::Last.formal()]),
                 ) == order.0@[k].2.formal();
             Place::First.lemma_reads();
             Place::Last.lemma_reads();

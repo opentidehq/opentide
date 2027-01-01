@@ -17,7 +17,7 @@ use opentide_yaral::reading::{Kind, Listed, Part, Path, Query, Step as Raw};
 use vstd::prelude::*;
 
 use super::boxes::lemma_grows_on;
-use super::expr::gives_value;
+use super::expr::{gives_value, ready};
 use super::fits::{grows, proved_in};
 use super::meaning::asked::Step;
 use super::meaning::fields::{named, rootless, step_of, steps_of};

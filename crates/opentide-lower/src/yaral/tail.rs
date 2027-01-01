@@ -32,7 +32,7 @@ use super::fits::{grows, proved_in};
 use super::meaning::stages::after::{is_kept_field, sorts};
 #[cfg(verus_keep_ghost)]
 use super::page::{
-    dedup_step, is_missing_place, is_the_order, lemma_grows_aside, lemma_limits_on,
+    dedup_step, first_or_last, is_missing_place, is_the_order, lemma_grows_aside, lemma_limits_on,
     lemma_one_key_more, lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered,
     no_repeated_key, order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
 };
@@ -1028,7 +1028,9 @@ impl Lowering<'_, '_> {
             return Choice::of(Place::Last);
         }
         let why = self.profile.unknown("missing_order");
-        Choice::open(&why, Place::First, Place::Last)
+        let r = Choice::open(&why, Place::First, Place::Last);
+        proof! { assert(first_or_last(why) == r.formal()); }
+        r
     }
 
     /// `select` and `unselect`.
