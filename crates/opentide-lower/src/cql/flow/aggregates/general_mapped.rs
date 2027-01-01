@@ -34,7 +34,7 @@ use super::general::{
     general_gave, general_node, general_row, got_says, key_part, lemma_general_node, of_group,
     said_part,
 };
-use super::general_meant::{answers, lemma_general_sits, lemma_general_stands};
+use super::general_meant::{answers, as_many, lemma_general_sits, lemma_general_stands};
 use super::groups::{can_group, text_said};
 use super::members::says_in;
 use crate::form::Term;
@@ -500,7 +500,11 @@ pub(in crate::cql) proof fn lemma_general_mapped_flows(
             answers(g, t, fields, finals, final_said, as_function(rows_asked(g), inner)),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
             aggregates::group_by(q, before, fields, as_function(q, inner), most as nat, after)
-                ==> #[trigger] (reading.gives)(q, before, after),
+                && as_many(before, fields, most as nat, after.len()) ==> #[trigger] (reading.gives)(
+                q,
+                before,
+                after,
+            ),
     ensures
         flows(dropped, names_p, t, behind(may, alone(reading))),
 {

@@ -27,6 +27,8 @@ use super::super::super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::aggregates::{self, Function};
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::joins::{both_have, keyed, keys_meet, no_better, takes};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{Reading, alone, as_function};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::rows_asked;
@@ -774,6 +776,231 @@ pub proof fn lemma_general_meant(
     assert(aggregates::per_group(inputs, labels, of, made));
 }
 
+// ---- How many rows
+/// Where every event has each field of the key, whether these are as many as the keys, or
+/// `most` of them: one for each of the first events of so many keys.
+pub open spec fn as_many(events: Events, fields: Seq<Text>, most: nat, n: nat) -> bool {
+    let first = |j: int|
+        keyed(events[j], fields) && forall|k: int|
+            0 <= k < j ==> !keys_meet(#[trigger] events[k], fields, events[j], fields);
+    (forall|k: int| 0 <= k < events.len() ==> keyed(#[trigger] events[k], fields)) ==> exists|
+        at: Seq<int>,
+    |
+        #![trigger at.len()]
+        takes(at, events.len(), first, no_better(), most) && at.len() == n
+}
+
+/// The node writes a row for each group that the limit keeps, and no more.
+#[verifier::spinoff_prover]
+proof fn lemma_as_many(
+    g: Ground,
+    s: Shape,
+    fields: Seq<Text>,
+    names: Seq<Text>,
+    said: Seq<Said>,
+    rows: Table,
+    groups: Seq<Group>,
+    most: nat,
+    out: Table,
+    pick: Seq<int>,
+    members: Seq<Seq<int>>,
+    got: Seq<Seq<Value>>,
+)
+    requires
+        can_group(fields),
+        forall|i: int| 0 <= i < rows.len() ==> fit(g, s, (#[trigger] rows[i]).row),
+        general_gave(g, s, fields, names, said, rows, groups, most, out, pick, members, got),
+    ensures
+        as_many(events(g, s, rows), fields, most, out.len()),
+{
+    hide(fit);
+    hide(text_keys);
+    hide(of_group);
+    hide(keys_held);
+    reveal(general_gave);
+    lemma_keys_held(g, s, fields, rows, groups);
+    let all = events(g, s, rows);
+    let keys = text_keys(g, s, fields);
+    let first = |j: int|
+        keyed(all[j], fields) && forall|k: int|
+            0 <= k < j ==> !keys_meet(#[trigger] all[k], fields, all[j], fields);
+    if forall|k: int| 0 <= k < all.len() ==> keyed(#[trigger] all[k], fields) {
+        let at = Seq::new(out.len(), |k: int| groups[pick[k]].rows[0]);
+        lemma_firsts(g, s, fields, rows, groups);
+        assert forall|k: int| 0 <= k < at.len() implies 0 <= #[trigger] at[k] < all.len() && first(
+            at[k],
+        ) by {
+            assert(0 <= pick[k] < groups.len());
+            assert(group_starts(all, fields, groups[pick[k]].rows[0]));
+        }
+        assert forall|i: int, j: int| 0 <= i < j < at.len() implies #[trigger] at[i]
+            != #[trigger] at[j] by {
+            assert(0 <= pick[i] < groups.len() && 0 <= pick[j] < groups.len());
+            assert(pick[i] != pick[j]);
+            lemma_starts_apart(g, s, fields, rows, groups, pick[i], pick[j]);
+        }
+        assert forall|j: int|
+            0 <= j < all.len() && #[trigger] first(j) && !at.contains(j) implies at.len()
+            == most by {
+            let h = lemma_group_of_first(g, s, fields, rows, groups, j);
+            if most >= groups.len() {
+                assert(pick[h] == h);
+                assert(at[h] == j);
+                assert(at.contains(j));
+            }
+        }
+        assert forall|i: int, j: int|
+            0 <= i < at.len() && 0 <= j < all.len() && first(j) && !at.contains(
+                j,
+            ) implies !#[trigger] no_better()(j, at[i]) by {}
+        assert(takes(at, all.len(), first, no_better(), most));
+        assert(at.len() == out.len());
+    }
+}
+
+/// The event at `j` is the first with its key.
+pub open spec fn group_starts(all: Events, fields: Seq<Text>, j: int) -> bool {
+    0 <= j < all.len() && forall|k: int|
+        0 <= k < j ==> !keys_meet(#[trigger] all[k], fields, all[j], fields)
+}
+
+/// The first row of each group is the first event with its key.
+#[verifier::spinoff_prover]
+proof fn lemma_firsts(g: Ground, s: Shape, fields: Seq<Text>, rows: Table, groups: Seq<Group>)
+    requires
+        keys_held(g, s, fields, rows, groups),
+        is_grouped(rows, text_keys(g, s, fields), groups),
+    ensures
+        forall|h: int|
+            0 <= h < groups.len() ==> group_starts(
+                events(g, s, rows),
+                fields,
+                #[trigger] groups[h].rows[0],
+            ),
+{
+    let all = events(g, s, rows);
+    let keys = text_keys(g, s, fields);
+    assert forall|h: int| 0 <= h < groups.len() implies group_starts(
+        all,
+        fields,
+        #[trigger] groups[h].rows[0],
+    ) by {
+        let r = groups[h].rows[0];
+        assert(groups[h].rows.len() > 0 && rises(groups[h].rows) && 0 <= r < rows.len()
+            && groups[h].values == key_values(g, s, fields, rows[r].row));
+        assert forall|k: int| 0 <= k < r implies !keys_meet(
+            #[trigger] all[k],
+            fields,
+            all[r],
+            fields,
+        ) by {
+            if keys_meet(all[k], fields, all[r], fields) {
+                assert(aggregates::same_keys(all[k], all[r], fields)) by {
+                    assert forall|f: int| 0 <= f < fields.len() implies same(
+                        all[k](#[trigger] fields[f]),
+                        all[r](fields[f]),
+                    ) by {
+                        assert(both_have(all[k](fields[f]), all[r](fields[f])));
+                    }
+                }
+                let mine = key_values(g, s, fields, rows[k].row);
+                assert(as_keys(mine) == as_keys(groups[h].values));
+                assert(keys(rows[k].row)[0] == mine);
+                assert(has_key(keys(rows[k].row), groups[h].values));
+                assert(groups[h].rows.contains(k));
+                let m = choose|m: int| 0 <= m < groups[h].rows.len() && groups[h].rows[m] == k;
+                if m > 0 {
+                    assert(groups[h].rows[0] < groups[h].rows[m]);
+                }
+            }
+        }
+    }
+}
+
+/// Two groups start at two events.
+proof fn lemma_starts_apart(
+    g: Ground,
+    s: Shape,
+    fields: Seq<Text>,
+    rows: Table,
+    groups: Seq<Group>,
+    a: int,
+    b: int,
+)
+    requires
+        keys_held(g, s, fields, rows, groups),
+        0 <= a < groups.len(),
+        0 <= b < groups.len(),
+        a != b,
+    ensures
+        groups[a].rows[0] != groups[b].rows[0],
+{
+    assert(groups[a].rows.len() > 0 && groups[a].values == key_values(
+        g,
+        s,
+        fields,
+        rows[groups[a].rows[0]].row,
+    ));
+    assert(groups[b].rows.len() > 0 && groups[b].values == key_values(
+        g,
+        s,
+        fields,
+        rows[groups[b].rows[0]].row,
+    ));
+    assert(as_keys(groups[a].values) != as_keys(groups[b].values));
+}
+
+/// An event that is the first with its key is the first row of a group.
+#[verifier::spinoff_prover]
+proof fn lemma_group_of_first(
+    g: Ground,
+    s: Shape,
+    fields: Seq<Text>,
+    rows: Table,
+    groups: Seq<Group>,
+    j: int,
+) -> (h: int)
+    requires
+        keys_held(g, s, fields, rows, groups),
+        is_grouped(rows, text_keys(g, s, fields), groups),
+        0 <= j < rows.len(),
+        forall|k: int|
+            0 <= k < events(g, s, rows).len() ==> keyed(#[trigger] events(g, s, rows)[k], fields),
+        group_starts(events(g, s, rows), fields, j),
+    ensures
+        0 <= h < groups.len(),
+        groups[h].rows[0] == j,
+{
+    let all = events(g, s, rows);
+    let keys = text_keys(g, s, fields);
+    let mine = key_values(g, s, fields, rows[j].row);
+    assert(keys(rows[j].row)[0] == mine);
+    assert(in_a_group(groups, keys(rows[j].row)[0]));
+    let h = choose|h: int|
+        0 <= h < groups.len() && as_keys((#[trigger] groups[h]).values) == as_keys(mine);
+    assert(has_key(keys(rows[j].row), groups[h].values));
+    assert(groups[h].rows.contains(j));
+    let r = groups[h].rows[0];
+    assert(groups[h].rows.len() > 0 && rises(groups[h].rows) && 0 <= r < rows.len()
+        && groups[h].values == key_values(g, s, fields, rows[r].row));
+    let m = choose|m: int| 0 <= m < groups[h].rows.len() && groups[h].rows[m] == j;
+    if m > 0 {
+        assert(groups[h].rows[0] < groups[h].rows[m]);
+        assert(aggregates::same_keys(all[r], all[j], fields));
+        assert(keyed(all[r], fields) && keyed(all[j], fields));
+        assert(keys_meet(all[r], fields, all[j], fields)) by {
+            assert forall|f: int| 0 <= f < fields.len() implies both_have(
+                all[r](#[trigger] fields[f]),
+                all[j](fields[f]),
+            ) by {
+                assert(there(all[r](fields[f])));
+                assert(there(all[j](fields[f])));
+            }
+        }
+    }
+    h
+}
+
 // ---- The stage
 /// A grouping by the texts of named fields with these aggregates is a flow of `groupBy()` with
 /// the function that they are of.
@@ -822,7 +1049,11 @@ pub(in crate::cql) proof fn lemma_general_flows(
             answers(g, t, fields, names, said, as_function(rows_asked(g), inner)),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
             aggregates::group_by(q, before, fields, as_function(q, inner), most as nat, after)
-                ==> #[trigger] (reading.gives)(q, before, after),
+                && as_many(before, fields, most as nat, after.len()) ==> #[trigger] (reading.gives)(
+                q,
+                before,
+                after,
+            ),
     ensures
         flows(j, names_p, t, behind(may, alone(reading))),
 {
@@ -934,8 +1165,12 @@ pub(in crate::cql) proof fn lemma_general_sits(
         answers(g, t, fields, names, said, as_function(rows_asked(g), inner)),
         t.by == by_keys(Seq::empty(), false),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
-            aggregates::group_by(q, before, fields, as_function(q, inner), most, after)
-                ==> #[trigger] (reading.gives)(q, before, after),
+            aggregates::group_by(q, before, fields, as_function(q, inner), most, after) && as_many(
+                before,
+                fields,
+                most,
+                after.len(),
+            ) ==> #[trigger] (reading.gives)(q, before, after),
     ensures
         sits(g, t, behind(may, alone(reading)), out),
 {
@@ -998,6 +1233,10 @@ pub(in crate::cql) proof fn lemma_general_sits(
             o,
         );
         let gave = made_of_rows(g, t, out, o);
+        lemma_as_many(g, s, fields, names, said, rows, groups, most, out, pick, members, got);
+        assert(gave.len() == out.len()) by {
+            reveal(general_gave);
+        }
         assert((reading.gives)(rows_asked(g), all, gave));
         assert(in_any_order(before, all));
         assert(stage(g, before, gave));

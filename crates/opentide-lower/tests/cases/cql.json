@@ -29005,5 +29005,226 @@
     "a": "kept"
    }
   ]
+ },
+ {
+  "name": "selfJoin joins by both of two key fields",
+  "query": "selfJoin(field=[host, id], where=[{from=peter},{to=anders}], collect=[from, to])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "host": "a",
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "host": "a",
+     "id": "1",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "host": "a",
+     "id": "2",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "host": "b",
+     "id": "2",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "a",
+    "id": "1",
+    "from": "peter",
+    "to": "anders"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin collects every text where select takes one",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "peter\ny"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin selects one value where collect takes every text",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], select=[from])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "y",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "y"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin leaves out an event without the key",
+  "query": "selfJoin(field=id, where=[{from=peter}], collect=[from])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "peter"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin meets a clause of two filters with one event",
+  "query": "selfJoin(field=id, where=[{from=peter | to=anders}], collect=[from])",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "to": "anders"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "peter"
+   }
+  ]
+ },
+ {
+  "name": "selfJoin with postfilter drops a row whose collected texts no longer match",
+  "query": "selfJoin(field=id, where=[{from=peter},{to=anders}], collect=[from, to], postfilter=true)",
+  "covers": [
+   "function::selfJoin"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selfjoin.html",
+  "events": [
+   {
+    "fields": {
+     "id": "1",
+     "from": "peter"
+    }
+   },
+   {
+    "fields": {
+     "id": "1",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "peter",
+     "to": "anders"
+    }
+   },
+   {
+    "fields": {
+     "id": "2",
+     "from": "q"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "1",
+    "from": "peter",
+    "to": "anders"
+   }
+  ]
  }
 ]

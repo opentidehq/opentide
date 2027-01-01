@@ -31,6 +31,7 @@ mod pending;
 mod self_filtered;
 #[cfg(verus_keep_ghost)]
 mod self_filtered_lemmas;
+mod self_joined;
 mod split_listed;
 mod sums;
 mod tables;

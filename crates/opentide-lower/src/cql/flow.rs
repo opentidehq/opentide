@@ -169,6 +169,8 @@ pub mod parsed;
 #[cfg(verus_keep_ghost)]
 pub mod puts;
 #[cfg(verus_keep_ghost)]
+pub mod self_joins;
+#[cfg(verus_keep_ghost)]
 pub mod sets;
 #[cfg(verus_keep_ghost)]
 pub mod sieves;
