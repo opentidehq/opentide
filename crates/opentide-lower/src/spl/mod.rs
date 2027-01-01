@@ -33,6 +33,7 @@ mod beside_seen;
 #[cfg(verus_keep_ghost)]
 mod beside_table;
 mod binned;
+mod boxed;
 #[cfg(verus_keep_ghost)]
 mod cells;
 mod charted;
@@ -70,6 +71,8 @@ mod counted_sums;
 mod counted_table;
 mod counted_tests;
 mod counted_turns;
+#[cfg(verus_keep_ghost)]
+mod covers_box;
 #[cfg(verus_keep_ghost)]
 mod covers_chain;
 #[cfg(verus_keep_ghost)]

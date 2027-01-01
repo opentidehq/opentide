@@ -21,9 +21,14 @@
 //! Of one that begins with `inputlookup`, it is said where [`super::filed`]'s `told_file` names
 //! the stage, for a run whose file is within reach (`file_in_reach`).
 //!
+//! A macro that nobody gave, as a stage, is a box ([`super::boxed`]): **of the box itself nothing
+//! is said**. Any table may follow it, and what is said is of the stages before and after it, for a
+//! run in which each box answers with rows of fields (`boxes_answer`). No column and no order is
+//! known after it, and a refused window is not said of a search with one.
+//!
 //! Left out, by name:
-//! - a search that begins with neither `search`, `tstats`, an `inputlookup` that is told nor a
-//!   `makeresults` with nothing after its name, and one with a stage that
+//! - a search that begins with neither `search`, `tstats`, an `inputlookup` that is told, a
+//!   `makeresults` with nothing after its name nor a macro, and one with a stage that
 //!   `staged::told_stage` does not name;
 //! - a run whose window Splunk refuses, of a search that begins with `tstats`;
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
@@ -57,6 +62,8 @@ use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 use super::beside_alike::rows_alike;
 #[cfg(verus_keep_ghost)]
 use super::beside_seen::{in_places, untied};
+#[cfg(verus_keep_ghost)]
+use super::boxed::{boxed_so, boxes_answer, boxes_told, lemma_boxes_elsewhere};
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -134,6 +141,7 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
             Does::Search(Some(search)) => told_first(search),
             Does::Tstats(tstats) => told_tstats(stage, tstats),
             Does::Makeresults(_) => told_made(stage),
+            Does::Macro(_) => true,
             Does::Inputlookup(Some(asks)) => told_file(stage, asks),
             _ => false,
         }
@@ -361,6 +369,12 @@ pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> 
     &&& later_within(g, whole, of)
     &&& lists_within(g, whole, of)
     &&& untied_within(g, whole, of)
+    &&& has_box(of) ==> boxes_answer(g, whole)
+}
+
+/// Whether a stage of a search is a box.
+pub(in crate::spl) open spec fn has_box(of: Pipeline) -> bool {
+    exists|i: int| 0 <= i < of.stages@.len() && (#[trigger] of.stages@[i]).does is Macro
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
@@ -503,6 +517,7 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
     assert forall|g: Ground| #[trigger] (whole.runs)(g) == ready(g, whole, of) by {
         assert(asks_of(g, bare) == asks_of(g, whole));
         lemma_first_elsewhere(g, bare, whole, of.stages@[0]);
+        lemma_boxes_elsewhere(g, bare, whole);
         assert forall|f: Flow| #[trigger] rows_in(g, bare, f) == rows_in(g, whole, f) by {
             assert forall|i: int| 0 <= i < f.rows.len() implies super::flows::is_row(
                 g,
@@ -726,6 +741,38 @@ proof fn lemma_first_made(was: Lowering, of: Pipeline, me: Lowering, table: Tabl
     }
 }
 
+/// After a first stage that is a box.
+#[verifier::spinoff_prover]
+proof fn lemma_first_boxed(was: Lowering, of: Pipeline, me: Lowering, table: Table)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does is Macro,
+        clean(me) ==> boxed_so(was, me, table, of.stages@[0]),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(file_made);
+    hide(cols_of);
+    hide(boxes_answer);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        super::begun::lemma_starts_alone(was);
+        assert(has_box(of));
+        assert(boxes_told(whole)) by {
+            assert forall|g: Ground| #[trigger] (whole.runs)(g) implies boxes_answer(g, whole) by {
+                assert(ready(g, whole, of));
+            }
+        }
+        lemma_goes_on_same(me, was);
+        assert(flows(me, table, file_made(whole, stage)));
+        lemma_filed_after(was, of, me, table);
+    }
+}
+
 /// After a first stage that is an `inputlookup`.
 #[verifier::spinoff_prover]
 proof fn lemma_first_filed(
@@ -848,6 +895,7 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             of.stages@[0],
             asks,
         )),
+        clean(me) ==> (of.stages@[0].does is Macro ==> boxed_so(was, me, table, of.stages@[0])),
     ensures
         walked(was, of, 1, me, table),
 {
@@ -855,6 +903,11 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     hide(tallied_so);
     hide(made_so);
     hide(filed_so);
+    hide(boxed_so);
+    if of.stages@[0].does is Macro {
+        lemma_first_boxed(was, of, me, table);
+        return;
+    }
     if let Does::Inputlookup(Some(asks)) = of.stages@[0].does {
         lemma_first_filed(was, of, me, table, asks);
         return;
@@ -1042,6 +1095,15 @@ proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
     } by {
         assert((whole.runs)(g));
         lemma_one_reached(g, whole, of, n, f);
+    }
+    if stage.does is Macro {
+        assert(has_box(of));
+        assert(boxes_told(whole)) by {
+            assert forall|g: Ground| #[trigger] (whole.runs)(g) implies boxes_answer(g, whole) by {
+                reveal(ready);
+                assert(ready(g, whole, of));
+            }
+        }
     }
     if let Does::Counts(counts) = stage.does {
         lemma_lists_settled(whole, cols, of, n, counts);
@@ -1668,6 +1730,7 @@ impl Lowering<'_> {
                 tstats,
             )),
             i == 0 ==> made_so(*old(self), *final(self), r.table, *stage),
+            i == 0 ==> (stage.does is Macro ==> boxed_so(*old(self), *final(self), r.table, *stage)),
             i == 0 ==> (stage.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *stage, asks)),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage),

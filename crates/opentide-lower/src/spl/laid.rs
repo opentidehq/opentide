@@ -19,6 +19,8 @@ use super::beside_seen::is_beside_stage;
 #[cfg(verus_keep_ghost)]
 use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
+use super::boxed::box_cols;
+#[cfg(verus_keep_ghost)]
 use super::charted::chart_by;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
@@ -78,7 +80,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Sort(_) | Does::Dedup(_) | Does::Unread | Does::Eval(_) => true,
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
-        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) => true,
+        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) | Does::Macro(_) => true,
         Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "chart"@ || is_beside_stage(of),
         _ => false,
     }
@@ -141,6 +143,7 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
         },
         Does::Makemv(makemv) => set_layout(cols, makemv.field->0@, any_text()),
         Does::Mvexpand(Some(name)) => spread_cols(cols, name@),
+        Does::Macro(_) => box_cols(),
         Does::Convert(words) => {
             let all = conversions(words@)->0;
             converted_layout(cols, all, all.len())
@@ -218,7 +221,7 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
             before
         },
         Does::Sort(_) | Does::Mvexpand(_) => 1,
-        Does::Convert(_) | Does::Top(_) => 0,
+        Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
 }
@@ -355,6 +358,7 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
     match of.does {
         Does::Makeresults(_) => made_cols(),
         Does::Inputlookup(_) => file_cols(),
+        Does::Macro(_) => box_cols(),
         Does::Tstats(tstats) => stats_layout(
             of_events(),
             texts_of(tstats.by->0@),
@@ -369,7 +373,7 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
 pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
     if of.does is Tstats {
         1
-    } else if of.does is Makeresults || of.does is Inputlookup {
+    } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro {
         0
     } else {
         2

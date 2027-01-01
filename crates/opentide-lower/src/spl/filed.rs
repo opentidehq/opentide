@@ -163,7 +163,12 @@ pub(in crate::spl) open spec fn file_made(whole: Whole, of: Stage) -> spec_fn(
     Ground,
     Flow,
 ) -> bool {
-    given(whole, of, true, |g: Ground, b: Flow| b == nothing())
+    given(whole, of, true, only_nothing())
+}
+
+/// The table before the first stage, and no other.
+pub(in crate::spl) open spec fn only_nothing() -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, b: Flow| b == nothing()
 }
 
 /// What the first stage promises where it is one: that of a run that has the file in reach.

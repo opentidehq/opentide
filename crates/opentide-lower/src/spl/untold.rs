@@ -50,6 +50,7 @@ fn lays_out(of: &Does) -> bool {
             | Does::Bin(_)
             | Does::Top(_)
             | Does::Counts(_)
+            | Does::Macro(_)
     )
 }
 
@@ -79,7 +80,7 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Counts(_) if of.name == "stats" => 1,
         Does::Counts(_) if of.name == "chart" => 0,
         Does::Sort(_) | Does::Mvexpand(_) => 1,
-        Does::Convert(_) | Does::Top(_) => 0,
+        Does::Convert(_) | Does::Top(_) | Does::Macro(_) => 0,
         _ => before,
     }
 }
@@ -197,7 +198,7 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
         {
             kind = 0;
         }
-        Does::Inputlookup(Some(_)) => kind = 0,
+        Does::Inputlookup(Some(_)) | Does::Macro(_) => kind = 0,
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
     let between = of.stages.len().saturating_sub(1).max(1);
@@ -300,7 +301,7 @@ fn the_corpus() {
     at_least(47, &all);
 }
 
-/// Detection rules that are in use, most of which begin with `tstats`. None is of the theorem yet:
+/// Detection rules that are in use, most of which begin with `tstats`. One is of the theorem:
 /// each has a macro that nobody gave as a stage, and those that begin with `tstats` have another
 /// among its parts.
 #[test]
@@ -319,5 +320,5 @@ fn the_detection_rules() {
         .count();
     println!("{begin} of {} rules begin with tstats", all.len());
     assert!(begin > 0, "no rule begins with tstats");
-    at_least(0, &all);
+    at_least(1, &all);
 }

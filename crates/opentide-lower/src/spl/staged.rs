@@ -40,6 +40,7 @@ use super::beside_rows::told_besides;
 use super::beside_seen::{is_beside_stage, seen_of, untied};
 use super::beside_table::beside_in_reach;
 use super::binned::{bin_in_reach, told_bin};
+use super::boxed::boxes_told;
 #[cfg(verus_keep_ghost)]
 use super::charted::{chart_in_reach, told_chart};
 use super::columns::texts_of;
@@ -112,6 +113,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
         Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
         Does::Top(words) => told_top(cols, of, words@),
+        Does::Macro(_) => true,
         _ => false,
     }
 }
@@ -199,6 +201,7 @@ pub(in crate::spl) open spec fn reached(
     )
     &&& of.does is Counts && of.name@ == "streamstats"@ ==> untied(cols, may)
     &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
+    &&& of.does is Macro ==> boxes_told(whole)
 }
 
 /// What a stage may give after a table that is allowed.
@@ -217,7 +220,7 @@ pub(in crate::spl) open spec fn given(
 /// `inputlookup` stands at the start.
 pub(in crate::spl) open spec fn stands(of: Stage, first: bool) -> bool {
     if first {
-        !(of.does is Search) && !(of.does is Counts && of.name@ == "chart"@)
+        !(of.does is Search) && !(of.does is Macro) && !(of.does is Counts && of.name@ == "chart"@)
     } else {
         !(of.does is Inputlookup)
     }
