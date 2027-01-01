@@ -25398,6 +25398,15 @@
   "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": 25.0}, {"k": "d"}, {"k": "e", "y": 1.0}, {"k": "f", "y": 0.0}]
  },
  {
+  "name": "a field sent as true or false is no number: parseTimestamp()",
+  "query": "parseTimestamp(field=x, format=seconds, as=y, timezone=UTC) | select([k, y])",
+  "covers": ["function::parseTimestamp"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
+  "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": 5000}, {"k": "d"}, {"k": "e", "y": 1000}, {"k": "f", "y": 0}]
+ },
+ {
   "name": "a field sent as true or false is no number: formatTime()",
   "query": "y := formatTime(\"%Y\", field=x) | select([k, y])",
   "covers": ["function::formatTime"],
