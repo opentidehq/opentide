@@ -148,7 +148,8 @@ pub(super) open spec fn are_tied(
     &&& grows(made.last, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
     &&& of.then.session.source() == of.l.session.source()
-    &&& of.then.session.large() == of.l.session.large()
+    &&& of.then.session.large()
+        == of.l.session.large()
     // The lowering that the lines were read by is one that `match` was read after.
     &&& !lines.l.rows
     &&& grows(lines.l, Lowering { rows: false, ..made.first })

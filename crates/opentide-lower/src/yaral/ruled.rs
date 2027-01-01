@@ -2628,7 +2628,11 @@ pub(super) proof fn lemma_tied_bounded(
     lemma_lower_by(made.last, join.l, of.then);
     lemma_lower_by(steps.at[n], Lowering { defined: steps.at[n].defined, ..made.last }, of.then);
     lemma_lower_by(steps.at[k], Lowering { defined: steps.at[k].defined, ..steps.at[n] }, of.then);
-    lemma_lower_by(steps.mid[k], Lowering { defined: steps.mid[k].defined, ..steps.at[n] }, of.then);
+    lemma_lower_by(
+        steps.mid[k],
+        Lowering { defined: steps.mid[k].defined, ..steps.at[n] },
+        of.then,
+    );
     lemma_lower_by(made.first, Lowering { defined: made.first.defined, ..steps.at[n] }, of.then);
     lemma_lower_by(lines.l, Lowering { rows: false, ..made.first }, of.then);
 }
@@ -2639,7 +2643,8 @@ pub(super) open spec fn lower_than(l: Lowering, end: Lowering) -> bool {
     &&& l.session.source() == end.session.source()
     &&& none_too_large(l)
     &&& l.inputs@.len() == end.inputs@.len()
-    &&& forall|i: int| 0 <= i < l.inputs@.len() ==> input_grows(l.inputs@[i], #[trigger] end.inputs@[i])
+    &&& forall|i: int|
+        0 <= i < l.inputs@.len() ==> input_grows(l.inputs@[i], #[trigger] end.inputs@[i])
 }
 
 /// The one that is left is one, with other counts and other values.
