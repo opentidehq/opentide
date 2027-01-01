@@ -15,7 +15,7 @@ use vstd::prelude::*;
 
 use super::super::Kql;
 use super::super::beside::{lemma_without, without};
-use super::super::extended::bared;
+use super::super::extended::{always_there, bared};
 use super::super::grouped::rows::row_values;
 use super::super::frame::{
     asked, covered, given_everywhere, given_holds, goes_on, had_room, known, means_term, moment,
@@ -44,7 +44,9 @@ use crate::cql::flow::maps::lemma_replaces;
 use crate::form::{Term, Value as _};
 use crate::esql::value::doubled;
 use crate::made::{says_plan, says_term};
-use crate::told::applied::{lemma_with_in_order, lemma_with_map};
+use crate::told::applied::{
+    lemma_less_map, lemma_over_in_order, lemma_over_map, lemma_with_in_order, lemma_with_map,
+};
 use crate::told::outcomes::{self, comes, worth_any};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 use crate::told::applied::less;
@@ -434,6 +436,80 @@ proof fn lemma_rounds_gives(
     }
 }
 
+// ------------------------------------------------------------------ names that differ
+/// The map of a record whose names differ.
+proof fn lemma_pairs_map(r: Record)
+    requires
+        forall|i: int, j: int| 0 <= i < j < r.len() ==> r[i].0 != r[j].0,
+    ensures
+        forall|i: int|
+            0 <= i < r.len() ==> as_map(r).contains_key((#[trigger] r[i]).0) && as_map(r)[r[i].0]
+                == r[i].1,
+        forall|c: Text| #[trigger]
+            as_map(r).contains_key(c) ==> exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == c,
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let rest = r.drop_last();
+        lemma_pairs_map(rest);
+        assert forall|i: int| 0 <= i < r.len() implies as_map(r).contains_key((#[trigger] r[i]).0)
+            && as_map(r)[r[i].0] == r[i].1 by {
+            if i < rest.len() {
+                assert(rest[i] == r[i]);
+                assert(r[i].0 != r.last().0);
+            }
+        }
+        assert forall|c: Text| #[trigger] as_map(r).contains_key(c) implies exists|i: int|
+            0 <= i < r.len() && (#[trigger] r[i]).0 == c by {
+            if c != r.last().0 {
+                assert(as_map(rest).contains_key(c));
+                let i = choose|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0 == c;
+                assert(r[i].0 == c);
+            } else {
+                assert(r[r.len() - 1].0 == c);
+            }
+        }
+    }
+}
+
+/// A column that is found is one of them.
+proof fn lemma_found_among(columns: Seq<(Text, Type)>, name: Text, ty: Type)
+    requires
+        found(columns, name) == Some(ty),
+    ensures
+        exists|i: int| 0 <= i < columns.len() && #[trigger] columns[i] == (name, ty),
+    decreases columns.len(),
+{
+    if columns[0].0 == name {
+        assert(columns[0] == (name, ty));
+    } else {
+        let rest = columns.drop_first();
+        lemma_found_among(rest, name, ty);
+        let i = choose|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == (name, ty);
+        assert(columns[i + 1] == (name, ty));
+    }
+}
+
+/// Where the names differ, each column is found.
+proof fn lemma_found_there(columns: Seq<(Text, Type)>, i: int)
+    requires
+        0 <= i < columns.len(),
+        forall|a: int, b: int| 0 <= a < b < columns.len() ==> columns[a].0 != columns[b].0,
+    ensures
+        found(columns, columns[i].0) == Some(columns[i].1),
+    decreases columns.len(),
+{
+    if i > 0 {
+        let rest = columns.drop_first();
+        assert(columns[0].0 != columns[i].0);
+        assert(rest[i - 1] == columns[i]);
+        assert forall|a: int, b: int| 0 <= a < b < rest.len() implies rest[a].0 != rest[b].0 by {
+            assert(columns[a + 1].0 != columns[b + 1].0);
+        }
+        lemma_found_there(rest, i - 1);
+    }
+}
+
 // ------------------------------------------------------------------ the rows of the group
 /// A row made of names that differ holds each value under its name, and no other column.
 proof fn lemma_summary_map(names: Seq<Text>, values: Seq<Value>, n: nat)
@@ -774,7 +850,7 @@ proof fn lemma_set_fits(
     out: Record,
 )
     requires
-        tells_rounds(g),
+        covers_rounds(q, t, g),
         fits_row(q, after_sums(q, t, g.sums), row),
         covers_sets(q, t, g, members, row),
         vals.len() == g.sets.len(),
@@ -786,7 +862,72 @@ proof fn lemma_set_fits(
     ensures
         fits_row(q, after_rounds(q, t, g), out),
 {
-    admit();
+    let v = after_rounds(q, t, g);
+    let u = after_sums(q, t, g.sums);
+    let names = hidden_names(g);
+    let hidden = |c: Text| names.contains(c);
+    let zip = Seq::new(g.sets.len(), |k: int| (g.sets[k].0, vals[k]));
+    let kept = without(row, names);
+    assert(in_order(row));
+    assert(kept == less(row, hidden));
+    lemma_without(row, names);
+    lemma_over_in_order(kept, zip);
+    lemma_over_map(kept, zip);
+    lemma_less_map(row, hidden);
+    let first = shown(g);
+    assert(sum_names(g.sums).skip(first).len() == sum_names(g.sums).len() - first);
+    assert(g.from.len() == first + g.sets.len());
+    assert forall|k: int, l: int| 0 <= k < l < zip.len() implies zip[k].0 != zip[l].0 by {
+        assert(round_name(g, first + k) != round_name(g, first + l));
+    }
+    lemma_pairs_map(zip);
+    assert forall|name: Text| #[trigger]
+        found(v.columns, name) == Some(Type::Str) && q.names.contains(name) implies as_map(
+        out,
+    ).contains_key(kept_as(v.stored, name)) && !(opentide_semantics::value::one(
+        as_map(out)[kept_as(v.stored, name)],
+    ) is Missing) by {
+        lemma_found_among(v.columns, name, Type::Str);
+        let c = choose|c: int| 0 <= c < v.columns.len() && #[trigger] v.columns[c] == (
+            name,
+            Type::Str,
+        );
+        let i = g.from[c];
+        assert(name == round_name(g, i) && round_type(q, t, g, i) == Type::Str);
+        assert(!v.stored.dom().contains(name));
+        if i < first {
+            assert(doubled(sum_names(g.sums)[i]) == sum_names(g.sums)[i]);
+            assert(u.columns[i] == (name, Type::Str));
+            assert forall|a: int, b: int| 0 <= a < b < u.columns.len() implies u.columns[a].0
+                != u.columns[b].0 by {
+                assert(sum_names(g.sums)[a] != sum_names(g.sums)[b]);
+            }
+            lemma_found_there(u.columns, i);
+            assert(found(u.columns, name) == Some(Type::Str));
+            assert(!u.stored.dom().contains(name));
+            assert(as_map(row).contains_key(name));
+            assert(!hidden(name)) by {
+                if names.contains(name) {
+                    let h = choose|h: int| 0 <= h < names.len() && names[h] == name;
+                    assert(round_name(g, i) != stand_name(g.list[h].1, g.list[h].0 as nat));
+                }
+            }
+            assert forall|k: int| 0 <= k < zip.len() implies (#[trigger] zip[k]).0 != name by {
+                assert(round_name(g, i) != round_name(g, first + k));
+            }
+            assert(!as_map(zip).contains_key(name));
+        } else {
+            let k = i - first;
+            let e = g.sets[k].1;
+            assert(doubled((g.sets[k]).0) == g.sets[k].0);
+            assert(zip[k] == (name, vals[k]));
+            lemma_around_type(q, t, members, row, e);
+            let here = of_members(q, t, members, row);
+            assert(type_of(here, e) == Type::Str);
+            assert(always_there(value(here, e)));
+            assert(value(here, e)(Ok(vals[k])));
+        }
+    }
 }
 
 } // verus!
