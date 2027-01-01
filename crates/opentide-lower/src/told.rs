@@ -120,6 +120,8 @@ pub mod outcomes;
 #[cfg(verus_keep_ghost)]
 pub mod parts;
 #[cfg(verus_keep_ghost)]
+pub mod passing;
+#[cfg(verus_keep_ghost)]
 pub mod pending;
 #[cfg(verus_keep_ghost)]
 pub mod plans;
