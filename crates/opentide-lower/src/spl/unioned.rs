@@ -53,6 +53,7 @@ use super::woven::woven_from;
 use super::woven::{newest_first, runs_by_time, woven};
 use crate::cast::seconds;
 use crate::form::Plan;
+#[cfg(verus_keep_ghost)]
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -76,45 +77,155 @@ use vstd::prelude::*;
 
 /// The rows of several tables. Where all only stream events, Splunk runs them as one search, so
 /// the rows run as the events do; else those of each table come behind those of the one before.
-// unproved(pending #5244): `appended` and `woven` are proved of two tables that can stand in one;
-// that the times of others are made their seconds, and a union of three, are not.
+///
+/// Proved of the rows: two closed tables, or two of which one is not known, that can stand in one
+/// as they are, or as they are once their times are said one way and none is made seconds.
+#[verus_spec(r =>
+    ensures
+        tables@.len() == 2 && left_as_are(tables@) ==> {
+            let (a, b) = (tables@[0], tables@[1]);
+            let (x0, y0) = (said_once(tables@)[0], said_once(tables@)[1]);
+            &&& can_mix(cols_of(a), cols_of(b)) ==> forall|me: Lowering, x: spec_fn(Ground, Flow) -> bool, y: spec_fn(Ground, Flow) -> bool|
+                #![trigger flows(me, a, x), flows(me, b, y)]
+                flows(me, a, x) && flows(me, b, y) && (streams ==> (r.order is By || !(cols_of(a).clock is Own)))
+                    ==> flows(me, r, if streams { woven_from(x, y) } else { one_behind(x, y) })
+            &&& !can_mix(cols_of(a), cols_of(b)) && can_mix(x0, y0) && none_counted(said_once(tables@), 0)
+                && none_counted(said_once(tables@), 1)
+                ==> forall|me: Lowering, x: spec_fn(Ground, Flow) -> bool, y: spec_fn(Ground, Flow) -> bool|
+                    #![trigger flows(me, a, x), flows(me, b, y)]
+                    flows(me, a, x) && flows(me, b, y) && (streams ==> (r.order is By || !(x0.clock is Own)))
+                        ==> flows(me, r, if streams {
+                            woven_from(retimed(cols_of(a), x0, x), retimed(cols_of(b), y0, y))
+                        } else {
+                            one_behind(retimed(cols_of(a), x0, x), retimed(cols_of(b), y0, y))
+                        })
+        },
+)]
 pub(super) fn union(tables: Vec<Table>, streams: bool) -> Table {
-    let tables: Vec<Table> = if tables.iter().all(Table::is_known) {
-        tables.into_iter().map(Table::all_known).collect()
+    proof_decl! { let ghost given = tables@; }
+    let tables = if are_all_known(tables.as_slice()) {
+        each_all_known(tables)
     } else {
         tables
     };
+    proof! {
+        if left_as_are(given) {
+            assert(tables@ =~= given);
+        }
+    }
     let tables = match two(tables, streams) {
         Ok(both) => return both,
         Err(tables) => alike(tables),
     };
-    let tables = match two(tables, streams) {
-        Ok(both) => return both,
-        Err(tables) => tables,
-    };
+    proof_decl! { let ghost once = tables@; }
+    proof! {
+        if given.len() == 2 && left_as_are(given) {
+            let all = said_once(given);
+            if none_counted(all, 0) && none_counted(all, 1) {
+                assert(counted_in(all, 0).known =~= all[0].known);
+                assert(counted_in(all, 1).known =~= all[1].known);
+                assert(!is_counted(all, 0, "_time"@) && !is_counted(all, 1, "_time"@));
+                assert(!is_counted(all, 0, "_indextime"@) && !is_counted(all, 1, "_indextime"@));
+                assert(cols_of(once[0]) == all[0] && cols_of(once[1]) == all[1]);
+            }
+        }
+    }
+    match two(tables, streams) {
+        Ok(both) => both,
+        Err(tables) => mixed(tables, streams),
+    }
+}
+
+/// Whether every column of each is known by name, but for some that begin with `_`.
+#[verus_spec(r =>
+    ensures
+        r == all_are_listed(tables@),
+)]
+fn are_all_known(tables: &[Table]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+            forall|k: int| 0 <= k < i ==> is_listed(#[trigger] tables@[k]),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        if !tables[i].is_known() {
+            proof! { assert(!is_listed(tables@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Each table with every listed name a column.
+#[verus_spec(r =>
+    ensures
+        r@.len() == tables@.len(),
+        (forall|i: int| 0 <= i < tables@.len() ==> (#[trigger] tables@[i]).closed) ==> r@ == tables@,
+)]
+fn each_all_known(tables: Vec<Table>) -> Vec<Table> {
+    let n = tables.len();
+    proof_decl! { let ghost given = tables@; }
+    let mut tables = tables;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n,
+            tables@.len() == n == given.len(),
+            forall|k: int| i <= k < n ==> #[trigger] tables@[k] == given[k],
+            (forall|k: int| 0 <= k < n ==> (#[trigger] given[k]).closed) ==> tables@ =~= given,
+        decreases n - i,
+    ))]
+    while i < n {
+        let table = tables.remove(i);
+        tables.insert(i, table.all_known());
+        i += 1;
+    }
+    tables
+}
+
+/// The rows of tables that cannot stand in one as they are: a column of two kinds is a text.
+// The plan is not yet proved to give them.
+#[verus_verify]
+fn mixed(tables: Vec<Table>, streams: bool) -> Table {
     let mut columns = Columns::new();
-    let closed = tables.iter().all(|t| t.closed);
-    let clocks: Vec<Clock> = tables.iter().map(|t| t.clock).collect();
-    let own_time = clocks.iter().all(|c| *c == Clock::Own);
-    let arrival = keep_arrival(&tables);
-    let order = if streams && tables.iter().all(|t| runs_by_time(&t.order)) {
+    let closed = all_closed(tables.as_slice());
+    let own_time = have_own_time(tables.as_slice());
+    let gone = have_no_time(tables.as_slice());
+    let arrival = keep_arrival(tables.as_slice());
+    let order = if streams && all_run_by_time(tables.as_slice()) {
         newest_first()
     } else {
         Running::Unknown
     };
     let mut plans = Vec::new();
-    let mut times = Vec::new();
-    for table in tables {
-        if table.clock == Clock::Column {
+    let mut times: Vec<Kind> = Vec::new();
+    let mut tables = tables;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        decreases tables@.len(),
+    ))]
+    while !tables.is_empty() {
+        let table = tables.remove(0);
+        if matches!(table.clock, Clock::Column) {
             times.push(table.column("_time").kind);
         }
-        for name in table.columns.names() {
+        let names = table.columns.names();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            let name = names[i].as_str();
+            i += 1;
             let Some(column) = table.columns.get(name) else {
                 continue;
             };
-            let both = columns.get(name);
-            let made = match both {
-                Some(both) if both.kind != column.kind => Column::TEXT,
+            let made = match columns.get(name) {
+                Some(both) if !same_kind(both.kind, column.kind) => Column::TEXT,
                 Some(both) => Column {
                     list: both.list || column.list,
                     evaluated: both.evaluated && column.evaluated,
@@ -129,15 +240,14 @@ pub(super) fn union(tables: Vec<Table>, streams: bool) -> Table {
     }
     let clock = if own_time {
         Clock::Own
-    } else if clocks.iter().all(|c| *c == Clock::Gone) {
+    } else if gone {
         Clock::Gone
     } else {
         Clock::Column
     };
-    if clock == Clock::Column {
-        let time = times.first().copied();
-        let same = time.filter(|t| times.iter().all(|other| other == t));
-        columns.insert("_time", Column::one(same.unwrap_or(Kind::Text)));
+    if matches!(clock, Clock::Column) {
+        let kind = one_kind(times.as_slice());
+        columns.insert("_time", Column::one(kind));
     }
     Table {
         plan: Plan::union(plans),
@@ -148,6 +258,96 @@ pub(super) fn union(tables: Vec<Table>, streams: bool) -> Table {
         order,
         listed: None,
     }
+}
+
+/// Whether none has another column.
+#[verus_verify]
+fn all_closed(tables: &[Table]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        if !tables[i].closed {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether none has a time.
+#[verus_verify]
+fn have_no_time(tables: &[Table]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        if !matches!(tables[i].clock, Clock::Gone) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether each runs by the time of its events.
+#[verus_verify]
+fn all_run_by_time(tables: &[Table]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        if !runs_by_time(&tables[i].order) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[verus_spec(r =>
+    ensures
+        r == (a == b),
+)]
+fn same_kind(a: Kind, b: Kind) -> bool {
+    matches!(
+        (a, b),
+        (Kind::Text, Kind::Text)
+            | (Kind::Num, Kind::Num)
+            | (Kind::Time, Kind::Time)
+            | (Kind::Str, Kind::Str)
+    )
+}
+
+/// The kind that all of these are, or a text.
+#[verus_verify]
+fn one_kind(kinds: &[Kind]) -> Kind {
+    if kinds.is_empty() {
+        return Kind::Text;
+    }
+    let first = kinds[0];
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= kinds@.len(),
+        decreases kinds@.len() - i,
+    ))]
+    while i < kinds.len() {
+        if !same_kind(kinds[i], first) {
+            return Kind::Text;
+        }
+        i += 1;
+    }
+    first
 }
 
 /// The rows of two tables, where they are two and can stand in one as they are.
@@ -602,6 +802,22 @@ pub(super) open spec fn some_other(all: Seq<Layout>, name: Text) -> bool {
 /// That, of the tables.
 pub(super) open spec fn some_other_in(tables: Seq<Table>, name: Text) -> bool {
     exists|i: int| 0 <= i < tables.len() && has_other_than_time(cols_of(#[trigger] tables[i]), name)
+}
+
+/// Whether every column of a table is known by name, but for some that begin with `_`.
+pub(super) open spec fn is_listed(table: Table) -> bool {
+    table.closed || table.listed is Some
+}
+
+/// Whether that is so of each.
+pub(super) open spec fn all_are_listed(tables: Seq<Table>) -> bool {
+    forall|i: int| 0 <= i < tables.len() ==> is_listed(#[trigger] tables[i])
+}
+
+/// Whether `union` takes the tables as they are: all are closed, or one is not known.
+pub(super) open spec fn left_as_are(tables: Seq<Table>) -> bool {
+    !all_are_listed(tables) || forall|i: int|
+        0 <= i < tables.len() ==> (#[trigger] tables[i]).closed
 }
 
 /// Whether no time of one table is to be its seconds.
