@@ -4,6 +4,20 @@ use opentide_mir::Kind as Is;
 use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
+#[cfg(verus_keep_ghost)]
+use super::flows::{
+    after_knows, commands, gives_kept, goes_on, hunting, knows, makes, meets, names_of, neat,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::groups::is_sure;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Flow, is_box};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::hunt::Does;
+use vstd::prelude::*;
+
 use crate::form::{
     Agg, Aggregate, Choice, Constant, Frame, From, Json, Keys as Per, Limit, Op, Order, Plan,
     Predicate, Term, Why, int,
@@ -12,7 +26,7 @@ use crate::words::{Dir, ListKey, Method, MissingKey, OfOne, OnEmpty, Over, PastG
 
 use super::super::kind::{Kind, kind_of, maybe_nan};
 
-use super::super::aside;
+use super::order::numbered;
 use super::rows::named_once;
 use super::{Keys, Known, Making, Refused};
 
@@ -23,6 +37,7 @@ const MOST_GROUPS: u32 = 100_000;
 const NAN: &str = "NaN";
 
 /// What an aggregate of numbers reads, to say when it is `NaN`.
+#[verus_verify]
 struct Numbers {
     of: Term,
     /// It is a number or null on every row.
@@ -67,7 +82,7 @@ fn percentage(digits: &str) -> Option<Json> {
 
 /// Whether an aggregate of numbers surely reads a number or null on every row:
 /// there is then no text to tell of.
-// unproved(pending #5731): a hunt's stages come next
+#[verus_spec(r => ensures r == is_sure(*of))]
 fn sure(of: &Part) -> bool {
     match kind_of(of) {
         Some(Kind::Time) => true,
@@ -86,11 +101,28 @@ fn grouped(keys: Vec<(String, Term)>) -> Per<(String, Term)> {
     Per::By(keys, MissingKey::Same.into(), Some(ListKey::Whole.into()))
 }
 
+#[verus_verify]
 impl Making<'_, '_> {
-    // unproved(pending #5731): a hunt's stages come next
+    /// The keys, each under its name.
+    #[verus_spec(r =>
+        ensures
+            goes_on(*final(self), *old(self)),
+            r@.len() == by@.len(),
+            forall|k: int| 0 <= k < by@.len() ==> (#[trigger] r@[k]).0@ == by@[k].name@
+                && gives_kept(*final(self), found@, r@[k].1, by@[k].value),
+    )]
     fn keys(&mut self, by: &[Set], found: &[Term]) -> Vec<(String, Term)> {
-        let mut keys = Vec::with_capacity(by.len());
+        let mut keys: Vec<(String, Term)> = Vec::with_capacity(by.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                goes_on(*self, *old(self)),
+                i <= by@.len(),
+                keys@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] keys@[k]).0@ == by@[k].name@
+                    && gives_kept(*self, found@, keys@[k].1, by@[k].value),
+            decreases by@.len() - i,
+        ))]
         while i < by.len() {
             keys.push((by[i].name.clone(), self.kept(&by[i].value, found)));
             i += 1;
@@ -98,8 +130,49 @@ impl Making<'_, '_> {
         keys
     }
 
+    /// The conditions of the rows that an aggregate reads.
+    #[verus_spec(r =>
+        ensures
+            goes_on(*final(self), *old(self)),
+            r@.len() == of@.len(),
+            forall|k: int| 0 <= k < of@.len() ==> meets(
+                *final(self),
+                found@,
+                #[trigger] r@[k],
+                of@[k],
+                false,
+            ),
+    )]
+    fn conditions(&mut self, of: &[Part], found: &[Term]) -> Vec<Predicate> {
+        let mut made: Vec<Predicate> = Vec::with_capacity(of.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                goes_on(*self, *old(self)),
+                i <= of@.len(),
+                made@.len() == i,
+                forall|k: int| 0 <= k < i ==> meets(
+                    *self,
+                    found@,
+                    #[trigger] made@[k],
+                    of@[k],
+                    false,
+                ),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            made.push(self.condition(&of[i], false, found));
+            i += 1;
+        }
+        made
+    }
+}
+
+#[verus_verify]
+impl Making<'_, '_> {
     /// `group a = count() by b`.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn group(
         &mut self,
         plan: Plan,
@@ -149,7 +222,8 @@ impl Making<'_, '_> {
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn top(
         &mut self,
         plan: Plan,
@@ -157,16 +231,29 @@ impl Making<'_, '_> {
         stage: &Stage,
         of: &Top,
         found: &[Term],
-    ) -> Plan {
+    ) -> Result<Plan, Refused> {
+        // Its columns: the keys, the score and the rank.
+        let mut names = Vec::with_capacity(of.by.len());
+        for key in &of.by {
+            names.push(key.name.clone());
+        }
+        names.push(of.score.column.clone());
+        names.push("rank".to_string());
+        if !named_once(&names) {
+            return Err((plan, "top", Why::Unsupported));
+        }
         let at = stage.at;
         let keys = self.keys(&of.by, found);
         let mut aggs = Vec::new();
         let mut values = Vec::new();
         let made = self.aggregate(&of.score, 0, known, found, &mut values, &mut aggs);
         if of.estimated {
+            // Only the score is one: how many texts are among its values is a count of its own.
             let mut estimated = Vec::with_capacity(aggs.len());
+            let mut first = true;
             for agg in aggs {
-                estimated.push(agg.estimate(None));
+                estimated.push(if first { agg.estimate(None) } else { agg });
+                first = false;
             }
             aggs = estimated;
         }
@@ -195,37 +282,22 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via());
         let rank = Aggregate::new("rank", Agg::RowNumber);
         let order = self.order(&ranked, at);
-        plan.window(Per::None, order, Frame::All, vec![rank])
-            .at(self.session.place(at), self.session.via())
+        Ok(plan
+            .window(Per::None, order, Frame::All, vec![rank])
+            .at(self.session.place(at), self.session.via()))
     }
 
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn push(&self, aggs: &mut Vec<Aggregate>, agg: Aggregate, of: &hunt::Agg) {
         aggs.push(agg.at(self.session.place(of.at), self.session.via()));
-    }
-
-    /// The conditions of the rows that an aggregate reads.
-    // unproved(pending #5731): a hunt's stages come next
-    fn conditions(&mut self, when: &[Part], found: &[Term]) -> Vec<Predicate> {
-        let mut made = Vec::with_capacity(when.len());
-        let mut i = 0;
-        while i < when.len() {
-            made.push(self.condition(&when[i], found));
-            i += 1;
-        }
-        made
-    }
-
-    // unproved(no-decision): it hands one condition to the proved lowering
-    fn condition(&mut self, of: &Part, found: &[Term]) -> Predicate {
-        aside(of, self.session);
-        self.lower(found).holds(of, false)
     }
 
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
     #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn aggregate(
         &mut self,
         of: &hunt::Agg,
@@ -277,7 +349,7 @@ impl Making<'_, '_> {
                 let value = self.computed(x, found);
                 let value = self.once(value, !sure(x), n, at, values);
                 numbers = Some(Numbers::of(x, &value));
-                let why = self.session.profile.unknown("percentile-method");
+                let why = self.session.unknown("percentile-method");
                 let method = Choice::open(&why, Method::Nearest, Method::Linear);
                 Agg::Percentile(value, p, method)
             }
@@ -301,11 +373,11 @@ impl Making<'_, '_> {
             }
             Gives::Any(x) => Agg::Any(self.kept(x, found)),
             Gives::AnyTrue(x) => {
-                let meets = self.condition(x, found);
+                let meets = self.condition(x, false, found);
                 return Some(self.counted(of, meets, false, n, conditions, aggs));
             }
             Gives::AllTrue(x) => {
-                let meets = self.condition(x, found);
+                let meets = self.condition(x, false, found);
                 let settled = self.pred_at(Predicate::settle(meets), at);
                 let fails = self.pred_at(Predicate::not(settled), at);
                 return Some(self.counted(of, fails, true, n, conditions, aggs));
@@ -338,7 +410,7 @@ impl Making<'_, '_> {
         }
         let mut agg = over(&of.column, gives, conditions);
         if matches!(of.gives, Gives::Deviation(_)) {
-            let why = self.session.profile.unknown("one-value-stdev");
+            let why = self.session.unknown("one-value-stdev");
             agg = agg.with("one", Choice::open(&why, OfOne::Missing, OfOne::Zero));
         }
         self.push(aggs, agg, of);
@@ -347,7 +419,8 @@ impl Making<'_, '_> {
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has
     /// a text. `None` where the column is that as it is.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn numeric(
         &mut self,
         of: &hunt::Agg,
@@ -366,7 +439,7 @@ impl Making<'_, '_> {
         if numbers.sure {
             return numbers.none_is_nan.then_some(given);
         }
-        let column = format!("$text{n}");
+        let column = numbered("$text", n);
         let kind = self.term_at(Term::call("type_of", vec![numbers.of]), at);
         let string = self.term_at(Term::text("string"), at);
         let text = Predicate::test(kind, Op::Eq(None), vec![string], Truth::False);
@@ -380,6 +453,7 @@ impl Making<'_, '_> {
 
     /// Whether a count of rows is not 0.
     // unproved(no-decision): it writes one test of a count
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn some(&self, column: &str, of: &hunt::Agg) -> Predicate {
         let zero = self.term_at(Term::constant(Constant::Int(0)), of.at);
         let count = self.term_at(Term::field(column, None), of.at);
@@ -389,6 +463,7 @@ impl Making<'_, '_> {
 
     /// `array_agg` and `array_agg_distinct`, with the most values they give.
     // unproved(no-decision): it writes one aggregate with its option
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn listed(
         &mut self,
         of: &hunt::Agg,
@@ -406,7 +481,8 @@ impl Making<'_, '_> {
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn counted(
         &mut self,
         of: &hunt::Agg,
@@ -417,7 +493,7 @@ impl Making<'_, '_> {
         aggs: &mut Vec<Aggregate>,
     ) -> Term {
         let at = of.at;
-        let column = format!("$met{n}");
+        let column = numbered("$met", n);
         conditions.insert(0, meets);
         self.push(aggs, over(&column, Agg::Rows, conditions), of);
         let zero = self.term_at(Term::constant(Constant::Int(0)), at);
@@ -429,7 +505,8 @@ impl Making<'_, '_> {
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn distinct(
         &mut self,
         of: &hunt::Agg,
@@ -441,8 +518,8 @@ impl Making<'_, '_> {
     ) -> Term {
         let at = of.at;
         let value = self.computed(x, found);
-        let column = format!("$distinct{n}");
-        let absent = format!("$null{n}");
+        let column = numbered("$distinct", n);
+        let absent = numbered("$null", n);
         let present = self.pred_at(Predicate::present(value.again()), at);
         let present = self.pred_at(Predicate::settle(present), at);
         let mut without = Vec::with_capacity(conditions.len() + 1);
@@ -471,8 +548,9 @@ impl Making<'_, '_> {
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
     /// by the events' time.
-    // unproved(pending #5731): a hunt's stages come next
+    // unproved(pending #5731): what a whole hunt gives comes next
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn ends(
         &mut self,
         of: &hunt::Agg,
@@ -502,7 +580,7 @@ impl Making<'_, '_> {
         let value = self.kept(x, found);
         let made = self.end(value, order, matches!(name, "first" | "oldest"));
         // No page says whether a null is a first or last value.
-        let why = self.session.profile.unknown("null-as-end");
+        let why = self.session.unknown("null-as-end");
         let agg = over(&of.column, made, conditions)
             .with("skip_missing", Choice::open(&why, true, false));
         self.push(aggs, agg, of);
@@ -510,6 +588,7 @@ impl Making<'_, '_> {
     }
 
     // unproved(no-decision): it picks the aggregate of one end of an order
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn end(&self, value: Term, order: Order, first: bool) -> Agg {
         if first {
             Agg::First(value, Choice::of(order))
@@ -519,8 +598,10 @@ impl Making<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Numbers {
     /// Those of an aggregate that is `NaN` where no row has a value.
+    #[verus_spec(r => ensures r.sure == is_sure(*x), r.none_is_nan)]
     fn of(x: &Part, value: &Term) -> Self {
         Self {
             of: value.again(),
