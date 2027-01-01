@@ -863,7 +863,9 @@ impl Lowerer<'_> {
             }
             let mut of = Boxed::new("match row", Why::Unsupported, args);
             of.reads = Some(Depends::Args);
-            of.same_answer = Some(Repeats::Always);
+            // Where several rows are taken, the events they make hold the same
+            // keys and each gets its own row, so the answers may differ.
+            of.same_answer = (most == 1).then_some(Repeats::Always);
             of.on_failure = Some(OnFailure::Missing);
             let asked = self.at(Term::boxed(of), call.at);
             let count = self.at(Term::field(MATCHED, None), at);
