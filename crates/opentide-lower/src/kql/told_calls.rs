@@ -15,15 +15,13 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::arithmetic::{all_worth, types_in};
-use super::as_list::as_list;
 #[cfg(verus_keep_ghost)]
 use super::calls::{Known, is_named, lemma_passed, passed_type, wanted};
 use super::calls::{given_back, given_type, known, passed_as};
 use super::convert::converted;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    any_type, as_listed, builtin, builtin_type, by_its_row, by_listed_row, conversion_target,
-    counts_as_empty, is_parse_json, is_window, listed_arguments, reads_a_list,
+    any_type, builtin, builtin_type, by_its_row, conversion_target, is_parse_json, is_window,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
@@ -116,12 +114,11 @@ pub(in crate::kql) open spec fn told(
     name: Text,
     args: Seq<Comes>,
     types: Seq<Type>,
-    consts: Seq<Option<Value>>,
 ) -> Comes {
     if conversion_target(name) is Some {
         value_converted(q, args[0], types[0], conversion_target(name)->0)
     } else {
-        by_listed_row(q, name, args, types, consts)
+        by_its_row(q, name, args, types)
     }
 }
 
@@ -155,7 +152,7 @@ pub(in crate::kql) open spec fn computes(rows: RowsSay, name: Text, n: nat) -> b
     row_for(rows, "function"@, name, n) matches Some(row) && (row.template matches Some(t) ==> get(
         t,
         "call"@,
-    ) is Some || get(t, "choose"@) is Some)
+    ) is Some)
 }
 
 /// Whether a row takes an argument as it stands where it is a constant: of the type that the
@@ -242,107 +239,8 @@ pub(in crate::kql) open spec fn is_the_call(
                 w,
                 r.0,
                 at,
-                told(q, name, vs, types_in(all), consts_in(all)),
+                told(q, name, vs, types_in(all)),
             )
-    }
-}
-
-/// Whether a value is one of a call as it is read as a list, where it is: what
-/// [`as_list`] makes of it.
-spec fn is_listed(name: Text, i: int, was: (Term, Type), is: (Term, Type)) -> bool {
-    &&& is.1 == was.1
-    &&& is.0 == was.0 || no_constant(is.0.formal())
-    &&& plainly(is.0.formal())
-    &&& forall|w: World, at: Scope, a: Comes|
-        #![trigger worth_any(w, was.0, at, a)]
-        worth_any(w, was.0, at, a) ==> worth_any(
-            w,
-            is.0,
-            at,
-            if reads_a_list(name, i) {
-                as_listed(counts_as_empty(name), a, was.1, constant_in(was.0))
-            } else {
-                a
-            },
-        )
-}
-
-/// Whether each of them is.
-spec fn are_listed(name: Text, was: Seq<(Term, Type)>, is: Seq<(Term, Type)>) -> bool {
-    &&& is.len() == was.len()
-    &&& forall|i: int| 0 <= i < is.len() ==> #[trigger] is_listed(name, i, was[i], is[i])
-}
-
-/// What is covered of a call is covered of its values as they are listed.
-proof fn lemma_listed_told(rows: RowsSay, name: Text, was: Seq<(Term, Type)>, is: Seq<(Term, Type)>)
-    requires
-        are_listed(name, was, is),
-        is_told_so(rows, name, types_in(was), consts_in(was)),
-        all_settled(was),
-    ensures
-        types_in(is) =~= types_in(was),
-        is_told_so(rows, name, types_in(is), consts_in(is)),
-        all_settled(is),
-{
-    assert forall|i: int| 0 <= i < is.len() implies (#[trigger] is[i]).1 == was[i].1 && (
-    constant_in(is[i].0) == constant_in(was[i].0) || constant_in(is[i].0) is None) by {
-        assert(is_listed(name, i, was[i], is[i]));
-    }
-    assert(types_in(is) =~= types_in(was));
-    let (before, after) = (consts_in(was), consts_in(is));
-    assert forall|i: int| 0 <= i < after.len() implies #[trigger] after[i] == before[i]
-        || after[i] is None by {
-        assert(is[i].1 == was[i].1);
-    }
-    assert forall|i: int| 0 <= i < is.len() implies constant_in((#[trigger] is[i]).0) is Some
-        || no_constant(is[i].0.formal()) by {
-        assert(is_listed(name, i, was[i], is[i]));
-    }
-    if !(forall|i: int| 0 <= i < before.len() ==> #[trigger] before[i] is None) {
-        let takes = row_for(rows, "function"@, name, types_in(was).len())->0.takes;
-        assert forall|i: int| 0 <= i < after.len() implies goes_as(
-            takes,
-            i,
-            types_in(is)[i],
-            #[trigger] after[i],
-        ) by {
-            assert(after[i] == before[i] || after[i] is None);
-            assert(goes_as(takes, i, types_in(was)[i], before[i]));
-        }
-    } else {
-        assert forall|i: int| 0 <= i < after.len() implies #[trigger] after[i] is None by {
-            assert(after[i] == before[i] || after[i] is None);
-            assert(before[i] is None);
-        }
-    }
-}
-
-/// The listed values come to what the meaning's arguments do.
-proof fn lemma_listed_worth(
-    w: World,
-    at: Scope,
-    name: Text,
-    was: Seq<(Term, Type)>,
-    is: Seq<(Term, Type)>,
-    vs: Seq<Comes>,
-)
-    requires
-        are_listed(name, was, is),
-        all_worth(w, at, was, vs),
-    ensures
-        all_worth(w, at, is, listed_arguments(name, vs, types_in(was), consts_in(was))),
-{
-    let listed = listed_arguments(name, vs, types_in(was), consts_in(was));
-    assert forall|i: int| 0 <= i < is.len() implies worth_any(
-        w,
-        (#[trigger] is[i]).0,
-        at,
-        listed[i],
-    ) by {
-        assert(is_listed(name, i, was[i], is[i]));
-        assert(worth_any(w, was[i].0, at, vs[i]));
-        assert(types_in(was)[i] == was[i].1);
-        assert(consts_in(was)[i] == constant_in(was[i].0));
     }
 }
 
@@ -406,12 +304,11 @@ proof fn lemma_a_row(name: Text)
             written: Seq<bool>,
             typed: Option<Type>,
         | #[trigger]
-            builtin(q, name, args, types, consts, written, typed) == by_listed_row(
+            builtin(q, name, args, types, consts, written, typed) == by_its_row(
                 q,
                 name,
                 args,
                 types,
-                consts,
             ),
         forall|
             rows: RowsSay,
@@ -463,7 +360,7 @@ pub(in crate::kql) proof fn lemma_told(
         types.len() > 0,
         !is_parse_json(name),
         !is_window(name),
-        builtin(q, name, args, types, consts, written, typed) == told(q, name, args, types, consts),
+        builtin(q, name, args, types, consts, written, typed) == told(q, name, args, types),
         builtin_type(q.rows, name, types, consts[0], typed, q.columns) == told_type(
             q.rows,
             name,
@@ -674,16 +571,16 @@ pub(super) fn way_of(profile: &Profile, name: &str, count: usize) -> Option<Way>
 #[verus_spec(r =>
     ensures
         r ==> (row matches Some(of) && match of.lowers.says() {
-            crate::profile::LowersSays::Term(t) => get(t, "call"@) is Some || get(t, "choose"@) is Some,
+            crate::profile::LowersSays::Term(t) => get(t, "call"@) is Some,
             crate::profile::LowersSays::Test(_) => false,
             _ => true,
         }),
-        row is Some && !(row->0.lowers.says() is Test) && (row->0.lowers.says() matches crate::profile::LowersSays::Term(t) ==> get(t, "call"@) is Some || get(t, "choose"@) is Some) ==> r,
+        row is Some && !(row->0.lowers.says() is Test) && (row->0.lowers.says() matches crate::profile::LowersSays::Term(t) ==> get(t, "call"@) is Some) ==> r,
 )]
 fn makes_no_constant(row: Option<&Row>) -> bool {
     match row {
         Some(of) => match &of.lowers {
-            Lowers::Term(template) => template.computes(),
+            Lowers::Term(template) => template.is_a_call(),
             Lowers::Test(_) => false,
             _ => true,
         },
@@ -777,7 +674,7 @@ pub(super) fn called(
                     assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
                         #![trigger asked_in(q, w, at), all_worth(w, at, whole, vs)]
                         q.rows == rows && asked_in(q, w, at) && all_worth(w, at, whole, vs) && constant_in(whole[0].0) is None
-                            implies worth_any(w, r, at, told(q, name@, vs, types_in(whole), consts_in(whole))) by {
+                            implies worth_any(w, r, at, told(q, name@, vs, types_in(whole))) by {
                         assert(worth_any(w, whole[0].0, at, vs[0]));
                     }
                 }
@@ -789,62 +686,6 @@ pub(super) fn called(
     said_by_row(profile, name, all)
 }
 
-/// Whether [`reads_a_list`] holds of a name and the number of an argument.
-#[verus_spec(r =>
-    ensures
-        r == reads_a_list(name@, i as int),
-)]
-fn reads_list_at(name: &str, i: usize) -> bool {
-    name == "array_concat"
-        || name == "set_union"
-        || (i == 0
-            && (name == "array_length"
-                || name == "arraylength"
-                || name == "array_index_of"
-                || name == "set_has_element"))
-}
-
-/// The values of a call, each that KQL reads as a list as [`as_list`] makes it.
-#[verus_spec(r =>
-    requires
-        forall|i: int| 0 <= i < all@.len() ==> plainly((#[trigger] all@[i]).0.formal()),
-    ensures
-        are_listed(name@, all@, r@),
-)]
-fn lists_made(name: &str, all: Vec<(Term, Type)>) -> Vec<(Term, Type)> {
-    let empty = name != "array_length" && name != "arraylength";
-    let mut out: Vec<(Term, Type)> = Vec::with_capacity(all.len());
-    proof_decl! { let ghost whole = all@; }
-    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
-        invariant
-            iter.seq() == whole,
-            empty == counts_as_empty(name@),
-            forall|i: int| 0 <= i < whole.len() ==> plainly((#[trigger] whole[i]).0.formal()),
-            out@.len() == iter.index(),
-            forall|i: int| 0 <= i < out@.len() ==> #[trigger] is_listed(name@, i, whole[i], out@[i]),
-    ))]
-    for one in all {
-        proof! { assert(one == whole[iter.index() as int]); }
-        proof_decl! { let ghost before = out@; }
-        let (term, ty) = one;
-        let term = if reads_list_at(name, out.len()) {
-            as_list(term, ty, empty)
-        } else {
-            term
-        };
-        out.push((term, ty));
-        proof! {
-            assert forall|i: int| 0 <= i < out@.len() implies #[trigger] is_listed(name@, i, whole[i], out@[i]) by {
-                if i < before.len() {
-                    assert(out@[i] == before[i]);
-                    assert(is_listed(name@, i, whole[i], before[i]));
-                }
-            }
-        }
-    }
-    out
-}
-
 /// What the profile's row of a function makes of values, or a box of them.
 #[verus_spec(r =>
     requires
@@ -854,14 +695,7 @@ fn lists_made(name: &str, all: Vec<(Term, Type)>) -> Vec<(Term, Type)> {
         !converts(name@) ==> is_the_call(profile.says().rows, name@, all@, r),
 )]
 pub(super) fn said_by_row(profile: &Profile, name: &str, all: Vec<(Term, Type)>) -> (Term, Type) {
-    proof_decl! { let ghost asked_of = all@; let ghost rows = profile.says().rows; }
-    let all = lists_made(name, all);
-    proof_decl! { let ghost whole = all@; }
-    proof! {
-        assert forall|i: int| 0 <= i < whole.len() implies plainly((#[trigger] whole[i]).0.formal()) by {
-            assert(is_listed(name@, i, asked_of[i], whole[i]));
-        }
-    }
+    proof_decl! { let ghost whole = all@; let ghost rows = profile.says().rows; }
     let found = row_of(profile, "function", name, all.len());
     let none: Vec<String> = Vec::new();
     let takes: &[String] = match found {
@@ -896,8 +730,7 @@ pub(super) fn said_by_row(profile: &Profile, name: &str, all: Vec<(Term, Type)>)
     proof! {
         let ts = types_in(whole);
         let cs = consts_in(whole);
-        if !converts(name@) && is_told_so(rows, name@, types_in(asked_of), consts_in(asked_of)) && all_settled(asked_of) {
-            lemma_listed_told(rows, name@, asked_of, whole);
+        if !converts(name@) && is_told_so(rows, name@, ts, cs) && all_settled(whole) {
             assert forall|i: int| 0 <= i < whole.len() implies goes_as(named, i, (#[trigger] whole[i]).1, constant_in(whole[i].0)) by {
                 assert(cs[i] == constant_in(whole[i].0) && ts[i] == whole[i].1);
             }
@@ -916,20 +749,6 @@ pub(super) fn said_by_row(profile: &Profile, name: &str, all: Vec<(Term, Type)>)
             }
             assert(kind == told_type(rows, name@, ts));
             lemma_the_row(rows, name@, whole, parts, types@, named, found, made, r, kind);
-            assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
-                #![trigger asked_in(q, w, at), all_worth(w, at, asked_of, vs)]
-                q.rows == rows && asked_in(q, w, at) && all_worth(w, at, asked_of, vs) implies worth_any(
-                    w,
-                    r,
-                    at,
-                    told(q, name@, vs, types_in(asked_of), consts_in(asked_of)),
-                ) by {
-                let ts0 = types_in(asked_of);
-                let listed = listed_arguments(name@, vs, ts0, consts_in(asked_of));
-                lemma_listed_worth(w, at, name@, asked_of, whole, vs);
-                assert(asked_in(q, w, at) && all_worth(w, at, whole, listed));
-                assert(told(q, name@, vs, ts0, consts_in(asked_of)) == by_its_row(q, name@, listed, ts0));
-            }
         }
     }
     (r, kind)
@@ -982,7 +801,7 @@ proof fn lemma_the_row(
                 w,
                 r,
                 at,
-                by_its_row(q, name, vs, types_in(whole)),
+                told(q, name, vs, types_in(whole)),
             ),
 {
     let ts = types_in(whole);
@@ -992,14 +811,14 @@ proof fn lemma_the_row(
         w,
         r,
         at,
-        by_its_row(q, name, vs, ts),
+        told(q, name, vs, ts),
     ) by {
         lemma_passes(q, w, at, takes, whole, parts, types, vs);
         let args = taken(q, takes, vs, ts);
         lemma_by_row(q, w, at, made, found, "function"@, name, parts, args);
         lemma_taken(q, name, vs, ts);
         let more = by_row(q, "function"@, name, args);
-        assert(by_its_row(q, name, vs, ts) == more);
+        assert(told(q, name, vs, ts) == more);
         if r.formal() != made.formal() {
             lemma_wider_worth_any(w, r, at, mapped_text(more), more);
         } else {

@@ -5,13 +5,14 @@
 
 use vstd::prelude::*;
 
+use super::alone::note;
 use super::grouped::percent_title;
 use super::union::fresh;
 use super::{Item, TABLE, reads};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
-    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Plan, Term, Why,
+    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Plan, Predicate, Term, Why,
 };
 use crate::kql::convert::{custom, text_of};
 use crate::kql::copies::Gets;
@@ -22,7 +23,7 @@ use crate::kql::scalar::Row;
 use crate::kql::staged::{lemma_filtered, walks_where};
 #[cfg(verus_keep_ghost)]
 use crate::kql::topped::{has_no_order, names_order};
-use crate::kql::tree::{Argument, Call, Column, Expr, Gives, Name, Says, Sort, Stands};
+use crate::kql::tree::{Argument, Call, Called, Column, Expr, Gives, Name, Says, Sort, Stands};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
 use crate::words::{BoxRows, Dir, MissingKey, OnEmpty, Place};
@@ -803,22 +804,27 @@ impl Kql<'_> {
         self.never_missing(table)
     }
 
-    /// The tables a `search` or a `find` reads: those it names, or all.
+    /// The tables a `search` or a `find` reads, those it names, or all, each
+    /// row with its table's name; with `asks`, the rows that it is true of. It
+    /// is asked of the columns without `$table`: Kusto never looks in the one
+    /// that a `search` adds itself. Nor does a test of the whole row, which
+    /// leaves out every column whose name begins with `$`.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
     pub(super) fn searched_tables(
         &mut self,
         names: &[(String, Name)],
-        (operator, tagged): (&str, bool),
+        operator: &str,
+        asks: Option<(&Expr, bool)>,
         at: ByteSpan,
     ) -> Table {
-        let tag = |table: Table, name: Term| {
-            if tagged {
-                table.with_column(TABLE, name, Type::Str)
-            } else {
-                table
-            }
-        };
         if names.is_empty() {
-            return tag(self.events("*", "*"), Term::field("$source", None));
+            let events = self.events("*", "*");
+            let test = asks.map(|(of, exact)| self.asked(&events.columns, events.open, of, exact));
+            let table = Self::table_named_first(events, Term::field("$source", None));
+            return match test {
+                Some(test) => table.with(|plan| plan.filter(test)),
+                None => table,
+            };
         }
         let mut columns: Columns = Vec::new();
         let mut plans = Vec::new();
@@ -837,7 +843,7 @@ impl Kql<'_> {
             } else {
                 self.events(name, &table.text)
             };
-            let table = tag(Self::unordered(table), of);
+            let table = Self::table_named_first(Self::unordered(table), of);
             self.takes_looked_up(table.columns.len(), columns.len());
             if self.is_too_much() {
                 return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
@@ -850,19 +856,78 @@ impl Kql<'_> {
             open |= table.open;
             plans.push(table.plan);
         }
-        if plans.len() == 1
-            && let Some(one) = plans.pop()
-        {
-            return Table::new(one, columns, open);
+        let test = asks.map(|(of, exact)| {
+            let mut asked = columns.clone();
+            asked.retain(|(name, _)| name != TABLE);
+            self.asked(&asked, open, of, exact)
+        });
+        let table = match plans.pop() {
+            Some(one) if plans.is_empty() => Table::new(one, columns, open),
+            last => {
+                plans.extend(last);
+                self.never_missing(Table::new(Plan::union(plans), columns, open))
+            }
+        };
+        match test {
+            Some(test) => table.with(|plan| plan.filter(test)),
+            None => table,
         }
-        self.never_missing(Table::new(Plan::union(plans), columns, open))
+    }
+
+    /// The rows with `$table`, their first column.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn table_named_first(table: Table, called: Term) -> Table {
+        let mut table = table.with_column(TABLE, called, Type::Str);
+        table.columns.retain(|(name, _)| name != TABLE);
+        table.columns.insert(0, (TABLE.to_owned(), Type::Str));
+        table
+    }
+
+    /// A `search` that is a stage: the rows it finds, with `$table` where they
+    /// have none.
+    // unproved(pending #5243): a word alone is proved, in `tabular::alone`.
+    pub(super) fn any_search_stage(
+        &mut self,
+        table: Table,
+        of: Option<&Expr>,
+        exact: bool,
+        called: &Called,
+        at: ByteSpan,
+    ) -> Table {
+        let found = match of {
+            Some(of) => self.searched(table, of, exact),
+            None => table,
+        };
+        if found.find(TABLE).is_some() {
+            return found;
+        }
+        let called = note(called).unwrap_or_else(|| {
+            let of = Boxed::new(TABLE, Why::Unsupported, Vec::new());
+            Term::boxed(of).at(self.s.place(at), self.s.via())
+        });
+        Self::table_named_first(found, called)
+    }
+
+    /// What a `search` asks of a row of these columns.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn asked(
+        &mut self,
+        columns: &[(String, Type)],
+        open: bool,
+        of: &Expr,
+        exact: bool,
+    ) -> Predicate {
+        let mut row = Row::nothing();
+        row.columns = columns;
+        row.open = open;
+        row.search = Some(exact);
+        self.test(of, &mut row)
     }
 
     /// The rows a `search` finds: a text alone is looked for in every column.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
     pub(super) fn searched(&mut self, table: Table, of: &Expr, exact: bool) -> Table {
-        let mut row = Row::of(&table);
-        row.search = Some(exact);
-        let test = self.test(of, &mut row);
+        let test = self.asked(&table.columns, table.open, of, exact);
         table.with(|plan| plan.filter(test))
     }
 }

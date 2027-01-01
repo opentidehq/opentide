@@ -1,0 +1,1 @@
+- **KQL `mv-apply` of a bag after a `join`, `lookup` or `union` gives a row for each key** ([#6078](https://github.com/opentidehq/opentide/issues/6078)). A column that holds a bag such as `{"a":1,"b":2}` was read as one row after any of the three. `opentide explain query`, and everything that reads the same translation, now gives the rows that Kusto gives.

@@ -1151,90 +1151,6 @@ pub(in crate::kql) open spec fn by_its_row(
     }
 }
 
-// ------------------------------------------------------------------ a value that is no list
-/// Whether a function reads this argument as a list: both of the set and the array that it
-/// puts together, else the one it looks into (#6021).
-pub(in crate::kql) open spec fn reads_a_list(name: Text, i: int) -> bool {
-    ||| name == "array_concat"@ || name == "set_union"@
-    ||| i == 0 && (name == "array_length"@ || name == "arraylength"@ || name == "array_index_of"@
-        || name == "set_has_element"@)
-}
-
-/// Whether KQL counts a value that is no list as an empty one there. `array_length` has
-/// nothing of it.
-pub(in crate::kql) open spec fn counts_as_empty(name: Text) -> bool {
-    name != "array_length"@ && name != "arraylength"@
-}
-
-/// A list, or nothing, as such an argument; of any other value an empty list or nothing. As
-/// measured: `array_length` of a number, a text or a bag is null, `array_concat` and
-/// `set_union` of one count `[]`, and `array_index_of` is -1 and `set_has_element` false.
-pub(in crate::kql) open spec fn list_or(empty: bool, v: Value) -> Value {
-    if v is List || v is Missing {
-        v
-    } else if empty {
-        Value::List(Seq::empty())
-    } else {
-        Value::Missing
-    }
-}
-
-/// What such an argument comes to, of this type, where the query writes this constant or
-/// none. A value of no loose type is never a list, and KQL refuses the call.
-///
-/// Of what is no constant both the value and [`list_or`] of it are allowed: a column does not
-/// tell a list of one from its value, which a module can't, so a column's value stays.
-pub(in crate::kql) open spec fn as_listed(
-    empty: bool,
-    a: Comes,
-    ty: Type,
-    c: Option<Value>,
-) -> Comes {
-    if !loose(ty) {
-        a
-    } else {
-        match c {
-            Some(v) => if v is List {
-                a
-            } else if v is Missing {
-                either(a, mapped(a, |v: Value| list_or(empty, v)))
-            } else {
-                mapped(a, |v: Value| list_or(empty, v))
-            },
-            None => either(a, mapped(a, |v: Value| list_or(empty, v))),
-        }
-    }
-}
-
-/// The arguments of a call, each that is read as a list as [`as_listed`].
-pub(in crate::kql) open spec fn listed_arguments(
-    name: Text,
-    args: Seq<Comes>,
-    types: Seq<Type>,
-    consts: Seq<Option<Value>>,
-) -> Seq<Comes> {
-    Seq::new(
-        args.len(),
-        |i: int|
-            if reads_a_list(name, i) {
-                as_listed(counts_as_empty(name), args[i], types[i], consts[i])
-            } else {
-                args[i]
-            },
-    )
-}
-
-/// A function by its row, of the arguments as it reads them.
-pub(in crate::kql) open spec fn by_listed_row(
-    q: Asked,
-    name: Text,
-    args: Seq<Comes>,
-    types: Seq<Type>,
-    consts: Seq<Option<Value>>,
-) -> Comes {
-    by_its_row(q, name, listed_arguments(name, args, types, consts), types)
-}
-
 /// Whether a function reads other rows than its own.
 pub(in crate::kql) open spec fn is_window(name: Text) -> bool {
     name == "prev"@ || name == "next"@ || name == "row_number"@ || name == "row_cumsum"@
@@ -1544,7 +1460,7 @@ pub(in crate::kql) open spec fn builtin(
     } else if name == "round"@ && (n == 1 || n == 2) && whole_type(types[0]) {
         rounded_whole(q, args, types)
     } else {
-        by_listed_row(q, name, args, types, consts)
+        by_its_row(q, name, args, types)
     }
 }
 

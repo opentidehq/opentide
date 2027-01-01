@@ -1952,6 +1952,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         Does::Search(..) => lemma_same_searched(q, was, before, stage),
+        Does::Apply(..) => super::applied_plan::lemma_apply_same(q, was, before, stage),
         _ => lemma_same_others(q, was, before, stage),
     }
 }
@@ -1976,7 +1977,13 @@ proof fn lemma_same_searched(q: Asked, was: Tabled, before: Tabled, stage: Stage
 }
 
 /// Such a `search` does not say which table its rows are of.
-proof fn lemma_untagged(q: Asked, before: Tabled, stage: Stage, one: Text, other: Text)
+proof fn lemma_untagged(
+    q: Asked,
+    before: Tabled,
+    stage: Stage,
+    one: Option<Text>,
+    other: Option<Text>,
+)
     requires
         stage.is is Search,
         !tags(q),
@@ -2476,7 +2483,7 @@ proof fn lemma_may_next(q: Asked, of: Tabular, n: nat)
             may_at(q, of, (n - 1) as nat),
             stage,
             searched_name(of, (n - 1) as nat),
-            "search_arg0"@,
+            Some("search_arg0"@),
         );
     }
 }
