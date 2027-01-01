@@ -7,11 +7,12 @@ use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
 
-use super::context::{Cx, Kind, Lists};
+use super::context::{Cx, Kind, Lists, parts_of};
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;
 use crate::reading::{
-    Form, Function, Held, Literal, Over, Part, Says, What, function, part, strip,
+    Against, Form, Function, Held, Literal, Math, Over, Part, Says, Sign, What, function, part,
+    strip,
 };
 use crate::syntax::SyntaxKind as K;
 
@@ -46,6 +47,8 @@ impl Cx {
             (Some(_), _) => 6,
             (None, Function::ListSum | Function::ListMean) => 12,
             (None, Function::ListMin | Function::ListMax) => 12,
+            // What no page says of it is written around its column.
+            (None, _) if self.windows.is_some() && is_window(&name) => 12,
             (None, _) => crate::reading::around(function),
         };
         let Some(levels) = levels.checked_sub(cost) else {
@@ -151,6 +154,9 @@ impl Cx {
         let kind = self.aggregate_kind(&name, &args);
         let column = group.column(at);
         group.lists.insert(column.clone(), kind == Some(Kind::List));
+        if kind == Some(Kind::Sure) {
+            group.sure.insert(column.clone());
+        }
         group.aggs.push(Agg {
             at,
             column: column.clone(),
@@ -169,10 +175,19 @@ impl Cx {
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn aggregate_kind(&self, name: &str, args: &[Part]) -> Option<Kind> {
         match name {
-            "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" | "min_by"
-            | "max_by" => args.first().and_then(|of| self.kind(of)),
+            // Of no value they are `NaN`. That of times is a time here, which is known to hold
+            // wherever every row has one.
+            "min" | "max" => match self.kind(args.first()?)? {
+                Kind::Sure => Some(Kind::Number),
+                kind => Some(kind),
+            },
+            "any" | "first" | "last" | "newest" | "oldest" | "min_by" | "max_by" => {
+                args.first().and_then(|of| self.kind(of))
+            }
             "any_true" | "all_true" => Some(Kind::Bool),
             "array_agg" | "array_agg_distinct" => Some(Kind::List),
+            "count" | "estimate_distinct" => Some(Kind::Sure),
+            "sum" if args.iter().all(|of| self.numbers(of)) => Some(Kind::Sure),
             _ => Some(Kind::Number),
         }
     }
@@ -181,7 +196,7 @@ impl Cx {
     /// column of the whole table. `None` where the command takes none.
     // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn window(&mut self, name: &str, at: ByteSpan, args: &[Part]) -> Option<Says> {
-        let windows = self.windows.as_mut()?;
+        self.windows.as_ref()?;
         let (gives, so_far) = match (name, args.len()) {
             ("running_count", 0) => (Whole::Count, true),
             ("overall_count", 0) => (Whole::Count, false),
@@ -193,27 +208,104 @@ impl Cx {
             ("percent_of_total" | "running_percent", 1) => {
                 let value = args.first()?;
                 let part_of = if name == "running_percent" {
-                    Part {
-                        at,
-                        says: column_of(windows, name, Whole::Sum, Some(value.clone()), true),
-                    }
+                    self.column_of(name, Whole::Sum, Some(value), true)?
+                } else if parts_of(value) > MOST_COPIED {
+                    return Some(Says::Other(Form::Deep));
                 } else {
-                    value.clone()
+                    value.says.clone()
                 };
-                let whole = Part {
-                    at,
-                    says: column_of(windows, name, Whole::Sum, Some(value.clone()), false),
-                };
-                return Some(Says::Call(
-                    Function::Percent,
-                    name.to_owned(),
-                    vec![part_of, whole],
-                ));
+                let whole = self.column_of(name, Whole::Sum, Some(value), false)?;
+                let percent = percent_of(name, at, put(at, part_of), put(at, whole));
+                return Some(self.of_texts(name, value, false, percent)?.says);
             }
             _ => return None,
         };
-        let of = args.first().cloned();
-        Some(column_of(windows, name, gives, of, so_far))
+        let of = args.first();
+        let held = put(at, self.column_of(name, gives, of, so_far)?);
+        let Some(of) = of else {
+            return Some(held.says);
+        };
+        let made = if matches!(gives, Whole::Mean | Whole::Min | Whole::Max) {
+            let null = put(at, Says::Literal(Literal::Null));
+            let none = put(at, Self::absent(at, held.clone(), null));
+            let open = either("window-of-nothing", no_number(at), not_a_number(at));
+            choose(none, open, held)
+        } else {
+            held
+        };
+        Some(self.of_texts(name, of, so_far, made)?.says)
+    }
+
+    /// What is computed of the table where a text may be among the values that it reads, as
+    /// the `NaN` of arithmetic is: that, or `NaN` as in a `group`, which no page says.
+    /// That `overall_min` and `overall_max` leave a text out, as a sum does, is no reading here.
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    fn of_texts(&mut self, name: &str, of: &Part, so_far: bool, made: Part) -> Option<Part> {
+        let kind = self.kind(of);
+        if matches!(
+            kind,
+            Some(Kind::Sure | Kind::Time | Kind::Bool | Kind::List)
+        ) {
+            return Some(made);
+        }
+        let at = made.at;
+        let text = choose(is_text(at, of.clone()), number(at, "1"), number(at, "0"));
+        let texts = put(at, self.column_of(name, Whole::Sum, Some(&text), so_far)?);
+        // The reading that lets the texts pass counts none.
+        let counted = either("window-of-text", number(at, "0"), texts);
+        let none = equals(counted, number(at, "0"));
+        Some(choose(none, made, not_a_number(at)))
+    }
+
+    /// The column of an aggregate over the table that is put with the others.
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    fn column_of(
+        &mut self,
+        name: &str,
+        gives: Whole,
+        of: Option<&Part>,
+        so_far: bool,
+    ) -> Option<Says> {
+        let numbers = match gives {
+            Whole::Count | Whole::Sum | Whole::Mean => true,
+            Whole::Min | Whole::Max => of.is_some_and(|of| self.numbers(of)),
+        };
+        let windows = self.windows.as_mut()?;
+        let column = format!("$table{}", windows.len());
+        windows.push(Window {
+            column: column.clone(),
+            name: name.to_owned(),
+            gives,
+            of: of.cloned(),
+            so_far,
+        });
+        let held = Held {
+            what: numbers.then_some(What::Number),
+            own: false,
+        };
+        Some(Says::Column(column, held))
+    }
+
+    /// The keys that order a table by a value: where it may be a number on one row and a text
+    /// on another, first which of them come first. The reference calls comparing the two
+    /// undefined.
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
+    pub(super) fn sort_keys(&self, value: Part, descends: bool) -> Vec<(Part, bool)> {
+        if !matches!(self.kind(&value), None | Some(Kind::Mixed)) {
+            return vec![(value, descends)];
+        }
+        let at = value.at;
+        if parts_of(&value) > MOST_COPIED {
+            let deep = put(at, Says::Other(Form::Deep));
+            return vec![(deep, descends), (value, descends)];
+        }
+        // A null stays where the key itself puts it.
+        let null = put(at, Says::Literal(Literal::Null));
+        let absent = put(at, Self::absent(at, value.clone(), null));
+        let other = choose(absent, no_number(at), number(at, "1"));
+        let texts = choose(is_text(at, value.clone()), number(at, "0"), other);
+        let first = either("order-of-texts", number(at, "0"), texts);
+        vec![(first, descends), (value, descends)]
     }
 
     /// `x.expand()` and `expand(x)` in a `let`: the array, where the value is one.
@@ -249,28 +341,69 @@ impl Cx {
     }
 }
 
-/// The column of an aggregate over the table that is put with the others.
+/// What is of the whole table and has a value of each row.
+// unproved(no-decision): a list of names
+fn is_window(name: &str) -> bool {
+    name.starts_with("overall_") || name.starts_with("running_") || name == "percent_of_total"
+}
+
+/// The most parts of a value that is written more than once.
+const MOST_COPIED: u32 = 100;
+
+const fn put(at: ByteSpan, says: Says) -> Part {
+    Part { at, says }
+}
+
+fn number(at: ByteSpan, digits: &str) -> Part {
+    put(at, Says::Literal(Literal::Number(digits.to_owned())))
+}
+
+/// The `NaN` that `number` gives, whose kind is a number's.
+fn not_a_number(at: ByteSpan) -> Part {
+    let text = put(at, Says::Literal(Literal::Text("NaN".to_owned())));
+    let name = "number".to_owned();
+    put(at, Says::Call(Function::Number, name, vec![text]))
+}
+
+/// The null that `abs` gives of one, whose kind is a number's.
+fn no_number(at: ByteSpan) -> Part {
+    let null = put(at, Says::Literal(Literal::Null));
+    put(at, Says::Call(Function::Abs, "abs".to_owned(), vec![null]))
+}
+
+fn is_text(at: ByteSpan, of: Part) -> Part {
+    let name = "is_text".to_owned();
+    put(at, Says::Call(Function::IsText, name, vec![of]))
+}
+
+fn choose(when: Part, then: Part, other: Part) -> Part {
+    let at = when.at;
+    let (when, then, other) = (Box::new(when), Box::new(then), Box::new(other));
+    put(at, Says::Choose(when, then, other))
+}
+
+fn equals(of: Part, with: Part) -> Part {
+    let at = of.at;
+    let with = Against::Part(Box::new(with));
+    put(at, Says::Compare(Box::new(of), Sign::Eq, with))
+}
+
+/// Two readings, by the name of what no page says.
+fn either(name: &str, first: Part, second: Part) -> Part {
+    let at = first.at;
+    let (first, second) = (Box::new(first), Box::new(second));
+    put(at, Says::Either(name.to_owned(), first, second))
+}
+
+/// What part of a hundred a value is of a sum. Of a sum of 0 it is null, or what the operator
+/// `/` gives, which no page says.
 // unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn column_of(
-    windows: &mut Vec<Window>,
-    name: &str,
-    gives: Whole,
-    of: Option<Part>,
-    so_far: bool,
-) -> Says {
-    let column = format!("$table{}", windows.len());
-    windows.push(Window {
-        column: column.clone(),
-        name: name.to_owned(),
-        gives,
-        of,
-        so_far,
-    });
-    let held = Held {
-        what: matches!(gives, Whole::Count).then_some(What::Number),
-        own: false,
-    };
-    Says::Column(column, held)
+fn percent_of(name: &str, at: ByteSpan, value: Part, whole: Part) -> Part {
+    let is_zero = equals(whole.clone(), number(at, "0"));
+    let quotient = Says::Math(Box::new(value.clone()), Math::Over, Box::new(whole.clone()));
+    let of_zero = either("percent-of-zero", no_number(at), put(at, quotient));
+    let percent = Says::Call(Function::Percent, name.to_owned(), vec![value, whole]);
+    choose(is_zero, of_zero, put(at, percent))
 }
 
 /// The parameter and the body of a function of one element.

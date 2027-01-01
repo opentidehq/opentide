@@ -149,7 +149,7 @@ fn itself(of: &Term, side: Option<&str>) -> Asked {
                 Asked::none()
             }
         }
-        Term::Row => only_whole(side.is_none()),
+        Term::Row | Term::Columns => only_whole(side.is_none()),
         Term::Opaque(call) => {
             let row = takes_row(&call.args);
             let r = only_whole(side.is_none() && row);
