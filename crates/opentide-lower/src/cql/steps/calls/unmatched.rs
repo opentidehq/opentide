@@ -481,6 +481,64 @@ proof fn lemma_still_present(present: Set<Text>, a: Record, b: Record)
     }
 }
 
+/// A filter over an `apply` of the input, whose plan marks a row, looks the rows up.
+proof fn lemma_look_up(
+    last: formal::Json,
+    input: formal::Json,
+    marked: formal::Json,
+    names: Names,
+    r: Predicate,
+    cond: Predicate,
+    file: Text,
+    key: Term,
+)
+    requires
+        forall|p: means::Plan| #[trigger]
+            says_plan(last, p) ==> (p matches means::Plan::Filter { input: q, condition } && says(
+                r.formal(),
+                condition,
+            ) && (*q matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
+                &&& says_plan(input, *read)
+                &&& left
+                &&& max is None
+                &&& params.len() == 1
+                &&& params[0].0 == "key0"@
+                &&& says_term(key.formal(), params[0].1)
+                &&& says_plan(marked, *plan)
+            })),
+        forall|w: World, p: means::Plan| #[trigger]
+            says_plan(marked, p) ==> #[trigger] picks(w, p, cond, file, mark()),
+    ensures
+        forall|w: World, p: means::Plan| #[trigger]
+            says_plan(last, p) && #[trigger] has_plans(w, names) ==> looks_up(
+                p,
+                input,
+                w,
+                r,
+                cond,
+                file,
+                key,
+                "key0"@,
+            ),
+{
+    assert forall|w: World, p: means::Plan| #[trigger]
+        says_plan(last, p) && #[trigger] has_plans(w, names) implies looks_up(
+        p,
+        input,
+        w,
+        r,
+        cond,
+        file,
+        key,
+        "key0"@,
+    ) by {
+        let q = *p->Filter_input;
+        let plan = *q->Apply_plan;
+        assert(says_plan(marked, plan));
+        assert(picks(w, plan, cond, file, mark()));
+    }
+}
+
 /// The nodes of the step give the events that no row of the file meets.
 #[verifier::spinoff_prover]
 proof fn lemma_lookup(
@@ -1144,23 +1202,8 @@ impl Lowerer<'_> {
             }
             assert(flows(main_plan, plans, shape, was));
             lemma_worth_there(plans, query, shape.cols, key_term, field_of(field_));
-            assert forall|w: World, p: means::Plan| #[trigger]
-                says_plan(last, p) && #[trigger] has_plans(w, plans) implies looks_up(
-                p,
-                input,
-                w,
-                none_found,
-                cond,
-                file_,
-                key_term,
-                "key0"@,
-            ) by {
-                let q = *p->Filter_input;
-                let plan = *q->Apply_plan;
-                assert(says_plan(marked, plan));
-                assert(picks(w, plan, cond, file_, row_found(true)));
-                assert(row_found(true) == super::super::super::unmatched::mark());
-            }
+            assert(row_found(true) == super::super::super::unmatched::mark());
+            lemma_look_up(last, input, marked, plans, none_found, cond, file_, key_term);
             lemma_lookup(last, main_plan, input, plans, shape, was, none_found, cond, file_, column, field_, key_term, "key0"@);
             flow.said@ = behind(was, stage);
             lemma_behind_closed(was, stage);
