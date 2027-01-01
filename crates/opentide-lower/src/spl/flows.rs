@@ -82,7 +82,8 @@ pub(in crate::spl) closed spec fn names(me: Lowering) -> Names {
     let spl = me.speaks_spl();
     Names {
         plans: me.session.named(),
-        once: me.session.alone(),
+        // No proof of SPL's rests on a plan being evaluated once.
+        once: Seq::empty(),
         given: |g: Ground|
             spl && as_splunk(g) && spelled(me.session.cuts(), g.own) && (me.whole().runs)(g),
     }

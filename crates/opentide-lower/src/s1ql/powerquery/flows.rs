@@ -801,6 +801,7 @@ pub proof fn lemma_eased(
     requires
         flows(from, names(was), of, known, may),
         is.speaks() == was.speaks(),
+        is.alone() == was.alone(),
         to == from && is.named() == was.named() || exists|name: Text|
             is.named() == was.named().push((name, from)) && #[trigger] refers(to, name),
     ensures
