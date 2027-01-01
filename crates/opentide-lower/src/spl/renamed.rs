@@ -948,7 +948,8 @@ proof fn lemma_renamed_more(
         after == (Lowering { session: after.session, ..me }),
         to == (Table { plan: to.plan, ..bare }),
         to.plan == bare.plan && after.session.named() == me.session.named() || exists|name: Text|
-            after.session.named() == me.session.named().push((name, bare.plan.formal()))
+            !crate::session::is_named(me.session.named(), name) && name != "main"@
+                && after.session.named() == me.session.named().push((name, bare.plan.formal()))
                 && #[trigger] crate::session::refers(to.plan.formal(), name),
         after.session.speaks() == me.session.speaks(),
         after.session.alone() == me.session.alone(),

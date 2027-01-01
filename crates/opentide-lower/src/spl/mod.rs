@@ -18,6 +18,7 @@ mod alike_reach;
 mod appended;
 mod asked;
 mod assigned;
+mod begun;
 mod beside;
 #[cfg(verus_keep_ghost)]
 mod beside_alike;
@@ -272,6 +273,8 @@ fn whole<'q>(
         timed: Vec::new(),
         guessed: Vec::new(),
         emptied: false,
+        #[cfg(verus_keep_ghost)]
+        runs: Ghost::assume_new(),
     };
     let table = lowering.pipeline(&pipeline);
     let guessed = lowering.guessed;
@@ -306,6 +309,9 @@ pub struct Lowering<'q> {
     /// Whether a `makemv` before this may have left a field with no value, which is there for
     /// `mvexpand` and is nothing to `coalesce`.
     emptied: bool,
+    /// The runs of which the proof says something: what `Whole::runs` is.
+    #[cfg(verus_keep_ghost)]
+    runs: Ghost<held::Runs>,
 }
 
 verus! {
@@ -328,6 +334,7 @@ impl Lowering<'_> {
                 None => None,
             },
             read: self.read@,
+            runs: self.runs@,
         }
     }
 

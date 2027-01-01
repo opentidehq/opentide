@@ -914,7 +914,8 @@ pub(in crate::spl) proof fn lemma_evaluated_eased(
         after == (Lowering { session: after.session, ..me }),
         to == (Table { plan: to.plan, ..placed }),
         to.plan == placed.plan && after.session.named() == me.session.named() || exists|name: Text|
-            after.session.named() == me.session.named().push((name, placed.plan.formal()))
+            !crate::session::is_named(me.session.named(), name) && name != "main"@
+                && after.session.named() == me.session.named().push((name, placed.plan.formal()))
                 && #[trigger] crate::session::refers(to.plan.formal(), name),
         after.session.speaks() == me.session.speaks(),
         after.session.alone() == me.session.alone(),

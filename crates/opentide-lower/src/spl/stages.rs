@@ -10,7 +10,7 @@ use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
 use super::pins::put;
-use super::plain::{Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
+use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
@@ -382,18 +382,6 @@ impl Lowering<'_> {
                 None => Argument::Of(Term::text(written)),
             })
             .collect()
-    }
-
-    /// The events, which `index=` and the other terms narrow.
-    // unproved(pending #5244)
-    fn events(&mut self, search: &Search) -> Table {
-        let table = Table::events(plan(&["events".to_owned()]));
-        self.loose = false;
-        let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
-        let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let table = self.window(table, search, false);
-        self.timed.clear();
-        table.with(|plan| plan.filter(test))
     }
 
     // unproved(pending #5244)
