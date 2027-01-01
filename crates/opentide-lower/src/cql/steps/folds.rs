@@ -1061,6 +1061,28 @@ impl Lowerer<'_> {
                 return;
             }
         }
+        if call.name.as_str() == "sum" && self.sum_step(call, flow, at) {
+            proof! {
+                reveal_strlit("count");
+                reveal_strlit("sum");
+                reveal_strlit("avg");
+                reveal_strlit("min");
+                reveal_strlit("max");
+                reveal_strlit("appendAggregation");
+                assert("avg"@[0] == 'a' && "sum"@[0] == 's' && "min"@[0] == 'm' && "max"@[0] == 'm');
+                assert("count"@.len() == 5);
+                assert(call.name@ != "appendAggregation"@ && call.name@ != "count"@);
+                reveal_with_fuel(called_reading, 2);
+                assert(one_field_of(call.name@) == Some((OneField::Sum, aggregates::sum_as())));
+                let reading = one_field_read(OneField::Sum, aggregates::sum_as(), args_of(*call), call.stray)->Some_0;
+                assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == Some(reading));
+                let s = alone(reading);
+                assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                assert(flow.may() == flow::behind(was, s));
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
+        }
         if call.name.as_str() == "collect" && self.collect_step(call, flow, at) {
             proof! {
                 reveal_strlit("count");

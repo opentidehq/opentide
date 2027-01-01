@@ -150,8 +150,8 @@ pub(super) proof fn lemma_collected_folded(
     c: int,
     scratch: Text,
     field: Text,
-    separator: Text,
-    limit: nat,
+    made: spec_fn(Env, Value) -> Value,
+    fine: spec_fn(Value) -> bool,
 )
     requires
         folded(node, plans, s, may, of_none, grouped_row(columns_named(under), said)),
@@ -174,22 +174,23 @@ pub(super) proof fn lemma_collected_folded(
         !under.update(c, field).contains(scratch),
         scratch.len() > 0,
         said.len() == under.len(),
-        said[c] == says_texts(field, limit),
+        forall|e: Env, read: Events, v: Value| #[trigger] said[c](e, read, v) ==> fine(v),
         set.len() == 1,
         set[0].0@ == column_of(field),
         drop.map_values(|one: String| one@) == seq![column_of(scratch)],
         forall|w: World, here: Scope|
-            holds(here.row, column_of(scratch)) ==> #[trigger] crate::told::worth(
+            holds(here.row, column_of(scratch)) && fine(value_at(here.row, column_of(scratch)))
+                ==> #[trigger] crate::told::worth(
                 w,
                 set[0].1,
                 here,
-                put_together(value_at(here.row, column_of(scratch)), separator),
+                made(w.env, value_at(here.row, column_of(scratch))),
             ),
         forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
             #![trigger said_hold(said, g.env, read, values), after(g, read, row)]
             said_hold(said, g.env, read, values) && row_has(
                 under.update(c, field),
-                joined(values, c, separator),
+                values.update(c, made(g.env, values[c])),
                 row,
             ) ==> after(g, read, row),
     ensures
@@ -205,7 +206,7 @@ pub(super) proof fn lemma_collected_folded(
             #![trigger row_of(cols, vs)]
             said_hold(said, g.env, read, vs) && (forall|x: Text| #[trigger]
                 value_at(row, x) == if x == target {
-                    put_together(vs[c], separator)
+                    made(g.env, vs[c])
                 } else {
                     value_at(row_of(cols, vs), x)
                 }) && (forall|x: Text| #[trigger]
@@ -225,8 +226,8 @@ pub(super) proof fn lemma_collected_folded(
     ) by {
         lemma_sets(mapped, placed, set, p);
     }
-    let values = |e: Env, row: Record| seq![put_together(value_at(row, scratched), separator)];
-    let good = |e: Env, row: Record| holds(row, scratched);
+    let values = |e: Env, row: Record| seq![made(e, value_at(row, scratched))];
+    let good = |e: Env, row: Record| holds(row, scratched) && fine(value_at(row, scratched));
     assert forall|w: World, here: Scope, k: int|
         #![trigger crate::told::worth(w, set[k].1, here, values(w.env, here.row)[k])]
         good(w.env, here.row) && 0 <= k < set.len() implies crate::told::worth(
@@ -258,6 +259,7 @@ pub(super) proof fn lemma_collected_folded(
         assert(said_hold(said, g.env, read, vs));
         lemma_grouped_columns(under, vs);
         assert(value_at(row, column_of(under[c])) == vs[c] && holds(row, column_of(under[c])));
+        assert(said[c](g.env, read, vs[c]));
         assert forall|to: Seq<(Text, means::Term)>|
             #![trigger set_on(row, to, None, means::Naming { names: Seq::empty(), like: Seq::empty() }, values(g.env, row))]
             to.len() == set.len() && (forall|k: int|
@@ -283,7 +285,7 @@ pub(super) proof fn lemma_collected_folded(
             assert(next == over(row, given));
             assert forall|x: Text| #[trigger]
                 value_at(next, x) == if x == target {
-                    put_together(vs[c], separator)
+                    made(g.env, vs[c])
                 } else {
                     value_at(row_of(cols, vs), x)
                 } by {
@@ -355,12 +357,12 @@ pub(super) proof fn lemma_collected_folded(
             #![trigger row_of(cols, vs)]
             said_hold(said, g.env, read, vs) && (forall|x: Text| #[trigger]
                 value_at(row, x) == if x == target {
-                    put_together(vs[c], separator)
+                    made(g.env, vs[c])
                 } else {
                     value_at(row_of(cols, vs), x)
                 }) && (forall|x: Text| #[trigger]
                 holds(row, x) == (x == target || holds(row_of(cols, vs), x)));
-        let full = joined(vs, c, separator);
+        let full = vs.update(c, made(g.env, vs[c]));
         lemma_in_list_row(under, vs);
         lemma_grouped_columns(under, vs);
         assert forall|to: Seq<(Text, means::Term)>|
@@ -749,8 +751,8 @@ pub(super) proof fn lemma_collected_list_flows(
         c,
         scratch,
         field,
-        separator,
-        limit,
+        |e: Env, v: Value| put_together(v, separator),
+        |v: Value| true,
     );
     assert forall|g: Ground, read: Events, row: Record|
         #![trigger last(g, read, row)]
