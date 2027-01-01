@@ -12,9 +12,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StrSliceExecFns;
 
-#[cfg(verus_keep_ghost)]
-use super::context::is_among;
 use super::context::{Cx, Kind, has_text};
+#[cfg(verus_keep_ghost)]
+use super::context::{is_among, is_raw};
 use super::read::{MOST_QUERIES, Made, closed, pipeline, unsupported};
 use super::{Branch, Does, Given, How, Hunt, Join, Keeps, Key, Lookup, Unread};
 use crate::ast;
@@ -837,8 +837,40 @@ fn branch(cx: &Cx, of: &ast::Branch) -> (Cx, Made) {
     (inner, made)
 }
 
+verus! {
+
+/// Whether the column at a place of a query is this one, not counted, with this kind.
+spec fn gives_at(
+    query: Query,
+    at: int,
+    from: Seq<char>,
+    name: Seq<char>,
+    kind: Option<Kind>,
+) -> bool {
+    &&& query.columns@[at].from@ == from
+    &&& query.columns@[at].name@ == name
+    &&& !query.columns@[at].counted
+    &&& query.kinds@[at].0@ == name
+    &&& query.kinds@[at].1 == kind
+}
+
+} // verus!
 /// The query that gives all of these columns by name.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+#[verus_spec(r =>
+    ensures
+        r.name == name,
+        r.hunt == hunt,
+        r.columns@.len() == columns@.len(),
+        r.kinds@.len() == columns@.len(),
+        forall|i: int|
+            0 <= i < columns@.len() ==> gives_at(
+                r,
+                i,
+                (#[trigger] columns@[i])@,
+                columns@[i]@,
+                inner.scope.kinds.at(columns@[i]@),
+            ),
+)]
 fn named_query(inner: &Cx, name: Option<String>, hunt: Hunt, columns: &[String]) -> Query {
     let mut query = Query {
         name,
@@ -846,8 +878,37 @@ fn named_query(inner: &Cx, name: Option<String>, hunt: Hunt, columns: &[String])
         columns: Vec::new(),
         kinds: Vec::new(),
     };
-    for column in columns {
-        query.gives(column, column, inner.scope.kinds.get(column).copied());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            query.name == name,
+            query.hunt == hunt,
+            query.columns@.len() == i,
+            query.kinds@.len() == i,
+            forall|k: int|
+                0 <= k < i ==> gives_at(
+                    query,
+                    k,
+                    (#[trigger] columns@[k])@,
+                    columns@[k]@,
+                    inner.scope.kinds.at(columns@[k]@),
+                ),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        let column = columns[i].as_str();
+        let kind = inner.scope.kinds.get(column).copied();
+        proof_decl! { let ghost was = query; }
+        query.gives(column, column, kind);
+        proof! {
+            assert forall|k: int| 0 <= k < i implies query.columns@[k] == was.columns@[k]
+                && #[trigger] query.kinds@[k] == was.kinds@[k] by {
+                assert(query.columns@.drop_last()[k] == was.columns@[k]);
+                assert(query.kinds@.drop_last()[k] == was.kinds@[k]);
+            }
+        }
+        i += 1;
     }
     query
 }
@@ -1604,15 +1665,62 @@ pub(super) fn union(
 }
 
 /// The columns a query of a `union` gives of events: what its commands defined, their
-/// time and their message.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
+/// time and their message, each of the two where its name is still the event's own.
+#[verus_spec(r =>
+    ensures
+        ({
+            let defined = inner.scope.defined@;
+            let time: int = if is_raw(inner.scope, "timestamp"@) { 1 } else { 0 };
+            let message: int = if is_raw(inner.scope, "message"@) { 1 } else { 0 };
+            &&& r.name is None
+            &&& r.hunt == hunt
+            &&& r.columns@.len() == defined.len() + time + message
+            &&& r.kinds@.len() == r.columns@.len()
+            &&& forall|i: int|
+                0 <= i < defined.len() ==> gives_at(
+                    r,
+                    i,
+                    (#[trigger] defined[i])@,
+                    defined[i]@,
+                    inner.scope.kinds.at(defined[i]@),
+                )
+            &&& time == 1 ==> gives_at(
+                r,
+                defined.len() as int,
+                "$time"@,
+                "timestamp"@,
+                Some(Kind::Time),
+            )
+            &&& message == 1 ==> gives_at(r, defined.len() + time, "message"@, "message"@, None)
+        }),
+)]
 fn of_events(inner: &Cx, hunt: Hunt) -> Query {
     let mut query = named_query(inner, None, hunt, &inner.scope.defined);
+    proof_decl! { let ghost of_defined = query; }
     if inner.scope.raw("timestamp") {
         query.gives("$time", "timestamp", Some(Kind::Time));
     }
+    proof_decl! { let ghost timed = query; }
+    proof! {
+        assert forall|k: int| 0 <= k < of_defined.columns@.len() implies query.columns@[k]
+            == of_defined.columns@[k] && #[trigger] query.kinds@[k] == of_defined.kinds@[k] by {
+            if is_raw(inner.scope, "timestamp"@) {
+                assert(query.columns@.drop_last()[k] == of_defined.columns@[k]);
+                assert(query.kinds@.drop_last()[k] == of_defined.kinds@[k]);
+            }
+        }
+    }
     if inner.scope.raw("message") {
         query.gives("message", "message", None);
+    }
+    proof! {
+        assert forall|k: int| 0 <= k < timed.columns@.len() implies query.columns@[k]
+            == timed.columns@[k] && #[trigger] query.kinds@[k] == timed.kinds@[k] by {
+            if is_raw(inner.scope, "message"@) {
+                assert(query.columns@.drop_last()[k] == timed.columns@[k]);
+                assert(query.kinds@.drop_last()[k] == timed.kinds@[k]);
+            }
+        }
     }
     query
 }
