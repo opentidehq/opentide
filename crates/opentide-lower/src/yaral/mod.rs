@@ -110,6 +110,7 @@ mod medians;
 #[cfg(verus_keep_ghost)]
 mod members;
 mod named;
+mod needs;
 mod nested;
 #[cfg(verus_keep_ghost)]
 mod node_rows;
