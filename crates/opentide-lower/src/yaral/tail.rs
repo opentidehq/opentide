@@ -656,16 +656,16 @@ impl Lowering<'_, '_> {
         while r.len() < of.len() {
             let e = &of[r.len()];
             let mut list = false;
-            if !matches!(ctx, Ctx::Grouped) && matches!(e.is, Kind::Field(_)) {
-                if let Some((_, path)) = self.locate(e) {
-                    list = path.repeats();
-                    proof! {
-                        if list {
-                            let k = choose|k: int|
-                                0 <= k < path.steps@.len() && ((#[trigger] path.steps@[k]) matches Step::Field { repeated, .. }
-                                    && repeated);
-                            assert(all_said(path.steps@)[k] == said(path.steps@[k]));
-                        }
+            let of_event = !matches!(ctx, Ctx::Grouped) && matches!(e.is, Kind::Field(_));
+            let found = if of_event { self.locate(e) } else { None };
+            if let Some((_, path)) = found {
+                list = path.repeats();
+                proof! {
+                    if list {
+                        let k = choose|k: int|
+                            0 <= k < path.steps@.len() && ((#[trigger] path.steps@[k]) matches Step::Field { repeated, .. }
+                                && repeated);
+                        assert(all_said(path.steps@)[k] == said(path.steps@[k]));
                     }
                 }
             }

@@ -763,10 +763,10 @@ impl Lowering<'_, '_> {
         let at = expr.at;
         let (side, sought, negated) = match &expr.is {
             Kind::Compare(left, sign, right, nocase) => {
-                let (side, pattern) = match (&left.is, &right.is) {
-                    (Kind::Word(name), Kind::Regex(pattern))
-                    | (Kind::Regex(pattern), Kind::Word(name)) => (name, pattern),
-                    _ => return self.boxed_truth(expr, ctx),
+                let ((Kind::Word(side), Kind::Regex(pattern))
+                | (Kind::Regex(pattern), Kind::Word(side))) = (&left.is, &right.is)
+                else {
+                    return self.boxed_truth(expr, ctx);
                 };
                 let negated = match Compare::read(*sign) {
                     Compare::Eq => false,
