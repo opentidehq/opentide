@@ -52,6 +52,17 @@ fn a_long_list_keeps_its_options() {
     );
 }
 
+/// A column as it stands is named as any other column.
+#[test]
+fn a_held_column_has_its_name() {
+    let module = opentide_mir::read(
+        r#"{"mir":"1.0","language":"test","profile":"test/1","plans":{"main":{"node":"map","input":{"node":"source","name":"events"},"set":[["n",{"call":"size","args":[{"held":"d"}]}]]}},"alert":null}"#,
+    )
+    .unwrap();
+    let page = text(module.json());
+    assert!(page.contains("size(d)"), "{page}");
+}
+
 #[test]
 fn the_notes_say_what_the_query_does_not() {
     let query = "T | summarize ips = make_set(ip) by u | extend r = geo_info_from_ip_address(u)";

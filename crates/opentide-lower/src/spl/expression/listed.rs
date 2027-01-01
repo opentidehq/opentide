@@ -287,6 +287,33 @@ pub(super) open spec fn stands_at(v: Value, what: Value) -> Value {
     }
 }
 
+/// What `index_of` of a module is as a function, in a value that is no text.
+#[verifier::spinoff_prover]
+proof fn lemma_index_function(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        !(args[0] is Str),
+    ensures
+        function(e, Function::IndexOf, args, inner) == Ok::<Value, Stop>(
+            position_of(listed(args[0]), args[1], 0),
+        ),
+{
+    reveal(function);
+}
+
+/// A call of it is the function of its arguments, or nothing where one is
+/// missing. The function stays hidden, so that the proof is cheap.
+#[verifier::spinoff_prover]
+proof fn lemma_index_call(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, Function::IndexOf, args, false, inner) == if some_missing(args) {
+            Ok::<Value, Stop>(Value::Missing)
+        } else {
+            function(e, Function::IndexOf, args, inner)
+        },
+{
+    reveal(call);
+}
+
 proof fn lemma_index(e: Env, v: Value, what: Value)
     requires
         !(v is Str),
@@ -295,15 +322,13 @@ proof fn lemma_index(e: Env, v: Value, what: Value)
         comes_out(e, Function::IndexOf, seq![v, what], stands_at(v, what)),
 {
     let args = seq![v, what];
+    assert(args[0] == v && args[1] == what);
+    assert(some_missing(args) == (v is Missing));
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(e, Function::IndexOf, args, false, inner) == Ok::<Value, Stop>(stands_at(v, what)) by {
-        reveal(call);
-        reveal(function);
-        assert(args[0] == v && args[1] == what);
-        if v is Missing {
-            assert(some_missing(args));
-        } else {
-            assert(!some_missing(args));
+        lemma_index_call(e, args, inner);
+        if !(v is Missing) {
+            lemma_index_function(e, args, inner);
         }
     }
 }
