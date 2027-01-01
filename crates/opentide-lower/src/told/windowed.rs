@@ -1283,7 +1283,7 @@ proof fn lemma_plain_items(
 }
 
 /// The row a window makes of one, as the semantics reads it.
-spec fn window_row(
+pub(super) open spec fn window_row(
     w: World,
     aggs: Seq<AggregateOf>,
     frame: FrameOf,
@@ -1326,7 +1326,7 @@ spec fn window_row(
 }
 
 /// Those of a group.
-spec fn window_group(
+pub(super) open spec fn window_group(
     w: World,
     aggs: Seq<AggregateOf>,
     frame: FrameOf,
@@ -1353,7 +1353,11 @@ spec fn window_group(
 }
 
 /// The rows whose key leaves them alone.
-spec fn window_alone(aggs: Seq<AggregateOf>, table: Table, alone: Seq<int>) -> Table {
+pub(super) open spec fn window_alone(
+    aggs: Seq<AggregateOf>,
+    table: Table,
+    alone: Seq<int>,
+) -> Table {
     alone.map_values(
         |i: int|
             Tuple {
@@ -1368,7 +1372,7 @@ spec fn window_alone(aggs: Seq<AggregateOf>, table: Table, alone: Seq<int>) -> T
 
 /// A `window` with no order is those.
 #[verifier::spinoff_prover]
-proof fn lemma_window_is(
+pub(super) proof fn lemma_window_is(
     w: World,
     table: Table,
     by: KeyedBy,

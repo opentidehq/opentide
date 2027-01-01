@@ -16,6 +16,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Key, Order, Record, Value, key, keys, listed, one};
 use vstd::prelude::*;
 
+use super::super::columns_proof::flat as is_flat;
 use super::super::evaluated_proof::plain;
 use super::super::fits::{covered, fits_64, steady};
 use super::super::keyed_proof::{lemma_own_key, own_key};
@@ -77,7 +78,7 @@ pub(in crate::esql) open spec fn end_ok(
     let (v, b) = (on(t, cols, row, x), on(t, cols, row, by));
     let keyed = keyed_row(t, cols, rows, of.by@, row);
     &&& covered(asked(t, cols, row), false, by) && steady(asked(t, cols, row), plain(), by)
-    &&& one(v) == v && (single(cols, x) ==> !(v is List))
+    &&& one(v) == v && is_flat(v) && (single(cols, x) ==> !(v is List))
     &&& on(t, rows_cols(t, cols, of), keyed, x) == v
     &&& one(b) == b && flat(b) && fits_64(listed(b).len() as int)
     &&& forall|e: Value| #[trigger] listed(b).contains(e) ==> as_sorted(e) == e
@@ -319,6 +320,7 @@ pub(in crate::esql) proof fn lemma_agg_ends(
                 one(v),
             )
             &&& v is List ==> !single(cols, c.args@[0])
+            &&& is_flat(v)
         }),
 {
     hide(own_key);
