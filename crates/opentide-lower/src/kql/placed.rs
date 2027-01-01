@@ -31,7 +31,7 @@ use super::meaning::{Asked, Tabled, found, value};
 use super::scalar::Row;
 use super::spread::{
     are_lists, are_pairs, asked_as, covers_expand, is_spread, lemma_columns, lemma_spread, makes,
-    name_of, spread_columns,
+    name_of, none_cast, spread_columns,
 };
 use super::staged::{
     after_stage, at_work, carries, covers_stage, hides_told, numbers_on, sees, walks_stage,
@@ -288,7 +288,7 @@ proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand
     hide(covers_computed);
     let there = Stage { is: Does::Expand(z), ..s };
     assert(there.is == Does::Expand(z));
-    let covered = covers_expand(q, t, z) || covers_computed(q, t, z);
+    let covered = (covers_expand(q, t, z) && none_cast(z)) || covers_computed(q, t, z);
     assert(names_once(t.columns, z) == names_once(t.columns, x)) by {
         reveal(names_once);
     }

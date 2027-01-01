@@ -18,7 +18,15 @@ use opentide_cql::reading::Stage as Written;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call, Expr, Given, Kind, Pipeline, Step};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Table, Tuple, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Edges;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -27,7 +35,7 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::first_layout;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::{Stage, all_alike};
+use super::super::super::flow::{May, Stage, all_alike, arranged, event_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::numbers::duration_millis;
 #[cfg(verus_keep_ghost)]
@@ -309,10 +317,101 @@ pub open spec fn own_window(args: Seq<(Text, Arg)>) -> bool {
     &&& argument(args, "view"@) is None
 }
 
+/// Whether an event is of the search's source, and its time in a window: from so many
+/// milliseconds "before the end of the main query" to so many before it, or the main
+/// query's own start and end where none are given (functions-join). No page says whether an
+/// event on an edge of the window is in it: `edges` says so here.
+pub open spec fn windowed_event(
+    g: Ground,
+    start: Option<int>,
+    end: Option<int>,
+    edges: Edges,
+) -> spec_fn(opentide_semantics::env::Event) -> bool {
+    |v: opentide_semantics::env::Event|
+        {
+            &&& nodes::named(seq!["events"@], v.source)
+            &&& edge_of(g, start, g.run.start) matches Some(t) ==> t < v.time || (t == v.time
+                && opentide_semantics::keys::first_in(edges))
+            &&& edge_of(g, end, g.run.end) matches Some(t) ==> v.time < t || (t == v.time
+                && opentide_semantics::keys::last_in(edges))
+        }
+}
+
+/// An edge of that window: so many milliseconds before the end of the main query, or
+/// `own` where none are given.
+pub open spec fn edge_of(g: Ground, before: Option<int>, own: Option<int>) -> Option<int> {
+    match before {
+        None => own,
+        Some(n) => match g.run.end {
+            Some(end) => Some(end - n * 1_000_000),
+            None => None,
+        },
+    }
+}
+
+/// The rows of the events in that window.
+pub open spec fn windowed_rows(
+    g: Ground,
+    start: Option<int>,
+    end: Option<int>,
+    edges: Edges,
+) -> Table {
+    g.run.events.filter(windowed_event(g, start, end, edges)).map_values(
+        |v: opentide_semantics::env::Event|
+            Tuple { row: nodes::event_row(v), behind: Set::empty().insert(v.id) },
+    )
+}
+
+/// Whether the run ends, and at a time from 1970 on that 64 bits of nanoseconds hold. A
+/// module writes an edge as a time before that end, and a time that 64 bits do not hold is
+/// missing there, as is every edge of a run without an end.
+pub open spec fn ends_in_range(g: Ground) -> bool {
+    g.run.end matches Some(t) && 0 <= t && fits(t)
+}
+
+/// The events in that window, in any order. Of a run that has no end, or one out of range,
+/// nothing is said.
+pub open spec fn windowed_events(query: Text, start: Option<int>, end: Option<int>) -> May {
+    |g: Ground, after: Events|
+        ends_in_range(g) ==> exists|edges: Edges, order: Seq<int>|
+            #![trigger is_order(order, windowed_rows(g, start, end, edges).len())]
+            is_order(order, windowed_rows(g, start, end, edges).len()) && all_alike(
+                arranged(
+                    windowed_rows(g, start, end, edges).map_values(
+                        |t: Tuple| event_of(g, query, first_layout(), t.row),
+                    ),
+                    order,
+                ),
+                after,
+            )
+}
+
 /// The events a subquery reads: those the query's own search reads where it keeps its
-/// window; else events of another window or repository, which a run does not tell.
-pub open spec fn source_of(query: Text, own: bool, g: Ground, source: Events) -> bool {
-    own ==> searched(query, first_layout())(g, source)
+/// window; those of the window that `start` and `end` give as relative times; else events
+/// of another repository, or from "an absolute timestamp", which nothing here tells
+/// ([`source_known`]). Assumed: a subquery inside another one that has a window of its own
+/// keeps that of the run. The page says that the defaults are "inherited from the primary
+/// query containing the `join(...)` usage", and not which that is for a join in a join.
+pub open spec fn source_of(query: Text, args: Seq<(Text, Arg)>) -> May {
+    if own_window(args) {
+        searched(query, first_layout())
+    } else if argument(args, "repo"@) is None && argument(args, "view"@) is None {
+        match (span_given(args, "start"@), span_given(args, "end"@)) {
+            (Some(start), Some(end)) => windowed_events(query, start, end),
+            _ => |g: Ground, source: Events| true,
+        }
+    } else {
+        |g: Ground, source: Events| true
+    }
+}
+
+/// Whether the pages and the call tell which events a subquery reads: those of the query's
+/// own window, or of one that relative times give, in its own repository.
+pub open spec fn source_known(args: Seq<(Text, Arg)>) -> bool {
+    &&& argument(args, "repo"@) is None
+    &&& argument(args, "view"@) is None
+    &&& span_given(args, "start"@) is Some
+    &&& span_given(args, "end"@) is Some
 }
 
 // ---- join()
@@ -320,7 +419,9 @@ pub open spec fn source_of(query: Text, own: bool, g: Ground, source: Events) ->
 /// of the field parameter"; `include`, none by default, "not supported when using a
 /// negated join"; `max`, 1; `limit`, 100000, "Minimum 1", "Maximum 200000"; `mode`,
 /// `inner` or `left`; `query`, which "can be omitted"; and `start`, `end`, `repo`,
-/// `view`, `live`. A negated join is "the inverse of the result", so it has no `mode`.
+/// `view`. With `live` the call reads as nothing here. A negated join is "the inverse of
+/// the result" of an inner join; of a left one, which lets every event through, the page
+/// says nothing.
 pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, stage: Stage) -> bool
     decreases room(depth), 2nat, 0nat, 0nat,
 {
@@ -355,18 +456,16 @@ pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, s
             "end"@,
             "repo"@,
             "view"@,
-            "live"@,
         ],
     )
-    &&& negated ==> argument(args, "mode"@) is None
+    &&& negated ==> left == Some(false)
     &&& match (fields, names, include, max, limit, left, sub) {
         (Some(fields), Some(names), Some(include), Some(max), Some(limit), Some(left), Some(p)) => {
             &&& fields.len() > 0
             &&& names.len() == fields.len()
             &&& exists|s: Stage| #[trigger]
                 stage_tried(s) && inner(query, first_layout(), p, depth, s) && stage == joined(
-                    query,
-                    own_window(args),
+                    source_of(query, args),
                     s,
                     fields,
                     names,
@@ -381,10 +480,9 @@ pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, s
     }
 }
 
-/// The stage of a join whose subquery is `sub`.
+/// The stage of a join whose subquery is `sub`, over the events of `source_may`.
 pub open spec fn joined(
-    query: Text,
-    own: bool,
+    source_may: May,
     sub: Stage,
     fields: Seq<Text>,
     names: Seq<Text>,
@@ -396,7 +494,7 @@ pub open spec fn joined(
 ) -> Stage {
     |g: Ground, before: Events, after: Events|
         exists|source: Events| #[trigger]
-            source_of(query, own, g, source) && if negated {
+            source_may(g, source) && if negated {
                 joins::join_not(
                     rows_asked(g),
                     before,
@@ -686,8 +784,7 @@ pub open spec fn defined_says(query: Text, call: Call, depth: nat, rows: Rows) -
             &&& name.len() > 0
             &&& exists|s: Stage| #[trigger]
                 stage_tried(s) && inner(query, first_layout(), p, depth, s) && rows == table_rows(
-                    query,
-                    own_window(args),
+                    source_of(query, args),
                     s,
                     include,
                 )
@@ -706,11 +803,11 @@ pub open spec fn rows_tried(rows: Rows) -> bool {
     true
 }
 
-/// The rows of a table whose subquery is `sub`.
-pub open spec fn table_rows(query: Text, own: bool, sub: Stage, include: Include) -> Rows {
+/// The rows of a table whose subquery is `sub`, over the events of `source_may`.
+pub open spec fn table_rows(source_may: May, sub: Stage, include: Include) -> Rows {
     |g: Ground, table: Events|
         exists|source: Events| #[trigger]
-            source_of(query, own, g, source) && joins::table_of(
+            source_may(g, source) && joins::table_of(
                 rows_asked(g),
                 source,
                 |s: Events, r: Events| sub(g, s, r),
