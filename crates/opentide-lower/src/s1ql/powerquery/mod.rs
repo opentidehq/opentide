@@ -7,6 +7,8 @@ mod agg_numbers_told;
 #[cfg(verus_keep_ghost)]
 mod agg_picked_told;
 #[cfg(verus_keep_ghost)]
+mod distinct_told;
+#[cfg(verus_keep_ghost)]
 mod draft_told;
 #[cfg(verus_keep_ghost)]
 mod ends_told;
@@ -14,6 +16,8 @@ mod ends_told;
 mod agg_told;
 #[cfg(verus_keep_ghost)]
 mod boxed_told;
+#[cfg(verus_keep_ghost)]
+mod by_told;
 #[cfg(verus_keep_ghost)]
 mod capture_told;
 mod combine;

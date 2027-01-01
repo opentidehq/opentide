@@ -17,16 +17,26 @@ use super::agg_numbers_told::{
     shown_or_text, tells_text,
 };
 #[cfg(verus_keep_ghost)]
+use super::super::calls::lemma_core;
+#[cfg(verus_keep_ghost)]
+use super::super::numbers::lemma_add_named;
+#[cfg(verus_keep_ghost)]
 use super::boxed_told::lemma_drafted_box;
+#[cfg(verus_keep_ghost)]
+use super::by_told::{lemma_pushes_by, says_there};
+#[cfg(verus_keep_ghost)]
+use super::distinct_told::{
+    adds_null, lemma_estimated, lemma_pushes_distinct, lemma_says_nothing, one_more, says_nothing,
+};
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
-use super::ends_told::lemma_pushes_end;
+use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
     hunting, is_plain, knows, makes, may_be_put, meets, names_of, neat, nth_name, orders, plain,
-    reads_written, starts, windows_read,
+    reads_written, speaks_of, starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
@@ -116,6 +126,11 @@ const MOST_GROUPS: u32 = 100_000;
 /// What an aggregate of numbers gives where there is no number.
 #[verus_verify]
 const NAN: &str = "NaN";
+
+/// By how many percent the engine's estimate of the different values is typically off: 1.3, as the
+/// bits of the number.
+#[verus_verify]
+const TYPICAL: u64 = 0x3FF4_CCCC_CCCC_CCCD;
 
 /// What an aggregate of numbers reads, to say when it is `NaN`.
 #[verus_verify]
@@ -721,7 +736,6 @@ impl Making<'_, '_> {
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         proof! {
-            hide(drafted);
             assert(values@.take(values@.len() as int) =~= values@);
             assert(values@.skip(values@.len() as int) =~= Seq::empty());
             assert(aggs@.take(aggs@.len() as int) =~= aggs@);
@@ -959,7 +973,7 @@ impl Making<'_, '_> {
                 && form::a_number(json(p)) == written_number(digits@)
                 && is_percentage(digits@)),
         ensures
-            reckons(self.session.speaks(), *of, value, r),
+            reckons(speaks_of(*self), *of, value, r),
     )]
     fn reckon(&self, of: &Gives, p: Option<Json>, value: Term) -> Agg {
         match (of, p) {
@@ -1046,9 +1060,9 @@ impl Making<'_, '_> {
             let why = self.session.unknown("one-value-stdev");
             agg = agg.with("one", Choice::open(&why, OfOne::Missing, OfOne::Zero));
             proof! {
-                assert(is_open(get(agg.formal(), "one"@)->0, self.session.speaks(),
+                assert(is_open(get(agg.formal(), "one"@)->0, speaks_of(*self),
                     "one-value-stdev"@, OfOne::Missing, OfOne::Zero)) by {
-                    assert(why.name() == self.session.speaks() + seq![':'] + "one-value-stdev"@);
+                    assert(why.name() == speaks_of(*self) + seq![':'] + "one-value-stdev"@);
                 }
             }
         }
@@ -1057,7 +1071,7 @@ impl Making<'_, '_> {
         proof_decl! { let ghost first = aggs@; }
         proof! {
             lemma_draft_kept(first.last().formal(), drawn, of.column@, draft, read);
-            lemma_reckons(self.session.speaks(), of.gives, *x, given, draft, whole,
+            lemma_reckons(speaks_of(*self), of.gives, *x, given, draft, whole,
                 first.last().formal());
         }
         let r = self.numeric(of, numbers, &of.column, n, kept, aggs);
@@ -1401,8 +1415,6 @@ impl Making<'_, '_> {
     }
 
     /// `min_by` and `max_by`: the value of the row with the `least` or the greatest of another.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -1433,18 +1445,50 @@ impl Making<'_, '_> {
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
+        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
         let value = self.kept(x, found);
+        proof_decl! { let ghost given = value; }
         let by = self.kept(y, found);
+        proof_decl! { let ghost second = by; }
         // "Rows where x or y are null are ignored": an empty list is no null.
-        let present = there_if_empty(value.again());
-        conditions.push(self.pred_at(present, at));
-        let present = there_if_empty(by.again());
-        conditions.push(self.pred_at(present, at));
+        let has_value = self.there(value.again(), at);
+        let has_by = self.there(by.again(), at);
+        proof_decl! { let ghost (first, then) = (has_value, has_by); }
+        conditions.push(has_value);
+        conditions.push(has_by);
         let dir = if least { Dir::Asc } else { Dir::Desc };
-        let order = self.order_of(vec![(by, dir)]);
-        let agg = over(&of.column, Agg::First(value, Choice::of(order)), conditions);
+        let keys = vec![(by, dir)];
+        proof! { assert(keys@ =~= seq![(second, dir)]); }
+        let order = self.order_of(keys);
+        proof_decl! { let ghost way = order; }
+        let made = Agg::First(value, Choice::of(order));
+        proof_decl! { let ghost gives = made; }
+        let agg = over(&of.column, made, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
         self.push(aggs, agg, of);
+        proof! {
+            lemma_draft_kept(aggs@.last().formal(), drawn, of.column@, gives,
+                read.push(first).push(then));
+            lemma_pushes_by(*self, found@, knows(*known), *of, n as nat, *x, *y, least, given,
+                second, way, gives, read, first, then, before, aggs@);
+        }
         None
+    }
+
+    /// Whether there is a value, an empty list being one.
+    #[verus_spec(r => ensures says_there(r, of))]
+    fn there(&self, of: Term, at: ByteSpan) -> Predicate {
+        let made = there_if_empty(of);
+        proof_decl! { let ghost bare = made.formal(); }
+        let r = self.pred_at(made, at);
+        proof! {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies (
+                p matches means::Predicate::Present(x, empty) && says_term(of.formal(), x)
+                    && empty == means::Choice::Set(true)) by {
+                lemma_dressed(r.formal(), bare, p);
+            }
+        }
+        r
     }
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
@@ -1539,8 +1583,7 @@ impl Making<'_, '_> {
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -1569,33 +1612,151 @@ impl Making<'_, '_> {
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
+        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
         let value = self.computed(x, found);
+        proof_decl! { let ghost given = value; }
         let column = numbered("$distinct", n);
         let absent = numbered("$null", n);
-        let present = self.pred_at(there_if_empty(value.again()), at);
-        let present = self.pred_at(Predicate::settle(present), at);
+        let none = self.without(value.again(), at);
+        proof_decl! { let ghost nothing = none; }
         let mut without = Vec::with_capacity(conditions.len() + 1);
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= conditions@.len(),
+                conditions@ == read,
+                without@.len() == i,
+                forall|c: int|
+                    0 <= c < i ==> (#[trigger] without@[c]).formal() == conditions@[c].formal(),
+            decreases conditions@.len() - i,
+        ))]
         while i < conditions.len() {
             without.push(conditions[i].again());
             i += 1;
         }
-        without.push(self.pred_at(Predicate::not(present), at));
-        let distinct = over(&column, Agg::Distinct(value), conditions).estimate(Some((
+        proof_decl! { let ghost again = without@; }
+        without.push(none);
+        let distinct = over(&column, Agg::Distinct(value), conditions);
+        proof_decl! { let ghost bare = distinct.formal(); }
+        let distinct = distinct.estimate(Some((
             "typical",
             Json {
                 at: 0,
-                kind: Is::Real(1.3_f64.to_bits()),
+                kind: Is::Real(TYPICAL),
             },
         )));
+        proof_decl! { let ghost whole = distinct.formal(); }
         self.push(aggs, distinct, of);
-        self.push(aggs, over(&absent, Agg::Rows, without), of);
-        let some = self.some(&absent, of);
-        let zero = self.term_at(Term::constant(Constant::Int(0)), at);
-        let one = self.term_at(Term::constant(Constant::Int(1)), at);
-        let null = self.term_at(Term::choose(vec![(some, one)], Some(zero)), at);
-        let values = self.term_at(Term::field(&column, None), at);
-        Some(self.term_at(Term::call("add", vec![values, null]), at))
+        proof_decl! { let ghost first = aggs@; }
+        let counts = over(&absent, Agg::Rows, without);
+        proof_decl! { let ghost counting = counts.formal(); }
+        self.push(aggs, counts, of);
+        let r = self.one_more(&column, &absent, of);
+        proof! {
+            lemma_estimated(bare, get(whole, "estimate"@)->0, whole, first.last().formal(), column@,
+                Agg::Distinct(given), read);
+            lemma_draft_kept(aggs@.last().formal(), counting, absent@, Agg::Rows,
+                again.push(nothing));
+            assert(conditions_are(*self, found@, again, of.when@)) by {
+                assert forall|c: int| 0 <= c < of.when@.len() implies meets(*self, found@,
+                    #[trigger] again[c], of.when@[c], false) by {
+                    assert(meets(*self, found@, read[c], of.when@[c], false));
+                    assert(again[c].formal() == read[c].formal());
+                }
+            }
+            lemma_pushes_distinct(*self, found@, knows(*known), *of, n as nat, *x, given, read,
+                again, nothing, before, first, aggs@, r);
+        }
+        Some(r)
+    }
+
+    /// Whether there is no value, an empty list being one.
+    #[verus_spec(r => ensures says_nothing(r, of))]
+    fn without(&self, of: Term, at: ByteSpan) -> Predicate {
+        let there = there_if_empty(of);
+        proof_decl! { let ghost bare = there; }
+        let placed = self.pred_at(there, at);
+        proof_decl! { let ghost inner = placed; }
+        let settled = Predicate::settle(placed);
+        proof_decl! { let ghost settles = settled; }
+        let set = self.pred_at(settled, at);
+        proof_decl! { let ghost within = set; }
+        let turned = Predicate::not(set);
+        proof_decl! { let ghost not = turned; }
+        let r = self.pred_at(turned, at);
+        proof! { lemma_says_nothing(of, bare, inner, settles, within, not, r); }
+        r
+    }
+
+    /// How many different values a column counts, and one more where another counts a null.
+    #[verus_spec(r => ensures adds_null(r, column@, absent@))]
+    fn one_more(&self, column: &str, absent: &str, of: &hunt::Agg) -> Term {
+        let at = of.at;
+        let some = self.some(absent, of);
+        proof_decl! { let ghost (naught, unit) = (Constant::Int(0), Constant::Int(1)); }
+        let constant = Term::constant(Constant::Int(0));
+        proof_decl! { let ghost bare_zero = constant; }
+        let zero = self.term_at(constant, at);
+        let constant = Term::constant(Constant::Int(1));
+        proof_decl! { let ghost bare_one = constant; }
+        let one = self.term_at(constant, at);
+        proof_decl! { let ghost (nulls, none, single) = (some, zero, one); }
+        let cases = vec![(some, one)];
+        proof_decl! { let ghost said = cases@; }
+        let choice = Term::choose(cases, Some(zero));
+        proof_decl! { let ghost chosen = choice; }
+        let null = self.term_at(choice, at);
+        let field = Term::field(column, None);
+        proof_decl! { let ghost named = field.formal(); }
+        let values = self.term_at(field, at);
+        proof_decl! { let ghost (count, beside) = (values, null); }
+        let args = vec![values, null];
+        proof_decl! { let ghost both = args@; }
+        let sum = Term::call("add", args);
+        proof_decl! { let ghost made = sum; }
+        let r = self.term_at(sum, at);
+        proof! {
+            lemma_field_read(count, named, column@);
+            assert forall|x: means::Term| #[trigger] says_term(none.formal(), x) implies (
+                x matches means::Term::Const(c) && constant_says(naught.says(), c)) by {
+                lemma_dressed_term(none.formal(), bare_zero.formal(), x);
+            }
+            assert forall|x: means::Term| #[trigger] says_term(single.formal(), x) implies (
+                x matches means::Term::Const(c) && constant_says(unit.says(), c)) by {
+                lemma_dressed_term(single.formal(), bare_one.formal(), x);
+            }
+            assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies (
+                x matches means::Term::Call(g, xs, false) && terms_say(each(both), xs)
+                    && g == means::Function::Add) by {
+                lemma_add_named(each(both), x->Call_0);
+            }
+            assert forall|w: World, here: Scope|
+                #![trigger worth(w, r, here, one_more(w, one(cell(here.row, column@)),
+                    one(cell(here.row, absent@))))]
+                one(cell(here.row, absent@)) is Int && one(cell(here.row, absent@))->Int_0 >= 0
+            implies worth(w, r, here, one_more(w, one(cell(here.row, column@)),
+                one(cell(here.row, absent@)))) by {
+                let (v, c) = (one(cell(here.row, column@)), one(cell(here.row, absent@)));
+                let above = counted_above(c);
+                let more = Means::Int(if above { 1 } else { 0 });
+                assert(true_when(w, nulls, here, above));
+                lemma_constant_worth(w, naught, none, here);
+                lemma_constant_worth(w, unit, single, here);
+                lemma_chosen_worth(w, chosen, said, none, here, above, Means::Int(1),
+                    Means::Int(0), more);
+                lemma_dressed_worth(w, beside, chosen, here, more);
+                assert(worth(w, count, here, v));
+                let values = seq![v, more];
+                assert forall|i: int| 0 <= i < both.len() implies worth(w, #[trigger] both[i], here,
+                    values[i]) by {
+                    assert(i == 0 || i == 1);
+                }
+                lemma_core(w.env, means::Function::Add, means::Function::Add, values);
+                lemma_called_worth(w, r, made, both, means::Function::Add, here, values,
+                    one_more(w, v, c));
+            }
+        }
+        r
     }
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
@@ -1663,9 +1824,6 @@ impl Making<'_, '_> {
     }
 
     /// `first` or `last` where no `sort` before sets an order: a box.
-    // unproved(pending #5731): what a box term gives is not said; and of a `sort` with no key,
-    // which only a query with errors has, the meaning says what a box need not give
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             of.gives is First || of.gives is Last,
@@ -1675,7 +1833,17 @@ impl Making<'_, '_> {
                     *self, terms, k, *of, n, Seq::empty(), before, before, Some(r)),
     )]
     fn unordered_end(&self, of: &hunt::Agg, name: &str) -> Term {
-        self.box_term(name, Why::Closed, of.at)
+        let r = self.box_term(name, Why::Closed, of.at);
+        proof! {
+            assert forall|terms: Seq<Term>, k: Knows, n: nat, before: Seq<Aggregate>|
+                (!k.sorted || k.keys == Ordering::By(Seq::empty())) implies #[trigger] pushes(
+                    *self, terms, k, *of, n, Seq::empty(), before, before, Some(r)) by {
+                assert(before.take(before.len() as int) =~= before);
+                assert(before.skip(before.len() as int) =~= Seq::empty());
+                lemma_drafted_box(names_of(*self), hunting(*self), terms, k, *of, n, r);
+            }
+        }
+        r
     }
 
     /// `first` or `last` in the order of the table.
@@ -1727,14 +1895,13 @@ impl Making<'_, '_> {
         proof_decl! { let ghost whole = agg.formal(); }
         self.push(aggs, agg, of);
         proof! {
-            lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !first, taken, by,
-                gives, by.formal(), read, why, drawn, whole, before, aggs@);
+            lemma_stands_by(*self, by, knows(*known));
+            lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !first, false, taken,
+                by, gives, by.formal(), read, why, drawn, whole, before, aggs@);
         }
     }
 
     /// `oldest` and `newest`, by the events' time.
-    // unproved(pending #5731): nothing here says that every row has a `$time`
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -1764,21 +1931,47 @@ impl Making<'_, '_> {
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
+        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
         // They read the events' time, which a table no longer has, nor one that
         // `columns` made.
         if known.capped || known.fresh {
             let name = if oldest { "oldest" } else { "newest" };
-            return Some(self.box_term(name, Why::Closed, at));
+            let made = self.box_term(name, Why::Closed, at);
+            proof! {
+                lemma_drafted_box(names_of(*self), hunting(*self), found@, knows(*known), *of,
+                    n as nat, made);
+                assert(aggs@.take(aggs@.len() as int) =~= aggs@);
+                assert(aggs@.skip(aggs@.len() as int) =~= Seq::empty());
+            }
+            return Some(made);
         }
-        let time = self.term_at(Term::field("$time", None), at);
-        let order = self.order_of(vec![(time, Dir::Asc)]);
+        let field = Term::field("$time", None);
+        proof_decl! { let ghost named = field.formal(); }
+        let time = self.term_at(field, at);
+        proof_decl! { let ghost clock = time; }
+        let keys = vec![(time, Dir::Asc)];
+        proof! {
+            lemma_field_read(clock, named, "$time"@);
+            assert(keys@ =~= seq![(clock, Dir::Asc)]);
+        }
+        let order = self.order_of(keys);
+        proof_decl! { let ghost by = order; }
         let value = self.kept(x, found);
+        proof_decl! { let ghost taken = value; }
         let made = self.end(value, order, oldest);
+        proof_decl! { let ghost gives = made; }
         // No page says whether a null is a first or last value.
         let why = self.session.unknown("null-as-end");
-        let agg = over(&of.column, made, conditions)
-            .with("skip_missing", Choice::open(&why, true, false));
+        let agg = over(&of.column, made, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        let agg = agg.with("skip_missing", Choice::open(&why, true, false));
+        proof_decl! { let ghost whole = agg.formal(); }
         self.push(aggs, agg, of);
+        proof! {
+            lemma_stands_in_time(*self, by, clock, knows(*known));
+            lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !oldest, true, taken,
+                by, gives, by.formal(), read, why, drawn, whole, before, aggs@);
+        }
         None
     }
 

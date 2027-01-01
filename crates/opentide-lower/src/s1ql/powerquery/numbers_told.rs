@@ -515,7 +515,13 @@ pub proof fn lemma_told_set(
         assert(plain(there));
         assert(is_read(set[0].1));
         assert(worth(w, set[0].1, there, value_at(row, set[0].0@)));
-        assert(worth(w, value, there, g));
+        assert(there.row == row);
+        assert(worth(
+            w,
+            value,
+            there,
+            value_of_part(hunted(ground(w), of), x, found, computed)(there.row),
+        ));
         lemma_fed_row(w, value, row, n, g);
         lemma_one_is_settled(cell(row, column));
         let u = one(cell(row, column));
@@ -578,7 +584,7 @@ pub proof fn lemma_told_greatest(
 }
 
 /// A filter by two conditions leaves something where one of what the first leaves meets the other.
-proof fn lemma_some_left(of: Seq<int>, a: spec_fn(int) -> bool, b: spec_fn(int) -> bool, both: spec_fn(int) -> bool)
+pub proof fn lemma_some_left(of: Seq<int>, a: spec_fn(int) -> bool, b: spec_fn(int) -> bool, both: spec_fn(int) -> bool)
     requires
         forall|i: int| #[trigger] of.contains(i) ==> both(i) == (a(i) && b(i)),
     ensures
@@ -1178,6 +1184,58 @@ pub open spec fn set_once(
     )
 }
 
+/// A term of what is computed with is the value of a part.
+proof fn lemma_part_computed(names: Names, of: Hunting, terms: Seq<Term>, value: Term, x: Part)
+    requires
+        super::flows::reads_written(x),
+        tells_part(names, of, terms, value, x, true),
+    ensures
+        says_written(names, of, terms, value),
+{
+    assert forall|w: World, here: Scope, found: Seq<Value>|
+        carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found)
+            implies #[trigger] worth(
+        w,
+        value,
+        here,
+        super::super::meaning::value(on(hunted(ground(w), of), here.row, found), x),
+    ) by {
+        assert(worth(
+            w,
+            value,
+            here,
+            value_of_part(hunted(ground(w), of), x, found, true)(here.row),
+        ));
+    }
+    assert(super::group_told::is_computed(names, of, terms, value, x));
+}
+
+/// And so is one of what is only copied.
+proof fn lemma_part_kept(names: Names, of: Hunting, terms: Seq<Term>, value: Term, x: Part)
+    requires
+        super::flows::reads_written(x),
+        tells_part(names, of, terms, value, x, false),
+    ensures
+        says_written(names, of, terms, value),
+{
+    assert forall|w: World, here: Scope, found: Seq<Value>|
+        carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found)
+            implies #[trigger] worth(
+        w,
+        value,
+        here,
+        super::super::meaning::kept(on(hunted(ground(w), of), here.row, found), x),
+    ) by {
+        assert(worth(
+            w,
+            value,
+            here,
+            value_of_part(hunted(ground(w), of), x, found, false)(here.row),
+        ));
+    }
+    assert(super::group_told::is_kept(names, of, terms, value, x));
+}
+
 /// What `once` sets is so.
 pub(in crate::s1ql) proof fn lemma_set_once(
     names: Names,
@@ -1199,11 +1257,10 @@ pub(in crate::s1ql) proof fn lemma_set_once(
 {
     if set.len() == 1 {
         if computed {
-            assert(super::group_told::is_computed(names, of, terms, value, x));
+            lemma_part_computed(names, of, terms, value, x);
         } else {
-            assert(super::group_told::is_kept(names, of, terms, value, x));
+            lemma_part_kept(names, of, terms, value, x);
         }
-        assert(says_written(names, of, terms, set[0].1));
     }
 }
 

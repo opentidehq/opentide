@@ -70,7 +70,7 @@ proof fn lemma_same_filter(of: Seq<int>, f: spec_fn(int) -> bool, g: spec_fn(int
 
 /// Where each that is read is a row of the table, and the values of the meaning are those of the
 /// rows.
-proof fn lemma_read(
+pub proof fn lemma_read(
     s: Hunted,
     k: Knows,
     when: Seq<Part>,

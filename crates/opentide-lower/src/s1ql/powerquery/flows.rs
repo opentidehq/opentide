@@ -1210,6 +1210,11 @@ pub(in crate::s1ql) open spec fn session_of<'q>(me: Making<'_, 'q>) -> Session<'
     *me.session
 }
 
+/// The language that the session of a lowering speaks.
+pub(in crate::s1ql) open spec fn speaks_of(me: Making<'_, '_>) -> Text {
+    me.session.speaks()
+}
+
 /// The plans that it has names for.
 pub(in crate::s1ql) open spec fn names_of(me: Making<'_, '_>) -> Names {
     names(session_of(me))

@@ -2,7 +2,7 @@
 //! picks one value in that order, of which [`lemma_said_end`] says what [`drafted`] does.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_s1ql::hunt::{self, Gives};
+use opentide_s1ql::hunt;
 use opentide_s1ql::reading::Part;
 use opentide_semantics::canonical::{get, has_key};
 use opentide_semantics::env::{Env, Scope, taken};
@@ -10,19 +10,22 @@ use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value};
-use opentide_semantics::words::Word;
+use opentide_semantics::value::{Record, Text, Value, one};
+use opentide_semantics::words::{Dir, Word};
 use vstd::prelude::*;
 
 use super::agg_picked_told::picks;
 use super::agg_numbers_told::{is_draft, lemma_where};
 use super::flows::{
-    self, Knows, Ordering, carries, found_at, gives_kept, hunted, hunting, names_of, orders, plain,
-    rank_of,
+    self, Knows, carries, found_at, gives_kept, hunted, hunting, names_of, orders, plain,
 };
 use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
-use super::meaning::second;
-use super::said_told::{any_row, copied, end_rank, lemma_said_end, met};
+use super::meaning::groups::time_ways;
+use super::meaning::{cell, second};
+use super::order_told::{asked_ways, reads_column};
+use super::said_told::{
+    any_row, copied, end_rank, end_ways, lemma_said_end, met, takes_end,
+};
 use super::{Making, meaning};
 use crate::form::{Agg, Aggregate, Order, Predicate, Term, Unknown, Value as _};
 use crate::made::nodes::{
@@ -31,6 +34,7 @@ use crate::made::nodes::{
 };
 use crate::made::{dressed, lemma_absent, lemma_there, open_json, put_in, says, says_term};
 use crate::told::plans::ground;
+use crate::told::rows::directions;
 use crate::told::worth;
 
 verus! {
@@ -176,8 +180,193 @@ proof fn lemma_end_reads(
     }));
 }
 
-/// The one aggregate that a `first` or a `last` in the order of a table puts is what [`drafted`]
-/// says.
+/// Whether the option on a null at an end is read as the meaning takes it.
+proof fn lemma_end_skips(w: World, me: Making<'_, '_>, why: Unknown, m: means::Aggregate)
+    requires
+        carries(w, names_of(me)),
+        why.name() == me.session.speaks() + seq![':'] + "null-as-end"@,
+        form::option::<bool>(
+            open_json(
+                why,
+                formal::Json::List(seq![formal::Json::Bool(true), formal::Json::Bool(false)]),
+            ),
+        ) == Some(m.skip_missing),
+    ensures
+        taken(w.env, m.skip_missing) == !second(hunted(ground(w), hunting(me)), "null-as-end"@),
+{
+    let s = hunted(ground(w), hunting(me));
+    assert((names_of(me).given)(ground(w)));
+    assert(me.session.speaks() == "powerquery"@);
+    reveal_strlit("powerquery");
+    reveal_strlit("null-as-end");
+    reveal_strlit("powerquery:null-as-end");
+    reveal_strlit("powerquery:");
+    assert(why.name() =~= "powerquery:"@ + "null-as-end"@);
+    lemma_open_bool(why, true, false, m.skip_missing);
+}
+
+/// The conditions of an aggregate are read as the rows that meet them.
+#[verifier::spinoff_prover]
+pub(in crate::s1ql) proof fn lemma_read_where(
+    w: World,
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    conditions: Seq<Predicate>,
+    agg: hunt::Agg,
+    found: Seq<Value>,
+    j: formal::Json,
+    m: means::Aggregate,
+)
+    requires
+        carries(w, names_of(me)),
+        found_at(w, terms, found),
+        conditions_are(me, terms, conditions, agg.when@),
+        super::agg_numbers_told::where_is(j, conditions),
+        match get(j, "where"@) {
+            Some(v) => m.condition matches Some(c) && says(v, c),
+            None => m.condition is None,
+        },
+    ensures
+        ({
+            let only = met(hunted(ground(w), hunting(me)), agg.when@, found);
+            match m.condition {
+                Some(c) => forall|here: Scope|
+                    plain(here) && any_row()(here.row) ==> #[trigger] crate::told::tells(
+                        w,
+                        c,
+                        here,
+                        only(here.row),
+                    ),
+                None => forall|row: Record| any_row()(row) ==> #[trigger] only(row),
+            }
+        }),
+{
+    let s = hunted(ground(w), hunting(me));
+    let only = met(s, agg.when@, found);
+    let hold = |i: int, row: Record|
+        super::super::meaning::holds(meaning::on(s, row, found), agg.when@[i], false);
+    assert forall|i: int, here: Scope|
+        0 <= i < conditions.len() && plain(here) && any_row()(here.row) implies #[trigger] crate::told::true_when(
+        w,
+        conditions[i],
+        here,
+        hold(i, here.row),
+    ) by {
+        assert(flows::meets(me, terms, conditions[i], agg.when@[i], false));
+        assert(crate::told::true_when(
+            w,
+            conditions[i],
+            here,
+            super::super::meaning::holds(
+                meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+                agg.when@[i],
+                false,
+            ),
+        ));
+    }
+    assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
+        0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
+        if only(row) {
+            assert forall|i: int| 0 <= i < conditions.len() implies #[trigger] hold(i, row) by {
+                assert(super::super::meaning::holds(
+                    meaning::on(s, row, found),
+                    agg.when@[i],
+                    false,
+                ));
+            }
+        }
+        if forall|i: int| 0 <= i < conditions.len() ==> #[trigger] hold(i, row) {
+            assert forall|i: int| 0 <= i < agg.when@.len() implies super::super::meaning::holds(
+                meaning::on(s, row, found),
+                #[trigger] agg.when@[i],
+                false,
+            ) by {
+                assert(hold(i, row));
+            }
+        }
+    }
+    lemma_where(w, j, conditions, m, hold, any_row(), only);
+}
+
+/// Whether an order is that of the table, or with `timed` that of the events' time: each key is read
+/// as the value that a row stands by.
+pub(in crate::s1ql) open spec fn stands_by(
+    me: Making<'_, '_>,
+    order: Order,
+    k: Knows,
+    timed: bool,
+) -> bool {
+    &&& forall|w: World, here: Scope, i: int|
+        carries(w, names_of(me)) && 0 <= i < order.0@.len() ==> #[trigger] worth(
+            w,
+            order.0@[i].0,
+            here,
+            end_rank(hunted(ground(w), hunting(me)), k, timed)(here.row)[i],
+        )
+    &&& forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
+        #![trigger carries(w, names_of(me)), crate::made::nodes::says_order(order.formal(), o)]
+        carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o) ==> (
+        o matches means::Choice::Set(keys) && directions(w.env, keys) == end_ways(
+            hunted(ground(w), hunting(me)),
+            k,
+            timed,
+        ))
+}
+
+/// The order of a table is one.
+pub(in crate::s1ql) proof fn lemma_stands_by(me: Making<'_, '_>, order: Order, k: Knows)
+    requires
+        orders(order, names_of(me), hunting(me), k),
+    ensures
+        stands_by(me, order, k, false),
+{
+}
+
+/// The order of the events' time is one: `order_of` the column that holds it.
+pub(in crate::s1ql) proof fn lemma_stands_in_time(
+    me: Making<'_, '_>,
+    order: Order,
+    time: Term,
+    k: Knows,
+)
+    requires
+        reads_column(time, "$time"@),
+        order.0@.len() == 1,
+        order.0@[0].0 == time,
+        forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
+            #![trigger carries(w, names_of(me)), crate::made::nodes::says_order(order.formal(), o)]
+            carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o) ==> (
+            o matches means::Choice::Set(keys) && directions(w.env, keys) == asked_ways(
+                hunted(ground(w), hunting(me)),
+                seq![(time, Dir::Asc)],
+            )),
+    ensures
+        stands_by(me, order, k, true),
+{
+    assert forall|w: World, here: Scope, i: int|
+        carries(w, names_of(me)) && 0 <= i < order.0@.len() implies #[trigger] worth(
+        w,
+        order.0@[i].0,
+        here,
+        end_rank(hunted(ground(w), hunting(me)), k, true)(here.row)[i],
+    ) by {
+        assert(worth(w, time, here, one(cell(here.row, "$time"@))));
+    }
+    assert forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
+        #![trigger carries(w, names_of(me)), crate::made::nodes::says_order(order.formal(), o)]
+        carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o) implies (
+    o matches means::Choice::Set(keys) && directions(w.env, keys) == end_ways(
+        hunted(ground(w), hunting(me)),
+        k,
+        true,
+    )) by {
+        let s = hunted(ground(w), hunting(me));
+        assert(asked_ways(s, seq![(time, Dir::Asc)]) =~= time_ways(s));
+    }
+}
+
+/// The one aggregate that a `first` or a `last` in the order of a table, and an `oldest` or a
+/// `newest`, puts is what [`drafted`] says.
 #[verifier::spinoff_prover]
 pub(in crate::s1ql) proof fn lemma_pushes_end(
     me: Making<'_, '_>,
@@ -187,6 +376,7 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
     n: nat,
     x: Part,
     last: bool,
+    timed: bool,
     value: Term,
     order: Order,
     of: Agg,
@@ -199,15 +389,10 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
     after: Seq<Aggregate>,
 )
     requires
-        agg.gives == (if last {
-            Gives::Last(x)
-        } else {
-            Gives::First(x)
-        }),
+        takes_end(agg.gives, x, last, timed),
         conditions_are(me, terms, conditions, agg.when@),
         gives_kept(me, terms, value, x),
-        k.sorted,
-        orders(order, names_of(me), hunting(me), k),
+        stands_by(me, order, k, timed),
         if last {
             of matches Agg::Last(v, c) && v == value && c.formal() == order.formal()
         } else {
@@ -271,67 +456,15 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
             skips,
             m,
         );
-        assert((names_of(me).given)(ground(w)));
-        assert(me.session.speaks() == "powerquery"@);
-        reveal_strlit("powerquery");
-        reveal_strlit("null-as-end");
-        reveal_strlit("powerquery:null-as-end");
-        reveal_strlit("powerquery:");
-        assert(why.name() =~= "powerquery:"@ + "null-as-end"@);
-        lemma_open_bool(why, true, false, m.skip_missing);
-        assert(taken(w.env, m.skip_missing) == !second(s, "null-as-end"@));
+        lemma_end_skips(w, me, why, m);
         let o = m.order->Some_0;
         assert(carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o));
         lemma_order(order, o);
         let keys = o->Set_0;
-        let by = k.keys->By_0;
-        let spot = end_rank(s, k, false);
+        let spot = end_rank(s, k, timed);
         let only = met(s, agg.when@, found);
         let val = copied(s, found, x);
-        let hold = |i: int, row: Record|
-            super::super::meaning::holds(meaning::on(s, row, found), agg.when@[i], false);
-        assert forall|i: int, here: Scope|
-            0 <= i < conditions.len() && plain(here) && any_row()(here.row) implies #[trigger] crate::told::true_when(
-            w,
-            conditions[i],
-            here,
-            hold(i, here.row),
-        ) by {
-            assert(found_at(w, terms, found));
-            assert(flows::meets(me, terms, conditions[i], agg.when@[i], false));
-            assert(crate::told::true_when(
-                w,
-                conditions[i],
-                here,
-                super::super::meaning::holds(
-                    meaning::on(hunted(ground(w), hunting(me)), here.row, found),
-                    agg.when@[i],
-                    false,
-                ),
-            ));
-        }
-        assert forall|row: Record| #[trigger] only(row) <==> forall|i: int|
-            0 <= i < conditions.len() ==> #[trigger] hold(i, row) by {
-            if only(row) {
-                assert forall|i: int| 0 <= i < conditions.len() implies #[trigger] hold(i, row) by {
-                    assert(super::super::meaning::holds(
-                        meaning::on(s, row, found),
-                        agg.when@[i],
-                        false,
-                    ));
-                }
-            }
-            if forall|i: int| 0 <= i < conditions.len() ==> #[trigger] hold(i, row) {
-                assert forall|i: int| 0 <= i < agg.when@.len() implies super::super::meaning::holds(
-                    meaning::on(s, row, found),
-                    #[trigger] agg.when@[i],
-                    false,
-                ) by {
-                    assert(hold(i, row));
-                }
-            }
-        }
-        lemma_where(w, j0, conditions, m, hold, any_row(), only);
+        lemma_read_where(w, me, terms, conditions, agg, found, j0, m);
         let e = m.of->Some_0;
         assert forall|here: Scope| plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
             w,
@@ -360,10 +493,10 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
             let there = here.element(0, "value"@, v);
             assert(there.row == here.row);
             lemma_order_key(order.0@[i], keys[i]);
-            assert(worth(w, order.0@[i].0, there, rank_of(s, k, there.row)[i]));
+            assert(worth(w, order.0@[i].0, there, spot(there.row)[i]));
         }
         assert(picks(w, m, keys, val, only, spot, any_row()));
-        lemma_said_end(w, s, k, agg, found, m, keys, x, last, false);
+        lemma_said_end(w, s, k, agg, found, m, keys, x, last, timed);
         assert(ms =~= seq![m]);
         assert(aggs_named(ms) =~= seq![agg.column@]);
         assert(aggs_named(ms)[0] == agg.column@);

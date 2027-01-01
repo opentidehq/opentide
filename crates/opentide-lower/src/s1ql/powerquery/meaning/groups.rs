@@ -132,6 +132,17 @@ pub open spec fn copied_at(
     Seq::new(rows.len(), |k: int| one(kept(on(s, wide.rows[rows[k]].cols, found), of)))
 }
 
+/// The same as it is, a list of one being a list.
+pub open spec fn as_it_is(
+    s: Hunted,
+    found: Seq<Value>,
+    wide: Flow,
+    rows: Seq<int>,
+    of: Part,
+) -> Seq<Value> {
+    Seq::new(rows.len(), |k: int| kept(on(s, wide.rows[rows[k]].cols, found), of))
+}
+
 // ---- The numbers
 /// Whether an expression surely gives a number or null: a field that SentinelOne publishes as a
 /// number or a time ("the fields SentinelOne publishes have types"), or what is computed of such.
@@ -277,7 +288,7 @@ pub open spec fn with_null(s: Hunted, read: Seq<Value>, without: Value, v: Value
         s.env,
         means::Function::Add,
         seq![
-            without,
+            one(without),
             Value::Int(
                 if null {
                     1
@@ -402,8 +413,8 @@ pub open spec fn time_ways(s: Hunted) -> Seq<(Dir, Place)> {
     seq![(Dir::Asc, null_place(s, Dir::Asc))]
 }
 
-/// Whether a row has a value of both: "rows with a null of either left out". An empty list is no
-/// null.
+/// Whether a row has a value of both: "rows with a null of either left out". A list is no null, also
+/// an empty one.
 pub open spec fn has_both(a: Value, b: Value) -> bool {
     !(a is Missing) && !(b is Missing)
 }
@@ -415,7 +426,8 @@ pub open spec fn is_sized(v: Value) -> bool {
 
 /// "the value of the row with the least or greatest second argument, rows with a null of
 /// either left out"; of rows that tie, any. "If y is not numeric, the result is an unspecified value
-/// of x": that of any of these rows.
+/// of x": that of any of these rows. `by` is the second argument as it is, which is compared as the
+/// value of a list of one.
 pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Value) -> bool {
     if forall|i: int| 0 <= i < read.len() ==> !has_both(#[trigger] read[i], by[i]) {
         v is Missing
@@ -424,7 +436,7 @@ pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Valu
             0 <= i < read.len() && v == #[trigger] read[i] && has_both(read[i], by[i])
                 && forall|j: int|
                 0 <= j < read.len() && has_both(#[trigger] read[j], by[j]) && all_sized(read, by)
-                    ==> keys(key(by[j]), key(by[i])) != if greatest {
+                    ==> keys(key(one(by[j])), key(one(by[i]))) != if greatest {
                     Order::After
                 } else {
                     Order::Before
@@ -434,7 +446,7 @@ pub open spec fn by_of(read: Seq<Value>, by: Seq<Value>, greatest: bool, v: Valu
 
 /// Whether the second argument is a number, or a time, on each row that counts.
 pub open spec fn all_sized(read: Seq<Value>, by: Seq<Value>) -> bool {
-    forall|i: int| 0 <= i < read.len() && has_both(#[trigger] read[i], by[i]) ==> is_sized(by[i])
+    forall|i: int| 0 <= i < read.len() && has_both(#[trigger] read[i], by[i]) ==> is_sized(one(by[i]))
 }
 
 /// Whether an aggregate of the rows with these numbers may give `v`.
@@ -518,13 +530,13 @@ pub open spec fn gives(
         ),
         Gives::MinBy(x, y) => by_of(
             copied_at(s, found, wide, rows, x),
-            copied_at(s, found, wide, rows, y),
+            as_it_is(s, found, wide, rows, y),
             false,
             v,
         ),
         Gives::MaxBy(x, y) => by_of(
             copied_at(s, found, wide, rows, x),
-            copied_at(s, found, wide, rows, y),
+            as_it_is(s, found, wide, rows, y),
             true,
             v,
         ),
