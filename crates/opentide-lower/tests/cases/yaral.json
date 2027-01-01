@@ -3517,6 +3517,42 @@
   ]
  },
  {
+  "name": "not a count of none asks for the event",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $a.principal.hostname = $h\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    $a and not #b = 0\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "hand",
+  "source": "By hand: `!$var` is `#var = 0` (condition syntax), so `not #b = 0` is `#b > 0`, which asks for a `$b`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
   "name": "one event of two copies counts once",
   "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $e.principal.ip != \"\"\n  match:\n    $h by 1h\n  condition:\n    #e > 1\n}",
   "covers": [
