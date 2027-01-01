@@ -4,8 +4,9 @@
 //! A call is lowered by what its row says: a term or a test (`filled`), code
 //! (`coded`), or a box. What is proved is the call of a function whose row is a
 //! box, of those whose row is a term or a test that [`row_called`] names (`COALESCE` among
-//! them), and of `CEIL`,
-//! `FLOOR` and `ROUND` ([`rounding_proved`]). [`call_pending`] is every other.
+//! them, and the conversions, also as casts), of `CEIL`, `FLOOR` and `ROUND` ([`rounding_proved`]), and of the functions of
+//! code that [`coded_called`] names, where the engine that is asked for one answers what
+//! the meaning says ([`agrees_coded`]). [`call_pending`] is every other.
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -69,17 +70,48 @@ pub open spec fn plain_operator(name: Text) -> bool {
 /// row says, and one value, but for those of [`takes_lists`], which give one where no
 /// argument is a list.
 pub open spec fn row_called(name: Text, args: nat) -> bool {
+    ||| args == 1 && converts(name)
     ||| args == 1 && (name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@
         || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "log10"@ || name
         == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
         == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
         || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@ || name == "to_lower"@
-        || name == "to_upper"@ || narrows(name))
+        || name == "to_upper"@ || name == "mv_dedupe"@ || narrows(name))
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
         || name == "right"@ || name == "clamp_max"@ || name == "clamp_min"@ || name == "mv_append"@
+        || name == "split"@ || name == "mv_intersection"@ || name == "mv_difference"@
         || test_called(name))
     ||| args == 3 && name == "clamp"@
     ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
+}
+
+/// The conversions whose row maps each value of a list: `TO_INTEGER(x)`, `x::integer`.
+pub open spec fn converts(name: Text) -> bool {
+    name == "to_string"@ || name == "to_text"@ || name == "to_version"@ || name == "to_long"@
+        || name == "to_integer"@ || name == "to_unsigned_long"@ || name == "to_double"@ || name
+        == "to_boolean"@ || name == "to_ip"@ || name == "to_datetime"@
+}
+
+/// The conversions that count a date from 1970 by code of their own, which is not proved.
+pub open spec fn counts_dates(name: Text) -> bool {
+    name == "to_long"@ || name == "to_double"@
+}
+
+/// The functions of [`row_called`] whose row gives a list for one value too, or for none:
+/// a column holds the value or null ([`super::settled::settled`]).
+pub open spec fn makes_lists(name: Text) -> bool {
+    converts(name) || lists_some(name)
+}
+
+/// The functions of [`row_called`] that give some values of a list, or the pieces of a text.
+pub open spec fn lists_some(name: Text) -> bool {
+    name == "split"@ || name == "mv_dedupe"@ || name == "mv_intersection"@ || name
+        == "mv_difference"@
+}
+
+/// The functions of [`row_called`] that may give a list of no list.
+pub open spec fn never_one(name: Text) -> bool {
+    name == "mv_append"@ || lists_some(name)
 }
 
 /// The functions of [`row_called`] whose row is a test, each of two arguments.
@@ -89,9 +121,9 @@ pub open spec fn test_called(name: Text) -> bool {
 }
 
 /// The functions of [`row_called`] that give a list of a list: `COALESCE` whole, and the
-/// casings each of it.
+/// casings and the conversions each of it.
 pub open spec fn takes_lists(name: Text) -> bool {
-    name == "coalesce"@ || name == "to_lower"@ || name == "to_upper"@
+    name == "coalesce"@ || name == "to_lower"@ || name == "to_upper"@ || converts(name)
 }
 
 /// The functions of [`row_called`] whose value is of the type of the call: numbers of a
@@ -109,7 +141,7 @@ pub open spec fn narrows(name: Text) -> bool {
 /// The functions of [`row_called`] whose type is their arguments', `null` where each is.
 #[verifier::opaque]
 pub open spec fn typed_as_given(name: Text) -> bool {
-    cast_whole(name) || narrows(name) || name == "mv_append"@
+    cast_whole(name) || narrows(name) || (never_one(name) && name != "split"@)
 }
 
 /// The type of a call of [`row_called`] whose row says it gives this, of arguments of these
@@ -127,7 +159,7 @@ pub(super) open spec fn row_type(name: Text, gives: Text, types: Seq<Ty>) -> Ty 
 pub(super) open spec fn plain_function(name: Text) -> bool {
     row_for(name) matches Some(e) && {
         let t = meaning::row_of("function"@, name);
-        &&& if test_called(name) {
+        &&& if test_called(name) || name == "cidr_match"@ {
             &&& e.lowers == LowersSays::Test(t)
             &&& meaning::row_is_test("function"@, name)
             &&& tidy_test(t)
@@ -160,30 +192,63 @@ pub open spec fn after_row(name: Text, ty: Ty, v: Value) -> Value {
     }
 }
 
-/// What the proof of such a call takes of the values it is asked for: the row gives no
+/// Whether `x::type` is one of [`converts`]. (`TO_TEXT` has no such type.)
+pub open spec fn cast_converts(to: Text) -> bool {
+    converts(meaning::cast_function(to)) && to != "text"@
+}
+
+/// What the proof of a call or a cast takes of the values it is asked for, `ty` its type and
+/// `first` its first argument's: the row gives no
 /// list of values that are none, or no list at all but for [`takes_lists`], nor a list of
 /// one or of none, which a column would hold as that value or as null; one of [`cast_whole`] of
 /// a `double` gives a number or none, and no list, which the lowering reads too (`widened`)
 /// and the proof does not; one of [`narrows`] of an `integer` gives a whole number or none;
 /// and the engine asked for the function itself, where the row's
-/// expression is too large to be written, answers what the call gives.
+/// expression is too large to be written, answers what the call gives. One of
+/// [`makes_lists`] gives a list of values that are there and no lists, or nothing, which it
+/// does of nothing, and what a column holds of it is what is said above; and one of [`counts_dates`] is not of a date.
+pub(super) open spec fn row_agrees(
+    q: Asked,
+    name: Text,
+    ty: Ty,
+    first: Ty,
+    values: Seq<Value>,
+) -> bool {
+    let given = meaning::by_row(q.env, q.own, q.now, "function"@, name, values);
+    let held = meaning::held(given);
+    &&& never_one(name) || (takes_lists(name) && exists|i: int|
+        0 <= i < values.len() && (#[trigger] values[i] is List)) || !(held is List)
+    &&& if makes_lists(name) {
+        super::settled::plain_items(given) && (values[0] is Missing ==> given is Missing)
+    } else {
+        held == given
+    }
+    &&& counts_dates(name) ==> !(first is Time)
+    &&& narrows(name) && ty is Int ==> given is Int || given is Missing
+    &&& cast_whole(name) && ty is Double ==> scalar_number(given)
+    &&& answer(q.env, meaning::upper(name), values) == after_row(name, ty, held)
+}
+
+/// [`row_agrees`] of an expression that is such a call or cast.
 #[verifier::opaque]
 pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
-    of.says matches Says::Call(c) ==> (row_called(c.name@, c.args@.len()) ==> {
-        let values = meaning::values_to(q, of, c.args@.len());
-        let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
-        &&& c.name@ == "mv_append"@ || (takes_lists(c.name@) && exists|i: int|
-            0 <= i < values.len() && (#[trigger] values[i] is List)) || !(given is List)
-        &&& meaning::held(given) == given
-        &&& narrows(c.name@) && meaning::type_of(q.cols, of) is Int ==> given is Int
-            || given is Missing
-        &&& cast_whole(c.name@) && meaning::type_of(q.cols, of) is Double ==> scalar_number(given)
-        &&& answer(q.env, meaning::upper(c.name@), values) == after_row(
+    match of.says {
+        Says::Call(c) => row_called(c.name@, c.args@.len()) ==> row_agrees(
+            q,
             c.name@,
             meaning::type_of(q.cols, of),
-            given,
-        )
-    })
+            meaning::type_of(q.cols, c.args@[0]),
+            meaning::values_to(q, of, c.args@.len()),
+        ),
+        Says::Cast(x, to) => cast_converts(to@) ==> row_agrees(
+            q,
+            meaning::cast_function(to@),
+            meaning::type_of(q.cols, of),
+            meaning::type_of(q.cols, *x),
+            seq![meaning::value(q, *x)],
+        ),
+        _ => true,
+    }
 }
 
 /// Whether a call by this name with so many arguments is a rounding: `CEIL(x)`,
@@ -268,6 +333,53 @@ pub open spec fn coded_name(name: Text) -> bool {
         == "earliest"@ || name == "latest"@ || name == "weighted_avg"@
 }
 
+/// The functions of code whose type is one, whatever they are given.
+pub open spec fn code_type(name: Text) -> Option<Ty> {
+    if name == "substring"@ || name == "replace"@ || name == "hash"@ || name == "date_format"@
+        || name == "day_name"@ || name == "month_name"@ {
+        Some(Ty::Text)
+    } else if name == "locate"@ || name == "date_diff"@ {
+        Some(Ty::Int)
+    } else if name == "date_extract"@ {
+        Some(Ty::Long)
+    } else if name == "date_parse"@ {
+        Some(Ty::Time)
+    } else if name == "log"@ {
+        Some(Ty::Double)
+    } else {
+        None
+    }
+}
+
+/// The functions of code that never ask the engine of a call that has an argument.
+pub open spec fn always_coded(name: Text) -> bool {
+    name == "case"@ || name == "greatest"@ || name == "least"@ || name == "mv_union"@
+}
+
+/// The functions of code whose type is that of an argument.
+pub open spec fn typed_by_one(name: Text, args: nat) -> bool {
+    ||| always_coded(name)
+    ||| args <= 2 && name == "mv_sort"@
+    ||| args == 3 && name == "mv_slice"@
+    ||| args == 2 && (name == "date_trunc"@ || name == "bucket"@)
+}
+
+/// The calls of a function of code that are proved ([`super::expr::Lower::coded`]).
+pub open spec fn coded_called(name: Text, args: nat) -> bool {
+    args > 0 && (code_type(name) is Some || typed_by_one(name, args))
+}
+
+/// What the proof of such a call takes of the engine: asked for the function itself, where
+/// the query does not write what the code needs (`SUBSTRING(s, n)`), it answers what the
+/// call gives. As for a rounding ([`agrees_rounding`]), an answer goes by the values and
+/// not by their types.
+#[verifier::opaque]
+pub(super) open spec fn agrees_coded(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (coded_called(c.name@, c.args@.len()) && c.name@ != "case"@
+        ==> answer(q.env, meaning::upper(c.name@), meaning::values_to(q, of, c.args@.len()))
+        == meaning::value(q, of))
+}
+
 /// The functions of a box whose type is the one of their first argument that has
 /// a type, which the row's `gives` cannot say.
 pub open spec fn typed_by_arguments(name: Text) -> bool {
@@ -327,6 +439,19 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
             0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
     }
     ||| rounding_proved(name, args)
+    ||| {
+        &&& super::networks::asks_networks(name, args.len())
+        &&& forall|i: int| 0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+    }
+    ||| {
+        &&& coded_called(name, args.len())
+        &&& forall|i: int|
+            0 <= i < args.len() ==> !((
+            #[trigger] args[i]).says is Options)
+            // The type of a call of constants may be `null`.
+        &&& code_type(name) is None ==> exists|i: int|
+            0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
+    }
 }
 
 /// A call of a function whose row is a box (and is no [`pending_name`]) is of one

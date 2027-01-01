@@ -23,7 +23,9 @@ use opentide_semantics::words::TextUnit as Unit;
 
 use super::expr::{Lower, Stands, constant, joined, pure, some_of_it, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{all_proved, gives_call, int_of, keeps, textual};
+use super::expr_proof::lemma_bare_plain;
+#[cfg(verus_keep_ghost)]
+use super::fits::{all_proved, bare, calls, gives_bare, gives_call, int_of, keeps, textual};
 use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
@@ -63,12 +65,12 @@ broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
 #[verus_verify]
 impl Lower<'_> {
     /// `SUBSTRING`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "substring"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "substring"@, args@, stands)),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_bare(*old(self), v, "substring"@, args@, stands)),
     )]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(super) fn substring(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
@@ -98,9 +100,9 @@ impl Lower<'_> {
                 .leave_out(args[0].outer, "the answer is null whatever it says");
             let r = constant(Constant::Missing, Ty::Null);
             proof! {
-                lemma_substring_refused(
+                if all_proved(args@) { lemma_substring_refused(
                     before, third, args@, count->0, written->0 as int, r, stands,
-                );
+                ); }
             }
             return Some(r);
         }
@@ -228,21 +230,25 @@ impl Lower<'_> {
         let term = bound(term, held);
         let r = Val::one(term, Ty::Text);
         proof! {
-            lemma_substring(
+            if all_proved(args@) { lemma_substring(
                 before, second, third, args@, first, at, count, length_written, now, kept,
                 start as int, body, r, stands,
-            );
+            ); }
+            assert forall|of: Expr| #[trigger] calls(of, "substring"@, args@) implies bare(
+                before, r, of, stands,
+            ) by {
+                lemma_bare_plain(before, r, of, stands);
+            }
         }
         Some(r)
     }
 
     /// `LOCATE` without a start.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "locate"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "locate"@, args@, stands)),
     )]
     pub(super) fn locate(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -322,21 +328,20 @@ impl Lower<'_> {
             lemma_add_call(next_term, added);
             lemma_coalesce_call(found_term, kept_of);
             assert(located(t, values@[0], values@[1], left, right, converted.0, converted.1));
-            lemma_locate(
+            if all_proved(args@) { lemma_locate(
                 before, second_state, args@, first_value, second_value, values@, kept, t, left,
                 right, r, stands,
-            );
+            ); }
         }
         Some(r)
     }
 
     /// `REPLACE`, whose pattern the query writes.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "replace"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "replace"@, args@, stands)),
     )]
     pub(super) fn replace(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 3 {
@@ -380,18 +385,17 @@ impl Lower<'_> {
             };
             lemma_replace_made(first, middle, made, all, case);
             assert(all =~= seq![first_value.term, text_term, by.term]);
-            lemma_replace(before, second, args@, t, r, stands);
+            if all_proved(args@) { lemma_replace(before, second, args@, t, r, stands); }
         }
         Some(r)
     }
 
     /// `HASH` by an algorithm the query writes.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "hash"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "hash"@, args@, stands)),
     )]
     pub(super) fn hash(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -421,7 +425,7 @@ impl Lower<'_> {
         proof! {
             lemma_hash_made(first, made, all, word, a);
             assert(all =~= seq![taken.term]);
-            lemma_hash(before, args@, name, a, taken, made, r, stands);
+            if all_proved(args@) { lemma_hash(before, args@, name, a, taken, made, r, stands); }
         }
         Some(r)
     }
@@ -466,6 +470,7 @@ impl Lower<'_> {
         plainly(r.formal()),
         get(r.formal(), "const"@) is None,
         get(r.formal(), "field"@) is None,
+        get(r.formal(), "bool"@) is None,
         name@ == "substring"@ ==> made_call(
             r,
             means::Function::Substring { unit: means::Choice::Set(Unit::Char) },

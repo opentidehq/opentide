@@ -3,7 +3,7 @@
 //!
 //! Verus: proved in #5242
 //!
-//! [`Lower::stats`] is proved in the frame of `staged` against
+//! [`Lower::one_stats`] is proved in the frame of `staged` against
 //! [`stages::stats_command`](super::stages::stats_command) (`stats_step`: a null is a column
 //! that holds nothing), for the `STATS` that `stats_proof::stats_ready` names, where no
 //! aggregate names a key that is computed ([`quiet_keys`]), and for the rows that
@@ -325,7 +325,7 @@ proof fn lemma_one_more(
         l3.aggs->Some_0.made@.drop_last() == l0.aggs->Some_0.made@,
         exists|name: Text| #[trigger]
             field_made(start, l3.aggs->Some_0.made@.last().formal(), name, f),
-        r.one,
+        r.one == !super::stats_proof::gathers(c),
         column_in(r.term) is Some,
         r.ty == given_type(cols_of(start.aggs->Some_0.env), c),
 {
@@ -362,11 +362,14 @@ proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: F
             call_in(f.value).args@[0],
         ),
     ensures
-        super::stages::over_single(beside, f.value),
+        super::stages::over_single(beside, f.value) == !super::stats_proof::gathers(
+            call_in(f.value),
+        ),
         super::stages::over_type(beside, f.value) == given_type(cols, call_in(f.value)),
 {
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
-        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent"];
+        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values"];
+    assert("values"@[0] == 'v' && "values"@[2] == 'l' && "variance"@[2] == 'r');
     assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "sum"@[0] == 's'
         && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "median"@.len() == 6
         && "present"@.len() == 7 && "absent"@.len() == 6);
@@ -1236,7 +1239,7 @@ fn names_it(of: &Expr, name: &str) -> bool {
     }
 }
 
-/// Whether an expression is an aggregate of the rows or of a column, by itself.
+/// Whether an expression is an aggregate of the rows or of one expression, by itself.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -1247,9 +1250,8 @@ fn is_one_aggregate(of: &Expr) -> bool {
     match &of.says {
         Says::Call(call) => {
             matches!(call.kind, Kind::Aggregate)
-                && (call.args.is_empty()
-                    || call.args.len() == 1
-                        && matches!(call.args[0].says, Says::Star | Says::Name(Some(_))))
+                && (call.args.len() <= 1
+                    || call.args.len() == 2 && call.name.as_str() == "count_distinct")
         }
         _ => false,
     }
@@ -1298,7 +1300,7 @@ impl Lower<'_> {
             r ==> forall|i: int| 0 <= i < of.gives@.len() ==> !((#[trigger] of.gives@[i]).name is Parameter)
                 && is_aggregate_call(of.gives@[i].value),
     )]
-    fn is_one_node(&self, of: &Stats) -> bool {
+    pub(super) fn is_one_node(&self, of: &Stats) -> bool {
         let mut names: Vec<String> = Vec::new();
         let mut k = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1867,7 +1869,7 @@ impl Lower<'_> {
         of
     }
 
-    /// `STATS`.
+    /// A `STATS` of aggregates alone.
     ///
     /// For every table that its input may give, it gives the groups of its rows and the
     /// aggregates of each: [`stages::stats_command`](super::stages::stats_command).
@@ -1879,6 +1881,10 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             old(self).aggs is None ==> final(self).aggs is None,
+            old(self).aggs is None && !old(self).env.series ==> forall|t: Told|
+                t.text == old(self).text@ && #[trigger] stats_ready(t, cols_of(old(self).env), *stats)
+                    && quiet_keys(t, cols_of(old(self).env), *stats)
+                    ==> cols_of(final(self).env) == stats_cols(t, cols_of(old(self).env), *stats),
             forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
                 old(self).aggs is None && !old(self).env.series
@@ -1895,7 +1901,7 @@ impl Lower<'_> {
                         then(may, stats_step(h.t, *stats)),
                     ),
     )]
-    pub(super) fn stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
+    pub(super) fn one_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
         if self.env.series {
             return None;
         }
@@ -1943,6 +1949,11 @@ impl Lower<'_> {
         proof_decl! { let ghost node_of = node.formal(); }
         let r = node.at(place, self.s.via());
         proof! {
+            assert forall|t: Told| t.text == start.text@
+                && #[trigger] stats_ready(t, cols_of(start.env), *stats)
+                implies cols_of(self.env) == stats_cols(t, cols_of(start.env), *stats) by {
+                lemma_after(start, beside, *stats, read.env, self.env, t);
+            }
             let cols = cols_of(start.env);
             assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(input, h, cols, series, may)]

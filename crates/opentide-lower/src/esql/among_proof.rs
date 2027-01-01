@@ -663,6 +663,7 @@ proof fn lemma_plain_lone(q: Asked, x: Expr, v: Expr)
             meaning::mapping_id(q, x),
         ),
 {
+    hide(meaning::is_casing);
     let a = meaning::value(q, x);
     let b = meaning::value(q, v);
     let each = in_each(q, seq![v]);
@@ -729,6 +730,7 @@ proof fn lemma_in_long(q: Asked, of: Expr)
         meaning::holds(q, of) == in_truth(q, of),
         not(meaning::negation_truth(q, of)) == in_truth(q, of),
 {
+    hide(meaning::is_casing);
     reveal_with_fuel(meaning::value, 1);
     reveal(meaning::in_list);
     reveal(meaning::one_test);
@@ -758,6 +760,7 @@ proof fn lemma_in_lone(q: Asked, of: Expr)
         meaning::holds(q, of) == in_truth(q, of),
         not(meaning::negation_truth(q, of)) == in_truth(q, of),
 {
+    hide(meaning::is_casing);
     reveal_with_fuel(meaning::value, 1);
     reveal(meaning::comparison);
     reveal(meaning::one_test);
@@ -837,6 +840,7 @@ proof fn lemma_in_cased_holds(q: Asked, of: Expr)
             meaning::holds(q, of) == meaning::cased_equals(q, x, meaning::uncased(q, x), s, negated)
         }),
 {
+    hide(meaning::is_casing);
     hide(meaning::unchanged);
     hide(meaning::cased_equals);
     reveal_with_fuel(meaning::value, 1);
@@ -880,6 +884,7 @@ proof fn lemma_in_cased_negation(q: Asked, of: Expr)
             )
         }),
 {
+    hide(meaning::is_casing);
     hide(meaning::unchanged);
     let (x, negated, values) = match of.says {
         Says::In(x, negated, values) => (*x, negated, values),
@@ -913,6 +918,7 @@ proof fn lemma_in_computed(q: Asked, of: Expr)
     ensures
         meaning::computed_equals(q, of) == in_truth(q, of),
 {
+    hide(meaning::is_casing);
     reveal(meaning::computed_equals);
     let (x, values) = match of.says {
         Says::In(x, _, values) => (*x, values),
@@ -1022,6 +1028,7 @@ pub(super) proof fn lemma_in_null(q: Asked, choosing: bool, of: Expr)
     ensures
         meaning::holds(q, of) == Truth::Unknown,
 {
+    hide(meaning::is_casing);
     hide(covered);
     lemma_covered_among(q, choosing, of);
     lemma_in_not(q, of);
@@ -1083,6 +1090,15 @@ proof fn lemma_said_in(q: Asked, of: Expr, whole: Stands)
     }
 }
 
+/// A text the query writes is no casing.
+proof fn lemma_text_no_casing(of: Expr)
+    requires
+        meaning::text_literal(of) is Some,
+    ensures
+        !meaning::is_casing(of),
+{
+}
+
 /// The comparison of a casing on the right with a text on the left: what
 /// `meaning` holds, and what a `NOT` over it is.
 #[verifier::spinoff_prover]
@@ -1108,6 +1124,7 @@ proof fn lemma_in_cased_right_holds(q: Asked, of: Expr)
             )
         }),
 {
+    hide(meaning::is_casing);
     hide(meaning::unchanged);
     hide(meaning::cased_equals);
     reveal_with_fuel(meaning::value, 1);
@@ -1119,7 +1136,7 @@ proof fn lemma_in_cased_right_holds(q: Asked, of: Expr)
     let v = values@[0];
     lemma_text_value(q, x);
     assert(meaning::row_free(x));
-    assert(!meaning::is_casing(x));
+    lemma_text_no_casing(x);
     let s = meaning::text_literal(x)->0;
     let t = meaning::cased_equals(q, v, meaning::uncased(q, v), s, negated);
     meaning::lemma_truth_of_value(t);
@@ -1150,18 +1167,50 @@ proof fn lemma_in_cased_right_negation(q: Asked, of: Expr)
             )
         }),
 {
+    hide(meaning::is_casing);
     hide(meaning::unchanged);
-    reveal(meaning::comparison);
+    hide(meaning::cased_equals);
     let (x, negated, values) = match of.says {
         Says::In(x, negated, values) => (*x, negated, values),
         _ => arbitrary(),
     };
     let v = values@[0];
     lemma_text_value(q, x);
+    lemma_text_no_casing(x);
     assert(meaning::row_free(x));
-    assert(!meaning::is_casing(x));
-    reveal(meaning::one_test);
-    assert(meaning::one_test(q, of) is None);
+    assert(meaning::one_test(q, of) is None) by {
+        reveal(meaning::one_test);
+    }
+    let s = meaning::text_literal(x)->0;
+    let op = if negated {
+        Compare::Eq
+    } else {
+        Compare::Ne
+    };
+    let told = meaning::comparison(
+        q,
+        op,
+        x,
+        v,
+        meaning::value(q, x),
+        meaning::value(q, v),
+        meaning::uncased(q, x),
+        meaning::uncased(q, v),
+    );
+    assert(told == meaning::cased_equals(q, v, meaning::uncased(q, v), s, !negated)) by {
+        reveal(meaning::comparison);
+    }
+    assert(!meaning::twice_in(of));
+    assert(!meaning::lone_in(of));
+    assert(values@.len() == 1);
+    assert(values@[0] == v);
+    assert(op == if negated {
+        Compare::Eq
+    } else {
+        Compare::Ne
+    });
+    reveal_with_fuel(meaning::negation_truth, 1);
+    assert(meaning::negation_truth(q, of) == told);
 }
 
 /// What an `IN` says of a casing and a text, where the lowering has the

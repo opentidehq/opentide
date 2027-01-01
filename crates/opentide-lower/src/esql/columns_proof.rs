@@ -356,7 +356,7 @@ pub(super) proof fn lemma_with_flat(row: Record, name: Text, v: Value)
 }
 
 /// A row with flat columns more is flat.
-proof fn lemma_over_flat(row: Record, set: Record)
+pub(super) proof fn lemma_over_flat(row: Record, set: Record)
     requires
         flat_row(row),
         flat_row(set),

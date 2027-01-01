@@ -18,11 +18,11 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::Expr;
-use opentide_semantics::env::{Fate, Scope, Stop, Table, Tuple, each_row};
+use opentide_semantics::env::{Event, Fate, Run, Scope, Stop, Table, Tuple, each_row};
 use opentide_semantics::equation::{filter_is, saying};
 use opentide_semantics::formed::admits;
 use opentide_semantics::json::Json;
-use opentide_semantics::keys::{all_rows, passing, those};
+use opentide_semantics::keys::{all_rows, first_in, last_in, passing, those};
 use opentide_semantics::meaning::{World, pred, table};
 use opentide_semantics::module as means;
 use opentide_semantics::truth::Truth;
@@ -60,6 +60,20 @@ pub(super) open spec fn has_plans(m: means::Module, named: Seq<(Text, Json)>) ->
         )
 }
 
+/// The events a query runs on: those of the run whose time is in its window.
+pub(super) open spec fn events_seen(run: Run) -> Seq<Event> {
+    run.events.filter(in_window(run))
+}
+
+/// Whether an event is in the window of a run, as a source reads it.
+pub(super) open spec fn in_window(run: Run) -> spec_fn(Event) -> bool {
+    |v: Event|
+        {
+            &&& run.start matches Some(t) ==> t < v.time || t == v.time && first_in(run.edges)
+            &&& run.end matches Some(t) ==> v.time < t || t == v.time && last_in(run.edges)
+        }
+}
+
 /// Whether a world is one that a plan of this query is read in: the module is one that
 /// an engine runs, what [`Told`] has of the run is the run's, and the lowering's
 /// premises about the profile hold ([`rows_hold`], which a test of the profile reads, and
@@ -69,7 +83,7 @@ pub(super) open spec fn is_read(h: How, w: World) -> bool {
     &&& h.t.env == w.env
     &&& h.t.own == w.module.tokenizers
     &&& h.t.now == w.run.now
-    &&& h.t.events == w.run.events
+    &&& h.t.events == events_seen(w.run)
     &&& has_plans(w.module, h.named)
     &&& w.left
         >= h.named.len()

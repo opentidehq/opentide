@@ -32,9 +32,11 @@ use super::fits::with_type;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_call, agrees_case_types, agrees_match, all_proved, calls, cols_of, covered, fits,
-    gives_box, gives_call, gives_expr, keeps, proved, shaped, steady, typed, unproved_code,
-    whole_literal, written_only,
+    gives_bare, gives_box, gives_call, gives_expr, keeps, proved, shaped, steady, typed,
+    unproved_code, whole_literal, written_only,
 };
+#[cfg(verus_keep_ghost)]
+use super::fits_call::always_coded;
 #[cfg(verus_keep_ghost)]
 use super::matched_proof::{agrees_matched, truth_matched};
 #[cfg(verus_keep_ghost)]
@@ -410,12 +412,14 @@ proof fn reveal_names() {
 impl Lower<'_> {
     /// The functions whose lowering goes by what the query writes. `None` where
     /// it does not write what one needs: a box.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> (!unproved_code(function@) ==> gives_call(*old(self), v, function@, args@, stands)),
+            all_proved(args@) ==> (r matches Some(v) ==> (!unproved_code(function@) ==> gives_call(*old(self), v, function@, args@, stands))),
+            always_coded(function@) && args@.len() > 0 ==> r is Some,
+            function@ == "case"@ ==> get(r->0.term.formal(), "bool"@) is None && get(r->0.term.formal(), "const"@) is None,
+            function@ == "substring"@ && all_proved(args@) ==> (r matches Some(v) ==> gives_bare(*old(self), v, function@, args@, stands)),
     )]
     pub(super) fn coded(
         &mut self,
@@ -490,16 +494,15 @@ impl Lower<'_> {
     }
 
     /// `MATCH` and `MATCH_PHRASE`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, if phrase {
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, if phrase {
                 "match_phrase"@
             } else {
                 "match"@
-            }, args@, stands),
+            }, args@, stands)),
     )]
     fn match_called(&mut self, args: &[Expr], phrase: bool, stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -509,8 +512,7 @@ impl Lower<'_> {
         proof_decl! { let ghost p = of; }
         let r = Val::one(Term::bool(of), Ty::Bool);
         proof! {
-            assert(proved(args@[0]) && proved(args@[1]));
-            lemma_matched(*old(self), p, r, args@, phrase, stands);
+            if all_proved(args@) { assert(proved(args@[0]) && proved(args@[1])); lemma_matched(*old(self), p, r, args@, phrase, stands); }
         }
         Some(r)
     }
@@ -522,11 +524,11 @@ impl Lower<'_> {
     #[expect(clippy::too_many_lines, reason = "the proof stands between the lines")]
     #[verus_spec(r =>
         requires
-            all_proved(args@),
             args@.len() > 1,
         ensures
             keeps(*old(self), *final(self)),
-            gives_call(*old(self), r, "case"@, args@, stands),
+            all_proved(args@) ==> gives_call(*old(self), r, "case"@, args@, stands),
+            get(r.term.formal(), "bool"@) is None && get(r.term.formal(), "const"@) is None,
     )]
     fn case(&mut self, args: &[Expr], stands: Stands) -> Val {
         proof_decl! {
@@ -551,13 +553,12 @@ impl Lower<'_> {
                     i == 2 * cases@.len(),
                     i <= args@.len(),
                     keeps(before, *self),
-                    all_proved(args@),
                     args@.len() > 1,
                     own == cleared(stands),
                     thens.len() == cases@.len(),
-                    built(before, args@, stands, cases@, thens),
+                    all_proved(args@) ==> built(before, args@, stands, cases@, thens),
                     one ==> forall|k: int| 0 <= k < thens.len() ==> (#[trigger] thens[k]).one,
-                    lined(before, args@) && agreed(cols_of(before.env), args@) ==> {
+                    all_proved(args@) && lined(before, args@) && agreed(cols_of(before.env), args@) ==> {
                         &&& ty == first_known(vals(cols_of(before.env), args@).take(i as int))
                         &&& (ty is Null || ty == first_known(vals(cols_of(before.env), args@)))
                     },
@@ -571,6 +572,7 @@ impl Lower<'_> {
             let then = self.value(&args[i + 1], stands);
             let next = either(ty, then.ty);
             proof! {
+                if all_proved(args@) {
                 assert(proved(args@[i as int]));
                 assert(proved(args@[i as int + 1]));
                 lemma_truth_kept(before, held, when, args@[i as int], cleared(stands));
@@ -578,6 +580,7 @@ impl Lower<'_> {
                 lemma_case_pushed(
                     before, args@, stands, cases@, thens, when, then, ty, next, i as int,
                 );
+                }
                 thens = thens.push(then);
             }
             ty = next;
@@ -591,9 +594,11 @@ impl Lower<'_> {
             let rest = self.value(&args[i], stands);
             let next = either(ty, rest.ty);
             proof! {
+                if all_proved(args@) {
                 assert(proved(args@[i as int]));
                 lemma_same_state(before, held, rest, args@[i as int], stands);
                 lemma_case_ends(before, args@, stands, cases@, thens, rest, ty, next, i as int);
+                }
             }
             let wide = matches!(next, Ty::Double);
             let one = one && rest.one;
@@ -612,11 +617,11 @@ impl Lower<'_> {
                 one,
             };
             proof! {
-                lemma_case(before, args@, stands, made, made_again, thens, Some(fin), Some(last), wide, r);
+                if all_proved(args@) { lemma_case(before, args@, stands, made, made_again, thens, Some(fin), Some(last), wide, r); }
             }
             r
         } else {
-            proof! { lemma_case_even(before, args@, ty, cases@, i as int); }
+            proof! { if all_proved(args@) { lemma_case_even(before, args@, ty, cases@, i as int); } }
             let wide = matches!(ty, Ty::Double);
             let cases = if wide {
                 widen_cases(cases)
@@ -628,7 +633,7 @@ impl Lower<'_> {
             let term = Term::choose(cases, None);
             let r = Val { term, ty, one };
             proof! {
-                lemma_case(before, args@, stands, made, made_again, thens, None, None, wide, r);
+                if all_proved(args@) { lemma_case(before, args@, stands, made, made_again, thens, None, None, wide, r); }
             }
             r
         }

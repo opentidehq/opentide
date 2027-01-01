@@ -59,13 +59,14 @@ broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
 impl Lower<'_> {
     /// `GREATEST` and `LEAST`: of all values of all arguments, where each is
     /// there.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
-            all_proved(args@),
             function@ == "greatest"@ || function@ == "least"@,
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands)),
+            args@.len() > 0 ==> r is Some,
     )]
     pub(super) fn extreme(&mut self, function: &str, args: &[Expr], stands: Stands) -> Option<Val> {
         proof_decl! { let ghost before = *self; }
@@ -152,7 +153,7 @@ impl Lower<'_> {
                 how,
                 body: made,
             };
-            lemma_extreme(before, function@, args@, stands, t, r);
+            if all_proved(args@) { lemma_extreme(before, function@, args@, stands, t, r); }
         }
         Some(r)
     }
@@ -188,12 +189,12 @@ impl Lower<'_> {
     }
 
     /// `MV_UNION`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "mv_union"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "mv_union"@, args@, stands)),
+            args@.len() > 0 ==> r is Some,
     )]
     pub(super) fn mv_union(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         proof_decl! { let ghost before = *self; }
@@ -241,7 +242,7 @@ impl Lower<'_> {
                 distinct: different,
                 body: made,
             };
-            lemma_mv_union(before, args@, stands, t, r);
+            if all_proved(args@) { lemma_mv_union(before, args@, stands, t, r); }
         }
         Some(r)
     }
@@ -280,12 +281,11 @@ impl Lower<'_> {
     }
 
     /// `MV_SORT`, up or, where the query says nothing else, not at all.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "mv_sort"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "mv_sort"@, args@, stands)),
     )]
     pub(super) fn mv_sort(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() || args.len() > 2 {
@@ -347,18 +347,17 @@ impl Lower<'_> {
                 body: made,
             };
             assert(seq![now][0].ty == seq![list][0].ty);
-            lemma_mv_sort(before, args@, stands, t, taken, asked, r);
+            if all_proved(args@) { lemma_mv_sort(before, args@, stands, t, taken, asked, r); }
         }
         Some(r)
     }
 
     /// `MV_SLICE` between two places the query writes, from the start.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "mv_slice"@, args@, stands),
+            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, "mv_slice"@, args@, stands)),
     )]
     pub(super) fn mv_slice(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() < 2 || args.len() > 3 {
@@ -423,7 +422,7 @@ impl Lower<'_> {
                 sliced,
                 body: made,
             };
-            lemma_mv_slice(before, args@, stands, t, r);
+            if all_proved(args@) { lemma_mv_slice(before, args@, stands, t, r); }
         }
         Some(r)
     }
@@ -486,7 +485,7 @@ fn terms_of(of: &[Val]) -> Vec<Term> {
         r.ty == ty && !r.one,
         kept_if_some(of, r.term),
 )]
-fn some_here(of: Term, ty: Ty) -> Val {
+pub(super) fn some_here(of: Term, ty: Ty) -> Val {
     proof_decl! { let ghost list = of; }
     let again = of.again();
     proof_decl! { let ghost same = again; }
