@@ -41,6 +41,7 @@ use super::fed::{Fed, feeds, own_of_feds};
 use super::group_row::in_turn;
 use super::grouped::Aim;
 use super::grouping::are_keys;
+use super::kept_once::are_kept_ids;
 use super::lines::{Steps, are_lines};
 use super::linked::{Said, all_told, held_of, placed};
 use super::meaning::stages::conditions::may_lack;
@@ -125,6 +126,7 @@ pub(super) open spec fn is_fed(
 
 /// What the `group` reads of the joined rows.
 pub(super) ghost struct Grouped {
+    /// How many of the first lines of `outcome` are an aggregate alone; none behind them is.
     pub m: int,
     pub aims: Seq<Aim>,
     pub values: spec_fn(Record) -> Seq<Value>,
@@ -144,6 +146,7 @@ pub(super) open spec fn is_grouped(
     lines: Lines,
     join: Joining,
 ) -> bool {
+    &&& in_turn(ctx.query.outcome@, g.m)
     &&& made.by || g.m == ctx.query.outcome@.len()
     &&& forall|by: Seq<(String, Term)>| #[trigger]
         are_keys(of.l, made.keys, of.bounds, by) ==> group_reads(
@@ -300,6 +303,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         of.tail.len() == 0,
         says_plan(of.from, r.0),
         within(r.1, at),
+        in_turn(ctx.query.outcome@, r.2),
         table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && are_rows_of(
             made.last,
             ctx,
@@ -558,6 +562,7 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
         are_steps(of.then, r.1, false, of.tail, of.counted),
         of.tail.len() == 0,
         r.2 is Some == (!of.l.search && has_copies(of.l)),
+        r.2 matches Some(ids) ==> are_kept_ids(of.l, of.steps[0].0, ids),
         forall|p: means::Plan| #[trigger]
             says_plan(r.0, p) ==> exists|source: means::Plan, there: Scope|
                 {
@@ -587,6 +592,7 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
     hide(are_steps);
     hide(are_behind);
     hide(are_events_of);
+    hide(are_kept_ids);
     hide(are_groups_of);
     hide(all_alone);
     hide(events_read);

@@ -45,7 +45,7 @@ use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, members_at, pages};
 use super::grouping::{are_keys, names_of};
 use super::joins::{joined_as, pivot_of};
-use super::kept_once::events_stand;
+use super::kept_once::{are_kept_ids, events_stand};
 use super::lines::{Steps, columns_of, steps_through};
 use super::linked::{Chained, Said, all_told, held_of, input_at};
 use super::matched::{along, matched};
@@ -260,8 +260,24 @@ pub(super) open spec fn are_rows_of(
         are_groups_of(ctx, groups) && are_kept(l, ctx, m, w, at, groups, out)
 }
 
-/// Whether these are rows of members of the windows of the query, one for each: `own` says of a
-/// window whether a row is that of a member there.
+/// Whether the members of each window of the query are all that the meaning has there, in some
+/// order, and no other.
+pub(super) open spec fn has_all_members(
+    ctx: Pages,
+    windows: Seq<Option<Span>>,
+    members: Seq<Member>,
+) -> bool {
+    forall|span: Option<Span>| #[trigger]
+        spans(ctx).contains(span) ==> members_at(
+            windows,
+            members,
+            members.len(),
+            span,
+        ).to_multiset() == joined(ctx, keeps(ctx, span)).to_multiset()
+}
+
+/// Whether these are the rows of all members of the windows of the query, one for each: `own` says
+/// of a window whether a row is that of a member there.
 pub(super) open spec fn rows_of_members(
     ctx: Pages,
     own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
@@ -276,6 +292,7 @@ pub(super) open spec fn rows_of_members(
             rows[i],
             members[i],
         ) && joined(ctx, keeps(ctx, windows[i])).contains(members[i])
+    &&& has_all_members(ctx, windows, members)
 }
 
 /// Whether the keys and the aggregates of the `group` read on the joined rows what the pages read
@@ -739,6 +756,16 @@ proof fn lemma_all_windows(
         assert(ys.to_multiset() == meant.to_multiset());
         assert(ys.to_multiset().count(members[i]) > 0);
     }
+    assert(has_all_members(ctx, windows, members)) by {
+        assert forall|span: Option<Span>| #[trigger] spans(ctx).contains(span) implies members_at(
+            windows,
+            members,
+            members.len(),
+            span,
+        ).to_multiset() == joined(ctx, keeps(ctx, span)).to_multiset() by {
+            assert(members_at(windows, members, members.len(), span) == of(span));
+        }
+    }
     (windows, members, of)
 }
 
@@ -1167,7 +1194,8 @@ pub(super) open spec fn events_read(
         along(rows, members, own) && (forall|i: int|
             0 <= i < members.len() ==> joined(ctx, keeps(ctx, None)).contains(
                 #[trigger] members[i],
-            )) ==> events_ask(steps, l, ctx, w, below(once, at), rows, each_alone(ctx, members))
+            )) && members.to_multiset() == joined(ctx, keeps(ctx, None)).to_multiset()
+            ==> events_ask(steps, l, ctx, w, below(once, at), rows, each_alone(ctx, members))
             && (once is Some ==> forall|i: int|
             0 <= i < members.len() ==> events_stand(
                 l,
@@ -1313,6 +1341,7 @@ pub(super) proof fn lemma_query_events(
         are_behind(j, r.0, r.1),
         are_steps(whole.then, r.1, false, whole.tail, whole.counted),
         r.2 is Some == (!whole.l.search && has_copies(whole.l)),
+        r.2 matches Some(ids) ==> are_kept_ids(whole.l, whole.steps[0].0, ids),
         forall|p: means::Plan| #[trigger]
             says_plan(r.0, p) ==> exists|source: means::Plan, there: Scope|
                 {
@@ -1346,6 +1375,7 @@ pub(super) proof fn lemma_query_events(
     hide(joined);
     hide(keeps);
     hide(are_events_of);
+    hide(are_kept_ids);
     hide(are_groups_of);
     hide(lines_leave_room);
     hide(has_copies);
