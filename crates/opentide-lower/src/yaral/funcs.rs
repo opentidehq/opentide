@@ -676,7 +676,15 @@ pub(super) open spec fn reads_texts(name: Seq<char>, values: Seq<Has>) -> bool {
 
 /// The values of the arguments of a call that has no word, name or `*`.
 pub(super) open spec fn values_at(q: Asked, part: Part, below: nat) -> Seq<Has> {
-    Seq::new(children(part).len(), |i: int| told_arg(q, children(part)[i], of_lists(part), below))
+    Seq::new(
+        children(part).len(),
+        |i: int| told_arg(q, children(part)[i], of_lists(part) && !is_sought(part, i), below),
+    )
+}
+
+/// Whether an argument is the one value that `arrays.contains` looks for.
+pub(super) open spec fn is_sought(part: Part, i: int) -> bool {
+    part.is matches Kind::Call(call) && call.name@ == "arrays.contains"@ && i > 0
 }
 
 /// What the terms of these arguments are worth.

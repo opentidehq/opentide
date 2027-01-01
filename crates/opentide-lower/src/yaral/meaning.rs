@@ -1100,8 +1100,16 @@ pub open spec fn value_in(q: Asked, part: Part, depth: nat, bound: Option<Value>
     }
 }
 
+/// Whether an argument of a call is the whole list of a repeated field: of a function of
+/// arrays, but for what `arrays.contains` looks for, which is one value
+/// (`arrays.contains($tags, "malware")`, conditions). There a repeated field has the element
+/// of its copy, as it has in any expression without `any` and `all` (repeated fields).
+pub open spec fn takes_whole(call: Call, at: int) -> bool {
+    "arrays."@.is_prefix_of(call.name@) && !(call.name@ == "arrays.contains"@ && at > 0)
+}
+
 /// What an argument of a call gives. A function of arrays has the whole list of
-/// a repeated field; a word, which a metric takes, is its own text, and `*` is
+/// a repeated field ([`takes_whole`]); a word, which a metric takes, is its own text, and `*` is
 /// the text `*` ([`functions::call_value`]).
 pub open spec fn given(
     q: Asked,
@@ -1119,7 +1127,7 @@ pub open spec fn given(
             None => Value::Str(seq!['*']),
             Some(of) => match of.is {
                 Kind::Word(word) => Value::Str(word@),
-                Kind::Field(path) => if "arrays."@.is_prefix_of(call.name@) && is_list(q, path) {
+                Kind::Field(path) => if takes_whole(call, at) && is_list(q, path) {
                     Value::List(whole(q, path))
                 } else {
                     value_in(q, of, depth + 1, bound)
