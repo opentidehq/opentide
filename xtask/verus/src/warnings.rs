@@ -3,7 +3,8 @@
 //! `-D warnings` does not do it: it refuses what rustc warns of and lets what Verus's own pass
 //! says go by, and no option refuses the note on a trigger that Verus chose itself. So the driver
 //! reads what the run prints. A place is a message at a file, line and column; a run prints many
-//! of them several times.
+//! of them several times. What cargo says of no crate and no place (its network, a manifest key it
+//! does not know) is shown and not held.
 //!
 //! [`Reader`] takes the output line by line, says which lines to show, and keeps the places.
 //! [`judge`] holds each crate to none, but for the crates that `xtask/verus.toml`'s `[warnings]`
@@ -13,6 +14,7 @@ use crate::pin::{Pin, Warnings};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::Path;
 
 /// What Verus says of a quantifier whose trigger it chose with low confidence: a note, counted
 /// as a warning is. Its other notes say how far a run is, or belong to one of these.
@@ -35,12 +37,14 @@ pub struct Place {
 pub type Places = BTreeMap<String, BTreeSet<Place>>;
 
 /// Reads a run's messages as they come.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Reader {
+    /// The workspace's root, with the separator after it.
+    root: String,
     /// The message being read, line by line as it came.
     open: Vec<String>,
-    /// The messages with a place that were shown.
-    shown: BTreeSet<String>,
+    /// The messages shown, each with its place: one said again can show other lines of its file.
+    shown: BTreeSet<Place>,
     /// Whether the message that ended last was left out, and the blank line after it is too.
     dropped: bool,
     places: Places,
@@ -49,6 +53,18 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// A reader of what a run in the workspace at `root` prints.
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: format!("{}/", root.display()),
+            open: Vec::new(),
+            shown: BTreeSet::new(),
+            dropped: false,
+            places: Places::new(),
+            warned: BTreeSet::new(),
+        }
+    }
+
     /// Takes the next line; returns the lines to show now. A message is shown whole, when it ends.
     pub fn line(&mut self, line: &str) -> Vec<String> {
         let text = plain(line);
@@ -67,11 +83,12 @@ impl Reader {
             show.push(line.to_owned());
             return show;
         }
-        // A `note:` inside a message is a part of it: one of its own follows a blank line.
+        // A `note:` below the lines of a message is a part of it. Cargo's own messages end with no
+        // blank line: Verus's note on a trigger, and cargo's progress, never belong to one.
         let starts = starts(&text, "warning")
             || starts(&text, "error")
-            || (self.open.is_empty() && starts(&text, "note"));
-        if starts {
+            || (starts(&text, "note") && (self.open.len() < 2 || text.contains(CHOSE_TRIGGERS)));
+        if starts || is_progress(&text) {
             show.extend(self.close());
         }
         self.dropped = false;
@@ -99,6 +116,13 @@ impl Reader {
         if kind.starts_with("error") {
             return lines;
         }
+        let file = file.strip_prefix(self.root.as_str()).unwrap_or(file);
+        let place = Place {
+            file: file.to_owned(),
+            line,
+            column,
+            message: message.to_owned(),
+        };
         // A file outside the workspace is not ours to change: cargo's own settings, say.
         if (kind.starts_with("warning") || message.starts_with(CHOSE_TRIGGERS))
             && !file.starts_with('/')
@@ -106,14 +130,9 @@ impl Reader {
             self.places
                 .entry(crate_of(file).unwrap_or(file).to_owned())
                 .or_default()
-                .insert(Place {
-                    file: file.to_owned(),
-                    line,
-                    column,
-                    message: message.to_owned(),
-                });
+                .insert(place.clone());
         }
-        if self.shown.insert(texts.join("\n")) {
+        if self.shown.insert(place) {
             lines
         } else {
             self.dropped = true;
@@ -159,6 +178,17 @@ fn plain(line: &str) -> String {
 fn starts(text: &str, kind: &str) -> bool {
     text.strip_prefix(kind)
         .is_some_and(|rest| rest.starts_with(": ") || rest.starts_with('['))
+}
+
+/// Whether `text` is cargo's progress: `   Compiling x` or `    Finished x`, the verb up to the
+/// twelfth column. Verus indents the second line of a message too (`         Use curly braces`).
+fn is_progress(text: &str) -> bool {
+    text.split_at_checked(12).is_some_and(|(verb, rest)| {
+        let verb = verb.trim_start();
+        rest.starts_with(' ')
+            && verb.starts_with(|c: char| c.is_ascii_uppercase())
+            && (verb.ends_with("ing") || verb.ends_with("ed"))
+    })
 }
 
 /// The crate of cargo's ``warning: `x` (lib) generated 3 warnings``.
@@ -330,7 +360,7 @@ warning: `opentide-analysis` (manifest) generated 1 warning
 
     /// What is shown of `text`, and the places read.
     fn read(text: &str) -> (String, Places) {
-        let mut reader = Reader::default();
+        let mut reader = Reader::new(Path::new("/w"));
         let mut shown: Vec<String> = text.lines().flat_map(|line| reader.line(line)).collect();
         let (rest, places) = reader.finish();
         shown.extend(rest);
@@ -411,7 +441,9 @@ warning: `opentide-analysis` (manifest) generated 1 warning
     #[test]
     fn a_place_said_again_is_shown_and_counted_once() {
         let moved = MACRO.replace("defaults.rs:20", "defaults.rs:21");
-        let (shown, places) = read(&format!("{MACRO}{MACRO}{moved}{MACRO}    Finished\n"));
+        // Verus warns of each field of an enum at the enum, and shows the lines up to the field.
+        let longer = MACRO.replace("   = note", "...\n25 |     other\n   = note");
+        let (shown, places) = read(&format!("{MACRO}{longer}{moved}{MACRO}    Finished\n"));
         assert_eq!(shown, format!("{MACRO}{moved}    Finished\n"));
         assert_eq!(places["opentide-semantics"].len(), 2);
     }
@@ -454,6 +486,53 @@ warning: unused key
 
 ";
         assert_eq!(read(text), (text.to_owned(), Places::new()));
+    }
+
+    #[test]
+    fn a_message_with_no_blank_line_after_it_takes_nothing_of_the_next() {
+        let network = "warning: spurious network error (3 tries remaining)\n";
+        let checking = "    Checking opentide-core v1.5.2 (/w/crates/opentide-core)\n";
+        let slow = "note: function body check has been running for 2 seconds\n  \
+                    --> crates/opentide-core/src/a.rs:3:1\n\n";
+        for text in [
+            format!("{network}{slow}"),
+            format!("{network}{checking}{slow}"),
+        ] {
+            assert_eq!(read(&text), (text.clone(), Places::new()));
+        }
+        // Progress is shown at once.
+        let mut reader = Reader::new(Path::new("/w"));
+        assert!(reader.line(network.trim_end()).is_empty());
+        assert_eq!(reader.line(checking.trim_end()).len(), 2);
+        // A note on a trigger right after cargo's warning is a place of its own.
+        let cargo = "warning: unused dependency `tracing`\n  \
+                     --> crates/opentide-mir/Cargo.toml:23:1\nhelp: consider removing it\n";
+        let (shown, places) = read(&format!("{cargo}{TRIGGERS}"));
+        assert_eq!(shown, format!("{cargo}{TRIGGERS}"));
+        let names: Vec<_> = places.keys().map(String::as_str).collect();
+        assert_eq!(names, ["opentide-core", "opentide-mir"]);
+    }
+
+    #[test]
+    fn a_message_of_two_lines_keeps_its_place() {
+        let text = "\
+warning: Outdated syntax for broadcast use.
+         Use curly braces for multiple uses.
+  --> crates/opentide-lower/src/esql/among.rs:51:1
+   |
+51 | broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+";
+        let (shown, places) = read(text);
+        assert_eq!(shown, text);
+        assert_eq!(places["opentide-lower"].len(), 1);
+    }
+
+    #[test]
+    fn a_place_written_from_the_root_of_the_disk_is_the_workspaces_all_the_same() {
+        let whole = MACRO.replace("--> crates/", "--> /w/crates/");
+        assert_eq!(read(&whole), (whole.clone(), read(MACRO).1));
     }
 
     #[test]
@@ -522,7 +601,7 @@ warning: `opentide-core` (lib) generated 1 warning
 
     #[test]
     fn the_numbers_are_of_verified_crates_and_above_none() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
             .unwrap();

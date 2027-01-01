@@ -285,7 +285,7 @@ fn cargo_verus(
     if std::io::stderr().is_terminal() {
         command.env("CARGO_TERM_COLOR", "always");
     }
-    let mut reader = warnings::Reader::default();
+    let mut reader = warnings::Reader::new(root);
     let (status, printed) = compare::tee(command, |is_stdout, line| {
         if !is_stdout {
             for line in reader.line(line) {

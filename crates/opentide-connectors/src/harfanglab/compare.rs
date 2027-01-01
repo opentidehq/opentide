@@ -575,7 +575,7 @@ pub proof fn theorem_outside_the_profile(
     ensures
         unchanged_spec(profile, held, expected) == unchanged_spec(profile, other, expected),
 {
-    assert forall|i: int| 0 <= i < profile.len() implies member(held, #[trigger] profile[i].key@)
+    assert forall|i: int| 0 <= i < profile.len() implies member(held, (#[trigger] profile[i]).key@)
         == member(other, profile[i].key@) by {
         assert(compares(profile, profile[i].key@));
     }
