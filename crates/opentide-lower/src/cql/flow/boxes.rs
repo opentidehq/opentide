@@ -136,7 +136,7 @@ pub open spec fn texts(sets: Option<Seq<String>>) -> Option<Seq<Text>> {
 }
 
 /// The word for what is known of a box's rows is read as it.
-proof fn lemma_rows(rows: BoxRows)
+pub(crate) proof fn lemma_rows(rows: BoxRows)
     ensures
         opentide_semantics::form::word_of::<BoxRows>(rows.formal()) == Some(rows),
 {
@@ -288,7 +288,7 @@ proof fn lemma_members(
 }
 
 /// The names in a list of texts, where each is one.
-proof fn lemma_names(of: Seq<String>)
+pub(crate) proof fn lemma_names(of: Seq<String>)
     ensures
         opentide_semantics::form::names(listed_json(of)) matches Some(names) ==> names
             == of.map_values(|n: String| n@),

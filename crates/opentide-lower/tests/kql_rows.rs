@@ -156,6 +156,16 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
 
+/// `parse-kv` writes only the columns that it declares, so a table whose columns are all known
+/// stays so, and `distinct *` after it is still a group.
+#[test]
+fn a_parse_kv_of_a_closed_table_leaves_it_closed() {
+    let made = module("SigninLogs | project AppId | parse-kv AppId as (k:string) | distinct *");
+    assert!(made.contains("\"box\":\"parse-kv\""), "{made}");
+    assert!(!made.contains("\"box\":\"distinct\""), "{made}");
+    assert!(made.contains("[\"k\",{\"field\":\"k\"}]"), "{made}");
+}
+
 /// A `datatable` is the rows that it writes, as Kusto takes them: whole rows of columns that each
 /// have a name of their own, or nothing at all. It refuses any other, so that is a box.
 #[test]
