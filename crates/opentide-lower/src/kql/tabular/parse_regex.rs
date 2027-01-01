@@ -475,7 +475,7 @@ impl Kql<'_> {
             }
             proof! {
                 assert(set@.drop_last() =~= before);
-                assert forall|c: int| 0 <= c < i implies set@[c] == before[c] by {}
+                assert forall|c: int| 0 <= c < i implies set@[c] == #[trigger] before[c] by {}
                 assert forall|c: int| 0 <= c < i && (#[trigger] written.columns@[c]).1 != Type::Str && numbers@[c] >= 0
                     implies whole@[1 + typed_before(written.columns@, c)] == held[1 + typed_before(written.columns@, c)] by {}
             }

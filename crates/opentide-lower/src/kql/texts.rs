@@ -2154,7 +2154,7 @@ fn is_at(of: &[char], at: usize, c: char) -> bool {
 #[verus_spec(r =>
     ensures
         r matches Some(t) ==> t@ == braced(of@) && forall|m: means_text::Match|
-            filled(t@, m) == filled(dollars(of@), m),
+            #[trigger] filled(t@, m) == filled(dollars(of@), m),
         r is None ==> odd_rewrite(of@),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
@@ -2229,7 +2229,7 @@ fn rewritten(of: &str) -> Option<String> {
         assert(of@.skip(i as int) =~= Seq::<char>::empty());
         reveal_with_fuel(braced, 1);
         assert(out@ =~= braced(of@));
-        assert forall|m: means_text::Match| filled(out@, m) == filled(dollars(of@), m) by {
+        assert forall|m: means_text::Match| #[trigger] filled(out@, m) == filled(dollars(of@), m) by {
             lemma_braced_filled(of@, m);
         }
     }

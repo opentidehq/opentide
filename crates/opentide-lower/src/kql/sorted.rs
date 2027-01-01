@@ -333,7 +333,7 @@ pub(in crate::kql) proof fn lemma_rows_turn(one: Each)
         lemma_each_run(n, other);
         let (was, is) = (all_given(n, pick), all_given(n, other));
         assert(is =~= turned(was, order)) by {
-            assert forall|i: int| 0 <= i < n implies is[i] == turned(was, order)[i] by {
+            assert forall|i: int| 0 <= i < n implies #[trigger] is[i] == turned(was, order)[i] by {
                 assert(0 <= order[i] < n);
             }
         }

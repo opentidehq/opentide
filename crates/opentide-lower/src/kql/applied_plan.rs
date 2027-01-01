@@ -431,10 +431,17 @@ pub(in crate::kql) open spec fn holds_star(of: Expr) -> bool
 {
     match of.says {
         Says::Star => true,
-        Says::All(each) | Says::Any(each) => exists|i: int|
-            0 <= i < each@.len() && holds_star(#[trigger] each@[i]),
+        // An arm of its own for each, though two say the same: in a shared arm the list is a
+        // choice between the two for the solver, which no trigger can hold.
+        Says::All(each) => exists|i: int| 0 <= i < each@.len() && holds_star(#[trigger] each@[i]),
+        Says::Any(each) => exists|i: int| 0 <= i < each@.len() && holds_star(#[trigger] each@[i]),
         Says::Compare(_, a, b) => holds_star(*a) || holds_star(*b),
-        Says::Not(call) | Says::Call(call) => exists|i: int|
+        Says::Not(call) => exists|i: int|
+            0 <= i < call.args@.len() && match #[trigger] call.args@[i] {
+                Argument::Of(e) => holds_star(e),
+                _ => false,
+            },
+        Says::Call(call) => exists|i: int|
             0 <= i < call.args@.len() && match #[trigger] call.args@[i] {
                 Argument::Of(e) => holds_star(e),
                 _ => false,
