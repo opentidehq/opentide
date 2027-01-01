@@ -1303,6 +1303,7 @@ mod tests {
 
     use super::{deeper, query};
     use crate::kql::tree::{Expr, Let, Lets, Of, Reach, Says, Stands};
+    use crate::kql::{Catalog, Dialect, profile};
     use crate::session::Session;
     #[test]
     fn a_tree_is_too_deep_only_past_the_most_levels() {
@@ -1317,6 +1318,20 @@ mod tests {
     fn on_a_small_stack(run: impl FnOnce() + Send + 'static) {
         let thread = std::thread::Builder::new().stack_size(128 * 1024);
         thread.spawn(run).unwrap().join().unwrap();
+    }
+
+    /// The name of a table alone is a table, and that of a value is a value: the meaning
+    /// of a `let` asks which it is.
+    #[test]
+    fn a_let_of_a_name_is_what_the_name_is() {
+        let text = "let a = SecurityEvent; let b = (a); let c = 5; let d = c; \
+                    let e = materialize(a); b";
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, text);
+        let mut session = Session::new(profile().unwrap(), text);
+        let read = query(&mut session, text, Dialect::Sentinel, &catalog).unwrap();
+        let tables = read.own.iter().filter(|one| matches!(one.of, Of::Table(_)));
+        let tables: Vec<&str> = tables.map(|one| one.name.as_str()).collect();
+        assert_eq!(tables, ["a", "b", "e"]);
     }
 
     /// Each `let` holds the one before it: dropped by recursion, they would

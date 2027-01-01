@@ -25,18 +25,24 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
-use super::extended::covers_extend;
+use super::counted::covers_count;
+use super::cut::covers_take;
+use super::distinct::{covers_distinct, lists_columns};
+use super::extended::{all_new, all_own, covers_extend, walks_extend};
 use super::frame::{asked, goes_on, had_room, has_its_strings, holds, known, walks_test};
+use super::meaning::tables::by_pattern;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled, found, kept_as, test};
 use super::narrowed::covers_fewer;
-use super::projected::covers_project;
-use super::renamed::covers_rename;
+use super::projected::{covers_project, walks_project};
+use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
-use super::tree::{Does, Expr, Stage};
+use super::sorted::{can_sort, order_is_read};
+use super::topped::covers_top;
+use super::tree::{Does, Expr, Item, Stage};
 use super::types::{Table, Type};
 use crate::form::{Plan, Predicate, Value as _};
 use crate::made::nodes::lemma_ref_says;
@@ -617,10 +623,16 @@ pub(in crate::kql) open spec fn carries(
 }
 
 /// What a stage makes of a table: the rows that [`step`] allows, with the columns that
-/// [`shape_step`] says. A pipeline has them so.
+/// [`shape_step`] says. A pipeline has them so. A `sort` that is covered is left out, so the
+/// rows stay as they were: that these are what the meaning allows, in another order, is said
+/// of the whole pipeline ([`super::sorted`]).
 pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> Tabled {
-    let shape = shape_step(q, t, of);
-    Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..step(q, t, of) }
+    if of.is is Sort {
+        t
+    } else {
+        let shape = shape_step(q, t, of);
+        Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..step(q, t, of) }
+    }
 }
 
 /// Whether the proof covers a stage, of this table.
@@ -631,7 +643,13 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Project(items) => covers_project(q, t, items@),
         Does::Fewer(keep, of) => covers_fewer(t, of@, keep),
         Does::Rename(pairs) => covers_rename(q, t, pairs@),
+        Does::Count(name) => covers_count(name@),
+        Does::Distinct(star, items) => covers_distinct(q, t, star, items@),
+        Does::Sort(_) => !order_is_read(q.names) && can_sort(q, t, of),
+        Does::Take(word, n) => covers_take(t, word@, n),
+        Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
+        Does::As(_, number) => number is None,
         _ => false,
     }
 }
@@ -647,6 +665,31 @@ pub(in crate::kql) open spec fn walks_stage(
     forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(before, from, q, t), sees(q, w)]
         at_work(before, from, q, t) && sees(q, w) && covers_stage(q, t, of) ==> carries(
+            before,
+            from,
+            after,
+            to,
+            q,
+            t,
+            after_stage(q, t, of),
+        )
+}
+
+/// The same where the lowering knows whether something of the query may read the order of the
+/// rows: what it leaves out for that is covered for such a query alone.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn walks_stage_by(
+    ordered: bool,
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+) -> bool {
+    forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(before, from, q, t), sees(q, w)]
+        at_work(before, from, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered
+            == order_is_read(q.names) ==> carries(
             before,
             from,
             after,
@@ -701,6 +744,7 @@ pub(in crate::kql) open spec fn covers_stages(q: Asked, t: Tabled, of: Seq<Stage
 
 /// What the walk of the first `n` of some stages promises.
 pub(in crate::kql) open spec fn walks_first(
+    ordered: bool,
     before: Kql,
     from: Table,
     after: Kql,
@@ -710,7 +754,8 @@ pub(in crate::kql) open spec fn walks_first(
 ) -> bool {
     forall|q: Asked, w: World, t: Tabled|
         #![trigger works(before, from, q, t), sees(q, w)]
-        works(before, from, q, t) && sees(q, w) && covers_stages(q, t, of, n) ==> carries(
+        works(before, from, q, t) && sees(q, w) && covers_stages(q, t, of, n) && ordered
+            == order_is_read(q.names) ==> carries(
             before,
             from,
             after,
@@ -723,13 +768,14 @@ pub(in crate::kql) open spec fn walks_first(
 
 /// What the walk of all of them does.
 pub(in crate::kql) open spec fn walks_stages(
+    ordered: bool,
     before: Kql,
     from: Table,
     after: Kql,
     to: Table,
     of: Seq<Stage>,
 ) -> bool {
-    walks_first(before, from, after, to, of, of.len())
+    walks_first(ordered, before, from, after, to, of, of.len())
 }
 
 // ------------------------------------------------------------------ the steps of the walk
@@ -808,10 +854,122 @@ pub(in crate::kql) proof fn lemma_where_stage(k: Kql, from: Table, after: Kql, t
     }
 }
 
+/// What is walked is walked whether or not the order of the rows is read.
+pub(in crate::kql) proof fn lemma_walked(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        walks_stage(k, from, after, to, of),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
+}
+
+/// `extend` and `project` as stages.
+pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, to: Table, of: Stage)
+    requires
+        match of.is {
+            Does::Extend(items) => walks_extend(k, from, after, to, items@),
+            Does::Project(items) => walks_project(k, from, after, to, items@),
+            _ => false,
+        },
+    ensures
+        walks_stage(k, from, after, to, of),
+{
+}
+
+/// Whether nothing is said of a stage: it is not covered of this table, or of no query of
+/// which the lowering found this of its order.
+pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -> bool {
+    match of.is {
+        Does::Extend(items) => !all_new(items@),
+        Does::Project(items) => !all_own(items@),
+        Does::Fewer(_, of) => by_pattern(of@),
+        Does::Rename(pairs) => !renames(from.columns@, pairs@),
+        Does::Sort(_) => ordered,
+        Does::Top(_, by) => ordered || from.order@.len() > 0 || !(by matches Some(by)
+            && by.by is Some),
+        Does::As(_, number) => number is Some,
+        Does::Distinct(star, items) => !lists_columns(
+            known(from.columns@),
+            from.open,
+            star,
+            items@,
+        ),
+        Does::Where(_)
+        | Does::Serialize
+        | Does::Reorder
+        | Does::Render
+        | Does::Count(_)
+        | Does::Take(..) => false,
+        _ => true,
+    }
+}
+
+/// Items that are not all new ones, or not all their own, are not covered.
+proof fn lemma_open_items(q: Asked, t: Tabled, items: Seq<Item>)
+    ensures
+        covers_extend(q, t, items) ==> all_new(items),
+        covers_project(q, t, items) ==> all_own(items),
+{
+}
+
+/// Such a stage is not covered.
+proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stage)
+    requires
+        is_open(ordered, from, of),
+        t.columns == known(from.columns@),
+        t.open == from.open,
+        from.order@.len() == 0,
+        ordered == order_is_read(q.names),
+    ensures
+        !covers_stage(q, t, of),
+{
+    match of.is {
+        Does::Extend(items) => lemma_open_items(q, t, items@),
+        Does::Project(items) => lemma_open_items(q, t, items@),
+        Does::Rename(pairs) => lemma_refused(from.columns@, pairs@),
+        _ => {},
+    }
+}
+
+/// Of such a stage nothing is claimed.
+pub(in crate::kql) proof fn lemma_open(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        is_open(ordered, from, of),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered == order_is_read(
+            q.names,
+        ) implies carries(k, from, after, to, q, t, after_stage(q, t, of)) by {
+        lemma_is_open(ordered, q, t, from, of);
+    }
+}
+
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
-        of.is is Serialize || of.is is Reorder || of.is is Render,
+        of.is is Serialize || of.is is Reorder || of.is is Render || (of.is matches Does::As(
+            _,
+            number,
+        ) && number is None) || of.is is Sort,
         goes_on(k, after),
     ensures
         walks_stage(k, table, after, table, of),
@@ -820,6 +978,7 @@ pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of
 
 /// A stage's plan with its place, or a reference to it, gives what the plan does.
 pub(in crate::kql) proof fn lemma_eased(
+    ordered: bool,
     k: Kql,
     given: Table,
     before: Table,
@@ -834,7 +993,7 @@ pub(in crate::kql) proof fn lemma_eased(
         given.copies.keeps_none() ==> before.plan == given.plan && before.columns == given.columns
             && before.open == given.open && before.copies.keeps_none() && before.order
             == given.order,
-        walks_stage(k, before, done, bare, of),
+        walks_stage_by(ordered, k, before, done, bare, of),
         dressed(placed.formal(), bare.plan.formal()),
         to.columns == bare.columns,
         to.open == bare.open,
@@ -848,19 +1007,14 @@ pub(in crate::kql) proof fn lemma_eased(
                 name,
             ),
     ensures
-        walks_stage(k, given, after, to, of),
+        walks_stage_by(ordered, k, given, after, to, of),
 {
+    reveal(walks_stage_by);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, given, q, t), sees(q, w)]
-        at_work(k, given, q, t) && sees(q, w) && covers_stage(q, t, of) implies carries(
-        k,
-        given,
-        after,
-        to,
-        q,
-        t,
-        after_stage(q, t, of),
-    ) by {
+        at_work(k, given, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered == order_is_read(
+            q.names,
+        ) implies carries(k, given, after, to, q, t, after_stage(q, t, of)) by {
         assert(at_work(k, before, q, t));
         let u = after_stage(q, t, of);
         assert(carries(k, before, done, bare, q, t, u));
@@ -902,6 +1056,7 @@ pub(in crate::kql) proof fn lemma_eased(
 
 /// A stage that is walked with no mark of a part too large, and has the earlier marks back.
 pub(in crate::kql) proof fn lemma_marks_back(
+    ordered: bool,
     k: Kql,
     clean: Kql,
     from: Table,
@@ -919,35 +1074,31 @@ pub(in crate::kql) proof fn lemma_marks_back(
         after.s.follows() == done.s.follows(),
         after.s.named() == done.s.named(),
         after.s.large() == k.s.large() + done.s.large(),
-        walks_stage(clean, from, done, to, of),
+        walks_stage_by(ordered, clean, from, done, to, of),
     ensures
-        walks_stage(k, from, after, to, of),
+        walks_stage_by(ordered, k, from, after, to, of),
 {
+    reveal(walks_stage_by);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, from, q, t), sees(q, w)]
-        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) implies carries(
-        k,
-        from,
-        after,
-        to,
-        q,
-        t,
-        after_stage(q, t, of),
-    ) by {
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) && ordered == order_is_read(
+            q.names,
+        ) implies carries(k, from, after, to, q, t, after_stage(q, t, of)) by {
         assert(at_work(clean, from, q, t));
         assert(carries(clean, from, done, to, q, t, after_stage(q, t, of)));
     }
 }
 
 /// No stage makes nothing.
-pub(in crate::kql) proof fn lemma_no_stage(k: Kql, table: Table, of: Seq<Stage>)
+pub(in crate::kql) proof fn lemma_no_stage(ordered: bool, k: Kql, table: Table, of: Seq<Stage>)
     ensures
-        walks_first(k, table, k, table, of, 0),
+        walks_first(ordered, k, table, k, table, of, 0),
 {
 }
 
 /// One stage after the first `n`.
 pub(in crate::kql) proof fn lemma_one_stage(
+    ordered: bool,
     k: Kql,
     from: Table,
     mid: Kql,
@@ -961,14 +1112,16 @@ pub(in crate::kql) proof fn lemma_one_stage(
         n < of.len(),
         mid.work < super::MOST_WORK,
         after.s.large().len() >= mid.s.large().len(),
-        walks_first(k, from, mid, between, of, n),
-        walks_stage(mid, between, after, to, of[n as int]),
+        walks_first(ordered, k, from, mid, between, of, n),
+        walks_stage_by(ordered, mid, between, after, to, of[n as int]),
     ensures
-        walks_first(k, from, after, to, of, n + 1),
+        walks_first(ordered, k, from, after, to, of, n + 1),
 {
+    reveal(walks_stage_by);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
-        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, n + 1) implies carries(
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, n + 1) && ordered
+            == order_is_read(q.names) implies carries(
         k,
         from,
         after,
@@ -990,6 +1143,7 @@ pub(in crate::kql) proof fn lemma_one_stage(
 
 /// Past the limit nothing more is made: the query is one box.
 pub(in crate::kql) proof fn lemma_past_room(
+    ordered: bool,
     k: Kql,
     from: Table,
     after: Kql,
@@ -1000,13 +1154,14 @@ pub(in crate::kql) proof fn lemma_past_room(
     requires
         n <= of.len(),
         after.work >= super::MOST_WORK,
-        walks_first(k, from, after, to, of, n),
+        walks_first(ordered, k, from, after, to, of, n),
     ensures
-        walks_stages(k, from, after, to, of),
+        walks_stages(ordered, k, from, after, to, of),
 {
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
-        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) && ordered
+            == order_is_read(q.names) implies carries(
         k,
         from,
         after,
@@ -1036,24 +1191,18 @@ pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
     reveal(expands);
 }
 
-/// Of some stages with one that makes rows of a list not all are covered.
-proof fn lemma_no_cover(q: Asked, t: Tabled, of: Seq<Stage>)
+/// Neither of the two stages is covered.
+proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
     requires
-        expands(of),
+        s.is is Expand || s.is is Apply,
     ensures
-        !covers_stages(q, t, of, of.len()),
+        !covers_stage(q, t, s),
 {
-    hide(after_stages);
-    reveal(expands);
-    let i = choose|i: int|
-        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
-    assert(!covers_stage(q, after_stages(q, t, of, i as nat), of[i]));
 }
 
 /// Of such stages nothing is covered yet.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 pub(in crate::kql) proof fn lemma_not_covered(
+    ordered: bool,
     k: Kql,
     from: Table,
     after: Kql,
@@ -1063,16 +1212,15 @@ pub(in crate::kql) proof fn lemma_not_covered(
     requires
         expands(of),
     ensures
-        walks_stages(k, from, after, to, of),
+        walks_stages(ordered, k, from, after, to, of),
 {
-    hide(covers_stages);
-    hide(after_stages);
-    hide(works);
-    hide(sees);
-    hide(carries);
+    reveal(expands);
+    let i = choose|i: int|
+        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
-        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) && ordered
+            == order_is_read(q.names) implies carries(
         k,
         from,
         after,
@@ -1081,7 +1229,9 @@ pub(in crate::kql) proof fn lemma_not_covered(
         t,
         after_stages(q, t, of, of.len()),
     ) by {
-        lemma_no_cover(q, t, of);
+        let u = after_stages(q, t, of, i as nat);
+        assert(covers_stage(q, u, of[i]));
+        lemma_one_not_covered(q, u, of[i]);
     }
 }
 
@@ -1089,6 +1239,7 @@ pub(in crate::kql) proof fn lemma_not_covered(
 /// makes rows of a list and nothing is said of any.
 #[verifier::opaque]
 pub(in crate::kql) open spec fn so_far(
+    ordered: bool,
     before: Kql,
     from: Table,
     after: Kql,
@@ -1100,22 +1251,29 @@ pub(in crate::kql) open spec fn so_far(
     if lists {
         expands(of)
     } else {
-        walks_first(before, from, after, to, of, n)
+        walks_first(ordered, before, from, after, to, of, n)
     }
 }
 
-pub(in crate::kql) proof fn lemma_begun(k: Kql, table: Table, of: Seq<Stage>, lists: bool)
+pub(in crate::kql) proof fn lemma_begun(
+    ordered: bool,
+    k: Kql,
+    table: Table,
+    of: Seq<Stage>,
+    lists: bool,
+)
     requires
         lists ==> expands(of),
     ensures
-        so_far(k, table, k, table, of, 0, lists),
+        so_far(ordered, k, table, k, table, of, 0, lists),
 {
     reveal(so_far);
-    lemma_no_stage(k, table, of);
+    lemma_no_stage(ordered, k, table, of);
 }
 
 /// One stage more, with what was too large before it put back after it.
 pub(in crate::kql) proof fn lemma_one_more(
+    ordered: bool,
     k: Kql,
     from: Table,
     mid: Kql,
@@ -1130,7 +1288,7 @@ pub(in crate::kql) proof fn lemma_one_more(
 )
     requires
         n < of.len(),
-        so_far(k, from, mid, between, of, n, lists),
+        so_far(ordered, k, from, mid, between, of, n, lists),
         mid.work < super::MOST_WORK,
         clean.work == mid.work,
         clean.s.follows() == mid.s.follows(),
@@ -1140,19 +1298,20 @@ pub(in crate::kql) proof fn lemma_one_more(
         after.s.follows() == done.s.follows(),
         after.s.named() == done.s.named(),
         after.s.large() == mid.s.large() + done.s.large(),
-        !lists ==> walks_stage(clean, between, done, to, of[n as int]),
+        !lists ==> walks_stage_by(ordered, clean, between, done, to, of[n as int]),
     ensures
-        so_far(k, from, after, to, of, n + 1, lists),
+        so_far(ordered, k, from, after, to, of, n + 1, lists),
 {
     reveal(so_far);
     if !lists {
-        lemma_marks_back(mid, clean, between, done, to, after, of[n as int]);
-        lemma_one_stage(k, from, mid, between, after, to, of, n);
+        lemma_marks_back(ordered, mid, clean, between, done, to, after, of[n as int]);
+        lemma_one_stage(ordered, k, from, mid, between, after, to, of, n);
     }
 }
 
 /// Where the loop ends, for want of room or of stages.
 pub(in crate::kql) proof fn lemma_ended(
+    ordered: bool,
     k: Kql,
     from: Table,
     after: Kql,
@@ -1164,25 +1323,26 @@ pub(in crate::kql) proof fn lemma_ended(
 )
     requires
         n <= of.len(),
-        so_far(k, from, after, last, of, n, lists),
+        so_far(ordered, k, from, after, last, of, n, lists),
         n == of.len() || after.work >= super::MOST_WORK,
         last.copies.keeps_none() ==> to == last,
     ensures
-        walks_stages(k, from, after, to, of),
+        walks_stages(ordered, k, from, after, to, of),
 {
     reveal(so_far);
     if lists {
-        lemma_not_covered(k, from, after, to, of);
+        lemma_not_covered(ordered, k, from, after, to, of);
     } else {
         if n < of.len() {
-            lemma_past_room(k, from, after, last, of, n);
+            lemma_past_room(ordered, k, from, after, last, of, n);
         }
-        lemma_all_stages(k, from, after, last, to, of);
+        lemma_all_stages(ordered, k, from, after, last, to, of);
     }
 }
 
 /// After the last stage no column is there for a copy alone.
 pub(in crate::kql) proof fn lemma_all_stages(
+    ordered: bool,
     k: Kql,
     from: Table,
     after: Kql,
@@ -1191,14 +1351,15 @@ pub(in crate::kql) proof fn lemma_all_stages(
     of: Seq<Stage>,
 )
     requires
-        walks_first(k, from, after, last, of, of.len()),
+        walks_first(ordered, k, from, after, last, of, of.len()),
         last.copies.keeps_none() ==> to == last,
     ensures
-        walks_stages(k, from, after, to, of),
+        walks_stages(ordered, k, from, after, to, of),
 {
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
-        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) && ordered
+            == order_is_read(q.names) implies carries(
         k,
         from,
         after,
@@ -1209,6 +1370,16 @@ pub(in crate::kql) proof fn lemma_all_stages(
     ) by {
         assert(carries(k, from, after, last, q, t, after_stages(q, t, of, of.len())));
     }
+}
+
+/// An `as` whose name nothing reads is covered.
+proof fn check_an_as_is_covered(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is matches Does::As(_, number) && number is None,
+    ensures
+        covers_stage(q, t, s),
+        after_stage(q, t, s) == t,
+{
 }
 
 } // verus!

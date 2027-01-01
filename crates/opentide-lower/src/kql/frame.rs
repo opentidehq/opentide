@@ -23,6 +23,12 @@ use super::arithmetic::{
     adds_in_pairs, all_worth, constants_in, operates, operates_at, summed, type_after, typed,
     types_in,
 };
+use super::choosing::{Choice, walks_choice};
+use super::chosen_values::{
+    choice_may, choice_named, choice_type, choice_value, fits_choice, is_asking, is_chosen,
+    lemma_a_choice_fits, lemma_asks, lemma_chooses, lemma_chosen_apart, lemma_chosen_untimed,
+    made_choice, types_said, values_said,
+};
 use super::compared::{
     between_may, brought_of, counts_ticks, fits, left_read, lemma_const_str, no_list, relation_of,
     right_read, said_of2,
@@ -47,7 +53,13 @@ use super::searched::{
     TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
 };
 use super::texts::reads::lemma_text_worth;
-use super::told_calls::{is_the_call, is_told, is_way, lemma_no_way, lemma_told, told, told_type};
+use super::told_calls::{
+    consts_in, is_the_call, is_told_so, is_way, lemma_no_way, lemma_told, told, told_type,
+};
+#[cfg(verus_keep_ghost)]
+use super::told_times::{
+    Timed, is_known, is_the_time, lemma_times, timed_by, times_say, times_told, times_type,
+};
 use super::tree::{Argument, Call, Expr, Of, Says, Set, Sign, Stands};
 use super::types::Type;
 use crate::esql::value::doubled;
@@ -60,10 +72,12 @@ use crate::told::exact::{
     May, all_of, any_of, comes_to, lemma_all_comes, lemma_any_comes, lemma_dressed_may,
     lemma_not_comes, lemma_wider, may_be, not_of,
 };
-use crate::told::outcomes::drafts::{lemma_constant_worth_any, lemma_wider_worth_any};
+use crate::told::outcomes::drafts::{
+    lemma_constant_worth_any, lemma_wider_may_be, lemma_wider_worth_any,
+};
 use crate::told::outcomes::{
     Comes, as_truth, as_value, comes, just, lemma_bool_comes, lemma_plain_comes, lemma_truth_again,
-    lemma_truth_of_comes, lemma_wider_worth, told_truth, worth_any,
+    lemma_truth_of_comes, lemma_wider_worth, told_truth, told_value, worth_any,
 };
 use crate::told::{lemma_constant_is, value_in};
 use crate::words::Quantor;
@@ -168,7 +182,8 @@ pub(in crate::kql) open spec fn reads_no_row(q: Asked, of: Expr) -> bool {
 /// [`searches`], and `between` where both of its comparisons are covered and no span ends
 /// a range of times, `in` and `!in` of literal texts where the tested `string` holds no list,
 /// `has_any` and `has_all` of literal texts where [`finds_texts`],
-/// members of a loose value and calls that [`is_told`] tells, of values that are no constants,
+/// members of a loose value that is no constant, calls that [`is_told_so`] tells,
+/// those of the functions of times that [`times_told`] tells,
 /// and chains of `+`, `-`, `*`, `/` and `%` where every sign has two sides of
 /// known types that KQL has it for ([`operates`]), but for sums of so many whole numbers that
 /// they are added in pairs.
@@ -252,8 +267,15 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& q.group is None
             &&& forall|i: int|
                 0 <= i < c.args@.len() ==> (#[trigger] c.args@[i] matches Argument::Of(a)
-                    && covered(q, a) && constant(q, a) is None)
-            &&& is_told(q.rows, c.name@, meaning::argument_types(q, e))
+                    && covered(q, a))
+            &&& is_known(
+                q.rows,
+                c.name@,
+                c.args@,
+                meaning::arguments(q, e),
+                meaning::argument_types(q, e),
+                meaning::constants(q, c),
+            ) || is_chosen(q, c.name@, values_of(c.args@))
         },
         // What the query writes may be a list of one bag, which has no members, and a module
         // reads as the bag.
@@ -344,8 +366,28 @@ pub(in crate::kql) open spec fn means(
             &&& worth_any(w, t, at, meaning::value(q, of))
             &&& is_valued(t, ty, q, of)
         },
-        Expressed::Test(p) => is_test(of) && may_be(w, p, at, meaning::test(q, of)),
+        Expressed::Test(p) => gives_test(q, of) && may_be(w, p, at, test_may(q, of)),
     }
+}
+
+/// Whether an expression may be made a test: one that is one by its shape, or a `bool` that
+/// the query does not settle.
+pub(in crate::kql) open spec fn gives_test(q: Asked, of: Expr) -> bool {
+    is_test(of) || (type_of(q, of) == Type::Bool && constant(q, of) is None)
+}
+
+/// What such a test comes to: every truth value that the expression's value may be.
+pub(in crate::kql) open spec fn test_may(q: Asked, of: Expr) -> May {
+    if is_test(of) {
+        meaning::test(q, of)
+    } else {
+        truths(meaning::value(q, of))
+    }
+}
+
+/// The truth values that these outcomes hold.
+pub(in crate::kql) open spec fn truths(may: Comes) -> May {
+    |t: Fate<Truth>| may(as_value(t))
 }
 
 /// What a term says of itself beside what it comes to.
@@ -691,7 +733,9 @@ pub(in crate::kql) proof fn lemma_as_term(
                 after,
             ) implies means(Expressed::Value(r.0, r.1), q, w, at, of) by {
             assert(means(was, q, w, at, of));
-            lemma_test_settles_nothing(q, of);
+            if is_test(of) {
+                lemma_test_settles_nothing(q, of);
+            }
             assert forall|x: means_as::Term| #[trigger] says_term(r.0.formal(), x) implies comes(
                 w,
                 x,
@@ -702,7 +746,10 @@ pub(in crate::kql) proof fn lemma_as_term(
                     means_as::Term::Bool(o) => o,
                     _ => arbitrary(),
                 };
-                lemma_bool_comes(w, *o, at, meaning::test(q, of));
+                lemma_bool_comes(w, *o, at, test_may(q, of));
+                let (told, more) = (told_value(test_may(q, of)), meaning::value(q, of));
+                assert forall|f: Fate<Value>| #[trigger] told(f) implies more(f) by {}
+                lemma_wider_worth(w, x, at, told, more);
             }
         }
     }
@@ -764,8 +811,29 @@ pub(in crate::kql) proof fn lemma_as_test(
                 bare,
                 as_written(v, Type::Bool, Type::Bool, constant(q, of)),
             );
+        } else if !is_test(of) {
+            lemma_truths_again(q, of);
+            lemma_wider_may_be(w, bare, at, test_may(q, of), meaning::test(q, of));
         }
         lemma_dressed_may(w, r, bare, at, meaning::test(q, of));
+    }
+}
+
+/// The truth values that a `bool` holds are what it comes to as a test.
+proof fn lemma_truths_again(q: Asked, of: Expr)
+    requires
+        type_of(q, of) == Type::Bool,
+        !is_test(of),
+    ensures
+        forall|t: Fate<Truth>| #[trigger] test_may(q, of)(t) ==> meaning::test(q, of)(t),
+{
+    broadcast use lemma_truth_again;
+
+    let more = meaning::test(q, of);
+    let v = meaning::value(q, of);
+    assert forall|t: Fate<Truth>| #[trigger] test_may(q, of)(t) implies more(t) by {
+        assert(v(as_value(t)));
+        assert(as_truth(as_value(t)) == t);
     }
 }
 
@@ -878,7 +946,7 @@ pub(in crate::kql) proof fn lemma_placed(
                 }
             },
             Expressed::Test(p) => {
-                lemma_dressed_may(w, test_in(r), p, at, meaning::test(q, of));
+                lemma_dressed_may(w, test_in(r), p, at, test_may(q, of));
             },
         }
     }
@@ -2274,8 +2342,9 @@ pub(in crate::kql) proof fn lemma_untold_call(
 )
     requires
         of.says matches Says::Call(one) && one == c,
-        row0.aggregates is Some || meaning::own_function(c) is Some || !all_values(c.args@)
-            || is_way(None, k.s.follows().says().rows, c.name@, c.args@.len()),
+        row0.aggregates is Some || meaning::own_function(c) is Some || !all_values(c.args@) || (
+        choice_named(c.name@, c.args@.len()) is None && timed_by(c.name@, c.args@) is None
+            && is_way(None, k.s.follows().says().rows, c.name@, c.args@.len())),
     ensures
         walks(k, row0, after, row1, of, r),
 {
@@ -2286,6 +2355,9 @@ pub(in crate::kql) proof fn lemma_untold_call(
         assert(types.len() == c.args@.len());
         if is_way(None, q.rows, c.name@, types.len()) {
             lemma_no_way(q.rows, c.name@, types);
+            if is_chosen(q, c.name@, values_of(c.args@)) {
+                lemma_chosen_apart(q, c.name@, values_of(c.args@));
+            }
         }
     }
 }
@@ -2295,20 +2367,27 @@ proof fn lemma_call_covered(q: Asked, of: Expr, c: Call)
     requires
         covered(q, of),
         of.says matches Says::Call(one) && one == c,
+        choice_named(c.name@, c.args@.len()) is None,
     ensures
-        forall|i: int|
-            0 <= i < c.args@.len() ==> covered(q, #[trigger] values_of(c.args@)[i]) && constant(
-                q,
-                values_of(c.args@)[i],
-            ) is None,
-        is_told(q.rows, c.name@, meaning::argument_types(q, of)),
+        forall|i: int| 0 <= i < c.args@.len() ==> covered(q, #[trigger] values_of(c.args@)[i]),
+        is_known(
+            q.rows,
+            c.name@,
+            c.args@,
+            meaning::arguments(q, of),
+            meaning::argument_types(q, of),
+            meaning::constants(q, c),
+        ),
         meaning::own_function(c) is None,
         q.group is None,
 {
+    if is_chosen(q, c.name@, values_of(c.args@)) {
+        lemma_chosen_apart(q, c.name@, values_of(c.args@));
+    }
     assert forall|i: int| 0 <= i < c.args@.len() implies covered(
         q,
         #[trigger] values_of(c.args@)[i],
-    ) && constant(q, values_of(c.args@)[i]) is None by {
+    ) by {
         assert(c.args@[i] is Of);
     }
 }
@@ -2336,19 +2415,17 @@ proof fn lemma_builtin_type(q: Asked, of: Expr, c: Call)
     requires
         of.says matches Says::Call(one) && one == c,
         meaning::own_function(c) is None,
-        c.args@.len() > 0,
     ensures
         type_of(q, of) == meaning::calls::builtin_type(
             q.rows,
             c.name@,
             meaning::argument_types(q, of),
-            meaning::constants(q, c)[0],
+            meaning::constant_argument(q, c, 0),
             typed_by(c.args@),
             q.columns,
         ),
         constant(q, of) is None,
 {
-    assert(meaning::constant_argument(q, c, 0) == meaning::constants(q, c)[0]);
     assert(type_of(q, of) == meaning::call_type(q, of));
 }
 
@@ -2382,11 +2459,9 @@ proof fn lemma_call_means(q: Asked, of: Expr, c: Call)
     requires
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
-        is_told(q.rows, c.name@, meaning::argument_types(q, of)),
+        is_told_so(q.rows, c.name@, meaning::argument_types(q, of), meaning::constants(q, c)),
         meaning::own_function(c) is None,
         q.group is None,
-        forall|i: int|
-            0 <= i < c.args@.len() ==> constant(q, #[trigger] values_of(c.args@)[i]) is None,
     ensures
         type_of(q, of) == told_type(q.rows, c.name@, meaning::argument_types(q, of)),
         constant(q, of) is None,
@@ -2396,13 +2471,50 @@ proof fn lemma_call_means(q: Asked, of: Expr, c: Call)
 {
     lemma_arguments(q, of, c);
     let consts = meaning::constants(q, c);
-    if c.args@.len() > 0 {
-        assert(constant(q, values_of(c.args@)[0]) is None);
-        assert(consts[0] is None);
-    }
     lemma_told(
         q,
         c.name@,
+        meaning::arguments(q, of),
+        meaning::argument_types(q, of),
+        consts,
+        meaning::writtens(q, c),
+        typed_by(c.args@),
+    );
+    assert(meaning::constant_argument(q, c, 0) == consts[0]);
+    lemma_builtin_type(q, of, c);
+    lemma_builtin(q, of, c);
+}
+
+/// What KQL means by a call of a function of times that is covered.
+pub(in crate::kql) proof fn lemma_timed_means(q: Asked, of: Expr, c: Call, timed: Timed)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        all_values(c.args@),
+        timed_by(c.name@, c.args@) == Some(timed),
+        times_told(timed, meaning::argument_types(q, of), meaning::constants(q, c)),
+        meaning::own_function(c) is None,
+        q.group is None,
+    ensures
+        type_of(q, of) == times_type(timed, meaning::argument_types(q, of)),
+        constant(q, of) is None,
+        forall|f: Fate<Value>| #[trigger]
+            times_say(
+                q,
+                timed,
+                meaning::arguments(q, of),
+                meaning::argument_types(q, of),
+                meaning::constants(q, c),
+            )(f) ==> meaning::value(q, of)(f),
+{
+    lemma_arguments(q, of, c);
+    let consts = meaning::constants(q, c);
+    if c.args@.len() > 0 {
+        assert(meaning::constant_argument(q, c, 0) == consts[0]);
+    }
+    lemma_times(
+        q,
+        c.name@,
+        c.args@,
         meaning::arguments(q, of),
         meaning::argument_types(q, of),
         consts,
@@ -2427,7 +2539,9 @@ pub(in crate::kql) proof fn lemma_a_call(
     requires
         of.says matches Says::Call(one) && one == c,
         all_values(c.args@),
+        choice_named(c.name@, c.args@.len()) is None,
         walks_terms(k, row0, after, row1, values_of(c.args@), made),
+        timed_by(c.name@, c.args@) is None,
         is_the_call(k.s.follows().says().rows, c.name@, made, r),
     ensures
         walks_term(k, row0, after, row1, of, r),
@@ -2442,19 +2556,226 @@ pub(in crate::kql) proof fn lemma_a_call(
         if had_room(k, after) {
             let vs = meaning::arguments(q, of);
             let ts = meaning::argument_types(q, of);
+            let cs = meaning::constants(q, c);
             assert forall|i: int| 0 <= i < made.len() implies worth_any(
                 w,
                 (#[trigger] made[i]).0,
                 at,
                 vs[i],
-            ) && made[i].1 == ts[i] && no_constant(made[i].0.formal()) by {
+            ) && made[i].1 == ts[i] && constant_in(made[i].0) == cs[i] && (cs[i] is Some
+                || no_constant(made[i].0.formal())) by {
                 assert(means_term(made[i], q, w, at, parts[i]));
             }
             assert(types_in(made) =~= ts);
+            assert(consts_in(made) =~= cs);
             assert(all_worth(w, at, made, vs));
             lemma_call_means(q, of, c);
             lemma_wider_worth_any(w, r.0, at, told(q, c.name@, vs, ts), meaning::value(q, of));
         }
+    }
+}
+
+/// The same of a call of a function of times.
+pub(in crate::kql) proof fn lemma_a_timed_call(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    c: Call,
+    timed: Timed,
+    made: Seq<(Term, Type)>,
+    r: (Term, Type),
+)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        all_values(c.args@),
+        choice_named(c.name@, c.args@.len()) is None,
+        walks_terms(k, row0, after, row1, values_of(c.args@), made),
+        timed_by(c.name@, c.args@) == Some(timed),
+        is_the_time(k.s.follows().says().rows, timed, made, r),
+    ensures
+        walks_term(k, row0, after, row1, of, r),
+{
+    let parts = values_of(c.args@);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means_term(r, q, w, at, of)) by {
+        lemma_call_covered(q, of, c);
+        lemma_arguments(q, of, c);
+        if had_room(k, after) {
+            let vs = meaning::arguments(q, of);
+            let ts = meaning::argument_types(q, of);
+            let cs = meaning::constants(q, c);
+            assert forall|i: int| 0 <= i < made.len() implies worth_any(
+                w,
+                (#[trigger] made[i]).0,
+                at,
+                vs[i],
+            ) && made[i].1 == ts[i] && constant_in(made[i].0) == cs[i] && (cs[i] is Some
+                || no_constant(made[i].0.formal())) by {
+                assert(means_term(made[i], q, w, at, parts[i]));
+            }
+            assert(types_in(made) =~= ts);
+            assert(consts_in(made) =~= cs);
+            assert(all_worth(w, at, made, vs));
+            lemma_timed_means(q, of, c, timed);
+            lemma_wider_worth_any(
+                w,
+                r.0,
+                at,
+                times_say(q, timed, vs, ts, cs),
+                meaning::value(q, of),
+            );
+        }
+    }
+}
+
+/// A call that asks of a value comes to what KQL means by it.
+pub(in crate::kql) proof fn lemma_a_choice(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    c: Call,
+    choice: Choice,
+    r: Expressed,
+)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        all_values(c.args@),
+        choice_named(c.name@, c.args@.len()) == Some(choice),
+        walks_choice(k, row0, after, row1, choice, values_of(c.args@), r),
+    ensures
+        walks(k, row0, after, row1, of, r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means(r, q, w, at, of)) by {
+        lemma_choice_covered(q, of, c, choice);
+        assert(goes_on(k, after));
+        if had_room(k, after) {
+            lemma_choice_made(q, w, at, of, c, choice, r);
+        }
+    }
+}
+
+/// What comes to what is chosen is what the call means.
+proof fn lemma_choice_made(
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+    c: Call,
+    choice: Choice,
+    r: Expressed,
+)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        all_values(c.args@),
+        choice_named(c.name@, c.args@.len()) == Some(choice),
+        meaning::own_function(c) is None,
+        q.group is None,
+        made_choice(r, q, w, at, choice, values_of(c.args@)),
+    ensures
+        means(r, q, w, at, of),
+{
+    let parts = values_of(c.args@);
+    assert(!is_test(of));
+    match r {
+        Expressed::Test(p) => {
+            lemma_choice_means(q, of, c, choice);
+            lemma_wider_may_be(
+                w,
+                p,
+                at,
+                choice_may(q, choice, parts),
+                truths(meaning::value(q, of)),
+            );
+        },
+        Expressed::Value(t, _) => {
+            lemma_value_chosen(q, of, c, choice);
+            lemma_wider_worth_any(w, t, at, choice_value(q, choice, parts), meaning::value(q, of));
+        },
+    }
+}
+
+/// What KQL means by a call that chooses a value.
+pub(in crate::kql) proof fn lemma_value_chosen(q: Asked, of: Expr, c: Call, choice: Choice)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        all_values(c.args@),
+        choice_named(c.name@, c.args@.len()) == Some(choice),
+        !is_asking(choice),
+        meaning::own_function(c) is None,
+        q.group is None,
+    ensures
+        type_of(q, of) == choice_type(q, choice, values_of(c.args@)),
+        constant(q, of) is None,
+        forall|f: Fate<Value>| #[trigger]
+            choice_value(q, choice, values_of(c.args@))(f) ==> meaning::value(q, of)(f),
+{
+    let parts = values_of(c.args@);
+    lemma_arguments(q, of, c);
+    let consts = meaning::constants(q, c);
+    assert(meaning::arguments(q, of) =~= values_said(q, parts));
+    assert(meaning::argument_types(q, of) =~= types_said(q, parts));
+    lemma_chooses(q, c.name@, choice, parts, consts, meaning::writtens(q, c), typed_by(c.args@));
+    lemma_builtin_type(q, of, c);
+    lemma_builtin(q, of, c);
+}
+
+/// What it is for a call that asks of a value to be covered.
+proof fn lemma_choice_covered(q: Asked, of: Expr, c: Call, choice: Choice)
+    requires
+        covered(q, of),
+        of.says matches Says::Call(one) && one == c,
+        choice_named(c.name@, c.args@.len()) == Some(choice),
+    ensures
+        forall|i: int| 0 <= i < c.args@.len() ==> covered(q, #[trigger] values_of(c.args@)[i]),
+        fits_choice(q, choice, values_of(c.args@)),
+        meaning::own_function(c) is None,
+        q.group is None,
+{
+    let parts = values_of(c.args@);
+    assert forall|i: int| 0 <= i < c.args@.len() implies covered(q, #[trigger] parts[i]) by {
+        assert(c.args@[i] is Of);
+    }
+    lemma_chosen_untimed(c.name@, c.args@);
+    lemma_a_choice_fits(q, c.name@, parts, choice, meaning::argument_types(q, of));
+}
+
+/// What KQL means by such a call.
+pub(in crate::kql) proof fn lemma_choice_means(q: Asked, of: Expr, c: Call, choice: Choice)
+    requires
+        of.says matches Says::Call(one) && one == c,
+        all_values(c.args@),
+        choice_named(c.name@, c.args@.len()) == Some(choice),
+        is_asking(choice),
+        meaning::own_function(c) is None,
+        q.group is None,
+    ensures
+        type_of(q, of) == Type::Bool,
+        constant(q, of) is None,
+        forall|t: Fate<Truth>| #[trigger]
+            choice_may(q, choice, values_of(c.args@))(t) ==> truths(meaning::value(q, of))(t),
+{
+    let parts = values_of(c.args@);
+    lemma_arguments(q, of, c);
+    let consts = meaning::constants(q, c);
+    let stated = meaning::writtens(q, c);
+    let typed = typed_by(c.args@);
+    assert(meaning::arguments(q, of) =~= values_said(q, parts));
+    assert(meaning::argument_types(q, of) =~= types_said(q, parts));
+    lemma_asks(q, c.name@, choice, parts, consts, stated, typed);
+    lemma_builtin_type(q, of, c);
+    lemma_builtin(q, of, c);
+    let may = choice_may(q, choice, parts);
+    assert forall|t: Fate<Truth>| #[trigger] may(t) implies truths(meaning::value(q, of))(t) by {
+        assert(told_value(may)(as_value(t)));
     }
 }
 

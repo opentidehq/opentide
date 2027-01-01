@@ -173,11 +173,6 @@ fn fraction(digits: &str, unit: i64) -> Option<i64> {
 }
 
 /// `1.02:03:04.5`, `02:03`: days, hours, minutes and seconds.
-/// The nanoseconds of a length of time as a module writes it.
-pub(super) fn timespan_of(written: &str) -> Option<i64> {
-    timespan(written).map(|d| d.0)
-}
-
 fn clock(written: &str) -> Option<i64> {
     let mut parts = written.split(':');
     let first = parts.next()?;

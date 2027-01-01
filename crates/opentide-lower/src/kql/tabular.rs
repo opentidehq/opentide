@@ -2,34 +2,39 @@
 //!
 //! Verus: pending #5243
 
-use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use super::convert::as_text;
 #[cfg(verus_keep_ghost)]
-use super::extended::walks_extend;
+use super::counted::lemma_counted;
+#[cfg(verus_keep_ghost)]
+use super::cut::lemma_cut;
+#[cfg(verus_keep_ghost)]
+use super::distinct::lemma_distinct;
+#[cfg(verus_keep_ghost)]
+use super::frame::known;
 #[cfg(verus_keep_ghost)]
 use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
-use super::projected::walks_project;
-#[cfg(verus_keep_ghost)]
-use super::renamed::{lemma_refused, lemma_renamed};
+use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    lemma_begun, lemma_eased, lemma_ended, lemma_one_more, lemma_same_rows, lemma_where_stage,
-    so_far, walks_stage, walks_stages,
+    lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
+    lemma_same_rows, lemma_walked, lemma_where_stage, so_far, walks_stage_by, walks_stages,
 };
 use super::tree::{Does, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
 use super::{Kql, copies};
-use crate::form::{Agg, Aggregate, Keys, Term, under};
-use crate::words::{BoxRows, OnEmpty};
+use crate::form::{Term, under};
+use crate::words::BoxRows;
 
 mod added;
 mod chosen;
 mod columns;
+mod cut;
+mod distinct;
 mod expand;
 mod join;
 mod narrowed;
@@ -37,9 +42,11 @@ mod parse;
 mod renamed;
 mod sources;
 mod summarize;
+mod top;
 mod union;
 
 /// Why a sort is not in a module.
+#[verus_verify]
 const NO_ORDER: &str = "the order of the rows changes no alert, and nothing after it reads it";
 
 /// A column an item of a list gives: its name, its value, its type, and whether
@@ -72,42 +79,41 @@ impl Kql<'_> {
     /// A pipeline.
     #[verus_spec(r =>
         ensures
-            old(self).level < super::MOST_LEVELS ==> walks_tabular(*old(self), *final(self), r, *of),
+            walks_tabular(*old(self), *final(self), r, *of),
+        decreases *of, 5nat,
     )]
     pub(super) fn tabular(&mut self, of: &Tabular) -> Table {
+        let ordered = self.ordered;
         let table = self.source(&of.source);
         proof_decl! { let ghost (mid, first) = (*self, table); }
-        let r = self.stages(&of.stages, table);
-        proof! {
-            if old(self).level < super::MOST_LEVELS {
-                lemma_pipeline(*old(self), mid, first, *self, r, *of);
-            }
-        }
+        let r = self.stages(&of.stages, table, ordered);
+        proof! { lemma_pipeline(*old(self), mid, first, *self, r, *of); }
         r
     }
 
-    /// The stages after a table.
+    /// The stages after a table, of a query of which something may read the order of the rows
+    /// or not.
     #[verus_spec(r =>
         ensures
-            walks_stages(*old(self), table, *final(self), r, of@),
+            walks_stages(ordered, *old(self), table, *final(self), r, of@),
             final(self).s.large().len() >= old(self).s.large().len(),
     )]
-    pub(super) fn stages(&mut self, of: &[Stage], table: Table) -> Table {
+    pub(super) fn stages(&mut self, of: &[Stage], table: Table, ordered: bool) -> Table {
         let wanted = copies::wanted(of);
         let mut made = table;
         let mut i = 0;
-        proof! { lemma_begun(*self, made, of@, wanted is Some); }
+        proof! { lemma_begun(ordered, *self, made, of@, wanted is Some); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= of@.len(),
                 self.s.large().len() >= old(self).s.large().len(),
-                so_far(*old(self), table, *self, made, of@, i as nat, wanted is Some),
+                so_far(ordered, *old(self), table, *self, made, of@, i as nat, wanted is Some),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
             if self.is_too_much() {
                 proof! {
-                    lemma_ended(*old(self), table, *self, made, made, of@, i as nat, wanted is Some);
+                    lemma_ended(ordered, *old(self), table, *self, made, made, of@, i as nat, wanted is Some);
                 }
                 return made;
             }
@@ -115,12 +121,12 @@ impl Kql<'_> {
             // What was too large for a module stays so, whatever a stage does.
             let large = self.s.take_large();
             proof_decl! { let ghost clean = *self; }
-            made = self.one_stage(&of[i], made, &wanted);
+            made = self.one_stage(&of[i], made, &wanted, ordered);
             proof_decl! { let ghost done = *self; }
             self.s.again_large(large);
             proof! {
                 lemma_one_more(
-                    *old(self), table, was, before, clean, done, *self, made, of@, i as nat,
+                    ordered, *old(self), table, was, before, clean, done, *self, made, of@, i as nat,
                     wanted is Some,
                 );
             }
@@ -129,7 +135,7 @@ impl Kql<'_> {
         proof_decl! { let ghost last = made; }
         let r = Self::let_go(made, true);
         proof! {
-            lemma_ended(*old(self), table, *self, last, r, of@, i as nat, wanted is Some);
+            lemma_ended(ordered, *old(self), table, *self, last, r, of@, i as nat, wanted is Some);
         }
         r
     }
@@ -137,18 +143,35 @@ impl Kql<'_> {
     /// A stage, with its place, and what is counted of it.
     #[verus_spec(r =>
         ensures
-            wanted is None ==> walks_stage(*old(self), table, *final(self), r, *of),
+            wanted is None ==> walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
     )]
-    fn one_stage(&mut self, of: &Stage, table: Table, wanted: &copies::Wanted) -> Table {
+    fn one_stage(
+        &mut self,
+        of: &Stage,
+        table: Table,
+        wanted: &copies::Wanted,
+        ordered: bool,
+    ) -> Table {
         let at = self.s.place(of.at);
         proof_decl! { let ghost given = table; }
         let mut table = Self::let_go(table, false);
         table.copies.want(wanted);
-        if let Does::As(name, number) = &of.is {
-            return self.as_named(of.at, name, *number, table);
+        // It gives its rows a plan of their own, with no place, and the next `union` is
+        // another.
+        if let Does::As(..) = &of.is {
+            proof_decl! { let ghost (was, before) = (*self, table); }
+            let mut r = self.stage(of, table, ordered);
+            proof_decl! { let ghost (done, bare) = (*self, r); }
+            r.split.clear();
+            proof! {
+                if wanted is None {
+                    lemma_eased(ordered, was, given, before, done, bare, bare.plan, *self, r, *of);
+                }
+            }
+            return r;
         }
         proof_decl! { let ghost (was, before) = (*self, table); }
-        let mut made = self.stage(of, table);
+        let mut made = self.stage(of, table, ordered);
         proof_decl! { let ghost (done, bare) = (*self, made); }
         // A function that ends in a `union` leaves one at the end as well.
         if !matches!(of.is, Does::Union(_) | Does::Invoke(_)) {
@@ -161,82 +184,189 @@ impl Kql<'_> {
         self.takes_plans();
         proof! {
             if wanted is None {
-                lemma_eased(was, given, before, done, bare, set, *self, r, *of);
+                lemma_eased(ordered, was, given, before, done, bare, set, *self, r, *of);
             }
         }
         r
     }
 
-    /// `as`, after which the next `union` is another.
-    // unproved(pending #5243): a name for rows
-    #[verus_verify(external_body)]
-    fn as_named(&mut self, at: ByteSpan, name: &str, number: Option<usize>, table: Table) -> Table {
-        let mut table = self.named_as(at, name, number, table);
-        table.split.clear();
-        table
-    }
-
     /// A stage.
     #[verus_spec(r =>
         ensures
-            walks_stage(*old(self), table, *final(self), r, *of),
+            walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
     )]
-    pub(super) fn stage(&mut self, of: &Stage, table: Table) -> Table {
+    pub(super) fn stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
         let at = of.at;
         match &of.is {
             Does::Where(predicate) => {
                 let r = self.filtered(table, predicate.as_ref());
-                proof! { lemma_where_stage(*old(self), was, *self, r, *of); }
+                proof! {
+                    lemma_where_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
                 r
             }
             Does::Serialize => {
                 self.s.leave_out(at, "it changes no row");
-                proof! { lemma_same_rows(*old(self), was, *self, *of); }
+                proof! {
+                    lemma_same_rows(*old(self), was, *self, *of);
+                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                }
                 table
             }
             Does::Reorder => {
                 self.s
                     .leave_out(at, "the order of the columns changes no alert");
-                proof! { lemma_same_rows(*old(self), was, *self, *of); }
+                proof! {
+                    lemma_same_rows(*old(self), was, *self, *of);
+                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                }
                 table
             }
             Does::Render => {
                 self.s.leave_out(at, "it draws the rows and changes none");
-                proof! { lemma_same_rows(*old(self), was, *self, *of); }
+                proof! {
+                    lemma_same_rows(*old(self), was, *self, *of);
+                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                }
                 table
             }
             Does::Project(items) if chosen::are_own(items) => {
                 let r = self.chosen(table, items);
-                proof! { assert(walks_project(*old(self), was, *self, r, items@)); }
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
                 r
             }
             Does::Fewer(keep, columns) if narrowed::are_names(columns) => {
                 let r = narrowed::narrowed(table, columns, *keep);
-                proof! { lemma_narrowed(*self, was, r, columns@, *keep, *of); }
+                proof! {
+                    lemma_narrowed(*self, was, r, columns@, *keep, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
                 r
             }
             Does::Rename(pairs) => {
                 if renamed::can_rename(&table.columns, pairs) {
                     let r = renamed::renamed(table, pairs);
-                    proof! { lemma_renamed(*self, was, r, pairs@, *of); }
+                    proof! {
+                        lemma_renamed(*self, was, r, pairs@, *of);
+                        lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    }
                     r
                 } else {
-                    proof! { lemma_refused(was.columns@, pairs@); }
-                    self.other_stage(of, table)
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    r
                 }
             }
             Does::Extend(items) if added::are_new(items) => {
                 let r = self.added(table, items);
-                proof! { assert(walks_extend(*old(self), was, *self, r, items@)); }
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
                 r
             }
-            _ => self.other_stage(of, table),
+            Does::Extend(_) | Does::Project(_) | Does::Fewer(..) => {
+                let r = self.other_stage(of, table);
+                proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                r
+            }
+            _ => self.rows_stage(of, table, ordered),
+        }
+    }
+
+    /// A stage that counts, cuts or orders rows.
+    #[verus_spec(r =>
+        requires
+            !(of.is is Extend),
+            !(of.is is Project),
+            !(of.is is Fewer),
+            !(of.is is Rename),
+            !(of.is is Where),
+            !(of.is is Serialize),
+            !(of.is is Reorder),
+            !(of.is is Render),
+        ensures
+            walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+    )]
+    fn rows_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
+        proof_decl! { let ghost was = table; }
+        let at = of.at;
+        match &of.is {
+            Does::Count(name) => {
+                let r = cut::counted(table, name);
+                proof! {
+                    lemma_counted(*self, was, r, name@, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Distinct(all, items) => {
+                let Some(columns) = distinct::columns_of(&table, *all, items) else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                };
+                proof! { assert(known(columns@).len() > 0); }
+                let r = distinct::one_of_each(table, *all, columns);
+                proof! {
+                    lemma_distinct(*self, was, r, *all, items@, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Take(word, count) => {
+                let r = self.taken(table, count.as_ref(), word, at);
+                proof! {
+                    lemma_cut(*old(self), was, *self, r, word@, *count, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Top(count, Some(by)) if !ordered && table.order.is_empty() => {
+                let Some(key) = &by.by else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                };
+                let r = self.topped(table, count.as_ref(), by, key, of);
+                proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
+                r
+            }
+            Does::Sort(_) if !ordered => {
+                self.s.leave_out(at, NO_ORDER);
+                proof! {
+                    lemma_same_rows(*old(self), was, *self, *of);
+                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                }
+                table
+            }
+            Does::As(name, number) => {
+                let r = self.named_as(at, name, *number, table);
+                proof! {
+                    if *number is None {
+                        lemma_same_rows(*old(self), was, *self, *of);
+                        lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    } else {
+                        lemma_open(ordered, *old(self), was, *self, r, *of);
+                    }
+                }
+                r
+            }
+            _ => {
+                let r = self.other_stage(of, table);
+                proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                r
+            }
         }
     }
 
     /// Every stage that is not proved yet.
-    // unproved(pending #5243): the stages that add, group or join
+    // unproved(pending #5243): the stages that aggregate or join, and what is not covered of the rest
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
@@ -249,25 +379,9 @@ impl Kql<'_> {
             }
             Does::Fewer(keeps, columns) => self.fewer(table, columns, *keeps, at),
             Does::Rename(pairs) => self.renamed(table, pairs, at),
-            Does::Count(name) => {
-                let table = Self::unordered(table);
-                let plan = table.plan.group(
-                    Keys::None,
-                    vec![Aggregate::new(name, Agg::Rows)],
-                    OnEmpty::Row,
-                );
-                Table::new(plan, vec![(name.clone(), Type::Long)], false)
-            }
+            Does::Count(name) => cut::counted(table, name),
             Does::Distinct(all, items) => self.distinct(table, *all, items, at),
-            Does::Take(word, count) => {
-                // Which rows a sample takes, no order says.
-                let table = if word == "sample" {
-                    Self::unordered(table)
-                } else {
-                    table
-                };
-                self.first(table, count.as_ref(), word, at)
-            }
+            Does::Take(word, count) => self.taken(table, count.as_ref(), word, at),
             Does::Top(count, by) => {
                 let table = self.sorted(table, by.as_slice());
                 let table = self.first(table, count.as_ref(), "top", at);
@@ -277,13 +391,7 @@ impl Kql<'_> {
                     Self::without_order(table)
                 }
             }
-            Does::Sort(by) => {
-                if !self.ordered {
-                    self.s.leave_out(at, NO_ORDER);
-                    return table;
-                }
-                self.sorted(table, by)
-            }
+            Does::Sort(by) => self.sorted(table, by),
             Does::SampleDistinct(count, column) => {
                 self.sample_distinct(table, count.as_ref(), column.as_ref(), at)
             }

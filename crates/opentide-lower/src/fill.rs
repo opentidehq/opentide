@@ -20,7 +20,7 @@ use opentide_semantics::json as formal;
 use serde::Deserialize;
 use vstd::prelude::*;
 
-use crate::form::{Json, Predicate, Term, Value as _, copy, int, list, object, text};
+use crate::form::{Json, Predicate, Term, Value as _, copy, int, list, object, text, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, lemma_json, listed, members_of};
 
@@ -55,6 +55,15 @@ pub closed spec fn formal(self) -> formal::Json {
 }
 
 } // verus!
+    /// Whether it is a call, whatever it is filled with.
+    #[verus_spec(r =>
+        ensures
+            r == (get(self.formal(), "call"@) is Some),
+    )]
+    pub(crate) fn is_a_call(&self) -> bool {
+        under(&self.0, "call").is_some()
+    }
+
     /// The expression a text writes.
     ///
     /// # Errors

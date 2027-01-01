@@ -27,7 +27,8 @@ use super::super::folds::row_event;
 use super::super::folds_extreme::a_number;
 #[cfg(verus_keep_ghost)]
 use super::super::folds_list::{
-    Worth, all_read_as, lemma_column_gives, lemma_list_gives, own_names, said_by, stands,
+    Worth, all_read_as, lemma_column_gives, lemma_list_gives, numeric, own_names, said_by, stands,
+    typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::layouts::{lemma_sets_in, sets_in};
@@ -47,10 +48,12 @@ pub open spec fn names_in(to: Seq<(Text, bool)>) -> Seq<Text> {
     to.map_values(|one: (Text, bool)| one.0)
 }
 
-/// The columns of a grouping: the fields of the key, then those of the functions, which hold
-/// numbers.
-pub open spec fn grouped_to(fields: Seq<Text>, names: Seq<Text>) -> Seq<(Text, bool)> {
-    fields.map_values(|f: Text| (f, false)) + names.map_values(|n: Text| (n, true))
+/// The columns of a grouping: the fields of the key, then those of the functions, numbers
+/// where they are declared so.
+pub open spec fn grouped_to(fields: Seq<Text>, names: Seq<Text>, worths: Seq<Worth>) -> Seq<
+    (Text, bool),
+> {
+    fields.map_values(|f: Text| (f, false)) + typed(names, worths)
 }
 
 /// The columns that layout has.
@@ -261,8 +264,11 @@ proof fn lemma_answered(
     requires
         own_names(fields + names),
         worths.len() == names.len(),
+        forall|j: int|
+            0 <= j < names.len() ==> (#[trigger] worths[j] matches Worth::Latest(f) ==> names[j]
+                == f),
         said == worths.map_values(|w: Worth| said_by(w)),
-        t.cols == sets_in(gathered(), grouped_to(fields, names)),
+        t.cols == sets_in(gathered(), grouped_to(fields, names, worths)),
         gives_row(inner, g, names, worths),
         forall|row: Record|
             (forall|j: int|
@@ -286,15 +292,15 @@ proof fn lemma_answered(
         0 <= j < names.len() ==> (#[trigger] said[j])(g.env, read, got[j])) {
         let all = fields + names;
         let both = written(values) + got;
-        let to = grouped_to(fields, names);
+        let to = grouped_to(fields, names, worths);
         assert(names_in(to) =~= all);
         lemma_general_stands(fields, values, names, got);
         assert forall|j: int| 0 <= j < names.len() implies said_by(#[trigger] worths[j])(
             g.env,
             read,
             got[j],
-        ) && settled(got[j]) && one_string(got[j]) && a_number(got[j]) && (worths[j] is Count
-            ==> got[j] is Int) by {
+        ) && settled(got[j]) && one_string(got[j]) && (numeric(worths[j]) ==> a_number(got[j])) && (
+        worths[j] is Count ==> got[j] is Int) by {
             assert(said[j](g.env, read, got[j]));
             assert(all[fields.len() + j] == names[j]);
             assert(rows_asked(g).env == g.env);
@@ -389,7 +395,10 @@ pub proof fn lemma_answers(
     requires
         own_names(fields + names),
         worths.len() == names.len(),
-        t.cols == sets_in(gathered(), grouped_to(fields, names)),
+        forall|j: int|
+            0 <= j < names.len() ==> (#[trigger] worths[j] matches Worth::Latest(f) ==> names[j]
+                == f),
+        t.cols == sets_in(gathered(), grouped_to(fields, names, worths)),
         gives_row(inner, g, names, worths),
         forall|row: Record|
             (forall|j: int|

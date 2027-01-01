@@ -213,7 +213,7 @@ impl Kql<'_> {
                         _ => None,
                     });
                     own.extend(columns);
-                    self.stage(stage, table)
+                    self.stage(stage, table, self.ordered)
                 }
                 Does::Project(items) => {
                     let (table, items, mut gone) =
@@ -222,7 +222,7 @@ impl Kql<'_> {
                     gone.extend(own.drain(..).filter(|name| !gives(name)));
                     Self::given(table, items, gone)
                 }
-                _ => self.stage(stage, table),
+                _ => self.stage(stage, table, self.ordered),
             };
             table.plan = table.plan.at(at, self.s.via());
             table.plan = self.s.eased(table.plan);
@@ -321,7 +321,7 @@ impl Kql<'_> {
                 plan.map(then)
             }
         });
-        let made = self.stages(stages, rows);
+        let made = self.stages(stages, rows, self.ordered);
         let made = Self::unordered(made);
         table.columns.retain(|(n, _)| !gone.contains(n));
         // The row's own columns stay, but for the lists': the inner ones hide
