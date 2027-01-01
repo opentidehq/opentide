@@ -141,7 +141,6 @@
 //! - `AND` and `OR` beside a boolean column that holds a list: the engine gives null for
 //!   the whole (measured: `b OR n == 1` is null for `b` = [true, false] and `n` = 1), and
 //!   here the list alone is null, so the other side can still decide (#6046).
-//! - `MV_UNION(null, x)` takes the type of `x`, and here that of the null (#6047).
 //! - `NOT` over a null in the `WHERE` of an aggregate, where every aggregate of the `STATS`
 //!   has the same one and there is no `BY`: the engine makes it the query's `WHERE` and
 //!   pushes the `NOT` down: a different count (#6051).

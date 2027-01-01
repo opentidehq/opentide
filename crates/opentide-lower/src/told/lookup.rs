@@ -348,7 +348,7 @@ pub proof fn lemma_scalar_count(w: World, x: means::Term, at: Scope, given: Reco
 }
 
 /// The one column of a row is read from it.
-proof fn lemma_only_column(row: Record, v: Value)
+pub(super) proof fn lemma_only_column(row: Record, v: Value)
     requires
         row == seq![("n"@, v)],
     ensures

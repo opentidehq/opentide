@@ -122,16 +122,34 @@ fn a_hostile_query_gives_a_module_or_a_reason() {
     assert!(lower(&members).is_err());
 }
 
-/// `U` turns greediness round, and `m` moves `^` and `$`: no pattern is written
-/// for either.
+/// The flags that a module's pattern reads, alone or together, are no box; `x`, and the flags
+/// that Kusto refuses, are one.
 #[test]
-fn a_parse_with_the_flags_u_or_m_is_a_box() {
-    for (flags, boxed) in [("U", true), ("m", true), ("i", false), ("s", false)] {
-        let query = format!("print s='a=1' | parse kind=regex flags={flags} s with 'a=' x");
-        let lowered = lower(&query).unwrap();
-        assert_eq!(lowered.gave_up, None, "{query}");
-        let module = lowered.module.write();
-        assert_eq!(module.contains("\"box\""), boxed, "{module}");
+fn the_flags_of_a_parse_that_are_not_read_are_a_box() {
+    let module = |stage: &str| {
+        let lowered = lower(&format!("print s='a=1' | {stage}")).unwrap();
+        assert_eq!(lowered.gave_up, None, "{stage}");
+        lowered.module.write()
+    };
+    for (flags, boxed) in [
+        ("i", false),
+        ("s", false),
+        ("m", false),
+        ("U", false),
+        ("imsU", false),
+        ("x", true),
+        ("z", true),
+        ("'i-s'", true),
+    ] {
+        let module = module(&format!("parse kind=regex flags={flags} s with 'a=' x"));
+        assert_eq!(module.contains("\"box\""), boxed, "{flags}: {module}");
+    }
+    // Without `kind=regex` Kusto takes no flag.
+    for stage in [
+        "parse flags=i s with 'a=' x",
+        "parse kind=relaxed flags=i s with 'a=' x",
+    ] {
+        assert!(module(stage).contains("\"box\":\"parse\""), "{stage}");
     }
 }
 

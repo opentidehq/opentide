@@ -17,20 +17,26 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
+use super::counted_amounts::{amounts_of, lemma_amounts};
+use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_ways_texts, rows_in_turn, textual,
 };
 use super::counted_said::{
-    asks_so, asks_told, columns_of, grouped_cols, is_raw, is_timed, is_told, key_texts,
-    lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_items, rows_at,
-    texts_found, told_groups, well,
+    adds, asks_so, asks_told, columns_of, counts_always, grouped_cols, is_raw, is_timed, is_told,
+    key_texts, lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_amounts,
+    reads_items, rows_at, texts_found, told_groups, well,
 };
+use super::counted_spreads::as_spread;
 use super::counted_table::{
     all_ready, are_out, few_texts, groups_so, has_said, is_row_of_group, key_values, lemma_grouped,
     lemma_row_of_group, rows_textual, upwards,
 };
+use super::counted_tests::{
+    Source, holds_of, is_told_test, lemma_reached_bag, row_reached, rows_reached,
+};
 use super::expression::texted::{in_order, per_each, text_at};
-use super::expression::{as_splunk_holds, as_tested};
+use super::expression::{as_splunk_holds, as_tested, asked as is_asked, test_said, told_truth};
 use super::flows::{
     as_told, asks_of, cols_of, flow_in, flowing, flows, is_among, is_row, keys_known, lemma_a_flow,
     lemma_among, lemma_asked, may_run, names, names_field, order_known, ways as ways_run,
@@ -96,6 +102,35 @@ pub(in crate::spl) open spec fn reads_field(
         me.fits(from, on, w, at) ==> worth(w, t, at, meaning::field(on, name))
 }
 
+/// Whether it reads the numbers of the field: a text without the blanks around it.
+pub(in crate::spl) open spec fn reads_numbers(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    let known = known_of(cols_of(from), name);
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known, meaning::field(on, name)) ==> worth(
+            w,
+            t,
+            at,
+            amounts_of(known.kind, meaning::field(on, name)),
+        )
+}
+
+/// Whether it reads the first value of the field.
+pub(in crate::spl) open spec fn reads_first(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known_of(cols_of(from), name), meaning::field(on, name))
+            ==> worth(w, t, at, first_of(meaning::field(on, name)))
+}
+
 /// One value of a field and its text.
 #[verifier::spinoff_prover]
 proof fn lemma_one_text_read(kind: Kind, x: Value)
@@ -136,6 +171,16 @@ proof fn lemma_none_there()
     assert(texts_in(Seq::empty()) =~= Seq::empty());
 }
 
+/// Whether a value is a text or several, those of some values.
+pub(in crate::spl) open spec fn is_each_text(items: Seq<Value>, u: Value) -> bool {
+    &&& u is Str || u is List
+    &&& listed(u).len() == items.len()
+    &&& forall|i: int|
+        0 <= i < items.len() ==> meaning::terms::text_of(#[trigger] items[i]) is Some && listed(
+            u,
+        )[i] == Value::Str(meaning::terms::text_of(items[i])->0)
+}
+
 /// What a column holds may be read as texts, and these are its texts.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_texts_read(of: Column, v: Value)
@@ -144,7 +189,9 @@ pub(in crate::spl) proof fn lemma_texts_read(of: Column, v: Value)
     ensures
         in_order(as_tested(of.kind, v)),
         textual(v, texts_read(of.kind, v)),
-        texts_read(of.kind, v) is List ==> v is List,
+        texts_read(of.kind, v) is List ==> v is List && listed(v).len() > 1,
+        texts_read(of.kind, v) is Missing <==> v is Missing,
+        !(v is Missing) ==> is_each_text(listed(v), texts_read(of.kind, v)),
 {
     hide(text_at);
     hide(meaning::terms::text_of);
@@ -251,6 +298,10 @@ pub(in crate::spl) proof fn lemma_all_kept<T>(items: Seq<T>, keep: spec_fn(T) ->
 pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Value {
     if is_raw(a.function) {
         v
+    } else if adds(a.function) {
+        amounts_of(meaning::stages::statistics::known_read(cols, a.of).kind, v)
+    } else if by_time(a.function) {
+        first_of(v)
     } else {
         texts_read(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     }
@@ -260,16 +311,23 @@ pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Va
 pub(in crate::spl) open spec fn is_ask(
     cols: Layout,
     ask: Asked,
-    t: Option<Term>,
+    name: Text,
+    t: Source,
     a: means::Aggregate,
 ) -> bool {
-    &&& a.name == column_of(ask.name)
-    &&& a.condition is None && a.estimate is None
+    &&& a.name == name
+    &&& a.estimate is None && (a.condition is None || ask.of is Says)
     &&& if ask.of is Rows {
         a.of is None && a.agg is Count && a.order is None
+    } else if ask.of is Says {
+        &&& a.of is None && a.agg is Count && a.order is None
+        &&& a.condition matches Some(c) && t matches Source::If(p) && crate::made::says(
+            p.formal(),
+            c,
+        )
     } else {
-        &&& a.each || is_timed(cols, ask)
-        &&& a.of matches Some(x) && t matches Some(t) && says_term(t.formal(), x)
+        &&& a.each || is_timed(cols, ask) || by_time(ask.function)
+        &&& a.of matches Some(x) && t matches Source::Of(t) && says_term(t.formal(), x)
         &&& match ask.function {
             Function::Count => a.agg is Count && a.order is None,
             Function::Distinct => a.agg is Distinct && a.order is None,
@@ -279,6 +337,9 @@ pub(in crate::spl) open spec fn is_ask(
             Function::Greatest => a.agg is Max && a.order is None && a.empty == Some(
                 Value::Missing,
             ),
+            Function::Deviation(_) | Function::Variance(_) => as_spread(ask.function, a)
+                && a.order is None,
+            Function::Earliest | Function::Latest => as_ended(cols, ask.function, a),
             _ => a.agg is Distincts && (forall|w: World| #[trigger] by_value(w, a)) && a.max is None
                 && a.empty == Some(Value::Missing),
         }
@@ -290,13 +351,20 @@ pub(in crate::spl) open spec fn asks_read(
     me: Lowering,
     from: Table,
     asks: Seq<Asked>,
-    terms: Seq<Option<Term>>,
+    terms: Seq<Source>,
 ) -> bool {
     &&& terms.len() == asks.len()
     &&& forall|j: int|
+        0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Says(e)
+            ==> terms[j] matches Source::If(p) && test_said(me, from, e, p))
+    &&& forall|j: int|
         0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Field(name)
-            ==> terms[j] matches Some(t) && if is_raw(asks[j].function) {
+            ==> terms[j] matches Source::Of(t) && if is_raw(asks[j].function) {
             reads_field(me, from, name, t)
+        } else if adds(asks[j].function) {
+            reads_numbers(me, from, name, t)
+        } else if by_time(asks[j].function) {
+            reads_first(me, from, name, t)
         } else {
             reads_texts(me, from, name, t)
         })
@@ -308,7 +376,7 @@ pub(in crate::spl) open spec fn is_groups(
     by: Seq<Text>,
     asks: Seq<Asked>,
     keys: Seq<Term>,
-    terms: Seq<Option<Term>>,
+    terms: Seq<Source>,
     p: means::Plan,
 ) -> bool {
     p matches means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } && {
@@ -324,7 +392,13 @@ pub(in crate::spl) open spec fn is_groups(
         &&& by.len() == 0 ==> on_empty == Some(means::Choice::Set(OnEmpty::Row))
         &&& aggs.len() == asks.len()
         &&& forall|j: int|
-            0 <= j < asks.len() ==> is_ask(cols_of(from), asks[j], terms[j], #[trigger] aggs[j])
+            0 <= j < asks.len() ==> is_ask(
+                cols_of(from),
+                asks[j],
+                column_of(asks[j].name),
+                terms[j],
+                #[trigger] aggs[j],
+            )
     }
 }
 
@@ -398,7 +472,9 @@ proof fn lemma_by_known(
 
 // ---- One run
 /// What the keys read of a row.
-spec fn keys_read(s: Searched, cols: Layout, by: Seq<Text>) -> spec_fn(Record) -> Seq<Value> {
+pub(in crate::spl) open spec fn keys_read(s: Searched, cols: Layout, by: Seq<Text>) -> spec_fn(
+    Record,
+) -> Seq<Value> {
     |row: Record|
         Seq::new(
             by.len(),
@@ -407,7 +483,13 @@ spec fn keys_read(s: Searched, cols: Layout, by: Seq<Text>) -> spec_fn(Record) -
 }
 
 /// What a field holds in a row that an expression may be asked of.
-proof fn lemma_field_held(g: Ground, of: Whole, cols: Layout, row: Record, name: Text)
+pub(in crate::spl) proof fn lemma_field_held(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    row: Record,
+    name: Text,
+)
     requires
         is_row(g, of, cols, row),
         cols.elements == Map::<Text, Text>::empty(),
@@ -462,7 +544,7 @@ proof fn lemma_keys_read(g: Ground, of: Whole, cols: Layout, by: Seq<Text>, row:
 
 /// The keys of the node on a row.
 #[verifier::spinoff_prover]
-proof fn lemma_key_gives(
+pub(in crate::spl) proof fn lemma_key_gives(
     me: Lowering,
     from: Table,
     w: World,
@@ -500,14 +582,15 @@ proof fn lemma_key_gives(
 
 /// The aggregates of the node are those that are asked.
 #[verifier::spinoff_prover]
-proof fn lemma_ask_so(
+pub(in crate::spl) proof fn lemma_ask_so(
     me: Lowering,
     from: Table,
     w: World,
     at: Scope,
     asks: Seq<Asked>,
-    terms: Seq<Option<Term>>,
+    terms: Seq<Source>,
     j: int,
+    name: Text,
     a: means::Aggregate,
     good: spec_fn(Record) -> bool,
     value: spec_fn(Record) -> Value,
@@ -518,9 +601,14 @@ proof fn lemma_ask_so(
         0 <= j < asks.len(),
         is_told(cols_of(from), asks[j]),
         asks_read(me, from, asks, terms),
-        is_ask(cols_of(from), asks[j], terms[j], a),
+        is_ask(cols_of(from), asks[j], name, terms[j], a),
         forall|row: Record| #[trigger]
-            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row),
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row) && row_reached(
+                asks_of(ground(w), me.whole()),
+                cols_of(from),
+                asks,
+                row,
+            ),
         forall|row: Record| #[trigger]
             value(row) == ask_read(
                 cols_of(from),
@@ -534,8 +622,28 @@ proof fn lemma_ask_so(
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
     let ask = asks[j];
+    if let Of::Says(e) = ask.of {
+        let p = terms[j]->If_0;
+        let c = a.condition->0;
+        assert(super::expression::told_covered(cols, e)) by {
+            reveal(is_told_test);
+        }
+        assert forall|there: Scope|
+            #![trigger within(there, at)]
+            within(there, at) && good(there.row) implies crate::told::tells(
+            w,
+            c,
+            there,
+            holds_of(s, cols, e)(there.row),
+        ) by {
+            let on = on_row(s, cols, there.row);
+            lemma_asked(me, from, w, there);
+            assert(is_asked(me, from, on, w, there));
+            assert(crate::told::true_when(w, p, there, told_truth(on, e)));
+        }
+    }
     if let Of::Field(name) = ask.of {
-        let t = terms[j]->0;
+        let t = terms[j]->Of_0;
         let x = a.of->0;
         let known = known_of(cols, name);
         assert forall|row: Record| #[trigger] good(row) implies is_held(
@@ -557,7 +665,33 @@ proof fn lemma_ask_so(
             assert(value(there.row) == ask_read(cols, ask, meaning::field(on, name)));
             assert(worth(w, t, there, value(there.row)));
         }
-        if is_raw(ask.function) {
+        if by_time(ask.function) {
+            assert(reads_ends(s, cols, ask, good, value)) by {
+                assert forall|row: Record| #[trigger] good(row) implies {
+                    let time = field_of(s, cols, row, "_time"@);
+                    &&& is_held(known_of(cols, "_time"@), time)
+                    &&& spot(cols)(row) == seq![opentide_semantics::value::key(time)]
+                    &&& value(row) == first_of(read_of(s, cols, row, ask.of))
+                } by {
+                    lemma_field_held(g, of, cols, row, "_time"@);
+                }
+            }
+        } else if adds(ask.function) {
+            assert(reads_amounts(s, cols, ask, a.each, good, value)) by {
+                assert forall|row: Record| #[trigger] good(row) implies {
+                    let read = present(pieces(a.each, value(row)));
+                    &&& super::counted_sums::are_bare(read)
+                    &&& super::counted_sums::are_unclocked(read)
+                    &&& meaning::stages::statistics::numbers_in(read, false)
+                        == meaning::stages::statistics::numbers_in(
+                        values_of(read_of(s, cols, row, ask.of)),
+                        false,
+                    )
+                } by {
+                    lemma_amounts(known, field_of(s, cols, row, name));
+                }
+            }
+        } else if is_raw(ask.function) {
             assert(reads_items(s, cols, ask, a.each, good, value)) by {
                 assert forall|row: Record| #[trigger] good(row) implies {
                     let items = values_of(read_of(s, cols, row, ask.of));
@@ -651,7 +785,7 @@ proof fn lemma_group_node(
     by: Seq<Text>,
     asks: Seq<Asked>,
     keys: Seq<Term>,
-    terms: Seq<Option<Term>>,
+    terms: Seq<Source>,
     w: World,
     p: means::Plan,
     at: Scope,
@@ -674,7 +808,7 @@ proof fn lemma_group_node(
                 me.whole(),
                 cols_of(from),
                 (#[trigger] rows[i]).row,
-            ),
+            ) && row_reached(asks_of(ground(w), me.whole()), cols_of(from), asks, rows[i].row),
     ensures
         ({
             let s = asks_of(ground(w), me.whole());
@@ -695,9 +829,10 @@ proof fn lemma_group_node(
     hide(asks_read);
     hide(is_ask);
     hide(is_told);
+    hide(row_reached);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
-    let good = |row: Record| is_row(g, of, cols, row);
+    let good = |row: Record| is_row(g, of, cols, row) && row_reached(s, cols, asks, row);
     let values = keys_read(s, cols, by);
     let told = asks_told(s, cols, asks);
     let fine = is_texts(by.len());
@@ -746,9 +881,21 @@ proof fn lemma_group_node(
             ) matches Ok(v) && told(k, table, members, v)) by {
                 let value = |row: Record|
                     ask_read(cols, asks[k], read_of(s, cols, row, asks[k].of));
-                assert(is_ask(cols, asks[k], terms[k], aggs[k]));
+                assert(is_ask(cols, asks[k], column_of(asks[k].name), terms[k], aggs[k]));
                 assert(is_told(cols, asks[k]));
-                lemma_ask_so(me, from, w, at, asks, terms, k, aggs[k], good, value);
+                lemma_ask_so(
+                    me,
+                    from,
+                    w,
+                    at,
+                    asks,
+                    terms,
+                    k,
+                    column_of(asks[k].name),
+                    aggs[k],
+                    good,
+                    value,
+                );
                 lemma_ask_told(
                     w,
                     s,
@@ -897,7 +1044,77 @@ pub(in crate::spl) open spec fn groups_of(
                 asks,
                 How { all: false, once: false, chart: false },
                 after,
-            )
+            ) && are_shaped(by, asks, after.rows)
+}
+
+/// Whether the keys of some rows are texts, and what counts a whole number.
+pub(in crate::spl) open spec fn are_shaped(
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    rows: Seq<Record>,
+) -> bool {
+    &&& forall|i: int, k: int|
+        0 <= i < rows.len() && 0 <= k < by.len() ==> at_name(
+            #[trigger] rows[i],
+            column_of(#[trigger] by[k]),
+        ) is Str
+    &&& forall|i: int, j: int|
+        0 <= i < rows.len() && 0 <= j < asks.len() && counts_always(asks[j].function) ==> at_name(
+            #[trigger] rows[i],
+            column_of((#[trigger] asks[j]).name),
+        ) is Int
+}
+
+/// The rows of the node are so.
+#[verifier::spinoff_prover]
+proof fn lemma_shaped(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    rows: Tuples,
+    groups: Seq<Group>,
+    out: Tuples,
+    found: Seq<int>,
+)
+    requires
+        are_out(s, cols, by, asks, rows, groups, rows_in_turn(out)),
+        is_order(found, out.len()),
+    ensures
+        are_shaped(by, asks, crate::told::arranged::arranged(out, found)),
+{
+    hide(is_plain_row);
+    let all = crate::told::arranged::arranged(out, found);
+    assert forall|i: int| 0 <= i < all.len() implies {
+        &&& forall|k: int|
+            0 <= k < by.len() ==> at_name(#[trigger] all[i], column_of(#[trigger] by[k])) is Str
+        &&& forall|j: int|
+            0 <= j < asks.len() && counts_always(asks[j].function) ==> at_name(
+                all[i],
+                column_of((#[trigger] asks[j]).name),
+            ) is Int
+    } by {
+        let g = found[i];
+        let row = rows_in_turn(out)[g];
+        assert(row == all[i]);
+        assert(has_said(s, cols, by, asks, rows, groups[g], row));
+        let said = choose|said: Seq<Value>|
+            is_row_of_group(s, cols, by, asks, rows, groups[g], row, said);
+        assert forall|k: int| 0 <= k < by.len() implies at_name(
+            row,
+            column_of(#[trigger] by[k]),
+        ) is Str by {
+            lemma_reads_itself(row, column_of(by[k]));
+        }
+        assert forall|j: int|
+            0 <= j < asks.len() && counts_always(asks[j].function) implies at_name(
+            row,
+            column_of((#[trigger] asks[j]).name),
+        ) is Int by {
+            lemma_reads_itself(row, column_of(asks[j].name));
+            assert(asks_told(s, cols, asks)(j, rows, groups[g].rows, said[j]));
+        }
+    }
 }
 
 /// Whether no table that is allowed has more texts than can be counted, and each is ready to be
@@ -916,7 +1133,7 @@ pub(in crate::spl) open spec fn all_few(
             by,
             asks,
             f.rows,
-        )
+        ) && rows_reached(asks_of(g, of), cols, asks, f.rows)
 }
 
 /// One order of the rows of the node.
@@ -1015,7 +1232,7 @@ pub(in crate::spl) proof fn lemma_groups_flow(
     by: Seq<Text>,
     asks: Seq<Asked>,
     keys: Seq<Term>,
-    terms: Seq<Option<Term>>,
+    terms: Seq<Source>,
     may: spec_fn(Ground, Flow) -> bool,
 )
     requires
@@ -1069,11 +1286,14 @@ pub(in crate::spl) proof fn lemma_groups_flow(
             lemma_table_of(w, from.plan.formal(), input, at.part(0), all, told);
             let rows = gives_table(w, input, at.part(0))->Ok_0;
             assert(flowing(g, of, cols, from.order, values, may, rows));
+            let found = lemma_a_flow(g, of, cols, from.order, values, may, rows);
+            lemma_arranged_bag(rows, found);
+            lemma_reached_bag(asks_of(g, of), cols, asks, flow_in(cols, rows, found).rows, rows);
             lemma_group_node(me, from, by, asks, keys, terms, w, p, at, rows);
             let out = gives_table(w, p, at)->Ok_0;
             assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] p->Group_aggs[j]).name
                 == column_of(asks[j].name) by {
-                assert(is_ask(cols, asks[j], terms[j], p->Group_aggs[j]));
+                assert(is_ask(cols, asks[j], column_of(asks[j].name), terms[j], p->Group_aggs[j]));
                 reveal(is_ask);
             }
             lemma_groups_flowing(
@@ -1200,6 +1420,7 @@ proof fn lemma_groups_flowing(
             found,
             new,
         );
+        lemma_shaped(s, cols, by, asks, rows, groups, out, found);
     }
 }
 

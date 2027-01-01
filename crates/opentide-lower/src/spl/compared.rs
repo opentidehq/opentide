@@ -147,7 +147,7 @@ impl Lowering<'_> {
     ensures
         r == terms::no_field(name@),
 )]
-fn no_field(name: &str) -> bool {
+pub(super) fn no_field(name: &str) -> bool {
     let s = characters(name);
     let tag =
         s.len() >= 5 && s[0] == 't' && s[1] == 'a' && s[2] == 'g' && s[3] == ':' && s[4] == ':';
@@ -372,6 +372,8 @@ pub(super) fn any_case() -> Choice<Case> {
             #![trigger worth(w, of, at, u), backslashed(g)]
             worth(w, of, at, u) && worth(w, value, at, Held::Str(backslashed(g)))
                 ==> beside_text(w, r.formal(), at, u, g),
+        exists|op: Op| (op matches Op::Glob(c, k) && c.formal() == Case::Ascii.formal() && k == Wildcards::Star)
+            && #[trigger] asks(r.formal(), of.formal(), op, value.formal()),
 )]
 pub(super) fn glob(of: Term, value: Term) -> Predicate {
     proof_decl! { let ghost (tested, given) = (of, value); }
@@ -1184,7 +1186,7 @@ proof fn lemma_negates(j: formal::Json, base: formal::Json, to: Option<As>, r: f
 
 /// Such a test holds when one value of the tested meets the given one, and negated
 /// when none does, each decidedly.
-proof fn lemma_one_test(
+pub(super) proof fn lemma_one_test(
     w: World,
     at: Scope,
     j: formal::Json,
@@ -1853,7 +1855,7 @@ proof fn lemma_same_op(op: Op)
 }
 
 /// The same of a pattern whose wildcard is `*`.
-proof fn lemma_like_op(op: Op)
+pub(super) proof fn lemma_like_op(op: Op)
     requires
         op matches Op::Glob(c, w) && c.formal() == Case::Ascii.formal() && w == Wildcards::Star,
     ensures
@@ -2482,7 +2484,7 @@ proof fn lemma_ones_are(u: Held, of: Value, t: Text)
 }
 
 /// `*` alone takes some value of a field that is there.
-proof fn lemma_any_text(u: Held)
+pub(super) proof fn lemma_any_text(u: Held)
     requires
         there(u),
         scalars(u),
@@ -2526,7 +2528,7 @@ proof fn lemma_run_takes(s: Text, shape: Seq<opentide_semantics::text::Piece>)
 /// An address beside a network.
 pub(super) proof fn lemma_compare_cidr(e: Env, own: Map<Text, Text>, x: Held, b: Held)
     requires
-        b is Str,
+        scalar(b),
     ensures
         (compare(e, own, asking(means::Op::Cidr, Case::Exact, None), x, b) is True) == (in_network(
             x,
@@ -2880,7 +2882,7 @@ pub proof fn lemma_has_seconds(time: Held)
 }
 
 /// What a search compares with is, value by value, what Splunk has.
-proof fn lemma_seen(on: On, name: Text)
+pub(super) proof fn lemma_seen(on: On, name: Text)
     requires
         settled(on, name),
     ensures
@@ -3002,7 +3004,7 @@ proof fn lemma_number_chars(s: Text)
 }
 
 /// Where a character stands that is not there, and one that is.
-proof fn lemma_placed(s: Text, c: char)
+pub(super) proof fn lemma_placed(s: Text, c: char)
     ensures
         place(s, c) <= s.len(),
         s.contains(c) ==> place(s, c) < s.len(),
@@ -3035,7 +3037,7 @@ proof fn lemma_number_text(t: Text)
 }
 
 /// A pattern is no network.
-proof fn lemma_pattern_no_network(t: Text)
+pub(super) proof fn lemma_pattern_no_network(t: Text)
     requires
         t.contains('*'),
     ensures
@@ -3059,7 +3061,7 @@ proof fn lemma_pattern_no_network(t: Text)
 }
 
 /// What has a `/` and is no network is no address either, so nothing is in it.
-proof fn lemma_no_address(y: Held, t: Text)
+pub(super) proof fn lemma_no_address(y: Held, t: Text)
     requires
         t.contains('/'),
         !terms::is_network(t),
@@ -3173,7 +3175,7 @@ proof fn lemma_all_digits(s: Text)
 }
 
 /// A pattern with no `*` takes the text itself, in either case of A to Z.
-proof fn lemma_no_wild(s: Text, t: Text)
+pub(super) proof fn lemma_no_wild(s: Text, t: Text)
     requires
         !t.contains('*'),
     ensures

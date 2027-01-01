@@ -1,0 +1,1414 @@
+//! `top` and `rare` without the shares.
+//!
+//! What is proved: the values that are there most, or least, with how many rows each has, in an
+//! order that Splunk allows (the meaning's `ranking`).
+//!
+//! Left out of what is said, by name ([`told_top`]):
+//! - a stage that shows the share (`percent`), as one does without `showperc=f`, and one that
+//!   does not show the count;
+//! - a `by` beside a limit that is not 0;
+//! - a limit above 32 bits;
+//! - a field that holds a time, and a `countfield` with a `*`.
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{get, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, fold, leading};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
+use vstd::prelude::*;
+
+use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::columns::texts_of;
+use super::counted::{among, counted, is_name};
+#[cfg(verus_keep_ghost)]
+use super::counted::{groups_said, is_plain_item, is_plain_name, told_stats};
+#[cfg(verus_keep_ghost)]
+use super::counted_flow::{all_few, groups_of};
+#[cfg(verus_keep_ghost)]
+use super::counted_said::{
+    counts_always, grouped_cols, is_told, lemma_after_place, texts_found, told_groups,
+};
+#[cfg(verus_keep_ghost)]
+use super::counted_table::{all_ready, few_texts};
+#[cfg(verus_keep_ghost)]
+use super::counted_tests::rows_reached;
+#[cfg(verus_keep_ghost)]
+use super::expression::cut_free;
+#[cfg(verus_keep_ghost)]
+use super::flows::{asks_of, cols_of, flows, lemma_goes_on_same, lemma_wider_flow, rows_in};
+#[cfg(verus_keep_ghost)]
+use super::held::Whole;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{flag, option, options_in, whole};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::{
+    Asked, Of, Ranked, all_asked, all_names, asked, by_at, held_in, keys_said, names_of, ranked,
+    word_names,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::{Flow, Searched, command};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, column_of, known_of, place_of};
+use super::plain::{Aggregation, At, Counts, Does, Item, Stage, Word, WordKind};
+#[cfg(verus_keep_ghost)]
+use super::ranked_flow::{cut_names, is_cut, lemma_picked_flow, picked_of};
+#[cfg(verus_keep_ghost)]
+use super::ranked_said::{counts_all, is_counted, lemma_ranking, picks};
+#[cfg(verus_keep_ghost)]
+use super::staged::{given, stage_said};
+#[cfg(verus_keep_ghost)]
+use super::table::reads;
+use super::table::{Running, Table, own, read_column};
+use super::time::{characters, lowered};
+#[cfg(verus_keep_ghost)]
+use super::times::small;
+#[cfg(verus_keep_ghost)]
+use crate::form::Term;
+use crate::form::{Choice, From as Who, Keys, Limit, Order};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Chosen as _, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{
+    by_whom, is_node, lemma_count, lemma_keep_says, lemma_order, lemma_order_key, lemma_set,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, lemma_absent, lemma_there, says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::directions;
+use crate::words::{Dir, Place};
+
+/// The names, letter by letter.
+#[cfg(verus_keep_ghost)]
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
+
+verus! {
+
+/// The options that are read.
+pub(in crate::spl) open spec fn rank_options() -> Seq<Text> {
+    seq!["limit"@, "countfield"@, "percentfield"@, "showcount"@, "showperc"@, "useother"@]
+}
+
+/// Whether a `top` or `rare` is one that is read: what it asks is said, and its limit has 32 bits.
+pub(in crate::spl) open spec fn is_read_top(of: Stage, words: Seq<Word>) -> bool {
+    &&& ranked(of, words) matches Some(asks) && asks.most <= u32::MAX
+    &&& nothing_past(rest_of(words))
+}
+
+/// The words without a number before them.
+pub(in crate::spl) open spec fn rest_of(words: Seq<Word>) -> Seq<Word> {
+    if words.len() > 0 && words[0].kind is Number {
+        words.skip(1)
+    } else {
+        words
+    }
+}
+
+/// Whether nothing is past the word after the last, which is where the meaning looks for the
+/// fields after a `by` that is not there. It is so of every list, and `vstd` does not say it.
+/// Asked only where there is no `by`.
+pub(in crate::spl) open spec fn nothing_past(words: Seq<Word>) -> bool {
+    by_at(words) == words.len() ==> words.skip((words.len() + 1) as int).len() == 0
+}
+
+/// Whether the words after the command are fields, and others after a `by`.
+pub(in crate::spl) open spec fn are_fields(words: Seq<Word>) -> bool {
+    let rest = rest_of(words);
+    let split = by_at(rest) as int;
+    &&& all_names(rest.take(split))
+    &&& all_names(rest.skip(split + 1))
+    &&& split < rest.len() ==> rest.skip(split + 1).len() > 0
+}
+
+/// Whether these are the fields, and those after `by`.
+pub(in crate::spl) open spec fn words_say(
+    words: Seq<Word>,
+    fields: Seq<Text>,
+    by: Seq<Text>,
+) -> bool {
+    let rest = rest_of(words);
+    let split = by_at(rest) as int;
+    &&& are_fields(words)
+    &&& fields == word_names(rest.take(split))
+    &&& by == word_names(rest.skip(split + 1))
+}
+
+/// A longer text of digits writes no less.
+proof fn lemma_value_grows(s: Text, n: nat)
+    requires
+        n <= s.len(),
+    ensures
+        digits_value(s.take(n as int)) <= digits_value(s),
+    decreases s.len() - n,
+{
+    if n < s.len() {
+        lemma_value_grows(s, n + 1);
+        let more = s.take((n + 1) as int);
+        assert(more.drop_last() =~= s.take(n as int));
+    } else {
+        assert(s.take(n as int) =~= s);
+    }
+}
+
+/// `by` stands no later than the words are many.
+proof fn lemma_by_at(words: Seq<Word>)
+    ensures
+        by_at(words) <= words.len(),
+    decreases words.len(),
+{
+    if words.len() > 0 {
+        lemma_by_at(words.skip(1));
+    }
+}
+
+} // verus!
+
+/// What a `top` or `rare` is asked, as it is read.
+#[verus_verify]
+pub(super) struct Asks {
+    /// How many values, and whether the search says so; 0 is all.
+    pub(super) most: (u32, bool),
+    /// The fields.
+    pub(super) fields: Vec<String>,
+    /// Those after `by`.
+    pub(super) by: Vec<String>,
+    /// The column of the counts, and whether it is there.
+    pub(super) count: (String, bool),
+    /// The column of the shares, and whether it is there.
+    pub(super) percent: (String, bool),
+}
+
+verus! {
+
+impl Asks {
+    /// The meaning's.
+    pub(super) open spec fn said(self) -> Ranked {
+        Ranked {
+            most: self.most.0 as nat,
+            fields: texts_of(self.fields@),
+            by: texts_of(self.by@),
+            count: self.count.0@,
+            has_count: self.count.1,
+            percent: self.percent.0@,
+            has_percent: self.percent.1,
+        }
+    }
+}
+
+} // verus!
+
+/// The number that a text of digits writes. None where it is no such text, or the number has more
+/// than 32 bits.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => whole(of@) == Some(n as nat),
+            None => whole(of@) matches Some(n) ==> n > u32::MAX,
+        },
+)]
+fn number_of(of: &str) -> Option<u32> {
+    let s = characters(of);
+    if s.is_empty() {
+        return None;
+    }
+    let mut n: u32 = 0;
+    let mut i = 0;
+    proof! {
+        assert(s@.take(0) =~= Seq::empty());
+        assert(s@.skip(0) =~= s@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == of@,
+            n == digits_value(s@.take(i as int)),
+            leading(s@) == i + leading(s@.skip(i as int)),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        let c = s[i];
+        proof! {
+            let rest = s@.skip(i as int);
+            assert(rest[0] == c);
+            assert(rest.skip(1) =~= s@.skip(i + 1));
+            let upto = s@.take(i + 1);
+            assert(upto.drop_last() =~= s@.take(i as int));
+            assert(upto.last() == c);
+        }
+        if !c.is_ascii_digit() {
+            proof! { assert(leading(s@.skip(i as int)) == 0); }
+            return None;
+        }
+        let one = c as u32 - 48;
+        let ten = n.checked_mul(10);
+        let more = match ten {
+            Some(ten) => ten.checked_add(one),
+            None => None,
+        };
+        #[expect(
+            clippy::question_mark,
+            reason = "the proof stands where nothing is given"
+        )]
+        let Some(more) = more else {
+            proof! {
+                lemma_value_grows(s@, (i + 1) as nat);
+                assert(s@.take(s@.len() as int) =~= s@);
+            }
+            return None;
+        };
+        n = more;
+        i += 1;
+    }
+    proof! {
+        assert(s@.take(s@.len() as int) =~= s@);
+        assert(s@.skip(s@.len() as int) =~= Seq::empty());
+    }
+    Some(n)
+}
+
+/// A yes or a no as an option writes it.
+#[verus_spec(r => ensures r == flag(of@))]
+fn says_yes(of: &str) -> Option<bool> {
+    if of == "t" || of == "true" || of == "1" {
+        Some(true)
+    } else if of == "f" || of == "false" || of == "0" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Whether a word is `by`, in any letter case.
+#[verus_spec(r =>
+    ensures
+        r == (of.kind is Name && fold(Case::Ascii, of.name@) == "by"@),
+)]
+fn is_by(of: &Word) -> bool {
+    let all = characters(of.name.as_str());
+    let small_ones = lowered(&all, 0, all.len());
+    proof! {
+        assert(all@.subrange(0, all@.len() as int) =~= all@);
+        assert(fold(Case::Ascii, of.name@) =~= small(of.name@));
+    }
+    matches!(of.kind, WordKind::Name) && small_ones.as_str() == "by"
+}
+
+/// Whether every option is one that is read, each once.
+#[verus_spec(r => ensures r == options_in(*of, rank_options()))]
+fn are_options(of: &Stage) -> bool {
+    let all = of.options.as_slice();
+    let mut i = 0;
+    proof! {
+        assert(rank_options()[0] == "limit"@ && rank_options()[1] == "countfield"@ && rank_options()[2] == "percentfield"@);
+        assert(rank_options()[3] == "showcount"@ && rank_options()[4] == "showperc"@ && rank_options()[5] == "useother"@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == of.options@,
+            rank_options().len() == 6,
+            rank_options()[0] == "limit"@ && rank_options()[1] == "countfield"@ && rank_options()[2] == "percentfield"@,
+            rank_options()[3] == "showcount"@ && rank_options()[4] == "showperc"@ && rank_options()[5] == "useother"@,
+            forall|k: int| 0 <= k < i ==> !(#[trigger] of.options@[k]).joins && rank_options().contains(of.options@[k].name@),
+            forall|k: int, j: int| 0 <= j < k < i ==> (#[trigger] of.options@[k]).name@ != (#[trigger] of.options@[j]).name@,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        let one = &all[i];
+        proof! { assert(of.options@[i as int] == *one); }
+        let name = one.name.as_str();
+        let known = name == "limit"
+            || name == "countfield"
+            || name == "percentfield"
+            || name == "showcount"
+            || name == "showperc"
+            || name == "useother";
+        proof! {
+            if rank_options().contains(name@) {
+                let k = choose|k: int| 0 <= k < 6 && rank_options()[k] == name@;
+                assert(k == 0 || k == 1 || k == 2 || k == 3 || k == 4 || k == 5);
+            }
+        }
+        if one.joins || !known {
+            return false;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= i < all@.len(),
+                all@ == of.options@,
+                name@ == of.options@[i as int].name@,
+                forall|k: int| 0 <= k < j ==> (#[trigger] of.options@[k]).name@ != name@,
+            decreases i - j,
+        ))]
+        while j < i {
+            if all[j].name.as_str() == name {
+                proof! { assert(of.options@[j as int].name@ == of.options@[i as int].name@); }
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The value of an option, where a stage has it.
+#[verus_spec(r =>
+    requires
+        options_in(*of, rank_options()),
+    ensures
+        option(*of, name@) == match r { Some(t) => Some(t@), None => None },
+)]
+fn value_of<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
+    let all = of.options.as_slice();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == of.options@,
+            options_in(*of, rank_options()),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of.options@[k]).name@ != name@,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i].name.as_str() == name {
+            proof! {
+                let at = choose|k: int| 0 <= k < of.options@.len() && (#[trigger] of.options@[k]).name@ == name@;
+                assert(of.options@[i as int].name@ == name@);
+                assert(at == i);
+            }
+            return Some(all[i].value.as_str());
+        }
+        i += 1;
+    }
+    None
+}
+
+/// An option that is a name, or the name that there is without it.
+#[verus_spec(r =>
+    requires
+        options_in(*of, rank_options()),
+    ensures
+        r@ == match option(*of, name@) { Some(t) => t, None => without@ },
+)]
+fn name_of(of: &Stage, name: &str, without: &str) -> String {
+    match value_of(of, name) {
+        Some(value) => value.to_owned(),
+        None => without.to_owned(),
+    }
+}
+
+/// An option that is a yes or a no, yes where it is not written. None where it is neither.
+#[verus_spec(r =>
+    requires
+        options_in(*of, rank_options()),
+    ensures
+        match option(*of, name@) { Some(t) => r == flag(t), None => r == Some(true) },
+)]
+fn shown(of: &Stage, name: &str) -> Option<bool> {
+    match value_of(of, name) {
+        Some(value) => says_yes(value),
+        None => Some(true),
+    }
+}
+
+/// The names of some words, from one on. None where one of them is no name.
+#[verus_spec(r =>
+    requires
+        from <= to <= words@.len(),
+    ensures
+        match r {
+            Some(all) => all_names(words@.subrange(from as int, to as int)) && texts_of(all@) == word_names(words@.subrange(from as int, to as int)),
+            None => !all_names(words@.subrange(from as int, to as int)),
+        },
+)]
+fn names_in(words: &[Word], from: usize, to: usize) -> Option<Vec<String>> {
+    let mut all: Vec<String> = Vec::new();
+    let mut i = from;
+    proof_decl! { let ghost part = words@.subrange(from as int, to as int); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= words@.len(),
+            part == words@.subrange(from as int, to as int),
+            all@.len() == i - from,
+            forall|k: int| 0 <= k < i - from ==> (#[trigger] all@[k])@ == part[k].name@,
+            forall|k: int| 0 <= k < i - from ==> (#[trigger] part[k]).kind is Name || part[k].kind is Quoted || part[k].kind is Call,
+        decreases to - i,
+    ))]
+    while i < to {
+        let one = &words[i];
+        proof! { assert(part[i - from] == *one); }
+        if !matches!(
+            one.kind,
+            WordKind::Name | WordKind::Quoted | WordKind::Call(_)
+        ) {
+            return None;
+        }
+        all.push(one.name.clone());
+        i += 1;
+    }
+    proof! { assert(texts_of(all@) =~= word_names(part)); }
+    Some(all)
+}
+
+/// Where `by` stands from a word on, or how many words there are.
+#[verus_spec(r =>
+    requires
+        from <= words@.len(),
+    ensures
+        r == from + by_at(words@.skip(from as int)),
+        from <= r <= words@.len(),
+)]
+fn by_from(words: &[Word], from: usize) -> usize {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= words@.len(),
+            from + by_at(words@.skip(from as int)) == i + by_at(words@.skip(i as int)),
+        decreases words@.len() - i,
+    ))]
+    while i < words.len() {
+        proof! {
+            assert(words@.skip(i as int)[0] == words@[i as int]);
+            assert(words@.skip(i as int).skip(1) =~= words@.skip(i + 1));
+        }
+        if is_by(&words[i]) {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The fields and those after `by`, and whether a number is before them.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((number, fields, by)) => {
+                &&& number == (words@.len() > 0 && words@[0].kind is Number)
+                &&& nothing_past(rest_of(words@)) ==> words_say(words@, texts_of(fields@), texts_of(by@))
+            },
+            None => !are_fields(words@),
+        },
+)]
+fn parts(words: &[Word]) -> Option<(bool, Vec<String>, Vec<String>)> {
+    let number = !words.is_empty() && matches!(words[0].kind, WordKind::Number);
+    #[expect(
+        clippy::bool_to_int_with_if,
+        reason = "the prover knows nothing of `usize::from`"
+    )]
+    let from = if number { 1 } else { 0 };
+    let split = by_from(words, from);
+    proof_decl! {
+        let ghost rest = rest_of(words@);
+        let ghost at = by_at(rest) as int;
+    }
+    proof! {
+        assert(rest =~= words@.skip(from as int));
+        assert(split == from + at);
+        assert(rest.take(at) =~= words@.subrange(from as int, split as int));
+    }
+    let fields = names_in(words, from, split)?;
+    let by = if split < words.len() {
+        proof! { assert(rest.skip(at + 1) =~= words@.subrange(split + 1, words@.len() as int)); }
+        let by = names_in(words, split + 1, words.len())?;
+        proof! {
+            assert(texts_of(by@).len() == by@.len());
+            assert(word_names(rest.skip(at + 1)).len() == rest.skip(at + 1).len());
+        }
+        if by.is_empty() {
+            return None;
+        }
+        by
+    } else {
+        Vec::new()
+    };
+    proof! {
+        if split >= words@.len() && nothing_past(rest) {
+            lemma_by_at(rest);
+            assert(at + 1 == rest.len() + 1);
+            assert(rest.skip(at + 1).len() == 0);
+            assert(texts_of(by@) =~= word_names(rest.skip(at + 1)));
+        }
+    }
+    Some((number, fields, by))
+}
+
+/// Whether the names are each of a field, and no two are one.
+#[verus_spec(r => ensures r == keys_said(texts_of(names@)))]
+fn are_different(names: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> is_plain_name(#[trigger] texts_of(names@)[k]),
+            forall|k: int, j: int| 0 <= j < k < i ==> #[trigger] texts_of(names@)[k] != #[trigger] texts_of(names@)[j],
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        let name = names[i].as_str();
+        proof! { assert(texts_of(names@)[i as int] == name@); }
+        if !is_name(name) {
+            return false;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= i < names@.len(),
+                name@ == texts_of(names@)[i as int],
+                forall|k: int| 0 <= k < j ==> #[trigger] texts_of(names@)[k] != name@,
+            decreases i - j,
+        ))]
+        while j < i {
+            proof! { assert(texts_of(names@)[j as int] == names@[j as int]@); }
+            if names[j].as_str() == name {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Some names and then others.
+#[verus_spec(r => ensures texts_of(r@) == texts_of(a@) + texts_of(b@))]
+fn joined(a: &[String], b: &[String]) -> Vec<String> {
+    let mut r: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= a@.len(),
+            r@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] r@[k])@ == a@[k]@,
+        decreases a@.len() - i,
+    ))]
+    while i < a.len() {
+        r.push(a[i].clone());
+        i += 1;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= b@.len(),
+            r@.len() == a@.len() + i,
+            forall|k: int| 0 <= k < a@.len() ==> (#[trigger] r@[k])@ == a@[k]@,
+            forall|k: int| a@.len() <= k < a@.len() + i ==> (#[trigger] r@[k])@ == b@[k - a@.len()]@,
+        decreases b@.len() - i,
+    ))]
+    while i < b.len() {
+        r.push(b[i].clone());
+        i += 1;
+    }
+    proof! { assert(texts_of(r@) =~= texts_of(a@) + texts_of(b@)); }
+    r
+}
+
+/// What a `top` or `rare` is asked. None where the search fails, or nothing is said of it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(a) => {
+                &&& options_in(*of, rank_options())
+                &&& nothing_past(rest_of(words@)) ==> ranked(*of, words@) == Some(a.said())
+            },
+            None => !is_read_top(*of, words@),
+        },
+)]
+fn read_top(of: &Stage, words: &[Word]) -> Option<Asks> {
+    if !are_options(of) {
+        return None;
+    }
+    proof! {
+        if is_read_top(*of, words@) {
+            assert(are_fields(words@));
+        }
+    }
+    let (number, fields, by) = parts(words)?;
+    let most = match (value_of(of, "limit"), number) {
+        (Some(_), true) => return None,
+        (Some(limit), false) => (number_of(limit)?, true),
+        (None, true) => (number_of(words[0].text.as_str())?, true),
+        (None, false) => (10, false),
+    };
+    let has_count = shown(of, "showcount")?;
+    let has_percent = shown(of, "showperc")?;
+    let other = match value_of(of, "useother") {
+        Some(value) => says_yes(value)?,
+        None => false,
+    };
+    let count = name_of(of, "countfield", "count");
+    let percent = name_of(of, "percentfield", "percent");
+    let names = joined(&fields, &by);
+    if other
+        || fields.is_empty()
+        || count.is_empty()
+        || percent.is_empty()
+        || count.as_str() == percent.as_str()
+        || !are_different(&names)
+        || among(&names, &count)
+        || among(&names, &percent)
+    {
+        return None;
+    }
+    Some(Asks {
+        most,
+        fields,
+        by,
+        count: (count, has_count),
+        percent: (percent, has_percent),
+    })
+}
+
+verus! {
+
+// ---- What is said
+/// Whether something is said of a `top` or a `rare`, as the head of this module says.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn told_top(cols: Layout, of: Stage, words: Seq<Word>) -> bool {
+    &&& is_read_top(of, words)
+    &&& of.name@ == "top"@ || of.name@ == "rare"@ && option(of, "useother"@) is None
+    &&& ({
+        let asks = ranked(of, words)->0;
+        &&& asks.has_count && !asks.has_percent
+        &&& asks.most > 0 ==> asks.by.len() == 0
+        &&& is_plain_name(asks.count)
+        &&& forall|i: int|
+            0 <= i < (asks.by + asks.fields).len() ==> !(known_of(
+                cols,
+                #[trigger] (asks.by + asks.fields)[i],
+            ).kind is Time)
+    })
+}
+
+/// Names that are said are so the other way round.
+proof fn lemma_turned_names(a: Seq<Text>, b: Seq<Text>)
+    requires
+        keys_said(a + b),
+    ensures
+        keys_said(b + a),
+        forall|t: Text| (b + a).contains(t) ==> (a + b).contains(t),
+{
+    let (x, y) = (a + b, b + a);
+    let to = |i: int|
+        if i < b.len() {
+            a.len() + i
+        } else {
+            i - b.len()
+        };
+    assert forall|i: int| 0 <= i < y.len() implies #[trigger] y[i] == x[to(i)] by {}
+    assert forall|i: int, j: int| 0 <= i < j < y.len() implies y[i] != y[j] by {
+        assert(y[i] == x[to(i)] && y[j] == x[to(j)]);
+    }
+}
+
+/// The stage that counts the groups is one that is proved.
+#[verifier::spinoff_prover]
+proof fn lemma_counts_told(
+    cols: Layout,
+    of: Stage,
+    words: Seq<Word>,
+    stats: Stage,
+    counts: Counts,
+    text: Text,
+)
+    requires
+        told_top(cols, of, words),
+        stats.name@ == "stats"@ && stats.options@.len() == 0,
+        is_counting(counts, ranked(of, words)->0, text),
+    ensures
+        told_stats(cols, stats, counts),
+{
+    hide(known_of);
+    reveal(told_top);
+    reveal(told_stats);
+    let asks = ranked(of, words)->0;
+    let all = all_asked(counts.items@);
+    lemma_counting(counts, asks, text);
+    lemma_turned_names(asks.fields, asks.by);
+    let by = asks.by + asks.fields;
+    assert(names_of(all) =~= seq![asks.count]);
+    assert(all[0] == counts_all(asks, text));
+    assert(!by.contains(asks.count));
+    assert(is_told(cols, all[0]));
+    assert(counts_always(all[0].function));
+    assert(told_groups(cols, by, all));
+    assert(is_plain_item(counts.items@[0])) by {
+        reveal_strlit("count");
+    }
+}
+
+/// Whether some counts are of all rows of each group.
+pub(in crate::spl) open spec fn is_counting(counts: Counts, asks: Ranked, text: Text) -> bool {
+    &&& !counts.has_where && counts.over@.len() == 0
+    &&& counts.by matches Some(by) && texts_of(by@) == asks.by + asks.fields
+    &&& counts.items@.len() == 1
+    &&& counts.items@[0].same matches Some((_, same)) && same@ == text
+    &&& counts.items@[0].asks matches Some(a) && a.function@ == "count"@ && a.of is None && (
+    a.alias matches Some(name) && name@ == asks.count)
+}
+
+/// What they ask.
+proof fn lemma_counting(counts: Counts, asks: Ranked, text: Text)
+    requires
+        is_counting(counts, asks, text),
+    ensures
+        all_asked(counts.items@) == seq![counts_all(asks, text)],
+        texts_of(counts.by->0@) == asks.by + asks.fields,
+{
+    super::counted::lemma_words();
+    let item = counts.items@[0];
+    assert(asked(item) == Some(counts_all(asks, text)));
+    assert(all_asked(counts.items@) =~= seq![counts_all(asks, text)]);
+}
+
+/// A count of rows reads no value.
+proof fn lemma_reads_none(s: Searched, cols: Layout, rows: Seq<Record>)
+    ensures
+        held_in(s, cols, rows, Of::Rows) == Seq::<Value>::empty(),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        lemma_reads_none(s, cols, rows.drop_last());
+        assert(held_in(s, cols, rows, Of::Rows) =~= Seq::<Value>::empty());
+    }
+}
+
+/// So each table is one that it can count.
+proof fn lemma_few(
+    whole: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Ranked,
+    text: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    ensures
+        all_few(whole, cols, by, seq![counts_all(asks, text)], may),
+{
+    let all = seq![counts_all(asks, text)];
+    assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies few_texts(
+        asks_of(g, whole),
+        cols,
+        all,
+        f.rows,
+    ) && all_ready(asks_of(g, whole), cols, by, all, f.rows) && rows_reached(
+        asks_of(g, whole),
+        cols,
+        all,
+        f.rows,
+    ) by {
+        let s = asks_of(g, whole);
+        lemma_reads_none(s, cols, f.rows);
+        assert(texts_found(s, cols, f.rows, Of::Rows) =~= Set::<Text>::empty());
+    }
+}
+
+/// What is picked of the groups is what the command gives.
+#[verifier::spinoff_prover]
+proof fn lemma_top_given(
+    whole: Whole,
+    cols: Layout,
+    mid: Layout,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    text: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+    g: Ground,
+    f: Flow,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols, of, words@),
+        forall|n: Text| #[trigger] place_of(mid, n) == column_of(n),
+        ({
+            let asks = ranked(of, words@)->0;
+            picked_of(
+                whole,
+                mid,
+                asks,
+                of.name@ == "rare"@,
+                groups_of(whole, cols, asks.by + asks.fields, seq![counts_all(asks, text)], may),
+            )(g, f)
+        }),
+    ensures
+        given(whole, of, first, may)(g, f),
+{
+    hide(super::meaning::stages::statistics::grouped);
+    hide(super::meaning::stages::statistics::ranking);
+    hide(picks);
+    hide(ranked);
+    reveal(told_top);
+    let asks = ranked(of, words@)->0;
+    let rare = of.name@ == "rare"@;
+    let by = asks.by + asks.fields;
+    let all = seq![counts_all(asks, text)];
+    let s = asks_of(g, whole);
+    let less = groups_of(whole, cols, by, all, may);
+    let (groups, found) = choose|groups: Flow, found: Seq<int>| #[trigger]
+        less(g, groups) && groups.cols == mid && #[trigger] picks(
+            mid,
+            asks,
+            rare,
+            groups.rows,
+            found,
+            f.rows,
+        );
+    let before = choose|before: Flow| #[trigger]
+        may(g, before) && before.cols == cols && super::meaning::stages::statistics::grouped(
+            s,
+            cols,
+            before.rows,
+            super::meaning::stages::statistics::cells_of(s, cols, by),
+            by,
+            all,
+            super::ranked_said::plainly(),
+            groups,
+        );
+    assert(all[0] == counts_all(asks, text));
+    assert forall|i: int| 0 <= i < groups.rows.len() implies is_counted(
+        mid,
+        asks,
+        #[trigger] groups.rows[i],
+    ) by {
+        let row = groups.rows[i];
+        assert(super::meaning::stages::rows::at(row, column_of(all[0].name)) is Int);
+    }
+    assert(asks.fields.len() > 0) by {
+        reveal(ranked);
+    }
+    lemma_ranking(s, before, asks, rare, text, groups, f, found);
+    assert(command(s, of, first, before, f)) by {
+        letters!["top" "rare"];
+    }
+}
+
+/// Whether a table is that of the groups, sorted and cut.
+spec fn is_cut_of(mid: Table, to: Table, asks: Ranked, rare: bool, keys: Seq<Term>) -> bool {
+    &&& cols_of(to) == cols_of(mid)
+    &&& to.order is Unknown
+    &&& asks.most == 0 ==> to.plan == mid.plan
+    &&& asks.most > 0 ==> {
+        &&& keys.len() == cut_names(asks).len()
+        &&& forall|k: int|
+            0 <= k < keys.len() ==> reads(#[trigger] keys[k], column_of(cut_names(asks)[k]))
+        &&& forall|p: means::Plan| #[trigger]
+            says_plan(to.plan.formal(), p) ==> is_cut(mid, asks, rare, keys, p)
+    }
+}
+
+/// Each field of the groups stands under its own name.
+proof fn lemma_plain_places(cols: Layout, by: Seq<Text>, all: Seq<Asked>, mid: Layout)
+    requires
+        grouped_cols(cols, by, all, mid),
+    ensures
+        forall|n: Text| #[trigger] place_of(mid, n) == column_of(n),
+{
+    assert forall|n: Text| #[trigger] place_of(mid, n) == column_of(n) by {
+        lemma_after_place(cols, by, all, mid, n);
+    }
+}
+
+/// The groups, sorted and cut, are picked of them.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_flow(
+    me: Lowering,
+    cols: Layout,
+    mid: Table,
+    to: Table,
+    asks: Ranked,
+    rare: bool,
+    text: Text,
+    keys: Seq<Term>,
+    less: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        is_cut_of(mid, to, asks, rare, keys),
+        flows(me, mid, less),
+        asks.most > 0 ==> asks.by.len() == 0,
+        grouped_cols(cols, asks.by + asks.fields, seq![counts_all(asks, text)], cols_of(mid)),
+    ensures
+        flows(me, to, picked_of(me.whole(), cols_of(mid), asks, rare, less)),
+        cols_of(to) == cols_of(mid),
+{
+    hide(picked_of);
+    hide(cols_of);
+    hide(is_cut);
+    hide(grouped_cols);
+    hide(reads);
+    lemma_plain_places(cols, asks.by + asks.fields, seq![counts_all(asks, text)], cols_of(mid));
+    lemma_picked_flow(me, mid, to, asks, rare, keys, less);
+}
+
+/// The groups, sorted and cut, say what the command gives of each table that is allowed.
+#[verifier::spinoff_prover]
+proof fn lemma_top_flow(
+    me: Lowering,
+    cols: Layout,
+    mid: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    text: Text,
+    keys: Seq<Term>,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols, of, words@),
+        is_cut_of(mid, to, ranked(of, words@)->0, of.name@ == "rare"@, keys),
+        ({
+            let asks = ranked(of, words@)->0;
+            let (by, all) = (asks.by + asks.fields, seq![counts_all(asks, text)]);
+            &&& flows(me, mid, groups_of(me.whole(), cols, by, all, may))
+            &&& grouped_cols(cols, by, all, cols_of(mid))
+        }),
+    ensures
+        flows(me, to, given(me.whole(), of, first, may)),
+{
+    hide(groups_of);
+    hide(picked_of);
+    hide(given);
+    hide(ranked);
+    hide(cols_of);
+    hide(rows_in);
+    hide(is_cut);
+    hide(grouped_cols);
+    hide(place_of);
+    hide(column_of);
+    hide(is_cut_of);
+    hide(counts_all);
+    let whole = me.whole();
+    let asks = ranked(of, words@)->0;
+    let rare = of.name@ == "rare"@;
+    let by = asks.by + asks.fields;
+    let all = seq![counts_all(asks, text)];
+    let less = groups_of(whole, cols, by, all, may);
+    assert(asks.most > 0 ==> asks.by.len() == 0) by {
+        reveal(told_top);
+    }
+    lemma_cut_flow(me, cols, mid, to, asks, rare, text, keys, less);
+    let some = picked_of(whole, cols_of(mid), asks, rare, less);
+    let more = given(whole, of, first, may);
+    assert forall|g: Ground, f: Flow| #[trigger]
+        some(g, f) && f.cols == cols_of(to) && rows_in(g, whole, f) implies more(g, f) by {
+        lemma_plain_places(cols, by, all, cols_of(mid));
+        lemma_top_given(whole, cols, cols_of(mid), of, first, words, text, may, g, f);
+    }
+    lemma_wider_flow(me, to, some, more);
+}
+
+/// What a table of groups says of the tables that `may` allows.
+#[verifier::spinoff_prover]
+proof fn lemma_groups_of(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    mid: Table,
+    counts: Counts,
+    by: Seq<Text>,
+    all: Seq<Asked>,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        groups_said(was, from, me, mid, counts),
+        texts_of(counts.by->0@) == by,
+        all_asked(counts.items@) == all,
+        cut_free(me, was),
+        flows(was, from, may),
+        all_few(was.whole(), cols_of(from), by, all, may),
+    ensures
+        flows(me, mid, groups_of(was.whole(), cols_of(from), by, all, may)),
+        grouped_cols(cols_of(from), by, all, cols_of(mid)),
+{
+    hide(all_few);
+    hide(groups_of);
+    hide(grouped_cols);
+    hide(cols_of);
+    hide(all_asked);
+}
+
+/// The lowering goes on.
+proof fn lemma_groups_go_on(was: Lowering, me: Lowering, from: Table, mid: Table, counts: Counts)
+    requires
+        groups_said(was, from, me, mid, counts),
+    ensures
+        super::flows::goes_on(me, was),
+        me.whole() == was.whole(),
+{
+    lemma_goes_on_same(me, was);
+}
+
+/// So it is what the stage promises of each of them.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_top_may(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    mid: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    counts: Counts,
+    text: Text,
+    keys: Seq<Term>,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols_of(from), of, words@),
+        groups_said(was, from, me, mid, counts),
+        is_counting(counts, ranked(of, words@)->0, text),
+        is_cut_of(mid, to, ranked(of, words@)->0, of.name@ == "rare"@, keys),
+        cut_free(me, was),
+        flows(was, from, may),
+    ensures
+        flows(me, to, given(was.whole(), of, first, may)),
+{
+    hide(groups_said);
+    hide(groups_of);
+    hide(all_few);
+    hide(given);
+    hide(ranked);
+    hide(cols_of);
+    hide(grouped_cols);
+    hide(is_cut_of);
+    hide(is_counting);
+    hide(counts_all);
+    hide(all_asked);
+    let (whole, cols) = (was.whole(), cols_of(from));
+    let asks = ranked(of, words@)->0;
+    lemma_counting(counts, asks, text);
+    lemma_groups_go_on(was, me, from, mid, counts);
+    lemma_few(whole, cols, asks.by + asks.fields, asks, text, may);
+    let all = seq![counts_all(asks, text)];
+    lemma_groups_of(was, me, from, mid, counts, asks.by + asks.fields, all, may);
+    lemma_top_flow(me, cols, mid, to, of, first, words, text, keys, may);
+}
+
+/// So it is what the stage promises.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_top(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    mid: Table,
+    to: Table,
+    of: Stage,
+    first: bool,
+    words: Vec<Word>,
+    counts: Counts,
+    text: Text,
+    keys: Seq<Term>,
+)
+    requires
+        of.does == Does::Top(words),
+        told_top(cols_of(from), of, words@),
+        groups_said(was, from, me, mid, counts),
+        is_counting(counts, ranked(of, words@)->0, text),
+        is_cut_of(mid, to, ranked(of, words@)->0, of.name@ == "rare"@, keys),
+    ensures
+        stage_said(was, from, me, to, of, first),
+{
+    hide(groups_said);
+    hide(given);
+    hide(super::staged::reached);
+    hide(ranked);
+    hide(cols_of);
+    hide(is_cut_of);
+    hide(is_counting);
+    hide(super::staged::told_stage);
+    hide(super::staged::stands);
+    lemma_groups_go_on(was, me, from, mid, counts);
+    if cut_free(me, was) {
+        assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+            flows(was, from, may) implies flows(me, to, given(was.whole(), of, first, may)) by {
+            lemma_top_may(was, me, from, mid, to, of, first, words, counts, text, keys, may);
+        }
+    }
+}
+
+// ---- How a cut is read
+/// Whether a key of an order is read by a term, in this direction, and what lacks it last.
+pub open spec fn is_key(k: (Term, Choice<Dir>, Choice<Place>), name: Text, rare: bool) -> bool {
+    &&& reads(k.0, column_of(name))
+    &&& k.1.formal() == super::ranked_said::rank_way(rare).0.formal()
+    &&& k.2.formal() == Place::Last.formal()
+}
+
+/// A cut is read as what it says.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_read(
+    mid: Table,
+    j: formal::Json,
+    n_of: formal::Json,
+    asks: Ranked,
+    rare: bool,
+    order: Order,
+    p: means::Plan,
+)
+    requires
+        is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, mid.plan.formal()),
+                ("n"@, n_of),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+        n_of == (asks.most as u32).formal() || n_of == by_whom(
+            (asks.most as u32).formal(),
+            Who::Default,
+        ),
+        asks.most <= u32::MAX,
+        order.0@.len() == 1 + asks.fields.len(),
+        forall|k: int|
+            0 <= k < order.0@.len() ==> is_key(#[trigger] order.0@[k], cut_names(asks)[k], rare),
+        says_plan(j, p),
+    ensures
+        is_cut(
+            mid,
+            asks,
+            rare,
+            order.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| k.0),
+            p,
+        ),
+{
+    letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key"];
+    let all = seq![
+        ("node"@, formal::Json::Str("keep"@)),
+        ("input"@, mid.plan.formal()),
+        ("n"@, n_of),
+        ("per"@, formal::Json::List(Seq::empty())),
+        ("order"@, order.formal()),
+    ];
+    assert(all =~= seq![("node"@, formal::Json::Str("keep"@))] + seq![
+        ("input"@, mid.plan.formal()),
+        ("n"@, n_of),
+        ("per"@, formal::Json::List(Seq::empty())),
+        ("order"@, order.formal()),
+    ]);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    lemma_there(all, 4);
+    lemma_absent(all);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "n"@) == member(all, "n"@));
+    assert(get(j, "per"@) == member(all, "per"@));
+    assert(get(j, "order"@) == member(all, "order"@));
+    assert(get(j, "past"@) == member(all, "past"@));
+    assert(get(j, "ties"@) == member(all, "ties"@));
+    assert(get(j, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(j, "list_key"@) == member(all, "list_key"@));
+    lemma_keep_says(j, p);
+    lemma_count(asks.most as u32, p->Keep_n);
+    lemma_order(order, p->Keep_order);
+    let keys = p->Keep_order->Set_0;
+    let way = super::ranked_said::rank_way(rare);
+    assert forall|i: int| 0 <= i < keys.len() implies says_term(
+        order.0@[i].0.formal(),
+        (#[trigger] keys[i]).by,
+    ) && keys[i].dir == means::Choice::Set(way.0) && keys[i].missing == means::Choice::Set(
+        Place::Last,
+    ) by {
+        assert(is_key(order.0@[i], cut_names(asks)[i], rare));
+        lemma_order_key(order.0@[i], keys[i]);
+        lemma_set(way.0, keys[i].dir);
+        lemma_set(Place::Last, keys[i].missing);
+    }
+    let ways = super::ranked_said::rank_ways(0, asks.fields.len(), rare);
+    assert forall|e: opentide_semantics::env::Env| #[trigger] directions(e, keys) == ways by {
+        assert(directions(e, keys) =~= ways);
+    }
+}
+
+} // verus!
+
+/// The order of the groups: by the count, and then by the fields.
+#[verus_spec(r =>
+    ensures
+        r.0@.len() == 1 + asks.fields@.len(),
+        forall|k: int| 0 <= k < r.0@.len() ==> is_key(#[trigger] r.0@[k], cut_names(asks.said())[k], !top),
+)]
+fn order_of(asks: &Asks, top: bool) -> Order {
+    let mut all = Vec::new();
+    all.push((
+        read_column(&own(asks.count.0.as_str())),
+        Choice::of(if top { Dir::Desc } else { Dir::Asc }),
+        Choice::of(Place::Last),
+    ));
+    let fields = asks.fields.as_slice();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= fields@.len(),
+            fields@ == asks.fields@,
+            all@.len() == 1 + i,
+            forall|k: int| 0 <= k < all@.len() ==> is_key(#[trigger] all@[k], cut_names(asks.said())[k], !top),
+        decreases fields@.len() - i,
+    ))]
+    while i < fields.len() {
+        proof! { assert(cut_names(asks.said())[i + 1] == fields@[i as int]@); }
+        all.push((
+            read_column(&own(fields[i].as_str())),
+            Choice::of(if top { Dir::Desc } else { Dir::Asc }),
+            Choice::of(Place::Last),
+        ));
+        i += 1;
+    }
+    Order(all)
+}
+
+/// The counts that `stats` would be asked: how many rows each group has.
+#[verus_spec(r =>
+    ensures
+        is_counting(r, asks.said(), "count"@),
+)]
+fn counting(asks: &Asks, at: &At) -> Counts {
+    let item = Item {
+        at: at.clone(),
+        same: Some(("count".to_owned(), "count".to_owned())),
+        asks: Some(Aggregation {
+            function: "count".to_owned(),
+            alias: Some(asks.count.0.clone()),
+            of: None,
+        }),
+    };
+    Counts {
+        items: vec![item],
+        by: Some(joined(&asks.by, &asks.fields)),
+        over: Vec::new(),
+        has_where: false,
+    }
+}
+
+/// `top` and `rare` of what is proved; any other table as it was.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(to) => forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first),
+            Err(from) => from == table && !(of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@)) && *final(me) == *old(me),
+        },
+)]
+pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Table, Table> {
+    proof! { reveal(told_top); }
+    let Does::Top(words) = &of.does else {
+        return Err(table);
+    };
+    let top = of.name.as_str() == "top";
+    if !top && of.name.as_str() != "rare" {
+        return Err(table);
+    }
+    let Some(asks) = read_top(of, words) else {
+        return Err(table);
+    };
+    if !asks.count.1
+        || asks.percent.1
+        || asks.most.0 > 0 && !asks.by.is_empty()
+        || !is_name(asks.count.0.as_str())
+        || !top && has_option(of, "useother")
+    {
+        return Err(table);
+    }
+    proof_decl! { let ghost (was, from) = (*me, table); }
+    let counts = counting(&asks, &of.at);
+    let stats = Stage {
+        at: of.at.clone(),
+        name: "stats".to_owned(),
+        given: Vec::new(),
+        options: Vec::new(),
+        does: Does::Top(Vec::new()),
+    };
+    let mid = match counted(me, &stats, &counts, table) {
+        Ok(mid) => mid,
+        Err(table) => {
+            proof! {
+                if told_top(cols_of(from), *of, words@) {
+                    lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);
+                }
+            }
+            return Err(table);
+        }
+    };
+    proof_decl! { let ghost groups = mid; }
+    proof_decl! { let ghost mut keys: Seq<Term> = Seq::empty(); }
+    let mid = Table {
+        order: Running::Unknown,
+        ..mid
+    };
+    let to = if asks.most.0 == 0 {
+        mid
+    } else {
+        let order = order_of(&asks, top);
+        let limit = if asks.most.1 {
+            Limit::stated(asks.most.0)
+        } else {
+            Limit::by(Who::Default, asks.most.0)
+        };
+        proof_decl! { let ghost (given, n_of) = (order, limit.formal()); }
+        let plan = mid.plan.keep(limit, Keys::None, order);
+        proof! {
+            keys = given.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| k.0);
+            let said = asks.said();
+            let of_node = seq![
+                ("input"@, groups.plan.formal()),
+                ("n"@, n_of),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, given.formal()),
+            ];
+            assert(is_node(plan.formal(), "keep"@, of_node)) by {
+                assert(each(Keys::<Term>::None.of())->List_0 =~= Seq::<formal::Json>::empty());
+                assert(seq![("input"@, groups.plan.formal()), ("n"@, n_of), ("per"@, each(Keys::<Term>::None.of()))] + Keys::<Term>::None.options() + seq![("order"@, given.chosen())] =~= of_node);
+            }
+            assert forall|p: means::Plan| #[trigger] says_plan(plan.formal(), p) implies is_cut(groups, said, !top, keys, p) by {
+                lemma_cut_read(groups, plan.formal(), n_of, said, !top, given, p);
+            }
+            assert forall|k: int| 0 <= k < keys.len() implies reads(#[trigger] keys[k], column_of(cut_names(said)[k])) by {
+                assert(is_key(given.0@[k], cut_names(said)[k], !top));
+            }
+        }
+        Table { plan, ..mid }
+    };
+    proof! {
+        letters!["top" "rare"];
+        assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
+            if told_top(cols_of(from), *of, words@) {
+                lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);
+                lemma_top(was, *me, from, groups, to, *of, first, *words, counts, "count"@, keys);
+            }
+        }
+    }
+    Ok(to)
+}
+
+/// Whether a stage has an option.
+#[verus_spec(r =>
+    requires
+        options_in(*of, rank_options()),
+    ensures
+        r == option(*of, name@) is Some,
+)]
+fn has_option(of: &Stage, name: &str) -> bool {
+    value_of(of, name).is_some()
+}

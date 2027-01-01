@@ -2801,8 +2801,6 @@ pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool 
 ///
 /// - `MV_UNION` takes two lists, which Elasticsearch refuses to do without, and
 ///   neither is `*` or a map.
-/// - It has the type of the first list, and `meaning` that of the first which is
-///   not `null`: `EVAL a = MV_UNION(null, s)`.
 /// - `MV_SLICE` has the type of its list likewise:
 ///   `EVAL a = MV_SLICE(null, 0, 1)`.
 /// - `MV_SORT` has the type of its list likewise, `EVAL a = MV_SORT(null, "ASC")`.
@@ -2823,10 +2821,6 @@ pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> b
         &&& c.name@ == "mv_union"@ ==> {
             &&& c.args@.len() == 2
             &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
-            &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
-                cols,
-                c.args@[1],
-            ) is Null
         }
         &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
             &&& !written_only(c.args@[0])

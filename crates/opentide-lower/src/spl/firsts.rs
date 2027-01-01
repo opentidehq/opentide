@@ -78,7 +78,7 @@ pub(in crate::spl) open spec fn keeps(
 
 /// The keys of an order that `ordered` writes, as they are read.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_order(
+pub(in crate::spl) proof fn lemma_reads_order(
     j: formal::Json,
     keys: Seq<(Term, bool)>,
     of: means::Choice<Seq<means::OrderKey>>,

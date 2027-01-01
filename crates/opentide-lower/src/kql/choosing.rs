@@ -19,8 +19,8 @@ use super::chosen_values::{
 };
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, goes_on, had_room, holds, is_part, means_term, values_of, walks_term,
-    walks_terms, walks_test,
+    asked, covered, goes_on, holds, is_part, means_term, ready, values_of, walks_term, walks_terms,
+    walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{all_values, any_type};
@@ -184,7 +184,7 @@ pub(in crate::kql) open spec fn walks_cases(
             0 <= i < r.len() ==> #[trigger] is_pair(q, of, i)) ==> {
             &&& goes_on(before, after)
             &&& row1 == row0
-            &&& had_room(before, after) ==> forall|i: int|
+            &&& ready(q, before, after) ==> forall|i: int|
                 0 <= i < r.len() ==> means_case(
                     #[trigger] r[i],
                     types[i],
@@ -226,7 +226,7 @@ proof fn lemma_one_more_case(
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && (forall|i: int|
             0 <= i < all.len() ==> #[trigger] is_pair(q, of, i)) implies goes_on(k, k3) && row3
-        == row0 && (had_room(k, k3) ==> forall|i: int|
+        == row0 && (ready(q, k, k3) ==> forall|i: int|
         0 <= i < all.len() ==> means_case(
             #[trigger] all[i],
             kinds[i],
@@ -242,8 +242,8 @@ proof fn lemma_one_more_case(
         assert(goes_on(k1, k2) && row2 == row1);
         assert(asked(k2, row2, q));
         assert(goes_on(k2, k3) && row3 == row2);
-        if had_room(k, k3) {
-            assert(had_room(k, k1) && had_room(k1, k2) && had_room(k2, k3));
+        if ready(q, k, k3) {
+            assert(ready(q, k, k1) && ready(q, k1, k2) && ready(q, k2, k3));
             assert forall|i: int| 0 <= i < all.len() implies means_case(
                 #[trigger] all[i],
                 kinds[i],
@@ -332,7 +332,7 @@ proof fn lemma_case_made(
             q,
             choice,
             of,
-        ) implies goes_on(k, k2) && row2 == row0 && (had_room(k, k2) ==> made_choice(
+        ) implies goes_on(k, k2) && row2 == row0 && (ready(q, k, k2) ==> made_choice(
         Expressed::Value(r.0, r.1),
         q,
         w,
@@ -343,8 +343,8 @@ proof fn lemma_case_made(
         lemma_pairs(q, of);
         assert(asked(k1, row1, q));
         assert(covered(q, of.last()));
-        if had_room(k, k2) {
-            assert(had_room(k, k1) && had_room(k1, k2));
+        if ready(q, k, k2) {
+            assert(ready(q, k, k1) && ready(q, k1, k2));
             lemma_case_worth(q, w, at, of, made, types, last, r);
         }
     }
@@ -458,7 +458,7 @@ proof fn lemma_coalesce_made(
             q,
             Choice::Coalesce,
             of,
-        ) implies goes_on(k, after) && row1 == row0 && (had_room(k, after) ==> made_choice(
+        ) implies goes_on(k, after) && row1 == row0 && (ready(q, k, after) ==> made_choice(
         Expressed::Value(r.0, r.1),
         q,
         w,
@@ -466,7 +466,7 @@ proof fn lemma_coalesce_made(
         Choice::Coalesce,
         of,
     )) by {
-        if had_room(k, after) {
+        if ready(q, k, after) {
             assert forall|i: int| 0 <= i < of.len() implies means_term(
                 (#[trigger] terms[i], types[i]),
                 q,
@@ -581,7 +581,7 @@ pub(in crate::kql) open spec fn walks_choice(
             0 <= i < of.len() ==> covered(q, #[trigger] of[i])) && fits_choice(q, choice, of) ==> {
             &&& goes_on(before, after)
             &&& row1 == row0
-            &&& had_room(before, after) ==> made_choice(r, q, w, at, choice, of)
+            &&& ready(q, before, after) ==> made_choice(r, q, w, at, choice, of)
         }
 }
 

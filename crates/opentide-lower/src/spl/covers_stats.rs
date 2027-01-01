@@ -1,4 +1,5 @@
-//! What is said of a table of groups is said of some: `told_stats` has a `stats`. A definition
+//! What is said of a table of groups is said of some: `told_stats` has a `stats`, and
+//! `told_eventstats` an `eventstats` over fields that the events may have. A definition
 //! there that is emptied fails this.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -11,6 +12,10 @@ use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
 use super::counted_said::told_groups;
 #[cfg(verus_keep_ghost)]
+use super::counted_tests::is_told_test;
+#[cfg(verus_keep_ghost)]
+use super::expression::told_covered;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
@@ -19,9 +24,11 @@ use super::meaning::stages::statistics::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{Unit, nanos, unit};
 #[cfg(verus_keep_ghost)]
+use super::meaning::values::known;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Item, Reads, Stage, Word};
+use super::plain::{Does, Expr, Item, Reads, Stage, Word};
 #[cfg(verus_keep_ghost)]
 use super::staged::told_stage;
 #[cfg(verus_keep_ghost)]
@@ -104,6 +111,7 @@ proof fn lemma_told_groups(cols: Layout, all: Seq<Asked>)
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
+    hide(known);
     letters();
     let by = seq!["h"@];
     assert(names_of(all) =~= seq!["count"@, "b"@]);
@@ -135,6 +143,62 @@ proof fn check_stats(cols: Layout, of: Stage, items: Seq<Item>)
     reveal(told_stats);
     lemma_items(items);
     lemma_told_groups(cols, all_asked(items));
+}
+
+/// The two may stand beside the events, which may have a `count` and a `b`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_beside(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "count"@ && all[0].function is Count && all[0].of is Rows,
+        all[1].name == "b"@ && all[1].function is Values && all[1].of is Field,
+        cols.known == Map::<Text, super::table::Column>::empty(),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        super::beside_rows::told_beside(cols, seq!["h"@], all),
+{
+    hide(known);
+    letters();
+    reveal_strlit("count");
+    let by = seq!["h"@];
+    lemma_told_groups(cols, all);
+    assert forall|j: int| 0 <= j < all.len() implies super::beside_rows::is_written(
+        cols,
+        by,
+        #[trigger] all[j],
+    ) by {
+        assert(j == 0 || j == 1);
+    }
+}
+
+/// `eventstats count, values(a) as b by h` of events.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn check_eventstats(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "eventstats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_count(items[0]),
+        is_values(items[1]),
+        cols.known == Map::<Text, super::table::Column>::empty(),
+        cols.elements == Map::<Text, Text>::empty(),
+        !cols.closed,
+    ensures
+        told_stage(cols, of),
+        super::meaning::may_have(cols, "b"@),
+{
+    hide(super::beside_rows::told_beside);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(super::beside_rows::told_eventstats);
+    lemma_items(items);
+    lemma_told_groups(cols, all_asked(items));
+    lemma_told_beside(cols, all_asked(items));
 }
 
 /// `min(_time)`, `sum(b)` or `avg(b)`, with a name of its own.
@@ -188,6 +252,7 @@ proof fn lemma_three_groups(cols: Layout, all: Seq<Asked>)
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1) && !said_again(all, 2),
 {
+    hide(known);
     letters();
     let by = seq!["h"@];
     assert(names_of(all) =~= seq!["a"@, "c"@, "d"@]);
@@ -224,6 +289,183 @@ proof fn check_numbers(cols: Layout, of: Stage, items: Seq<Item>)
     reveal(told_stats);
     lemma_three(items);
     lemma_three_groups(cols, all_asked(items));
+}
+
+/// `stats stdev(b) as c, var(b) as d by h`.
+#[verifier::spinoff_prover]
+proof fn check_spread(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of(items[0], "stdev"@, "b"@, "c"@),
+        is_of(items[1], "var"@, "b"@, "d"@),
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(told_groups);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(told_stats);
+    lemma_spreads(items);
+    lemma_spread_groups(cols, all_asked(items));
+}
+
+/// What the two ask.
+#[verifier::spinoff_prover]
+proof fn lemma_spreads(items: Seq<Item>)
+    requires
+        items.len() == 2,
+        is_of(items[0], "stdev"@, "b"@, "c"@),
+        is_of(items[1], "var"@, "b"@, "d"@),
+    ensures
+        is_plain_item(items[0]) && is_plain_item(items[1]),
+        all_asked(items)[0].name == "c"@ && all_asked(items)[0].function is Deviation && all_asked(
+            items,
+        )[0].of == Of::Field("b"@),
+        all_asked(items)[1].name == "d"@ && all_asked(items)[1].function is Variance && all_asked(
+            items,
+        )[1].of == Of::Field("b"@),
+{
+    hide(function);
+    letters();
+    super::counted::lemma_words();
+}
+
+/// Its groups are said, where `h` and `b` hold no times.
+#[verifier::spinoff_prover]
+proof fn lemma_spread_groups(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "c"@ && all[0].function is Deviation && all[0].of == Of::Field("b"@),
+        all[1].name == "d"@ && all[1].function is Variance && all[1].of == Of::Field("b"@),
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_groups(cols, seq!["h"@], all),
+        !said_again(all, 0) && !said_again(all, 1),
+{
+    hide(known);
+    letters();
+    let by = seq!["h"@];
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(!(known_of(cols, "b"@).kind is Time));
+}
+
+/// `stats earliest(b) as c, latest(b) as d by h`.
+#[verifier::spinoff_prover]
+proof fn check_ends(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of(items[0], "earliest"@, "b"@, "c"@),
+        is_of(items[1], "latest"@, "b"@, "d"@),
+        !cols.known.contains_key("h"@),
+        cols.clock is Own,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(told_groups);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(told_stats);
+    lemma_two_ends(items);
+    lemma_end_groups(cols, all_asked(items));
+}
+
+/// What the two ask.
+#[verifier::spinoff_prover]
+proof fn lemma_two_ends(items: Seq<Item>)
+    requires
+        items.len() == 2,
+        is_of(items[0], "earliest"@, "b"@, "c"@),
+        is_of(items[1], "latest"@, "b"@, "d"@),
+    ensures
+        is_plain_item(items[0]) && is_plain_item(items[1]),
+        all_asked(items)[0].name == "c"@ && all_asked(items)[0].function is Earliest && all_asked(
+            items,
+        )[0].of == Of::Field("b"@),
+        all_asked(items)[1].name == "d"@ && all_asked(items)[1].function is Latest && all_asked(
+            items,
+        )[1].of == Of::Field("b"@),
+{
+    hide(function);
+    letters();
+    super::counted::lemma_words();
+}
+
+/// Its groups are said, where `h` holds no time and each row has its own.
+#[verifier::spinoff_prover]
+proof fn lemma_end_groups(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "c"@ && all[0].function is Earliest && all[0].of == Of::Field("b"@),
+        all[1].name == "d"@ && all[1].function is Latest && all[1].of == Of::Field("b"@),
+        !cols.known.contains_key("h"@),
+        cols.clock is Own,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_groups(cols, seq!["h"@], all),
+        !said_again(all, 0) && !said_again(all, 1),
+{
+    hide(known);
+    letters();
+    let by = seq!["h"@];
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+}
+
+/// `stats count(eval(c)) as c by h`, of a comparison that is proved.
+#[verifier::spinoff_prover]
+proof fn check_condition(cols: Layout, of: Stage, items: Seq<Item>, c: Expr)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 1,
+        items[0].same is Some,
+        items[0].asks matches Some(a) && a.function@ == "count"@ && (a.of matches Some(
+            Reads::Call { word, inner, .. },
+        ) && word@ == "eval"@ && inner == Some(c)) && (a.alias matches Some(name) && name@ == "c"@),
+        c.says is Compare,
+        told_covered(cols, c),
+        !cols.known.contains_key("h"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(function);
+    hide(known);
+    reveal(told_stats);
+    reveal(is_told_test);
+    letters();
+    super::counted::lemma_words();
+    let (by, all) = (seq!["h"@], all_asked(items));
+    assert(all[0].name == "c"@ && all[0].function is Count && all[0].of == Of::Says(c));
+    assert(names_of(all) =~= seq!["c"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(told_groups(cols, by, all));
 }
 
 /// `bin _time span=1h`, and `bin _time span=1d as a`.
