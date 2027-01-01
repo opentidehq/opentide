@@ -20,14 +20,14 @@ use vstd::prelude::*;
 
 use super::columns_proof::{
     apart, flat, flat_row, known_to, lemma_doubled_one, lemma_over_flat, lemma_sort_own,
-    lemma_stored_kinds, lemma_unmarked_names, tidy_row, unmarked,
+    lemma_stored_kinds, lemma_unmarked_names, tidy, tidy_row, unmarked,
 };
 use super::evaluated_proof::plain;
 use super::expr::Lower;
 use super::fits::{cols_of, covered, proved, steady, typed, written_only};
 use super::meaning::{Columns, single, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
-use super::staged::{How, then};
+use super::staged::{How, gives, then};
 use super::staged::{is_read, singles};
 use super::stages::{
     Flow, Told, asked, field_is, given_columns, group_values, in_any_order, inline_command,
@@ -49,8 +49,10 @@ use super::stats_whole::{
     lemma_ready_of, lemma_rows_key, made_ready, made_wide, quiet_keys, rows_ok, types_kept,
     wide_so,
 };
+use super::steps::is_steady;
 use super::unsorted_proof::{events_alike, events_mind_no_sort};
 use super::value::doubled;
+use super::windowed_proof::inline_cols;
 use crate::form::{Aggregate, Frame, Order as SortBy, Term, Value as _};
 use crate::made::nodes::{
     is_node, lemma_frame, lemma_map_says, lemma_order, lemma_set, lemma_window_says, says_aggregate,
@@ -201,6 +203,33 @@ pub(super) open spec fn window_ready(h: How, l: Lower<'_>, input: Json, of: Stat
     &&& covers_stats(input, h, cols, of)
     &&& covers_window(input, h, cols, of)
     &&& computes_once(h.t.env)
+}
+
+/// Whether the plan `r`, written of `input`, gives wherever it is read the rows that
+/// `inline_command` says of those that `input` gives, each in the order of the `SORT` before.
+pub(super) open spec fn window_said(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    input: Json,
+    of: Stats,
+    r: Json,
+) -> bool {
+    forall|h: How, turns: Turns, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(before.env), false, turned(turns, may))]
+        is_steady(before, turns) && gives(input, h, cols_of(before.env), false, turned(turns, may))
+            && tidy(input, h, cols_of(before.env)) && window_ready(h, before, input, of) ==> {
+            let more = How { t: h.t, named: after.s.named() };
+            &&& !after.env.series
+            &&& cols_of(after.env) == inline_cols(h.t, cols_of(before.env), of)
+            &&& gives(
+                r,
+                more,
+                cols_of(after.env),
+                false,
+                turned(turns, then(may, inline_step(h.t, of))),
+            )
+            &&& tidy(r, more, cols_of(after.env))
+        }
 }
 
 /// What an aggregate of a field says: no map and no list in a list, a list only where the
@@ -703,7 +732,7 @@ pub(super) open spec fn with_named(cols: Columns, after: Columns, named: Seq<Tex
 }
 
 /// Columns with such names are apart where those before were.
-proof fn lemma_window_apart(cols: Columns, after: Columns, named: Seq<Text>)
+pub(super) proof fn lemma_window_apart(cols: Columns, after: Columns, named: Seq<Text>)
     requires
         apart(cols),
         with_named(cols, after, named),
@@ -1707,6 +1736,7 @@ pub(super) proof fn lemma_window_terms(
         r.2.len() == aggs.len(),
         r.0.len() == of.gives@.len(),
         exists|owner: Seq<int>| #[trigger] wide_so(l, made, terms, of.gives@, r.0, owner),
+        forall|k: int| 0 <= k < aggs.len() ==> is_of_group(#[trigger] aggs[k]),
         read_each(w, aggs, at, r.1, r.2, among(rows)),
         forall|i: int|
             0 <= i < r.0.len() ==> is_of_field(

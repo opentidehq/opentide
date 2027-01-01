@@ -33,10 +33,10 @@ use super::super::stats_made::{
 };
 use super::super::stats_proof::ends::gives_one;
 use super::super::stats_proof::{
-    agg_is, among, bared, call_in, estimates_ok, flags, has_keys, key_values, keys_written,
-    lemma_field_is, lemma_group_row, lemma_groups, lemma_key_no_list, lemma_ready_titled,
-    lemma_table_said, only_of, order_name, orders_ok, row_said, rows_cols, shown, stats_cols,
-    stats_ready, stats_row_ok, stats_step, value_of,
+    agg_is, among, bared, call_in, counts_rows, estimates_ok, flags, has_keys, key_values,
+    keys_written, lemma_field_is, lemma_group_row, lemma_groups, lemma_key_no_list,
+    lemma_ready_titled, lemma_table_said, only_of, order_name, orders_ok, reads_one, row_said,
+    rows_cols, shown, stats_cols, stats_ready, stats_row_ok, stats_step, value_of,
 };
 use super::super::stats_values::is_plain;
 use super::super::value::{Val, doubled};
@@ -54,6 +54,7 @@ use crate::told::applied::{
     less, not_listed,
 };
 use crate::told::fields::lemma_open_term_taken;
+use crate::told::groups::each::beside::is_of_group;
 use crate::told::groups::each::{
     are_groups, is_row_each, is_told, lemma_group_each, read_each, reads_as,
 };
@@ -1004,6 +1005,7 @@ pub(in crate::esql) proof fn lemma_wide_reads(
             |k: int| only_of(h.t, cols_of(l.aggs->Some_0.env), of.gives@[owner[k]]),
         ),
     ensures
+        forall|k: int| 0 <= k < aggs.len() ==> is_of_group(#[trigger] aggs[k]),
         read_each(w, aggs, at, reads, onlys, among(rows)),
         forall|i: int|
             0 <= i < place.len() ==> is_of_field(
@@ -1039,7 +1041,7 @@ pub(in crate::esql) proof fn lemma_wide_reads(
     ) && (is_made(l, made[k], of.gives@[owner[k]]) ==> agg_is(
         call_in(of.gives@[owner[k]].value),
         aggs[k],
-    )) by {
+    )) && is_of_group(aggs[k]) by {
         let i = owner[k];
         let f = of.gives@[i];
         assert(says_aggregate(made[k].formal(), aggs[k]));
@@ -1085,6 +1087,16 @@ pub(in crate::esql) proof fn lemma_wide_reads(
     }
 }
 
+/// None of these aggregates is one that only a `window` has.
+proof fn lemma_call_of_group(c: Call, a: means::Aggregate)
+    requires
+        counts_rows(c) || reads_one(c),
+        agg_is(c, a),
+    ensures
+        is_of_group(a),
+{
+}
+
 /// An aggregate that is written as that of a field is read as it.
 #[verifier::spinoff_prover]
 proof fn lemma_field_reads(
@@ -1110,6 +1122,7 @@ proof fn lemma_field_reads(
         field_made(l, j, name, of.gives@[i]),
         says_aggregate(j, a),
     ensures
+        is_of_group(a),
         a.name == name,
         agg_is(call_in(of.gives@[i].value), a),
         reads_as(
@@ -1139,6 +1152,7 @@ proof fn lemma_field_reads(
     lemma_ready_of(h.t, cols_of(l.aggs->Some_0.env), of, l, i);
     lemma_written_reads(l, j, name, only, call_in(f.value), plain());
     lemma_call_reads(l, j, name, only, of, i, a, h, w, at, rows);
+    lemma_call_of_group(call_in(f.value), a);
 }
 
 /// The names of the aggregates, as they are read.

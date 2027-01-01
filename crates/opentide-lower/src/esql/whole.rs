@@ -996,12 +996,8 @@ spec fn sayable_by(text: Seq<char>, names: Seq<Text>, of: Pipeline, i: nat) -> b
         },
         Does::Expand(e) => column_name(e) is Some,
         Does::Other(o) => sets_columns(o) || o.kind is Sample && readable(o.parts@),
-        Does::Stats(stats) => !stats.is_inline && !is_serial(
-            source_series(of),
-            1,
-            of.steps@,
-            i as int,
-        ) && !ignored && stats_named::all_named(text, stats),
+        Does::Stats(stats) => !is_serial(source_series(of), 1, of.steps@, i as int) && !ignored
+            && stats_named::all_named(text, stats),
         Does::Join(join) => join.lookup is Some,
         _ => false,
     }

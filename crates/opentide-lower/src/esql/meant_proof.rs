@@ -83,12 +83,27 @@ pub(super) open spec fn grouped_like(t: Told, of: Stats, meant: Flow, got: Flow)
             && made.series == meant.series && alike_rows(made.rows, meant.rows, keys))
 }
 
+/// The same rows in the same order, behind the same events, each of which reads the same in
+/// every column: what an `INLINE STATS` gives.
+pub(super) open spec fn inlined_like(meant: Flow, got: Flow) -> bool {
+    &&& got.cols == meant.cols
+    &&& got.series == meant.series
+    &&& got.rows.len() == meant.rows.len()
+    &&& forall|i: int|
+        0 <= i < got.rows.len() ==> super::stats_over_proof::reads_alike(
+            (#[trigger] got.rows[i]).row,
+            meant.rows[i].row,
+            Seq::empty(),
+        ) && got.rows[i].behind == meant.rows[i].behind
+}
+
 /// Whether `got` may come of command `i` where `stages` says `meant`: the one place that says
 /// what the theorem of a whole query gives up of each command.
 ///
 /// - `WHERE`, `SORT`, `LIMIT` and `SAMPLE`: nothing.
 /// - `FROM`, `KEEP`, `DROP`, `RENAME`, `MV_EXPAND`, `DISSECT` and `ENRICH`: [`looks_like`].
 /// - `STATS`: the order of its groups ([`grouped_like`]).
+/// - `INLINE STATS`: where in the row a column stands ([`inlined_like`]).
 /// - `LOOKUP JOIN`: the columns of the index that no later command names
 ///   ([`looks_as`]).
 pub(super) open spec fn came_so(
@@ -101,7 +116,11 @@ pub(super) open spec fn came_so(
 ) -> bool {
     match steps[i].does {
         Does::Where(_) | Does::Sort(_) | Does::Limit(..) => got == meant,
-        Does::Stats(of) => grouped_like(t, of, meant, got),
+        Does::Stats(of) => if of.is_inline {
+            inlined_like(meant, got)
+        } else {
+            grouped_like(t, of, meant, got)
+        },
         Does::Join(join) => exists|look: super::looked_proof::Looked|
             is_look_of(
                 look,
@@ -176,8 +195,12 @@ pub(super) open spec fn stepped(
 ) -> bool {
     match of.steps@[i as int].does {
         Does::Eval(fields) => evaled_so(t, fields@, fields@.len(), before, got),
-        Does::Stats(_) => exists|had: Flow, meant: Flow|
-            in_some_order(had, before) && #[trigger] step(t, of, i as int, had, meant) && came_so(
+        Does::Stats(stats) => exists|had: Flow, meant: Flow|
+            (if stats.is_inline {
+                had == before
+            } else {
+                in_some_order(had, before)
+            }) && #[trigger] step(t, of, i as int, had, meant) && came_so(
                 t,
                 names,
                 of.steps@,
@@ -477,7 +500,7 @@ proof fn lemma_stats_meant(
 ) -> (before: Flow)
     requires
         1 <= i < of.steps@.len(),
-        of.steps@[i as int].does is Stats,
+        of.steps@[i as int].does matches Does::Stats(stats) && !stats.is_inline,
         decided(t, names, of, i, most, l, way),
         led(as_known(may, l), t, of.steps@[i as int], way)(got),
     ensures
@@ -539,6 +562,78 @@ proof fn lemma_stats_meant(
     before
 }
 
+/// What `led` allows of an `INLINE STATS` is one that `stages` gives, of the rows in the order
+/// they come.
+#[verifier::spinoff_prover]
+proof fn lemma_inline_meant(
+    may: spec_fn(Flow) -> bool,
+    t: Told,
+    names: Seq<String>,
+    of: Pipeline,
+    i: nat,
+    most: u32,
+    l: Lower<'_>,
+    way: Way,
+    got: Flow,
+) -> (before: Flow)
+    requires
+        1 <= i < of.steps@.len(),
+        of.steps@[i as int].does matches Does::Stats(stats) && stats.is_inline,
+        decided(t, names, of, i, most, l, way),
+        led(as_known(may, l), t, of.steps@[i as int], way)(got),
+    ensures
+        may(before),
+        stepped(t, names, of, i, most, before, got),
+{
+    let stats = match of.steps@[i as int].does {
+        Does::Stats(stats) => stats,
+        _ => arbitrary(),
+    };
+    let known = as_known(may, l);
+    let before = choose|before: Flow| #[trigger]
+        known(before) && super::inline_proof::inline_step(t, way.kept)(before, got);
+    lemma_kept_named(t, l.text@, stats, way.kept);
+    assert(all_titled(t, stats.by@)) by {
+        assert forall|k: int| 0 <= k < stats.by@.len() implies title(
+            t,
+            #[trigger] stats.by@[k],
+        ) is Some by {
+            assert(super::stats_over_proof::named(t.text, stats.by@[k]) is Some);
+        }
+    }
+    assert(all_titled(t, stats.gives@)) by {
+        assert forall|k: int| 0 <= k < stats.gives@.len() implies title(
+            t,
+            #[trigger] stats.gives@[k],
+        ) is Some by {
+            assert(super::stats_over_proof::named(t.text, stats.gives@[k]) is Some);
+        }
+    }
+    let meant = choose|bare: Flow|
+        {
+            &&& #[trigger] super::stages::inline_command(
+                t,
+                way.kept.by@,
+                way.kept.gives@,
+                before,
+                bare,
+            )
+            &&& got.cols == bare.cols
+            &&& got.series == bare.series
+            &&& got.rows.len() == bare.rows.len()
+            &&& forall|i: int|
+                0 <= i < got.rows.len() ==> super::stats_over_proof::reads_alike(
+                    (#[trigger] got.rows[i]).row,
+                    bare.rows[i].row,
+                    Seq::empty(),
+                ) && got.rows[i].behind == bare.rows[i].behind
+        };
+    assert(step(t, of, i as int, before, meant));
+    assert(inlined_like(meant, got));
+    assert(came_so(t, names, of.steps@, i as int, meant, got));
+    before
+}
+
 /// Each command: what [`led`] allows is what `stages` says of a table that may come before it,
 /// up to [`came_so`]. `is_sayable` says which commands.
 #[verifier::spinoff_prover]
@@ -569,7 +664,11 @@ proof fn lemma_led_step(
     let now = of.steps@[i as int];
     let known = as_known(may, l);
     match now.does {
-        Does::Stats(_) => lemma_stats_meant(may, t, names, of, i, most, l, way, got),
+        Does::Stats(stats) => if stats.is_inline {
+            lemma_inline_meant(may, t, names, of, i, most, l, way, got)
+        } else {
+            lemma_stats_meant(may, t, names, of, i, most, l, way, got)
+        },
         Does::Eval(fields) => lemma_fields_meant(
             known,
             t,

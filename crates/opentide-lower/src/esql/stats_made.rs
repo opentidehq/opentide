@@ -74,8 +74,8 @@ use super::texts_proof::lemma_two_to;
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
 use super::value::{Ty, Val, stored};
-#[cfg(verus_keep_ghost)]
 use crate::eql::value::decimal;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Order, Predicate, Term, Unknown, Why, int, under,
@@ -1404,6 +1404,7 @@ proof fn lemma_list_says(of: Written, x: Written, only: Option<Predicate>, a: me
             None => None,
         },
     ensures
+        crate::told::groups::each::beside::is_of_group(a),
         is_loose(a),
         a.of matches Some(v) && says_term(x, v),
         match only {
@@ -1459,6 +1460,7 @@ pub(super) proof fn lemma_list_reads(
                 (#[trigger] rows[k]).row,
             ),
     ensures
+        crate::told::groups::each::beside::is_of_group(a),
         reads_as(
             w,
             a,

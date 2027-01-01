@@ -153,6 +153,14 @@ pub(super) open spec fn keys_proved(cols: meaning::Columns, by: Seq<Field>) -> b
             && !written_only(by[k].value)
 }
 
+/// Whether each key is a column that is said to hold no list, which the lowering always knows.
+/// Of an expression it may know less than the meaning says.
+pub(super) open spec fn known_single(cols: meaning::Columns, by: Seq<Field>) -> bool {
+    forall|k: int|
+        0 <= k < by.len() ==> ((#[trigger] by[k]).value.says matches Says::Name(Some(_)))
+            && meaning::single(cols, by[k].value)
+}
+
 // The aggregates ---------------------------------------------------------------------
 /// Whether a field is one that is proved, over these rows.
 pub(super) open spec fn made_ready(l: Lower<'_>, f: Field) -> bool {
@@ -1725,6 +1733,7 @@ impl Lower<'_> {
             r.keys@.len() == by@.len(),
             old(self).aggs is None ==> forall|k: int|
                 0 <= k < by@.len() ==> key_made(*old(self), #[trigger] r.keys@[k], r.lists, by@[k]),
+            old(self).aggs is None && known_single(cols_of(old(self).env), by@) ==> !r.lists,
             !r.env.series,
             old(self).aggs is None && keys_proved(cols_of(old(self).env), by@) ==> forall|t: Told|
                 t.text == old(self).text@ ==> cols_of(r.env) == #[trigger] key_columns(
@@ -1752,6 +1761,7 @@ impl Lower<'_> {
                 !env.series,
                 start.aggs is None ==> forall|n: int|
                     0 <= n < k ==> key_made(start, #[trigger] keys@[n], lists, by@[n]),
+                start.aggs is None && known_single(cols, by@) ==> !lists,
                 start.aggs is None && keys_proved(cols, by@) ==> forall|t: Told| t.text == start.text@
                     ==> cols_of(env) == #[trigger] key_columns(
                         t, cols, by@.take(k as int), true, cols_of(first),

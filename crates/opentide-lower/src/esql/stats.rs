@@ -8,24 +8,22 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Pipeline, Says, Stats};
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use super::columns_proof::tidy;
 use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends};
 #[cfg(verus_keep_ghost)]
-use super::inline_proof::{inline_step, window_ready};
+use super::inline_proof::{window_ready, window_said};
 use super::sorted::end;
 #[cfg(verus_keep_ghost)]
-use super::sorted_proof::{Turns, turned};
+use super::staged::How;
 #[cfg(verus_keep_ghost)]
-use super::staged::{How, gives, then};
-#[cfg(verus_keep_ghost)]
-use super::stages::{Flow, single_keys};
+use super::stages::single_keys;
 use super::stats_made::{is_computed, is_folded, is_name_or_constant};
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::stats_ready;
 use super::stats_whole::keyed;
 #[cfg(verus_keep_ghost)]
-use super::steps::is_steady;
+use super::stats_whole::{known_single, quiet_keys};
 use super::value::{Ty, Val, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -560,38 +558,15 @@ impl Lower<'_> {
     /// what its groups give, in the order of the `SORT` before.
     #[verus_spec(r =>
         ensures
-            old(self).aggs is None && !old(self).env.series && single_keys(
-                cols_of(old(self).env),
-                stats.by@,
-            ) ==> {
-                &&& final(self).text@ == old(self).text@
-                &&& extends(*old(self), *final(self))
-                &&& final(self).aggs is None
-                &&& final(self).carried == old(self).carried
-                &&& r is Some ==> forall|h: How, turns: Turns, may: spec_fn(Flow) -> bool|
-                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), false, turned(turns, may))]
-                    is_steady(*old(self), turns) && gives(
-                        plan.formal(),
-                        h,
-                        cols_of(old(self).env),
-                        false,
-                        turned(turns, may),
-                    ) && tidy(plan.formal(), h, cols_of(old(self).env)) && window_ready(
-                        h,
-                        *old(self),
-                        plan.formal(),
-                        *stats,
-                    ) ==> {
-                        let more = How { t: h.t, named: final(self).s.named() };
-                        &&& gives(
-                            r->0.formal(),
-                            more,
-                            cols_of(final(self).env),
-                            false,
-                            turned(turns, then(may, inline_step(h.t, *stats))),
-                        )
-                        &&& tidy(r->0.formal(), more, cols_of(final(self).env))
-                    }
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            old(self).aggs is None ==> final(self).aggs is None && final(self).carried == old(self).carried,
+            old(self).aggs is None && !old(self).env.series && stats.gives@.len() > 0 ==> {
+                &&& r is None && known_single(cols_of(old(self).env), stats.by@) ==> forall|h: How|
+                    !#[trigger] window_ready(h, *old(self), plan.formal(), *stats)
+                &&& r is Some && single_keys(cols_of(old(self).env), stats.by@) ==> window_said(
+                    *old(self), *final(self), plan.formal(), *stats, r->0.formal(),
+                )
             },
     )]
     pub(super) fn inline_window(
@@ -601,6 +576,17 @@ impl Lower<'_> {
         at: ByteSpan,
     ) -> Option<Plan> {
         if self.env.series || self.aggs.is_some() || !self.is_one_node(stats) {
+            proof! {
+                if self.aggs is None && !self.env.series {
+                    assert forall|h: How| !#[trigger] window_ready(h, *self, plan.formal(), *stats) by {
+                        if window_ready(h, *self, plan.formal(), *stats) {
+                            assert(h.t.text == self.text@);
+                            assert(stats_ready(h.t, cols_of(self.env), *stats));
+                            assert(quiet_keys(h.t, cols_of(self.env), *stats));
+                        }
+                    }
+                }
+            }
             return self.window_otherwise(plan, stats, at);
         }
         self.one_window(plan, stats, at)

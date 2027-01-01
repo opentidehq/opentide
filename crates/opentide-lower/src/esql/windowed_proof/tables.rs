@@ -361,6 +361,7 @@ pub(in crate::esql) proof fn lemma_window_step(
     groups: Seq<Group>,
     said: Seq<Seq<Value>>,
     which: Seq<int>,
+    owner: Seq<int>,
     done: Table,
     f: Seq<int>,
 )
@@ -397,28 +398,28 @@ pub(in crate::esql) proof fn lemma_window_step(
         is_order(which, rows.len()),
         is_order(f, rows.len()),
         done.len() == rows.len(),
+        owner.len() == done.len(),
         forall|k: int|
             #![trigger done[k]]
-            0 <= k < done.len() ==> exists|g: int| #[trigger]
-                comes_of(
-                    t,
-                    cols,
-                    of,
-                    rows,
-                    e,
-                    aggs,
-                    place,
-                    reads,
-                    onlys,
-                    set,
-                    picks,
-                    drop,
-                    groups,
-                    said,
-                    which[k],
-                    g,
-                    done[k],
-                ),
+            0 <= k < done.len() ==> comes_of(
+                t,
+                cols,
+                of,
+                rows,
+                e,
+                aggs,
+                place,
+                reads,
+                onlys,
+                set,
+                picks,
+                drop,
+                groups,
+                said,
+                which[k],
+                owner[k],
+                done[k],
+            ),
     ensures
         inline_step(t, of)(
             Flow {
@@ -455,89 +456,6 @@ pub(in crate::esql) proof fn lemma_window_step(
     if n == 0 && of.by@.len() == 0 {
         lemma_step_of_none(t, cols, of, before_flow, after_flow);
         return;
-    }
-    let owner = Seq::new(
-        n,
-        |k: int|
-            choose|g: int| #[trigger]
-                comes_of(
-                    t,
-                    cols,
-                    of,
-                    rows,
-                    e,
-                    aggs,
-                    place,
-                    reads,
-                    onlys,
-                    set,
-                    picks,
-                    drop,
-                    groups,
-                    said,
-                    which[k],
-                    g,
-                    done[k],
-                ),
-    );
-    assert forall|k: int| #![trigger done[k]] 0 <= k < done.len() implies comes_of(
-        t,
-        cols,
-        of,
-        rows,
-        e,
-        aggs,
-        place,
-        reads,
-        onlys,
-        set,
-        picks,
-        drop,
-        groups,
-        said,
-        which[k],
-        owner[k],
-        done[k],
-    ) by {
-        let g = choose|g: int| #[trigger]
-            comes_of(
-                t,
-                cols,
-                of,
-                rows,
-                e,
-                aggs,
-                place,
-                reads,
-                onlys,
-                set,
-                picks,
-                drop,
-                groups,
-                said,
-                which[k],
-                g,
-                done[k],
-            );
-        assert(comes_of(
-            t,
-            cols,
-            of,
-            rows,
-            e,
-            aggs,
-            place,
-            reads,
-            onlys,
-            set,
-            picks,
-            drop,
-            groups,
-            said,
-            which[k],
-            g,
-            done[k],
-        ));
     }
     assert forall|g: int| 0 <= g < groups.len() implies group_said(
         e,
