@@ -151,6 +151,7 @@ proof fn check_makemv(s: Searched, cols: Layout, of: Stage, makemv: Makemv, row:
     requires
         of.does == Does::Makemv(makemv),
         makemv.by matches Some(by) && by@ == seq![','],
+        !makemv.joined,
         makemv.field matches Some(name) && name@ == "user"@,
         of.options@.len() == 0,
         !(known_of(cols, "user"@).kind is Time),

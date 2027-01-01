@@ -834,9 +834,12 @@ pub(crate) proof fn lemma_sorted_order<T>(
 }
 
 /// The rows of a table as the engine picks them, each with what its terms give.
-spec fn read_places(e: Env, rows: Table, here: Scope, values: spec_fn(Record) -> Seq<Value>) -> Seq<
-    Placed,
-> {
+pub(crate) open spec fn read_places(
+    e: Env,
+    rows: Table,
+    here: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+) -> Seq<Placed> {
     Seq::new(
         rows.len(),
         |k: int|
@@ -849,17 +852,17 @@ spec fn read_places(e: Env, rows: Table, here: Scope, values: spec_fn(Record) ->
 
 /// Whether something holds of each row of a table.
 #[verifier::opaque]
-spec fn all_good(rows: Table, good: spec_fn(Record) -> bool) -> bool {
+pub(crate) open spec fn all_good(rows: Table, good: spec_fn(Record) -> bool) -> bool {
     forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row)
 }
 
 /// What `ordered` sorts by.
-pub(super) open spec fn by_places(order: Seq<By>) -> spec_fn(Placed, Placed) -> Order {
+pub(crate) open spec fn by_places(order: Seq<By>) -> spec_fn(Placed, Placed) -> Order {
     |a: Placed, b: Placed| places(order, a.place, b.place, order.len())
 }
 
 /// Rows in an order are their places, sorted.
-proof fn lemma_ordered_places(
+pub(crate) proof fn lemma_ordered_places(
     w: World,
     of: Seq<means::OrderKey>,
     rows: Table,
@@ -987,7 +990,7 @@ proof fn lemma_keep_takes(
 }
 
 /// Places in their order are rows in the order that the directions say.
-pub(super) proof fn lemma_placed_sorted(
+pub(crate) proof fn lemma_placed_sorted(
     w: World,
     of: Seq<means::OrderKey>,
     rows: Table,
@@ -1027,7 +1030,7 @@ pub(super) proof fn lemma_placed_sorted(
 }
 
 /// The numbers of rows as they are placed.
-spec fn numbers(out: Seq<Placed>) -> Seq<int> {
+pub(crate) open spec fn numbers(out: Seq<Placed>) -> Seq<int> {
     out.map_values(|p: Placed| p.row)
 }
 
@@ -1084,7 +1087,7 @@ proof fn lemma_sort_places(order: Seq<By>, read: Seq<Placed>)
 
 /// The rows as the engine picks them, sorted: their numbers are an order of the
 /// rows, and each has the place that the row of its number gives.
-proof fn lemma_sorted_reads(
+pub(crate) proof fn lemma_sorted_reads(
     e: Env,
     rows: Table,
     here: Scope,

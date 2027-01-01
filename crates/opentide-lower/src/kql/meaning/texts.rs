@@ -19,9 +19,7 @@ use opentide_semantics::number::{cast, is_finite};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{
-    Asks, contains, ends, fold, has_word, read_number, regex_matches, starts,
-};
+use opentide_semantics::text::{Asks, contains, ends, fold, has_word, regex_matches, starts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -283,7 +281,7 @@ pub(in crate::kql) open spec fn read_loose(
     if looked is Equal || looked is Starts || looked is Ends {
         converted(q, x, Type::Dyn, Type::Str)
     } else if looked is Contains && letters_only(needle) {
-        either(by_row(q, "conversion"@, "dynamic::search"@, seq![x]), other)
+        either(by_row(q, "conversion"@, "dynamic::search::each"@, seq![x]), other)
     } else {
         other
     }
@@ -703,6 +701,12 @@ pub(in crate::kql) open spec fn among(
 /// KQL finds a `real` 4625 by them. Nothing about it is proved.
 pub(in crate::kql) uninterp spec fn number_searched(text: Text) -> Option<Value>;
 
+/// Stands for the number that a `*` search finds in a `real` column by this
+/// text, or none where it is no number: what `searched_real` in
+/// `kql/literal.rs` answers, an infinity and `nan` among them. Nothing about it
+/// is proved.
+pub(in crate::kql) uninterp spec fn real_searched(text: Text) -> Option<Value>;
+
 /// Whether one column has what a `*` looks for. A number column is found only
 /// by its number; a `bool`, a `datetime`, a `timespan` and a `guid` never are,
 /// as measured.
@@ -728,9 +732,9 @@ pub(in crate::kql) open spec fn star_column(
             Some(Value::Real(x)) => Some(Value::Real(x)),
             _ => None,
         };
-        // What KQL reads in the text of a number.
+        // What a `real` column is found by.
         let written = match needle {
-            Some(Value::Str(s)) if ty == Type::Real && wanted is None => read_number(s),
+            Some(Value::Str(s)) if ty == Type::Real && wanted is None => real_searched(s),
             _ => None,
         };
         if needle is None {
@@ -773,10 +777,13 @@ pub(in crate::kql) open spec fn never_searched(ty: Type) -> bool {
 }
 
 /// Whether a column can have what a `*` looks for at all: a text or a dynamic
-/// value can, a number only where the text looked for may read as one.
+/// value can, a number only where the text looked for reads as one of its type.
 pub(in crate::kql) open spec fn can_have(ty: Type, needle: Option<Value>) -> bool {
-    ty == Type::Str || loose(ty) || number_type(ty) && !(needle matches Some(Value::Str(s))
-        && number_searched(s) is None)
+    ty == Type::Str || loose(ty) || number_type(ty) && match needle {
+        Some(Value::Str(s)) if ty == Type::Real => real_searched(s) is Some,
+        Some(Value::Str(s)) => number_searched(s) matches Some(Value::Int(_)),
+        _ => true,
+    }
 }
 
 /// `* has b` and its like, of every column; of a row that may have columns
