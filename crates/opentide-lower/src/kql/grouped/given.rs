@@ -1298,6 +1298,14 @@ proof fn lemma_reads_some(
     let got = places_kept.map_values(|i: int| xs[i]->Ok_0);
     lemma_every(q, t, e, rows, members, order);
     let (which, ty) = (said(e)->0.which, reads_ty(q, t, e));
+    assert forall|i: int| 0 <= i < order.len() implies {
+        &&& #[trigger] every[i] == read_as(which, ty, xs[i]->Ok_0)
+        &&& takes_read(which, every[i])
+        &&& one(xs[i]->Ok_0) == xs[i]->Ok_0
+        &&& is_mean(which, ty) ==> !(xs[i]->Ok_0 is Missing)
+    } by {
+        assert(taken_well(q, t, e, every[i], xs[i]->Ok_0));
+    }
     assert(got.map_values(|v: Value| read_as(which, ty, v)) =~= every);
     if is_mean(which, ty) {
         lemma_all_stay(members, |i: int| true);
@@ -1316,6 +1324,7 @@ proof fn lemma_reads_some(
 }
 
 /// The first values in that order are those that the module reads, each as it is taken.
+#[verifier::spinoff_prover]
 proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<int>, order: Seq<int>)
     requires
         said(e) matches Some(s) && s.value is Some,
@@ -1331,22 +1340,13 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
             let every = order.map_values(|i: int| one((reads_what(q, t, e)->0)(rows[read[i]].row)));
             &&& order.len() <= turned.len()
             &&& forall|i: int|
-                0 <= i < order.len() ==> #[trigger] every[i] == read_as(
-                    said(e)->0.which,
-                    reads_ty(q, t, e),
-                    xs_of(q, t, e, turned)[i]->Ok_0,
-                )
-            &&& forall|i: int|
-                0 <= i < order.len() ==> takes_read(said(e)->0.which, #[trigger] every[i])
-            &&& forall|i: int|
-                0 <= i < order.len() ==> one((#[trigger] xs_of(q, t, e, turned)[i])->Ok_0) == xs_of(
+                0 <= i < order.len() ==> taken_well(
                     q,
                     t,
                     e,
-                    turned,
-                )[i]->Ok_0
-            &&& is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> forall|i: int|
-                0 <= i < order.len() ==> !((#[trigger] xs_of(q, t, e, turned)[i])->Ok_0 is Missing)
+                    #[trigger] every[i],
+                    xs_of(q, t, e, turned)[i]->Ok_0,
+                )
         }),
 {
     let few = rows_at(bare_rows(rows), members);
@@ -1360,23 +1360,45 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
     lemma_reads_at(q, t, e, rows, members);
     lemma_sides(n, stays);
     lemma_whole_order(n, stays, order);
-    assert forall|i: int| 0 <= i < order.len() implies #[trigger] every[i] == read_as(
-        said(e)->0.which,
-        reads_ty(q, t, e),
-        xs_of(q, t, e, turned)[i]->Ok_0,
-    ) && takes_read(said(e)->0.which, every[i]) && one(xs_of(q, t, e, turned)[i]->Ok_0) == xs_of(
-        q,
-        t,
-        e,
-        turned,
-    )[i]->Ok_0 by {
+    assert forall|i: int| 0 <= i < order.len() implies {
+        &&& #[trigger] every[i] == one(f(turned[i]))
+        &&& has_its_own(q, t, e, turned[i])
+    } by {
         let k = order[i];
         assert(0 <= k < read.len());
         assert(all[i] == kept(n, stays)[k]);
         assert(read[k] == members[all[i]]);
         assert(turned[i] == rows[read[k]].row);
-        assert(has_its_own(q, t, e, rows[read[k]].row));
     }
+    let xs = xs_of(q, t, e, turned);
+    assert forall|i: int| 0 <= i < order.len() implies taken_well(
+        q,
+        t,
+        e,
+        #[trigger] every[i],
+        xs[i]->Ok_0,
+    ) by {
+        lemma_taken_well(q, t, e, turned[i]);
+        assert(xs[i]->Ok_0 == read_at(q, t, e, turned[i]));
+    }
+}
+
+/// Whether what the module reads of a row is its value of KQL's, as the aggregate takes it.
+spec fn taken_well(q: Asked, t: Tabled, e: Expr, read: Value, x: Value) -> bool {
+    &&& read == read_as(said(e)->0.which, reads_ty(q, t, e), x)
+    &&& takes_read(said(e)->0.which, read)
+    &&& one(x) == x
+    &&& is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> !(x is Missing)
+}
+
+/// What is read of one row is its value of KQL's, as the aggregate takes it.
+proof fn lemma_taken_well(q: Asked, t: Tabled, e: Expr, row: Record)
+    requires
+        said(e) matches Some(s) && s.value is Some,
+        has_its_own(q, t, e, row),
+    ensures
+        taken_well(q, t, e, one((reads_what(q, t, e)->0)(row)), read_at(q, t, e, row)),
+{
 }
 
 /// The rows that it reads are those at the places that its test keeps.
