@@ -26,9 +26,10 @@ use super::columns_proof::{
     apart, lemma_flat_reads, lemma_stored_kinds, lemma_unsorted_at, no_other, tidy_row,
 };
 use super::condition_proof::{
-    lemma_no_lone, lemma_no_test, lemma_plain_part, lemma_proved_kind, lemma_proved_part,
+    calm, lemma_calm, lemma_no_lone, lemma_no_test, lemma_plain_part, lemma_proved_kind,
+    lemma_proved_part,
 };
-use super::fits::{everywhere, proved};
+use super::fits::{everywhere, proved, untested};
 use super::meaning::{self, Asked, Columns, Fact, filtered, stored, value};
 use super::sorted_proof::{sort_column, unsorted};
 use super::stages::{Told, asked};
@@ -79,9 +80,15 @@ pub(super) open spec fn extracted(cols: Columns, c: Call) -> Option<Text> {
     }
 }
 
-/// The same of an expression and every part of it.
+/// The same of an expression and every part of it. Of one that tests a casing of a column
+/// (`fits::column_test`) the induction below says nothing, and what it is taken to be is that
+/// it comes to the same on both rows.
 pub(super) open spec fn events_alike(q: Asked, r: Asked, of: Expr) -> bool {
-    everywhere(of, event_told(q, r))
+    if untested(of) {
+        everywhere(of, event_told(q, r))
+    } else {
+        value(q, of) == value(r, of) && filtered(q, of) == filtered(r, of)
+    }
 }
 
 pub(super) open spec fn event_told(q: Asked, r: Asked) -> spec_fn(Expr) -> bool {
@@ -90,7 +97,7 @@ pub(super) open spec fn event_told(q: Asked, r: Asked) -> spec_fn(Expr) -> bool 
 
 /// What the induction takes of an expression.
 spec fn told(q: Asked, r: Asked, of: Expr) -> bool {
-    alike_rows(q, r) && proved(of) && events_alike(q, r, of)
+    alike_rows(q, r) && proved(of) && untested(of) && everywhere(of, event_told(q, r))
 }
 
 /// A part of an expression in which nothing waits has none that does.
@@ -137,6 +144,7 @@ proof fn lemma_told(q: Asked, r: Asked, of: Expr)
     ensures
         alike_rows(q, r),
         proved(of),
+        calm(of),
         event_alike(q, r, of),
 {
     reveal_with_fuel(everywhere, 2);
@@ -1168,6 +1176,7 @@ proof fn lemma_value_step(q: Asked, r: Asked, of: Expr)
     lemma_reads(q, r);
     lemma_told_parts(q, r, of);
     lemma_proved_kind(of);
+    lemma_calm(of);
     match of.says {
         Says::List(..) => lemma_value_list(q, r, of),
         Says::Minus(..) => lemma_value_minus(q, r, of),
@@ -2146,8 +2155,10 @@ pub(super) proof fn lemma_same_value(t: Told, cols: Columns, of: Expr, row: Reco
     ensures
         value(asked(t, cols, unsorted(row)), of) == value(asked(t, cols, row), of),
 {
-    lemma_unsorted_alike(t, cols, row);
-    lemma_same_said(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    if untested(of) {
+        lemma_unsorted_alike(t, cols, row);
+        lemma_same_said(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    }
 }
 
 /// A `WHERE` in which nothing waits, or that is one test of a casing, keeps a tidy row whether or not the keys of a sort are
@@ -2161,11 +2172,12 @@ pub(super) proof fn lemma_same_kept(t: Told, cols: Columns, of: Expr, row: Recor
     ensures
         meaning::kept(asked(t, cols, unsorted(row)), of) == meaning::kept(asked(t, cols, row), of),
 {
-    lemma_unsorted_alike(t, cols, row);
-    if proved(of) {
-        lemma_filtered_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
-    } else {
+    if !proved(of) {
+        lemma_unsorted_alike(t, cols, row);
         lemma_tested_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    } else if untested(of) {
+        lemma_unsorted_alike(t, cols, row);
+        lemma_filtered_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
     }
 }
 

@@ -1963,7 +1963,8 @@ pub(super) open spec fn agrees_compared_casing(
 /// - `LIKE` and `RLIKE` as `like_proof::like_waits` says: of a casing with one plain text,
 ///   which is `==` of it, and of patterns that the engine is asked about.
 /// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
-///   test of. As any other value the two are proved.
+///   test of, but for `==` and `!=` of a casing of a column and a text ([`column_test`]). As any
+///   other value the two are proved.
 /// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of
 ///   a casing does, though `one_of` proves it by itself
 ///   (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
@@ -1983,7 +1984,8 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
-        Says::Compare(_, left, right) => meaning::is_casing(*left) || meaning::is_casing(*right),
+        Says::Compare(_, left, right) => (meaning::is_casing(*left) || meaning::is_casing(*right))
+            && !column_test(of),
         Says::In(x, _, values) => meaning::is_casing(*x) || exists|i: int|
             0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i]),
         Says::Like(l) => super::like_proof::like_waits(l),
@@ -1998,11 +2000,19 @@ pub(super) open spec fn waits(of: Expr) -> bool {
     }
 }
 
-/// Whether an expression is an `IN` of a casing, or a comparison with one on a side.
-pub(super) open spec fn in_of_casing(of: Expr) -> bool {
-    let of_casing = |e: Expr| e.says matches Says::In(x, _, _) && meaning::is_casing(*x);
-    of_casing(of) || (of.says matches Says::Compare(_, left, right) && (of_casing(*left)
-        || of_casing(*right)))
+/// Whether a condition is `==` or `!=` of a casing of a column and a text that the query
+/// writes: `TO_LOWER(s) == "a"`. It is the one condition that does not wait and that
+/// [`meaning::one_test`] reads as a test: under a `NOT` the engine writes the `NOT` with it, and
+/// in an `OR` beside another test of the column it computes the casing.
+pub(super) open spec fn column_test(of: Expr) -> bool {
+    of.says matches Says::Compare(op, left, right) && (op is Eq || op is Ne) && ((
+    meaning::cased_column(*left) is Some && meaning::text_literal(*right) is Some) || (
+    meaning::cased_column(*right) is Some && meaning::text_literal(*left) is Some))
+}
+
+/// Whether no part of an expression is such a test.
+pub(super) open spec fn untested(of: Expr) -> bool {
+    everywhere(of, |e: Expr| !column_test(e))
 }
 
 /// Whether no part of an expression [`waits`].
@@ -2777,9 +2787,12 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
 /// compared with true is !=" and "NOT NOT is gone before the letter case is looked
 /// at" are read there, and "NOT of an OR of a casing and two parts that
 /// contradict" and "NOT of a casing beside itself and a part, as a value" are not
-/// (`seen_lone` sees only what `PropagateEquals.java` has not folded).
+/// (`seen_lone` sees only what `PropagateEquals.java` has not folded). So no `AND` or `OR`
+/// under a `NOT` comes down to one test of a casing (`meaning::one_test`): `NOT (TO_LOWER(s) ==
+/// "a" OR c == 1)` is read, and `NOT (TO_LOWER(s) == "a" OR false)` is left out.
 pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool {
     of.says matches Says::Not(x) ==> !seen_lone(q.text, q.cols, choosing, *x) && agrees_lone(q, *x)
+        && ((*x).says is All || (*x).says is Any ==> meaning::one_test(q, *x) is None)
 }
 
 // Where the two differ: the functions of lists ---------------------------------------
