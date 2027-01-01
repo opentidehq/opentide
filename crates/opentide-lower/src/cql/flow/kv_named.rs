@@ -11,9 +11,23 @@ use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::stages::named::on_named;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::parsed::{each_zero_or_one, kv_gives, kv_plain, kv_read};
+#[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{assign_all, kv_name, kv_set};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::{Event, there};
+use super::super::stages::{Event, text_of, there};
+#[cfg(verus_keep_ghost)]
+use super::fills::made_by;
+#[cfg(verus_keep_ghost)]
+use super::named::{allows_alike, lemma_on_named};
+#[cfg(verus_keep_ghost)]
+use super::{May, Shape, behind, each_by, flows};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, Names};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 
 verus! {
 
@@ -218,6 +232,92 @@ pub proof fn lemma_kv_other(
         assert(to[m].0 == kv_name(prefix, kept[m].0));
     }
     lemma_untouched(x, order, name);
+}
+
+/// What a `map` does to an event for `kvParse()`: the pairs set where the meaning says
+/// them, and the event as it is everywhere else, which the meaning allows of every
+/// event that it says nothing of.
+pub open spec fn kv_to(
+    prefix: Text,
+    field: Text,
+    replace: bool,
+    keep_first: bool,
+    exclude_empty: bool,
+    separator: char,
+    padded: bool,
+) -> spec_fn(Ground, Event) -> Event {
+    |g: Ground, x: Event|
+        {
+            let s = text_of(x(field));
+            if there(x(field)) && !padded && kv_plain(s) && kv_read(s, separator) is Some
+                && kv_read(s, separator)->0.len() > 0 {
+                kv_set(x, kv_read(s, separator)->0, prefix, replace, keep_first, exclude_empty)
+            } else {
+                x
+            }
+        }
+}
+
+/// A flow behind a `map` that does that is one behind `kvParse()`, as far as the
+/// fields go that are named. [`lemma_kv_field`] says what the `map` sets in each.
+pub proof fn lemma_kv_flows(
+    j: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+    prefix: Text,
+    field: Text,
+    replace: bool,
+    keep_first: bool,
+    exclude_empty: bool,
+    separator: char,
+    padded: bool,
+    named: spec_fn(Text) -> bool,
+)
+    requires
+        flows(
+            j,
+            names,
+            s,
+            behind(
+                may,
+                each_by(
+                    made_by(
+                        kv_to(prefix, field, replace, keep_first, exclude_empty, separator, padded),
+                    ),
+                ),
+            ),
+        ),
+    ensures
+        flows(
+            j,
+            names,
+            s,
+            behind(
+                may,
+                on_named(
+                    each_zero_or_one(
+                        kv_gives(
+                            prefix,
+                            field,
+                            replace,
+                            keep_first,
+                            exclude_empty,
+                            separator,
+                            padded,
+                        ),
+                    ),
+                    named,
+                ),
+            ),
+        ),
+{
+    let to = kv_to(prefix, field, replace, keep_first, exclude_empty, separator, padded);
+    let gives = kv_gives(prefix, field, replace, keep_first, exclude_empty, separator, padded);
+    assert forall|g: Ground, x: Event| #[trigger] allows_alike(gives, to, named, g, x) by {
+        assert(gives(g, x, Some(to(g, x))));
+    }
+    lemma_on_named(j, names, s, may, gives, to, named);
 }
 
 } // verus!

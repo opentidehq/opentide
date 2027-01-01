@@ -63,6 +63,20 @@ proof fn lemma_kept_all(events: Events)
     }
 }
 
+/// Whether `gives` allows for an event one that has in the named fields what `to` makes
+/// of it.
+pub open spec fn allows_alike(
+    gives: spec_fn(Ground, Event, Option<Event>) -> bool,
+    to: spec_fn(Ground, Event) -> Event,
+    named: spec_fn(Text) -> bool,
+    g: Ground,
+    x: Event,
+) -> bool {
+    exists|y: Event| #[trigger]
+        gives(g, x, Some(y)) && forall|name: Text|
+            name.len() > 0 && #[trigger] named(name) ==> y(name) == to(g, x)(name)
+}
+
 /// A flow behind a `map` that does `to` to each event is one behind the stage that
 /// `gives` each event itself or nothing, as far as the named fields go, where `gives`
 /// allows for each event one that has in them what `to` makes of it.
@@ -77,11 +91,7 @@ pub proof fn lemma_on_named(
 )
     requires
         flows(j, names, s, behind(may, each_by(made_by(to)))),
-        forall|g: Ground, x: Event|
-            #![trigger to(g, x)]
-            exists|y: Event| #[trigger]
-                gives(g, x, Some(y)) && forall|name: Text|
-                    name.len() > 0 && #[trigger] named(name) ==> y(name) == to(g, x)(name),
+        forall|g: Ground, x: Event| #[trigger] allows_alike(gives, to, named, g, x),
     ensures
         flows(j, names, s, behind(may, on_named(each_zero_or_one(gives), named))),
 {
@@ -109,7 +119,7 @@ pub proof fn lemma_on_named(
         ) && (forall|name: Text|
             name.len() > 0 && #[trigger] named(name) ==> given[i](name) == made[i](name)) by {
             let x = before[i];
-            let _ = to(g, x);
+            assert(allows_alike(gives, to, named, g, x));
             assert(made_by(to)(g, x, made[i]));
         }
         let some = given.map_values(|e: Event| Some(e));
