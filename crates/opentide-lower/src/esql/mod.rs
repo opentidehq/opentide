@@ -68,6 +68,9 @@ mod limited_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
+mod looked;
+#[cfg(verus_keep_ghost)]
+mod looked_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
 mod matched_proof;
@@ -118,6 +121,8 @@ mod stats_proof;
 mod stats_values;
 mod stats_whole;
 mod steps;
+#[cfg(verus_keep_ghost)]
+mod tagged_proof;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
