@@ -4695,6 +4695,10 @@ fn is_filter(name: Option<&str>, of: &Part) -> bool {
 }
 
 /// A window's duration.
+#[verus_spec(r =>
+    ensures
+        i64::MIN <= seconds * 1_000_000_000 <= i64::MAX ==> r.0 == seconds * 1_000_000_000,
+)]
 pub(super) fn duration(seconds: i64) -> Duration {
     Duration::seconds(seconds)
 }

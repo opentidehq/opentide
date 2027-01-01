@@ -69,20 +69,23 @@ macro_rules! letters {
 
 verus! {
 
-/// The functions whose aggregate is proved here. Not `stddev` and `window.stddev`, whose root
-/// the pages take of a rounded number ([`super::totals::is_same`]), not `window.first` and
-/// `window.last`, which read in an order, and not `window.median` and `window.range`, which
+/// The functions whose aggregate is proved here. Not `stddev`, of which it is open what it is
+/// over, not `window.first` and `window.last`, which read in an order ([`super::ended`]) and
+/// have two arguments, and not `window.median` and `window.range`, which
 /// are made of two aggregates.
 pub open spec fn is_proved(name: Text) -> bool {
     name == "count"@ || name == "count_distinct"@ || name == "sum"@ || name == "avg"@ || name
         == "window.avg"@ || name == "min"@ || name == "max"@ || name == "earliest"@ || name
         == "latest"@ || name == "array"@ || name == "array_distinct"@ || name == "window.variance"@
+        || name == "window.stddev"@
 }
 
 /// The word and the options of the aggregate that the lowering makes of a function.
 pub open spec fn said_by(name: Text) -> (Seq<char>, Seq<(Seq<char>, formal::Json)>) {
     if name == "window.variance"@ {
         ("variance"@, seq![("over"@, Over::Sample.formal()), ("one"@, OfOne::Missing.formal())])
+    } else if name == "window.stddev"@ {
+        ("stdev"@, seq![("over"@, Over::Sample.formal()), ("one"@, OfOne::Missing.formal())])
     } else {
         (
             if name == "count"@ {
@@ -655,7 +658,7 @@ pub proof fn lemma_total_read(
     lemma_there(all, 1);
     lemma_there(all, 2);
     assert(all[0] == head[0] && all[1] == head[1] && all[2] == head[2]);
-    if name == "window.variance"@ {
+    if name == "window.variance"@ || name == "window.stddev"@ {
         assert(all[3] == ("over"@, Over::Sample.formal()));
         assert(all[4] == ("one"@, OfOne::Missing.formal()));
         lemma_there(all, 3);
@@ -683,6 +686,13 @@ pub proof fn lemma_total_read(
         }
     } else if name == "window.variance"@ {
         if let means::Agg::Variance(over, _) = a.agg {
+            lemma_set(Over::Sample, over);
+            assert forall|e: Env| #[trigger] is_agg_of(e, search, name, a) by {
+                assert(taken(e, over) == Over::Sample);
+            }
+        }
+    } else if name == "window.stddev"@ {
+        if let means::Agg::Stdev(over, _) = a.agg {
             lemma_set(Over::Sample, over);
             assert forall|e: Env| #[trigger] is_agg_of(e, search, name, a) by {
                 assert(taken(e, over) == Over::Sample);

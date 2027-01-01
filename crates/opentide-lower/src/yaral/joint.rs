@@ -130,7 +130,7 @@ proof fn lemma_not_there(r: Record, name: Text)
 }
 
 /// Two inputs have no column in common.
-proof fn lemma_above_apart(inputs: Seq<Input>, i: int, j: int, n: Text, m: Text)
+pub(super) proof fn lemma_above_apart(inputs: Seq<Input>, i: int, j: int, n: Text, m: Text)
     requires
         named_apart(inputs),
         0 <= i < inputs.len(),

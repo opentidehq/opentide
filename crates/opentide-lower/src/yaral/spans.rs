@@ -412,6 +412,26 @@ proof fn lemma_stamp(l: Lie, t: Tuple, start: int, other: int)
     lemma_with(first, "$we"@, Value::Time(start + l.size), "$ws"@);
 }
 
+/// A row with its window's columns has the start, and every other column as it was.
+pub(super) proof fn lemma_stamped(l: Lie, t: Tuple, start: int)
+    ensures
+        stamped(l, t, start).behind == t.behind,
+        value_at(stamped(l, t, start).row, "$ws"@) == Value::Time(start),
+        forall|name: Text|
+            name != "$ws"@ && name != "$we"@ ==> #[trigger] value_at(stamped(l, t, start).row, name)
+                == value_at(t.row, name),
+{
+    lemma_stamp(l, t, start, start);
+    let first = opentide_semantics::value::with(t.row, "$ws"@, Value::Time(start));
+    assert forall|name: Text| name != "$ws"@ && name != "$we"@ implies #[trigger] value_at(
+        stamped(l, t, start).row,
+        name,
+    ) == value_at(t.row, name) by {
+        lemma_with(t.row, "$ws"@, Value::Time(start), name);
+        lemma_with(first, "$we"@, Value::Time(start + l.size), name);
+    }
+}
+
 /// Of things that are there once, at most one passes for one.
 proof fn lemma_only(of: Seq<int>, x: int, l: Lie, t: Tuple)
     requires
