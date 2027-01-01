@@ -2558,3 +2558,11 @@ fn the_letters_of_a_java_pattern_of_digits_are_read_as_java_has_them() {
         );
     }
 }
+
+#[test]
+fn top_estimates_only_past_the_values_it_counts_exactly() {
+    let counted = module("top(u)");
+    assert!(counted.contains("cql:top_shown"), "{counted}");
+    assert!(counted.contains("6144"), "{counted}");
+    assert!(!module("top(u, sum=n)").contains("cql:top_shown"));
+}

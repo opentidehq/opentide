@@ -10,8 +10,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::aggregates::{
-    all_of_kinds, by_fields, complete, fits, grouping, in_a_group, key_row, more, of_a_kind, ranked,
-    combined, nothing, same_keys, top_exact, top_rows, weight_of,
+    all_of_kinds, by_fields, combined, complete, fits, grouping, in_a_group, key_row, more,
+    nothing, of_a_kind, ranked, same_keys, top_exact, top_rows, weight_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::{Event, Events, set};
