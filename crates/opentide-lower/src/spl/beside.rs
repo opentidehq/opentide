@@ -919,7 +919,7 @@ pub(super) fn beside(
     } else {
         let set = back(&asks, &at);
         proof_decl! { let ghost (made, drop, input) = (set@, at@, to.plan.formal()); }
-        let plan = to.plan.moving(set, at);
+        let plan = to.plan.replace(set, at);
         proof! {
             lemma_maps_dropping(plan.formal(), input, made, drop, Seq::empty());
             assert(texts_of(Seq::<String>::empty()) =~= Seq::<Text>::empty());

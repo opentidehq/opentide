@@ -423,6 +423,9 @@ pub(in crate::spl) proof fn lemma_full_fits(
         assert(is_told(cols, a) && is_written(cols, by, a));
         assert(is_one_beside(asks_of(g, of), cols, by, a, rows, row, said[m as int]));
         lemma_merged_held(g, of, cols, by, a, rows, row, said[m as int]);
+        assert(is_held(beside_column(cols, by, a), one(v))) by {
+            reveal(is_held);
+        }
         lemma_set_row(
             g,
             of,
