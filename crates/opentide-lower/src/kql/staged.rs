@@ -1304,7 +1304,7 @@ pub(in crate::kql) proof fn lemma_past_room(
 pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
-        Does::Apply(..) => true,
+        Does::Apply(x, ..) => x.copied,
         _ => false,
     }
 }
