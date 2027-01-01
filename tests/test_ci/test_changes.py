@@ -836,15 +836,9 @@ def test_the_proofs_run_in_the_fewest_jobs_that_are_done_in_time(
     assert changes.proof_shards([]) == []
 
 
-<<<<<<< HEAD
 def test_the_proofs_run_in_at_most_eleven_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     assert changes.PROOF_SHARDS == 11
     crates = tuple(f"c{n}" for n in range(88))
-=======
-def test_the_proofs_run_in_at_most_ten_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert changes.PROOF_SHARDS == 10
-    crates = tuple(f"c{n}" for n in range(80))
->>>>>>> origin/development
     monkeypatch.setattr(changes, "VERIFIED", crates)
     monkeypatch.setattr(changes, "PROOF_SECONDS", dict.fromkeys(crates, 100.0))
     shards = changes.proof_shards(crates)

@@ -492,17 +492,13 @@ fn a_part_proves_its_modules_alone_and_is_held_to_its_own_budget() {
         log.contains(" --timings -- --output-json --time-expanded --verify-only-module "),
         "{log}"
     );
-<<<<<<< HEAD
     assert!(log.contains("--verify-only-module esql::lists "), "{log}");
     assert!(
         !log.contains("--verify-only-module esql::condition "),
         "a module of `esql` that another part lists: {log}"
     );
-=======
-    assert!(log.contains("--verify-only-module esql::dates"), "{log}");
     // A split crate is large: each of its proofs has more room than Verus gives.
     assert!(log.contains(" --rlimit 30"), "{log}");
->>>>>>> origin/development
     assert!(
         !log.contains("--verify-only-module eql"),
         "the other part's: {log}"
@@ -535,11 +531,7 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     let fake = Fake::new("last-part");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
-<<<<<<< HEAD
     let output = fake.run(&["-p", SPLIT, "--part", "8"]);
-=======
-    let output = fake.run(&["-p", SPLIT, "--part", "7"]);
->>>>>>> origin/development
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module sigma::value"), "{log}");
@@ -560,7 +552,6 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
         assert!(
             !log.contains(&format!("--verify-only-module {named}")),
             "a part of its own: {log}"
-<<<<<<< HEAD
         );
     }
 }
@@ -581,8 +572,6 @@ fn a_part_proves_modules_inside_one_that_another_part_lists() {
         assert!(
             !log.contains(&format!("--verify-only-module {other}")),
             "{other} is another part's: {log}"
-=======
->>>>>>> origin/development
         );
     }
 }
@@ -673,11 +662,7 @@ fn a_part_is_refused_where_there_is_no_one_split_crate_or_no_such_part() {
             "give one -p",
         ),
         (&["-p", SPLIT, "--part", "0"], "none of them"),
-<<<<<<< HEAD
         (&["-p", SPLIT, "--part", "9"], "has 8 parts"),
-=======
-        (&["-p", SPLIT, "--part", "8"], "has 7 parts"),
->>>>>>> origin/development
         (&["-p", SPLIT, "--part", "1", "--check"], "cannot be used"),
     ] {
         let output = fake.run(args);

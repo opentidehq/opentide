@@ -1,6 +1,6 @@
 //! The commands of a query, one after another.
 //!
-//! Verus: proved in #5242 for the commands that [`is_sayable`] takes
+//! Verus: proved in #5242
 //!
 //! [`Lower::command`] takes each command to the function that lowers it, and
 //! [`Lower::pipeline`] goes over them. In the frame of `staged` a query is so the commands

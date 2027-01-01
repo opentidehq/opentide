@@ -291,12 +291,8 @@ unverified = [
 # part, and the last is the rest: the other languages, the shared modules and the root.
 # History: the first split had `esql` with `exabeam`, then with `eql` until that part took 21
 # minutes (#5567, #5770, #5896); the rest was one part until #5858, and `cql`, `kql`, `spl` and
-<<<<<<< HEAD
 # `yaral` were one until they took 20, then two (#5927). `esql` took 23 minutes and is two: what
 # conditions and their operands come to has a part of its own, half of the work (#5242).
-=======
-# `yaral` were one until they took 20, then two (#5927).
->>>>>>> origin/development
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -304,7 +300,6 @@ opentide-lower = [
   ["kql"],
   ["spl"],
   ["yaral"],
-<<<<<<< HEAD
   [
     "esql::among",
     "esql::among_proof",
@@ -331,8 +326,6 @@ opentide-lower = [
     "esql::unsorted_proof",
     "esql::value",
   ],
-=======
->>>>>>> origin/development
 ]
 
 # Every function of a shipped crate that decides something is proved, or says
