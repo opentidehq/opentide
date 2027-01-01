@@ -19,8 +19,9 @@ use super::applied_sparse::{dotless, lemma_gives_back, plain_columns};
 use super::extended::item_value;
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, cells_at, elements, expanded, expanded_row, expands,
-    expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
-    longest, merged, names_once, put_columns, rows_expanded, stages_of, sub_table, well_listed,
+    expansion, given_back, is_listed, is_unnamed, list_key, list_name, list_values, listed_columns,
+    listed_row, longest, merged, names_once, put_columns, rows_expanded, stages_of, sub_table,
+    well_listed,
 };
 use super::meaning::tables::named::{items_of, made_names};
 use super::meaning::tables::rows::{Rows, alike_rows, exactly, has_column, set_column};
@@ -493,7 +494,7 @@ pub(in crate::kql) open spec fn is_where_beside(
         &&& !x.as_arrays && x.index is None && x.limit is None
         &&& x.lists@.len() == 1 && x.lists@[0].1 is None
         &&& x.lists@[0].0.gives is Unnamed || (x.lists@[0].0.gives matches Gives::Named(_, Some(_)))
-        &&& list_name(t, x.lists@[0].0) == Some(new)
+        &&& list_name(t, x.lists@[0].0) == Some(new) && !is_unnamed(t.columns, x.lists@[0].0)
         &&& stages@.len() == 1
         &&& stages@[0].is matches Does::Where(Some(w)) && w.says matches Says::Name(m) && m.text@
             == b
