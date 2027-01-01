@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6133
 use opentide_semantics::aggregate::{Item, aggregate, items_of};
 use opentide_semantics::env::{
     Scope, Site, Stop, Table as Tuples, each, each_row, is_order, picked, taken_if,

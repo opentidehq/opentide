@@ -2,7 +2,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6133
 use opentide_semantics::env::as_map;
 use opentide_semantics::env::{Fate, Stop};
 use opentide_semantics::value::{Record, Text, Value, column, in_order, lemma_one_is_settled, one};

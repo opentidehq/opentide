@@ -1,7 +1,7 @@
 //! `summarize arg_max(t, *)` without a key: one row of all, and of no rows a row of what
 //! Kusto gives for none (#5243). What the proof is said of is in `kql::picked::alone`.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6133
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;

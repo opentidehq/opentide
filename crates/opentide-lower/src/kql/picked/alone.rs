@@ -2,7 +2,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6133
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
