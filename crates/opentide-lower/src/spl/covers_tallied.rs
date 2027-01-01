@@ -89,11 +89,12 @@ pub(in crate::spl) open spec fn with_times(items: Seq<Item>) -> bool {
     &&& is_of_time(items[2], "max"@, "lastTime"@)
 }
 
-/// What is asked there: each of the rows or of their times, and none a sum.
+/// What is asked there: each of the rows or of their times, and none a sum or a `range`.
 spec fn asks_times(asks: Seq<Asked>) -> bool {
     forall|j: int|
         0 <= j < asks.len() ==> !((#[trigger] asks[j]).function is Sum) && !(
-        asks[j].function is Percentile) && (asks[j].of is Rows || asks[j].of == Of::Field("_time"@))
+        asks[j].function is Percentile) && !(asks[j].function is Range) && (asks[j].of is Rows
+            || asks[j].of == Of::Field("_time"@))
 }
 
 /// Whether a stage is `tstats count where index=main a=b by x`, or that with the first and the
@@ -322,6 +323,7 @@ proof fn lemma_reads_times(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: S
 {
     hide(held_in);
     hide(texts_found);
+    hide(super::counted_range::range_fits);
     hide(super::counted_sums::sum_fits);
     assert forall|j: int| 0 <= j < asks.len() implies texts_found(
         s,
@@ -546,6 +548,7 @@ proof fn lemma_hour_ready(s: Searched, by: Seq<Text>, asks: Seq<Asked>, rows: Se
         span_ready(s, by, Span::Fixed(3600 * terms::nanos()), asks, rows),
 {
     hide(held_in);
+    hide(super::counted_range::range_fits);
     hide(super::counted_sums::sum_fits);
     hide(few_texts);
     hide(members);

@@ -616,7 +616,7 @@ pub(super) fn window(
     table: Table,
 ) -> Table {
     let keys = keys(me, names, &table);
-    let aggs = aggregates(me, asks, places, tests, &table);
+    let (aggs, _) = aggregates(me, asks, places, tests, &table);
     let none = Order(Vec::new());
     proof_decl! { let ghost empty = none; }
     let (order, frame) = match seen {

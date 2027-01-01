@@ -10391,5 +10391,25 @@
       {"h": "y", "a": 7.0, "b": 7.0},
       {"h": "z"}
     ]
+  },
+  {
+    "name": "stats: the range of each, beside a count",
+    "query": "index=main | stats range(n) as r, count as c, range(m) as q by h",
+    "covers": ["command::search", "command::stats", "aggregate::range", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `spread_over` of the meaning says: the greatest number less the least, and nothing of no number",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "n": "1", "m": "7"}},
+      {"fields": {"index": "main", "h": "x", "n": " 5"}},
+      {"fields": {"index": "main", "h": "x", "n": "a"}},
+      {"fields": {"index": "main", "h": "x", "n": "-2.5"}},
+      {"fields": {"index": "main", "h": "y", "n": ["3", "10"]}},
+      {"fields": {"index": "main", "h": "z", "n": "a"}}
+    ],
+    "rows": [
+      {"h": "x", "r": 7.5, "c": 4, "q": 0.0},
+      {"h": "y", "r": 7.0, "c": 1},
+      {"h": "z", "c": 1}
+    ]
   }
 ]

@@ -57,6 +57,9 @@ mod counted_listing;
 #[cfg(verus_keep_ghost)]
 mod counted_lists;
 mod counted_percents;
+mod counted_range;
+#[cfg(verus_keep_ghost)]
+mod counted_ranges;
 #[cfg(verus_keep_ghost)]
 mod counted_rows;
 #[cfg(verus_keep_ghost)]
@@ -83,6 +86,8 @@ mod covers_joins;
 mod covers_numbers;
 #[cfg(verus_keep_ghost)]
 mod covers_order;
+#[cfg(verus_keep_ghost)]
+mod covers_range;
 #[cfg(verus_keep_ghost)]
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
