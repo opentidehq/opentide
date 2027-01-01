@@ -38,9 +38,11 @@ pub mod held;
 mod holding;
 mod join;
 mod json;
+mod keyed_test;
 mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod named_tables;
 mod names;
 mod numbers;
 mod passing;
@@ -62,6 +64,8 @@ mod text;
 mod texts;
 mod times;
 mod transform;
+mod unmatched;
+mod unmatched_said;
 mod values;
 mod wide;
 

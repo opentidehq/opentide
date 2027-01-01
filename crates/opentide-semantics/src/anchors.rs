@@ -74,7 +74,7 @@ proof fn lemma_no_outcome_past_start(x: Tree, s: Text, st: State)
 }
 
 /// So there is no match from there on.
-proof fn lemma_matches_past(
+pub proof fn lemma_matches_past(
     dialect: Dialect,
     x: Tree,
     s: Text,
@@ -275,7 +275,9 @@ proof fn lemma_matches_end(
                     s.len(),
                 );
             },
-            Some(x1) if !((dialect is Re2 || dialect is Rust) && last == Some(at)) => {
+            Some(x1) if !((dialect is Re2 || dialect is Kusto || dialect is Rust) && last == Some(
+                at,
+            )) => {
                 lemma_matches_end(dialect, a, s, groups, at + 1, Some(at));
                 match from_here(t, s, groups, at, Want::Past(at)) {
                     Some(y) if dialect is Pcre && at < y.at && y.at <= s.len() => {
@@ -348,9 +350,9 @@ pub proof fn lemma_start_read(q: Quoted, f: Flags, met: Met)
         at(q, 0) == Some('^'),
         at(q, 1) == Some('('),
     ensures
-        alternatives(Dialect::Re2, q, 0, f, met) matches Some((t, _, _)) ==> first_starts(t),
+        alternatives(Dialect::Kusto, q, 0, f, met) matches Some((t, _, _)) ==> first_starts(t),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     reveal(among);
     alternatives_is(d, q, 0, f, met);
     row_is(d, q, 0, f, met, true);
@@ -373,13 +375,13 @@ pub proof fn lemma_start_closes(q: Quoted, f: Flags, met: Met, t: Tree, m: Met)
         at(q, 1) == Some('('),
         at(q, 2) == Some('?'),
         at(q, 3) == Some(':'),
-        enclosed(Dialect::Re2, q, 4, f, met) == Some((t, q.len(), m)),
+        enclosed(Dialect::Kusto, q, 4, f, met) == Some((t, q.len(), m)),
     ensures
-        alternatives(Dialect::Re2, q, 0, f, met) == Some(
+        alternatives(Dialect::Kusto, q, 0, f, met) == Some(
             (after_start(Tree::Row(Box::new(t), Box::new(Tree::Empty))), q.len(), m),
         ),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let n = q.len();
     reveal(among);
     alternatives_is(d, q, 0, f, met);
@@ -418,12 +420,12 @@ pub proof fn lemma_end_read(q: Quoted, f: Flags, met: Met, t: Tree, m: Met)
         at(q, 0) == Some('('),
         at(q, 1) == Some('?'),
         at(q, 2) == Some(':'),
-        enclosed(Dialect::Re2, q, 3, f, met) == Some((t, (q.len() - 1) as nat, m)),
+        enclosed(Dialect::Kusto, q, 3, f, met) == Some((t, (q.len() - 1) as nat, m)),
         at(q, (q.len() - 1) as nat) == Some('$'),
     ensures
-        alternatives(Dialect::Re2, q, 0, f, met) == Some((before_end(t), q.len(), m)),
+        alternatives(Dialect::Kusto, q, 0, f, met) == Some((before_end(t), q.len(), m)),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     let n = q.len();
     let e = (n - 1) as nat;
     assert(e != 0);
@@ -526,8 +528,8 @@ pub open spec fn reader_flags(flags: Text, case: Case) -> Flags {
 /// Whether the group of `^(?:…)`, which stands at the start of the characters
 /// read, is closed by the last one.
 pub open spec fn closes_at_end(w: Text, f: Flags) -> bool {
-    match unquoted(Dialect::Re2, w, false) {
-        Some(q) => enclosed(Dialect::Re2, q, 4, f, no_met()) matches Some((_, k, _)) && k
+    match unquoted(Dialect::Kusto, w, false) {
+        Some(q) => enclosed(Dialect::Kusto, q, 4, f, no_met()) matches Some((_, k, _)) && k
             == q.len(),
         None => false,
     }
@@ -536,8 +538,8 @@ pub open spec fn closes_at_end(w: Text, f: Flags) -> bool {
 /// Whether the group of `(?:…)$` is closed by the character before the last,
 /// which is `$`.
 pub open spec fn closes_before_end(w: Text, f: Flags) -> bool {
-    match unquoted(Dialect::Re2, w, false) {
-        Some(q) => q.len() >= 1 && (enclosed(Dialect::Re2, q, 3, f, no_met()) matches Some(
+    match unquoted(Dialect::Kusto, w, false) {
+        Some(q) => q.len() >= 1 && (enclosed(Dialect::Kusto, q, 3, f, no_met()) matches Some(
             (_, k, _),
         ) && k + 1 == q.len() && at(q, k) == Some('$')),
         None => false,
@@ -609,14 +611,14 @@ pub proof fn lemma_read_starts(w: Text, f: Flags, seen: bool)
         w[0] == '^',
         w[1] == '(',
     ensures
-        read_perl(Dialect::Re2, w, f, seen) matches Some(pat) ==> first_starts(pat.tree),
+        read_perl(Dialect::Kusto, w, f, seen) matches Some(pat) ==> first_starts(pat.tree),
 {
-    if let Some(q) = unquoted(Dialect::Re2, w, false) {
-        lemma_head_chars(Dialect::Re2, w, 2, q);
+    if let Some(q) = unquoted(Dialect::Kusto, w, false) {
+        lemma_head_chars(Dialect::Kusto, w, 2, q);
         assert(at(q, 0) == Some('^'));
         assert(at(q, 1) == Some('('));
         lemma_start_read(q, f, no_met());
-        if let Some((t, _, met)) = alternatives(Dialect::Re2, q, 0, f, no_met()) {
+        if let Some((t, _, met)) = alternatives(Dialect::Kusto, q, 0, f, no_met()) {
             assert(first_starts(t));
             lemma_keeping_starts(Kept::None, met.names, t);
             lemma_keeping_starts(Kept::Named, met.names, t);
@@ -637,11 +639,11 @@ pub proof fn lemma_read_starts_closed(w: Text, f: Flags, seen: bool)
         w[3] == ':',
         closes_at_end(w, f),
     ensures
-        read_perl(Dialect::Re2, w, f, seen) matches Some(pat) ==> starts_row(pat.tree),
+        read_perl(Dialect::Kusto, w, f, seen) matches Some(pat) ==> starts_row(pat.tree),
 {
-    let q = unquoted(Dialect::Re2, w, false)->0;
-    lemma_head_chars(Dialect::Re2, w, 4, q);
-    let r = enclosed(Dialect::Re2, q, 4, f, no_met());
+    let q = unquoted(Dialect::Kusto, w, false)->0;
+    lemma_head_chars(Dialect::Kusto, w, 4, q);
+    let r = enclosed(Dialect::Kusto, q, 4, f, no_met());
     let (t, _, m) = r->0;
     assert(r == Some((t, q.len(), m)));
     lemma_start_closes(q, f, no_met(), t, m);
@@ -661,11 +663,11 @@ pub proof fn lemma_read_ends_closed(w: Text, f: Flags, seen: bool)
         w[2] == ':',
         closes_before_end(w, f),
     ensures
-        read_perl(Dialect::Re2, w, f, seen) matches Some(pat) ==> ends_row(pat.tree),
+        read_perl(Dialect::Kusto, w, f, seen) matches Some(pat) ==> ends_row(pat.tree),
 {
-    let q = unquoted(Dialect::Re2, w, false)->0;
-    lemma_head_chars(Dialect::Re2, w, 3, q);
-    let r = enclosed(Dialect::Re2, q, 3, f, no_met());
+    let q = unquoted(Dialect::Kusto, w, false)->0;
+    lemma_head_chars(Dialect::Kusto, w, 3, q);
+    let r = enclosed(Dialect::Kusto, q, 3, f, no_met());
     let (t, _, m) = r->0;
     assert(r == Some((t, (q.len() - 1) as nat, m)));
     lemma_end_read(q, f, no_met(), t, m);
@@ -683,7 +685,7 @@ pub proof fn lemma_read_starts_single(w: Text, f: Flags, seen: bool)
         w[0] == '^',
         w[1] == '(',
     ensures
-        read_perl(Dialect::Re2, w, f, seen) matches Some(pat) ==> (!(pat.tree is Either)
+        read_perl(Dialect::Kusto, w, f, seen) matches Some(pat) ==> (!(pat.tree is Either)
             ==> starts_row(pat.tree)),
 {
     lemma_read_starts(w, f, seen);
@@ -702,19 +704,19 @@ pub proof fn lemma_anchored_start(w: Text, flags: Text, case: Case, asks: Asks, 
         w[3] == ':',
         closes_at_end(w, reader_flags(flags, case)),
     ensures
-        regex_matches(Dialect::Re2, w, flags, case, asks, s) matches Some(ms) ==> (forall|i: int|
+        regex_matches(Dialect::Kusto, w, flags, case, asks, s) matches Some(ms) ==> (forall|i: int|
             0 <= i < ms.len() ==> (#[trigger] ms[i]).start == 0) && ms.len() <= 1,
 {
     reveal(regex_matches);
     reveal(read_pattern);
     let f = reader_flags(flags, case);
     assert(!f.lines);
-    if let Some(of) = read_pattern(Dialect::Re2, w, flags, case, asks) {
+    if let Some(of) = read_pattern(Dialect::Kusto, w, flags, case, asks) {
         lemma_read_starts_closed(w, f, asks is First || asks is Groups);
         if let Tree::Row(a, x) = of.tree {
             assert(*a == Tree::At(Place::Start));
             assert(of.tree == after_start(*x));
-            lemma_start_matches(Dialect::Re2, *x, s, of.groups, asks is Whole);
+            lemma_start_matches(Dialect::Kusto, *x, s, of.groups, asks is Whole);
         }
     }
 }
@@ -726,21 +728,22 @@ pub proof fn lemma_anchored_start_single(w: Text, flags: Text, case: Case, asks:
         w.len() >= 2,
         w[0] == '^',
         w[1] == '(',
-        read_pattern(Dialect::Re2, w, flags, case, asks) matches Some(pat) && !(pat.tree is Either),
+        read_pattern(Dialect::Kusto, w, flags, case, asks) matches Some(pat) && !(
+        pat.tree is Either),
     ensures
-        regex_matches(Dialect::Re2, w, flags, case, asks, s) matches Some(ms) ==> (forall|i: int|
+        regex_matches(Dialect::Kusto, w, flags, case, asks, s) matches Some(ms) ==> (forall|i: int|
             0 <= i < ms.len() ==> (#[trigger] ms[i]).start == 0) && ms.len() <= 1,
 {
     reveal(regex_matches);
     reveal(read_pattern);
     let f = reader_flags(flags, case);
     assert(!f.lines);
-    if let Some(of) = read_pattern(Dialect::Re2, w, flags, case, asks) {
+    if let Some(of) = read_pattern(Dialect::Kusto, w, flags, case, asks) {
         lemma_read_starts(w, f, asks is First || asks is Groups);
         if let Tree::Row(a, x) = of.tree {
             assert(*a == Tree::At(Place::Start));
             assert(of.tree == after_start(*x));
-            lemma_start_matches(Dialect::Re2, *x, s, of.groups, asks is Whole);
+            lemma_start_matches(Dialect::Kusto, *x, s, of.groups, asks is Whole);
         }
     }
 }
@@ -756,18 +759,18 @@ pub proof fn lemma_anchored_end(w: Text, flags: Text, case: Case, asks: Asks, s:
         w[2] == ':',
         closes_before_end(w, reader_flags(flags, case)),
     ensures
-        regex_matches(Dialect::Re2, w, flags, case, asks, s) matches Some(ms) ==> forall|i: int|
+        regex_matches(Dialect::Kusto, w, flags, case, asks, s) matches Some(ms) ==> forall|i: int|
             0 <= i < ms.len() ==> (#[trigger] ms[i]).end == s.len(),
 {
     reveal(regex_matches);
     reveal(read_pattern);
     let f = reader_flags(flags, case);
     assert(!f.lines);
-    if let Some(of) = read_pattern(Dialect::Re2, w, flags, case, asks) {
+    if let Some(of) = read_pattern(Dialect::Kusto, w, flags, case, asks) {
         lemma_read_ends_closed(w, f, asks is First || asks is Groups);
         if let Tree::Row(c, b) = of.tree {
             assert(of.tree == before_end(*c));
-            lemma_end_matches(Dialect::Re2, *c, s, of.groups, asks is Whole);
+            lemma_end_matches(Dialect::Kusto, *c, s, of.groups, asks is Whole);
         }
     }
 }
@@ -784,10 +787,10 @@ pub proof fn lemma_unquoted_plain(w: Text)
     requires
         !has_quote_escape(w),
     ensures
-        unquoted(Dialect::Re2, w, false) == Some(entries(w)),
+        unquoted(Dialect::Kusto, w, false) == Some(entries(w)),
     decreases w.len(),
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     if w.len() > 0 {
         let more = w.len() > 1 && w[0] == '\\';
         if more {
@@ -824,12 +827,12 @@ pub proof fn lemma_unquoted_plain(w: Text)
 /// The place behind a group's `)` is behind a `)`.
 proof fn lemma_enclosed_paren(q: Quoted, i: nat, f: Flags, met: Met)
     ensures
-        enclosed(Dialect::Re2, q, i, f, met) matches Some((_, k, _)) ==> k >= 1 && at(
+        enclosed(Dialect::Kusto, q, i, f, met) matches Some((_, k, _)) ==> k >= 1 && at(
             q,
             (k - 1) as nat,
         ) == Some(')'),
 {
-    enclosed_is(Dialect::Re2, q, i, f, met);
+    enclosed_is(Dialect::Kusto, q, i, f, met);
 }
 
 /// A pattern `^(?:…` that is read has a group that is closed.
@@ -840,11 +843,11 @@ proof fn lemma_start_enclosed(q: Quoted, f: Flags, met: Met)
         at(q, 1) == Some('('),
         at(q, 2) == Some('?'),
         at(q, 3) == Some(':'),
-        alternatives(Dialect::Re2, q, 0, f, met) is Some,
+        alternatives(Dialect::Kusto, q, 0, f, met) is Some,
     ensures
-        enclosed(Dialect::Re2, q, 4, f, met) is Some,
+        enclosed(Dialect::Kusto, q, 4, f, met) is Some,
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     reveal(among);
     alternatives_is(d, q, 0, f, met);
     row_is(d, q, 0, f, met, true);
@@ -869,11 +872,11 @@ proof fn lemma_end_enclosed(q: Quoted, f: Flags, met: Met)
         at(q, 0) == Some('('),
         at(q, 1) == Some('?'),
         at(q, 2) == Some(':'),
-        alternatives(Dialect::Re2, q, 0, f, met) is Some,
+        alternatives(Dialect::Kusto, q, 0, f, met) is Some,
     ensures
-        enclosed(Dialect::Re2, q, 3, f, met) is Some,
+        enclosed(Dialect::Kusto, q, 3, f, met) is Some,
 {
-    let d = Dialect::Re2;
+    let d = Dialect::Kusto;
     reveal(among);
     alternatives_is(d, q, 0, f, met);
     row_is(d, q, 0, f, met, true);
@@ -898,14 +901,14 @@ pub proof fn lemma_anchored_start_plain(w: Text, flags: Text, case: Case, asks: 
         forall|n: int| 0 <= n < w.len() - 1 ==> #[trigger] w[n] != ')',
         !has_quote_escape(w),
     ensures
-        regex_matches(Dialect::Re2, w, flags, case, asks, s) matches Some(ms) ==> (forall|i: int|
+        regex_matches(Dialect::Kusto, w, flags, case, asks, s) matches Some(ms) ==> (forall|i: int|
             0 <= i < ms.len() ==> (#[trigger] ms[i]).start == 0) && ms.len() <= 1,
 {
     reveal(regex_matches);
     reveal(read_pattern);
     let f = reader_flags(flags, case);
     assert(!f.lines);
-    if read_pattern(Dialect::Re2, w, flags, case, asks) is Some {
+    if read_pattern(Dialect::Kusto, w, flags, case, asks) is Some {
         lemma_unquoted_plain(w);
         let q = entries(w);
         assert(at(q, 0) == Some('^'));
@@ -914,7 +917,7 @@ pub proof fn lemma_anchored_start_plain(w: Text, flags: Text, case: Case, asks: 
         assert(at(q, 3) == Some(':'));
         lemma_start_enclosed(q, f, no_met());
         lemma_enclosed_paren(q, 4, f, no_met());
-        let (_, k, _) = enclosed(Dialect::Re2, q, 4, f, no_met())->0;
+        let (_, k, _) = enclosed(Dialect::Kusto, q, 4, f, no_met())->0;
         assert(at(q, (k - 1) as nat) == Some(w[k - 1]));
         assert(k == q.len());
         lemma_anchored_start(w, flags, case, asks, s);
@@ -935,14 +938,14 @@ pub proof fn lemma_anchored_end_plain(w: Text, flags: Text, case: Case, asks: As
         forall|n: int| 0 <= n < w.len() - 2 ==> #[trigger] w[n] != ')',
         !has_quote_escape(w),
     ensures
-        regex_matches(Dialect::Re2, w, flags, case, asks, s) matches Some(ms) ==> forall|i: int|
+        regex_matches(Dialect::Kusto, w, flags, case, asks, s) matches Some(ms) ==> forall|i: int|
             0 <= i < ms.len() ==> (#[trigger] ms[i]).end == s.len(),
 {
     reveal(regex_matches);
     reveal(read_pattern);
     let f = reader_flags(flags, case);
     assert(!f.lines);
-    if read_pattern(Dialect::Re2, w, flags, case, asks) is Some {
+    if read_pattern(Dialect::Kusto, w, flags, case, asks) is Some {
         lemma_unquoted_plain(w);
         let q = entries(w);
         assert(at(q, 0) == Some('('));
@@ -950,7 +953,7 @@ pub proof fn lemma_anchored_end_plain(w: Text, flags: Text, case: Case, asks: As
         assert(at(q, 2) == Some(':'));
         lemma_end_enclosed(q, f, no_met());
         lemma_enclosed_paren(q, 3, f, no_met());
-        let (_, k, _) = enclosed(Dialect::Re2, q, 3, f, no_met())->0;
+        let (_, k, _) = enclosed(Dialect::Kusto, q, 3, f, no_met())->0;
         assert(at(q, (k - 1) as nat) == Some(w[k - 1]));
         assert(k + 1 == q.len());
         assert(at(q, k) == Some('$'));

@@ -64,15 +64,20 @@ mod found_events;
 mod found_groups;
 mod funcs;
 mod gathering;
+mod given;
 #[cfg(verus_keep_ghost)]
 mod group_row;
 #[cfg(verus_keep_ghost)]
 mod grouped;
 #[cfg(verus_keep_ghost)]
 mod grouping;
+#[cfg(verus_keep_ghost)]
+mod handing;
 mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
+#[cfg(verus_keep_ghost)]
+mod kept_once;
 #[cfg(verus_keep_ghost)]
 mod keyed;
 mod kinds;
@@ -85,6 +90,8 @@ mod lines;
 mod linked;
 mod listed;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod marked;
 #[cfg(verus_keep_ghost)]
 mod matched;
 mod math;
@@ -101,6 +108,9 @@ mod node_rows;
 mod numbers;
 #[cfg(verus_keep_ghost)]
 mod opened;
+#[cfg(verus_keep_ghost)]
+mod ordinary;
+mod overlapped;
 #[cfg(verus_keep_ghost)]
 mod own;
 #[cfg(verus_keep_ghost)]
@@ -136,6 +146,8 @@ mod spelled;
 mod stamps;
 #[cfg(verus_keep_ghost)]
 mod steps;
+#[cfg(verus_keep_ghost)]
+mod stood;
 mod tail;
 mod times;
 #[cfg(verus_keep_ghost)]
@@ -144,6 +156,8 @@ mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
+#[cfg(verus_keep_ghost)]
+mod whole;
 #[cfg(verus_keep_ghost)]
 mod windowed;
 mod windows;

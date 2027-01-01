@@ -9,6 +9,7 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;
 mod arms;
+mod bits;
 mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
@@ -21,13 +22,37 @@ mod conditions;
 mod connected;
 mod covers;
 #[cfg(verus_keep_ghost)]
+mod covers_lists;
+mod covers_numbers;
+#[cfg(verus_keep_ghost)]
 mod covers_replace;
+#[cfg(verus_keep_ghost)]
+mod doubles;
+mod extreme_calls;
+mod extremes;
+#[cfg(verus_keep_ghost)]
+mod extremes_said;
 mod finds;
+mod formats;
 mod included;
 mod joins;
 mod likes;
+mod listed;
+mod listed_calls;
+#[cfg(verus_keep_ghost)]
+mod listed_said;
 mod lists;
+mod looked_calls;
+#[cfg(verus_keep_ghost)]
+mod looked_said;
+mod moved_calls;
+#[cfg(verus_keep_ghost)]
+mod moved_said;
+mod number_calls;
+mod numbered;
 mod numbers;
+#[cfg(verus_keep_ghost)]
+mod numbers_said;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod ordered;
@@ -50,11 +75,19 @@ mod texted;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_said;
-mod times;
+mod timed_calls;
+#[cfg(verus_keep_ghost)]
+mod timed_said;
+mod wholes;
+mod zipped_calls;
+#[cfg(verus_keep_ghost)]
+mod zipped_said;
 
+pub(super) use choose::unless_empty;
 pub(super) use finds::{matches, pattern};
+pub(super) use formats::format_of;
 pub(super) use texts::{groups, swapped};
-pub(super) use times::timed;
+pub(super) use timed_calls::timed;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -206,8 +239,12 @@ pub(in crate::spl) open spec fn told_val(v: Val, w: World, at: Scope, a: Meant) 
     &&& worth(w, v.term, at, a.v)
     &&& has(v.types, a.ty) || (a.v is Missing && !(a.ty is Bool))
     &&& held_by(v.kind, v.list, a.v)
-    &&& typed(a)
-    &&& v.whole_of matches Some(n) ==> a.v == Value::Int(n as int)
+    &&& typed(
+        a,
+    )
+    // A text is in no column of numbers: `mvindex` of a list of numbers is a guess there.
+    &&& a.ty is Str && !(a.v is Missing) ==> v.kind is Str || v.kind is Text
+    &&& v.whole_of matches Some(n) ==> a.v == Value::Int(n as int) && !(a.ty is Str)
 }
 
 /// Whether a value is one that a column of this kind can hold: a time only in one of times,
@@ -291,7 +328,8 @@ pub(in crate::spl) open spec fn told_type(of: Expr) -> Checked {
 }
 
 /// Whether `on` is asked of this place, by an environment whose answers are Splunk's:
-/// texts, numbers and lists of them. `typing` proves that there is one.
+/// texts, numbers and lists of them, and which has a zone where the search's profile names none.
+/// `typing` proves that there is one.
 pub(in crate::spl) open spec fn asked(
     me: Lowering,
     table: Table,
@@ -300,6 +338,7 @@ pub(in crate::spl) open spec fn asked(
     at: Scope,
 ) -> bool {
     &&& me.fits(table, on, w, at)
+    &&& me.timely(on, w)
     &&& answers_as_splunk(on.env)
     &&& fields_as_splunk(on)
     &&& answers_no_span(on.env)
@@ -706,8 +745,8 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
 }
 
 /// How deep one expression may nest: a module has 64 levels, and the plan
-/// around the expression some of them.
-const DEEP: usize = 36;
+/// around the expression the others.
+const DEEP: usize = 44;
 
 /// How large a term may be to be written twice.
 const TWICE: usize = 400;
@@ -1025,7 +1064,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
-        decreases *of, if is_connective(*of) { 1int } else { 5int },
+        decreases *of, if is_connective(*of) { 1int } else { 6int },
     )]
     pub(super) fn test(&mut self, of: &Expr, table: &Table) -> Predicate {
         let made = match &of.says {
@@ -1253,7 +1292,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
-        decreases *of, 4int,
+        decreases *of, 5int,
     )]
     fn expression_test(&mut self, of: &Expr, table: &Table) -> Predicate {
         match self.made(of, table) {
@@ -1280,7 +1319,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> value_said(*old(self), *table, *of, r),
-        decreases *of, 4int,
+        decreases *of, 5int,
     )]
     pub(super) fn value(&mut self, of: &Expr, table: &Table) -> Val {
         let (span, via) = (of.outer.span, &of.outer.via);
@@ -1357,7 +1396,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
-        decreases *of, 3int,
+        decreases *of, 4int,
     )]
     pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
         proof! { old(self).lemma_aside_self(); }
@@ -1566,8 +1605,8 @@ mod tests {
     fn a_term_may_nest_as_deep_as_an_expression() {
         assert_eq!(levels(nested(0).draft()), 1);
         assert_eq!(levels(nested(3).draft()), 7);
-        assert!(!is_too_deep(nested(17).draft()) && !is_too_large(nested(17).draft()));
-        assert!(is_too_deep(nested(18).draft()) && is_too_large(nested(18).draft()));
+        assert!(!is_too_deep(nested(21).draft()) && !is_too_large(nested(21).draft()));
+        assert!(is_too_deep(nested(22).draft()) && is_too_large(nested(22).draft()));
     }
 
     #[test]
@@ -1581,6 +1620,6 @@ mod tests {
         assert!(!is_too_large(wide(9_998).draft()) && is_too_large(wide(9_999).draft()));
         let (long, longer) = (wide(99_998), wide(99_999));
         assert!(!is_too_large_a_choice(long.draft()) && is_too_large_a_choice(longer.draft()));
-        assert!(is_too_large_a_choice(nested(18).draft()));
+        assert!(is_too_large_a_choice(nested(22).draft()));
     }
 }

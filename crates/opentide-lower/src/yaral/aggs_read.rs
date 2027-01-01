@@ -71,13 +71,12 @@ verus! {
 
 /// The functions whose aggregate is proved here. Not `stddev`, of which it is open what it is
 /// over, not `window.first` and `window.last`, which read in an order ([`super::ended`]) and
-/// have two arguments, and not `window.median` and `window.range`, which
-/// are made of two aggregates.
+/// have two arguments, not `window.median` and `window.range`, which are made of two aggregates,
+/// and not `earliest` and `latest`, whose column is read at the resolution of a microsecond.
 pub open spec fn is_proved(name: Text) -> bool {
     name == "count"@ || name == "count_distinct"@ || name == "sum"@ || name == "avg"@ || name
-        == "window.avg"@ || name == "min"@ || name == "max"@ || name == "earliest"@ || name
-        == "latest"@ || name == "array"@ || name == "array_distinct"@ || name == "window.variance"@
-        || name == "window.stddev"@
+        == "window.avg"@ || name == "min"@ || name == "max"@ || name == "array"@ || name
+        == "array_distinct"@ || name == "window.variance"@ || name == "window.stddev"@
 }
 
 /// The word and the options of the aggregate that the lowering makes of a function.
@@ -209,10 +208,9 @@ pub(super) open spec fn has_function(l: Lowering, name: Text) -> bool {
     l.profile.says().rows.contains_key(("function"@, name))
 }
 
-/// Whether an aggregate reads every row whatever is absent: a `sum`, or where the condition
-/// lets no event be absent.
-pub(super) open spec fn leaves_none(l: Lowering, name: Text) -> bool {
-    name == "sum"@ || l.optional@.len() == 0
+/// Whether an aggregate reads every row: where the condition lets no event be absent.
+pub(super) open spec fn leaves_none(l: Lowering) -> bool {
+    l.optional@.len() == 0
 }
 
 /// The same as [`is_total_of`], but where it is not `whole` perhaps with rows left out.
@@ -411,9 +409,9 @@ pub(super) proof fn lemma_total_but(
         is_total_of(was, mid, first, name, column, of, depth),
         grows(mid, is),
         made == first || exists|p: formal::Json| #[trigger]
-            put_in(first.formal(), "where"@, p, made.formal()) && !leaves_none(was, name),
+            put_in(first.formal(), "where"@, p, made.formal()) && !leaves_none(was),
     ensures
-        is_total_but(was, is, made, name, column, of, depth, leaves_none(was, name)),
+        is_total_but(was, is, made, name, column, of, depth, leaves_none(was)),
 {
     lemma_option_names();
     let (agg, t) = choose|agg: Agg, t: Term| #[trigger]

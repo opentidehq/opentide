@@ -1334,6 +1334,7 @@ mod tests {
                     "java" => Dialect::Java,
                     "rust" => Dialect::Rust,
                     "oniguruma" => Dialect::Oniguruma,
+                    "kusto" => Dialect::Kusto,
                     "lucene" => Dialect::Lucene,
                     other => panic!("no dialect {other}"),
                 },

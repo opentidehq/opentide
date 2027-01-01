@@ -2,19 +2,22 @@
 //! ("`capture` with one pattern over the whole text") and the measured cases.
 //!
 //! A pattern is its pieces in turn: a text stands as it is written, `*` and a
-//! column for any text, and a match leaves nothing after the last piece. As
+//! column for any text. As
 //! measured, a match may begin anywhere ("`parse s with '10.' x`" of `10x5
 //! 10.7` gives `7`) and must end at the end ("`'k=' x ' end'`" of `k=1 end
-//! tail` gives none). Of several, the one that begins first, then whose
-//! columns and `*`s are each as short as can be, the last one taking what is
-//! left: a regular expression's first match with lazy groups. A column of a
+//! tail` gives none), but for a pattern with no column behind its last `*`:
+//! "`x 'a' * 'b'`" of `1a2b3` gives `1`, whatever follows the `b`. Of several, the one that begins first, then whose
+//! columns and `*`s are each as short as can be, the last column
+//! taking what is left: a regular expression's first match with lazy groups. A column of a
 //! type reads its text as that type; where it can't, there is no match, or
 //! with `kind=relaxed` a null. With no match every column is null (a
 //! `string` is ""), and `parse-where` drops the row.
 //!
 //! # Known differences
 //!
-//! - `kind=regex`: what RE2 captures of each row is the box of `parse` here.
+//! - `kind=regex`: what Kusto captures of each row is the box of `parse` here.
+//! - What Kusto refuses is given rows here: a pattern with no column, two columns or `*`s in
+//!   a row, an empty text behind a column, and `parse-where` with `kind=relaxed`.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -39,8 +42,29 @@ use vstd::prelude::*;
 
 verus! {
 
+/// Whether a match may end before its text does: no column is behind the last `*`.
+pub(in crate::kql) open spec fn may_stop(parts: Seq<Piece>) -> bool
+    decreases parts.len(),
+{
+    parts.len() > 0 && match parts.last() {
+        Piece::Skip => true,
+        Piece::Text(_) => may_stop(parts.drop_last()),
+        _ => false,
+    }
+}
+
+/// Whether what a match covers is all of a text, or its start where the match may stop.
+pub(in crate::kql) open spec fn covers_all(stops: bool, of: Text, text: Text) -> bool {
+    if stops {
+        of.len() <= text.len() && of == text.take(of.len() as int)
+    } else {
+        of == text
+    }
+}
+
 /// Whether a split of a text is one of a pattern: what comes before the
-/// match, then the text each piece stands for, which together are the text.
+/// match, then the text each piece stands for, which together are the text,
+/// or its start where the match may stop there.
 pub(in crate::kql) open spec fn is_split(
     text: Text,
     parts: Seq<Piece>,
@@ -48,7 +72,7 @@ pub(in crate::kql) open spec fn is_split(
     of: Seq<Text>,
 ) -> bool {
     &&& of.len() == parts.len()
-    &&& pre + of.flatten() == text
+    &&& covers_all(may_stop(parts), pre + of.flatten(), text)
     &&& forall|i: int|
         0 <= i < parts.len() ==> match #[trigger] parts[i] {
             Piece::Text(t) => of[i] == t@,
@@ -113,6 +137,57 @@ pub(in crate::kql) open spec fn read_piece(ty: Type, s: Text) -> Value {
     }
 }
 
+/// What a column takes of a text with no match: null, and a `string` is "".
+pub(in crate::kql) open spec fn read_nothing(ty: Type) -> Value {
+    if ty == Type::Str {
+        Value::Str(Seq::empty())
+    } else {
+        Value::Missing
+    }
+}
+
+/// Whether a row is another with the column of the `n`th piece set from a match, or to
+/// nothing where there is none.
+pub(in crate::kql) open spec fn sets_piece(
+    q: Asked,
+    t: Tabled,
+    parts: Seq<Piece>,
+    of: Option<Seq<Text>>,
+    n: nat,
+    before: Record,
+    out: Record,
+) -> bool {
+    parts[n - 1] matches Piece::Column(name, read, declared) && sets_read(
+        q,
+        t,
+        read,
+        declared,
+        name@,
+        match of {
+            Some(of) => read_piece(read, of[n - 1]),
+            None => read_nothing(read),
+        },
+        before,
+        out,
+    )
+}
+
+/// Whether a row is another with a column set to what was read, as the type that the column
+/// is declared with.
+pub(in crate::kql) open spec fn sets_read(
+    q: Asked,
+    t: Tabled,
+    read: Type,
+    declared: Type,
+    name: Text,
+    got: Value,
+    before: Record,
+    out: Record,
+) -> bool {
+    exists|v: Value| #[trigger]
+        as_declared(q, read, declared, got, v) && out == set_value(t.stored, before, name, v)
+}
+
 /// A row with the first `n` columns of a pattern set from a match, or null
 /// where there is none, each converted to the type it is declared with.
 pub(in crate::kql) open spec fn with_pieces(
@@ -129,20 +204,16 @@ pub(in crate::kql) open spec fn with_pieces(
     if 0 < n <= parts.len() {
         let m = (n - 1) as nat;
         match parts[n - 1] {
-            Piece::Column(name, read, declared) => exists|before: Record| #[trigger]
-                with_pieces(q, t, parts, row, of, m, before) && {
-                    let got = match of {
-                        Some(of) => read_piece(read, of[n - 1]),
-                        None => Value::Missing,
-                    };
-                    exists|v: Value| #[trigger]
-                        as_declared(q, read, declared, got, v) && out == set_value(
-                            t.stored,
-                            before,
-                            name@,
-                            v,
-                        )
-                },
+            Piece::Column(..) => exists|before: Record|
+                with_pieces(q, t, parts, row, of, m, before) && #[trigger] sets_piece(
+                    q,
+                    t,
+                    parts,
+                    of,
+                    n,
+                    before,
+                    out,
+                ),
             _ => with_pieces(q, t, parts, row, of, m, out),
         }
     } else {
@@ -196,35 +267,50 @@ pub(in crate::kql) open spec fn parses(
 ) -> bool {
     match v {
         Err(stop) => g == Err::<Seq<Record>, Stop>(stop),
-        Ok(v) => {
-            // "A `string` is never null".
-            let text = match v {
+        // "A `string` is never null".
+        Ok(v) => parses_text(
+            q,
+            t,
+            p,
+            row,
+            match v {
                 Value::Str(s) => s,
                 _ => Seq::empty(),
-            };
-            let parts = p.parts@;
-            if has_match(text, parts, p.relaxed) {
-                exists|pre: Text, of: Seq<Text>, out: Record|
-                    #![trigger is_match(text, parts, p.relaxed, pre, of), with_pieces(q, t, parts, row, Some(of), parts.len(), out)]
-                    is_match(text, parts, p.relaxed, pre, of) && with_pieces(
-                        q,
-                        t,
-                        parts,
-                        row,
-                        Some(of),
-                        parts.len(),
-                        out,
-                    ) && g == Ok::<Seq<Record>, Stop>(seq![out])
-            } else if p.only {
-                g == Ok::<Seq<Record>, Stop>(Seq::empty())
-            } else {
-                exists|out: Record| #[trigger]
-                    with_pieces(q, t, parts, row, None, parts.len(), out) && g == Ok::<
-                        Seq<Record>,
-                        Stop,
-                    >(seq![out])
-            }
-        },
+            },
+            g,
+        ),
+    }
+}
+
+/// The same of a text.
+pub(in crate::kql) open spec fn parses_text(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    row: Record,
+    text: Text,
+    g: Fate<Seq<Record>>,
+) -> bool {
+    let parts = p.parts@;
+    if has_match(text, parts, p.relaxed) {
+        exists|pre: Text, of: Seq<Text>, out: Record|
+            #![trigger is_match(text, parts, p.relaxed, pre, of), with_pieces(q, t, parts, row, Some(of), parts.len(), out)]
+            is_match(text, parts, p.relaxed, pre, of) && with_pieces(
+                q,
+                t,
+                parts,
+                row,
+                Some(of),
+                parts.len(),
+                out,
+            ) && g == Ok::<Seq<Record>, Stop>(seq![out])
+    } else if p.only {
+        g == Ok::<Seq<Record>, Stop>(Seq::empty())
+    } else {
+        exists|out: Record| #[trigger]
+            with_pieces(q, t, parts, row, None, parts.len(), out) && g == Ok::<Seq<Record>, Stop>(
+                seq![out],
+            )
     }
 }
 
@@ -240,13 +326,13 @@ pub(in crate::kql) open spec fn parse_at(
     decreases e, 3nat,
 {
     |i: int, g: Fate<Seq<Record>>|
-        exists|v: Fate<Value>| #[trigger]
+        exists|v: Fate<Value>|
             converted(
                 on_row(q, t, rows[i]),
                 value(on_row(q, t, rows[i]), e),
                 type_of(on_row(q, t, rows[i]), e),
                 Type::Str,
-            )(v) && parses(q, t, p, rows[i], v, g)
+            )(v) && #[trigger] parses(q, t, p, rows[i], v, g)
 }
 
 /// What `parse` makes of rows, row by row.

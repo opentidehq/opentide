@@ -41,8 +41,7 @@ pub(super) open spec fn is_wide(seconds: int) -> bool {
 }
 
 /// Whether some keys are others and the start and the end of a window behind them: the start of
-/// the block or hop that the row has from an input, or the time of the pivot, whose id is a key
-/// before them.
+/// the block or hop that the row has from an input, or the time of the pivot.
 pub(super) open spec fn adds_bounds(
     l: Lowering,
     first: int,
@@ -52,14 +51,9 @@ pub(super) open spec fn adds_bounds(
     now: Seq<(String, Term)>,
 ) -> bool {
     let n = had.len() as int;
-    let more: int = if kind is Tumbling || kind is Hop {
-        2
-    } else {
-        3
-    };
-    let (start, end) = (now[n + more - 2], now[n + more - 1]);
+    let (start, end) = (now[n], now[n + 1]);
     let (a, b) = (start.1, end.1);
-    &&& now.len() == n + more
+    &&& now.len() == n + 2
     &&& now.take(n) == had
     &&& start.0@ == "window_start"@ && end.0@ == "window_end"@
     &&& match kind {
@@ -70,16 +64,10 @@ pub(super) open spec fn adds_bounds(
             b,
             read_term(l, first, "$we"@, Ctx::Above),
         ),
-        WindowKind::After(pivot) => now[n].0@ == "$pivot"@ && reads(
-            now[n].1,
-            read_term(l, pivot as int, "$id"@, Ctx::Above),
-        ) && reads(a, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (is_wide(seconds)
-            ==> moved(b, a, true, nanos(seconds))),
-        WindowKind::Before(pivot) => now[n].0@ == "$pivot"@ && reads(
-            now[n].1,
-            read_term(l, pivot as int, "$id"@, Ctx::Above),
-        ) && reads(b, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (is_wide(seconds)
-            ==> moved(a, b, false, nanos(seconds))),
+        WindowKind::After(pivot) => reads(a, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (
+        is_wide(seconds) ==> moved(b, a, true, nanos(seconds))),
+        WindowKind::Before(pivot) => reads(b, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (
+        is_wide(seconds) ==> moved(a, b, false, nanos(seconds))),
     }
 }
 
@@ -163,6 +151,7 @@ pub(super) open spec fn is_group(
             0 <= k < by.len() ==> says_term((#[trigger] by[k]).1.formal(), keys.terms[k])
         &&& keys.list == means::Choice::Set(ListKey::Whole)
         &&& keys.missing matches Some(missing) ==> missing == means::Choice::Set(MissingKey::Same)
+            || missing == means::Choice::Set(MissingKey::Drop)
         &&& aggs.len() == of.len()
         &&& forall|k: int|
             0 <= k < of.len() ==> says_aggregate((#[trigger] of[k]).formal(), aggs[k])
@@ -212,6 +201,7 @@ pub(super) proof fn lemma_groups_by(
     from: formal::Json,
     by: Seq<(String, Term)>,
     of: Seq<Aggregate>,
+    missing: MissingKey,
     options: Seq<(Text, formal::Json)>,
     last: Seq<(Text, formal::Json)>,
 )
@@ -223,14 +213,15 @@ pub(super) proof fn lemma_groups_by(
             seq![("input"@, from), ("keys"@, each_pair(by))] + options + seq![("aggs"@, each(of))]
                 + last,
         ),
-        options =~= Seq::empty() || options =~= seq![("missing_key"@, MissingKey::Same.formal())],
+        options =~= Seq::empty() || options =~= seq![("missing_key"@, missing.formal())],
+        missing is Same || missing is Drop,
         last.len() == 0 || (last.len() == 1 && last[0].0 == "on_empty"@),
     ensures
         groups_by(j, from, by, of),
 {
     assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies is_group(p, from, by, of) by {
         lemma_dressed_plan(j, bare, p);
-        lemma_group_node(bare, from, by, of, options, last, p);
+        lemma_group_node(bare, from, by, of, missing, options, last, p);
     }
 }
 
@@ -240,6 +231,7 @@ proof fn lemma_group_node(
     from: formal::Json,
     by: Seq<(String, Term)>,
     of: Seq<Aggregate>,
+    missing: MissingKey,
     options: Seq<(Text, formal::Json)>,
     last: Seq<(Text, formal::Json)>,
     p: means::Plan,
@@ -252,7 +244,8 @@ proof fn lemma_group_node(
             seq![("input"@, from), ("keys"@, each_pair(by))] + options + seq![("aggs"@, each(of))]
                 + last,
         ),
-        options =~= Seq::empty() || options =~= seq![("missing_key"@, MissingKey::Same.formal())],
+        options =~= Seq::empty() || options =~= seq![("missing_key"@, missing.formal())],
+        missing is Same || missing is Drop,
         last.len() == 0 || (last.len() == 1 && last[0].0 == "on_empty"@),
     ensures
         is_group(p, from, by, of),
@@ -288,7 +281,7 @@ proof fn lemma_group_node(
     assert(get(bare, "max_groups"@) is None);
     assert(get(bare, "list_key"@) is None);
     assert(get(bare, "missing_key"@) == if options.len() > 0 {
-        Some(MissingKey::Same.formal())
+        Some(missing.formal())
     } else {
         None
     });
@@ -310,7 +303,7 @@ proof fn lemma_group_node(
             assert(each(of)->List_0[k] == of[k].formal());
         }
         if options.len() > 0 {
-            lemma_set::<MissingKey>(MissingKey::Same, keys.missing->0);
+            lemma_set::<MissingKey>(missing, keys.missing->0);
         }
     }
 }

@@ -75,17 +75,17 @@ macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
 
-/// Whether a text has the slash that a network is written with.
-#[verus_spec(r => ensures r == of@.contains('/'))]
-pub(super) fn has_slash(of: &str) -> bool {
+/// Whether a text has a character, as the slash that a network is written with.
+#[verus_spec(r => ensures r == of@.contains(sign))]
+pub(super) fn has_sign(of: &str, sign: char) -> bool {
     let mut found = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == of@,
-            found == exists|i: int| 0 <= i < iter.index() && of@[i] == '/',
+            found == exists|i: int| 0 <= i < iter.index() && of@[i] == sign,
     ))]
     for c in of.chars() {
-        if c == '/' {
+        if c == sign {
             found = true;
         }
     }

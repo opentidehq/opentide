@@ -285,6 +285,14 @@ impl Kql<'_> {
                 }
                 r
             }
+            Does::Parse(parse) => {
+                let r = self.parsed(table, parse, at);
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             Does::Extend(_) | Does::Project(_) | Does::Fewer(..) => {
                 let r = self.other_stage(of, table);
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
@@ -299,6 +307,7 @@ impl Kql<'_> {
         requires
             !(of.is is Extend),
             !(of.is is Project),
+            !(of.is is Parse),
             !(of.is is Fewer),
             !(of.is is Rename),
             !(of.is is Where),
@@ -431,7 +440,9 @@ impl Kql<'_> {
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
-            Does::Where(_) | Does::Serialize | Does::Reorder | Does::Render => table,
+            Does::Where(_) | Does::Serialize | Does::Reorder | Does::Render | Does::Parse(_) => {
+                table
+            }
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
                 let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));
@@ -461,7 +472,6 @@ impl Kql<'_> {
             Does::Join(join) => self.joined(table, join, at),
             Does::Expand(lists) => self.expanded_rows(table, lists, at),
             Does::Apply(lists, stages, names) => self.applied(table, lists, stages, names, at),
-            Does::Parse(parse) => self.parsed(table, parse, at),
             Does::ParseKv(given) => {
                 let names: Vec<String> = given.iter().map(|(n, _)| n.clone()).collect();
                 let mut table = self.unlowered("parse-kv", at, table, BoxRows::Each);
