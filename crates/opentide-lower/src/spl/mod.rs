@@ -106,6 +106,9 @@ mod ranked;
 mod ranked_flow;
 #[cfg(verus_keep_ghost)]
 mod ranked_said;
+mod ranked_share;
+#[cfg(verus_keep_ghost)]
+mod ranked_share_said;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod refusals;

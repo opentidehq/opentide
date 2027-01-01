@@ -1,5 +1,6 @@
 //! What is said of `top` and `rare` is said of some: `told_top` has a `top limit=0 showperc=f a by
-//! h` over fields that the events may have. A definition there that is emptied fails this.
+//! h`, and a `top h` and a `rare h` with their shares, over fields that the events may have. A
+//! definition there that is emptied fails this.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -155,6 +156,75 @@ proof fn lemma_a_top(cols: Layout, of: Stage, words: Vec<Word>)
     let by = seq![h] + seq![a];
     assert(by[0] == h && by[1] == a && by.len() == 2);
     assert(!(known_of(cols, a).kind is Time) && !(known_of(cols, h).kind is Time));
+}
+
+/// A `top h` or a `rare h` as everybody writes it.
+spec fn is_bare(of: Stage, words: Seq<Word>) -> bool {
+    &&& of.name@ == "top"@ || of.name@ == "rare"@
+    &&& of.options@.len() == 0
+    &&& words.len() == 1
+    &&& words[0].kind is Name && words[0].name@ == "h"@
+}
+
+/// Its words.
+#[verifier::spinoff_prover]
+proof fn lemma_bare_words(words: Seq<Word>)
+    requires
+        words.len() == 1,
+        words[0].kind is Name && words[0].name@ == "h"@,
+        nothing_past(words),
+    ensures
+        rest_of(words) == words,
+        by_at(words) == 1,
+        words.take(1) == words && word_names(words) == seq!["h"@] && all_names(words),
+        words.skip(2).len() == 0 && word_names(words.skip(2)) == Seq::<Text>::empty(),
+        all_names(words.skip(2)),
+{
+    letters();
+    assert(fold(Case::Ascii, words[0].name@).len() == 1);
+    reveal_with_fuel(by_at, 3);
+    assert(words.take(1) =~= words);
+    assert(word_names(words) =~= seq!["h"@]);
+    assert(words.skip(2).len() == 0);
+    assert(word_names(words.skip(2)) =~= Seq::<Text>::empty());
+}
+
+/// It is said with its shares, where the field is not known to hold times.
+#[verifier::spinoff_prover]
+proof fn lemma_a_bare(cols: Layout, of: Stage, words: Vec<Word>)
+    requires
+        of.does == Does::Top(words),
+        is_bare(of, words@),
+        nothing_past(words@),
+        !cols.known.contains_key("h"@) && !cols.known.contains_key("percent"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+        (ranked(of, words@)->0).has_percent,
+{
+    hide(by_at);
+    lemma_bare_words(words@);
+    letters();
+    reveal(told_top);
+    reveal_strlit("percent");
+    assert(option(of, "limit"@) is None && option(of, "useother"@) is None);
+    assert(option(of, "countfield"@) is None && option(of, "percentfield"@) is None);
+    assert(option(of, "showcount"@) is None && option(of, "showperc"@) is None);
+    assert(options_in(of, super::ranked::rank_options()));
+    let h = "h"@;
+    let names = seq![h];
+    assert(names + Seq::<Text>::empty() =~= names && Seq::<Text>::empty() + names =~= names);
+    assert(names.len() == 1 && names[0] == h);
+    assert(keys_said(names));
+    assert(!names.contains("count"@) && !names.contains("percent"@));
+    assert(ranked(of, words@) is Some);
+    let asks = ranked(of, words@)->0;
+    assert(asks.fields == names && asks.by == Seq::<Text>::empty());
+    assert(asks.by + asks.fields =~= names);
+    assert(asks.percent == "percent"@ && asks.count == "count"@ && asks.most == 10);
+    assert(!(known_of(cols, h).kind is Time) && !(known_of(cols, "percent"@).kind is Time));
+    assert(super::counted::is_plain_name("percent"@) && super::counted::is_plain_name("count"@));
+    assert(super::ranked_share::is_shared(cols, "percent"@));
 }
 
 } // verus!
