@@ -376,7 +376,7 @@ proof fn lemma_open_taken(
 
 /// One of two predicates comes to what the one that is taken comes to.
 #[verifier::spinoff_prover]
-proof fn lemma_stays_open(
+pub(super) proof fn lemma_stays_open(
     w: World,
     r: Predicate,
     why: Unknown,
