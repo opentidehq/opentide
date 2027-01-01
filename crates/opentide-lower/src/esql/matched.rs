@@ -463,8 +463,9 @@ fn words(of: &Val, text: &str, phrase: bool) -> Predicate {
 
 /// Whether a text is a network, `10.0.0.0/8`. Both tests of an address by a text give the
 /// same answer where it is not one. Beside a column whose type only the mapping says,
-/// `agrees_matched` takes that the meaning reads no network that this does not. `std` reads the
-/// address.
+/// `agrees_matched` takes that the meaning reads no network that this does not
+/// (`agrees_direct`). That rests on std's reading of an address, which has no contract here,
+/// so it is a premise and `a_network_is_an_address_and_a_prefix` holds samples of it.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -530,7 +531,7 @@ fn stands_at(text: &str, from: usize, says: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ecs_is_text, quotes, stands_at};
+    use super::{ecs_is_text, is_network, quotes, stands_at};
 
     /// What `quotes` is taken to say of a string's opening.
     #[test]
@@ -560,5 +561,31 @@ mod tests {
         assert!(!ecs_is_text("event.action"));
         assert!(!ecs_is_text("process.pid"));
         assert!(!ecs_is_text("no.such.field"));
+    }
+
+    #[test]
+    fn a_network_is_an_address_and_a_prefix() {
+        for yes in [
+            "10.0.0.0/8",
+            "0.0.0.0/0",
+            "10.0.0.1/32",
+            "::/0",
+            "2001:db8::/128",
+            "10.0.0.0/008",
+        ] {
+            assert!(is_network(yes), "{yes}");
+        }
+        for no in [
+            "10.0.0.1",
+            "::1",
+            "10.0.0.0/",
+            "/8",
+            "10.0.0.0/129",
+            "010.0.0.0/8",
+            "a/8",
+            "",
+        ] {
+            assert!(!is_network(no), "{no}");
+        }
     }
 }
