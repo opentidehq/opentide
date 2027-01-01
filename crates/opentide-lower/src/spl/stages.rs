@@ -8,7 +8,7 @@ use super::assigned::{
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
-use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
+use super::expression::{groups, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
 use super::pins::put;
@@ -18,13 +18,13 @@ use super::read::unescaped;
 use super::staged::{lemma_where, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
-use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
+use super::table::{Clock, Column, Kind, Running, Table, own};
 #[cfg(verus_keep_ghost)]
 use super::tallied::tallied_so;
 use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
-    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
+    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
 use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
@@ -265,6 +265,19 @@ impl Lowering<'_> {
         let name = of.name.as_str();
         #[cfg(test)]
         super::untold::note("stage", name);
+        let table = match &of.does {
+            Does::Sort(sort) => {
+                match super::mixed::sorted(self.session.profile(), of, sort, table) {
+                    Ok(made) => return made,
+                    Err(table) => table,
+                }
+            }
+            Does::Dedup(dedup) => match super::mixed::deduped(self, of, dedup, table) {
+                Ok(table) => return table.into(),
+                Err(table) => table,
+            },
+            _ => table,
+        };
         match &of.does {
             Does::Search(search) => {
                 // Every other one that is not the first is lowered by now.
@@ -899,13 +912,10 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 }
 
 /// The number that a text starts with, after the blanks at its start.
-const NUMBER: &str = r"^[ \t]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
-
-/// A text that is a number and nothing else.
-const ALONE: &str = r"^[ \t]*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$";
+const NUMBER: &str = r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
 /// The part of a text that [`NUMBER`] finds, or its group.
-fn numbered(of: Term, group: u32) -> Term {
+pub(super) fn numbered(of: Term, group: u32) -> Term {
     Term::call("capture", vec![of])
         .with("pattern", NUMBER)
         .with("dialect", Dialect::Pcre)
@@ -926,54 +936,6 @@ fn leading_number(of: super::expression::Val) -> Term {
         let text = Term::call("cast", vec![of.plain()]).with("to", "string");
         numbered(text, 0)
     }
-}
-
-/// The keys Splunk's `sort` compares a text by: the number it starts with, or
-/// else the text. What starts with no number stands before or after the digits, and what is an
-/// address, `10.2.0.1`, goes among the numbers by the first of its four, and among addresses by all.
-/// Splunk compares an address with a number by `10.2`, which puts some of them in a circle: no key
-/// says that, and the whole numbers stand right here. So does an address beside a fraction: Splunk
-/// has `10.1` before `10.2.0.1`, and these keys the other way round.
-///
-/// Texts that are the same number tie (`10`, `010`, `10.0`, `1e1`), so a number and nothing else has
-/// an empty last key. Splunk compares `10 a` with any other text by the text, which is a circle too
-/// (`10` before `10 a` before `1e1`): here it stands after all that are the number 10.
-// unproved(pending #5244)
-pub(super) fn natural(of: &Term) -> [Term; 4] {
-    let number = number(numbered(of.again(), 1));
-    let before = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
-    let place = Term::choose(
-        vec![
-            (
-                Predicate::not(Predicate::present(of.again())),
-                Term::constant(Constant::Missing),
-            ),
-            (Predicate::present(number.again()), whole(1)),
-            (before, whole(0)),
-        ],
-        Some(whole(2)),
-    );
-    let four = super::expression::matches(of.again(), r"^\d+\.\d+\.\d+\.\d+$");
-    let first = Term::call("capture", vec![of.again()])
-        .with("pattern", r"^(\d+)\.\d+\.\d+\.\d+$")
-        .with("dialect", Dialect::Pcre)
-        .with("case", Case::Exact)
-        .with("group", 1);
-    let number = Term::choose(vec![(four, self::number(first))], Some(number));
-    let address = Term::call("cast", vec![of.again()]).with("to", "ip");
-    let alone = super::expression::matches(of.again(), ALONE);
-    let text = Term::choose(vec![(alone, Term::text(""))], Some(of.again()));
-    [place, number, address, text]
-}
-
-/// The keys of `sort num(…)`: the number that a text starts with. What starts with none is after
-/// the numbers, in both directions, by the text.
-// unproved(pending #5244)
-pub(super) fn numeric(of: &Term) -> [Term; 2] {
-    let number = number(numbered(of.again(), 1));
-    let is_number = Predicate::present(number.again());
-    let text = Term::choose(vec![(is_number, Term::text(""))], Some(of.again()));
-    [number, text]
 }
 
 /// Rows that stay where they are when the columns for which `lost` holds change: their keys
