@@ -35,12 +35,16 @@ mod counted;
 mod cut;
 #[cfg(verus_keep_ghost)]
 mod distinct;
+mod element;
 #[cfg(verus_keep_ghost)]
 mod extended;
+mod first;
 #[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
 mod frame;
+#[cfg(verus_keep_ghost)]
+mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod listed;
@@ -56,11 +60,13 @@ mod narrowed;
 mod outline;
 mod own;
 mod parse;
+mod parted;
 #[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod renamed;
+mod reparsed;
 mod rows;
 mod scalar;
 mod searched;
@@ -80,6 +86,9 @@ mod tree;
 mod types;
 #[cfg(verus_keep_ghost)]
 mod unordered;
+#[cfg(verus_keep_ghost)]
+mod worded;
+mod wording;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -574,18 +583,7 @@ impl Kql<'_> {
     /// An answer does not depend on a value, whatever is in it: the expression,
     /// and the arguments and `let`s that its names stand for.
     fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
-        let mut others = Vec::new();
-        places_outside(value.draft(), of.outer, &mut others);
-        self.ignored.push(Ignored {
-            at: of.at,
-            outer: of.outer,
-            because,
-        });
-        self.ignored.extend(others.into_iter().map(|at| Ignored {
-            at,
-            outer: at,
-            because,
-        }));
+        leave_unread(&mut self.ignored, of, value, because);
     }
 
     /// Counts the columns of a table that are looked for, one after another,
@@ -891,6 +889,24 @@ fn places(of: &Json, into: &mut BTreeSet<(usize, usize)>) {
     }
 }
 
+/// A value that an answer does not depend on is among those that are not read.
+// unproved(no-promise): what is not read is for a person
+#[verus_verify(external_body)]
+fn leave_unread(ignored: &mut Vec<Ignored>, of: &Expr, value: &Term, because: &'static str) {
+    let mut others = Vec::new();
+    places_outside(value.draft(), of.outer, &mut others);
+    ignored.push(Ignored {
+        at: of.at,
+        outer: of.outer,
+        because,
+    });
+    ignored.extend(others.into_iter().map(|at| Ignored {
+        at,
+        outer: at,
+        because,
+    }));
+}
+
 /// The places in a value that are not inside this one, nor inside each other.
 fn places_outside(of: &Json, inside: ByteSpan, into: &mut Vec<ByteSpan>) {
     let within = match place_of(of) {
@@ -920,12 +936,30 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::convert::one_row;
+    use super::tree::{Expr, Says};
     use super::{
         ByteSpan, Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS,
-        MOST_LEVELS, MOST_WORK, Session, fits, has_room, lower, parts_in, profile, read,
-        reads_order,
+        MOST_LEVELS, MOST_WORK, Session, fits, has_room, leave_unread, lower, parts_in, profile,
+        read, reads_order,
     };
-    use crate::form::{int, list, object, text};
+    use crate::form::{Term, int, list, object, text};
+
+    #[test]
+    fn what_is_not_read_is_said_with_what_its_names_stand_for() {
+        let (at, outer) = (ByteSpan::new(21, 24), ByteSpan::new(20, 25));
+        let says = Says::Star;
+        let of = Expr { at, outer, says };
+        let mut ignored = Vec::new();
+        // Its own place, and that of a `let` its name stands for.
+        let part = Term::text("a").at(ByteSpan::new(22, 23), &[]);
+        let elsewhere = Term::text("b").at(ByteSpan::new(3, 6), &[]);
+        let value = Term::call("concat", vec![part, elsewhere]);
+        leave_unread(&mut ignored, &of, &value, "why");
+        let places: Vec<_> = ignored.iter().map(|one| (one.at, one.outer)).collect();
+        let named = ByteSpan::new(3, 6);
+        assert_eq!(places, vec![(at, outer), (named, named)]);
+        assert!(ignored.iter().all(|one| one.because == "why"));
+    }
 
     #[test]
     fn an_expansion_has_room_below_both_limits_only() {

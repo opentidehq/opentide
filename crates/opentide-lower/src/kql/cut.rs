@@ -22,6 +22,7 @@ use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
 
 use super::Kql;
+pub(in crate::kql) use super::meaning::tables::rows::any_order;
 use super::meaning::tables::rows::{exactly, in_any_order, in_order_of, reorders, with_rows};
 use super::meaning::tables::{after, count_of, sampled, taken};
 use super::meaning::{Asked, Tabled, constant};
@@ -64,13 +65,6 @@ pub(in crate::kql) open spec fn written_count(e: Expr) -> Option<int>
 /// Whether a count is one that a `keep` can have.
 pub(in crate::kql) open spec fn keeps_so_many(n: Option<Expr>) -> bool {
     n matches Some(e) && written_count(e) matches Some(n) && 0 <= n <= u32::MAX
-}
-
-/// Whether the rows of a table may come in any order: "rows have no order" before a `sort`.
-pub(in crate::kql) open spec fn any_order(t: Tabled) -> bool {
-    forall|rows: Seq<Record>, order: Seq<int>|
-        #![trigger in_order_of(rows, order)]
-        (t.may)(Ok(rows)) && is_order(order, rows.len()) ==> (t.may)(Ok(in_order_of(rows, order)))
 }
 
 /// Whether the proof covers a `take`, a `limit` or a `sample` of this table.
