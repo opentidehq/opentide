@@ -433,6 +433,79 @@ proof fn check_window(of: Stage)
     assert(leading(t) == 1 && digits_value(t) == 2);
 }
 
+/// `streamstats global=f window=2 count, values(a) as b by h` is said of: a window for each key.
+#[verifier::spinoff_prover]
+proof fn check_window_by(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "streamstats"@,
+        of.options@.len() == 2,
+        of.options@[0].name@ == "global"@ && !of.options@[0].joins && of.options@[0].value@ == "f"@,
+        of.options@[1].name@ == "window"@ && !of.options@[1].joins && of.options@[1].value@ == "2"@,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_count(items[0]),
+        is_values(items[1]),
+        cols.known == Map::<Text, super::table::Column>::empty(),
+        cols.elements == Map::<Text, Text>::empty(),
+        !cols.closed,
+        order is By,
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(true, 2),
+        super::beside_seen::is_short(super::beside_seen::seen_of(of)),
+{
+    hide(super::beside_rows::told_beside);
+    hide(said_again);
+    hide(is_plain_item);
+    hide(super::beside_rows::copies_none);
+    reveal(super::beside_rows::told_besides);
+    reveal_strlit("eventstats");
+    reveal_strlit("streamstats");
+    reveal_strlit("f");
+    reveal_strlit("2");
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    assert(super::beside_seen::stream_options()[2] == "global"@);
+    assert(super::beside_seen::stream_options()[3] == "window"@);
+    assert(of.options@[0].name@ == "global"@ && of.options@[1].name@ == "window"@);
+    assert("window"@[0] != "global"@[0]);
+    assert("current"@[0] != "global"@[0] && "current"@[0] != "window"@[0]);
+    assert("allnum"@[0] != "global"@[0] && "allnum"@[0] != "window"@[0]);
+    assert(option(of, "global"@) == Some("f"@));
+    assert(option(of, "window"@) == Some("2"@));
+    assert(option(of, "allnum"@) is None);
+    assert(option(of, "current"@) is None);
+    assert("f"@ =~= seq!['f']);
+    let t = "2"@;
+    assert(t =~= seq!['2']);
+    reveal_with_fuel(digits_value, 3);
+    reveal_with_fuel(leading, 3);
+    assert(t.skip(1) =~= Seq::empty());
+    assert(t.drop_last() =~= Seq::empty());
+    assert(leading(t) == 1 && digits_value(t) == 2);
+    lemma_items(items);
+    lemma_keyed_groups(cols, all_asked(items));
+    lemma_told_beside(cols, all_asked(items));
+    lemma_none_copied(all_asked(items));
+}
+
+/// `count` and `values` copy no value by its place in the window.
+proof fn lemma_none_copied(asks: Seq<Asked>)
+    requires
+        asks.len() == 2,
+        asks[0].function is Count,
+        asks[1].function is Values,
+    ensures
+        super::beside_rows::copies_none(asks),
+{
+}
+
 /// Two rows that differ in a field have one order, where the table is the one that is allowed.
 #[verifier::spinoff_prover]
 proof fn check_untied(cols: Layout, rows: Seq<Record>, name: Text)
