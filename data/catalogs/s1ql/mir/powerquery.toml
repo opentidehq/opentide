@@ -88,7 +88,7 @@ reason = "The page says extract_matches gives null where nothing matches, and it
 
 [[open]]
 name = "lookup-key-type"
-reason = "A table of a CSV file holds texts, and no page says whether a number of an event matches the text of its digits."
+reason = "No page says whether a number matches the text of its digits, as where a table of a CSV file holds texts."
 
 [[open]]
 name = "wildcard-key-case"

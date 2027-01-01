@@ -15,8 +15,11 @@ use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
-use super::copies::mark_copied;
+use super::copies::{
+    LetLists, LostLets, keep_asked, list_for, listed_lets, mark_copied, read_by_table,
+};
 use super::kinds::Kinds;
+use super::shown::shown_before;
 use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
 use super::{literal, outline};
@@ -30,6 +33,7 @@ use crate::session::{Refused, Session};
 const DEEPEST_TREE: usize = 600;
 
 /// Reads a query, and tells a session of its connectives and stages.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 pub(super) fn query(
     session: &mut Session<'_>,
     source: &str,
@@ -42,16 +46,27 @@ pub(super) fn query(
         return Err(Refused::Empty);
     };
     outline::draw(session, &file);
-    let reader = Reader {
+    let reader = |listed: LetLists| Reader {
         source,
         catalog,
         reach: Reach::default(),
         tables: BTreeSet::new(),
         numbers: 0,
         named: BTreeSet::new(),
+        listed,
+        read: LetLists::new(),
+        lost: LostLets::new(),
         lets: tree::Lets::default(),
     };
-    reader.file(&file, last)
+    let (query, read) = reader(LetLists::new()).file(&file, last)?;
+    // A `let` is read before what reads it: where a list of it is read later, the
+    // query is read again, and only then.
+    let listed = listed_lets(&query, read);
+    if listed.is_empty() {
+        return Ok(query);
+    }
+    drop(query);
+    Ok(reader(listed).file(&file, last)?.0)
 }
 
 /// The parser's tree of a query.
@@ -147,7 +162,7 @@ fn key_of(token: &SyntaxToken) -> String {
 /// The name a token writes, as a module has a column of it: `['my col']` is `my col`, and a `$`
 /// that it begins with is written twice (`['$x']` is `$$x`), since a name with one is the
 /// module's own (#6120).
-fn name_of(token: &SyntaxToken) -> String {
+pub(super) fn name_of(token: &SyntaxToken) -> String {
     stored(&written(token))
 }
 
@@ -187,9 +202,36 @@ fn tokens(of: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
         .filter_map(NodeOrToken::into_token)
 }
 
-/// Every name a query writes.
+/// Whether the order of a pipeline's rows says which is its first: no stage after the last
+/// sort, and where none sorts no stage at all, gives rows that are in no order.
+fn first_by_order(of: &ast::TabularExpression) -> bool {
+    let stages: Vec<TabularOperator> = of.tabular_operators().collect();
+    let last = stages.iter().rev().find(|stage| {
+        matches!(
+            stage,
+            TabularOperator::SortOperator(_)
+                | TabularOperator::TopOperator(_)
+                | TabularOperator::CountOperator(_)
+                | TabularOperator::DistinctOperator(_)
+                | TabularOperator::SummarizeOperator(_)
+        )
+    });
+    last.is_none_or(|stage| {
+        matches!(
+            stage,
+            TabularOperator::SortOperator(_) | TabularOperator::TopOperator(_)
+        )
+    })
+}
+
+/// Every name a query writes, and the words of it that read the order of the rows: `toscalar`
+/// is one where it takes the first of rows that may be in an order (#6164).
 fn names(of: &SyntaxNode) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
+    let mut values = of.descendants().filter_map(ast::ToscalarExpr::cast);
+    if values.any(|value| value.body().is_some_and(|body| first_by_order(&body))) {
+        names.insert("toscalar".to_owned());
+    }
     for token in tokens(of) {
         if matches!(token.text(), "take" | "limit" | "scan") {
             names.insert(token.text().to_owned());
@@ -299,7 +341,10 @@ impl Read {
 }
 
 /// The value of an option, as text.
-fn option(options: impl Iterator<Item = ast::OperatorOption>, name: &str) -> Option<String> {
+pub(super) fn option(
+    options: impl Iterator<Item = ast::OperatorOption>,
+    name: &str,
+) -> Option<String> {
     let mut options = options.filter(|o| o.name().is_some_and(|t| t.text() == name));
     let value = options.next()?.value()?;
     let value = value.value()?;
@@ -391,11 +436,22 @@ struct Reader<'q> {
     numbers: usize,
     /// Those that an `as` gave.
     named: BTreeSet<usize>,
+    /// What [`listed_lets`] says of each `let`.
+    listed: LetLists,
+    /// What the tables read so far make rows of in each `let` that they read, also those in a
+    /// value, as in a `toscalar`.
+    read: LetLists,
+    /// The columns that lose a list of one in each `let`.
+    lost: LostLets,
     lets: tree::Lets,
 }
 
 impl Reader<'_> {
-    fn file(mut self, file: &ast::SourceFile, last: &ast::Query) -> Result<tree::Query, Refused> {
+    fn file(
+        mut self,
+        file: &ast::SourceFile,
+        last: &ast::Query,
+    ) -> Result<(tree::Query, LetLists), Refused> {
         let (mut own, mut parameters, mut before) = (Vec::new(), Vec::new(), Vec::new());
         for part in file.syntax().children() {
             if let Some(of) = ast::LetStatement::cast(part.clone()) {
@@ -409,7 +465,7 @@ impl Reader<'_> {
             }
         }
         let body = self.tabular(&last.body().ok_or(Refused::Empty)?);
-        Ok(tree::Query {
+        let query = tree::Query {
             body,
             own,
             parameters,
@@ -417,7 +473,8 @@ impl Reader<'_> {
             made: made_by_lists(file.syntax()),
             before,
             lets: self.lets,
-        })
+        };
+        Ok((query, self.read))
     }
 
     fn text(&self, node: &SyntaxNode) -> &str {
@@ -491,10 +548,11 @@ impl Reader<'_> {
         one
     }
 
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn let_statement(&mut self, of: &ast::LetStatement) -> Option<Rc<tree::Let>> {
         let (name, value) = (of.name()?, of.value()?);
         let outer = self.reach.clone();
-        let is = match value {
+        let mut is = match value {
             LetValue::Expr(value) => Of::Value(self.expr(&value)),
             // The grammar reads `ago(1d)` as a table: a call may give one.
             LetValue::TabularExpression(value) => match self.alone(&value) {
@@ -505,7 +563,19 @@ impl Reader<'_> {
         };
         // What an `as` names is known to the end of its statement.
         self.reach = outer;
-        Some(self.define(name_of(&name), span(of.syntax()), is))
+        let at = span(of.syntax());
+        if let Some(wanted) = self.listed.get(&at.start) {
+            match &mut is {
+                Of::Table(table) => list_for(table, wanted),
+                Of::Function(function) => {
+                    if let Body::Table(table) = &mut function.body {
+                        list_for(table, wanted);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(self.define(name_of(&name), at, is))
     }
 
     /// The call, or the name of a value, that the table of a `let` or of a function
@@ -814,7 +884,7 @@ impl Reader<'_> {
 
     fn tabular(&mut self, of: &ast::TabularExpression) -> tree::Tabular {
         let at = span(of.syntax());
-        let source = match of.tabular_source() {
+        let mut source = match of.tabular_source() {
             Some(source) => self.source(&source),
             None => tree::Source {
                 at,
@@ -822,14 +892,17 @@ impl Reader<'_> {
             },
         };
         let mut stages = self.stages(of.tabular_operators());
-        mark_copied(&source, &mut stages);
+        keep_asked(&source, &mut stages, &mut self.lost);
+        mark_copied(&mut source, &mut stages);
         let called = called_by(&source, &mut stages);
-        tree::Tabular {
+        let table = tree::Tabular {
             at,
             source: Box::new(source),
             stages,
             called,
-        }
+        };
+        read_by_table(&table, BTreeSet::new(), &mut self.read);
+        table
     }
 
     fn source(&mut self, of: &ast::TabularSource) -> tree::Source {
@@ -1098,7 +1171,7 @@ impl Reader<'_> {
             O::SummarizeOperator(of) => self.summarize(of),
             O::ProjectAwayOperator(of) => self.fewer(of.column_refs(), false),
             O::ProjectKeepOperator(of) => self.fewer(of.column_refs(), true),
-            O::ProjectReorderOperator(_) => Does::Reorder,
+            O::ProjectReorderOperator(of) => self.reorder(of),
             O::ProjectRenameOperator(of) => Self::rename(of),
             O::CountOperator(of) => Does::Count(
                 of.name()
@@ -1207,16 +1280,29 @@ impl Reader<'_> {
         }
     }
 
+    fn column(&self, one: &ast::ColumnRef) -> Option<tree::Column> {
+        match one {
+            ast::ColumnRef::NameRef(of) => of.name().map(|t| tree::Column::Named(name_of(&t))),
+            ast::ColumnRef::ColumnPattern(of) => {
+                Some(tree::Column::Like(self.text(of.syntax()).to_owned()))
+            }
+        }
+    }
+
     fn fewer(&self, of: impl Iterator<Item = ast::ColumnRef>, keeps: bool) -> Does {
-        let columns = of
-            .filter_map(|one| match one {
-                ast::ColumnRef::NameRef(of) => of.name().map(|t| tree::Column::Named(name_of(&t))),
-                ast::ColumnRef::ColumnPattern(of) => {
-                    Some(tree::Column::Like(self.text(of.syntax()).to_owned()))
-                }
-            })
-            .collect();
-        Does::Fewer(keeps, columns)
+        Does::Fewer(keeps, of.filter_map(|one| self.column(&one)).collect())
+    }
+
+    fn reorder(&self, of: &ast::ProjectReorderOperator) -> Does {
+        let items = of.reorder_items().filter_map(|item| {
+            let ranks = item.order().map(|word| tree::Ranks {
+                down: word.text().ends_with("desc"),
+                numbers: word.text().starts_with("granny"),
+            });
+            Some((self.column(&item.column_ref()?)?, ranks))
+        });
+        let (columns, ranks) = items.unzip();
+        Does::Reorder(columns, ranks)
     }
 
     fn rename(of: &ast::ProjectRenameOperator) -> Does {
@@ -1288,6 +1374,7 @@ impl Reader<'_> {
         .collect()
     }
 
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn mv_expand(&mut self, of: &ast::MvExpandOperator) -> tree::Expand {
         let (mut as_arrays, mut index) = (false, None);
         for one in of.mv_options() {
@@ -1304,10 +1391,13 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
+            later: Vec::new(),
+            shown: shown_before(of.syntax()),
         }
     }
 
     /// `mv-apply`: of its options it reads `with_itemindex` alone.
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn mv_apply(&mut self, of: &ast::MvApplyOperator) -> Does {
         let Some(inner) = of.subquery() else {
             return unlowered("mv-apply", Keeps::Any);
@@ -1324,6 +1414,8 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
+            later: Vec::new(),
+            shown: shown_before(of.syntax()),
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());
@@ -1557,6 +1649,41 @@ mod tests {
         assert!(!is_copied("d.a"));
         assert!(!is_copied("d[0]"));
         assert!(!is_copied("d[0].a"));
+    }
+
+    /// `toscalar` is a word that reads the order only where the order says which row is first:
+    /// of a query without one, and of one that takes its value of a `summarize`, the sort may
+    /// still be left out.
+    #[test]
+    fn a_toscalar_reads_the_order_where_it_says_the_first_row() {
+        let reads = |text: &str| {
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, text);
+            let mut session = Session::new(profile().unwrap(), text);
+            let read = query(&mut session, text, Dialect::Sentinel, &catalog).unwrap();
+            read.names.contains("toscalar")
+        };
+        for body in [
+            "T",
+            "T | sort by n",
+            "T | top 3 by n",
+            "T | sort by n | where n > 1 | project s",
+            "T | summarize n = count() by s | sort by n",
+            "T | distinct s | top 1 by s",
+            "T | count | top 1 by Count",
+        ] {
+            assert!(reads(&format!("print toscalar({body})")), "{body}");
+        }
+        for body in [
+            "T | count",
+            "T | sort by n | count",
+            "T | top 3 by n | summarize max(n) | project max_n",
+            "T | sort by n | distinct s",
+        ] {
+            let query = format!("T | where n > toscalar({body}) | sort by n");
+            assert!(!reads(&query), "{query}");
+        }
+        assert!(!reads("T | sort by n"));
+        assert!(reads("print toscalar(T | count), toscalar(T)"));
     }
 
     /// Each `let` holds the one before it: dropped by recursion, they would

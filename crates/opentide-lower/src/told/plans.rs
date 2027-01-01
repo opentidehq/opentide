@@ -58,8 +58,9 @@ pub ghost struct Names {
     pub given: spec_fn(Ground) -> bool,
 }
 
-/// Whether a module has the plans of a session under their names, and enough `ref`s
-/// may be followed to reach each; and whether it is a run of which something is said.
+/// Whether a module has the plans of a session under their names, evaluates those once that
+/// the session says, and enough `ref`s may be followed to reach each; and whether it is a
+/// run of which something is said.
 pub open spec fn has_plans(w: World, of: Names) -> bool {
     &&& admits(w.module, w.env)
     &&& (of.given)(ground(w))
@@ -69,6 +70,7 @@ pub open spec fn has_plans(w: World, of: Names) -> bool {
             let one = #[trigger] of.plans[i];
             w.module.plans.contains_key(one.0) && says_plan(one.1, w.module.plans[one.0])
         }
+    &&& forall|i: int| 0 <= i < of.once.len() ==> w.module.once.contains(#[trigger] of.once[i])
 }
 
 /// Whether a plan of a draft gives a table wherever it stands, and one of which `may`
@@ -151,8 +153,11 @@ pub proof fn lemma_table_of(
 
 /// Whether a session has the plans of another, and may have more.
 pub open spec fn has_all(more: Names, of: Names) -> bool {
-    more.given == of.given && of.plans.len() <= more.plans.len() && forall|i: int|
-        0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
+    &&& more.given == of.given
+    &&& of.plans.len() <= more.plans.len()
+    &&& forall|i: int| 0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
+    &&& of.once.len() <= more.once.len()
+    &&& forall|i: int| 0 <= i < of.once.len() ==> #[trigger] of.once[i] == more.once[i]
 }
 
 /// The same of a session that may also take more for granted of a run.
@@ -160,6 +165,8 @@ pub open spec fn has_most(more: Names, of: Names) -> bool {
     &&& forall|g: Ground| #[trigger] (more.given)(g) ==> (of.given)(g)
     &&& of.plans.len() <= more.plans.len()
     &&& forall|i: int| 0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
+    &&& of.once.len() <= more.once.len()
+    &&& forall|i: int| 0 <= i < of.once.len() ==> #[trigger] of.once[i] == more.once[i]
 }
 
 /// A plan that refers to a name is a reference to it.

@@ -1199,8 +1199,11 @@ proof fn lemma_match_readings(
     );
     assert(readings_of(s) =~= seq![Value::Str(s)] + ip + truth);
     let all = match_readings(s);
-    assert forall|k: int| 0 <= k < kept.len() implies all[k] == readings_of(s)[k] && kept[k]
-        == read[k] by {}
+    assert forall|k: int|
+        #![trigger all[k]]
+        #![trigger kept[k]]
+        #![trigger read[k]]
+        0 <= k < kept.len() implies all[k] == readings_of(s)[k] && kept[k] == read[k] by {}
     assert forall|k: int| 0 <= k < given.len() implies stays_worth(
         w,
         #[trigger] given[k],

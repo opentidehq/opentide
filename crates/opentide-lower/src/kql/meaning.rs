@@ -166,6 +166,9 @@ pub(super) ghost struct Asked {
     /// other: not one that the query first gives to the lists or the number of an `mv-expand`
     /// or an `mv-apply`.
     pub(super) spelled: Seq<Text>,
+    /// The names that the query reads before any `mv-expand` or `mv-apply` gives them, if one
+    /// does: each of these is a column of a table that may have others than are known.
+    pub(super) told: vstd::set::Set<Text>,
     /// The table that each `let` of one stands for, by where the query writes it.
     pub(super) lets: Map<int, Tabular>,
 }
@@ -632,10 +635,11 @@ pub(super) open spec fn read(q: Asked, name: Text, ty: Type) -> Comes {
     if v is Missing && ty == Type::Str {
         just(Value::Str(Seq::empty()))
     } else if v is Missing && ty == Type::Unknown {
+        // A column that holds a list of a null has that list, read as the row has it.
         |f: Fate<Value>|
             f == Ok::<Value, Stop>(Value::Missing) || f == Ok::<Value, Stop>(
                 Value::Str(Seq::empty()),
-            )
+            ) || (held is List && f == Ok::<Value, Stop>(held))
     } else {
         values::held_as(held, ty)
     }

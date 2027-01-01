@@ -150,7 +150,8 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         | Does::Count(_)
         | Does::Sort(_)
         | Does::Serialize
-        | Does::Reorder
+        | Does::Listed(_)
+        | Does::Reorder(..)
         | Does::Render => true,
         Does::As(_, number) => number is None,
         _ => false,

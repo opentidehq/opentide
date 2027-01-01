@@ -494,18 +494,20 @@ fn an_expand_reads_its_lists_by_their_columns() {
     assert!(!made.contains("\"node\":\"map\""), "{made}");
 }
 
-/// A column that is a copy of another is spread from the one that it is a copy of.
+/// A column set to another as the row has it has the lists itself, and is spread from its own
+/// value.
 #[test]
-fn an_expand_of_a_copy_reads_what_it_is_a_copy_of() {
+fn an_expand_of_a_copy_reads_the_lists_that_the_copy_has() {
     for copy in [
         "extend b = ConditionalAccessPolicies",
         "project b = ConditionalAccessPolicies, ConditionalAccessPolicies",
     ] {
         let made = module(&format!("SigninLogs | {copy} | mv-expand b"));
         assert!(
-            made.contains("\"columns\":[[\"ConditionalAccessPolicies\",\"b\"]]"),
+            made.contains(r#"["b",{"held":"ConditionalAccessPolicies""#),
             "{made}"
         );
+        assert!(made.contains(r#""columns":[["b","b"]]"#), "{made}");
     }
 }
 
@@ -704,65 +706,64 @@ fn a_computed_list_of_an_expand_leaves_no_column_behind() {
     assert!(!own.contains("list::"), "{own}");
 }
 
-/// `mv-apply` of one column that no longer tells a list of one from its element, as of an
-/// `mv-expand`, sets the list in a column named for it until its elements are out: what
+/// `mv-apply` of one column that does not tell a list of one from its element, as one that is
+/// computed, sets the list in a column named for it until its elements are out: what
 /// `applied_column` makes, whose proof is of it. A column as the source has it is expanded where
-/// it is, also after a join (#6078).
+/// it is, also after a join (#6078), and so is the element of an `mv-expand`, which stands in its
+/// column as it is.
 #[test]
 fn an_apply_over_one_column_names_its_hidden_list_for_the_column() {
+    let stages = "mv-apply n on (where isnotempty(n))";
+    let computed = module(&format!("SigninLogs | extend n = 1 + 1 | {stages}"));
+    assert!(computed.contains(r#""drop":["list::n"]"#), "{computed}");
+    // A computed column is its value, so nothing of it is read as it stands.
+    assert!(!computed.contains(r#""held""#), "{computed}");
+    let named = "SigninLogs | extend n = 1 + 1 | mv-apply x=n on (where isnotempty(x))";
+    let named = module(named);
+    assert!(!named.contains(r#""held""#), "{named}");
     let stages =
         "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
-    let expanded = module(&format!(
-        "SigninLogs | mv-expand ConditionalAccessPolicies | {stages}"
-    ));
-    let hidden = r#""drop":["list::ConditionalAccessPolicies"]"#;
-    assert!(expanded.contains(hidden), "{expanded}");
     let source = module(&format!("SigninLogs | {stages}"));
     assert!(!source.contains("list::"), "{source}");
     let joined = module(&format!(
         "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId | {stages}"
     ));
     assert!(!joined.contains("list::"), "{joined}");
+    let expanded = module(&format!(
+        "SigninLogs | mv-expand ConditionalAccessPolicies | {stages}"
+    ));
+    assert!(!expanded.contains("list::"), "{expanded}");
 }
 
 /// The hidden list of `mv-apply` reads its column at the place where the query writes it, and
 /// takes no name that the table has.
 #[test]
 fn a_hidden_list_keeps_the_place_and_takes_no_column() {
-    let expanded = "SigninLogs | mv-expand ConditionalAccessPolicies";
-    let stages =
-        "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
-    let placed = module(&format!("{expanded} | {stages}"));
-    let (_, list) = placed
-        .split_once("[\"list::ConditionalAccessPolicies\",")
-        .expect("the hidden list");
+    let computed = "SigninLogs | extend n = 1 + 1";
+    let stages = "mv-apply n on (where isnotempty(n))";
+    let placed = module(&format!("{computed} | {stages}"));
+    let (_, list) = placed.split_once("[\"list::n\",").expect("the hidden list");
     let (list, _) = list.split_once("]]").expect("the end of the list");
-    assert!(
-        list.contains(r#"{"field":"ConditionalAccessPolicies","at":["#),
-        "{placed}"
-    );
+    assert!(list.contains(r#"{"field":"n","at":["#), "{placed}");
 
-    let taken = module(&format!(
-        "{expanded} | extend ['list::ConditionalAccessPolicies']=1 | {stages}"
-    ));
-    let hidden = r#""drop":["list::list::ConditionalAccessPolicies"]"#;
+    let taken = module(&format!("{computed} | extend ['list::n']=1 | {stages}"));
+    let hidden = r#""drop":["list::list::n"]"#;
     assert!(taken.contains(hidden), "{taken}");
-    assert!(
-        !taken.contains(r#""drop":["list::ConditionalAccessPolicies"]"#),
-        "{taken}"
-    );
+    assert!(!taken.contains(r#""drop":["list::n"]"#), "{taken}");
 }
 
-/// A list of `mv-apply` that may be a copy is read from what it copies, which is kept for it: so
-/// `mark_copied` and `wanted` see an `mv-apply` as they do an `mv-expand`.
+/// `mv-apply` reads a copy as `mv-expand` does.
 #[test]
-fn an_apply_over_a_copy_reads_what_it_copies() {
+fn an_apply_over_a_copy_reads_the_lists_that_the_copy_has() {
     let stages = "mv-apply c on (where isnotempty(c))";
     let copy = module(&format!(
         "SigninLogs | extend c = ConditionalAccessPolicies | {stages}"
     ));
-    let reads = r#""columns":[["ConditionalAccessPolicies","c"]]"#;
-    assert!(copy.contains(reads), "{copy}");
+    assert!(
+        copy.contains(r#"["c",{"held":"ConditionalAccessPolicies""#),
+        "{copy}"
+    );
+    assert!(copy.contains(r#""columns":[["c","c"]]"#), "{copy}");
 }
 
 /// A computed list is set in `list::` and its name for a while, and a column of the table that
@@ -781,9 +782,15 @@ fn a_computed_list_leaves_a_column_of_that_name_alone() {
 /// query names it, it stays.
 #[test]
 fn a_limit_of_an_expand_leaves_no_number_behind() {
-    let hidden = module("T | mv-expand a to typeof(long) limit 2");
-    assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
-    assert!(hidden.contains("\"drop\":[\"index::1\"]"), "{hidden}");
+    // The list of elements that are asked as a type goes with it.
+    for (to, drop) in [
+        ("", r#""drop":["index::1"]"#),
+        (" to typeof(long)", r#""drop":["list::a","index::1"]"#),
+    ] {
+        let hidden = module(&format!("T | mv-expand a{to} limit 2"));
+        assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
+        assert!(hidden.contains(drop), "{hidden}");
+    }
     let named = module("T | mv-expand with_itemindex=i a limit 2");
     assert!(named.contains("\"index\":\"i\""), "{named}");
     assert!(!named.contains("index::1"), "{named}");
@@ -810,6 +817,78 @@ fn a_list_twice_writes_its_column_twice_in_a_table_of_unknown_columns() {
 /// In a table of unknown columns a name that a list or the number gets for the first time says
 /// of no column that the table has it, whatever its ending and whatever reads it later. One that
 /// the query reads before, or in a list, does.
+/// The number of an `mv-expand` makes way for a column only where the query reads that column of
+/// the same rows, and where it is still there.
+#[test]
+fn only_the_rows_of_an_expand_show_which_columns_it_has() {
+    const EXPAND: &str = "mv-expand with_itemindex=k a";
+    for (before, number) in [
+        ("A_CL | where k > 0", "k1"),
+        ("A_CL | where a.k > 0", "k"),
+        ("A_CL | where k() > 0", "k"),
+        ("A_CL | where k > 0 | project-away k*", "k"),
+        ("A_CL | where k > 0 | project-away j*", "k1"),
+        ("A_CL | where k > 0 | project-keep j*, a", "k"),
+        ("A_CL | where k > 0 | project-keep k*, a", "k1"),
+        ("A_CL | where j in (B_CL | where k > 0 | project j)", "k"),
+        ("A_CL | where k in (B_CL | project j)", "k1"),
+        (
+            "A_CL | where k > 0 | join kind=inner (B_CL | project-away k) on id",
+            "k1",
+        ),
+        ("A_CL | join kind=inner (B_CL | where k > 0) on id", "k1"),
+        ("A_CL | join kind=leftsemi (B_CL | where k > 0) on id", "k"),
+        (
+            "A_CL | join kind=leftanti (B_CL) on $left.k == $right.id",
+            "k1",
+        ),
+        (
+            "A_CL | join kind=leftanti (B_CL) on $left.id == $right.k",
+            "k",
+        ),
+        ("A_CL | where k > 0 | join kind=rightsemi (B_CL) on id", "k"),
+        (
+            "A_CL | where k > 0 | lookup (B_CL | project-away k) on id",
+            "k1",
+        ),
+        ("A_CL | where k > 0 | union (B_CL | project-away k)", "k1"),
+        ("union (A_CL | where k > 0), B_CL", "k1"),
+        ("(A_CL | where k > 0)", "k1"),
+        ("let t = A_CL | where k > 0; t", "k1"),
+        ("let t = A_CL | where k > 0; let u = t; u", "k1"),
+        ("let t = materialize(A_CL | where k > 0); t", "k1"),
+        ("let t = () { A_CL | where k > 0 }; t()", "k1"),
+        ("let t = A_CL | where k > 0 | project-away k; t", "k"),
+        ("let t = B_CL | where k > 0; A_CL", "k"),
+        ("let t = B_CL | project-away k; A_CL | where k > 0", "k1"),
+        ("let k = 5; A_CL | where j > k", "k"),
+        ("A_CL | mv-apply b on (where k > b)", "k1"),
+        ("A_CL | where k > 0 | mv-expand b = split(c, \",\")", "k1"),
+    ] {
+        let lowered = module(&format!("{before} | {EXPAND}"));
+        let index = format!("\"index\":\"{number}\"");
+        assert!(lowered.contains(&index), "{before}: {lowered}");
+    }
+    for (query, number) in [
+        (
+            "A_CL | where k > 0 | project-away k | mv-expand with_itemindex=k x = split(s, \",\")",
+            "k",
+        ),
+        (
+            "A_CL | mv-expand with_itemindex=k x = split(k, \",\")",
+            "k1",
+        ),
+        (
+            "A_CL | where k > 0 | mv-apply b on (mv-expand with_itemindex=k a)",
+            "k1",
+        ),
+    ] {
+        let lowered = module(query);
+        let index = format!("\"index\":\"{number}\"");
+        assert!(lowered.contains(&index), "{query}: {lowered}");
+    }
+}
+
 #[test]
 fn a_name_that_an_expand_makes_is_no_column_of_a_table_of_unknown_columns() {
     for (query, has) in [
@@ -824,6 +903,50 @@ fn a_name_that_an_expand_makes_is_no_column_of_a_table_of_unknown_columns() {
         (
             "where n_d > 0 | mv-expand with_itemindex=n_d x = split(Raw_s, \",\")",
             "\"index\":\"n_d1\"",
+        ),
+        (
+            "where k > 0 | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-expand with_itemindex=k x = split(Raw_s, \",\")",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | extend a = todynamic(Raw_s) | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-apply with_itemindex=k a on (where k1 == 0)",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | mv-apply with_itemindex=k a on (top 1 by k1)",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where k > 0 | project-away k | mv-expand with_itemindex=k a",
+            "\"index\":\"k\"",
+        ),
+        (
+            "where k > 0 | project-rename n = k | mv-apply with_itemindex=k a on (where k == 0)",
+            "\"index\":\"k\"",
+        ),
+        (
+            "project-rename k = n | mv-expand with_itemindex=k a",
+            "\"index\":\"k1\"",
+        ),
+        (
+            "where x > 0 | project-away x | mv-expand x = a, x = b",
+            "\"columns\":[[\"a\",\"x\"],[\"b\",\"x1\"]]",
+        ),
+        (
+            "where kind > 0 | mv-expand with_itemindex=k a",
+            "\"index\":\"k\"",
+        ),
+        (
+            "extend a = todynamic(Raw_s) | mv-expand with_itemindex=k a | where k > 0",
+            "\"index\":\"k\"",
         ),
         (
             "mv-expand x_s = a, x_s = b | project x_s, x_s1",

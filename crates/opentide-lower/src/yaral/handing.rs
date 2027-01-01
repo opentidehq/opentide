@@ -40,15 +40,17 @@ use super::given::{
     Side, Step, gives_field, is_held, lemma_giver, reads_input, says_side, side_right, some_reads,
     step_right,
 };
+use super::joins::kept_well;
 use super::joint::of_placeholder;
 use super::linked::{Chained, given_apart, given_to, held_of, input_at, mark, placed};
 use super::marked::{
-    Writing, column_on, condition_of, defined_by, given_up_to, gives_to, has_mark,
+    Writing, column_on, condition_of, defined_by, given_up_to, gives_to, had_by, has_mark,
     lemma_line_marked, steps_covered, test_on,
 };
 use super::meaning::fields::seen;
 use super::meaning::stages::events::{Bound, Ctx, Picks, events_of};
 use super::meaning::stages::reads::{sides as sides_of, variables};
+use super::named::lemma_at_there;
 use super::parts::preorder;
 use super::query::Events;
 use super::read_rows::row_is;
@@ -182,6 +184,7 @@ proof fn lemma_giver_input(
             let c = mid.placeholders.entries()[n].1.by@[input] as int;
             defined(*lines[c]) matches Some(d) && input_of(was, d.1.of@) == Some(input as int)
         }),
+        assigns(query, mid.placeholders.entries()[n].0@),
 {
     let names = mid.placeholders.entries();
     let len = steps.len() as int;
@@ -209,6 +212,42 @@ proof fn lemma_giver_input(
     assert(reads_input(was, preorder(other)[0], of as usize));
     assert(some_reads(was, preorder(other), of as usize));
     assert(side.fields@.contains(of as usize));
+}
+
+/// Each placeholder is one that a line of `events` assigns.
+pub(super) proof fn lemma_all_assigned(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    query: Query,
+    lines: Seq<&Part>,
+    at: Seq<int>,
+    used: Seq<bool>,
+    had: Events,
+    now: Events,
+    sides: Seq<Side>,
+    steps: Seq<Step>,
+    by: Writing,
+    name: Text,
+)
+    requires
+        defined_by(was, mid, is, lines, had, now, sides, steps, by),
+        was.placeholders.entries().len() == 0,
+        sorts_query(query, lines, at, used),
+        plain_lines(query),
+        one_each(was, query),
+        mid.placeholders.at(name) is Some,
+    ensures
+        assigns(query, name),
+{
+    let names = mid.placeholders.entries();
+    lemma_at_there(mid.placeholders, name);
+    let n = choose|n: int| 0 <= n < names.len() && (#[trigger] names[n]).0@ == name;
+    assert(had_by(names[n].1, was.inputs@.len() as int));
+    assert(kept_well(names[n].1));
+    let input = choose|i: usize| #[trigger] names[n].1.inputs@.contains(i);
+    assert(names[n].1.by@.contains_key(input));
+    lemma_giver_input(was, mid, is, query, lines, at, used, had, now, sides, steps, by, n, input);
 }
 
 /// Each input has a placeholder by a condition of its own, as no line is of the fields of two.

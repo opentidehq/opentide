@@ -61,8 +61,8 @@ use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
-use super::sourced::{knows, lemma_knows_on};
-use super::spread::{are_lists, covers_expand, some_lists};
+use super::sourced::{knows, lemma_knows_on, names_of_query};
+use super::spread::{are_plain_lists, covers_expand, none_cast, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
@@ -773,15 +773,16 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Parse(p) => covers_parse(q, t, p),
         Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
-        Does::Serialize | Does::Reorder | Does::Render => true,
+        Does::Serialize | Does::Render => true,
+        Does::Reorder(of, _) => super::narrowed::are_there(t.columns, of@),
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
         // Of lists each under a name of its own, and of the expand under the name that its
         // number gets ([`placed`]).
-        Does::Expand(x) => names_once(t.columns, x) && {
+        Does::Expand(x) => names_once(t.columns, x) && !hides_told(q.told, t.open, x) && {
             let y = placed(t, x, true);
-            covers_expand(q, t, y) || covers_computed(q, t, y)
+            (covers_expand(q, t, y) && none_cast(y)) || covers_computed(q, t, y)
         },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,
@@ -1023,6 +1024,39 @@ pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, t
 {
 }
 
+/// Whether a name is this one, or this one with a number after it: the names among which that of
+/// an `mv-expand`'s number is found.
+pub(in crate::kql) open spec fn numbers_on(of: Text, name: Text) -> bool {
+    of.is_prefix_of(name) && forall|i: int|
+        of.len() <= i < name.len() ==> '0' <= #[trigger] name[i] <= '9'
+}
+
+/// Whether the number of an `mv-expand` may meet a column that nobody lists: where the table may
+/// have others than are known, one that the query reads before. With a number after it the name
+/// may also be the one that the stage gives, which the lowering takes it for, so nothing is claimed
+/// of that either.
+pub(in crate::kql) open spec fn hides_told(told: Set<Text>, open: bool, x: Expand) -> bool {
+    open && (x.index matches Some(index) && exists|name: Text| #[trigger]
+        told.contains(name) && numbers_on(index@, name))
+}
+
+/// Of an `mv-expand` with such a number nothing is claimed.
+pub(in crate::kql) proof fn lemma_open_number(
+    ordered: bool,
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        of.is matches Does::Expand(x) && hides_told(names_of_query(k.told), from.open, x),
+    ensures
+        walks_stage_by(ordered, k, from, after, to, of),
+{
+    reveal(walks_stage_by);
+}
+
 /// Whether nothing is said of a stage: it is not covered of this table, or of no query of
 /// which the lowering found this of its order.
 pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -> bool {
@@ -1032,6 +1066,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         Does::Search(_, Some(asks), called) => !(text_alone(asks) matches Some(s) && lone_word(s))
             || called is Unsaid || !is_told_row(known(from.columns@), from.open),
         Does::Fewer(_, of) => by_pattern(of@),
+        Does::Reorder(of, _) => !super::narrowed::are_there(known(from.columns@), of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
         Does::Top(_, by) => ordered || from.order@.len() > 0 || !(by matches Some(by)
@@ -1052,7 +1087,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             aggs@,
         )),
         // Nor is one of computed lists where a column is called as one that a list is set in.
-        Does::Expand(x) => !are_lists(known(from.columns@), x) && !(are_computed(
+        Does::Expand(x) => !are_plain_lists(known(from.columns@), x) && !(are_computed(
             known(from.columns@),
             x,
         ) && forall|k: int|
@@ -1062,7 +1097,6 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             )),
         Does::Where(_)
         | Does::Serialize
-        | Does::Reorder
         | Does::Render
         | Does::Count(_)
         | Does::Parse(_)
@@ -1091,7 +1125,7 @@ proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
     ensures
         ({
             let y = placed(t, x, true);
-            &&& covers_expand(q, t, y) ==> are_lists(t.columns, x)
+            &&& covers_expand(q, t, y) && none_cast(y) ==> are_plain_lists(t.columns, x)
             &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
                 0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
         }),
@@ -1174,10 +1208,8 @@ pub(in crate::kql) proof fn lemma_open(
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
-        of.is is Serialize || of.is is Reorder || of.is is Render || (of.is matches Does::As(
-            _,
-            number,
-        ) && number is None) || of.is is Sort,
+        of.is is Serialize || of.is is Render || (of.is matches Does::As(_, number)
+            && number is None) || of.is is Sort,
         goes_on(k, after),
     ensures
         walks_stage(k, table, after, table, of),
@@ -1459,6 +1491,7 @@ pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
         Does::Apply(x, ..) => x.copied,
+        Does::Listed(_) => true,
         _ => false,
     }
 }

@@ -904,10 +904,26 @@ jobs:
             ${{ github.event_name == 'pull_request' && format('{0}-target-', steps.pin.outputs.key) || '' }}
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
+      # A part of `opentide-lower` has Verus hold the whole crate, near all the memory there is, and
+      # the system stops a runner that has none left.
+      - name: More swap
+        run: |
+          sudo fallocate -l 10G /proofs.swap
+          sudo chmod 600 /proofs.swap
+          sudo mkswap /proofs.swap
+          sudo swapon /proofs.swap
+          free -m
       - name: cargo xtask verify
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           cargo run --locked --quiet --package xtask-verus -- --budget tests/bench/verus.toml "${pkg_args[@]}"
+      - name: What was swapped
+        if: always()
+        run: |
+          free -m
+          awk -v page="$(getconf PAGESIZE)" '
+            $1 == "pswpout" { printf "written to swap in all: %d MB\n", $2 * page / 1048576 }
+            $1 == "pswpin" { printf "read back in all: %d MB\n", $2 * page / 1048576 }' /proc/vmstat
       # Never a workspace crate's artefact, nor the timing report.
       - name: Keep the proof build's third-party crates
         if: github.event_name == 'push' && success() && steps.target.outputs.cache-hit != 'true'

@@ -20,7 +20,7 @@ use super::frame::{known, walks_terms};
 #[cfg(verus_keep_ghost)]
 use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
-use super::narrowed::lemma_narrowed;
+use super::narrowed::{lemma_narrowed, lemma_reordered};
 #[cfg(verus_keep_ghost)]
 use super::picked::beside::{Walked, is_walked_beside, lemma_beside};
 #[cfg(verus_keep_ghost)]
@@ -34,15 +34,16 @@ use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use super::sourced::{lemma_pipeline, walks_tabular};
+use super::sourced::{lemma_pipeline, names_of_query, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
-    lemma_same_rows, lemma_walked, lemma_where_stage, so_far, walks_stage_by, walks_stages,
+    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
+    lemma_open, lemma_open_number, lemma_same_rows, lemma_walked, lemma_where_stage, so_far,
+    walks_stage_by, walks_stages,
 };
-use super::tree::{Does, Keeps, Stage, Tabular};
+use super::tree::{Does, Expand, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
 #[cfg(verus_keep_ghost)]
 use super::united::lemma_union_stage;
@@ -59,12 +60,13 @@ mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
-mod columns;
+pub(super) mod columns;
 mod computed;
-mod cut;
+pub(super) mod cut;
 mod distinct;
 mod expand;
 pub(super) mod grouped;
+mod held;
 mod join;
 mod keyed;
 mod lists;
@@ -106,6 +108,7 @@ pub(super) const SEARCHED: &str = "$table";
 pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
     under(of, "field")
+        .or(under(of, "held"))
         .filter(|_| under(of, "of").is_none())
         .and_then(as_text)
 }
@@ -215,16 +218,28 @@ impl Kql<'_> {
             return r;
         }
         proof_decl! { let ghost (was, before) = (*self, table); }
+        // What the stage adds is all that is read otherwise after it.
+        let had = held::root(&table.plan, wanted);
         let mut made = self.stage(of, table, ordered);
         proof_decl! { let ghost (done, bare) = (*self, made); }
         // A function that ends in a `union` leaves one at the end as well.
-        if !matches!(of.is, Does::Union(_) | Does::Invoke(_)) {
+        if !matches!(of.is, Does::Union(_) | Does::Invoke(_) | Does::Listed(_)) {
             made.split.clear();
         }
         let placed = made.plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
-        let plan = self.s.eased(placed);
-        let r = Table { plan, ..made };
+        // Before `eased`, which may put the plan away under a name.
+        let held = held::where_wanted(
+            Table {
+                plan: placed,
+                ..made
+            },
+            &of.is,
+            wanted,
+            &had,
+        );
+        let plan = self.s.eased(held.plan);
+        let r = Table { plan, ..held };
         self.takes_plans();
         proof! {
             if wanted is None {
@@ -282,6 +297,10 @@ impl Kql<'_> {
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 7nat,
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
         let at = of.at;
@@ -302,14 +321,21 @@ impl Kql<'_> {
                 }
                 table
             }
-            Does::Reorder => {
+            Does::Reorder(columns, _) => {
                 self.s
                     .leave_out(at, "the order of the columns changes no alert");
-                proof! {
-                    lemma_same_rows(*old(self), was, *self, *of);
-                    lemma_walked(ordered, *old(self), was, *self, was, *of);
+                if narrowed::are_known(&table.columns, columns) {
+                    let r = narrowed::reordered(table, columns);
+                    proof! {
+                        lemma_reordered(*old(self), was, *self, r, columns@, *of);
+                        lemma_walked(ordered, *old(self), was, *self, r, *of);
+                    }
+                    r
+                } else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    r
                 }
-                table
             }
             Does::Render => {
                 self.s.leave_out(at, "it draws the rows and changes none");
@@ -506,6 +532,11 @@ impl Kql<'_> {
                 r
             }
             Does::Expand(expand) => {
+                if self.hides_told(&table, expand) {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open_number(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                }
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
                     if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
@@ -594,6 +625,18 @@ impl Kql<'_> {
         }
     }
 
+    /// Whether the number of an `mv-expand` may meet a column that nobody lists.
+    #[verus_spec(r =>
+        ensures
+            r == hides_told(names_of_query(self.told), table.open, *of),
+    )]
+    fn hides_told(&self, table: &Table, of: &Expand) -> bool {
+        match &of.index {
+            Some(index) => table.open && sources::any_numbers_on(&self.told, index),
+            None => false,
+        }
+    }
+
     /// Every stage that is not proved yet.
     // unproved(pending #5243): the stages that aggregate or spread, and what is not covered of the rest
     #[verus_verify(external_body)]
@@ -602,10 +645,11 @@ impl Kql<'_> {
         match &of.is {
             Does::Where(_)
             | Does::Serialize
-            | Does::Reorder
             | Does::Render
             | Does::Parse(_)
-            | Does::ParseKv(_) => table,
+            | Does::ParseKv(_)
+            | Does::Listed(_) => table,
+            Does::Reorder(columns, ranks) => Self::ranked(table, columns, ranks),
             Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
                 let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));
