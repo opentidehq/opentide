@@ -218,8 +218,7 @@ const METADATA: [&str; 10] = [
     "_tsid",
 ];
 
-/// Whether `FROM … METADATA` gives a name.
-// unproved(no-promise): only where the query says too little is it asked, and no proof reads it
+/// Whether `FROM … METADATA` gives a name. No proof reads it.
 #[verus_verify(external_body)]
 fn is_metadata(name: &str) -> bool {
     METADATA.contains(&name)

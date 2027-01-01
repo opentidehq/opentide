@@ -954,11 +954,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
                 &&& forall|k: int|
                     0 <= k < rows.len() ==> {
                         let q = asked(t, cols, (#[trigger] rows[k]).row);
-                        covered(q, f.is_filter, of) && steady_under(
-                            q,
-                            only_stands(f.is_filter),
-                            of,
-                        )
+                        covered(q, f.is_filter, of) && steady_under(q, only_stands(f.is_filter), of)
                     }
             }
         }),
@@ -1121,7 +1117,12 @@ pub(super) proof fn lemma_call_reads(
         says_aggregate(of, a),
         only is None <==> stats.gives@[i].only is None,
         only matches Some(p) ==> exists|under: Lower<'_>| #[trigger]
-            of_rows(l, under) && truth_of(under, p, stats.gives@[i].only->Some_0, only_stands(stats.gives@[i].is_filter)),
+            of_rows(l, under) && truth_of(
+                under,
+                p,
+                stats.gives@[i].only->Some_0,
+                only_stands(stats.gives@[i].is_filter),
+            ),
         singles(h.t, cols_of(l.aggs->Some_0.env), rows),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(
@@ -1174,7 +1175,17 @@ pub(super) proof fn lemma_call_reads(
     if let Some(p) = only {
         let under = choose|under: Lower<'_>| #[trigger]
             of_rows(l, under) && truth_of(under, p, f.only->Some_0, only_stands(f.is_filter));
-        lemma_reads_only(under, p, f.only->Some_0, f.is_filter, h, w, a.condition->Some_0, at, rows);
+        lemma_reads_only(
+            under,
+            p,
+            f.only->Some_0,
+            f.is_filter,
+            h,
+            w,
+            a.condition->Some_0,
+            at,
+            rows,
+        );
     }
 }
 
@@ -1227,7 +1238,12 @@ pub(super) proof fn lemma_list_reads(
         says_aggregate(of, a),
         only is None <==> stats.gives@[i].only is None,
         only matches Some(p) ==> exists|under: Lower<'_>| #[trigger]
-            of_rows(l, under) && truth_of(under, p, stats.gives@[i].only->Some_0, only_stands(stats.gives@[i].is_filter)),
+            of_rows(l, under) && truth_of(
+                under,
+                p,
+                stats.gives@[i].only->Some_0,
+                only_stands(stats.gives@[i].is_filter),
+            ),
         singles(h.t, cols_of(l.aggs->Some_0.env), rows),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(
@@ -1278,7 +1294,17 @@ pub(super) proof fn lemma_list_reads(
     if let Some(p) = only {
         let below = choose|below: Lower<'_>| #[trigger]
             of_rows(l, below) && truth_of(below, p, f.only->Some_0, only_stands(f.is_filter));
-        lemma_reads_only(below, p, f.only->Some_0, f.is_filter, h, w, a.condition->Some_0, at, rows);
+        lemma_reads_only(
+            below,
+            p,
+            f.only->Some_0,
+            f.is_filter,
+            h,
+            w,
+            a.condition->Some_0,
+            at,
+            rows,
+        );
     }
 }
 

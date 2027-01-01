@@ -20,7 +20,8 @@ use vstd::prelude::*;
 use super::super::Kql;
 use super::super::extended::values_in;
 use super::super::frame::{
-    asked, covered, goes_on, had_room, holds, means_term, walks_term, walks_test,
+    asked, covered, goes_on, had_room, holds, lemma_given_here, means_term, ready, walks_term,
+    walks_test,
 };
 use super::super::meaning::tables::on_row;
 use super::super::meaning::values::asks;
@@ -574,7 +575,7 @@ pub(in crate::kql) open spec fn walks_calls(
         asked(before, row0, q) && asks(q, w, at) && walk_on(q, of) ==> {
             &&& goes_on(before, after)
             &&& row1 == row0
-            &&& had_room(before, after) ==> forall|k: int|
+            &&& ready(q, before, after) ==> forall|k: int|
                 0 <= k < of.len() ==> means_call(#[trigger] made[k], q, w, at, of[k])
         }
 }
@@ -623,13 +624,13 @@ proof fn lemma_one_call(
     ensures
         goes_on(k1, k2),
         row2 == row1,
-        had_room(k1, k2) ==> means_call(one, q, w, at, e),
+        ready(q, k1, k2) ==> means_call(one, q, w, at, e),
 {
     assert(goes_on(k1, km) && rowm == row1);
     assert(asked(km, rowm, q));
     assert(goes_on(km, k2) && row2 == rowm);
-    if had_room(k1, k2) {
-        assert(had_room(k1, km) && had_room(km, k2));
+    if ready(q, k1, k2) {
+        assert(ready(q, k1, km) && ready(q, km, k2));
     }
 }
 
@@ -665,7 +666,7 @@ pub(in crate::kql) proof fn lemma_one_more_call(
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
         asked(k, row0, q) && asks(q, w, at) && walk_on(q, more) implies goes_on(k, k2) && row2
-        == row0 && (had_room(k, k2) ==> forall|n: int|
+        == row0 && (ready(q, k, k2) ==> forall|n: int|
         0 <= n < more.len() ==> means_call(#[trigger] all[n], q, w, at, more[n])) by {
         assert forall|n: int| 0 <= n < i implies walks_on(q, #[trigger] of.take(i)[n]) by {
             assert(more[n] == of.take(i)[n]);
@@ -674,8 +675,8 @@ pub(in crate::kql) proof fn lemma_one_more_call(
         assert(goes_on(k, k1) && row1 == row0);
         assert(asked(k1, row1, q));
         lemma_one_call(k1, row1, km, rowm, k2, row2, of[i], one, q, w, at);
-        if had_room(k, k2) {
-            assert(had_room(k, k1) && had_room(k1, k2));
+        if ready(q, k, k2) {
+            assert(ready(q, k, k1) && ready(q, k1, k2));
             assert forall|n: int| 0 <= n < more.len() implies means_call(
                 #[trigger] all[n],
                 q,
@@ -816,6 +817,7 @@ pub(super) proof fn lemma_calls_mean(
 {
     let one = on_row(q, t, row);
     lemma_fits(q, t, row);
+    lemma_given_here(k.given@, t.given, q, row);
     assert(asked(k, row0, one));
     assert(asks(one, w, here));
     assert forall|n: int| 0 <= n < values_in(aggs).len() implies walks_on(

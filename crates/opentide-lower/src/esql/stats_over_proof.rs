@@ -1482,7 +1482,11 @@ proof fn lemma_field_over(
     let read_rows = members.filter(
         |r: Record|
             match alone.only {
-                Some(condition) => super::stages::reads_only(asked(t, kc, r), alone.is_filter, condition),
+                Some(condition) => super::stages::reads_only(
+                    asked(t, kc, r),
+                    alone.is_filter,
+                    condition,
+                ),
                 None => true,
             },
     );

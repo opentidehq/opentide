@@ -1285,7 +1285,11 @@ proof fn lemma_agg_reads(
         records == members.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
         forall|r: Record| #[trigger]
             keep(r) == match of.gives@[i].only {
-                Some(c) => reads_only(asked(t, rows_cols(t, cols, of), r), of.gives@[i].is_filter, c),
+                Some(c) => reads_only(
+                    asked(t, rows_cols(t, cols, of), r),
+                    of.gives@[i].is_filter,
+                    c,
+                ),
                 None => true,
             },
     ensures

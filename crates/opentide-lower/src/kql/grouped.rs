@@ -48,7 +48,7 @@ use super::staged::{
     reads_table, runs, sees, stands, walks_stage,
 };
 use super::tabular::asks::Which;
-use super::tree::{Argument, Call, Does, Expr, Gives, Item, Says, Stage};
+use super::tree::{Argument, Call, Does, Expr, Gives, Item, Name, Says, Stage};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
 use crate::form::{Agg, Constant, Predicate, Term, Value as _};
@@ -93,21 +93,31 @@ pub(in crate::kql) open spec fn names_first(name: Text) -> bool {
         == "todouble"@ || name == "tobool"@ || name == "todatetime"@ || name == "totimespan"@
 }
 
-/// The column that an argument is, by its name.
+/// The column that an argument is, by its name. Kusto names no column after a `let` or a
+/// parameter, so a name that could stand for one is none.
 pub(in crate::kql) open spec fn argument_column(a: Argument) -> Option<Text> {
     match a {
         Argument::Of(e) => match e.says {
-            Says::Name(n) => Some(n.text@),
+            Says::Name(n) => plain_name(n),
             _ => None,
         },
         _ => None,
     }
 }
 
+/// A name that stands for nothing but a column.
+pub(in crate::kql) open spec fn plain_name(n: Name) -> Option<Text> {
+    if n.stands is Nothing {
+        Some(n.text@)
+    } else {
+        None
+    }
+}
+
 /// The name of an expression that is a name, or such a call of one.
 pub(in crate::kql) open spec fn own_name(e: Expr) -> Option<Text> {
     match e.says {
-        Says::Name(n) => Some(n.text@),
+        Says::Name(n) => plain_name(n),
         Says::Call(c) => if names_first(c.name@) && c.args@.len() > 0 {
             argument_column(c.args@[0])
         } else {

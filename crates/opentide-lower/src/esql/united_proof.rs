@@ -159,7 +159,8 @@ pub(super) proof fn lemma_one_type(parts: Seq<Flow>, rows: Table)
     let same = parts.map_values(|p: Flow| emptied(p, names));
     assert forall|i: int| 0 <= i < parts.len() implies #[trigger] same[i] == parts[i] by {
         let rows = emptied(parts[i], names).rows;
-        assert forall|k: int| 0 <= k < rows.len() implies #[trigger] rows[k] == parts[i].rows[k] by {
+        assert forall|k: int| 0 <= k < rows.len() implies #[trigger] rows[k]
+            == parts[i].rows[k] by {
             lemma_all_stay(parts[i].rows[k].row, elsewhere(parts[i].cols, names));
         }
         assert(rows =~= parts[i].rows);

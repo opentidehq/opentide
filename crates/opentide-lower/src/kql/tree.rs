@@ -411,6 +411,19 @@ pub(super) struct Call {
     pub(super) reach: Reach,
 }
 
+impl Call {
+    /// That of a function by its name alone.
+    pub(super) fn bare(name: &str, at: ByteSpan, stands: &Stands) -> Self {
+        Self {
+            at,
+            name: name.to_owned(),
+            stands: stands.clone(),
+            args: Vec::new(),
+            reach: Reach::default(),
+        }
+    }
+}
+
 /// An argument.
 #[verus_verify]
 pub(super) enum Argument {

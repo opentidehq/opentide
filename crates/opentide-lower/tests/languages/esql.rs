@@ -367,7 +367,11 @@ fn a_series_that_is_aggregated_keeps_more_rows() {
         let made = lower(query, Context { limit }).expect("it parses");
         let module: serde_json::Value = serde_json::from_str(&made.module.write()).expect("JSON");
         let main = &module["plans"]["main"];
-        let keep = if main["node"] == "keep" { main } else { &main["input"] };
+        let keep = if main["node"] == "keep" {
+            main
+        } else {
+            &main["input"]
+        };
         keep["n"]["value"].as_u64()
     };
     for (query, limit, rows) in [

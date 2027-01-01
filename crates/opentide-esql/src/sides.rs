@@ -4,6 +4,9 @@
 //! other side is. So there it matters which two sides the engine works out at a time, and
 //! which it drops first: a repeated side, one that another holds, `true` in an `AND` and
 //! `false` in an `OR` (`BooleanSimplification.java`). Measured on Elasticsearch 9.5.6.
+//!
+//! Verus: out of scope (rule 5): which sides go, and how the rest is put together, mirrors
+//! Elasticsearch's optimizer
 
 use std::cmp::Ordering;
 
@@ -631,15 +634,21 @@ mod tests {
             (chain(false, &[1, 7, 8]), false, "((1 | 7) | 8)"),
             // Two are one `IN`, which comes last.
             (chain(false, &[1, 7, 8, 2]), false, "((7 | 8) | [1 | 2])"),
-            // The innermost two first, and then `8` is left where it is.
-            (chain(false, &[1, 2, 7, 8]), false, "((7 | [1 | 2]) | 8)"),
+            // The innermost two first, which leaves one test of the column.
+            (chain(false, &[1, 2, 7, 8]), false, "(([1 | 2] | 7) | 8)"),
             // `n == 2` adds nothing to `n > 1`, and takes nothing from it in an `AND`.
             (chain(false, &[2, 7, 4]), false, "(7 | [4 | 2])"),
             (chain(true, &[2, 7, 4]), false, "(7 & [2 & 4])"),
             (chain(true, &[1, 7, 5]), false, "((11 & 7) & 5)"),
             (chain(false, &[7, 6, 8]), false, "((7 | 6) | 8)"),
             (chain(false, &[7, 6, 7]), true, "7"),
-            (Sides::Not(Box::new(chain(true, &[7, 6, 7]))), true, "!6"),
+            // Where nothing else changes, the null is the translation's to leave out.
+            (
+                Sides::Not(Box::new(chain(true, &[7, 6, 8]))),
+                true,
+                "!((7 & 6) & 8)",
+            ),
+            (Sides::Not(Box::new(chain(true, &[1, 5]))), true, "!11"),
             (
                 Sides::Not(Box::new(Sides::Not(Box::new(one(7))))),
                 false,
