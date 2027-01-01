@@ -96,6 +96,22 @@ enum Part {
     DatadogApi,
 }
 
+impl Part {
+    /// The `setup` keys this part reads.
+    fn settings(self) -> Vec<&'static str> {
+        match self {
+            Self::Address(name)
+            | Self::Name(name, _)
+            | Self::Scope(name)
+            | Self::Customer(name)
+            | Self::Directory(name)
+            | Self::Login(name) => vec![name],
+            Self::ExabeamApi => vec!["region", "api_url"],
+            Self::DatadogApi => vec!["site", "api_url"],
+        }
+    }
+}
+
 /// The parts of *platform*'s backend key. A platform added without one does
 /// not compile.
 fn key(platform: PlatformId) -> &'static [Part] {
@@ -156,6 +172,71 @@ pub fn release_peers(
 #[must_use]
 pub fn backend_peers(config: &Config, platform: &str, tenant: &str, env: Env<'_>) -> Vec<Peer> {
     peers(config, platform, tenant, Holds::Rules, env, |_| true)
+}
+
+/// A tenant of another configuration that is, or may be, of the backend asked
+/// about ([`peers_of`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Across {
+    /// Its name and whether the two setups say so.
+    pub peer: Peer,
+    /// The variables either setup takes a part of the backend from that this
+    /// run does not set, by name, in order.
+    pub unset: Vec<String>,
+}
+
+/// The tenants of *platform* in *other*, the configuration of another
+/// workspace, that are, or may be, of one backend with *tenant* of *config*,
+/// those that certainly are first. The setups alone say so: a name the two
+/// share does not, and a variable this run does not set leaves it open, since
+/// each workspace's job may set it to its own. A plugin's platform names no
+/// key, so each of *other*'s tenants may be of the backend. Empty for a tenant
+/// *config* lacks.
+#[must_use]
+pub fn peers_of(
+    config: &Config,
+    platform: &str,
+    tenant: &str,
+    other: &Config,
+    env: Env<'_>,
+) -> Vec<Across> {
+    let key_of = PlatformKey::new(platform);
+    let Some(own) =
+        (plan::tenants(config, &key_of).iter()).find(|table| table.name.trim() == tenant.trim())
+    else {
+        return Vec::new();
+    };
+    let parts = PlatformId::parse(platform).map(key);
+    let mut peers: Vec<Across> = (plan::tenants(other, &key_of).iter())
+        .filter_map(|table| {
+            let mut unset = Vec::new();
+            let certain = match parts {
+                Some(parts) => {
+                    let certain = one_backend(parts.iter(), own, table, env)?;
+                    for name in parts.iter().flat_map(|part| part.settings()) {
+                        for side in [own, table] {
+                            if let Read::Unset(variable) = read(side, name, env)
+                                && !unset.contains(&variable)
+                            {
+                                unset.push(variable);
+                            }
+                        }
+                    }
+                    certain && unset.is_empty()
+                }
+                None => false,
+            };
+            Some(Across {
+                peer: Peer {
+                    tenant: table.name.clone(),
+                    certain,
+                },
+                unset,
+            })
+        })
+        .collect();
+    peers.sort_by_key(|across| !across.peer.certain);
+    peers
 }
 
 /// [`release_peers`], of the tenants *wanted* takes.

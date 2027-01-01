@@ -9,6 +9,7 @@ use super::Kql;
 use super::convert::{converted, whole_of};
 use super::scalar::{Expressed, Row};
 use super::tabular::asks::{Which, gives_type, most_of, plainly_made, rest_term};
+use super::tabular::field_of;
 use super::tabular::grouped::percent_title;
 use super::tree::{Argument, Call, Expr, Says};
 use super::types::{Type, order_of};
@@ -18,6 +19,7 @@ use crate::form::{
 };
 use crate::profile::Profile;
 use crate::words::{Dir, Method, Place, Truth};
+use std::collections::BTreeSet;
 
 /// The aggregates found in the expressions of a `summarize`.
 #[verus_verify]
@@ -116,7 +118,7 @@ impl Kql<'_> {
         // An argument the aggregate does not read would be left out.
         let most = match which {
             "count" => 1,
-            "dcount" | "make_list" | "make_set" | "percentile" | "arg_max" | "arg_min" => 2,
+            "dcount" | "make_list" | "make_set" | "percentile" => 2,
             _ => 1,
         };
         // An accuracy is a number or a name of one, and it is not lowered:
@@ -212,11 +214,6 @@ impl Kql<'_> {
                     gives_type(Which::Percentile, ty),
                 )
             }
-            ("arg_max" | "arg_min", Some((by, _))) => {
-                let of = args.get(1).map(|a| self.term(a, row));
-                let (of, ty) = of.unwrap_or_else(|| (by.again(), Type::Unknown));
-                (at_extreme(&column, which, by, of), read(&column), ty)
-            }
             _ => {
                 let made = self.unread_aggregate(call, row);
                 return (made, found);
@@ -248,181 +245,268 @@ impl Kql<'_> {
         Expressed::Value(Term::boxed(of), Type::Unknown)
     }
 
-    /// The columns an item gives: several, for `arg_max(t, a, b)`.
+    /// What `arg_max`, `arg_min` and `take_any` give of the row they pick, in turn, each under
+    /// the name that Kusto has for it. `None` for a call that it refuses.
+    ///
+    /// Beside a `*` a column is given once: `*` leaves out those before it and the `keys`, and a
+    /// column after it is one of its own, also where the table may have it and nobody knows. It
+    /// also leaves out a column whose name begins with `$`.
     // unproved(pending #5243)
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing the language writes here"
-    )]
+    pub(super) fn row_picked(
+        &mut self,
+        call: &Call,
+        keys: &[String],
+        row: &mut Row<'_>,
+    ) -> Option<Vec<Given>> {
+        let compares = is_compared(&call.name);
+        let star = call.args.iter().any(Argument::is_star);
+        let mut given: Vec<Given> = Vec::new();
+        let mut first = String::new();
+        // The columns that `*` leaves out, as they are given already or are keys.
+        let mut there: BTreeSet<String> = keys.iter().cloned().collect();
+        // Whether a `*` is before the argument, and gives columns that nobody can count.
+        let mut starred = false;
+        let mut uncounted = false;
+        for argument in &call.args {
+            if argument.is_star() {
+                if compares && given.is_empty() {
+                    return None;
+                }
+                // A second `*` gives nothing.
+                if starred {
+                    continue;
+                }
+                (starred, uncounted) = (true, row.open);
+                for (column, ty) in row.columns {
+                    if is_internal(column) || !there.insert(column.clone()) {
+                        continue;
+                    }
+                    given.push(Given {
+                        name: title_of(&call.name, Some(column), &first, given.len()),
+                        term: Term::field(column, None),
+                        ty: *ty,
+                        column: Some(column.clone()),
+                        is_placed: !uncounted,
+                    });
+                }
+                continue;
+            }
+            let (said, value) = match argument {
+                Argument::Of(value) => (None, value),
+                Argument::Named(said, Some(value), _) => (Some(said.clone()), value),
+                _ => return None,
+            };
+            let (term, ty) = self.term(value, row);
+            let is_first = compares && given.is_empty();
+            // Kusto orders no `guid`.
+            if is_first && ty == Type::Guid {
+                return None;
+            }
+            let column = column_of(value, (&term, ty), row).map(str::to_owned);
+            if let Some(column) = &column {
+                let is_there = !there.insert(column.clone()) || (uncounted && !is_internal(column));
+                if star && !is_first && is_there {
+                    continue;
+                }
+            }
+            let own = said.or_else(|| self.title(value, row));
+            // Its name is of its place, which nobody can tell.
+            if uncounted && own.is_none() {
+                return None;
+            }
+            if is_first {
+                first = own.clone().unwrap_or_default();
+            }
+            // The older name has no number for the one value it gives.
+            let name = if own.is_none() && call.name == "any" && call.args.len() == 1 {
+                "any_".to_owned()
+            } else {
+                title_of(&call.name, own.as_deref(), &first, given.len())
+            };
+            given.push(Given {
+                name,
+                term,
+                ty,
+                column,
+                is_placed: !uncounted,
+            });
+        }
+        // Of a table whose columns are not all known, `*` gives those that nobody names too.
+        let has_more = star && row.open;
+        Some(given).filter(|given| has_more || !given.is_empty())
+    }
+
+    /// The columns an item gives: several, for `arg_max(t, a, b)`. The `keys` are the columns
+    /// that the rows are grouped by, which a `*` leaves out.
+    // unproved(pending #5243)
     pub(super) fn several(
         &mut self,
         call: &Call,
-        skip: &[String],
+        keys: &[String],
         row: &mut Row<'_>,
     ) -> Option<Vec<(String, Term, Type)>> {
-        let name = call.name.as_str();
-        let star = call.args.iter().any(Argument::is_star);
-        let args: Vec<&Expr> = call
-            .args
-            .iter()
-            .filter(|a| !a.is_star())
-            .map(|a| match a {
-                Argument::Of(e) => Some(e),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
-        // `*` is every column but the keys and the one compared.
-        let mut others: Vec<(String, Type)> = Vec::new();
-        if star {
-            let by = args.first().and_then(|a| self.title(a, row));
-            others.extend(
-                row.columns
-                    .iter()
-                    .filter(|(n, _)| !skip.contains(n) && by.as_ref() != Some(n))
-                    .cloned(),
-            );
-        }
-        let (which, conditional) = plain(name);
-        // Before the aggregates are taken: a way out after that would lose them.
-        let none_compared = matches!(which, "arg_max" | "arg_min") && args.is_empty();
-        // Without a percentage there is no column, and what is read would be lost.
-        let no_column = which == "percentiles" && args.len() < 2;
-        if conditional || none_compared || no_column {
-            return None;
-        }
+        // An aggregate reads the rows, not another aggregate.
         let mut found = row.aggregates.take()?;
-        let mut out = Vec::new();
-        match which {
-            "arg_max" | "arg_min" => {
-                let (by, by_ty) = self.term(args.first()?, row);
-                let by = if which == "arg_min" {
-                    not_empty(by, by_ty)
-                } else {
-                    by
-                };
-                // The older names put what they compare in front of each column's.
-                let before = matches!(name, "argmax" | "argmin").then(|| {
-                    let title = args.first().and_then(|a| self.title(a, row));
-                    format!(
-                        "{}_{}",
-                        which.trim_start_matches("arg_"),
-                        title.unwrap_or_default()
-                    )
-                });
-                for (n, arg) in args.iter().enumerate() {
-                    let (of, ty) = self.term(arg, row);
-                    let title = self.title(arg, row).unwrap_or_else(|| {
-                        if n == 0 {
-                            format!("{}_", which.trim_start_matches("arg_"))
-                        } else {
-                            format!("Column{n}")
-                        }
-                    });
-                    let title = match &before {
-                        Some(before) if n == 0 => before.clone(),
-                        Some(before) => format!("{before}_{title}"),
-                        None => title,
-                    };
-                    let ty = if n == 0 { by_ty } else { ty };
-                    let column = format!("agg::{}", found.aggregates.len() + 1);
-                    let agg = at_extreme(&column, which, by.again(), of);
-                    found.aggregates.push(agg);
-                    out.push((title, never_absent(&column, ty, found.keyed), ty));
-                }
-                for (name, ty) in others {
-                    let column = format!("agg::{}", found.aggregates.len() + 1);
-                    let of = Term::field(&name, None);
-                    let name = match &before {
-                        Some(before) => format!("{before}_{name}"),
-                        None => name,
-                    };
-                    let agg = at_extreme(&column, which, by.again(), of);
-                    found.aggregates.push(agg);
-                    out.push((name, never_absent(&column, ty, found.keyed), ty));
-                }
-            }
-            "take_any" => {
-                // One value is any that is not null; several are of one row.
-                let row_of = |column: &str, of: Term| {
-                    let order = Choice::of(Order(Vec::new()));
-                    Aggregate::new(column, Agg::First(of, order))
-                        .with("skip_missing", boolean(false))
-                };
-                let alone = args.len() + others.len() == 1 && !star;
-                for (title, ty) in others {
-                    let column = format!("agg::{}", found.aggregates.len() + 1);
-                    let agg = row_of(&column, Term::field(&title, None));
-                    let title = if name == "any" {
-                        format!("any_{title}")
-                    } else {
-                        title
-                    };
-                    found.aggregates.push(agg);
-                    out.push((title, never_absent(&column, ty, found.keyed), ty));
-                }
-                for (n, arg) in args.iter().enumerate() {
-                    let (of, ty) = self.term(arg, row);
-                    let title = self.title(arg, row);
-                    let title = if name == "any" && (alone || title.is_some()) {
-                        format!("any_{}", title.unwrap_or_default())
-                    } else {
-                        title.unwrap_or_else(|| format!("any_arg{n}"))
-                    };
-                    let column = format!("agg::{}", found.aggregates.len() + 1);
-                    if alone {
-                        let agg = Agg::Any(not_empty(of, ty));
-                        found.aggregates.push(Aggregate::new(&column, agg));
-                        out.push((title, never_null(&column, ty), ty));
-                    } else {
-                        found.aggregates.push(row_of(&column, of));
-                        out.push((title, never_absent(&column, ty, found.keyed), ty));
-                    }
-                }
-            }
-            "percentiles" => {
-                let (of, ty) = self.term(args.first()?, row);
-                let (of, ty) = if ty.is_loose() {
-                    (self.converted(of, ty, Type::Real), Type::Real)
-                } else {
-                    (of, ty)
-                };
-                let title = args
-                    .first()
-                    .and_then(|a| self.title(a, row))
-                    .unwrap_or_default();
-                let ty = gives_type(Which::Percentile, ty);
-                for (arg, place) in args.iter().skip(1).zip(1..) {
-                    let p = self.term(arg, row).0;
-                    let written = percent_title(arg, place);
-                    let constant = p.as_constant();
-                    let Some((p, _)) = constant.filter(|(p, _)| is_a_percentage(p)) else {
-                        row.aggregates = Some(found);
-                        return None;
-                    };
-                    let column = format!("agg::{}", found.aggregates.len() + 1);
-                    let agg = Agg::Percentile(
-                        of.again(),
-                        crate::form::copy(p),
-                        Choice::of(Method::Nearest),
-                    );
-                    found
-                        .aggregates
-                        .push(Aggregate::new(&column, agg).estimate(None));
-                    out.push((
-                        format!("percentile_{title}_{written}"),
-                        Term::field(&column, None),
-                        ty,
-                    ));
-                }
-            }
-            _ => {
-                row.aggregates = Some(found);
-                return None;
-            }
-        }
+        let made = self.each_of(call, keys, row, &mut found);
         row.aggregates = Some(found);
+        made
+    }
+
+    /// The same, with the aggregates found so far.
+    // unproved(pending #5243)
+    fn each_of(
+        &mut self,
+        call: &Call,
+        keys: &[String],
+        row: &mut Row<'_>,
+        found: &mut Found,
+    ) -> Option<Vec<(String, Term, Type)>> {
+        if call.name == "percentiles" {
+            return self.percentiles(call, row, found);
+        }
+        let given = self.row_picked(call, keys, row)?;
+        let compares = is_compared(&call.name);
+        // One value is any that is not null; several are of one row.
+        if let [one] = given.as_slice()
+            && !compares
+            && !call.args.iter().any(Argument::is_star)
+        {
+            let column = format!("agg::{}", found.aggregates.len() + 1);
+            let agg = Agg::Any(not_empty(one.term.again(), one.ty));
+            found.aggregates.push(Aggregate::new(&column, agg));
+            return Some(vec![(
+                one.name.clone(),
+                never_null(&column, one.ty),
+                one.ty,
+            )]);
+        }
+        let mut out = Vec::new();
+        for one in &given {
+            // A row without the one compared is taken only where every row is without.
+            let order = if compares {
+                order_by(&call.name, &given[0])
+            } else {
+                Order(Vec::new())
+            };
+            let column = format!("agg::{}", found.aggregates.len() + 1);
+            let agg = Agg::First(one.term.again(), Choice::of(order));
+            let agg = Aggregate::new(&column, agg).with("skip_missing", boolean(false));
+            found.aggregates.push(agg);
+            let value = never_absent(&column, one.ty, found.keyed);
+            out.push((one.name.clone(), value, one.ty));
+        }
         Some(out)
     }
+
+    /// `percentiles(x, 50, 90)`: a column for each.
+    // unproved(pending #5243)
+    fn percentiles(
+        &mut self,
+        call: &Call,
+        row: &mut Row<'_>,
+        found: &mut Found,
+    ) -> Option<Vec<(String, Term, Type)>> {
+        // Without a percentage there is no column, and what is read would be lost.
+        let (first, percents) = call.args.split_first().filter(|(_, p)| !p.is_empty())?;
+        let (said, first) = match first {
+            Argument::Of(first) => (None, first),
+            Argument::Named(said, Some(first), _) => (Some(said.clone()), first),
+            _ => return None,
+        };
+        let (of, ty) = self.term(first, row);
+        let (of, ty) = if ty.is_loose() {
+            (self.converted(of, ty, Type::Real), Type::Real)
+        } else {
+            (of, ty)
+        };
+        let title = said.or_else(|| self.title(first, row)).unwrap_or_default();
+        let ty = gives_type(Which::Percentile, ty);
+        let mut made = Vec::new();
+        for (arg, place) in percents.iter().zip(1..) {
+            let Argument::Of(arg) = arg else {
+                return None;
+            };
+            let p = self.term(arg, row).0;
+            let written = percent_title(arg, place);
+            let (p, _) = p.as_constant().filter(|(p, _)| is_a_percentage(p))?;
+            let agg = Agg::Percentile(
+                of.again(),
+                crate::form::copy(p),
+                Choice::of(Method::Nearest),
+            );
+            made.push((format!("percentile_{title}_{written}"), agg));
+        }
+        let mut out = Vec::new();
+        for (name, agg) in made {
+            let column = format!("agg::{}", found.aggregates.len() + 1);
+            found
+                .aggregates
+                .push(Aggregate::new(&column, agg).estimate(None));
+            out.push((name, Term::field(&column, None), ty));
+        }
+        Some(out)
+    }
+}
+
+/// A column that an aggregate gives of the row it picks.
+pub(super) struct Given {
+    pub(super) name: String,
+    pub(super) term: Term,
+    pub(super) ty: Type,
+    /// The column of the row that it is, if it is one.
+    pub(super) column: Option<String>,
+    /// Whether its place is known: no `*` over columns that are not all known is before it.
+    pub(super) is_placed: bool,
+}
+
+/// Whether a column is one of the engine's own, which `*` leaves out.
+fn is_internal(column: &str) -> bool {
+    column.starts_with('$')
+}
+
+/// Whether an aggregate picks a row by its first argument.
+fn is_compared(name: &str) -> bool {
+    matches!(plain(name).0, "arg_max" | "arg_min")
+}
+
+/// The column of the row that an expression is, if it is one: `tolong(b)` of a `long` is `b`, and
+/// `todouble(b)` is not.
+pub(super) fn column_of<'t>(
+    of: &Expr,
+    (term, ty): (&'t Term, Type),
+    row: &Row<'_>,
+) -> Option<&'t str> {
+    field_of(term).filter(|name| matches!(of.says, Says::Name(_)) || row.find(name) == Some(ty))
+}
+
+/// The name of the column at this place of such an aggregate: the argument's `own`, or one by
+/// its place. `first` is the name of what is compared. The older names stand before each.
+fn title_of(call: &str, own: Option<&str>, first: &str, place: usize) -> String {
+    let (which, older) = (plain(call).0, matches!(call, "argmax" | "argmin" | "any"));
+    let numbered = format!("arg{place}");
+    if which == "take_any" {
+        return match own {
+            Some(own) if !older => own.to_owned(),
+            _ => format!("any_{}", own.unwrap_or(&numbered)),
+        };
+    }
+    let most = which.trim_start_matches("arg_");
+    match own {
+        Some(own) if !older => own.to_owned(),
+        _ if place == 0 => format!("{most}_{first}"),
+        _ => format!("{most}_{first}_{}", own.unwrap_or(&numbered)),
+    }
+}
+
+/// The order that puts the row first which `arg_max` or `arg_min` picks: by what it compares, a
+/// row without that one last.
+pub(super) fn order_by(name: &str, of: &Given) -> Order {
+    let (by, dir) = if plain(name).0 == "arg_min" {
+        (not_empty(of.term.again(), of.ty), Dir::Asc)
+    } else {
+        (of.term.again(), Dir::Desc)
+    };
+    Order(vec![(by, Choice::of(dir), Choice::of(Place::Last))])
 }
 
 /// Any aggregate of a value but for those that count, as an aggregate under this name,
@@ -457,6 +541,14 @@ pub(super) fn made_of(
         Which::Any => {
             let agg = Aggregate::new(column, Agg::Any(not_empty(term, ty)));
             (agg, never_null(column, ty), ty)
+        }
+        // Kusto refuses it: it orders no `guid`.
+        Which::Min | Which::Max if ty == Type::Guid => {
+            let least = which == Which::Min;
+            let name = if least { "min" } else { "max" };
+            let of = Boxed::new(name, Why::Unsupported, vec![BoxArgument::Of(term)]);
+            let of = if least { Agg::Min } else { Agg::Max }(Term::boxed(of));
+            (Aggregate::new(column, of), read, Type::Unknown)
         }
         Which::Min => {
             let agg = Aggregate::new(column, Agg::Min(not_empty(term, ty)));
@@ -543,18 +635,6 @@ pub(super) fn not_empty(of: Term, ty: Type) -> Term {
     }
     let empty = Predicate::test(of.again(), Op::Eq(None), vec![Term::text("")], Truth::True);
     Term::choose(vec![(Predicate::not(empty), of)], None)
-}
-
-/// The value of the row where another is the greatest, or the least. A row
-/// without that one is taken only where every row is without.
-fn at_extreme(column: &str, which: &str, by: Term, of: Term) -> Aggregate {
-    let dir = if which == "arg_max" {
-        Dir::Desc
-    } else {
-        Dir::Asc
-    };
-    let order = Order(vec![(by, Choice::of(dir), Choice::of(Place::Last))]);
-    Aggregate::new(column, Agg::First(of, Choice::of(order))).with("skip_missing", boolean(false))
 }
 
 /// How far a `dcount` is usually off, in percent, by its accuracy.

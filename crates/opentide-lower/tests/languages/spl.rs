@@ -1026,3 +1026,28 @@ fn a_function_with_nothing_in_its_parentheses_is_not_the_one_without() {
     let of = module("index=main | stats count");
     assert!(!of.contains(r#""box""#), "{of}");
 }
+
+/// `makemv` of a list that an earlier command put together with something else
+/// than a line feed cuts other values than the list's, so it is a box.
+#[test]
+fn makemv_of_a_joined_list_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write().contains("\"unsupported\"")
+    };
+    for query in [
+        "index=a | stats values(x) as x by h | makemv delim=\",\" x",
+        "index=a | eventstats list(x) as x by h | makemv x",
+        "index=a | makemv delim=\",\" x | rename x as y | makemv y",
+        "index=a | makemv delim=\",\" x | table x | makemv x",
+    ] {
+        assert!(boxed(query), "{query}");
+    }
+    for query in [
+        "index=a | makemv delim=\",\" x",
+        "index=a | makemv delim=\",\" x | eval x=x | makemv x",
+        "index=a | stats values(x) as x by h | makemv delim=\",\" y",
+    ] {
+        assert!(!boxed(query), "{query}");
+    }
+}

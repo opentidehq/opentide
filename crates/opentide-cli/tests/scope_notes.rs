@@ -347,3 +347,60 @@ fn lint_changed_before_the_first_commit_says_no_file_has_changed() {
         )
     );
 }
+
+/// A HEAD that does not read fails every run that reads the changes, and none
+/// that reads every file.
+#[test]
+fn a_run_of_the_changes_fails_on_a_checkout_that_cannot_be_read() {
+    let emptied = repository();
+    let objects = emptied.root.join(".git/objects");
+    std::fs::remove_dir_all(&objects).unwrap();
+    std::fs::create_dir(&objects).unwrap();
+    let sha256 = tempfile::tempdir().unwrap();
+    let other = dunce::canonicalize(sha256.path()).unwrap();
+    write(
+        &other,
+        ".opentide/configurations/platforms/sysdig.toml",
+        SYSDIG,
+    );
+    write(&other, "objects/rules/r.yaml", &rule(KEPT, "proc.name = x"));
+    git(&other, &["init", "-q", "--object-format=sha256"]);
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-q", "-m", "base"]);
+    for (ws, says) in [
+        (&emptied.root, "HEAD names no commit that can be read"),
+        (&other, "SHA-256"),
+    ] {
+        for command in [
+            vec!["lint", "--changed"],
+            vec!["validate", "query", "--changed"],
+            vec![
+                "validate",
+                "query",
+                "--live",
+                "--changed",
+                "--platform",
+                "splunk",
+            ],
+            vec!["backtest", "--changed"],
+            vec!["deploy", "--dry-run", "--strategy", "PREVIEW"],
+            vec!["deploy", "--strategy", "PREVIEW"],
+        ] {
+            let ran = opentide(ws, &command, &[]);
+            assert_ne!(ran.exit_code, 0, "{command:?}: {}", ran.all());
+            assert!(ran.all().contains(says), "{command:?}: {}", ran.all());
+        }
+    }
+    for command in [
+        vec!["lint"],
+        vec!["validate"],
+        vec!["deploy", "--dry-run", "--strategy", "PREVIEW", "--all"],
+    ] {
+        let ran = opentide(&other, &command, &[]);
+        assert!(!ran.all().contains("SHA-256"), "{command:?}: {}", ran.all());
+        // The rules here are short of fields `validate` requires.
+        if command != ["validate"] {
+            assert_eq!(ran.exit_code, 0, "{command:?}: {}", ran.all());
+        }
+    }
+}

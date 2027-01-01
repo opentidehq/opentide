@@ -36,7 +36,7 @@ use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::scanned::{all_scannable, token_blind};
 #[cfg(verus_keep_ghost)]
-use crate::kql::sure::takes_typed;
+use crate::kql::sure::{guesses_nothing, takes_typed};
 #[cfg(verus_keep_ghost)]
 use crate::kql::tabular::parse_typed::{
     lemma_shaped, lemma_token_texts, lemma_typed_not_texts, of_shape, shape_of,
@@ -45,7 +45,7 @@ use crate::kql::tree::{Expr, Parse, Piece};
 use crate::kql::types::{Table, Type};
 use crate::kql::{Kql, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{plainly, says};
+use crate::made::{plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::may_be;
 #[cfg(verus_keep_ghost)]
@@ -427,7 +427,10 @@ pub(super) fn marked() -> Predicate {
 }
 
 /// What is not certain of a row: whether it has a match, or what one of its columns gets.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        forall|x: means_as::Term| #[trigger] says_term(r.formal(), x) ==> x is Opaque,
+)]
 pub(super) fn boxed(stage: &Parse, written: &Written, text: &Term, column: Option<&str>) -> Term {
     let name = if stage.only { "parse-where" } else { "parse" };
     let mut args = vec![
@@ -569,7 +572,8 @@ impl Kql<'_> {
                 && names_texts(of.columns@, parts) ==> tests_fit(parts, *text, r.0) && sets_taken(r.1@, parts, *text, named(parts).len() as int),
             token_blind() && takes_typed(stage.parts@, stage.relaxed) && 0 < stage.parts@.len() < i64::MAX
                 && names_texts(of.columns@, stage.parts@) ==> tests_fit(stage.parts@, *text, r.0)
-                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text),
+                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text)
+                && guesses_nothing(stage.parts@, *text, (r.0, r.1@)),
     )]
     fn columns_of(
         &self,

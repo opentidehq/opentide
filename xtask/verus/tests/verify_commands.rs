@@ -458,6 +458,102 @@ fn a_run_with_no_timing_report_exits_2() {
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
 }
 
+/// What Verus says of a quantifier in `krate` whose trigger it chose itself, as it prints it.
+fn chosen(krate: &str) -> String {
+    format!(
+        "note: automatically chose triggers for this expression:\n   \
+         --> crates/{krate}/src/a.rs:912:9\n    |\n912 |  forall|m: int| ok(v[m])\n    |  \
+         ^^^^^^\n\n"
+    )
+}
+
+/// Gives the copied pin's `[warnings.left]` the one crate `name` at `left`, and `enforce`.
+fn warnings_left(fake: &Fake, enforce: bool, name: &str, left: usize) {
+    let path = fake.dir.join("root/xtask/verus.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut table: toml::Table = toml::from_str(&text).unwrap();
+    let mut warnings = toml::Table::new();
+    warnings.insert("enforce".to_owned(), enforce.into());
+    let left = i64::try_from(left).unwrap();
+    warnings.insert(
+        "left".to_owned(),
+        toml::Table::from_iter([(name.to_owned(), left.into())]).into(),
+    );
+    table.insert("warnings".to_owned(), warnings.into());
+    std::fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+}
+
+#[test]
+fn a_warning_in_a_crate_that_has_none_fails_the_run_and_is_printed_once() {
+    let fake = Fake::new("warned");
+    fake.report(&[("opentide-spec", 2.5)]);
+    fake.counts(&[("opentide-spec", 1_200_000)]);
+    let said = chosen("opentide-spec");
+    fake.set("verus-says", &format!("{said}{said}"));
+    let output = fake.run(&["-p", "opentide-spec"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains(
+            "verify: opentide-spec has 1 place with a warning, and may have none: change the code \
+             rather than allow it (.agents/skills/verus/SKILL.md, section 3)\n  \
+             crates/opentide-spec/src/a.rs:912:9: automatically chose triggers"
+        ),
+        "{}",
+        text(&output)
+    );
+    let shown = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(shown.matches("912 |  forall").count(), 1, "{shown}");
+    assert!(shown.contains(&said), "as Verus printed it: {shown}");
+
+    // A mutant's proof is asked only whether it holds.
+    let output = fake.run(&["-p", "opentide-spec", "--allow-warnings"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(text(&output).contains("has 1 place with a warning"));
+
+    // A proof that fails is the verdict, whatever else is said.
+    fake.set("verus-status", "101");
+    let error = "error: could not compile `opentide-spec` (lib) due to 1 previous error\n";
+    fake.set("verus-says", &format!("{said}{error}"));
+    for args in [
+        &["-p", "opentide-spec"][..],
+        &["-p", "opentide-spec", "--allow-warnings"],
+    ] {
+        let output = fake.run(args);
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(text(&output).contains("verify: opentide-spec: FAILED in "));
+    }
+}
+
+#[test]
+fn a_crate_with_a_number_of_warnings_is_held_to_it_once_that_is_enforced() {
+    let fake = Fake::new("warnings-left");
+    fake.report(&[(SPLIT, 2.5)]);
+    fake.counts(&[(SPLIT, 1_200_000)]);
+    fake.set("verus-says", &chosen(SPLIT));
+    // (enforced, its number, the arguments, the exit status): a part prints only some of them.
+    let whole = &["-p", SPLIT][..];
+    let part = &["-p", SPLIT, "--part", "1"][..];
+    for (enforce, left, args, code) in [
+        (true, 1, whole, 0),
+        (true, 2, whole, 1),
+        (true, 2, part, 0),
+        (false, 2, whole, 0),
+    ] {
+        warnings_left(&fake, enforce, SPLIT, left);
+        let output = fake.run(args);
+        let printed = text(&output);
+        assert_eq!(output.status.code(), Some(code), "{left}: {printed}");
+        assert!(
+            printed.contains(&format!("[warnings.left] has {left}")),
+            "{printed}"
+        );
+    }
+    warnings_left(&fake, false, SPLIT, 0);
+    let output = fake.run(&["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("gives opentide-lower 0: remove the line"));
+}
+
 /// A crate that xtask/verus.toml splits, and what `--part 1` of it proves (this workspace's own).
 const SPLIT: &str = "opentide-lower";
 

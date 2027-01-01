@@ -1207,6 +1207,52 @@ fn an_invalid_backtest_toml_is_exit_two() {
     assert_eq!(list(&report, "diagnostics").len(), 1);
 }
 
+/// A `deployment.toml` that does not read stops every run with exit 2 before
+/// a rule is routed, rather than leave each block unrouted and pass (#5408).
+#[test]
+fn an_invalid_deployment_toml_is_exit_two() {
+    const BROKEN: &str = "[[statuses]]\nname = 5\n";
+    const FILE: &str = ".opentide/configurations/deployment.toml";
+    let rules = [("a", rule(1, &sentinel_block("PRODUCTION", "")))];
+    let refused = |report: &opentide_cli::commands::Report, from: &str| {
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        assert_eq!(failure_code(report), "schema_validation");
+        let message = &report.outcome.failure.as_ref().unwrap().message;
+        assert!(
+            message.starts_with(from) && message.contains("statuses.0.name: expected a string"),
+            "{message}"
+        );
+    };
+    let ws = workspace(&rules);
+    write(ws.path(), FILE, BROKEN);
+    let calibrate = Args {
+        calibrate: true,
+        ..all()
+    };
+    for args in [all(), calibrate] {
+        refused(
+            &run_at(ws.path(), &args, NOW),
+            "deployment.toml is invalid: ",
+        );
+    }
+    refused(&plan(ws.path(), &all()), "deployment.toml is invalid: ");
+    // `--changed` reads the base commit's file, which a change cannot correct.
+    let ws = workspace(&rules);
+    write(ws.path(), FILE, BROKEN);
+    pushed(ws.path(), |ws| {
+        write(ws, FILE, UNIVERSAL);
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("STAGING", "")),
+        );
+    });
+    refused(
+        &plan(ws.path(), &changed()),
+        "the base commit's configuration",
+    );
+}
+
 /// A warning-level finding (an expired exception) does not stop the run.
 #[test]
 fn a_warning_does_not_stop_the_run() {

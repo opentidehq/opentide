@@ -478,6 +478,43 @@ fn a_typo_in_the_strategy_is_the_commands_usage_error_and_writes_no_summary() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+/// An unset CI variable: `--strategy "$STRATEGY"` is no flag at all.
+#[test]
+fn a_strategy_that_names_none_is_the_missing_flag() {
+    let ws = workspace();
+    for value in ["", ",", " , "] {
+        for dry_run in [&["--dry-run"][..], &[]] {
+            let mut args = vec!["--json", "deploy", "--strategy", value, "--all"];
+            args.extend_from_slice(dry_run);
+            let ran = deploy(&ws, &args, &[]);
+            assert_eq!(ran.exit_code, 2, "{args:?}: {}", ran.stdout);
+            let document = Json::parse(&ran.stdout).unwrap();
+            let failure = document.get("failure").unwrap();
+            assert_eq!(
+                failure.get("code"),
+                Some(&Json::str("usage_missing_option")),
+                "{args:?}"
+            );
+            assert_eq!(failure.get("argument"), Some(&Json::str("--strategy")));
+        }
+    }
+    for command in [
+        &["validate", "query", "--live", "--platform", "splunk"][..],
+        &["drift"],
+    ] {
+        let mut args = command.to_vec();
+        args.extend(["--strategy", ""]);
+        let ran = deploy(&ws, &args, &[]);
+        assert_eq!(ran.exit_code, 2, "{args:?}: {}{}", ran.stdout, ran.stderr);
+        assert!(
+            ran.stderr.contains("--strategy"),
+            "{args:?}: {}",
+            ran.stderr
+        );
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 #[test]
 fn all_with_a_selection_is_refused_before_the_run() {
     let ws = workspace();
