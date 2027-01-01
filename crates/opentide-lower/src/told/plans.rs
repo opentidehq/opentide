@@ -162,6 +162,23 @@ pub open spec fn has_most(more: Names, of: Names) -> bool {
     &&& forall|i: int| 0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
 }
 
+/// A plan that refers to a name is a reference to it.
+pub proof fn lemma_a_ref(r: formal::Json, name: Text, p: means::Plan)
+    requires
+        refers(r, name),
+        says_plan(r, p),
+    ensures
+        p matches means::Plan::Ref { plan } && plan == name,
+{
+    assert("plan"@ != "node"@) by {
+        reveal_strlit("node");
+        reveal_strlit("plan");
+    }
+    lemma_node(r, "ref"@, seq![("plan"@, formal::Json::Str(name))]);
+    assert(seq![("plan"@, formal::Json::Str(name))][0].0 == "plan"@);
+    lemma_ref_says(r, p);
+}
+
 /// Names for more plans change nothing of what a plan gives.
 pub proof fn lemma_more_names(
     j: formal::Json,
