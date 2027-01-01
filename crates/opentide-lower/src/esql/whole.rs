@@ -31,47 +31,102 @@ use vstd::prelude::*;
 
 use super::Context;
 #[cfg(verus_keep_ghost)]
+use super::among_proof::tests_casing;
+#[cfg(verus_keep_ghost)]
+use super::asked_proof::{filled_columns, readable};
+#[cfg(verus_keep_ghost)]
 use super::asked_proof::{other_step, sample_step, sets_columns};
 #[cfg(verus_keep_ghost)]
 use super::chained_proof::{lemma_some_order, stood};
 #[cfg(verus_keep_ghost)]
 use super::columns::stages_clauses;
 #[cfg(verus_keep_ghost)]
+use super::columns::{now_names, says_all};
+#[cfg(verus_keep_ghost)]
+use super::columns_proof::texts_in;
+#[cfg(verus_keep_ghost)]
 use super::columns_proof::{project_step, standing, tidy};
 #[cfg(verus_keep_ghost)]
 use super::evaluated_proof::chained;
+#[cfg(verus_keep_ghost)]
+use super::evaluated_proof::{cols_at, named_by};
 use super::expr::Lower;
+#[cfg(verus_keep_ghost)]
+use super::fits::written_only;
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    agrees_case_types, agrees_chain_types, agrees_list_types, agrees_truncation, all_proved,
+    proved, typed,
+};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, whole_literal};
 #[cfg(verus_keep_ghost)]
+use super::fits_call::agrees_call_types;
+#[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
+use super::meaning::{self, Columns, column_name};
+#[cfg(verus_keep_ghost)]
 use super::renamed_proof::rename_step;
+#[cfg(verus_keep_ghost)]
+use super::renamed_proof::{all_there, renamed_from};
 use super::sorted::Pipe;
+#[cfg(verus_keep_ghost)]
+use super::sorted::is_limit_by;
 #[cfg(verus_keep_ghost)]
 use super::sorted::{is_limit, last_cut};
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, at_most_rows, first_step, lemma_limit_number, turned};
 #[cfg(verus_keep_ghost)]
+use super::sorted_proof::{allowed, in_turn, unsorted};
+#[cfg(verus_keep_ghost)]
 use super::sorts_proof::mixed_step;
+#[cfg(verus_keep_ghost)]
+use super::sources_proof::{from_columns, from_may, metadata_of, reads_well};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then, where_step};
 #[cfg(verus_keep_ghost)]
+use super::staged::{covers, gives_so, is_read, row_covered, rows_covered};
+#[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, limited_by, picks, renamed_by};
 #[cfg(verus_keep_ghost)]
+use super::stages::{
+    all_named, all_read, closed, given_columns, given_fields, key_columns, last_named, matched_by,
+    piece_texts, title,
+};
+#[cfg(verus_keep_ghost)]
+use super::stats_named;
+#[cfg(verus_keep_ghost)]
 use super::stats_over_proof::over_step;
+#[cfg(verus_keep_ghost)]
+use super::stats_over_proof::told_of;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::stats_step;
 #[cfg(verus_keep_ghost)]
 use super::steps::{
     Been, Way, all_ready, begins, first_most, has_been, has_grown, is_begun, is_for, is_sayable,
-    is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, starts, stirred,
+    is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, pinned, starts,
+    stirred,
 };
 #[cfg(verus_keep_ghost)]
+use super::steps::{cols_go, is_ready, source_of};
+#[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
+#[cfg(verus_keep_ghost)]
+use super::unsorted_proof::events_mind_no_sort;
 use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::says_plan;
+#[cfg(verus_keep_ghost)]
+use opentide_esql::reading::{Kind, Source};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 
 verus! {
 
@@ -475,6 +530,7 @@ pub(super) open spec fn answers(
         all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> {
             let h = How { t, named: now.s.named() };
             &&& is_steady(now, turns)
+            &&& pinned(t, first, of, been, n, cols_of(now.env))
             &&& gives(
                 r,
                 h,
@@ -531,6 +587,7 @@ impl Lower<'_> {
                     all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) implies {
                     let h = How { t, named: self.s.named() };
                             &&& is_steady(*self, had.turns())
+                    &&& pinned(t, first, of, been, n, cols_of(self.env))
                     &&& gives(
                         r.formal(), h, cols_of(self.env), is_serial(of, n as int),
                         turned(had.turns(), then(led_by(begins(t, of, been), t, of.steps@, been, n), first_step(cut))),
@@ -559,3 +616,611 @@ impl Lower<'_> {
         r
     }
 }
+
+verus! {
+
+// No choice of `been` empties the theorem -------------------------------------------------
+/// Whether `_ignored` is a column the query knows after its first `k` commands, by the text
+/// and the commands alone.
+spec fn ignored_after(text: Seq<char>, of: Pipeline, k: nat) -> bool
+    decreases k,
+{
+    let (t, name) = (told_of(text), "_ignored"@);
+    if k <= 1 {
+        match of.steps@[0].does {
+            Does::Row(fields) => exists|m: int|
+                0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name,
+            _ => metadata_of(source_of(of).metadata@).contains(name),
+        }
+    } else {
+        let had = ignored_after(text, of, (k - 1) as nat);
+        match of.steps@[k - 1].does {
+            Does::Eval(fields) => had || exists|m: int|
+                0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name,
+            Does::Keep(patterns) => piece_texts(patterns@).contains(seq![name]) || had
+                && matched_by(piece_texts(patterns@), name),
+            Does::Drop(patterns) => had && !matched_by(piece_texts(patterns@), name),
+            Does::Rename(clauses) => now_names(stages_clauses(clauses@)).contains(name)
+                || renamed_from(stages_clauses(clauses@), name) is Some && had,
+            Does::Expand(e) => had || column_name(e)->0 == name,
+            Does::Other(o) => had || sets_columns(o) && texts_in(o.sets->0@).contains(name),
+            Does::Stats(stats) => titled(t, stats.by@, name) || titled(t, stats.gives@, name),
+            _ => had,
+        }
+    }
+}
+
+/// Whether the query may have columns it does not know after its first `k` commands.
+spec fn open_after(of: Pipeline, k: nat) -> bool
+    decreases k,
+{
+    if k <= 1 {
+        !(of.steps@[0].does is Row)
+    } else {
+        let had = open_after(of, (k - 1) as nat);
+        match of.steps@[k - 1].does {
+            Does::Keep(patterns) => had && exists|i: int|
+                0 <= i < patterns@.len() && (#[trigger] piece_texts(patterns@)[i]).len() > 1,
+            Does::Stats(_) => false,
+            _ => had,
+        }
+    }
+}
+
+/// [`is_sayable`] of command `i`, as a function of the text and the commands.
+spec fn sayable_by(text: Seq<char>, of: Pipeline, i: nat) -> bool {
+    let (ignored, open) = (ignored_after(text, of, i), open_after(of, i));
+    match of.steps@[i as int].does {
+        Does::Where(c) => (proved(c) || tests_casing(c)) && !ignored,
+        Does::Eval(_) | Does::Sort(_) => true,
+        Does::Keep(patterns) => all_read(patterns@) && (open ==> says_all(patterns@)),
+        Does::Drop(patterns) => all_read(patterns@) && (open ==> says_all(patterns@)),
+        Does::Rename(clauses) => all_named(clauses@) && all_there(stages_clauses(clauses@)),
+        Does::Limit(count, keys) => {
+            &&& count.says is Number
+            &&& typed(closed(Map::empty()), count)
+            &&& whole_literal(count) matches Some(n) && 0 <= n <= u32::MAX
+            &&& keys@.len() > 0 ==> all_proved(keys@) && forall|j: int|
+                0 <= j < keys@.len() ==> !written_only(#[trigger] keys@[j])
+        },
+        Does::Expand(e) => column_name(e) is Some,
+        Does::Other(o) => sets_columns(o) || o.kind is Sample && readable(o.parts@),
+        Does::Stats(stats) => !stats.is_inline && !is_serial(of, i as int) && !ignored
+            && stats_named::all_named(text, stats),
+        _ => false,
+    }
+}
+
+/// Whether one of some fields has this name.
+spec fn titled(t: Told, fields: Seq<Field>, name: Text) -> bool {
+    exists|m: int| 0 <= m < fields.len() && title(t, #[trigger] fields[m]) == Some(name)
+}
+
+/// A number written alone is typed whatever the columns are.
+proof fn lemma_number_typed(a: Columns, b: Columns, of: Expr)
+    requires
+        of.says is Number,
+    ensures
+        typed(a, of) == typed(b, of),
+{
+    reveal(super::fits_call::agrees_call_types);
+    reveal(super::networks::agrees_network_types);
+    assert(agrees_chain_types(a, of) && agrees_chain_types(b, of));
+    assert(agrees_case_types(a, of) == agrees_case_types(b, of));
+    assert(agrees_truncation(a, of) && agrees_truncation(b, of));
+    assert(agrees_list_types(a, of) && agrees_list_types(b, of));
+    assert(agrees_call_types(a, of) && agrees_call_types(b, of));
+    assert(super::networks::agrees_network_types(a, of));
+    assert(super::networks::agrees_network_types(b, of));
+}
+
+/// The columns of the keys of a `STATS` are those of their names.
+proof fn lemma_keys_named(t: Told, cols: Columns, by: Seq<Field>, to: Columns, name: Text)
+    ensures
+        key_columns(t, cols, by, true, to).known.contains_key(name) == (to.known.contains_key(name)
+            || titled(t, by, name)),
+        key_columns(t, cols, by, true, to).open == to.open,
+    decreases by.len(),
+{
+    if by.len() > 0 {
+        let less = by.drop_last();
+        lemma_keys_named(t, cols, less, to, name);
+        lemma_titled_push(t, by, name);
+    }
+}
+
+/// The same of the aggregates.
+proof fn lemma_gives_titles(t: Told, cols: Columns, gives: Seq<Field>, to: Columns, name: Text)
+    ensures
+        given_columns(t, cols, gives, true, to).known.contains_key(name) == (to.known.contains_key(
+            name,
+        ) || titled(t, gives, name)),
+        given_columns(t, cols, gives, true, to).open == to.open,
+    decreases gives.len(),
+{
+    if gives.len() > 0 {
+        let less = gives.drop_last();
+        lemma_gives_titles(t, cols, less, to, name);
+        lemma_titled_push(t, gives, name);
+    }
+}
+
+/// A name of some fields is that of the last or of one before it.
+proof fn lemma_titled_push(t: Told, fields: Seq<Field>, name: Text)
+    requires
+        fields.len() > 0,
+    ensures
+        titled(t, fields, name) == (titled(t, fields.drop_last(), name) || title(t, fields.last())
+            == Some(name)),
+{
+    let less = fields.drop_last();
+    if titled(t, less, name) {
+        let m = choose|m: int| 0 <= m < less.len() && title(t, #[trigger] less[m]) == Some(name);
+        assert(fields[m] == less[m]);
+    }
+    if titled(t, fields, name) {
+        let m = choose|m: int|
+            0 <= m < fields.len() && title(t, #[trigger] fields[m]) == Some(name);
+        if m < less.len() {
+            assert(less[m] == fields[m]);
+        }
+    }
+    if title(t, fields.last()) == Some(name) {
+        assert(fields[fields.len() - 1] == fields.last());
+    }
+}
+
+/// The fields of a `STATS` that nothing shadows have all the names that its fields have.
+proof fn lemma_kept_titles(t: Told, of: Stats, kept: Stats, name: Text)
+    requires
+        kept.by@ == last_named(t, of.by@),
+        kept.gives@ == given_fields(t, of.gives@, of.by@),
+    ensures
+        (titled(t, kept.by@, name) || titled(t, kept.gives@, name)) == (titled(t, of.by@, name)
+            || titled(t, of.gives@, name)),
+{
+    lemma_last_titles(t, of.by@, name);
+    lemma_last_titles(t, of.gives@, name);
+    let last = last_named(t, of.gives@);
+    let free = |g: Field|
+        !exists|k: int| 0 <= k < of.by@.len() && title(t, #[trigger] of.by@[k]) == title(t, g);
+    assert(kept.gives@ == last.filter(free));
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
+    if titled(t, kept.gives@, name) {
+        let m = choose|m: int|
+            0 <= m < kept.gives@.len() && title(t, #[trigger] kept.gives@[m]) == Some(name);
+        assert(last.filter(free).contains(kept.gives@[m]));
+        last.lemma_filter_contains_rev(free, kept.gives@[m]);
+        let n = choose|n: int| 0 <= n < last.len() && last[n] == kept.gives@[m];
+        assert(title(t, last[n]) == Some(name));
+    }
+    if titled(t, last, name) && !titled(t, of.by@, name) {
+        let n = choose|n: int| 0 <= n < last.len() && title(t, #[trigger] last[n]) == Some(name);
+        assert(free(last[n]));
+        last.lemma_filter_contains(free, n);
+        let m = choose|m: int| 0 <= m < kept.gives@.len() && kept.gives@[m] == last[n];
+        assert(title(t, kept.gives@[m]) == Some(name));
+    }
+}
+
+/// [`last_named`] keeps every name.
+proof fn lemma_last_titles(t: Told, fields: Seq<Field>, name: Text)
+    ensures
+        titled(t, last_named(t, fields), name) == titled(t, fields, name),
+    decreases fields.len(),
+{
+    if fields.len() > 0 {
+        let less = fields.drop_last();
+        lemma_last_titles(t, less, name);
+        lemma_titled_push(t, fields, name);
+        let had = last_named(t, less);
+        let other = title(t, fields.last());
+        let stays = |f: Field| title(t, f) != other;
+        let now = last_named(t, fields);
+        assert(now == had.filter(stays).push(fields.last()));
+        assert(now.drop_last() =~= had.filter(stays));
+        lemma_titled_push(t, now, name);
+        if other != Some(name) {
+            if titled(t, had, name) {
+                let n = choose|n: int|
+                    0 <= n < had.len() && title(t, #[trigger] had[n]) == Some(name);
+                assert(stays(had[n]));
+                had.lemma_filter_contains(stays, n);
+                let m = choose|m: int|
+                    0 <= m < had.filter(stays).len() && had.filter(stays)[m] == had[n];
+                assert(title(t, had.filter(stays)[m]) == Some(name));
+            }
+            if titled(t, had.filter(stays), name) {
+                let m = choose|m: int|
+                    0 <= m < had.filter(stays).len() && title(t, #[trigger] had.filter(stays)[m])
+                        == Some(name);
+                assert(had.filter(stays).contains(had.filter(stays)[m]));
+                had.lemma_filter_contains_rev(stays, had.filter(stays)[m]);
+                let n = choose|n: int| 0 <= n < had.len() && had[n] == had.filter(stays)[m];
+                assert(title(t, had[n]) == Some(name));
+            }
+        }
+    }
+}
+
+/// The names that a `ROW` or an `EVAL` sets are known after it.
+proof fn lemma_set_known(
+    t: Told,
+    cols: Columns,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    n: nat,
+    name: Text,
+)
+    requires
+        n <= fields.len(),
+        flags.len() == fields.len(),
+    ensures
+        cols_at(t, cols, fields, flags, n).open == cols.open,
+        cols_at(t, cols, fields, flags, n).known.contains_key(name) == (cols.known.contains_key(
+            name,
+        ) || exists|m: int| 0 <= m < n && named_by(t, #[trigger] fields[m]) == name),
+    decreases n,
+{
+    if n > 0 {
+        lemma_set_known(t, cols, fields, flags, (n - 1) as nat, name);
+        let last = n - 1;
+        if named_by(t, fields[last]) == name {
+            assert(0 <= last < n);
+        }
+    }
+}
+
+/// So are those that a `DISSECT` or an `ENRICH` fills.
+proof fn lemma_filled_known(cols: Columns, names: Seq<Text>, name: Text)
+    ensures
+        filled_columns(cols, names).open == cols.open,
+        filled_columns(cols, names).known.contains_key(name) == (cols.known.contains_key(name)
+            || names.contains(name)),
+    decreases names.len(),
+{
+    if names.len() > 0 {
+        let less = names.drop_last();
+        lemma_filled_known(cols, less, name);
+        assert(names =~= less.push(names.last()));
+        if less.contains(name) {
+            assert(names[less.index_of(name)] == name);
+        }
+        if names.contains(name) && name != names.last() {
+            assert(less[names.index_of(name)] == name);
+        }
+        assert(names[names.len() - 1] == names.last());
+    }
+}
+
+/// What the pins say of the columns before command `k`.
+proof fn lemma_columns_said(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told, k: nat)
+    requires
+        1 <= k < of.steps@.len(),
+        been.len() == of.steps@.len(),
+        forall|j: nat|
+            1 <= j < of.steps@.len() ==> #[trigger] has_been(
+                first,
+                first_most(None, of),
+                of,
+                been,
+                j,
+            ),
+        is_for(t, first, of, been),
+        all_ready(t, of.steps@, been, k),
+    ensures
+        cols_of(been[k as int].l.env).known.contains_key("_ignored"@) == ignored_after(
+            first.text@,
+            of,
+            k,
+        ),
+        cols_of(been[k as int].l.env).open == open_after(of, k),
+        been[k as int].l.env.series == is_serial(of, k as int),
+        been[k as int].l.text@ == first.text@,
+        been[k as int].l.aggs is None,
+    decreases k,
+{
+    let (name, most) = ("_ignored"@, first_most(None, of));
+    let (text, one) = (first.text@, been[k as int]);
+    assert(has_been(first, most, of, been, k));
+    assert(all_ready(t, of.steps@, been, k));
+    let cols = cols_of(one.l.env);
+    assert(pinned(t, first, of, been, k, cols));
+    reveal_strlit("_ignored");
+    reveal_strlit("@timestamp");
+    assert(name != "@timestamp"@) by {
+        assert(name[0] == '_' && "@timestamp"@[0] == '@');
+    }
+    let said = told_of(text);
+    assert forall|f: Field| named_by(t, f) == #[trigger] named_by(said, f) by {}
+    assert forall|f: Field| title(t, f) == #[trigger] title(said, f) by {}
+    if k <= 1 {
+        match of.steps@[0].does {
+            Does::Row(fields) => {
+                let flags = been[0].way.flags;
+                lemma_set_known(t, closed(Map::empty()), fields@, flags, fields@.len(), name);
+                assert((exists|m: int|
+                    0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name)
+                    == ignored_after(text, of, k)) by {
+                    if ignored_after(text, of, k) {
+                        let m = choose|m: int|
+                            0 <= m < fields@.len() && named_by(said, #[trigger] fields@[m]) == name;
+                        assert(named_by(t, fields@[m]) == name);
+                    }
+                    if exists|m: int|
+                        0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name {
+                        let m = choose|m: int|
+                            0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name;
+                        assert(named_by(said, fields@[m]) == name);
+                    }
+                }
+            },
+            _ => {
+                let asked = metadata_of(source_of(of).metadata@);
+                super::sources_proof::lemma_columns_all(asked);
+                lemma_ignored_asked(asked, first.env.ecs);
+            },
+        }
+    } else {
+        let i = (k - 1) as nat;
+        assert(all_ready(t, of.steps@, been, i));
+        lemma_columns_said(first, of, been, t, i);
+        let before = been[i as int];
+        assert(one_ready(t, of.steps@, before, i as int));
+        assert(has_been(first, most, of, been, i));
+        assert(is_way(first, most, of, before, i));
+        let had = cols_of(before.l.env);
+        let step = of.steps@[i as int];
+        assert(cols_go(t, step, before.way, had, cols));
+        match step.does {
+            Does::Eval(fields) => {
+                lemma_set_known(t, had, fields@, before.way.flags, fields@.len(), name);
+                if exists|m: int|
+                    0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name {
+                    let m = choose|m: int|
+                        0 <= m < fields@.len() && named_by(t, #[trigger] fields@[m]) == name;
+                    assert(named_by(said, fields@[m]) == name);
+                }
+                if exists|m: int|
+                    0 <= m < fields@.len() && named_by(said, #[trigger] fields@[m]) == name {
+                    let m = choose|m: int|
+                        0 <= m < fields@.len() && named_by(said, #[trigger] fields@[m]) == name;
+                    assert(named_by(t, fields@[m]) == name);
+                }
+            },
+            Does::Other(o) => {
+                if sets_columns(o) {
+                    lemma_filled_known(had, texts_in(o.sets->0@), name);
+                }
+            },
+            Does::Stats(stats) => {
+                let kept = before.way.kept;
+                assert(kept.by@ == last_named(t, stats.by@) && kept.gives@ == given_fields(
+                    t,
+                    stats.gives@,
+                    stats.by@,
+                )) by {
+                    reveal(stats_named::kept_so);
+                }
+                let none = closed(Map::empty());
+                let keys = key_columns(t, had, kept.by@, true, none);
+                let rows = super::stats_proof::rows_cols(t, had, kept);
+                lemma_keys_named(t, had, kept.by@, none, name);
+                lemma_gives_titles(t, rows, kept.gives@, keys, name);
+                lemma_kept_titles(t, stats, kept, name);
+                lemma_titled_same(t, said, stats.by@, name);
+                lemma_titled_same(t, said, stats.gives@, name);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Two that are told the same text name the fields alike.
+proof fn lemma_titled_same(a: Told, b: Told, fields: Seq<Field>, name: Text)
+    requires
+        a.text == b.text,
+    ensures
+        titled(a, fields, name) == titled(b, fields, name),
+{
+    assert forall|f: Field| title(a, f) == #[trigger] title(b, f) by {}
+    if titled(a, fields, name) {
+        let m = choose|m: int|
+            0 <= m < fields.len() && title(a, #[trigger] fields[m]) == Some(name);
+        assert(title(b, fields[m]) == Some(name));
+    }
+    if titled(b, fields, name) {
+        let m = choose|m: int|
+            0 <= m < fields.len() && title(b, #[trigger] fields[m]) == Some(name);
+        assert(title(a, fields[m]) == Some(name));
+    }
+}
+
+/// A `FROM` knows `_ignored` where its `METADATA` asks for it.
+proof fn lemma_ignored_asked(asked: Seq<Text>, ecs: bool)
+    ensures
+        from_columns(asked, ecs).known.contains_key("_ignored"@) == asked.contains("_ignored"@),
+        from_columns(asked, ecs).open,
+{
+    reveal_strlit("_ignored");
+    reveal_strlit("@timestamp");
+    assert("_ignored"@ != "@timestamp"@) by {
+        assert("_ignored"@[0] == '_' && "@timestamp"@[0] == '@');
+    }
+}
+
+/// **No `been` changes which commands are proved.** For every `been` that [`answers`] may be
+/// said of, whether command `i` is one of them is a function of the text and the commands,
+/// where those before it are ready.
+proof fn lemma_sayable_pinned(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told, i: nat)
+    requires
+        1 <= i < of.steps@.len(),
+        been.len() == of.steps@.len(),
+        forall|j: nat|
+            1 <= j < of.steps@.len() ==> #[trigger] has_been(
+                first,
+                first_most(None, of),
+                of,
+                been,
+                j,
+            ),
+        is_for(t, first, of, been),
+        all_ready(t, of.steps@, been, i),
+    ensures
+        is_sayable(been[i as int].l, of.steps@[i as int].does) == sayable_by(first.text@, of, i),
+{
+    lemma_columns_said(first, of, been, t, i);
+    let l = been[i as int].l;
+    if let Does::Limit(count, keys) = of.steps@[i as int].does {
+        if count.says is Number {
+            lemma_number_typed(cols_of(l.env), closed(Map::empty()), count);
+        }
+    }
+}
+
+// A `WHERE` gives its rows whatever `been` is ----------------------------------------------
+/// Whether a row is one of a table that the `FROM` may give.
+spec fn from_row(t: Told, source: Source, cols: Columns, row: Record) -> bool {
+    exists|f: Flow, k: int| #[trigger]
+        from_may(t, source)(f) && f.cols == cols && 0 <= k < f.rows.len() && (
+        #[trigger] f.rows[k]).row == row
+}
+
+/// Each row has a place in any order of the rows.
+proof fn lemma_has_place(found: Seq<int>, n: nat, k: int) -> (m: int)
+    requires
+        is_order(found, n),
+        0 <= k < n,
+    ensures
+        0 <= m < n,
+        found[m] == k,
+{
+    assert(found.no_duplicates());
+    found.unique_seq_to_set();
+    let all = vstd::set_lib::set_int_range(0, n as int);
+    vstd::set_lib::lemma_int_range(0, n as int);
+    assert(found.to_set().subset_of(all));
+    vstd::set_lib::lemma_subset_equality(found.to_set(), all);
+    assert(all.contains(k));
+    assert(found.contains(k));
+    found.index_of(k)
+}
+
+/// **A `FROM` and a `WHERE`.** From [`answers`] and what is asked of the `FROM`'s own rows,
+/// the plan gives the rows that the `WHERE` keeps of them, whatever `been` is.
+proof fn lemma_where_answers(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+    source: Source,
+    cond: Expr,
+)
+    requires
+        answers(first, of, cut, been, turns, now, r),
+        of.steps@.len() == 2,
+        of.steps@[0].does == Does::From(source),
+        of.steps@[1].does == Does::Where(cond),
+        t.text == first.text@,
+        reads_well(t, source, first.env.ecs),
+        proved(cond) || tests_casing(cond),
+        !written_only(cond),
+        !metadata_of(source.metadata@).contains("_ignored"@),
+        events_mind_no_sort(t, from_columns(metadata_of(source.metadata@), first.env.ecs), cond),
+        forall|row: Record|
+            from_row(
+                t,
+                source,
+                from_columns(metadata_of(source.metadata@), first.env.ecs),
+                unsorted(row),
+            ) ==> #[trigger] row_covered(
+                t,
+                from_columns(metadata_of(source.metadata@), first.env.ecs),
+                cond,
+                row,
+            ),
+    ensures
+        cols_of(now.env) == from_columns(metadata_of(source.metadata@), first.env.ecs),
+        gives(
+            r,
+            How { t, named: now.s.named() },
+            cols_of(now.env),
+            source.is_series,
+            turned(turns, then(then(from_may(t, source), where_step(t, cond)), first_step(cut))),
+        ),
+{
+    let cols = from_columns(metadata_of(source.metadata@), first.env.ecs);
+    let (steps, one) = (of.steps@, been[1]);
+    assert(source_of(of) == source);
+    assert(is_for(t, first, of, been));
+    assert(all_ready(t, steps, been, 1));
+    assert(has_been(first, first_most(None, of), of, been, 1));
+    let h = How { t, named: one.l.s.named() };
+    assert(cols_of(one.l.env) == cols);
+    lemma_sayable_pinned(first, of, been, t, 1);
+    assert(sayable_by(first.text@, of, 1));
+    assert(begins(t, of, been) == from_may(t, source));
+    assert(!is_serial(of, 1) ==> !source.is_series);
+    assert(is_serial(of, 1) == source.is_series);
+    assert(gives(one.input, h, cols, source.is_series, turned(one.turns, from_may(t, source))));
+    assert(covers(one.input, h, cols, cond)) by {
+        reveal(gives);
+        reveal(covers);
+        assert forall|p: means::Plan, w: World, at: Scope|
+            #![trigger table(w, p, at)]
+            says_plan(one.input, p) && is_read(h, w) implies (table(w, p, at) matches Ok(rows)
+            ==> rows_covered(h.t, cols, cond, rows)) by {
+            assert(gives_so(
+                p,
+                h,
+                w,
+                at,
+                cols,
+                source.is_series,
+                turned(one.turns, from_may(t, source)),
+            ));
+            let rows = table(w, p, at)->Ok_0;
+            let found = lemma_some_order(one.turns, rows);
+            let read = Flow { cols, rows, series: source.is_series };
+            assert(turned(one.turns, from_may(t, source))(read));
+            assert(allowed(one.turns, read.rows, found));
+            let there = Flow { rows: in_turn(read.rows, found), ..read };
+            assert(from_may(t, source)(there));
+            assert forall|k: int| 0 <= k < rows.len() implies #[trigger] row_covered(
+                t,
+                cols,
+                cond,
+                rows[k].row,
+            ) by {
+                let m = lemma_has_place(found, rows.len(), k);
+                assert(there.rows[m].row == unsorted(rows[k].row));
+                assert(from_row(t, source, cols, unsorted(rows[k].row)));
+            }
+        }
+    }
+    assert(is_ready(one.l, steps[1], one.input, h, one.way));
+    assert(one_ready(t, steps, one, 1));
+    assert(all_ready(t, steps, been, 2)) by {
+        assert forall|i: int| 1 <= i < 2 implies one_ready(t, steps, #[trigger] been[i], i) by {}
+    }
+    assert(is_serial(of, 2) == source.is_series) by {
+        assert forall|k: int| 1 <= k < 2 implies !((#[trigger] steps[k]).does is Stats) by {}
+    }
+    assert(led_by(from_may(t, source), t, steps, been, 2) == then(
+        from_may(t, source),
+        where_step(t, cond),
+    )) by {
+        reveal_with_fuel(led_by, 2);
+    }
+    let last = steps.len();
+    assert(all_ready(t, steps, been, last));
+    assert(pinned(t, first, of, been, last, cols_of(now.env)));
+    assert(cols_of(now.env) == cols);
+}
+
+} // verus!

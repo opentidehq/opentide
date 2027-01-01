@@ -48,7 +48,8 @@ use vstd::slice::slice_subrange;
 use super::among_proof::tests_casing;
 #[cfg(verus_keep_ghost)]
 use super::asked_proof::{
-    answers_some, covers_parts, is_told, other_step, readable, sample_step, sets_columns, told_of,
+    answers_some, covers_parts, filled_columns, is_told, other_step, readable, sample_step,
+    sets_columns, told_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::chained_proof::{
@@ -56,7 +57,7 @@ use super::chained_proof::{
     tidy_flow,
 };
 #[cfg(verus_keep_ghost)]
-use super::columns::{carries, says_all, stages_clauses};
+use super::columns::{carries, kept_pinned, now_names, renamed_pinned, says_all, stages_clauses};
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{named_turns, project_step, standing, texts_in, tidy};
 #[cfg(verus_keep_ghost)]
@@ -65,7 +66,7 @@ use super::evaluated_proof::{
     lemma_gives_named,
 };
 #[cfg(verus_keep_ghost)]
-use super::expanded_proof::{covers_expand, expand_step};
+use super::expanded_proof::{covers_expand, expand_step, expanded_columns};
 use super::expr::{Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
@@ -89,17 +90,21 @@ use super::sorting_proof::{covers_sort, keys_static};
 #[cfg(verus_keep_ghost)]
 use super::sorts_proof::{mixed_step, sort_left};
 #[cfg(verus_keep_ghost)]
-use super::sources_proof::{from_may, is_plain, made_of_row, reads_well, row_ready, row_start};
+use super::sources_proof::{
+    from_columns, from_may, is_plain, made_of_row, metadata_of, reads_well, row_ready, row_start,
+};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, covers, gives, gives_so, is_read, then, where_step};
 #[cfg(verus_keep_ghost)]
-use super::stages::{Flow, Told, all_named, all_read, closed, is_aggregate_call};
+use super::stages::{
+    Flow, Told, all_named, all_read, closed, is_aggregate_call, piece_texts, projected_columns,
+};
 #[cfg(verus_keep_ghost)]
 use super::stats_named;
 #[cfg(verus_keep_ghost)]
-use super::stats_over_proof::{covers_over, over_ready, over_step, split_so};
+use super::stats_over_proof::{alike_cols, covers_over, over_ready, over_step, split_so};
 #[cfg(verus_keep_ghost)]
-use super::stats_proof::{stats_ready, stats_step};
+use super::stats_proof::{stats_cols, stats_ready, stats_step};
 #[cfg(verus_keep_ghost)]
 use super::stats_whole::{covers_stats, quiet_keys};
 #[cfg(verus_keep_ghost)]
@@ -261,6 +266,42 @@ pub(super) open spec fn stirred() -> spec_fn(Flow, Flow) -> bool {
             })
 }
 
+/// The columns a command leaves, where there were `before`: what pins the state of the
+/// lowering before the next one, with no word of a plan.
+pub(super) open spec fn cols_go(
+    t: Told,
+    step: Step,
+    way: Way,
+    before: super::meaning::Columns,
+    after: super::meaning::Columns,
+) -> bool {
+    match step.does {
+        Does::Where(_) | Does::Sort(_) | Does::Limit(..) => after == before,
+        Does::Eval(of) => way.flags.len() == of@.len() && after == cols_at(
+            t,
+            before,
+            of@,
+            way.flags,
+            of@.len(),
+        ),
+        Does::Keep(of) => kept_pinned(before, piece_texts(of@), after),
+        Does::Drop(of) => after == projected_columns(before, piece_texts(of@), false),
+        Does::Rename(of) => renamed_pinned(stages_clauses(of@), before, after),
+        Does::Expand(e) => after == expanded_columns(before, meaning::column_name(e)->0),
+        Does::Other(o) => if sets_columns(o) {
+            after == filled_columns(before, texts_in(o.sets->0@))
+        } else {
+            after == before
+        },
+        Does::Stats(_) => if computes(way.kept) {
+            alike_cols(after, stats_cols(t, before, way.kept))
+        } else {
+            after == stats_cols(t, before, way.kept)
+        },
+        _ => true,
+    }
+}
+
 /// What comes of the tables that may come before, by a command as `stages` says it.
 ///
 /// A `STATS` is said of the table that the plan before gives, where the order of the last
@@ -324,6 +365,7 @@ pub(super) open spec fn leads(
         ) && tidy(input, h, cols_of(before.env)) && is_ready(before, step, input, h, way) ==> {
             let more = How { t: h.t, named: after.s.named() };
             &&& step.does is Stats ==> !after.env.series
+            &&& cols_go(h.t, step, way, cols_of(before.env), cols_of(after.env))
             &&& gives(
                 r,
                 more,
@@ -507,6 +549,47 @@ pub(super) open spec fn row_fields(of: Does) -> Seq<Field> {
     }
 }
 
+/// The columns that the source gives: those of a `FROM`, or those that the fields of a `ROW`
+/// set, one flag for each.
+pub(super) open spec fn begun_with(
+    t: Told,
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    cols: super::meaning::Columns,
+) -> bool {
+    match of.steps@[0].does {
+        Does::Row(fields) => {
+            let flags = been[0].way.flags;
+            flags.len() == fields@.len() && cols == cols_at(
+                t,
+                closed(Map::empty()),
+                fields@,
+                flags,
+                fields@.len(),
+            )
+        },
+        _ => cols == from_columns(metadata_of(source_of(of).metadata@), first.env.ecs),
+    }
+}
+
+/// Whether the columns after the first `n` commands are those that the command leaves of the
+/// columns before it, as `been` has them.
+pub(super) open spec fn pinned(
+    t: Told,
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    n: nat,
+    cols: super::meaning::Columns,
+) -> bool {
+    if n <= 1 {
+        begun_with(t, first, of, been, cols)
+    } else {
+        cols_go(t, of.steps@[n - 1], been[n - 1].way, cols_of(been[n - 1].l.env), cols)
+    }
+}
+
 /// What a query is read for: a text and an engine, whose source is read as it says. The
 /// fields of a `ROW` are proved, and what they ask of the engine holds.
 pub(super) open spec fn is_for(
@@ -551,6 +634,7 @@ pub(super) open spec fn stands(
             &&& extends(first, now)
             &&& is_steady(now, turns)
             &&& now.env.series == is_serial(of, n as int)
+            &&& pinned(t, first, of, been, n, cols_of(now.env))
             &&& gives(
                 r,
                 h,
@@ -723,6 +807,7 @@ proof fn lemma_stands_same(
         &&& extends(first, now)
         &&& is_steady(now, turns)
         &&& now.env.series == is_serial(of, n as int)
+        &&& pinned(t, first, of, b, n, cols_of(now.env))
         &&& gives(
             r,
             h,
@@ -737,6 +822,7 @@ proof fn lemma_stands_same(
         }
         lemma_led_same(begins(t, of, a), t, of.steps@, a, b, n);
         assert(all_ready(t, of.steps@, a, n));
+        assert(a[0] == b[0] && (n > 1 ==> a[n - 1] == b[n - 1]));
     }
 }
 
@@ -883,6 +969,7 @@ proof fn lemma_leads_on(
         &&& extends(first, now)
         &&& is_steady(now, next.turns())
         &&& now.env.series == serial
+        &&& pinned(t, first, of, more, (n + 1) as nat, cols_of(now.env))
         &&& gives(
             r,
             h,
@@ -1040,6 +1127,7 @@ proof fn lemma_stats_led(
         is_ready(before, step, input, h, way),
     ensures
         !after.env.series,
+        cols_go(h.t, step, way, cols_of(before.env), cols_of(after.env)),
         gives(
             r.formal(),
             How { t: h.t, named: after.s.named() },
@@ -1139,6 +1227,10 @@ proof fn lemma_leads_kept(
                 cols_of(before.env),
             ) ==> gives(r, h, cols_of(after.env), series, turned(turns, led(may, h.t, step, way)))
                 && tidy(r, h, cols_of(after.env)),
+        is_sayable(before, step.does) && carries(texts_in(before.carried@), turns) ==> forall|
+            t: Told,
+        | #[trigger]
+            cols_go(t, step, way, cols_of(before.env), cols_of(after.env)),
     ensures
         is_sayable(before, step.does) && carries(texts_in(before.carried@), turns) ==> leads(
             before,
@@ -1168,6 +1260,7 @@ proof fn lemma_leads_kept(
                 way,
             ) implies {
             let more = How { t: h.t, named: after.s.named() };
+            &&& cols_go(h.t, step, way, cols_of(before.env), cols_of(after.env))
             &&& gives(r, more, cols_of(after.env), series, turned(turns, led(may, h.t, step, way)))
             &&& tidy(r, more, cols_of(after.env))
         } by {
@@ -1220,6 +1313,7 @@ proof fn lemma_leads_first(
                     turned(Seq::empty(), begins(t, of, been)),
                 )
                 &&& tidy(made, h, cols_of(after.env))
+                &&& begun_with(t, first, of, been, cols_of(after.env))
             },
         dressed(placed, made),
         now.env == after.env,
@@ -1245,6 +1339,7 @@ proof fn lemma_leads_first(
         &&& extends(first, now)
         &&& is_steady(now, pipe.turns())
         &&& now.env.series == series
+        &&& pinned(t, first, of, been, 1, cols_of(now.env))
         &&& gives(
             r,
             h,
@@ -1341,6 +1436,7 @@ impl Lower<'_> {
                             let h = How { t, named: mid.s.named() };
                             &&& gives(bare, h, cols_of(mid.env), false, turned(Seq::empty(), begins(t, *of, been)))
                             &&& tidy(bare, h, cols_of(mid.env))
+                            &&& begun_with(t, first, *of, been, cols_of(mid.env))
                         } by {
                             let start = How { t, named: first.s.named() };
                             assert(eval_given(start, first, fields));
@@ -1351,6 +1447,7 @@ impl Lower<'_> {
                             let source = source_of(*of);
                             &&& gives(bare, h, cols_of(mid.env), source.is_series, turned(Seq::empty(), from_may(t, source)))
                             &&& tidy(bare, h, cols_of(mid.env))
+                            &&& begun_with(t, first, *of, been, cols_of(mid.env))
                         } by {
                             assert(reads_well(How { t, named: mid.s.named() }.t, source_of(*of), first.env.ecs));
                         }
@@ -1428,6 +1525,7 @@ impl Lower<'_> {
                                 && gives(input, h, cols, series, turned(turns, may))
                                 && tidy(input, h, cols) && is_ready(before, *step, input, h, way) implies {
                                 let more = How { t: h.t, named: self.s.named() };
+                                &&& cols_go(h.t, *step, way, cols, cols_of(self.env))
                                 &&& gives(r.formal(), more, cols, series, turned(turns, led(may, h.t, *step, way)))
                                 &&& tidy(r.formal(), more, cols)
                             } by {
@@ -1464,6 +1562,7 @@ impl Lower<'_> {
                                 && gives(input, h, cols, series, turned(turns, may))
                                 && tidy(input, h, cols) && is_ready(before, *step, input, h, way) implies {
                                 let more = How { t: h.t, named: self.s.named() };
+                                &&& cols_go(h.t, *step, way, cols, cols_of(self.env))
                                 &&& gives(r.formal(), more, cols_of(self.env), series, turned(turns, led(may, h.t, *step, way)))
                                 &&& tidy(r.formal(), more, cols_of(self.env))
                             } by {
@@ -1505,6 +1604,7 @@ impl Lower<'_> {
                                 && gives(input, h, cols, series, turned(turns, may))
                                 && tidy(input, h, cols) && is_ready(before, *step, input, h, way) implies {
                                 let more = How { t: h.t, named: self.s.named() };
+                                &&& cols_go(h.t, *step, way, cols, cols_of(self.env))
                                 &&& gives(r.formal(), more, cols, series, turned(pipe.turns(), led(may, h.t, *step, way)))
                                 &&& tidy(r.formal(), more, cols)
                             } by {
@@ -1595,6 +1695,7 @@ impl Lower<'_> {
                                 && tidy(input, h, cols) && is_ready(before, *step, input, h, way) implies {
                                 let more = How { t: h.t, named: self.s.named() };
                                 &&& !self.env.series
+                                &&& cols_go(h.t, *step, way, cols, cols_of(self.env))
                                 &&& gives(
                                     r.formal(), more, cols_of(self.env), false,
                                     turned(pipe.turns(), led(may, h.t, *step, way)),
