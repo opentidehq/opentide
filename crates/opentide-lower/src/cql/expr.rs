@@ -60,8 +60,8 @@ use super::meaning::values::{arg_values, call_value, gives_number, vendors_value
 use super::meaning::{
     self, Asked, Ty as Kinds, applied, args_of, argument, boolean, calculates, call_said, chained,
     counted, counts, equal, expr_arg, expression_holds, field, folded, form_args, gives, is_filter,
-    is_number, measured, needed_number, negation, of_a_call, ordered, other, parameter_text, room,
-    takes_field, truth, unsaid, unsaid_value, written_number,
+    is_number, measured, needed_number, negation, of_a_call, ordered, other, parameter_text,
+    reads_numbers, room, takes_field, truth, unsaid, unsaid_value, written_number,
 };
 #[cfg(verus_keep_ghost)]
 use super::numbers::made::{lemma_double_is_real, lemma_double_kind};
@@ -540,6 +540,54 @@ proof fn lemma_same_are_there(q: Asked, a: Value, ka: Kinds, b: Value, kb: Kinds
     reveal(counted);
 }
 
+/// What `==` and `!=` say, by whether both sides are there and are the same.
+proof fn lemma_likeness(
+    q: Asked,
+    parts: Seq<Expr>,
+    ops: Seq<Operator>,
+    depth: nat,
+    ka: Kinds,
+    kb: Kinds,
+)
+    requires
+        depth < DEPTH,
+        parts.len() == 2,
+        ops.len() == 1,
+        ops[0] is Eq || ops[0] is Ne,
+        meaning::kind(q, parts[0], depth + 1) == ka,
+        meaning::kind(q, parts[1], depth + 1) == kb,
+    ensures
+        ({
+            let u = meaning::value(q, parts[0], depth + 1);
+            let v = meaning::value(q, parts[1], depth + 1);
+            let same = equal(q, u, ka, v, kb);
+            let other = there(u) && there(v) && !same;
+            let said = folded(q, parts, ops, 1, depth);
+            &&& said is Bool || said is Missing
+            &&& (said == Value::Bool(true)) == (if ops[0] is Eq {
+                same
+            } else {
+                other
+            })
+            &&& (said == Value::Bool(false)) == (if ops[0] is Eq {
+                other
+            } else {
+                same
+            })
+        }),
+{
+    hide(equal);
+    reveal_with_fuel(folded, 1);
+    let u = meaning::value(q, parts[0], depth + 1);
+    let v = meaning::value(q, parts[1], depth + 1);
+    let op = ops[0];
+    assert(!calculates(op) && !reads_numbers(op));
+    assert(folded(q, parts, ops, 1, depth) == applied(q, op, u, ka, v, kb));
+    if equal(q, u, ka, v, kb) {
+        lemma_same_are_there(q, u, ka, v, kb);
+    }
+}
+
 /// An order and its opposite are the two answers of a comparison.
 proof fn lemma_opposite(q: Asked, op: Operator, a: Value, ka: Kinds, b: Value, kb: Kinds)
     requires
@@ -554,6 +602,26 @@ proof fn lemma_opposite(q: Asked, op: Operator, a: Value, ka: Kinds, b: Value, k
             &&& stands(yes, As::Number, a, b) == (v == Value::Bool(true))
             &&& stands(no, As::Number, a, b) == (v == Value::Bool(false))
         }),
+{
+}
+
+/// An order reads of its sides their numbers alone.
+proof fn lemma_order_counts(
+    q: Asked,
+    op: Operator,
+    u: Value,
+    v: Value,
+    m: Value,
+    n: Value,
+    ka: Kinds,
+    kb: Kinds,
+)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+        counted(u) == counted(m),
+        counted(v) == counted(n),
+    ensures
+        applied(q, op, u, ka, v, kb) == applied(q, op, m, ka, n, kb),
 {
 }
 
@@ -1445,6 +1513,32 @@ impl Lowerer<'_> {
         cols: &Columns,
         at: ByteSpan,
     ) -> (Predicate, Predicate) {
+        if matches!(ops[0], Operator::Eq | Operator::Ne) {
+            self.likeness(parts, ops, cols, at)
+        } else {
+            self.ranking(parts, ops, cols, at)
+        }
+    }
+
+    /// The same of `==` and `!=`.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            chained(parts@, ops@),
+            ops@[0] is Eq || ops@[0] is Ne,
+        ensures
+            final(self).as_before(*old(self)),
+            decides(old(self).place(*cols), r, |q: Asked| folded(q, parts@, ops@, 1, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 6nat,
+    )]
+    fn likeness(
+        &mut self,
+        parts: &[Expr],
+        ops: &[Operator],
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> (Predicate, Predicate) {
         proof_decl! {
             let ghost place = old(self).place(*cols);
             let ghost depth = old(self).depth as nat;
@@ -1458,89 +1552,126 @@ impl Lowerer<'_> {
                 }
             }
         }
-        if matches!(op, Operator::Eq | Operator::Ne) {
-            let below = self.depth + 1;
-            let one = self.kind(&parts[0], below, cols);
-            let other = self.kind(&parts[1], below, cols);
-            self.depth += 1;
-            let a = self.value(&parts[0], cols).0;
-            let b = self.value(&parts[1], cols).0;
-            self.depth -= 1;
-            proof_decl! { let ghost (x, y) = (a, b); }
-            let (same, different) = self.alike(a, one, b, other, cols, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
-                    let v = says(q);
-                    let is = if op is Eq { same } else { different };
-                    let isnt = if op is Eq { different } else { same };
-                    (v is Bool || v is Missing) && true_when(w, is, s, v == Value::Bool(true))
-                        && true_when(w, isnt, s, v == Value::Bool(false))
-                }) by {
-                    lemma_seen(place, q, w, s);
-                    reveal_with_fuel(folded, 1);
-                    let u = meaning::value(q, parts@[0], depth + 1);
-                    let v = meaning::value(q, parts@[1], depth + 1);
-                    assert(worth(w, x, s, u) && worth(w, y, s, v));
-                    assert(meaning::kind(q, parts@[0], depth + 1) == known(one));
-                    assert(meaning::kind(q, parts@[1], depth + 1) == known(other));
-                    if equal(q, u, known(one), v, known(other)) {
-                        lemma_same_are_there(q, u, known(one), v, known(other));
-                    }
-                }
+        let below = self.depth + 1;
+        let one = self.kind(&parts[0], below, cols);
+        let other = self.kind(&parts[1], below, cols);
+        self.depth += 1;
+        let (a, ka) = self.value(&parts[0], cols);
+        let (b, kb) = self.value(&parts[1], cols);
+        self.depth -= 1;
+        proof_decl! { let ghost (x, y) = (a, b); }
+        // What the vendor gives for a call may be of another kind than is known of it.
+        let a = (a, matches!(ka, Ty::Num));
+        let b = (b, matches!(kb, Ty::Num));
+        let (same, different) = self.alike(a, one, b, other, cols, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = says(q);
+                let is = if op is Eq { same } else { different };
+                let isnt = if op is Eq { different } else { same };
+                (v is Bool || v is Missing) && true_when(w, is, s, v == Value::Bool(true))
+                    && true_when(w, isnt, s, v == Value::Bool(false))
+            }) by {
+                lemma_seen(place, q, w, s);
+                let u = meaning::value(q, parts@[0], depth + 1);
+                let v = meaning::value(q, parts@[1], depth + 1);
+                assert(worth(w, x, s, u) && one_string(u) && (ka is Num ==> counting(u)));
+                assert(worth(w, y, s, v) && one_string(v) && (kb is Num ==> counting(v)));
+                assert(meaning::kind(q, parts@[0], depth + 1) == known(one));
+                assert(meaning::kind(q, parts@[1], depth + 1) == known(other));
+                assert(worth(w, a.0, s, u) && worth(w, b.0, s, v));
+                assert(true_when(w, same, s, equal(q, u, known(one), v, known(other))));
+                lemma_likeness(q, parts@, ops@, depth, known(one), known(other));
             }
-            if matches!(op, Operator::Eq) {
-                (same, different)
-            } else {
-                (different, same)
-            }
+        }
+        if matches!(op, Operator::Eq) {
+            (same, different)
         } else {
-            self.depth += 1;
-            let a = self.bound(&parts[0], cols);
-            let b = self.bound(&parts[1], cols);
-            self.depth -= 1;
-            proof_decl! { let ghost (x, y) = (a, b); }
-            let (is, isnt) = match op {
-                Operator::Lt => (Op::Lt, Op::Ge),
-                Operator::Le => (Op::Le, Op::Gt),
-                Operator::Gt => (Op::Gt, Op::Le),
-                _ => (Op::Ge, Op::Lt),
-            };
-            proof_decl! { let ghost both = (is, isnt); }
-            let yes = self.beside(twice(&a), is, twice(&b), As::Number, at);
-            let yes = signed(yes, op);
-            let no = self.beside(a, isnt, b, As::Number, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
-                    let v = says(q);
-                    (v is Bool || v is Missing) && true_when(w, yes, s, v == Value::Bool(true))
-                        && true_when(w, no, s, v == Value::Bool(false))
-                }) by {
-                    reveal_with_fuel(folded, 1);
-                    let m = meaning::numeric(q, parts@[0], depth + 1);
-                    let n = meaning::numeric(q, parts@[1], depth + 1);
-                    let u = choose|u: Value| #[trigger] worth(w, x, s, u) && one_string(u)
-                        && !(u is Bool) && counted(u) == counted(m) && double(u) == double(m);
-                    let v = choose|u: Value| #[trigger] worth(w, y, s, u) && one_string(u)
-                        && !(u is Bool) && counted(u) == counted(n) && double(u) == double(n);
-                    let ka = meaning::kind(q, parts@[0], depth + 1);
-                    let kb = meaning::kind(q, parts@[1], depth + 1);
-                    lemma_opposite(q, op, u, ka, v, kb);
-                    assert(applied(q, op, u, ka, v, kb) == applied(q, op, m, ka, n, kb));
-                    assert(says(q) == applied(q, op, m, ka, n, kb));
-                    assert(both == orders(op));
-                }
-            }
-            (yes, no)
+            (different, same)
         }
     }
 
+    /// The same of an order.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            chained(parts@, ops@),
+            !calculates(ops@[0]),
+            !(ops@[0] is Eq),
+            !(ops@[0] is Ne),
+        ensures
+            final(self).as_before(*old(self)),
+            decides(old(self).place(*cols), r, |q: Asked| folded(q, parts@, ops@, 1, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 6nat,
+    )]
+    fn ranking(
+        &mut self,
+        parts: &[Expr],
+        ops: &[Operator],
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> (Predicate, Predicate) {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+            let ghost says = |q: Asked| folded(q, parts@, ops@, 1, depth);
+        }
+        let op = ops[0];
+        proof! {
+            assert(ops@.len() == 1) by {
+                if ops@.len() != 1 {
+                    assert(calculates(ops@[0]));
+                }
+            }
+        }
+        self.depth += 1;
+        let a = self.bound(&parts[0], cols);
+        let b = self.bound(&parts[1], cols);
+        self.depth -= 1;
+        proof_decl! { let ghost (x, y) = (a, b); }
+        let (is, isnt) = match op {
+            Operator::Lt => (Op::Lt, Op::Ge),
+            Operator::Le => (Op::Le, Op::Gt),
+            Operator::Gt => (Op::Gt, Op::Le),
+            _ => (Op::Ge, Op::Lt),
+        };
+        proof_decl! { let ghost both = (is, isnt); }
+        let yes = self.beside(twice(&a), is, twice(&b), As::Number, at);
+        let yes = signed(yes, op);
+        let no = self.beside(a, isnt, b, As::Number, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = says(q);
+                (v is Bool || v is Missing) && true_when(w, yes, s, v == Value::Bool(true))
+                    && true_when(w, no, s, v == Value::Bool(false))
+            }) by {
+                reveal_with_fuel(folded, 1);
+                let m = meaning::numeric(q, parts@[0], depth + 1);
+                let n = meaning::numeric(q, parts@[1], depth + 1);
+                let u = choose|u: Value| #[trigger] worth(w, x, s, u) && one_string(u)
+                    && !(u is Bool) && counted(u) == counted(m) && double(u) == double(m);
+                let v = choose|u: Value| #[trigger] worth(w, y, s, u) && one_string(u)
+                    && !(u is Bool) && counted(u) == counted(n) && double(u) == double(n);
+                let ka = meaning::kind(q, parts@[0], depth + 1);
+                let kb = meaning::kind(q, parts@[1], depth + 1);
+                lemma_opposite(q, op, u, ka, v, kb);
+                lemma_order_counts(q, op, u, v, m, n, ka, kb);
+                assert(says(q) == applied(q, op, m, ka, n, kb));
+                assert(both == orders(op));
+            }
+        }
+        (yes, no)
+    }
+
     /// The conditions that two values are the same, and that they are there and are not.
+    /// Each side comes with whether it is known to be no boolean.
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
-                #![trigger self.place(*cols).sees(q, w, s), worth(w, a, s, u), worth(w, b, s, v)]
-                self.place(*cols).sees(q, w, s) && worth(w, a, s, u) && worth(w, b, s, v) && one_string(u) && one_string(v)
-                    && (one is Num ==> !(u is Bool)) && (other is Num ==> !(v is Bool))
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, a.0, s, u), worth(w, b.0, s, v)]
+                self.place(*cols).sees(q, w, s) && worth(w, a.0, s, u) && worth(w, b.0, s, v) && one_string(u) && one_string(v)
+                    && (a.1 ==> !(u is Bool)) && (b.1 ==> !(v is Bool))
                     ==> true_when(w, r.0, s, equal(q, u, known(one), v, known(other)))
                         && true_when(w, r.1, s, there(u) && there(v) && !equal(q, u, known(one), v, known(other))),
     )]
@@ -1550,36 +1681,30 @@ impl Lowerer<'_> {
     )]
     fn alike(
         &self,
-        a: Term,
+        a: (Term, bool),
         one: Ty,
-        b: Term,
+        b: (Term, bool),
         other: Ty,
         cols: &Columns,
         at: ByteSpan,
     ) -> (Predicate, Predicate) {
+        let (a, a_sure) = a;
+        let (b, b_sure) = b;
         proof_decl! { let ghost (x, y) = (a, b); }
         let there_both = self.both_there(twice(&a), twice(&b), at);
         // A text that the query writes is compared as one, before a number is as one.
         let same = if matches!(one, Ty::Str) || matches!(other, Ty::Str) {
             self.beside(a, Op::Eq(None), b, As::Str, at)
         } else if matches!(one, Ty::Num) || matches!(other, Ty::Num) {
-            let a = if matches!(one, Ty::Num) {
-                a
-            } else {
-                self.no_bool(a, at)
-            };
-            let b = if matches!(other, Ty::Num) {
-                b
-            } else {
-                self.no_bool(b, at)
-            };
+            let a = if a_sure { a } else { self.no_bool(a, at) };
+            let b = if b_sure { b } else { self.no_bool(b, at) };
             proof_decl! { let ghost (c, d) = (a, b); }
             let same = self.beside(a, Op::Eq(None), b, As::Number, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
                     #![trigger self.place(*cols).sees(q, w, s), worth(w, x, s, u), worth(w, y, s, v)]
                     self.place(*cols).sees(q, w, s) && worth(w, x, s, u) && worth(w, y, s, v) && one_string(u) && one_string(v)
-                        && (one is Num ==> !(u is Bool)) && (other is Num ==> !(v is Bool))
+                        && (a_sure ==> !(u is Bool)) && (b_sure ==> !(v is Bool))
                         implies true_when(w, same, s, meaning::same_number(u, v)) by {
                     lemma_no_bool(u);
                     lemma_no_bool(v);
@@ -1601,7 +1726,7 @@ impl Lowerer<'_> {
             assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, x, s, u), worth(w, y, s, v)]
                 self.place(*cols).sees(q, w, s) && worth(w, x, s, u) && worth(w, y, s, v) && one_string(u) && one_string(v)
-                    && (one is Num ==> !(u is Bool)) && (other is Num ==> !(v is Bool))
+                    && (a_sure ==> !(u is Bool)) && (b_sure ==> !(v is Bool))
                     implies true_when(w, same, s, equal(q, u, known(one), v, known(other)))
                         && true_when(w, different, s, there(u) && there(v) && !equal(q, u, known(one), v, known(other))) by {
                 lemma_seen(self.place(*cols), q, w, s);

@@ -527,14 +527,12 @@ impl Lowerer<'_> {
                 worth(w, tested_term, s, v) && one_string(v) && (numeric ==> !(v is Bool))
                     implies true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)) by {
                 let u = written_number(value@);
-                super::expr::lemma_no_bool(v);
-                assert(worth(w, cleared, s, v) || worth(w, cleared, s, no_bool(v)));
+                let x = if numeric || !meant_bool_stands(sign, value@) { v } else { no_bool(v) };
+                assert(worth(w, cleared, s, x));
                 assert(worth(w, first, s, u));
                 assert(worth(w, given, s, u));
                 lemma_written(value@);
-                if v is Bool && !meant_bool_stands(sign, value@) {
-                    lemma_bool_stands_not(sign, v, value@);
-                }
+                lemma_order_written(sign, v, x, value@);
             }
         }
         r
@@ -1082,10 +1080,39 @@ proof fn lemma_bool_stands_not(sign: Sign, v: Value, of: Text)
     }
 }
 
+/// A value stands so beside a written number as what was left of it does.
+proof fn lemma_order_written(sign: Sign, v: Value, x: Value, of: Text)
+    requires
+        sign is Lt || sign is Le || sign is Gt || sign is Ge,
+        x == no_bool(v) || (x == v && (v is Bool ==> !meant_bool_stands(sign, of))),
+    ensures
+        (ordered(sign, one_or_nought(x), one_or_nought(written_number(of))) == Value::Bool(true))
+            == (ordered(sign, v, Value::Str(of)) == Value::Bool(true)),
+{
+    hide(read_number);
+    hide(keys);
+    hide(key);
+    let u = written_number(of);
+    lemma_written(of);
+    super::expressed::lemma_reads_a_number(Value::Str(of));
+    assert(one_or_nought(u) == u);
+    if v is Bool {
+        assert(counted(v) is None && counted(Value::Missing) is None) by {
+            reveal(counted);
+        }
+        if x == v {
+            lemma_bool_stands_not(sign, v, of);
+        }
+    } else {
+        assert(one_or_nought(x) == v);
+    }
+}
+
 /// A boolean is no number, and its text is that of none.
 proof fn lemma_bool_no_number(v: Value, of: Text)
     requires
         one_string(v),
+        forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] != '*',
     ensures
         v is Bool ==> !same_number(v, Value::Str(of)),
         v is Bool && !meant_bool_stands(Sign::Eq, of) ==> !same_number(

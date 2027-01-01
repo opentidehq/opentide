@@ -88,7 +88,7 @@ impl Lowerer<'_> {
         proof! {
             assert(args@.len() == 1);
             assert(args@[0].formal() == given.formal());
-            assert(each(args@) =~= each(seq![given]));
+            assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
         }
         let kind = Term::call("type_of", args);
         proof_decl! { let ghost kind_first = kind; }
