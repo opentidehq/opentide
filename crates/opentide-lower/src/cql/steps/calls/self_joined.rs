@@ -1257,6 +1257,17 @@ impl Lowerer<'_> {
         proof_with! { Ghost(_most), Ghost(was), Ghost(by_key) }
         self.keyed_rows(&fields, &kept, &scratch, collect, limit, flow, at);
 
+        proof! {
+            if again is None {
+                    let cols1 = columns_behind(names, named);
+                    let stages = stages_of(query, cols, says);
+                    let stage = self_joined(stages, Seq::empty(), names, prefilter, false, _most as nat, named, collect);
+                    assert(stage == collated);
+                    lemma_says_joined(query, cols, *call, depth, names, named, _most as nat, prefilter, false,
+                        pipelines, stages, Seq::empty(), stage, cols1);
+                    assert(flow.may() == behind(was, stage));
+            }
+        }
         if let Some(again) = again {
             proof_decl! {
                 let ghost (says_again, read_again) = choose|says: Seq<Seq<Test>>, pipelines: Seq<Pipeline>|
@@ -1289,16 +1300,6 @@ impl Lowerer<'_> {
                 lemma_behind_closed(was, stage);
                 lemma_says_joined(query, cols, *call, depth, names, named, _most as nat, prefilter, true,
                     pipelines, stages_of(query, cols, says), stages, stage, cols1);
-                assert(flow.may() == behind(was, stage));
-            }
-        } else {
-            proof! {
-                let cols1 = columns_behind(names, named);
-                let stages = stages_of(query, cols, says);
-                let stage = self_joined(stages, Seq::empty(), names, prefilter, false, _most as nat, named, collect);
-                assert(stage == collated);
-                lemma_says_joined(query, cols, *call, depth, names, named, _most as nat, prefilter, false,
-                    pipelines, stages, Seq::empty(), stage, cols1);
                 assert(flow.may() == behind(was, stage));
             }
         }
@@ -1635,6 +1636,7 @@ impl Lowerer<'_> {
             final(flow).may() == behind(base, piped(stages_of(old(self).query@,
                 old(flow).cols.layout(), says))),
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn filtered_again(&mut self, clauses: &[Vec<(Predicate, ByteSpan)>], flow: &mut Flow) {
         proof_decl! {

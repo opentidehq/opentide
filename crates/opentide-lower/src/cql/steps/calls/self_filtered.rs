@@ -254,7 +254,6 @@ impl Lowerer<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn self_filtered(
         &mut self,
         call: &Call,
@@ -301,6 +300,7 @@ impl Lowerer<'_> {
                 #[trigger] clauses_read(had, query, cols, depth, *written, clauses@, says, pipelines);
         }
         proof! { lemma_items_once(args, "where"@, *written); }
+        #[expect(clippy::manual_map, reason = "what Verus reads")]
         let marked = match negated {
             Some(written_not) => Some((call.at, written_not)),
             None => None,
@@ -388,15 +388,11 @@ impl Lowerer<'_> {
                 None => written,
             };
             proof! { assert(*item == all[c as int]); }
-            let Some(pipeline) = in_braces(item) else {
-                return None;
-            };
+            let pipeline = in_braces(item)?;
             self.depth += 1;
             let tests = self.clause_tests(pipeline, cols);
             self.depth -= 1;
-            let Some(tests) = tests else {
-                return None;
-            };
+            let tests = tests?;
             proof! {
                 let one = choose|one: Seq<Test>| #[trigger] clause_read(had, query, layout, (depth + 1) as nat,
                     pipeline.steps@, tests@, one);
