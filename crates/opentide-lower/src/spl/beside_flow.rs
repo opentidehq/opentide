@@ -143,15 +143,8 @@ pub(in crate::spl) open spec fn beside_of(
 ) -> spec_fn(Ground, Flow) -> bool {
     |g: Ground, f: Flow|
         exists|was: Flow| #[trigger]
-            may(g, was) && was.cols == cols && f.cols == after && rows_in(g, of, was) && sits_beside(
-                asks_of(g, of),
-                cols,
-                by,
-                asks,
-                names,
-                was.rows,
-                f.rows,
-            )
+            may(g, was) && was.cols == cols && f.cols == after && rows_in(g, of, was)
+                && sits_beside(asks_of(g, of), cols, by, asks, names, was.rows, f.rows)
 }
 
 /// Whether the rows of a table are such that the aggregates beside them are proved.
@@ -310,6 +303,7 @@ proof fn lemma_part_rows(
     ids.lemma_multiset_has_no_duplicates();
     part.lemma_multiset_has_no_duplicates();
     broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
     assert forall|j: int| ids.to_multiset().count(j) == part.to_multiset().count(j) by {
         assert(ids.contains(j) <==> part.contains(j));
     }
@@ -444,8 +438,7 @@ proof fn lemma_sits(
                 assert(part.contains(part[m]));
             }
             lemma_fewer_texts(s, cols, asks, rows, before, part, k);
-            assert(texts_found(s, cols, a, asks[k].of) == texts_found(s, cols, b, asks[k].of))
-                by {
+            assert(texts_found(s, cols, a, asks[k].of) == texts_found(s, cols, b, asks[k].of)) by {
                 reveal(texts_found);
                 super::counted_gives::lemma_held_bag(s, cols, a, b, asks[k].of);
             }
@@ -605,10 +598,8 @@ proof fn lemma_said_row(row: Record, names: Seq<Text>, said: Seq<Value>)
     ) == said[k] by {
         assert(other[k].0 == names[k]);
     }
-    assert forall|n: Text| !names.contains(n) implies #[trigger] cell(
-        said_row(row, names, said),
-        n,
-    ) == cell(row, n) by {
+    assert forall|n: Text| !names.contains(n) implies #[trigger] cell(said_row(row, names, said), n)
+        == cell(row, n) by {
         assert forall|i: int| 0 <= i < other.len() implies (#[trigger] other[i]).0 != n by {
             assert(names.contains(names[i]));
         }
@@ -736,9 +727,8 @@ proof fn lemma_sorted_as(
     ensures
         is_sorted(rows, was, by, values),
 {
-    assert forall|i: int, j: int|
-        #![trigger was[i], was[j]]
-        0 <= i < j < was.len() implies !(stands(
+    assert forall|i: int, j: int| #![trigger was[i], was[j]] 0 <= i < j < was.len() implies !(
+    stands(
         by,
         as_keys(values(rows[was[i]].row)),
         as_keys(values(rows[was[j]].row)),

@@ -1042,13 +1042,7 @@ proof fn lemma_groups_of(
 }
 
 /// The lowering goes on.
-proof fn lemma_groups_go_on(
-    was: Lowering,
-    me: Lowering,
-    from: Table,
-    mid: Table,
-    counts: Counts,
-)
+proof fn lemma_groups_go_on(was: Lowering, me: Lowering, from: Table, mid: Table, counts: Counts)
     requires
         groups_said(was, from, me, mid, counts),
     ensures
@@ -1152,11 +1146,7 @@ proof fn lemma_top(
 
 // ---- How a cut is read
 /// Whether a key of an order is read by a term, in this direction, and what lacks it last.
-pub open spec fn is_key(
-    k: (Term, Choice<Dir>, Choice<Place>),
-    name: Text,
-    rare: bool,
-) -> bool {
+pub open spec fn is_key(k: (Term, Choice<Dir>, Choice<Place>), name: Text, rare: bool) -> bool {
     &&& reads(k.0, column_of(name))
     &&& k.1.formal() == super::ranked_said::rank_way(rare).0.formal()
     &&& k.2.formal() == Place::Last.formal()
