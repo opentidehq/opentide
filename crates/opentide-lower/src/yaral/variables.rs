@@ -22,6 +22,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Path;
 use opentide_yaral::reading::{Kind, Part, Query};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -33,9 +35,13 @@ use super::exists::lacks;
 use super::expr::covered;
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_still;
+#[cfg(verus_keep_ghost)]
+use super::fields::Raw;
 use super::fields::Zero;
 #[cfg(verus_keep_ghost)]
 use super::fits::grows;
+#[cfg(verus_keep_ghost)]
+use super::fits::{input_of, read_typing};
 use super::given::{Side, Step, both, readers_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::given::{lemma_used, side_right, some_reads, step_right, used_told};
@@ -51,9 +57,17 @@ use super::marked::{
     writes, writes_told,
 };
 #[cfg(verus_keep_ghost)]
+use super::meaning::fields::step_of;
+#[cfg(verus_keep_ghost)]
+use super::own::{names_only, zero_is};
+#[cfg(verus_keep_ghost)]
 use super::parts::preorder;
 use super::query::{Events, bare_variable, counted, placeholder_names, said};
+#[cfg(verus_keep_ghost)]
+use super::spelled::{below_root, without_graph};
 use super::{Ctx, Lowering, Placeholder, walk};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -254,6 +268,12 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
             same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
+            all_fields(sides@) ==> zeros_from(
+                *old(self),
+                sides@,
+                old(self).placeholders.entries(),
+                final(self).placeholders.entries(),
+            ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     fn kinds_of(&mut self, sides: &[Side]) {
@@ -265,6 +285,12 @@ impl Lowering<'_, '_> {
             invariant
                 *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
                 same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
+                all_fields(sides@) ==> zeros_from(
+                    *old(self),
+                    sides@,
+                    old(self).placeholders.entries(),
+                    self.placeholders.entries(),
+                ),
         ))]
         while let Some(n) = first_open(&mut open) {
             if n >= sides.len() {
@@ -291,11 +317,24 @@ impl Lowering<'_, '_> {
             let Some(at) = self.placeholders.find(side.name.as_str()) else {
                 continue;
             };
+            proof_decl! { let ghost (had, given) = (self.placeholders.entries(), zero); }
+            proof! {
+                if all_fields(sides@) {
+                    assert(sides@[n as int].other.is is Field);
+                    assert(given matches Some(z) ==> from_side(*old(self), sides@, sides@[n as int].name@, z));
+                }
+            }
             let found = self.placeholders.at_mut(at);
             found.made = found.made || made;
             let (zero, typed, changes) = held_with(found, zero, typed);
             found.zero = zero;
             found.typed = typed;
+            proof! {
+                if all_fields(sides@) {
+                    lemma_one_zero(*old(self), sides@, old(self).placeholders.entries(), had,
+                        self.placeholders.entries(), at as int, sides@[n as int].name@, given);
+                }
+            }
             if changes {
                 open_again(&mut open, readers.get(side.name.as_str()));
             }
@@ -762,30 +801,155 @@ impl Placeholder {
     }
 }
 
+verus! {
+
+/// Whether each side assigns a field, as in a query where no line copies a placeholder or
+/// assigns what a function gives.
+pub(super) open spec fn all_fields(sides: Seq<Side>) -> bool {
+    forall|n: int| 0 <= n < sides.len() ==> (#[trigger] sides[n]).other.is is Field
+}
+
+/// The steps of a path below its root, as the lowering reads them.
+pub(super) open spec fn read_below(l: Lowering, path: Path) -> Seq<Raw> {
+    match input_of(l, path.of@) {
+        Some(i) => if path.of@.len() == 0 {
+            below_root(path.steps@)
+        } else {
+            without_graph(l.inputs@[i].source is Graph, below_root(path.steps@))
+        },
+        None => below_root(path.steps@),
+    }
+}
+
+/// Whether a zero value is the one of the type that a field has in the schema, as the meaning
+/// types it, for a path of names alone.
+pub(super) open spec fn zero_typed(l: Lowering, path: Path, zero: Zero) -> bool {
+    names_only(read_below(l, path).map_values(|step: Raw| step_of(step))) ==> zero_is(
+        zero,
+        read_typing(l, path),
+    )
+}
+
+/// Whether a zero value is that of a field which a side assigns to a name.
+pub(super) open spec fn from_side(l: Lowering, sides: Seq<Side>, name: Text, zero: Zero) -> bool {
+    exists|n: int|
+        0 <= n < sides.len() && (#[trigger] sides[n]).name@ == name && (
+        sides[n].other.is matches Kind::Field(path) && zero_typed(l, path, zero))
+}
+
+/// Whether each variable has the zero value that it had, or that of a field assigned to it.
+pub(super) open spec fn zeros_from(
+    l: Lowering,
+    sides: Seq<Side>,
+    was: Seq<(String, Placeholder)>,
+    is: Seq<(String, Placeholder)>,
+) -> bool {
+    &&& was.len() == is.len()
+    &&& forall|k: int|
+        #![trigger is[k]]
+        0 <= k < is.len() ==> is[k].0 == was[k].0 && (is[k].1.zero == was[k].1.zero || (
+        is[k].1.zero matches Some(z) && from_side(l, sides, is[k].0@, z)))
+}
+
+/// One variable changes to its own zero value or to that of a side of its name.
+proof fn lemma_one_zero(
+    l: Lowering,
+    sides: Seq<Side>,
+    was: Seq<(String, Placeholder)>,
+    had: Seq<(String, Placeholder)>,
+    is: Seq<(String, Placeholder)>,
+    at: int,
+    name: Text,
+    given: Option<Zero>,
+)
+    requires
+        zeros_from(l, sides, was, had),
+        0 <= at < had.len(),
+        is.len() == had.len(),
+        forall|k: int| 0 <= k < is.len() && k != at ==> #[trigger] is[k] == had[k],
+        is[at].0 == had[at].0,
+        had[at].0@ == name,
+        is[at].1.zero == had[at].1.zero || is[at].1.zero == given,
+        is[at].1.zero is None ==> had[at].1.zero is None,
+        given matches Some(z) ==> from_side(l, sides, name, z),
+    ensures
+        zeros_from(l, sides, was, is),
+{
+    assert forall|k: int| #![trigger is[k]] 0 <= k < is.len() implies is[k].0 == was[k].0 && (
+    is[k].1.zero == was[k].1.zero || (is[k].1.zero matches Some(z) && from_side(
+        l,
+        sides,
+        is[k].0@,
+        z,
+    ))) by {
+        assert(had[k].0 == was[k].0);
+    }
+}
+
+} // verus!
+
 /// The type and the zero value of a variable with those of another definition, and whether that
-/// changes them.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+/// changes them. The zero value is that of one of the two, and of one that there is.
+#[verus_spec(r =>
+    ensures
+        r.0 == found.zero || r.0 == zero,
+        r.0 is None ==> found.zero is None && zero is None,
+)]
 fn held_with(
     found: &Placeholder,
     zero: Option<Zero>,
     typed: Option<Typed>,
 ) -> (Option<Zero>, Option<Typed>, bool) {
-    let zero = least(found.zero.clone(), zero);
+    let zero = least(zero_of(found), zero);
     let typed = least(found.typed, typed);
     let changes = zero != found.zero || typed != found.typed;
     (zero, typed, changes)
 }
 
-/// Every side, to look at.
-// unproved(pending #5246): it claims nothing
+/// A copy of the zero value of a variable.
+// unproved(library): a derived `clone`, which Verus does not read
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == found.zero,
+)]
+fn zero_of(found: &Placeholder) -> Option<Zero> {
+    found.zero.clone()
+}
+
+/// Every side, to look at.
+#[verus_spec(r =>
+    ensures
+        btree_set_inv(&r),
+        forall|n: usize| #[trigger] r@.contains(n) <==> n < sides,
+)]
 fn all_open(sides: usize) -> BTreeSet<usize> {
-    (0..sides).collect()
+    proof! {
+        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
+            reveal(vstd::laws_cmp::obeys_cmp_ord);
+        }
+    }
+    let mut open = BTreeSet::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= sides,
+            btree_set_inv(&open),
+            vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
+            forall|k: usize| #[trigger] open@.contains(k) <==> k < n,
+        decreases sides - n,
+    ))]
+    while n < sides {
+        proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
+        open.insert(n);
+        n += 1;
+    }
+    open
 }
 
 /// Takes the first side to look at.
-// unproved(pending #5246): it claims nothing
+// unproved(library): `BTreeSet::pop_first` has no specification in Verus's standard library
 #[verus_verify(external_body)]
 fn first_open(open: &mut BTreeSet<usize>) -> Option<usize> {
     open.pop_first()
@@ -1003,6 +1167,15 @@ fn parts_of(parts: &Query) -> impl Iterator<Item = &Part> {
 }
 
 /// The lesser of two, or the one that there is.
+#[verus_spec(r =>
+    ensures
+        r == one || r == other,
+        r is None ==> one is None && other is None,
+)]
 fn least<T: Ord>(one: Option<T>, other: Option<T>) -> Option<T> {
-    one.into_iter().chain(other).min()
+    match (one, other) {
+        (Some(one), Some(other)) => Some(if other < one { other } else { one }),
+        (one, None) => one,
+        (None, other) => other,
+    }
 }
