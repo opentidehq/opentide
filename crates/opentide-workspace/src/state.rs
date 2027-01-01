@@ -212,13 +212,13 @@ pub fn shard_bindings_whole(
         .join(".opentide")
         .join("states")
         .join("deployment");
-    let Ok(mut entries) = fs.read_dir(&folder) else {
-        // No folder, no shards; one that cannot be listed holds unknown ones.
-        let unusable = match fs.kind_if_present(&folder) {
-            Ok(None) => Vec::new(),
-            _ => vec![folder.to_string_lossy().into_owned()],
-        };
-        return (HashMap::new(), unusable);
+    let mut entries = match fs.read_dir_if_present(&folder) {
+        Ok(entries) => entries.unwrap_or_default(),
+        // One that cannot be listed holds unknown shards.
+        Err(_) => {
+            let unusable = vec![folder.to_string_lossy().into_owned()];
+            return (HashMap::new(), unusable);
+        }
     };
     entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
     let mut out = HashMap::new();
@@ -232,8 +232,9 @@ pub fn shard_bindings_whole(
         if !(entry.kind == EntryKind::File || broken) || !is_canonical_uuid(stem) {
             continue;
         }
+        let path = folder.join(&entry.file_name);
         let found = fs
-            .read(&folder.join(&entry.file_name))
+            .read(&path)
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|text| parse(stem, &text));
@@ -241,6 +242,8 @@ pub fn shard_bindings_whole(
             Some(found) => {
                 out.insert(stem.to_owned(), found);
             }
+            // Another tenant's delete removed it since the listing: it binds nothing.
+            None if shard::gone(fs, &path) => {}
             None => unusable.push(entry.name.clone()),
         }
     }
