@@ -283,6 +283,7 @@ fn a_run_proves_the_selected_crates_on_the_pinned_rust_and_exits_0() {
         "run in the root: {log}"
     );
     assert!(!printed.contains("past its budget"), "{printed}");
+    assert!(!log.contains("--rlimit"), "Verus' own limit: {log}");
 }
 
 /// What `cargo verus focus` 0.2026.11.29 prints last for each way to fail, and the exit status
@@ -492,6 +493,8 @@ fn a_part_proves_its_modules_alone_and_is_held_to_its_own_budget() {
         "{log}"
     );
     assert!(log.contains("--verify-only-module esql::dates"), "{log}");
+    // A split crate is large: each of its proofs has more room than Verus gives.
+    assert!(log.contains(" --rlimit 30"), "{log}");
     assert!(
         !log.contains("--verify-only-module eql"),
         "the other part's: {log}"
