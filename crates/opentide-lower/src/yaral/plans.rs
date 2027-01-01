@@ -115,7 +115,7 @@ use crate::form::{
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::{compares, each, one, put_in};
+use crate::made::{call_json, compares, each, one, put_in};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term, nodes::is_node, plainly, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
@@ -870,8 +870,97 @@ impl Lowering<'_, '_> {
     }
 }
 
+verus! {
+
+/// The columns of a joined row that say its window, by the kind of the window of `match`.
+pub(super) open spec fn window_names(window: Option<Window>) -> Seq<Seq<char>> {
+    match window {
+        Some(w) => match w.kind {
+            WindowKind::Tumbling => seq!["$ws"@],
+            WindowKind::Hop => seq!["$ws"@, "$we"@],
+            _ => Seq::empty(),
+        },
+        None => Seq::empty(),
+    }
+}
+
+/// Whether a column is that of a window name under the variable of the input `first`: the first of
+/// the values of that name of `first` and of `input` that is there.
+pub(super) open spec fn either_column(
+    l: Lowering,
+    first: usize,
+    input: usize,
+    name: Seq<char>,
+    column: (String, Term),
+) -> bool {
+    &&& column.0@ == (if first < l.inputs@.len() {
+        l.inputs@[first as int].shown@
+    } else {
+        Seq::empty()
+    }) + "."@ + name
+    &&& exists|a: Term, b: Term| #[trigger]
+        coalesced(column.1, a, b) && reads(a, read_term(l, first as int, name, Ctx::Above))
+            && reads(b, read_term(l, input as int, name, Ctx::Above))
+}
+
+/// Whether a term is `coalesce` of two others.
+pub(super) open spec fn coalesced(term: Term, a: Term, b: Term) -> bool {
+    dressed(term.formal(), call_json("coalesce"@, each(seq![a, b])))
+}
+
+/// Whether some rows are others with the window of either side: the same where the window is no
+/// column, else with one column for each of [`window_names`], in one step.
+pub(super) open spec fn either_said(
+    l: Lowering,
+    first: usize,
+    input: usize,
+    window: Option<Window>,
+    j: formal::Json,
+    from: formal::Json,
+) -> bool {
+    if window_names(window).len() == 0 {
+        j == from
+    } else {
+        exists|set: Seq<(String, Term)>| #[trigger]
+            are_either(l, first, input, window_names(window), set) && is_step(
+                j,
+                "map"@,
+                set_members(from, set),
+            )
+    }
+}
+
+/// Whether some columns are those of some window names, in their order.
+pub(super) open spec fn are_either(
+    l: Lowering,
+    first: usize,
+    input: usize,
+    names: Seq<Seq<char>>,
+    set: Seq<(String, Term)>,
+) -> bool {
+    set.len() == names.len() && forall|k: int|
+        0 <= k < set.len() ==> either_column(l, first, input, names[k], #[trigger] set[k])
+}
+
+} // verus!
+
+#[verus_verify]
 impl Lowering<'_, '_> {
-    /// The window of a joined row of which either side may have no event.
+    /// The window of a joined row of which either side may have no event ([`either_said`]).
+    #[verus_spec(r =>
+        ensures
+            either_said(
+                *self,
+                first,
+                input,
+                match window {
+                    Some(w) => Some(*w),
+                    None => None,
+                },
+                r.formal(),
+                plan.formal(),
+            ),
+    )]
     pub(super) fn either_window(
         &self,
         plan: Plan,
@@ -880,30 +969,87 @@ impl Lowering<'_, '_> {
         window: Option<&Window>,
         at: ByteSpan,
     ) -> Plan {
-        let names: &[&str] = match window.map(|w| &w.kind) {
-            Some(WindowKind::Tumbling) => &["$ws"],
-            Some(WindowKind::Hop) => &["$ws", "$we"],
-            _ => &[],
+        proof_decl! {
+            let ghost of = match window {
+                Some(w) => Some(*w),
+                None => None,
+            };
+        }
+        let (start, end) = match window {
+            Some(w) => (
+                matches!(w.kind, WindowKind::Tumbling | WindowKind::Hop),
+                matches!(w.kind, WindowKind::Hop),
+            ),
+            None => (false, false),
         };
-        let set: Vec<(String, Term)> = names
-            .iter()
-            .map(|name| {
-                let sides = [first, input]
-                    .map(|i| self.named(i, name, Ctx::Above).at(at, &[]))
-                    .into();
-                let var = self.inputs.get(first).map_or("", |i| i.shown.as_str());
-                (
-                    format!("{var}.{name}"),
-                    Term::call("coalesce", sides).at(at, &[]),
-                )
-            })
-            .collect();
-        if set.is_empty() {
+        if !start {
             return plan;
         }
-        plan.map(set).at(at, &[])
+        let mut set: Vec<(String, Term)> = Vec::new();
+        set.push(self.either_column(first, input, "$ws", at));
+        if end {
+            set.push(self.either_column(first, input, "$we", at));
+        }
+        proof_decl! { let ghost (columns, from) = (set@, plan.formal()); }
+        let made = plan.map(set);
+        proof_decl! { let ghost bare = made.formal(); }
+        let r = made.at(at, &[]);
+        proof! {
+            assert(is_node(bare, "map"@, set_members(from, columns)));
+            assert(dressed(r.formal(), bare));
+            assert(are_either(*self, first, input, window_names(of), columns));
+        }
+        r
     }
 
+    /// One column of [`Self::either_window`].
+    #[verus_spec(r =>
+        ensures
+            either_column(*self, first, input, name@, r),
+    )]
+    fn either_column(
+        &self,
+        first: usize,
+        input: usize,
+        name: &str,
+        at: ByteSpan,
+    ) -> (String, Term) {
+        let one = self.named(first, name, Ctx::Above);
+        let other = self.named(input, name, Ctx::Above);
+        let (a, b) = (one.again().at(at, &[]), other.again().at(at, &[]));
+        proof! {
+            lemma_placed(a, one, read_term(*self, first as int, name@, Ctx::Above));
+            lemma_placed(b, other, read_term(*self, input as int, name@, Ctx::Above));
+        }
+        proof_decl! { let ghost (x, y) = (a, b); }
+        let sides = vec![a, b];
+        proof_decl! { let ghost of = sides@; }
+        let bare = Term::call("coalesce", sides);
+        proof_decl! { let ghost called = bare.formal(); }
+        let value = bare.at(at, &[]);
+        let mut column = if first < self.inputs.len() {
+            self.inputs[first].shown.as_str().to_owned()
+        } else {
+            String::new()
+        };
+        column.push('.');
+        column.push_str(name);
+        let r = (column, value);
+        proof! {
+            reveal_strlit(".");
+            assert(of =~= seq![x, y]);
+            assert(r.0@ =~= (if first < self.inputs@.len() {
+                self.inputs@[first as int].shown@
+            } else {
+                Seq::empty()
+            }) + "."@ + name@);
+            assert(coalesced(r.1, x, y));
+        }
+        r
+    }
+}
+
+impl Lowering<'_, '_> {
     /// Whether events of which each may be missing are joined by what they
     /// share alone, so that a row of either side has its keys and its window.
     // unproved(pending #5246): it claims nothing; it reads the things of `match` by closures.
