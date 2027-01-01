@@ -4,11 +4,12 @@
 //! What each construct means is in `data/catalogs/exabeam/mir/profile.toml`,
 //! with the page that says it, and where no page does, the value is open.
 //!
-//! What is proved: the module of a query that is one filter gives an event exactly
-//! when the filter finds it, as `meaning` defines that, for every query, event and
-//! answer of Exabeam's; a search keeps as many of them as one gives. The statements
-//! of a pipe (`stages`) are not proved yet (#5250). `docs/internal/proofs.md` lists
-//! what is trusted.
+//! What is proved: the module of a query (`lower`) is what `answers` says of the
+//! tree of its text. Of a query that is one filter, it gives an event exactly when
+//! the filter finds it, as `meaning` defines that, for every query, event and answer
+//! of Exabeam's; a search keeps as many of them as one gives. Of a search with
+//! stages, it is what `piped_told` says of them. A rule that is more than a filter
+//! is one box. `docs/internal/proofs.md` lists what is trusted.
 
 #[cfg(verus_keep_ghost)]
 mod beside_told;
@@ -122,7 +123,9 @@ use opentide_semantics::meaning::{World, reached, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text};
+use opentide_semantics::value::{Record, Text, Value as MeansValue};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -132,7 +135,7 @@ use crate::form::Value as _;
 use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    dressed, each, lemma_absent, lemma_dressed_plan, lemma_filter_from, lemma_keep_first,
+    Reads, dressed, each, lemma_absent, lemma_dressed_plan, lemma_filter_from, lemma_keep_first,
     lemma_there, module_says, nodes, says, says_plan,
 };
 use crate::profile::{Profile, Wrong};
@@ -144,10 +147,14 @@ use crate::told::{
     tells, true_when,
 };
 use crate::words::{BoxRows, Clock, KeepTies, PastKeep};
+#[cfg(verus_keep_ghost)]
+use crate::words::{Depends, Repeats};
 
+#[cfg(verus_keep_ghost)]
+use crate::made::{argument_says, nodes::lemma_placed_box_says};
 use column::Shown;
 #[cfg(verus_keep_ghost)]
-use given::{given, lemma_given_dressed, lemma_given_events};
+use given::{given, knows, lemma_given_dressed, lemma_given_events};
 #[cfg(verus_keep_ghost)]
 use lookup::lists;
 use lookup::{Table, filled, tables};
@@ -186,6 +193,8 @@ const TABLE_DAYS: u32 = 90;
 /// # Errors
 ///
 /// What is wrong with its text, which a test keeps from happening.
+// unproved(library): std reads a profile when it is first asked for
+#[verus_verify(external_body)]
 pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     static PROFILE: LazyLock<Result<Profile, Wrong>> = LazyLock::new(|| {
         Profile::read(&[opentide_dataset::text!(
@@ -253,29 +262,170 @@ fn unreadable(query: &str, runs: Runs) -> Refused {
     }
 }
 
+/// One thing that the session is told of a query, in the order of its tree.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
+pub enum Said {
+    /// A filter, for its connectives and the words of this language.
+    Filter(reading::Part),
+    /// A stage, and where it is.
+    Stage(ByteSpan),
+}
+
+/// What a query is made of.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
+pub enum Shape {
+    /// One filter, or nothing that says one.
+    Alone(Option<(reading::Part, ByteSpan)>),
+    /// More: the filter that it begins with, where it does, and its stages.
+    More(Option<(reading::Part, ByteSpan)>, Vec<Stage>),
+}
+
+/// A query's text, read.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
+pub struct Read {
+    /// What the session is told of the query.
+    pub said: Vec<Said>,
+    /// What it is made of.
+    pub shape: Shape,
+}
+
 /// Lowers a query: a correlation rule's (`Runs::Rule`), which is a filter, or
 /// a search (`Runs::Search`).
 ///
 /// # Errors
 ///
-/// [`Refused`] for a text the parser does not read, for a rule with no query,
-/// and for one too long to say places in.
-// unproved(library): it walks the parser's tree, and hands a query that is one
-// filter to `filtering`
+/// [`Refused`] for a text the parser does not read and for a rule with no query,
+/// and [`Refused::Long`] for a text of more bytes than a module can say places
+/// in, or of which not even a box is a module.
+#[verus_spec(r =>
+    ensures
+        trimmed(query@).len() != 0 && tree_of(query@, runs) is None ==> r is Err,
+        // A rule needs a query.
+        trimmed(query@).len() == 0 && runs is Rule ==> r is Err,
+        // No module can say places in a text of more bytes.
+        query.len() > u32::MAX ==> r is Err,
+        // A `Syntax` without a place is what a broken profile would be refused with.
+        r matches Err(why) ==> {
+            ||| why is Long
+            ||| why matches Refused::Syntax(None, _)
+            ||| trimmed(query@).len() != 0 && tree_of(query@, runs) is None
+            ||| why is Empty && runs is Rule && trimmed(query@).len() == 0
+        },
+        // An empty search returns every event.
+        trimmed(query@).len() == 0 ==> (r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0
+            ==> {
+            &&& runs is Search
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& keeps(it.module@.plans["main"@], query@, runs, None)
+        }),
+        trimmed(query@).len() != 0 ==> (tree_of(query@, runs) matches Some(read) ==> (
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> answers(
+            it.module@,
+            query@,
+            runs,
+            read,
+        ))),
+)]
 pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
-    let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
-    if u32::try_from(query.len()).is_err() {
+    let profile = match profile() {
+        Ok(profile) => profile,
+        Err(wrong) => return Err(Refused::Syntax(None, wrong.0.clone())),
+    };
+    if query.len() > u32::MAX as usize {
         return Err(Refused::Long);
     }
-    let session = Session::new(profile, query);
-    let written = query.trim_start();
-    if written.is_empty() {
+    if query.trim().is_empty() {
         // An empty search returns every event; a rule needs a query.
-        if runs == Runs::Rule {
+        if matches!(runs, Runs::Rule) {
             return Err(Refused::Empty);
         }
-        return searched(session, query, runs, None, &[]);
+        let session = Session::new(profile, query);
+        let none: Vec<Table> = Vec::new();
+        return searched(session, query, runs, None, none.as_slice());
     }
+    let Read { said, shape } = parsed(query, runs)?;
+    let mut session = Session::new(profile, query);
+    tell(&mut session, said.as_slice());
+    let mut lowering = Lowering {
+        session,
+        query,
+        each: None,
+        shown: Shown::of_events(),
+        tables: Vec::new(),
+        order: None,
+        named: None,
+        limited: false,
+    };
+    match shape {
+        Shape::Alone(found) => {
+            if let Some((of, _)) = &found {
+                tables(of, &mut lowering.tables);
+            }
+            lowering.table_bounds();
+            match &found {
+                Some((of, at)) => filtering(lowering.session, query, runs, of, *at),
+                None => {
+                    let none: Vec<Table> = Vec::new();
+                    searched(lowering.session, query, runs, None, none.as_slice())
+                }
+            }
+        }
+        Shape::More(first, stages) => {
+            if matches!(runs, Runs::Rule) {
+                let plan = lowering.advanced_rule();
+                proof_decl! { let ghost (named, main) = (lowering.session.named(), plan.formal()); }
+                let r = lowering.session.finish_boxing(plan);
+                proof! {
+                    if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+                        let it = r->Ok_0;
+                        let plans = named.push(("main"@, main));
+                        assert(plans.last() == ("main"@, main));
+                        assert(member(plans, "main"@) == Some(main));
+                        assert(module_says(it.module@, plans));
+                        assert(it.module@.plans.dom().contains("main"@));
+                        assert(says_plan(main, it.module@.plans["main"@]));
+                    }
+                }
+                return r;
+            }
+            proof_decl! { let ghost began = first; }
+            let first = match first {
+                Some(one) => vec![one],
+                None => Vec::new(),
+            };
+            proof! {
+                assert(first@ =~= listed(began));
+                assert(knows(lowering.shown, results::as_events()));
+            }
+            let r = piped(lowering, first.as_slice(), stages.as_slice());
+            proof! {
+                if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+                    assert(answers_search(r->Ok_0.module@, query@, listed(began), stages@));
+                }
+            }
+            r
+        }
+    }
+}
+
+/// The tree of a text that is not blank, for where it runs.
+// unproved(library): `opentide_exabeam` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(read) => tree_of(query@, runs) == Some(read),
+            Err(_) => tree_of(query@, runs) is None,
+        },
+)]
+fn parsed(query: &str, runs: Runs) -> Result<Read, Refused> {
+    let written = query.trim_start();
     if written.starts_with('/') {
         let at = query.len() - written.len();
         return Err(Refused::Syntax(
@@ -285,36 +435,49 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     }
     let tree = syntax_tree(query).ok_or_else(|| unreadable(query, runs))?;
     let file = ast::SourceFile::cast(tree).ok_or_else(|| unreadable(query, runs))?;
-    let mut lowering = Lowering {
-        session,
-        query,
-        each: None,
-        shown: Shown::default(),
-        tables: Vec::new(),
-        order: None,
-        named: None,
-        limited: false,
-    };
-    lowering.outline(file.syntax());
-    if let Some(filter) = alone(&file) {
-        let found = filter
-            .expr()
-            .map(|expr| (part(expr), span(filter.syntax())));
-        if let Some((of, _)) = &found {
-            tables(of, &mut lowering.tables);
+    let said = said_of(file.syntax());
+    let shape = match alone(&file) {
+        Some(filter) => Shape::Alone(
+            filter
+                .expr()
+                .map(|expr| (part(expr), span(filter.syntax()))),
+        ),
+        None => {
+            let (first, stages) = parts(&file);
+            Shape::More(first, stages)
         }
-        lowering.table_bounds();
-        return match &found {
-            Some((of, at)) => filtering(lowering.session, query, runs, of, *at),
-            None => searched(lowering.session, query, runs, None, &[]),
-        };
+    };
+    Ok(Read { said, shape })
+}
+
+/// Tells the session what the tree says that the query has.
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+        final(s).alone() == old(s).alone(),
+        old(s).cuts() == Map::<Text, Text>::empty() || declared(old(s).cuts())
+            ==> final(s).cuts() == Map::<Text, Text>::empty() || declared(final(s).cuts()),
+)]
+fn tell(s: &mut Session<'_>, said: &[Said]) {
+    proof_decl! {
+        let ghost (named, once) = (s.named(), s.alone());
+        let ghost well = s.cuts() == Map::<Text, Text>::empty() || declared(s.cuts());
     }
-    if runs == Runs::Rule {
-        let plan = lowering.advanced_rule();
-        return lowering.session.finish_boxing(plan);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s.named() == named,
+            s.alone() == once,
+            well ==> s.cuts() == Map::<Text, Text>::empty() || declared(s.cuts()),
+    ))]
+    for one in said {
+        match one {
+            Said::Filter(of) => {
+                cuts(s);
+                connectives(s, of);
+            }
+            Said::Stage(at) => s.stage(*at),
+        }
     }
-    let (first, stages) = parts(&file);
-    piped(lowering, first.as_slice(), &stages)
 }
 
 /// The module of a search with more than a filter: the events, the filter that it
@@ -335,6 +498,7 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
         lowering.session.alone().len() == 0,
         filter@.len() <= 1,
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && declared(lowering.session.cuts())
             ==> declared(it.module@.tokenizers),
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
@@ -412,6 +576,7 @@ fn parts(file: &ast::SourceFile) -> (Option<(reading::Part, ByteSpan)>, Vec<Stag
     requires
         s.cuts() == Map::<Text, Text>::empty() || declared(s.cuts()),
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& declared(it.module@.tokenizers)
@@ -441,6 +606,7 @@ fn filtering(
             lists(tables@, name) <==> looks_in(*of, name),
         filter is None ==> tables@.len() == 0,
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& filter is Some ==> declared(it.module@.tokenizers)
@@ -634,6 +800,95 @@ verus! {
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
 pub struct ExRuns(Runs);
+
+/// What `opentide_exabeam` reads a text as, for where it runs: `None` where it
+/// does not read it.
+pub uninterp spec fn tree_of(query: Text, runs: Runs) -> Option<Read>;
+
+/// A filter that is read, lent.
+pub open spec fn lent(found: Option<(reading::Part, ByteSpan)>) -> Option<
+    (&'static reading::Part, ByteSpan),
+> {
+    match found {
+        Some((of, at)) => Some((&of, at)),
+        None => None,
+    }
+}
+
+/// The filter that a search begins with, as the list of it.
+pub open spec fn listed(first: Option<(reading::Part, ByteSpan)>) -> Seq<
+    (reading::Part, ByteSpan),
+> {
+    match first {
+        Some(one) => seq![one],
+        None => Seq::empty(),
+    }
+}
+
+/// Whether a plan is one box, "advanced search", asked the whole text of a
+/// query, over every event.
+pub open spec fn boxes_whole(p: means::Plan, query: Text) -> bool {
+    p matches means::Plan::Opaque { call, inputs, rows, sets } && call.name == "advanced search"@
+        && call.args == seq![
+        means::Argument::Term(None, means::Term::Const(MeansValue::Str(query))),
+    ] && call.reads == Depends::Outside && call.repeats == Repeats::Never && call.on_failure is None
+        && call.holds is None && inputs.len() == 1 && of_events(inputs[0]) && rows == BoxRows::Any
+        && sets is None
+}
+
+/// What the module of a query that is read has to be.
+pub open spec fn answers(m: means::Module, query: Text, runs: Runs, read: Read) -> bool {
+    m.plans.dom().contains("main"@) && match read.shape {
+        Shape::Alone(found) => (found is Some ==> declared(m.tokenizers)) && keeps(
+            m.plans["main"@],
+            query,
+            runs,
+            lent(found),
+        ),
+        Shape::More(first, stages) => match runs {
+            Runs::Rule => boxes_whole(m.plans["main"@], query),
+            Runs::Search => answers_search(m, query, listed(first), stages@),
+        },
+    }
+}
+
+/// The contract of a rule's filter has one answer: two plans that both keep it
+/// give the same table in every run. A contract that a wrong plan also meets would
+/// not show that. A search has no one answer: which events it returns of more than
+/// its limit is open.
+proof fn lemma_one_answer(
+    query: Text,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    one: means::Plan,
+    other: means::Plan,
+    w: World,
+    at: Scope,
+)
+    requires
+        keeps(one, query, Runs::Rule, filter),
+        keeps(other, query, Runs::Rule, filter),
+        admits(w.module, w.env),
+        filter is Some ==> declared(w.module.tokenizers),
+    ensures
+        table(w, one, at) == table(w, other, at),
+{
+    assert(gives_in(w, one, at, query, Runs::Rule, filter));
+    assert(gives_in(w, other, at, query, Runs::Rule, filter));
+}
+
+/// The same of the box of a rule that is more than a filter: one plan alone keeps
+/// it.
+proof fn lemma_one_box(query: Text, one: means::Plan, other: means::Plan)
+    requires
+        boxes_whole(one, query),
+        boxes_whole(other, query),
+    ensures
+        one == other,
+{
+    assert(one->Opaque_inputs =~= other->Opaque_inputs) by {
+        assert(one->Opaque_inputs[0] == other->Opaque_inputs[0]);
+    }
+}
 
 /// What a filter is asked of where a module reads a row of the events: a filter
 /// that is the whole query has no `FOREACH` around it and no statement before it.
@@ -1120,53 +1375,59 @@ fn alone(file: &ast::SourceFile) -> Option<ast::Filter> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_> {
+    #[verus_spec(r =>
+        ensures
+            dressed(r.formal(), plan.formal()),
+    )]
     fn placed_plan(&self, plan: Plan, at: ByteSpan) -> Plan {
         plan.at(self.session.place(at), self.session.via())
     }
 
-    /// What the tree says it has of connectives and stages, and the words of this
-    /// language, told to the session before anything is made of it.
-    // unproved(library): it walks the parser's tree
-    fn outline(&mut self, root: &SyntaxNode) {
-        for node in root.descendants() {
-            let at = span(&node);
-            if let Some(expr) = ast::Filter::cast(node.clone()).and_then(|filter| filter.expr()) {
-                cuts(&mut self.session);
-                connectives(&mut self.session, &part(expr));
-            }
-            let stage = match Part::cast(node.clone()) {
-                // A filter inside a clause is the clause's.
-                Some(Part::Filter(_)) => node
-                    .parent()
-                    .is_some_and(|p| Part::cast(p.clone()).is_none()),
-                Some(_) => true,
-                None => matches!(Query::cast(node.clone()), Some(Query::ForeachStatement(_))),
-            };
-            if stage {
-                self.session.stage(at);
-            }
-        }
-    }
-
     /// A rule's query that is more than a filter, which no rule's is: the advanced
     /// form is search's.
+    #[verus_spec(r =>
+        ensures
+            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> boxes_whole(p, self.query@),
+    )]
     fn advanced_rule(&self) -> Plan {
-        let all = ByteSpan::new(0, self.query.len());
-        let plan = self.placed_plan(events(), all);
+        let all = ByteSpan {
+            start: 0,
+            end: self.query.len(),
+        };
+        let source = events();
+        proof_decl! { let ghost plain = source.formal(); }
+        let plan = self.placed_plan(source, all);
         let written = Term::text(self.query);
         let of = Boxed::new(
             "advanced search",
             Why::Unsupported,
             vec![Argument::Of(written)],
         );
-        let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
-        self.placed_plan(boxed, all)
+        let inputs = vec![plan];
+        proof_decl! { let ghost (call, below, read) = (of, inputs@, written); }
+        let boxed = Plan::boxed(of, inputs, BoxRows::Any);
+        proof_decl! { let ghost node = boxed.formal(); }
+        let r = self.placed_plan(boxed, all);
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies boxes_whole(p, self.query@) by {
+                lemma_placed_box_says(call, each(below), BoxRows::Any.formal(), None, node, r.formal(), r.formal(), p);
+                BoxRows::Any.lemma_reads();
+                let said = p->Opaque_call;
+                assert(argument_says(call.args@[0], said.args[0]));
+                assert(said.args =~= seq![
+                    means::Argument::Term(None, means::Term::Const(MeansValue::Str(self.query@))),
+                ]);
+                let input = p->Opaque_inputs[0];
+                assert(each(below)->List_0[0] == below[0].formal());
+                assert(says_plan(below[0].formal(), input));
+                lemma_dressed_plan(below[0].formal(), plain, input);
+            }
+        }
+        r
     }
-}
 
-#[verus_verify]
-impl Lowering<'_> {
     /// What a query that looks in a context table may read.
     #[verus_spec(
         ensures
@@ -1199,27 +1460,132 @@ impl Lowering<'_> {
     }
 }
 
+/// What the tree says it has of filters and stages, in its order: what the
+/// session is told before anything is made of it.
+// unproved(library): it walks the parser's tree
+fn said_of(root: &SyntaxNode) -> Vec<Said> {
+    let mut said = Vec::new();
+    for node in root.descendants() {
+        let at = span(&node);
+        if let Some(expr) = ast::Filter::cast(node.clone()).and_then(|filter| filter.expr()) {
+            said.push(Said::Filter(part(expr)));
+        }
+        let stage = match Part::cast(node.clone()) {
+            // A filter inside a clause is the clause's.
+            Some(Part::Filter(_)) => node
+                .parent()
+                .is_some_and(|p| Part::cast(p.clone()).is_none()),
+            Some(_) => true,
+            None => matches!(Query::cast(node.clone()), Some(Query::ForeachStatement(_))),
+        };
+        if stage {
+            said.push(Said::Stage(at));
+        }
+    }
+    said
+}
+
 /// Tells the session of every connective in a filter.
-// unproved(library): it tells the session, and `seal` holds the module to what
-// it was told
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+        final(s).alone() == old(s).alone(),
+        final(s).cuts() == old(s).cuts(),
+    decreases *of,
+)]
 fn connectives(s: &mut Session<'_>, of: &reading::Part) {
-    let (what, parts): (_, Vec<&reading::Part>) = match &of.says {
-        Says::Or(parts) => (Connective::Any, parts.iter().collect()),
-        Says::And(links) => (
-            Connective::All,
-            links.iter().map(|link| &link.part).collect(),
-        ),
-        Says::Not(part) => (Connective::Not, vec![&**part]),
-        _ => return,
-    };
-    let places: Vec<ByteSpan> = parts.iter().map(|part| s.place(part.at)).collect();
-    let at = s.place(of.at);
-    s.connective(at, what, &places);
-    for part in parts {
-        connectives(s, part);
+    match &of.says {
+        Says::Or(parts) => {
+            proof! {
+                assert(is_smaller_than_lexicographic((*parts,), (of.says,)));
+                assert(is_smaller_than_lexicographic((of.says,), (*of,)));
+            }
+            let mut places: Vec<ByteSpan> = Vec::with_capacity(parts.len());
+            #[cfg_attr(verus_keep_ghost, verus_spec())]
+            for one in parts {
+                places.push(s.place(one.at));
+            }
+            let at = s.place(of.at);
+            s.connective(at, Connective::Any, &places);
+            proof_decl! { let ghost (named, once, cut) = (s.named(), s.alone(), s.cuts()); }
+            #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                invariant
+                    s.named() == named,
+                    s.alone() == once,
+                    s.cuts() == cut,
+                    iter.seq() == parts@.map_values(|below: reading::Part| &below),
+                    is_smaller_than_lexicographic((*parts,), (*of,)),
+            ))]
+            for below in parts {
+                proof! {
+                    lemma_part(*parts, iter.index() as int);
+                    assert(*below == parts@[iter.index() as int]);
+                }
+                connectives(s, below);
+            }
+        }
+        Says::And(links) => {
+            proof! {
+                assert(is_smaller_than_lexicographic((*links,), (of.says,)));
+                assert(is_smaller_than_lexicographic((of.says,), (*of,)));
+            }
+            let mut places: Vec<ByteSpan> = Vec::with_capacity(links.len());
+            #[cfg_attr(verus_keep_ghost, verus_spec())]
+            for one in links {
+                places.push(s.place(one.part.at));
+            }
+            let at = s.place(of.at);
+            s.connective(at, Connective::All, &places);
+            proof_decl! { let ghost (named, once, cut) = (s.named(), s.alone(), s.cuts()); }
+            #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                invariant
+                    s.named() == named,
+                    s.alone() == once,
+                    s.cuts() == cut,
+                    iter.seq() == links@.map_values(|link: reading::Link| &link),
+                    is_smaller_than_lexicographic((*links,), (*of,)),
+            ))]
+            for link in links {
+                proof! {
+                    lemma_link(*links, iter.index() as int);
+                    assert(*link == links@[iter.index() as int]);
+                }
+                connectives(s, &link.part);
+            }
+        }
+        Says::Not(below) => {
+            let places = vec![s.place(below.at)];
+            let at = s.place(of.at);
+            s.connective(at, Connective::Not, &places);
+            connectives(s, below);
+        }
+        _ => {}
     }
 }
 
+verus! {
+
+/// A part of a list is within it.
+proof fn lemma_part(of: Vec<reading::Part>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i],), (of,)),
+{
+}
+
+/// So is the part of a link.
+proof fn lemma_link(of: Vec<reading::Link>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i].part,), (of,)),
+{
+    assert(is_smaller_than_lexicographic((of@[i],), (of,)));
+    assert(is_smaller_than_lexicographic((of@[i].part,), (of@[i],)));
+}
+
+} // verus!
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -1322,7 +1688,7 @@ mod tests {
                 named: None,
                 limited: false,
             };
-            told.outline(&tree);
+            tell(&mut told.session, &said_of(&tree));
             let all = ByteSpan::new(0, query.len());
             let none = crate::form::Predicate::literal(crate::words::Truth::False);
             let plan = told.placed_plan(events().filter(none), all);

@@ -231,6 +231,10 @@ pub(in crate::spl) open spec fn asks_told(s: Searched, cols: Layout, asks: Seq<A
             &&& !by_order(asks[k].function) && is_ready(asks[k], held_in(s, cols, rows, asks[k].of))
                 ==> gives_of(s, cols, rows, false, asks[k], one(v))
             &&& well(cols, asks[k], v, texts_found(s, cols, rows, asks[k].of).len())
+            &&& asks[k].function is Greatest ==> {
+                let held = held_in(s, cols, rows, asks[k].of);
+                held.len() > 0 ==> held.contains(v)
+            }
         }
 }
 

@@ -203,7 +203,7 @@ pub(in crate::kql) open spec fn makes_picked(
 }
 
 /// The names of some columns.
-spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
+pub(in crate::kql) open spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
     of.map_values(|s: String| s@)
 }
 
@@ -214,7 +214,7 @@ spec fn names_of(of: Seq<String>) -> Seq<Seq<char>> {
     ensures
         r == names_of(names@).contains(name@),
 )]
-fn has(names: &[String], name: &str) -> bool {
+pub(super) fn has(names: &[String], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -243,7 +243,7 @@ fn has(names: &[String], name: &str) -> bool {
     ensures
         r == all_differ(names_of(names@)),
 )]
-fn differ(names: &[String]) -> bool {
+pub(super) fn differ(names: &[String]) -> bool {
     proof_decl! { let ghost all = names_of(names@); }
     let mut seen: Vec<String> = Vec::new();
     let mut i = 0;
@@ -298,7 +298,7 @@ fn differ(names: &[String]) -> bool {
     clippy::bool_to_int_with_if,
     reason = "one reading of the call with its proof; the verifier has no `From<bool>`"
 )]
-fn said<'a>(
+pub(super) fn said<'a>(
     keys: &'a [Item],
     aggs: &'a [Item],
 ) -> Option<(bool, Vec<&'a Expr>, Vec<String>, bool, bool)> {
@@ -563,7 +563,7 @@ pub(super) fn is_picked(table: &Table, keys: &[Item], aggs: &[Item]) -> bool {
             Shown { ordered: false, names: if rest { None } else { Some(Seq::empty()) } },
         ),
 )]
-fn reordered(columns: &[(String, Type)], by: &[String], rest: bool) -> Columns {
+pub(super) fn reordered(columns: &[(String, Type)], by: &[String], rest: bool) -> Columns {
     proof_decl! {
         let ghost all = known(columns@);
         let ghost names = names_of(by@);

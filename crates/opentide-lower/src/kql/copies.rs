@@ -537,7 +537,8 @@ pub(super) fn wanted(stages: &[Stage]) -> Wanted {
     while i < stages.len() {
         if matches!(
             stages[i].is,
-            Does::Expand(Expand { copied: true, .. }) | Does::Apply(..)
+            Does::Expand(Expand { copied: true, .. })
+                | Does::Apply(Expand { copied: true, .. }, ..)
         ) {
             proof! { lemma_expands(stages@, i as int); }
             return Some(Rc::new(wanted_by(stages)));
@@ -601,13 +602,14 @@ fn named(mut of: &Expr) -> Option<&str> {
     }
 }
 
-/// Says of each `mv-expand` of a pipeline whether a list of it may be a copy of another column.
+/// Says of each `mv-expand` and `mv-apply` of a pipeline whether a list of it may be a copy of
+/// another column.
 /// Where none may, it reads the column itself, and no stage before it keeps one for it.
 pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
     for i in 0..stages.len() {
         let (before, rest) = stages.split_at_mut(i);
         if let Some(Stage {
-            is: Does::Expand(of),
+            is: Does::Expand(of) | Does::Apply(of, ..),
             ..
         }) = rest.first_mut()
         {
