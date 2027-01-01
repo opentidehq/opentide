@@ -87,7 +87,7 @@ fd.name pmatch (/var/run, /etc)
 
 ## a glob of pmatch stays in one component
 fd.name pmatch (/home/*/.ssh)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"fd.name"},"values":[{"const":"/*home/+[^/]*/+\\.ssh(/.*)?"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"fd.name"},"values":[{"const":"/*home/+[^/]+/+\\.ssh(/.*)?"}]}}},"profile":"falco/1"}
 
 ## pmatch of the root is every path
 fd.name pmatch (/)
@@ -464,6 +464,18 @@ proc.name glob "[[:digit:]_]x"
 ## iglob ? is a byte
 proc.name iglob "B?"
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,20],"case":"ascii","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"B[\\x00-\\x7f]"}]}}},"profile":"falco/1"}
+
+## iglob with a class of one case is the host's
+proc.name iglob "[[:upper:]]"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"truth":{"args":[{"field":"proc.name"},{"const":"proc.name iglob \"[[:upper:]]\""}],"at":[0,29],"box":"iglob","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
+
+## iglob with a range over both cases is the host's
+proc.name iglob "[A-z]"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"truth":{"args":[{"field":"proc.name"},{"const":"proc.name iglob \"[A-z]\""}],"at":[0,23],"box":"iglob","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
+
+## pmatch of a star asks for a component that is there
+fd.name pmatch ("/tmp/*")
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"at":[0,25],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,25],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"fd.name"},"values":[{"const":"/*tmp/+[^/]+(/.*)?"}]}}},"profile":"falco/1"}
 
 ## pmatch ? is a byte
 fd.name pmatch ("/e/?")

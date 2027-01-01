@@ -1130,6 +1130,7 @@ proof fn lemma_gives_moved(ctx: Pages, rows: Seq<Shown>, to: Seq<int>)
             let down = by.map_values(|s: (opentide_yaral::reading::Part, bool)| s.1);
             let was = choose|was: Seq<int>| #[trigger]
                 is_order(was, once.len()) && super::meaning::stages::after::is_sorted_by(
+                    ctx.base.env,
                     keys,
                     down,
                     was,
@@ -1141,7 +1142,7 @@ proof fn lemma_gives_moved(ctx: Pages, rows: Seq<Shown>, to: Seq<int>)
                 assert(was[to[i]] != was[to[j]]);
             }
             assert(is_order(now, once.len()));
-            assert(super::meaning::stages::after::is_sorted_by(keys, down, now));
+            assert(super::meaning::stages::after::is_sorted_by(ctx.base.env, keys, down, now));
             assert(after =~= now.map_values(|i: int| once[i]));
         }
         assert(after == super::meaning::stages::after::limited(after, ctx.query.limit@));

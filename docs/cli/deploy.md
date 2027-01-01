@@ -271,7 +271,7 @@ Other diff errors name the CI variables that are missing, such as `GITHUB_BASE_R
 | `<platform>_rule_lookup_failed` | Listing the tenant's rules failed, so nothing was created. Fix access and deploy again |
 | `deployment_state_ignored` | `.gitignore` hides `.opentide/states/deployment/`. Ignore `.opentide/states/sharing.jsonl` instead |
 | `deployment_state_unpersisted` | This CI run could not save the new id. The production job creates the rule after merge |
-| `deployment_state_shard_kept` | A pull request run left a rule that production may own. The production run handles it after merge |
+| `deployment_state_shard_kept` | A pull request run left a rule that production may own. The production run handles it after merge. Or a run left a macro or list that [another workspace](./deploy-cleanup.md#macros-and-lists-in-several-workspaces) has |
 | `exclusion_unsupported` | The platform or rule kind takes no exclusions. Remove the exclusion or change its targets |
 | `deploy_unverified`, `verify_unreadable` | See [Verification](./deploy-results.md#verification) |
 | `bitdefender_yara_rule_limit` | The tenant is at its YARA rule limit ([Bitdefender](../usage/platforms/bitdefender.md)) |

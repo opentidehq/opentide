@@ -21,6 +21,7 @@ mod isolate;
 #[path = "common/output_schema.rs"]
 mod output_schema;
 use cli::Cli;
+use isolate::git;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -302,19 +303,25 @@ const MACROS: &str = "# macros\n";
 /// A workspace whose Splunk tenant `prod` (app `search`) has *macros*.
 fn workspace(macros: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let platforms = dir.path().join(".opentide/configurations/platforms");
+    configure(dir.path(), "splunk.invalid", macros);
+    dir
+}
+
+/// Writes into *dir* the workspace whose Splunk tenant `prod`, at *url*, has
+/// *macros*.
+fn configure(dir: &Path, url: &str, macros: &str) {
+    let platforms = dir.join(".opentide/configurations/platforms");
     std::fs::create_dir_all(&platforms).unwrap();
-    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    std::fs::create_dir_all(dir.join("objects/rules")).unwrap();
     std::fs::write(
         platforms.join("splunk.toml"),
         format!(
             "[platform]\nenabled = true\nname = \"Splunk\"\n\n[[tenants]]\nname = \"prod\"\n\
-             strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\nurl = \"splunk.invalid\"\n\
+             strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\nurl = \"{url}\"\n\
              app = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n\n{MACROS}{macros}"
         ),
     )
     .unwrap();
-    dir
 }
 
 /// Replaces the `[[macros]]` of the workspace's `splunk.toml`.
@@ -1750,4 +1757,127 @@ fn production_takes_over_the_macro_the_staging_tenant_recorded() {
     let recorded = state(ws.path()).unwrap();
     assert_eq!(recorded["entries"][0]["name"], "noisy", "{recorded}");
     assert_eq!(std::fs::read_to_string(&record).unwrap(), text);
+}
+
+const OTHERS: &str = "[[macros]]\nname = \"noisy\"\ndefinition = 'index=b'\ntenants = [\"prod\"]\n";
+const B_STATE: &str = "b/.opentide/states/splunk-macros/prod.json";
+const NAMED_BY_B: &str = "the deployment state of the workspace b/ of the repository names it";
+
+/// A repository whose workspaces `a/` and `b/` both define `noisy`, `b/`'s
+/// tenant at *url*, and `b/` has deployed it to *stand*.
+fn two_workspaces(stand: &Stand, url: &str) -> tempfile::TempDir {
+    let top = tempfile::tempdir().unwrap();
+    configure(&top.path().join("a"), "splunk.invalid", OWNED);
+    configure(&top.path().join("b"), url, OTHERS);
+    git(top.path(), &["init", "-q", "-b", "main"]);
+    git(top.path(), &["add", "-A"]);
+    git(top.path(), &["commit", "-q", "-m", "two workspaces"]);
+    let (code, document, err) = json_run(stand, &top.path().join("b"), &[]);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    stand.clear();
+    top
+}
+
+/// The macro was deleted and made again by `b/` since `a/`'s pull request
+/// created it: `a/`'s record alone does not overwrite it (#6106).
+#[test]
+fn a_record_does_not_overwrite_the_macro_another_workspaces_state_names() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for pull_request in [true, false] {
+        let stand = Stand::default();
+        let top = two_workspaces(&stand, "splunk.invalid");
+        let a = top.path().join("a");
+        let record = inflight(&a);
+        // The dry run says it from the snapshot, before anything is sent.
+        let (code, out, err) = cli(&stand, &a, &["--json", "sync", "splunk"]);
+        assert_eq!(code, 0, "{out}{err}");
+        let dry = [&["--json"][..], &RUN[..], &["--dry-run"]].concat();
+        let (code, out, err) = cli(&stand, &a, &dry);
+        assert_eq!(code, 1, "{out}{err}");
+        assert!(out.contains(NAMED_BY_B), "{out}");
+        std::fs::remove_dir_all(a.join(".opentide/catalogs")).unwrap();
+        stand.clear();
+        let (code, document, err) = if pull_request {
+            pull_request_run(&stand, &a, 41)
+        } else {
+            json_run(&stand, &a, &[])
+        };
+        assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+        let error = first_error(&document);
+        assert!(error.starts_with("splunk_macro_name_taken:"), "{error}");
+        assert!(error.contains(NAMED_BY_B), "{error}");
+        assert!(!error.contains("delete the macro"), "{error}");
+        assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+        assert_eq!(std::fs::read_to_string(a.join(INFLIGHT)).unwrap(), record);
+        assert!(state(&a).is_none());
+    }
+}
+
+/// A macro another workspace has on another backend is not this one.
+#[test]
+fn a_record_still_overwrites_a_macro_another_backend_has_under_the_name() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let top = two_workspaces(&stand, "other.invalid");
+    let a = top.path().join("a");
+    inflight(&a);
+    let (code, document, err) = pull_request_run(&stand, &a, 41);
+    assert_eq!(code, 0, "{}\n{err}", document.to_compact());
+    assert_eq!(
+        writes(&stand),
+        ["POST /servicesNS/nobody/search/configs/conf-macros/noisy"]
+    );
+}
+
+/// A state file of the other workspace that does not read may name it.
+#[test]
+fn a_record_does_not_overwrite_what_an_unreadable_state_may_name() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let stand = Stand::default();
+    let top = two_workspaces(&stand, "splunk.invalid");
+    std::fs::write(top.path().join(B_STATE), "{ not a state\n").unwrap();
+    let a = top.path().join("a");
+    inflight(&a);
+    let (code, document, err) = pull_request_run(&stand, &a, 41);
+    assert_eq!(code, 1, "{}\n{err}", document.to_compact());
+    let error = first_error(&document);
+    assert!(
+        error.contains("the deployment state of the workspace b/ of the repository cannot be read"),
+        "{error}"
+    );
+    assert!(writes(&stand).is_empty(), "{:?}", writes(&stand));
+}
+
+/// Both state files name the macro, `a/`'s adopted by hand: a full run of
+/// `a/` whose file dropped it does not retire it from the backend `b/` has it
+/// on (#6106).
+#[test]
+fn a_macro_another_workspaces_state_names_is_not_retired() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for (url, shared) in [("splunk.invalid", true), ("other.invalid", false)] {
+        let stand = Stand::default();
+        let top = two_workspaces(&stand, url);
+        let a = top.path().join("a");
+        let adopted = a.join(".opentide/states/splunk-macros/prod.json");
+        std::fs::create_dir_all(adopted.parent().unwrap()).unwrap();
+        std::fs::copy(top.path().join(B_STATE), &adopted).unwrap();
+        set_macros(&a, "");
+        let (code, out, err) = cli(&stand, &a, &["--json", "sync", "splunk"]);
+        assert_eq!(code, 0, "{out}{err}");
+        let (_, document, err) = json_run(&stand, &a, &["--retire-definitions"]);
+        assert_eq!(
+            stand.stanza("search", "noisy").is_some(),
+            shared,
+            "{url}: {}\n{err}",
+            document.to_compact()
+        );
+        assert_eq!(state(&a).is_some(), shared, "{url}");
+        assert_eq!(
+            document.to_compact().contains(NAMED_BY_B),
+            shared,
+            "{}",
+            document.to_compact()
+        );
+        assert_eq!(err.contains("deployment_state_shard_kept"), shared, "{err}");
+    }
 }
