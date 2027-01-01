@@ -20,7 +20,7 @@ use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
 use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
-use super::picked::{greatest_of, picked_by};
+use super::picked::{greatest_of, picked_by, shown_of};
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
@@ -371,10 +371,11 @@ impl Kql<'_> {
                                     &&& was.copies.keeps_none() && was.order@.len() == 0 ==> picked::makes_picked(
                                         was,
                                         r,
-                                        made.drop_last().map_values(|m: (Term, Type)| m.0),
+                                        picked::per_of(made, shown_of(aggs@)),
                                         made.last().0,
                                         greatest_of(aggs@),
                                         picked_by(keys@, aggs@),
+                                        shown_of(aggs@),
                                     )
                                 };
                             lemma_picked(*old(self), was, row0, *self, row1, *of, made, r);
