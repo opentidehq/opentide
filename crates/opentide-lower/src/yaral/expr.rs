@@ -1,7 +1,7 @@
 //! Values and tests of an expression, over one variable's input, over a join,
 //! or over the groups: the connectives, the literals and the variables.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use std::slice;
 
@@ -903,11 +903,15 @@ impl Lowering<'_, '_> {
         r
     }
 
-    /// Whether what the query writes here begins with `!`.
-    // unproved(pending #5246): the tree does not say which of `!` and `not` is written.
-    #[verus_verify(external_body)]
+    /// Whether what the query writes here begins with `!`: the tree does not say which of
+    /// `!` and `not` is written.
+    #[verus_spec(r =>
+        ensures
+            r == (old(self.session).written_at(at).len() > 0 && old(self.session).written_at(at)[0] == '!'),
+    )]
     fn is_bang(&self, at: ByteSpan) -> bool {
-        self.session.written(at).starts_with('!')
+        let written = self.session.written(at);
+        written.unicode_len() > 0 && written.get_char(0) == '!'
     }
 
     /// The value of a window's bound.
