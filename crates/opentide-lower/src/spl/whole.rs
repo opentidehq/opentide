@@ -23,8 +23,11 @@
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
 //!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
 //!   stand equal: `sort`, `stats`, a `dedup` with `sortby`, `mvexpand` or another `reverse`;
-//! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose order Splunk leaves open
-//!   ([`lists_within`]).
+//! - one that begins with a `tstats` with a `span`, whose groups are proved (`tallied_span`) and not
+//!   yet put in the whole;
+//! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose
+//!   order Splunk leaves open ([`lists_within`]), and a `streamstats` of rows of which two tie in the order of the table
+//!   ([`untied_within`]).
 //!
 //! That the module's tokenizers have the patterns of a search (`words::spelled`) is part of what is
 //! proved. `untold` counts searches that the theorem is of.
@@ -45,6 +48,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 #[cfg(verus_keep_ghost)]
+use super::beside_alike::rows_alike;
+#[cfg(verus_keep_ghost)]
+use super::beside_seen::{in_places, untied};
+use super::charted::is_order_read;
+#[cfg(verus_keep_ghost)]
+use super::charted::order_read;
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted_lists::lists_settled;
@@ -61,7 +71,7 @@ use super::flows::{
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
-    cols_at, laid_to, lemma_order_more, lemma_runs_for, lemma_stats_layout, order_at, order_kind,
+    cols_at, laid_to, lemma_grouped_layout, lemma_order_more, lemma_runs_for, order_at, order_kind,
     runs_at,
 };
 #[cfg(verus_keep_ghost)]
@@ -120,6 +130,7 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
         &&& told_stage(cols_at(of, i as nat), stage)
         &&& runs_at(order_at(of, i as nat), stage)
         &&& stands(stage, false)
+        &&& stage.name@ == "chart"@ ==> !order_read(of, i)
     }
 }
 
@@ -162,11 +173,15 @@ pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage)
     }
 }
 
-/// Whether the rows that each stage may give are within what the next is proved for.
+/// Whether the rows that each stage may give are within what the next is proved for, in the
+/// columns that the search says ([`cols_at`]).
 pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
     let s = asks_of(g, whole);
     forall|n: nat, f: Flow| #[trigger]
-        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) ==> {
+        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) && f.cols == cols_at(
+            of,
+            n,
+        ) ==> {
             &&& forall|i: int|
                 0 <= i < f.rows.len() ==> in_reach(
                     s,
@@ -272,12 +287,68 @@ pub(in crate::spl) open spec fn items_of(of: Stage) -> Seq<Item> {
     }
 }
 
+/// Whether the rows that a `streamstats` may be given come in one order: so it is where no two of
+/// them tie in the order of the table.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn untied_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
+    let s = asks_of(g, whole);
+    forall|n: nat, a: Flow, b: Flow, o: Seq<int>|
+        #![trigger run(s, of, n, a), run(s, of, n, b), is_order(o, a.rows.len())]
+        run(s, of, n, a) && run(s, of, n, b) && 0 < n < of.stages@.len() && streams(
+            of.stages@[n as int],
+        ) && rows_in(g, whole, a) && rows_in(g, whole, b) && a.cols == b.cols && is_order(
+            o,
+            a.rows.len(),
+        ) && rows_alike(b.rows, in_places(a.rows, o)) ==> forall|i: int|
+            0 <= i < o.len() ==> #[trigger] o[i] == i
+}
+
+/// Whether a stage is a `streamstats`.
+pub(in crate::spl) open spec fn streams(of: Stage) -> bool {
+    of.does is Counts && of.name@ == "streamstats"@
+}
+
+/// It is so of a search without one.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_no_stream(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        forall|n: nat| 0 < n < of.stages@.len() ==> !streams(#[trigger] of.stages@[n as int]),
+    ensures
+        untied_within(g, whole, of),
+{
+    hide(run);
+    hide(rows_in);
+    hide(asks_of);
+    hide(rows_alike);
+    hide(streams);
+    reveal(untied_within);
+}
+
+/// It does not go by the runs that a proof is of.
+#[verifier::spinoff_prover]
+proof fn lemma_untied_elsewhere(g: Ground, one: Whole, other: Whole, of: Pipeline)
+    requires
+        asks_of(g, one) == asks_of(g, other),
+        forall|f: Flow| #[trigger] rows_in(g, one, f) == rows_in(g, other, f),
+        untied_within(g, one, of),
+    ensures
+        untied_within(g, other, of),
+{
+    hide(run);
+    hide(rows_in);
+    hide(rows_alike);
+    hide(streams);
+    hide(asks_of);
+    reveal(untied_within);
+}
+
 /// Whether a run is within what the stages of a search are proved for: the window and the terms
 /// of the first of its events, and each later stage of the rows that it may be given.
 pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> bool {
     &&& first_within(g, whole, of.stages@[0])
     &&& later_within(g, whole, of)
     &&& lists_within(g, whole, of)
+    &&& untied_within(g, whole, of)
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
@@ -433,6 +504,12 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
         }
         if lists_within(g, whole, of) {
             lemma_lists_elsewhere(g, whole, bare, of);
+        }
+        if untied_within(g, bare, of) {
+            lemma_untied_elsewhere(g, bare, whole, of);
+        }
+        if untied_within(g, whole, of) {
+            lemma_untied_elsewhere(g, whole, bare, of);
         }
     }
 }
@@ -594,7 +671,8 @@ proof fn lemma_first_tallied(
         lemma_clean(me, was);
         lemma_runs_tallied(was, of, tstats);
         lemma_goes_on_same(me, was);
-        lemma_stats_layout(
+        super::tallied::lemma_no_clock_there(stage, tstats);
+        lemma_grouped_layout(
             of_events(),
             texts_of(tstats.by->0@),
             all_asked(tstats.items@),
@@ -720,8 +798,104 @@ proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, c
     }
 }
 
+/// So no two rows tie that a `streamstats` in it goes by.
+#[verifier::spinoff_prover]
+proof fn lemma_untied_there(whole: Whole, cols: Layout, of: Pipeline, n: nat)
+    requires
+        forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
+        0 < n < of.stages@.len(),
+        streams(of.stages@[n as int]),
+    ensures
+        untied(cols, after(whole, of, n)),
+{
+    hide(run);
+    hide(rows_in);
+    hide(rows_alike);
+    hide(first_within);
+    hide(later_within);
+    hide(streams);
+    hide(asks_of);
+    let may = after(whole, of, n);
+    assert forall|g: Ground, a: Flow, b: Flow, o: Seq<int>|
+        #![trigger may(g, a), may(g, b), is_order(o, a.rows.len())]
+        may(g, a) && may(g, b) && a.cols == cols && b.cols == cols && is_order(o, a.rows.len())
+            && rows_alike(b.rows, in_places(a.rows, o)) implies forall|i: int|
+        0 <= i < o.len() ==> #[trigger] o[i] == i by {
+        reveal(untied_within);
+        assert(ready(g, whole, of));
+        assert(run(asks_of(g, whole), of, n, a) && run(asks_of(g, whole), of, n, b));
+    }
+}
+
+/// One table that a stage is given is within what it is proved for.
+#[verifier::spinoff_prover]
+proof fn lemma_one_reached(g: Ground, whole: Whole, of: Pipeline, n: nat, f: Flow)
+    requires
+        ready(g, whole, of),
+        0 < n < of.stages@.len(),
+        after(whole, of, n)(g, f),
+        f.cols == cols_at(of, n),
+    ensures
+        table_in_reach(asks_of(g, whole), f.cols, of.stages@[n as int], f.rows),
+        forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(
+                asks_of(g, whole),
+                f.cols,
+                of.stages@[n as int],
+                #[trigger] f.rows[i],
+            ),
+{
+    hide(run);
+    hide(rows_in);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(cols_at);
+    hide(first_within);
+    hide(asks_of);
+    assert(run(asks_of(g, whole), of, n, f));
+}
+
+/// What a stage is given is within what it is proved for.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
+    requires
+        0 < n < of.stages@.len(),
+        stands(of.stages@[n as int], false),
+        forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
+    ensures
+        reached(whole, cols_at(of, n), of.stages@[n as int], after(whole, of, n)),
+{
+    hide(run);
+    hide(rows_in);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(cols_at);
+    hide(ready);
+    hide(asks_of);
+    hide(all_asked);
+    hide(untied);
+    hide(lists_settled);
+    let (cols, stage, may) = (cols_at(of, n), of.stages@[n as int], after(whole, of, n));
+    assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies {
+        &&& table_in_reach(asks_of(g, whole), cols, stage, f.rows)
+        &&& forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(asks_of(g, whole), cols, stage, #[trigger] f.rows[i])
+    } by {
+        assert((whole.runs)(g));
+        lemma_one_reached(g, whole, of, n, f);
+    }
+    if let Does::Counts(counts) = stage.does {
+        lemma_lists_settled(whole, cols, of, n, counts);
+    }
+    if streams(stage) {
+        lemma_untied_there(whole, cols, of, n);
+    }
+}
+
 /// After one stage more.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_next(
     was: Lowering,
     of: Pipeline,
@@ -738,12 +912,23 @@ proof fn lemma_next(
         clean(me) ==> stage_said(mid, from, me, to, of.stages@[n as int], false) || !told_stage(
             cols_of(from),
             of.stages@[n as int],
-        ),
-        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int])
-            && has_no_element(mid) && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
+        ) || of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int),
+        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int]) && !(
+        of.stages@[n as int].name@ == "chart"@ && order_read(of, n as int)) && has_no_element(mid)
+            && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
     ensures
         walked(was, of, n + 1, me, to),
 {
+    hide(runs_at);
+    hide(super::staged::runs_for);
+    hide(super::staged::told_stage);
+    hide(super::laid::order_next);
+    hide(reached);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(ready);
+    hide(run);
+    hide(order_read);
     reveal(walked);
     let whole = was.whole();
     let stage = of.stages@[n as int];
@@ -753,6 +938,9 @@ proof fn lemma_next(
             assert forall|i: int| 0 <= i < n implies #[trigger] told_at(of, i) by {}
         }
         assert(told_at(of, n as int));
+        assert(!(stage.does is Append)) by {
+            reveal(super::staged::told_stage);
+        }
         assert(laid_to(of, n));
         lemma_runs_for(order_at(of, n), from.order, stage);
         lemma_order_more(order_at(of, n), order_kind(from.order), stage);
@@ -768,24 +956,7 @@ proof fn lemma_next(
             let may = after(whole, of, n);
             assert(flows(mid, from, may));
             let cols = cols_of(from);
-            assert(reached(whole, cols, stage, may)) by {
-                assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies {
-                    &&& table_in_reach(asks_of(g, whole), cols, stage, f.rows)
-                    &&& forall|i: int|
-                        0 <= i < f.rows.len() ==> in_reach(
-                            asks_of(g, whole),
-                            cols,
-                            stage,
-                            #[trigger] f.rows[i],
-                        )
-                } by {
-                    assert(ready(g, whole, of));
-                    assert(run(asks_of(g, whole), of, n, f));
-                }
-                if let Does::Counts(counts) = stage.does {
-                    lemma_lists_settled(whole, cols, of, n, counts);
-                }
-            }
+            lemma_next_reached(whole, of, n);
             let next = given(whole, stage, false, may);
             assert(flows(me, to, next));
             let all = after(whole, of, n + 1);
@@ -1341,8 +1512,10 @@ impl Lowering<'_> {
                 tstats,
             )),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
-                || !told_stage(cols_of(table), *stage),
-            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage) && has_no_element(*old(self))
+                || !told_stage(cols_of(table), *stage)
+                || stage.name@ == "chart"@ && order_read(*of, i as int),
+            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
+                && !(stage.name@ == "chart"@ && order_read(*of, i as int)) && has_no_element(*old(self))
                 && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
     )]
@@ -1357,10 +1530,13 @@ impl Lowering<'_> {
                 if streams_both(of, i, stage) {
                     self.woven_rows(more, table)
                 } else {
-                    self.stage(stage, table, i == 0)
+                    self.stage(stage, table, i == 0, false)
                 }
             }
-            _ => self.stage(stage, table, i == 0),
+            _ => {
+                let read = stage.name.as_str() == "chart" && is_order_read(of, i);
+                self.stage(stage, table, i == 0, read)
+            }
         }
     }
 

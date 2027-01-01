@@ -17,7 +17,7 @@ use super::expression::lines::in_lines;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
 use super::pins::pinned;
-use super::plain::{Dedup, Sort, SortKey, Stage};
+use super::plain::{Dedup, Does, Pipeline, Sort, SortKey, Stage};
 use super::sorted::MOST_SORTED;
 use super::stages::numbered;
 use super::table::{Kind, Running, Table, number, own, whole};
@@ -412,6 +412,27 @@ pub(super) fn charted(name: &str, table: Table) -> Table {
     Table {
         order,
         ..looked_at(table, vec![look])
+    }
+}
+
+/// The rows of a subsearch with their order, where it ends with a `chart` by one field: what is
+/// around it may go by it.
+// unproved(pending #5244)
+pub(super) fn charted_last(of: &Pipeline, table: Table) -> Table {
+    let Some(last) = of.stages.last() else {
+        return table;
+    };
+    let Does::Counts(counts) = &last.does else {
+        return table;
+    };
+    let by = counts.by.as_deref().unwrap_or_default();
+    match (last.name.as_str(), counts.over.as_slice(), by) {
+        ("chart", [Some(one)], []) | ("chart", [], [one])
+            if matches!(table.order, Running::Unknown) =>
+        {
+            charted(one, table)
+        }
+        _ => table,
     }
 }
 

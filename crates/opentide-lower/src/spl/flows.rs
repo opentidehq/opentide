@@ -60,7 +60,7 @@ verus! {
 // ---- A run
 /// Whether a run is one of Splunk's: its environment answers as Splunk does, and its events
 /// and its lookup files hold what Splunk's do, which is what the first stage reads. Where it opens
-/// the user's zone, that is a text.
+/// the user's zone, that is a text, and what it estimates of a number is a number.
 pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
     &&& answers_as_splunk(g.env)
     &&& answers_no_span(g.env)
@@ -73,6 +73,7 @@ pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
             event_row(g.run.events[i]),
         )
     &&& super::filed::files_hold_texts(g.env)
+    &&& super::counted_shares::estimates_numbers(g.env)
 }
 
 /// The plans that a lowering has names for, for the runs of which something is said: Splunk's, of
@@ -426,6 +427,18 @@ pub(in crate::spl) proof fn lemma_asked(me: Lowering, table: Table, w: World, at
     assert((names(me).given)(ground(w)));
     assert(me.fits(table, on, w, at));
     assert(me.timely(on, w));
+}
+
+/// What the engine of such a run estimates of a number is a number.
+pub(in crate::spl) proof fn lemma_estimates(me: Lowering, w: World)
+    requires
+        has_plans(w, names(me)),
+    ensures
+        super::counted_shares::estimates_numbers(w.env),
+{
+    hide(is_row);
+    hide(answers_as_splunk);
+    assert((names(me).given)(ground(w)));
 }
 
 // ---- An order

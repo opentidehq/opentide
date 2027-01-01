@@ -11353,5 +11353,27 @@
     "rows": [
       {"p": 2.5, "m": 3, "v": 5.5, "c": 5}
     ]
+  },
+  {
+    "name": "stats: percentiles of each",
+    "query": "index=main | stats perc90(n) as a, p50(n) as b by h",
+    "covers": ["command::search", "command::stats", "aggregate::perc", "aggregate::p", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `gives` of the meaning says of a percentile",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "h": "x", "n": " 5"}},
+      {"fields": {"index": "main", "h": "x", "n": "3"}},
+      {"fields": {"index": "main", "h": "x", "n": "a"}},
+      {"fields": {"index": "main", "h": "x", "n": "2"}},
+      {"fields": {"index": "main", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "h": "y", "n": "7"}},
+      {"fields": {"index": "main", "h": "z", "n": "a"}}
+    ],
+    "rows": [
+      {"h": "x", "a": 3.7, "b": 2.5},
+      {"h": "y", "a": 7.0, "b": 7.0},
+      {"h": "z"}
+    ]
   }
 ]

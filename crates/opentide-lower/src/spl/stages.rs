@@ -11,6 +11,7 @@ use super::expression::cut_free;
 use super::expression::{groups, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
+use super::mixed::charted_last;
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Stage, Word, WordKind};
 use super::read::unescaped;
@@ -20,7 +21,7 @@ use super::staged::{lemma_where, stage_said, told_stage};
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 use super::table::{Clock, Column, Kind, Running, Table, own};
 #[cfg(verus_keep_ghost)]
-use super::tallied::tallied_so;
+use super::tallied::{spanned_so, tallied_so};
 use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
@@ -60,19 +61,23 @@ const WRITES: [&str; 7] = [
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// One stage over the rows before it.
+    /// One stage over the rows before it. `read`: whether a later stage goes by the order of the
+    /// rows of this one, which is said of a `chart` only.
     #[verus_spec(r =>
         ensures
-            stage_said(*old(self), table, *final(self), r.table, *of, first),
-            told_stage(cols_of(table), *of) && stops_on(*of) && !first && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
+            !(of.name@ == "chart"@ && read) ==> stage_said(*old(self), table, *final(self), r.table, *of, first),
+            told_stage(cols_of(table), *of) && stops_on(*of) && !first && !(of.name@ == "chart"@ && read) && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
-            first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats)),
+            first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
     )]
-    pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
+    pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool, read: bool) -> Made {
         proof! {
-            reveal(super::beside_rows::told_eventstats);
+            reveal(super::beside_rows::told_besides);
             reveal_strlit("stats");
             reveal_strlit("eventstats");
+            reveal_strlit("streamstats");
+            reveal_strlit("chart");
+            assert("chart"@[0] != "stats"@[0]);
         }
         let done = match &of.does {
             Does::Search(Some(search)) if !first => {
@@ -121,7 +126,16 @@ impl Lowering<'_> {
             }
             Does::Counts(counts) => match super::counted::counted(self, of, counts, table) {
                 Ok(table) => Ok(table),
-                Err(table) => super::beside::beside(self, of, counts, table),
+                // At the start of a search a `chart` has no row, which another stage makes; one
+                // whose order is read is lowered with it in `other_stage`.
+                Err(table) => match if first || read {
+                    Err(table)
+                } else {
+                    super::charted::charted(self, of, counts, table)
+                } {
+                    Ok(table) => Ok(table),
+                    Err(table) => super::beside::beside(self, of, counts, table),
+                },
             },
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
@@ -697,6 +711,7 @@ impl Lowering<'_> {
         match &of.does {
             Does::Append(Some(pipeline)) if of.options.is_empty() => {
                 let inner = self.pipeline(pipeline);
+                let inner = charted_last(pipeline, inner);
                 self.slow();
                 let order = inner.running(self.session.profile);
                 let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
@@ -728,6 +743,7 @@ impl Lowering<'_> {
             return Err(table);
         }
         let inner = self.pipeline(pipeline);
+        let inner = charted_last(pipeline, inner);
         self.slow();
         Ok(self.partnered(table, inner, names, later, how))
     }

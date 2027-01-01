@@ -532,7 +532,7 @@ pub proof fn lemma_ways_texts(cells: Seq<Value>, values: Seq<Value>)
 }
 
 /// What a filter keeps was there, and is kept.
-proof fn lemma_filtered_in<A>(items: Seq<A>, keep: spec_fn(A) -> bool, k: int)
+pub(in crate::spl) proof fn lemma_filtered_in<A>(items: Seq<A>, keep: spec_fn(A) -> bool, k: int)
     requires
         0 <= k < items.filter(keep).len(),
     ensures
