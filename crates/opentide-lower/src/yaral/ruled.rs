@@ -135,6 +135,7 @@ use super::started::{
     asks_each, is_new, joins_some, keys_said, lemma_groups, lemma_named_apart, names_apart,
     names_plain, outcomes_said, starts_plainly,
 };
+use super::sourced::{inputs_sourced, sources_plain};
 use super::stood::{all_given, assigns, keeps_case, plain_lines, plain_query};
 use super::tail::After;
 use super::tied::{
@@ -1337,6 +1338,10 @@ proof fn lemma_zeros_told(
     assert(plain_lines(ctx.query) && keeps_case(ctx)) by {
         reveal(plain_query);
     }
+    assert(sources_plain(ctx.query) && ctx.data.stages.dom() == Set::<Text>::empty()) by {
+        reveal(plain_query);
+    }
+    assert(inputs_sourced(ctx.query, join.l.inputs@));
     assert forall|a: int| 0 <= a < join.chain.len() implies super::fits::comes_from(
         lines.was.inputs@[join.chain[a].0 as int].source,
         source_of(ctx, #[trigger] vars[a]),
@@ -1344,6 +1349,7 @@ proof fn lemma_zeros_told(
         let i = join.chain[a].0 as int;
         assert(source_stored(join.l, i, ctx, keep, vars[a], feds[a]));
         assert(join.l.inputs@[i].source == lines.was.inputs@[i].source);
+        assert(join.l.inputs@[i].var@ == vars[a]);
     }
     assert forall|a: int, g: int, b: Bound|
         0 <= a < join.chain.len() && lines.now.filters@[join.chain[a].0 as int]@.len()

@@ -34,6 +34,7 @@ use super::ordinary::{
 use super::paired::{spine, vars_of};
 use super::plans::zeros_put;
 use super::query::{Read, has_joins, read_by};
+use super::sourced::{inputs_sourced, sources_plain};
 use super::read_rows::Reads;
 use super::started::{
     are_found, asks_each, is_new, joins_some, keys_said, lemma_joins_plainly, lemma_names_read,
@@ -135,6 +136,7 @@ pub(super) open spec fn are_tied(
     &&& zeros_put(made.last, query, lines.now, lines.last)
     &&& keys_said(made.last, query)
     &&& outcomes_said(made.last, query)
+    &&& sources_plain(query) ==> inputs_sourced(query, join.l.inputs@)
     &&& !made.last.search
     &&& made.last.profile == lines.l.profile
     &&& join.l.placeholders == lines.mid.placeholders
@@ -232,6 +234,26 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         assert(join.l.inputs@[i].var == made.last.inputs@[i].var);
         assert(made.last.inputs@[i].var == made.first.inputs@[i].var);
         assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
+    }
+    assert(sources_plain(query) ==> inputs_sourced(query, join.l.inputs@)) by {
+        if sources_plain(query) {
+            assert(inputs_sourced(query, first.inputs@));
+            assert forall|i: int| 0 <= i < join.l.inputs@.len() implies super::fits::comes_from(
+                (#[trigger] join.l.inputs@[i]).source,
+                super::meaning::stages::reads::from_of(
+                    query,
+                    Set::empty(),
+                    join.l.inputs@[i].var@,
+                ),
+            ) by {
+                assert(input_grows(made.last.inputs@[i], join.l.inputs@[i]));
+                assert(made.last.inputs@[i].var == made.first.inputs@[i].var);
+                assert(made.last.inputs@[i].source == made.first.inputs@[i].source);
+                assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
+                assert(then.inputs@[i].source == first.inputs@[i].source);
+                assert(then.inputs@[i].var == first.inputs@[i].var);
+            }
+        }
     }
     assert(are_named(lines, join, query)) by {
         assert(nothing_later(query) && query.setup@.len() == 0);
