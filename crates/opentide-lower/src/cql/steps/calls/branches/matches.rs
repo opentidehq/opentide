@@ -32,7 +32,7 @@ use super::super::super::super::stages::read::columns::name_in;
 
 /// What a guard asks of an event.
 #[verus_verify]
-enum Met {
+pub(super) enum Met {
     /// Every event meets it.
     All,
     /// The events that pass a test.
@@ -43,7 +43,13 @@ verus! {
 
 /// Whether a guard is what `guard_test` says: a test of every row, or none where the guard
 /// is met by all.
-spec fn guard_is(names: Names, query: Text, cols: Layout, made: Met, test: Test) -> bool {
+pub(super) open spec fn guard_is(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    made: Met,
+    test: Test,
+) -> bool {
     match made {
         Met::Where(p) => true_there(names, query, cols, p, test),
         Met::All => forall|q: Asked| #[trigger] test(q),
@@ -98,7 +104,9 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        if !self.match_usual(field, branches, flow, at) {
+        if !self.match_usual(field, branches, flow, at)
+            && !self.match_chain(field, branches, flow, at)
+        {
             self.match_rest(field, branches, flow, at);
         }
     }
@@ -116,7 +124,7 @@ impl Lowerer<'_> {
                 && guard_is(old(self).plans(), old(self).query@, cols.layout(), test, said)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn usual_guard(
+    pub(super) fn usual_guard(
         &mut self,
         guard: &Guard,
         name: &str,
@@ -290,7 +298,7 @@ impl Lowerer<'_> {
             true_there(self.plans(), self.query@, cols, r, whole(Arm { guard: said, ..kept })),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn branch_test(&self, guard: Met, test: Predicate, at: ByteSpan) -> Predicate {
+    pub(super) fn branch_test(&self, guard: Met, test: Predicate, at: ByteSpan) -> Predicate {
         proof_decl! {
             let ghost (plans, query) = (self.plans(), self.query@);
             let ghost new = Arm { guard: said, ..kept };
