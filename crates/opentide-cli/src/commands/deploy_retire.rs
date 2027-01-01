@@ -23,7 +23,7 @@
 //! is one that the same commits moved to another workspace of the repository
 //! (#5396). Nor is a rule retired on a tenant while another workspace of the
 //! repository holds it and deploys it to the same backend, or may (#5410,
-//! [`others`]). A platform that keeps ids retires only the
+//! `others`). A platform that keeps ids retires only the
 //! tenants and ids its shard records, and forgets them once retired; the
 //! others (Sentinel, Microsoft Defender, Splunk, Elastic, HarfangLab) retire from the deleted
 //! file alone, on the tenants its blocks reached, as the same blocks would
