@@ -553,12 +553,14 @@ fn limit(cx: &mut Cx, of: &ast::LimitStage) -> Result<Does, Unread> {
 verus! {
 
 /// A part of a format as it is read, over characters.
+#[cfg(verus_keep_ghost)]
 enum Cut {
     Text(Seq<char>),
     Column(Seq<char>, Taken),
 }
 
 /// What a column of a format takes.
+#[cfg(verus_keep_ghost)]
 enum Taken {
     Unsaid,
     Digits,

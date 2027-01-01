@@ -432,6 +432,7 @@ const fn same_kind(a: Option<Kind>, b: Option<Kind>) -> bool {
         summed(final(found)@, queries@, q as int, e + 1),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+#[expect(clippy::too_many_lines, reason = "most of them are its proof")]
 fn agrees(found: &mut Kinds, queries: &[Query], q: usize, e: usize) {
     let name = &queries[q].kinds[e].0;
     let kind = queries[q].kinds[e].1;
@@ -710,6 +711,7 @@ fn agreed(queries: &[Query]) -> Kinds {
         forall|name: Seq<char>| #[trigger] is_among(r@, name) <==> exists|q: int|
             0 <= q < queries@.len() && gives_name((#[trigger] queries@[q]).columns@, name),
 )]
+#[expect(clippy::too_many_lines, reason = "most of them are its proof")]
 fn all_columns(queries: &[Query]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut q = 0;
@@ -1028,9 +1030,9 @@ spec fn without(name: Seq<char>, own: Option<String>) -> Seq<char> {
 
 } // verus!
 /// `name` without `own.` before it.
-#[verus_spec(r => ensures r@ == without(name@, *own))]
-fn unprefixed<'a>(name: &'a str, own: &Option<String>) -> &'a str {
-    if let Some(own) = own {
+#[verus_spec(r => ensures r@ == without(name@, query.name))]
+fn unprefixed<'a>(name: &'a str, query: &Query) -> &'a str {
+    if let Some(own) = &query.name {
         let (len, n) = (name.unicode_len(), own.as_str().unicode_len());
         let starts =
             n < len && name.substring_char(0, n) == own.as_str() && name.get_char(n) == '.';
@@ -1065,11 +1067,11 @@ fn unprefixed<'a>(name: &'a str, own: &Option<String>) -> &'a str {
             && found.1@ == without(b@, second.name),
 )]
 fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, String)> {
-    let a = unprefixed(a, &first.name);
+    let a = unprefixed(a, first);
     if !first.has(a) {
         return None;
     }
-    let b = unprefixed(b, &second.name);
+    let b = unprefixed(b, second);
     if !second.has(b) {
         return None;
     }
@@ -1079,6 +1081,7 @@ fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, Str
 verus! {
 
 /// What a query has that the keys of a join change: its columns, and what they hold.
+#[cfg(verus_keep_ghost)]
 type Told = (Seq<Given>, Seq<(String, Option<Kind>)>);
 
 spec fn told(query: Query) -> Told {
@@ -1457,15 +1460,10 @@ fn is_twice(all: &[Vec<String>], keys: &[String], index: usize, column: &str) ->
         r ==> prefixed(*old(query), *final(query), all@, keys@, index as int),
 )]
 fn prefix_one(query: &mut Query, all: &[Vec<String>], keys: &[String], index: usize) -> bool {
-    proof! {
-        reveal_strlit(".");
-        assert("."@ =~= seq!['.']);
-    }
     let mut c = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             c <= old(query).columns@.len(),
-            "."@ == seq!['.'],
             query.name == old(query).name,
             query.hunt == old(query).hunt,
             query.columns@.len() == old(query).columns@.len(),
@@ -1500,7 +1498,7 @@ fn prefix_one(query: &mut Query, all: &[Vec<String>], keys: &[String], index: us
                 return false;
             };
             let mut new = name.clone();
-            new.push_str(".");
+            new.push('.');
             new.push_str(query.columns[c].name.as_str());
             proof_decl! {
                 let ghost was = query.kinds@;
@@ -1530,7 +1528,7 @@ fn prefix_one(query: &mut Query, all: &[Vec<String>], keys: &[String], index: us
             ))]
             while k < query.kinds.len() {
                 if query.kinds[k].0 == query.columns[c].name {
-                    query.kinds[k].0 = new.clone();
+                    query.kinds[k] = (new.clone(), query.kinds[k].1);
                 }
                 k += 1;
             }
