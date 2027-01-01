@@ -45,6 +45,14 @@ use super::having::{all_have, has_event, has_some, have_ids, is_owned, may_miss}
 #[cfg(verus_keep_ghost)]
 use super::kinds::without_fields;
 #[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+#[cfg(verus_keep_ghost)]
+use crate::words::Kind as Kind_;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Fate;
+#[cfg(verus_keep_ghost)]
 use super::aggs::PAST_HALF;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Choice, Value as _};
@@ -774,6 +782,481 @@ pub(super) open spec fn adds_upper_median(
             &&& reads_column(term, column)
             &&& is_read(was, of, *args[0].1, depth + 1)
         }
+}
+
+// ---- What is read of the columns
+/// The zero that stands for a group that has only zeros.
+pub(super) open spec fn nought_of(float: bool) -> Value {
+    if float {
+        Value::Real(0.0f64.to_bits_spec())
+    } else {
+        Value::Int(0)
+    }
+}
+
+/// What is read of a column: a float where `float`, and zero for nothing where zeros are left
+/// out, as the aggregate of none of them has nothing.
+pub(super) open spec fn read_as(float: bool, ignores: bool, v: Value) -> Value {
+    let read = if float {
+        as_kind(v, Kind_::Real, None)
+    } else {
+        v
+    };
+    if ignores && read is Missing {
+        nought_of(float)
+    } else {
+        read
+    }
+}
+
+/// `window.range` of a least and a greatest value: the two as a list, a missing one left out.
+pub(super) open spec fn range_of(ignores: bool, least: Value, greatest: Value) -> Value {
+    Value::List(present(seq![read_as(true, ignores, least), read_as(true, ignores, greatest)]))
+}
+
+/// `window.median` of the two middle values: the one that is picked.
+pub(super) open spec fn median_of(e: Env, ignores: bool, lower: Value, upper: Value) -> Value {
+    read_as(
+        true,
+        ignores,
+        if second(e, "yaral:median_pick"@) {
+            upper
+        } else {
+            lower
+        },
+    )
+}
+
+/// Whether a function makes a second aggregate: one of the two, of an argument, among
+/// aggregates.
+pub(super) open spec fn makes_two(
+    l: Lowering,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+) -> bool {
+    (name == "window.range"@ || name == "window.median"@) && args.len() > 0 && l.aggregating is Some
+}
+
+/// Whether a term is what is read of one column alone.
+pub(super) open spec fn reads_alone(r: Term, column: Text, name: Text, ignores: bool) -> bool {
+    forall|w: World, s: Scope, v: Value|
+        #![trigger gives(w, means::Term::Field(column, None), s, v)]
+        gives(w, means::Term::Field(column, None), s, v) && !(v is List) ==> worth(
+            w,
+            r,
+            s,
+            read_as(name == "window.range"@ || name == "window.median"@, ignores, v),
+        )
+}
+
+/// Whether a term is the range of a column and of what another term reads.
+pub(super) open spec fn is_range_of(r: Term, column: Text, ignores: bool, other: Term) -> bool {
+    forall|w: World, s: Scope, v: Value, u: Value|
+        #![trigger gives(w, means::Term::Field(column, None), s, v), worth(w, other, s, u)]
+        gives(w, means::Term::Field(column, None), s, v) && worth(w, other, s, u) && !(v is List)
+            && !(u is List) ==> worth(w, r, s, range_of(ignores, v, u))
+}
+
+/// The same of the median.
+pub(super) open spec fn is_median_of(r: Term, column: Text, ignores: bool, other: Term) -> bool {
+    forall|w: World, s: Scope, v: Value, u: Value|
+        #![trigger gives(w, means::Term::Field(column, None), s, v), worth(w, other, s, u)]
+        gives(w, means::Term::Field(column, None), s, v) && worth(w, other, s, u) && !(v is List)
+            && !(u is List) ==> worth(w, r, s, median_of(w.env, ignores, v, u))
+}
+
+/// What `window.range` reads: its column and, as `other` reads it, the greatest that it adds.
+#[verifier::prophetic]
+pub(super) open spec fn reads_range(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    column: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    ignores: bool,
+    made: formal::Json,
+    depth: nat,
+) -> bool {
+    exists|other: Term| #![trigger is_range_of(r, column, ignores, other)]
+        adds_greatest(was, is, args, other, made, depth) && is_range_of(r, column, ignores, other)
+}
+
+/// The same of `window.median`, which adds the upper of the two middle values.
+#[verifier::prophetic]
+pub(super) open spec fn reads_median(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    column: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    ignores: bool,
+    made: formal::Json,
+    depth: nat,
+) -> bool {
+    exists|other: Term| #![trigger is_median_of(r, column, ignores, other)]
+        adds_upper_median(was, is, args, other, made, depth) && is_median_of(
+            r,
+            column,
+            ignores,
+            other,
+        )
+}
+
+/// What is read of the two columns of the one of the two functions.
+#[verifier::prophetic]
+pub(super) open spec fn reads_two(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    column: Text,
+    name: Text,
+    args: Seq<(Option<&str>, &Part)>,
+    ignores: bool,
+    made: formal::Json,
+    depth: nat,
+) -> bool {
+    if name == "window.range"@ {
+        reads_range(was, is, r, column, args, ignores, made, depth)
+    } else {
+        reads_median(was, is, r, column, args, ignores, made, depth)
+    }
+}
+
+/// The four names are four.
+pub(super) proof fn lemma_read_names()
+    ensures
+        "window.range"@ != "window.median"@,
+{
+    letters!["window.range" "window.median"];
+    assert("window.range"@.len() == 12 && "window.median"@.len() == 13);
+}
+
+/// The name under which the pick of the middle value is open.
+pub proof fn lemma_median_pick(id: Text)
+    requires
+        id == "yaral"@ + seq![':'] + "median_pick"@,
+    ensures
+        id == "yaral:median_pick"@,
+{
+    letters!["yaral" "median_pick" "yaral:median_pick"];
+    assert(id =~= "yaral:median_pick"@);
+}
+
+/// A number made of a value that is no list is none.
+pub(super) proof fn lemma_number_plain(v: Value)
+    requires
+        !(v is List),
+    ensures
+        !(as_kind(v, Kind_::Real, None) is List),
+{
+}
+
+/// `coalesce` of a value and one that is there is the first that is.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_coalesce_two(
+    w: World,
+    r: Term,
+    args: Seq<Term>,
+    at: Scope,
+    x: Value,
+    y: Value,
+)
+    requires
+        args.len() == 2,
+        forall|t: means::Term| #[trigger]
+            says_term(r.formal(), t) ==> (t matches means::Term::Call(f, xs, false) && terms_say(
+                each(args),
+                xs,
+            ) && says_function(call_json("coalesce"@, each(args)), f)),
+        r.formal() == call_json("coalesce"@, each(args)),
+        worth(w, args[0], at, x),
+        worth(w, args[1], at, y),
+        !(y is Missing),
+    ensures
+        worth(
+            w,
+            r,
+            at,
+            if x is Missing {
+                y
+            } else {
+                x
+            },
+        ),
+{
+    let v = if x is Missing {
+        y
+    } else {
+        x
+    };
+    letters!["coalesce" "empty" "call" "args"];
+    lemma_calls("coalesce"@, each(args));
+    assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, at, v) by {
+        let deep = lemma_called(r.formal(), "coalesce"@, each(args), t);
+        reveal(form::function_form);
+        reveal(form::coalesce_form);
+        let f = t->Call_0;
+        assert(f == means::Function::Coalesce { empty: means::Choice::Set(false) });
+        let values = seq![x, y];
+        lemma_arguments_give(w, args, t->Call_1, at, values);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Ok::<Value, Stop>(v) by {
+            lemma_first_of_two(w.env, x, y, inner_of(w, f, here));
+        }
+        lemma_call_gives(w, f, t->Call_1, at, values, v);
+    }
+}
+
+proof fn lemma_first_of_two(
+    e: Env,
+    x: Value,
+    y: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        !(y is Missing),
+    ensures
+        call(
+            e,
+            means::Function::Coalesce { empty: means::Choice::Set(false) },
+            seq![x, y],
+            false,
+            inner,
+        ) == Ok::<Value, Stop>(
+            if x is Missing {
+                y
+            } else {
+                x
+            },
+        ),
+{
+    reveal(call);
+    let of = seq![x, y];
+    let keep = |v: Value|
+        !(v is Missing) && !(taken(e, means::Choice::Set(false)) && v == Value::Str(Seq::empty()));
+    reveal_with_fuel(Seq::filter, 3);
+    assert(of.drop_last() =~= seq![x]);
+    assert(seq![x].drop_last() =~= Seq::<Value>::empty());
+    assert(of.filter(keep) =~= if x is Missing {
+        seq![y]
+    } else {
+        seq![x, y]
+    });
+}
+
+/// `list` of two values is the two, a missing one left out.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_listed_two(
+    w: World,
+    r: Term,
+    args: Seq<Term>,
+    at: Scope,
+    x: Value,
+    y: Value,
+)
+    requires
+        args.len() == 2,
+        forall|t: means::Term| #[trigger]
+            says_term(r.formal(), t) ==> (t matches means::Term::Call(f, xs, false) && terms_say(
+                each(args),
+                xs,
+            ) && says_function(call_json("list"@, each(args)), f)),
+        r.formal() == call_json("list"@, each(args)),
+        worth(w, args[0], at, x),
+        worth(w, args[1], at, y),
+    ensures
+        worth(w, r, at, Value::List(present(seq![x, y]))),
+{
+    let v = Value::List(present(seq![x, y]));
+    letters!["list" "call" "args"];
+    lemma_calls("list"@, each(args));
+    assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, at, v) by {
+        let deep = lemma_called(r.formal(), "list"@, each(args), t);
+        reveal(form::function_form);
+        let f = t->Call_0;
+        assert(f == means::Function::List);
+        let values = seq![x, y];
+        lemma_arguments_give(w, args, t->Call_1, at, values);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Ok::<Value, Stop>(v) by {
+            reveal(call);
+        }
+        lemma_call_gives(w, f, t->Call_1, at, values, v);
+    }
+}
+
+/// What is read of one column, whose term is at its place.
+pub(super) proof fn lemma_alone_read(
+    field: Term,
+    placed: Term,
+    made: Term,
+    column: Text,
+    float: bool,
+    ignores: bool,
+)
+    requires
+        dressed(placed.formal(), field.formal()),
+        plainly(field.formal()),
+        plainly(placed.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(column, None),
+        forall|w: World, s: Scope, v: Value|
+            #![trigger worth(w, placed, s, v)]
+            worth(w, placed, s, v) && plainly(placed.formal()) && !(v is List) ==> worth(
+                w,
+                made,
+                s,
+                read_as(float, ignores, v),
+            ),
+    ensures
+        forall|w: World, s: Scope, v: Value|
+            #![trigger gives(w, means::Term::Field(column, None), s, v)]
+            gives(w, means::Term::Field(column, None), s, v) && !(v is List) ==> worth(
+                w,
+                made,
+                s,
+                read_as(float, ignores, v),
+            ),
+{
+    assert forall|w: World, s: Scope, v: Value|
+        #![trigger gives(w, means::Term::Field(column, None), s, v)]
+        gives(w, means::Term::Field(column, None), s, v) && !(v is List) implies worth(
+        w,
+        made,
+        s,
+        read_as(float, ignores, v),
+    ) by {
+        lemma_field_worth(w, field, s, column, v);
+        lemma_placed_worth(w, placed, field, s, v);
+    }
+}
+
+/// The list of what is read of a column and of another term is the range.
+pub(super) proof fn lemma_range_read(
+    field: Term,
+    placed: Term,
+    least: Term,
+    greatest: Term,
+    listed: Term,
+    made: Term,
+    column: Text,
+    ignores: bool,
+    other: Term,
+)
+    requires
+        dressed(placed.formal(), field.formal()),
+        plainly(field.formal()),
+        plainly(placed.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(column, None),
+        forall|w: World, s: Scope, v: Value|
+            #![trigger worth(w, placed, s, v)]
+            worth(w, placed, s, v) && plainly(placed.formal()) && !(v is List) ==> worth(
+                w,
+                least,
+                s,
+                read_as(true, ignores, v),
+            ),
+        plainly(other.formal()),
+        forall|w: World, s: Scope, u: Value|
+            #![trigger worth(w, other, s, u)]
+            worth(w, other, s, u) && plainly(other.formal()) && !(u is List) ==> worth(
+                w,
+                greatest,
+                s,
+                read_as(true, ignores, u),
+            ),
+        listed.formal() == call_json("list"@, each(seq![least, greatest])),
+        forall|t: means::Term| #[trigger]
+            says_term(listed.formal(), t) ==> (t matches means::Term::Call(f, xs, false)
+                && terms_say(each(seq![least, greatest]), xs) && says_function(
+                call_json("list"@, each(seq![least, greatest])),
+                f,
+            )),
+        plainly(listed.formal()),
+        dressed(made.formal(), listed.formal()),
+    ensures
+        is_range_of(made, column, ignores, other),
+{
+    assert forall|w: World, s: Scope, v: Value, u: Value|
+        #![trigger gives(w, means::Term::Field(column, None), s, v), worth(w, other, s, u)]
+        gives(w, means::Term::Field(column, None), s, v) && worth(w, other, s, u) && !(v is List)
+            && !(u is List) implies worth(w, made, s, range_of(ignores, v, u)) by {
+        lemma_field_worth(w, field, s, column, v);
+        lemma_placed_worth(w, placed, field, s, v);
+        let (a, b) = (read_as(true, ignores, v), read_as(true, ignores, u));
+        assert(worth(w, least, s, a));
+        assert(worth(w, greatest, s, b));
+        lemma_listed_two(w, listed, seq![least, greatest], s, a, b);
+        lemma_placed_worth(w, made, listed, s, range_of(ignores, v, u));
+    }
+}
+
+/// What is read of the column or of another term, by what is picked, is the median.
+pub(super) proof fn lemma_median_read(
+    field: Term,
+    low: Term,
+    high: Term,
+    open: Term,
+    why: Unknown,
+    shown: Term,
+    made: Term,
+    column: Text,
+    ignores: bool,
+)
+    requires
+        why.name() == "yaral"@ + seq![':'] + "median_pick"@,
+        dressed(low.formal(), field.formal()),
+        plainly(field.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(column, None),
+        forall|x: means::Term| #[trigger]
+            says_term(open.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                why,
+                low.formal(),
+                high.formal(),
+            )),
+        plainly(open.formal()),
+        dressed(shown.formal(), open.formal()),
+        plainly(shown.formal()),
+        forall|w: World, s: Scope, v: Value|
+            #![trigger worth(w, shown, s, v)]
+            worth(w, shown, s, v) && plainly(shown.formal()) && !(v is List) ==> worth(
+                w,
+                made,
+                s,
+                read_as(true, ignores, v),
+            ),
+    ensures
+        is_median_of(made, column, ignores, high),
+{
+    lemma_median_pick(why.name());
+    assert forall|w: World, s: Scope, v: Value, u: Value|
+        #![trigger gives(w, means::Term::Field(column, None), s, v), worth(w, high, s, u)]
+        gives(w, means::Term::Field(column, None), s, v) && worth(w, high, s, u) && !(v is List)
+            && !(u is List) implies worth(w, made, s, median_of(w.env, ignores, v, u)) by {
+        let one = if second(w.env, "yaral:median_pick"@) {
+            u
+        } else {
+            v
+        };
+        lemma_field_worth(w, field, s, column, v);
+        lemma_placed_worth(w, low, field, s, v);
+        lemma_either(w, open, why, low, high, s, one);
+        lemma_placed_worth(w, shown, open, s, one);
+        assert(worth(w, made, s, read_as(true, ignores, one)));
+    }
 }
 
 /// The inputs of any of some sets.

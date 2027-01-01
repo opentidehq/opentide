@@ -30,7 +30,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{
-    all_tables, for_sets, has_one_of, is_left_out, is_of_two, is_only, is_open_of, is_read, is_second, are_both, is_beside, reads_column, was_read, skips_zeros, lemma_both, lemma_column_read, lemma_beside, adds_greatest, adds_upper_median, lemma_second_aside, lemma_read_from, is_past_half, is_shared_open, is_table_input, kept_sets,
+    all_tables, for_sets, has_one_of, is_left_out, is_of_two, is_only, is_open_of, is_read, is_second, are_both, is_beside, reads_column, was_read, skips_zeros, lemma_both, lemma_column_read, lemma_beside, lemma_alone_read, lemma_median_read, lemma_range_read, is_median_of, is_range_of, lemma_coalesce_two, lemma_listed_two,
+    lemma_median_pick, lemma_number_plain, lemma_read_names, makes_two, median_of, nought_of,
+    range_of, read_as, reads_alone, reads_median, reads_range, reads_two, adds_greatest, adds_upper_median, lemma_second_aside, lemma_read_from, is_past_half, is_shared_open, is_table_input, kept_sets,
     left_sides, lemma_always, lemma_each_shared, lemma_is_open, lemma_one_set, lemma_one_taken,
     lemma_read_more, lemma_there_or_value, owned, read_by, says_left_out, shared, shared_have_ids,
     shared_there, there_is, worth_json, agg_column, all_covered, cut_down, half_more, is_moment, lemma_cut, lemma_either,
@@ -53,7 +55,11 @@ use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, re
 #[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
-use crate::told::true_when;
+use crate::cast::as_kind;
+#[cfg(verus_keep_ghost)]
+use crate::told::{second, true_when, value_in};
+#[cfg(verus_keep_ghost)]
+use crate::words::Kind as Kind_;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Record;
 #[cfg(verus_keep_ghost)]
@@ -1049,10 +1055,46 @@ impl Lowering<'_, '_> {
         r
     }
 
-    /// What is read of an aggregate that is not its column alone: what leaves zeros out,
-    /// `window.range`, `window.median`, `earliest` and `latest`.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// What is read of an aggregate that is not its column alone. `earliest` and `latest`: the
+    /// column at the resolution of a microsecond. Of the others the column ([`read_as`]: a
+    /// float for the two `window` functions that make a second aggregate, and zero for nothing
+    /// where zeros are left out), which is all but for those two: `window.range` is the list of
+    /// it and the greatest, and `window.median` it or the other middle value, which is open
+    /// (`median_pick`).
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            name@ == "earliest"@ || name@ == "latest"@ ==> *final(self) == *old(self) && (
+            old(self).profile.says().language == "yaral"@ ==> forall|w: World, s: Scope, v: Value|
+                #![trigger gives(w, means::Term::Field(column@, None), s, v)]
+                gives(w, means::Term::Field(column@, None), s, v) && is_moment(v) ==> worth(
+                    w,
+                    r,
+                    s,
+                    to_the_microsecond(w.env, v),
+                )),
+            !(name@ == "earliest"@ || name@ == "latest"@) && !(name@ == "window.range"@ || name@
+                == "window.median"@) ==> *final(self) == *old(self),
+            !(name@ == "earliest"@ || name@ == "latest"@) && !makes_two(*old(self), name@, args@)
+                ==> reads_alone(r, column@, name@, ignores),
+            makes_two(*old(self), name@, args@) ==> {
+                &&& final(self).aggregating matches Some(all)
+                &&& all@.drop_last() == old(self).aggregating->0@
+                &&& all@.len() > 0
+                &&& final(self).profile.says().language == "yaral"@ ==> reads_two(
+                    *old(self),
+                    *final(self),
+                    r,
+                    column@,
+                    name@,
+                    args@,
+                    ignores,
+                    all@.last().formal(),
+                    depth as nat,
+                )
+            },
+    )]
     fn total_read(
         &mut self,
         name: &str,
@@ -1062,46 +1104,232 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
         depth: u32,
     ) -> Term {
+        proof! { lemma_read_names(); }
         if name == "earliest" || name == "latest" {
-            return self.to_microseconds(column, place);
+            self.to_microseconds(column, place)
+        } else if name == "window.range" {
+            self.range_read(args, column, ignores, place, depth)
+        } else if name == "window.median" {
+            self.median_read(args, column, ignores, place, depth)
+        } else {
+            let made = Term::field(column, None);
+            proof_decl! { let ghost bare = made; }
+            let made = made.at(place, self.session.via());
+            proof_decl! { let ghost first = made; }
+            let made = self.read_number(made, false, ignores, place);
+            proof! { lemma_alone_read(bare, first, made, column@, false, ignores); }
+            made
         }
-        // `window.range` answers with the least and the greatest.
-        let greatest = (name == "window.range")
-            .then(|| self.greatest(args, place, depth))
-            .flatten();
-        let mut made = Term::field(column, None).at(place, self.session.via());
-        if name == "window.median"
-            && let Some(upper) = self.upper_median(args, place, depth)
-        {
-            let one = self.profile.unknown("median_pick");
-            made = Term::open(&one, made, upper).at(place, self.session.via());
-        }
+    }
+
+    /// `window.range` answers with the least and the greatest.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            !makes_two(*old(self), "window.range"@, args@) ==> reads_alone(
+                r,
+                column@,
+                "window.range"@,
+                ignores,
+            ),
+            makes_two(*old(self), "window.range"@, args@) ==> {
+                &&& final(self).aggregating matches Some(all)
+                &&& all@.drop_last() == old(self).aggregating->0@
+                &&& all@.len() > 0
+                &&& final(self).profile.says().language == "yaral"@ ==> reads_range(
+                    *old(self),
+                    *final(self),
+                    r,
+                    column@,
+                    args@,
+                    ignores,
+                    all@.last().formal(),
+                    depth as nat,
+                )
+            },
+    )]
+    fn range_read(
+        &mut self,
+        args: &[(Option<&str>, &Part)],
+        column: &str,
+        ignores: bool,
+        place: ByteSpan,
+        depth: u32,
+    ) -> Term {
+        proof! { lemma_read_names(); }
+        proof_decl! { let ghost was = *self; }
+        let greatest = self.greatest(args, place, depth);
+        proof_decl! { let ghost widest = greatest; }
+        let made = Term::field(column, None);
+        proof_decl! { let ghost bare = made; }
+        let made = made.at(place, self.session.via());
+        proof_decl! { let ghost first = made; }
         // Both functions give floats, of whole numbers too.
-        let float = name == "window.range" || name == "window.median";
-        let zeroed = |this: &Self, made: Term| {
-            let made = if float {
-                crate::cast::number(made).at(place, this.session.via())
-            } else {
-                made
-            };
-            if !ignores {
-                return made;
-            }
-            // What is left of a group of zeros alone is zero.
-            let zero = Term::constant(if float {
-                Constant::Real(0.0)
-            } else {
-                Constant::Int(0)
-            });
-            let zero = zero.at(place, this.session.via());
-            Term::call("coalesce", vec![made, zero]).at(place, this.session.via())
+        let made = self.read_number(made, true, ignores, place);
+        let Some(greatest) = greatest else {
+            proof! { lemma_alone_read(bare, first, made, column@, true, ignores); }
+            return made;
         };
-        made = zeroed(self, made);
-        if let Some(greatest) = greatest {
-            made = Term::call("list", vec![made, zeroed(self, greatest)])
-                .at(place, self.session.via());
+        proof_decl! { let ghost least = made; }
+        let other = self.read_number(greatest, true, ignores, place);
+        let of = vec![made, other];
+        proof_decl! { let ghost given = of@; }
+        let both = Term::call("list", of);
+        proof_decl! { let ghost listed = both; }
+        let made = both.at(place, self.session.via());
+        proof! {
+            assert(given =~= seq![least, other]);
+            if makes_two(was, "window.range"@, args@) && self.profile.says().language == "yaral"@ {
+                lemma_range_read(bare, first, least, other, listed, made, column@, ignores, widest->0);
+                assert(reads_range(was, *self, made, column@, args@, ignores, self.aggregating->0@.last().formal(), depth as nat)) by {
+                    assert(is_range_of(made, column@, ignores, widest->0));
+                }
+            }
         }
         made
+    }
+
+    /// `window.median` answers with one of the two middle values.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            !makes_two(*old(self), "window.median"@, args@) ==> reads_alone(
+                r,
+                column@,
+                "window.median"@,
+                ignores,
+            ),
+            makes_two(*old(self), "window.median"@, args@) ==> {
+                &&& final(self).aggregating matches Some(all)
+                &&& all@.drop_last() == old(self).aggregating->0@
+                &&& all@.len() > 0
+                &&& final(self).profile.says().language == "yaral"@ ==> reads_median(
+                    *old(self),
+                    *final(self),
+                    r,
+                    column@,
+                    args@,
+                    ignores,
+                    all@.last().formal(),
+                    depth as nat,
+                )
+            },
+    )]
+    fn median_read(
+        &mut self,
+        args: &[(Option<&str>, &Part)],
+        column: &str,
+        ignores: bool,
+        place: ByteSpan,
+        depth: u32,
+    ) -> Term {
+        proof! { lemma_read_names(); }
+        proof_decl! { let ghost was = *self; }
+        let field = Term::field(column, None);
+        proof_decl! { let ghost bare = field; }
+        let made = field.at(place, self.session.via());
+        proof_decl! { let ghost first = made; }
+        let Some(upper) = self.upper_median(args, place, depth) else {
+            let made = self.read_number(made, true, ignores, place);
+            proof! { lemma_alone_read(bare, first, made, column@, true, ignores); }
+            return made;
+        };
+        let one = self.profile.unknown("median_pick");
+        proof_decl! { let ghost (why, low, high) = (one, made, upper); }
+        let either = Term::open(&one, made, upper);
+        proof_decl! { let ghost open = either; }
+        let made = either.at(place, self.session.via());
+        proof_decl! { let ghost shown = made; }
+        let made = self.read_number(made, true, ignores, place);
+        proof! {
+            if makes_two(was, "window.median"@, args@) && self.profile.says().language == "yaral"@ {
+                lemma_median_read(bare, low, high, open, why, shown, made, column@, ignores);
+                assert(reads_median(was, *self, made, column@, args@, ignores, self.aggregating->0@.last().formal(), depth as nat)) by {
+                    assert(is_median_of(made, column@, ignores, high));
+                }
+            }
+        }
+        made
+    }
+
+    /// A column as a function reads it ([`read_as`]).
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, made, s, v)]
+                worth(w, made, s, v) && plainly(made.formal()) && !(v is List) ==> worth(
+                    w,
+                    r,
+                    s,
+                    read_as(float, ignores, v),
+                ),
+            plainly(made.formal()) ==> plainly(r.formal()),
+    )]
+    fn read_number(&self, made: Term, float: bool, ignores: bool, place: ByteSpan) -> Term {
+        proof_decl! { let ghost given = made; }
+        let made = if float {
+            let number = crate::cast::number(made);
+            proof_decl! { let ghost cast = number; }
+            let placed = number.at(place, self.session.via());
+            proof! {
+                assert forall|w: World, s: Scope, v: Value|
+                    #![trigger worth(w, given, s, v)]
+                    worth(w, given, s, v) implies worth(w, placed, s, as_kind(v, Kind_::Real, None)) by {
+                    lemma_placed_worth(w, placed, cast, s, as_kind(v, Kind_::Real, None));
+                }
+            }
+            placed
+        } else {
+            made
+        };
+        if !ignores {
+            return made;
+        }
+        proof_decl! { let ghost read = made; }
+        // What is left of a group of zeros alone is zero.
+        let value = if float {
+            Constant::Real(0.0)
+        } else {
+            Constant::Int(0)
+        };
+        proof_decl! { let ghost nought = value; }
+        let constant = Term::constant(value);
+        proof_decl! { let ghost length = constant; }
+        let zero = constant.at(place, self.session.via());
+        let of = vec![made, zero];
+        proof_decl! { let ghost both = of@; }
+        let either = Term::call("coalesce", of);
+        proof_decl! { let ghost first = either; }
+        let r = either.at(place, self.session.via());
+        proof! {
+            assert(both =~= seq![read, zero]);
+            assert forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, given, s, v)]
+                worth(w, given, s, v) && plainly(given.formal()) && !(v is List) implies worth(
+                    w,
+                    r,
+                    s,
+                    read_as(float, ignores, v),
+                ) by {
+                let x = if float {
+                    as_kind(v, Kind_::Real, None)
+                } else {
+                    v
+                };
+                let y = nought_of(float);
+                assert(value_in(nought) == Some(y));
+                lemma_constant_worth(w, nought, length, s);
+                lemma_placed_worth(w, zero, length, s, y);
+                if float {
+                    lemma_number_plain(v);
+                }
+                lemma_coalesce_two(w, first, both, s, x, y);
+                lemma_placed_worth(w, r, first, s, read_as(float, ignores, v));
+            }
+        }
+        r
     }
 
     /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
@@ -1302,6 +1530,7 @@ impl Lowering<'_, '_> {
         ensures
             args@.len() == 0 ==> r is None && *final(self) == *old(self),
             args@.len() > 0 ==> r is Some == (old(self).aggregating is Some),
+            r matches Some(t) ==> plainly(t.formal()),
             args@.len() > 0 && old(self).aggregating is Some ==> {
                 &&& final(self).aggregating matches Some(all)
                 &&& all@.len() == old(self).aggregating->0@.len() + 1
@@ -1363,6 +1592,7 @@ impl Lowering<'_, '_> {
         ensures
             args@.len() == 0 ==> r is None && *final(self) == *old(self),
             args@.len() > 0 ==> r is Some == (old(self).aggregating is Some),
+            r matches Some(t) ==> plainly(t.formal()),
             args@.len() > 0 && old(self).aggregating is Some ==> {
                 &&& final(self).aggregating matches Some(all)
                 &&& all@.len() == old(self).aggregating->0@.len() + 1
