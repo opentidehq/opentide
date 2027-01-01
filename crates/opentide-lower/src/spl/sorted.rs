@@ -542,12 +542,11 @@ fn other_keys(item: &SortKey, table: &Table) -> Option<Vec<Term>> {
         let field = read.again();
         if list { in_lines(field) } else { field }
     };
-    let cast = |to: &str| Term::call("cast", vec![read.again()]).with("to", to);
     Some(match how {
         "num" if matches!(kind, Kind::Num) => vec![read],
-        "num" => vec![cast("real")],
+        "num" => super::stages::numeric(&text()).into(),
         "str" => vec![text()],
-        "ip" => vec![cast("ip")],
+        "ip" => vec![Term::call("cast", vec![text()]).with("to", "ip")],
         "auto" => natural(&text()).into(),
         _ => return None,
     })

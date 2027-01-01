@@ -1211,12 +1211,14 @@ fn lookup(of: &Node) -> Option<Lookup> {
     Some(found)
 }
 
-/// What `take` takes of each name and text of a stage and of the 200 after it.
+/// What `take` takes of each name and text of a stage and of the 200 after it, and of the 200
+/// after each command whose subsearch it stands in: these read its rows too.
 // unproved(library): it walks the parser's tree
 fn names_from(of: &Node, take: impl Fn(&Node) -> Option<String>) -> Vec<String> {
     let mut names = BTreeSet::new();
-    let after = std::iter::once(of.clone())
-        .chain(std::iter::successors(of.next_sibling(), Node::next_sibling).take(200));
+    let after = std::iter::once(of.clone()).chain(of.ancestors().flat_map(|around| {
+        std::iter::successors(around.next_sibling(), Node::next_sibling).take(200)
+    }));
     for stage in after {
         for node in stage.descendants() {
             if matches!(node.kind(), K::IDENTIFIER | K::STR) {
@@ -1260,10 +1262,11 @@ fn join_names(of: &Node) -> Vec<String> {
         if option || function || value || string {
             return None;
         }
-        // In an expression single quotes are no part of a field's name.
+        // In an expression, also in the `eval(…)` of an aggregate, single quotes are no part of a
+        // field's name.
         let name = name(node);
         Some(match quoted(&name) {
-            Some((inside, '\'')) if expression => inside.to_owned(),
+            Some((inside, '\'')) => inside.to_owned(),
             _ => name,
         })
     })

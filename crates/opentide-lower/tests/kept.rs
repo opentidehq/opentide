@@ -1829,6 +1829,16 @@ fn spl_keeps_an_order_of_many_keys() {
     }
 }
 
+/// Each `join` writes the names that stand after it: with many of both the module has an end.
+#[test]
+fn spl_keeps_many_joins_before_many_names() {
+    let joins = vec!["join h [search index=web]"; 40].join(" | ");
+    let names: Vec<String> = (0..1_000).map(|i| format!("a{i}")).collect();
+    let query = format!("index=main | {joins} | table {}", names.join(" "));
+    let module = lower("spl", &query).module.write();
+    assert!(module.len() < 8_000_000, "{}", module.len());
+}
+
 /// What Splunk refuses of the commands that bring in other rows is a box, and so is what of a
 /// lookup file is not proved.
 #[test]

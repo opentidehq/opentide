@@ -10782,5 +10782,90 @@
       {"id": "4"},
       {"id": "5"}
     ]
+  },
+  {
+    "name": "join: a list of the subsearch in the eval of a count",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | stats count(eval('x{}'=\"c\")) as n",
+    "covers": ["command::search", "command::fields", "command::join", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"n": 0}
+    ]
+  },
+  {
+    "name": "join: a list named only after the append that the join is in",
+    "query": "| makeresults | eval z=1 | append [search index=main source=j2 | fields id | join id [search index=main source=j2]] | where 'x{}'=\"c\" | table id",
+    "covers": ["command::makeresults", "command::eval", "command::append", "command::search", "command::fields", "command::join", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "sort: texts that are the same number tie",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,\"10.0\",i=2,\"010\",i=3,\"10\",i=4,\"1e1\") | sort 0 a -i | head 2 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "4", "a": "1e1"},
+      {"i": "3", "a": "10"}
+    ]
+  },
+  {
+    "name": "sort: num() of several values, by the number that the one text starts with",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,split(\"10,2\",\",\"),i=2,\"9\",i=3,\"11\",i=4,split(\"9,99\",\",\")) | sort 0 num(a) i | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "2", "a": "9"},
+      {"i": "4", "a": ["9", "99"]},
+      {"i": "1", "a": ["10", "2"]}
+    ]
+  },
+  {
+    "name": "sort: num() of what starts with no number is last, down too",
+    "query": "| makeresults | eval i=split(\"1,2,3,4,5\",\",\") | mvexpand i | eval a=case(i=1,\"10 a\",i=2,\"9\",i=3,\"11\",i=4,\"a\",i=5,\"b\") | sort 0 -num(a) -i | head 4 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "3", "a": "11"},
+      {"i": "1", "a": "10 a"},
+      {"i": "2", "a": "9"},
+      {"i": "5", "a": "b"}
+    ]
+  },
+  {
+    "name": "sort: ip() of several values is no address",
+    "query": "| makeresults | eval i=split(\"1,2,3,4\",\",\") | mvexpand i | eval a=case(i=1,split(\"10.0.0.1,10.0.0.2\",\",\"),i=2,\"10.0.0.0\",i=3,\"11.0.0.1\",i=4,\"x\") | sort 0 ip(a) i | head 3 | table i a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::case", "command::sort", "command::table", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "2", "a": "10.0.0.0"},
+      {"i": "3", "a": "11.0.0.1"},
+      {"i": "1", "a": ["10.0.0.1", "10.0.0.2"]}
+    ]
   }
 ]

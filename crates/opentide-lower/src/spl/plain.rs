@@ -332,7 +332,7 @@ pub(super) enum Does {
     Append(Option<Pipeline>),
     /// `join`: the pipeline of its subsearch, where it has one; the fields it
     /// names, no field where a macro stands among them; and every name of this
-    /// stage and of the 200 after it, the values aside.
+    /// stage and of those after it, the values aside (`read::names_from`).
     Join(Option<Pipeline>, Vec<String>, Vec<String>),
     /// `multisearch`: the pipeline of each subsearch, where it has one; none
     /// where a part is no subsearch.
