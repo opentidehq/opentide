@@ -404,7 +404,7 @@ fn lined_names(right: &Table, left: &Table) -> Vec<String> {
     clippy::borrowed_box,
     reason = "Verus has no `Option::as_deref`, so the box is what is matched"
 )]
-fn as_slice(of: &Box<[String]>) -> &[String] {
+pub(super) fn as_slice(of: &Box<[String]>) -> &[String] {
     of
 }
 

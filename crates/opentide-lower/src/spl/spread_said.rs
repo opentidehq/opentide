@@ -18,6 +18,7 @@ use super::meaning::stages::rows::{at, put};
 use super::pins::{is_read, row_alike};
 use crate::told::arranged::arranged;
 use crate::told::expanded::{Opening, count, lemma_count, lists_of, row_at, rows_of, spread};
+use crate::told::expanded::{from_one, lemma_spread_whence};
 use crate::told::kept;
 use crate::told::rows::{is_sorted, stands};
 use crate::told::windows::numbered;
@@ -34,7 +35,7 @@ pub open spec fn place_name() -> Text {
     "$index"@
 }
 
-proof fn lemma_names()
+pub proof fn lemma_names()
     ensures
         row_name() != place_name(),
         is_own(row_name()) && is_own(place_name()),
@@ -236,7 +237,8 @@ pub proof fn lemma_one_way(
         in_line(rows.map_values(|t: Tuple| t.row), least),
         is_order(found, rows.len()),
         is_sorted(rows, found, up(), values),
-        forall|i: int| 0 <= i < rows.len() ==> values((#[trigger] rows[i]).row) == places(rows[i].row),
+        forall|i: int|
+            0 <= i < rows.len() ==> values((#[trigger] rows[i]).row) == places(rows[i].row),
     ensures
         arranged(rows, found) == rows.map_values(|t: Tuple| t.row),
 {
@@ -488,6 +490,7 @@ proof fn lemma_opened_row(
             let row = row_at(t, opening(c), i).row;
             let out = filled(c, set, other)(row);
             let x = or_else(listed(at(t.row, c))[i], other);
+            &&& is_plain_row(row)
             &&& is_at(row, j, i)
             &&& is_at(out, j, i)
             &&& row_alike(out, put(t.row, c, x))
@@ -536,11 +539,12 @@ proof fn lemma_opened_row(
     let out = filled(c, set, other)(row);
     super::mapped::lemma_all_stay();
     lemma_made_row(row, set, None, no_names(), seq![y]);
-    assert forall|n: Text| #[trigger] cell(out, n) == (if n == c {
-        y
-    } else {
-        cell(row, n)
-    }) by {
+    assert forall|n: Text| #[trigger]
+        cell(out, n) == (if n == c {
+            y
+        } else {
+            cell(row, n)
+        }) by {
         if n == c {
             assert(cell(out, set[0].0) == seq![y][0]);
         }
@@ -697,6 +701,54 @@ pub proof fn lemma_rows(
     }
     lemma_in_line(pieces, 1);
     lemma_alike_tables(pieces, said);
+}
+
+/// The rows that a node opens of a table whose rows are numbered have a number and a place.
+pub proof fn lemma_opened_rows(rows: Tuples, c: Text, was: Seq<Record>)
+    requires
+        is_read(c),
+        rows.len() == was.len(),
+        forall|j: int| 0 <= j < was.len() ==> opens(#[trigger] was[j], c),
+        forall|j: int|
+            0 <= j < rows.len() ==> (#[trigger] rows[j]).row == with(
+                was[j],
+                row_name(),
+                Value::Int(j + 1),
+            ),
+    ensures
+        forall|k: int|
+            0 <= k < spread(rows, opening(c)).len() ==> has_place(
+                (#[trigger] spread(rows, opening(c))[k]).row,
+            ),
+{
+    hide(opens);
+    hide(filled);
+    hide(row_at);
+    let o = opening(c);
+    let out = spread(rows, o);
+    lemma_spread_whence(rows, o);
+    assert forall|k: int| 0 <= k < out.len() implies has_place((#[trigger] out[k]).row) by {
+        assert(from_one(rows, o, k));
+        let (j, i) = choose|j: int, i: int|
+            0 <= j < rows.len() && 0 <= i < count(rows[j], o) && out[k] == #[trigger] row_at(
+                rows[j],
+                o,
+                i,
+            );
+        assert(opens(was[j], c));
+        let other = Value::Missing;
+        assert(is_flat(one(other))) by {
+            assert(listed(other) =~= seq![other]);
+        }
+        lemma_numbered_opens(was[j], c, j + 1, 0, other);
+        lemma_how_many(rows[j], c);
+        lemma_opened_row(rows[j], c, seq![(c, formal::Json::Null)], other, i, j + 1);
+    }
+}
+
+/// Whether a row has a place.
+pub open spec fn has_place(row: Record) -> bool {
+    is_plain_row(row) && at(row, place_name()) is Int
 }
 
 /// Rows that are alike rows that are alike others are alike these.

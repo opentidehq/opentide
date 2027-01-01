@@ -12,7 +12,6 @@ use super::flows::cols_of;
 use super::pins::put;
 use super::plain::{Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
 use super::read::unescaped;
-use super::spread::spread;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
@@ -110,6 +109,7 @@ impl Lowering<'_> {
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
+            Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),
             _ => Err(table),
         };
         match done {
@@ -415,18 +415,6 @@ impl Lowering<'_> {
             "rex" | "erex" => self.rex(of, table)?,
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
-            "mvexpand" => {
-                let Does::Mvexpand(Some(field)) = &of.does else {
-                    return Err(table);
-                };
-                let table = spread(self, of, field, table)?;
-                self.note(
-                    "megabytes of an mvexpand",
-                    500,
-                    "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
-                );
-                table
-            }
             // Splunk: "The 'append' command cannot be the first command in a search".
             "append" | "join" if first => return Err(table),
             "append" | "join" => self.with_subsearch(of, table)?,
