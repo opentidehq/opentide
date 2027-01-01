@@ -69,7 +69,7 @@ proof fn check_field(cols: Layout, x: Expr)
 
 /// `eval a=b`, whatever is known of the columns.
 #[verifier::spinoff_prover]
-proof fn check_eval(cols: Layout, of: Stage, parts: Seq<Assigned>)
+pub(in crate::spl) proof fn check_eval(cols: Layout, of: Stage, parts: Seq<Assigned>)
     requires
         of.does matches Does::Eval(Some(all)) && all@ == parts,
         parts.len() == 1,

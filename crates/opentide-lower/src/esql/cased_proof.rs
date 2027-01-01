@@ -607,6 +607,32 @@ proof fn lemma_cased_comparison(
     reveal(meaning::comparison);
 }
 
+/// A casing compared with a text says what the one test that it is does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_test_holds(
+    q: Asked,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
+    requires
+        compare_of(expr, op, left, right),
+        op is Eq || op is Ne,
+        (casing == left && other == right) || (casing == right && other == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(other) is Some,
+    ensures
+        meaning::one_test(q, expr) matches Some(t) && t.nots <= 1 && meaning::holds(q, expr)
+            == meaning::casing_truth(q, t),
+{
+    lemma_compared_casing(q, expr, op, left, right, casing, other);
+    lemma_one_test_of_casing(q, expr, op, left, right, casing, other);
+    lemma_text_value(q, other);
+}
+
 /// What `meaning` says of a casing compared with a text, on either side.
 pub(super) proof fn lemma_compared_casing(
     q: Asked,

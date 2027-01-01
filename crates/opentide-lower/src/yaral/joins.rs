@@ -21,6 +21,8 @@ use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
 
 use super::absent::Chain;
 #[cfg(verus_keep_ghost)]
+use super::absent::meets_said;
+#[cfg(verus_keep_ghost)]
 use super::absent_all::left_spine;
 use super::carried::carried;
 #[cfg(verus_keep_ghost)]
@@ -57,7 +59,7 @@ use crate::form::Unknown;
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan};
+use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, second, tells, true_when, worth};
 use crate::words::{JoinKind, Truth};
@@ -298,6 +300,7 @@ impl Lowering<'_, '_> {
         ensures
             r is Some <==> (input.source matches Source::Stage(name) && self.stages.at(name@) matches Some(stage)
                 && stage.window is Some),
+            r == stage_blocks(*self, *input),
     )]
     pub(super) fn stage_window(&self, input: &Input) -> Option<Blocks> {
         match &input.source {
@@ -981,17 +984,53 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an entity shares something with an event that has to be there.
-    // unproved(pending #5246)
-    #[verus_spec]
+    /// What `meets` says of the two is not proved, so it is named (`meets_said`).
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) && r ==> exists|i: int|
+                0 <= i < self.inputs@.len() && #[trigger] may_time(*self, i)
+                    && !self.optional@.contains(i as usize) && meets_said(
+                    *self,
+                    *events,
+                    graph,
+                    i as usize,
+                ),
+            btree_set_inv(&self.optional) && !r ==> forall|i: int| #[trigger]
+                events_at(*self, i) && !self.optional@.contains(i as usize) ==> !meets_said(
+                    *self,
+                    *events,
+                    graph,
+                    i as usize,
+                ),
+    )]
     fn meets_another(&self, events: &Events, graph: usize) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.inputs@.len(),
+                btree_set_inv(&self.optional) ==> forall|k: int|
+                    0 <= k < i && #[trigger] events_at(*self, k) && !self.optional@.contains(
+                        k as usize,
+                    ) ==> !meets_said(*self, *events, graph, k as usize),
             decreases self.inputs@.len() - i,
         ))]
         while i < self.inputs.len() {
+            proof! {
+                broadcast use
+                    vstd::std_specs::btree::group_btree_axioms,
+                    vstd::laws_cmp::group_laws_cmp,
+                ;
+            }
             if self.has_time(i) && !self.optional.contains(&i) && self.meets(events, graph, i) {
+                proof! {
+                    assert(may_time(*self, i as int));
+                    assert(btree_set_inv(&self.optional) ==> !self.optional@.contains(i)) by {
+                        broadcast use
+                            vstd::std_specs::btree::group_btree_axioms,
+                            vstd::laws_cmp::group_laws_cmp,
+                        ;
+                    }
+                }
                 return true;
             }
             i += 1;
@@ -1047,11 +1086,29 @@ fn in_interval(time: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate
 }
 
 /// Whether a value is not there.
-// unproved(pending #5246)
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(q)
+            && (*q matches means::Predicate::Present(x, _) && says_term(value.formal(), x))),
+)]
 fn unset(value: &Term, at: ByteSpan) -> Predicate {
-    let there = Predicate::present(value.again()).at(at, &[]);
-    Predicate::not(there).at(at, &[])
+    let present = Predicate::present(value.again());
+    let there = present.again().at(at, &[]);
+    let not = Predicate::not(there.again());
+    let r = not.again().at(at, &[]);
+    proof! {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies (p matches means::Predicate::Not(q)
+            && (*q matches means::Predicate::Present(x, _) && says_term(value.formal(), x))) by {
+            lemma_dressed(r.formal(), not.formal(), p);
+            match p {
+                means::Predicate::Not(q) => {
+                    lemma_dressed(there.formal(), present.formal(), *q);
+                },
+                _ => {},
+            }
+        }
+    }
+    r
 }
 
 // ---- The joins
@@ -1748,6 +1805,17 @@ pub(super) open spec fn pivot_of(kind: WindowKind) -> Option<usize> {
     match kind {
         WindowKind::After(p) => Some(p),
         WindowKind::Before(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// The blocks of the window of the stage that an input reads.
+pub(super) open spec fn stage_blocks(l: Lowering, input: Input) -> Option<Blocks> {
+    match input.source {
+        Source::Stage(name) => match l.stages.at(name@) {
+            Some(stage) => stage.window,
+            None => None,
+        },
         _ => None,
     }
 }

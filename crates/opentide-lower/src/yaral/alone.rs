@@ -21,10 +21,9 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::absent::Chain;
-use super::absent_all::{gives_inside, lefts_inside, lemma_several_inside};
+use super::absent_all::{gives_inside, lemma_several_inside};
 use super::absent_all::{
     left_joint, left_spine, lefts_told, lemma_several_rows, row_of_several, told_apart, widened,
-    zeros_worth,
 };
 use super::apart::{UpApart, are_chains, is_up_apart, parted};
 use super::by_window::{
@@ -38,7 +37,7 @@ use super::chosen::{chosen, lemma_filter_same};
 use super::fed::{Fed, fed_right, feeds, held_by, lemma_inputs_told, own_of_feds};
 use super::joins::joined_as;
 use super::joins::{
-    Apart, events_at, inputs_of, is_last, is_order, joined_apart_as, link_on, link_to, taken_at,
+    Apart, events_at, inputs_of, is_last, is_order, joined_apart_as, link_to, taken_at,
 };
 use super::lacked::{lemma_apart_vars, lemma_parted, names_all};
 use super::lefts::{
@@ -47,13 +46,14 @@ use super::lefts::{
 };
 use super::lefts::{
     all_started, is_within, lemma_last_gives, lemma_lefts_inside, lemma_start_first, starts_at,
-    starts_first, vars_with,
+    starts_first, vars_with, zeros_told,
 };
 use super::linked::{
     Said, all_told, held_of, lemma_links_read, lemma_links_told, may_join, starts_told,
 };
 use super::linked::{input_at, lemma_told_less, link_read};
 use super::matched::matched;
+use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{Bound, Ctx, Picks, joined};
@@ -66,7 +66,7 @@ use super::ordinary::{
 use super::paired::{Link, inputs_told, joint, links_told, spine, vars_of};
 use super::partly::given_there;
 use super::query::{Events, Window};
-use super::spans::{Lie, lies};
+use super::spans::Lie;
 use super::stood::plain_query;
 use super::together::{all_inputs, all_vars, lemma_query_apart, parts_apart, said_alike};
 use super::whole::Whole;
@@ -231,7 +231,6 @@ pub(super) open spec fn asks_alone(
     keep: spec_fn(Text, Source) -> bool,
 ) -> bool {
     let n = e.first.len() as int;
-    let of = options_of(ctx, keep);
     &&& made_right(m, ctx.query)
     &&& plain_query(ctx)
     &&& ordinary_lines(ctx.query)
@@ -245,9 +244,18 @@ pub(super) open spec fn asks_alone(
     &&& said_alike(e, x)
     &&& all_told(l, m.last, window, e.first, e.vars, w, s, own, x)
     &&& all_lefts_told(l, m.last, window, e, w, s, own, theirs)
-    &&& forall|g: int|
-        0 <= g < e.lasts.len() ==> zeros_worth(w, #[trigger] e.ones[g], |i: int| zero(g, i))
-    &&& forall|p: Picks| #[trigger]
+    &&& zeros_told(w, e, zero)
+    &&& all_given_there(ctx, keep, e)
+}
+
+/// Whether each choice of events that is kept has a value for what the joins ask.
+pub(super) open spec fn all_given_there(
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    e: Lefts,
+) -> bool {
+    let of = options_of(ctx, keep);
+    forall|p: Picks| #[trigger]
         widened(all_picks(e.vars, of), vars_of(e.lasts), of, e.lasts.len() as int).contains(p)
             ==> given_there(ctx, p)
 }
@@ -330,11 +338,184 @@ proof fn lemma_parts_told(
     }
 }
 
+/// What the joins of such a query are read as: those of the events that have to be there, and the
+/// left joins over them.
+#[verifier::spinoff_prover]
+proof fn lemma_up_read(
+    of: Whole,
+    up: UpApart,
+    l: Lowering,
+    events: Events,
+    query: Query,
+    window: Option<Window>,
+    grouped: bool,
+    said: Seq<Said>,
+    p: means::Plan,
+)
+    requires
+        is_up_apart(of, up, l, events, query, window, grouped),
+        names_all(l, query),
+        inputs_stand(l, up.last),
+        exists|k: int|
+            0 <= k < up.joins[0]@[0]@.len() && events_at(
+                l,
+                (#[trigger] up.joins[0]@[0]@[k]).0 as int,
+            ),
+        window matches Some(has) ==> super::joins::pivot_of(has.kind) is None,
+        says_plan(up.j, p),
+    ensures
+        up.apart.links.len() > 0,
+        up.apart.links.len() == up.joins[0]@[0]@.len(),
+        vars_of(up.apart.links).no_duplicates(),
+        vars_of(up.apart.lasts).no_duplicates(),
+        vars_of(up.apart.links).to_set().disjoint(vars_of(up.apart.lasts).to_set()),
+        variables(query).to_set() == vars_of(up.apart.links).to_set().union(
+            vars_of(up.apart.lasts).to_set(),
+        ),
+        may_lack(query) == vars_of(up.apart.lasts).to_set(),
+        spine(up.apart.first, up.apart.links, up.apart.links.len() as int),
+        left_spine(
+            up.j,
+            up.apart.first,
+            up.apart.lasts,
+            up.apart.ones,
+            up.apart.lasts.len() as int,
+        ),
+        are_lefts(l, up.last, window, lefts_of(up.joins, up.apart, said)),
+        parts_apart(l, window, lefts_of(up.joins, up.apart, said)),
+        first_stands(l, up.last, up.joins[0]@[0]@),
+        all_vars(lefts_of(up.joins, up.apart, said)).to_set() == variables(query).to_set(),
+        all_vars(lefts_of(up.joins, up.apart, said)).no_duplicates(),
+        vars_of(up.apart.links + up.apart.lasts) == all_vars(lefts_of(up.joins, up.apart, said)),
+        joined_as(l, up.last, window, up.joins[0]@[0]@, up.apart.links),
+        forall|i: int| 0 < i < up.apart.links.len() ==> link_read(#[trigger] up.apart.links[i]),
+        forall|g: int| 0 <= g < up.apart.lasts.len() ==> link_read(#[trigger] up.apart.lasts[g]),
+{
+    let (links, lasts) = (up.apart.links, up.apart.lasts);
+    lemma_apart_vars(l, up.last, query, window, up.order, up.joins, up.j, up.apart);
+    lemma_made_lefts(l, up.last, query, window, up.order, up.joins, up.j, up.apart, said);
+    let e = lefts_of(up.joins, up.apart, said);
+    assert(vars_of(links + lasts) =~= all_vars(e));
+    assert(all_vars(e).no_duplicates());
+    let base = lemma_lefts_read(up.j, p, up.apart.first, lasts, up.apart.ones, lasts.len() as int);
+    lemma_links_read(up.apart.first, base, links, links.len() as int);
+}
+
+/// What the joins ask of some events is apart for the two kinds of joins.
+#[verifier::spinoff_prover]
+proof fn lemma_asks_apart(
+    m: Made,
+    l: Lowering,
+    window: Option<Window>,
+    e: Lefts,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    zero: spec_fn(int, int) -> Value,
+    w: World,
+    s: Scope,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    theirs: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+)
+    requires
+        asks_alone(m, l, window, e, feds, zeros, zero, w, s, own, theirs, x, ctx, keep),
+        first_stands(l, m.last, e.first),
+        parts_apart(l, window, e),
+    ensures
+        told_apart(
+            ctx,
+            keep,
+            e.vars,
+            vars_of(e.lasts),
+            held_by(all_vars(e), feds),
+            may_join(l, m.last, window, e.first, e.vars, w, x),
+            may_stand(l, m.last, window, e, w),
+        ),
+        forall|q: Picks| #[trigger] may_join(l, m.last, window, e.first, e.vars, w, x)(0, q),
+{
+    lemma_query_apart(m, ctx, keep, l, window, e, feds, zeros, w, s, own, x);
+    assert forall|q: Picks| #[trigger]
+        may_join(l, m.last, window, e.first, e.vars, w, x)(0, q) by {}
+}
+
+/// What the joins ask of each row, where no window is over the events.
+#[verifier::spinoff_prover]
+proof fn lemma_asks_told(
+    m: Made,
+    l: Lowering,
+    e: Lefts,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    zero: spec_fn(int, int) -> Value,
+    w: World,
+    s: Scope,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    theirs: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+)
+    requires
+        asks_alone(m, l, None, e, feds, zeros, zero, w, s, own, theirs, x, ctx, keep),
+        first_stands(l, m.last, e.first),
+        are_lefts(l, m.last, None, e),
+        e.vars == vars_of(links),
+        joined_as(l, m.last, None, e.first, links),
+        forall|i: int| 0 < i < links.len() ==> link_read(#[trigger] links[i]),
+        forall|g: int| 0 <= g < e.lasts.len() ==> link_read(#[trigger] e.lasts[g]),
+    ensures
+        links_told(w, links, s, own, may_join(l, m.last, None, e.first, e.vars, w, x)),
+        lefts_told(
+            w,
+            joint(e.vars, own, e.vars.len() as int),
+            e.lasts,
+            e.ones,
+            zero,
+            s,
+            theirs,
+            may_stand(l, m.last, None, e, w),
+        ),
+{
+    lemma_links_told(l, m.last, None, e.first, e.vars, w, s, own, x, Value::Missing, links);
+    lemma_lefts_told(l, m.last, None, e, w, s, own, theirs, zero, Value::Missing);
+}
+
+/// The inputs stand, and one of those that have to be there is events.
+#[verifier::spinoff_prover]
+proof fn lemma_asks_stand(
+    m: Made,
+    l: Lowering,
+    window: Option<Window>,
+    e: Lefts,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    zero: spec_fn(int, int) -> Value,
+    w: World,
+    s: Scope,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    theirs: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+)
+    requires
+        asks_alone(m, l, window, e, feds, zeros, zero, w, s, own, theirs, x, ctx, keep),
+    ensures
+        inputs_stand(l, m.last),
+        exists|k: int| 0 <= k < e.first.len() && events_at(l, (#[trigger] e.first[k]).0 as int),
+        all_told(l, m.last, window, e.first, e.vars, w, s, own, x),
+        all_lefts_told(l, m.last, window, e, w, s, own, theirs),
+        zeros_told(w, e, zero),
+{
+}
+
 /// The joined rows of such a query with no window in `match` are the members of `joined`, one
 /// for each, as often: `lacked::lemma_lacking_rows` with none of its premises about the keys and
 /// tests of the joins.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(100)]
 pub(super) proof fn lemma_alone_rows(
     m: Made,
     ctx: Ctx,
@@ -401,65 +582,24 @@ pub(super) proof fn lemma_alone_rows(
             ),
         ),
 {
-    hide(all_told);
-    hide(inputs_told);
-    hide(last_of_feds);
-    hide(sifted_of);
-    hide(held_by);
-    hide(all_lefts_told);
-    hide(made_right);
-    hide(plain_query);
-    hide(ordinary_lines);
-    hide(finds_inputs);
-    hide(joins_all);
-    hide(zeros_right);
-    hide(zeros_there);
-    hide(given_there);
-    hide(said_alike);
-    hide(held_of);
-    hide(own_of_feds);
-    hide(names_all);
-    hide(spine);
-    hide(left_spine);
-    hide(told_apart);
-    hide(lefts_told);
-    hide(links_told);
-    hide(feeds);
-    hide(fed_right);
-    hide(matched);
-    hide(are_lefts);
-    hide(parts_apart);
-    hide(may_join);
-    hide(may_stand);
-    hide(inputs_stand);
     let (links, lasts) = (up.apart.links, up.apart.lasts);
     let e = lefts_of(up.joins, up.apart, said);
     let n = links.len() as int;
     let own = own_of_feds(feds);
     let theirs = last_of_feds(feds, n);
     let hold = held_by(all_vars(e), feds);
-    lemma_apart_vars(l, up.last, ctx.query, None, up.order, up.joins, up.j, up.apart);
-    lemma_made_lefts(l, up.last, ctx.query, None, up.order, up.joins, up.j, up.apart, said);
-    assert(first_stands(l, m.last, e.first));
+    assert(inputs_stand(l, m.last) && exists|k: int|
+        0 <= k < e.first.len() && events_at(l, (#[trigger] e.first[k]).0 as int)) by {
+        lemma_asks_stand(m, l, None, e, feds, zeros, zero, w, s, own, theirs, x, ctx, keep);
+    }
+    lemma_up_read(of, up, l, events, ctx.query, None, grouped, said, p);
     let meets = may_join(l, m.last, None, e.first, e.vars, w, x);
     let with = may_stand(l, m.last, None, e, w);
-    // the inputs
-    let every = links + lasts;
-    assert(vars_of(every) =~= all_vars(e));
-    assert(vars_of(every).no_duplicates()) by {
-        reveal(parts_apart);
-    }
+    assert(all_vars(e) == vars_of(links) + vars_of(lasts));
+    assert(vars_of(links).len() == n);
     lemma_parts_told(ctx, keep, w, links, lasts, s, feds);
-    // the joins
-    let base = lemma_lefts_read(up.j, p, up.apart.first, lasts, up.apart.ones, lasts.len() as int);
-    lemma_links_read(up.apart.first, base, links, n);
-    assert(super::joins::joined_as(l, m.last, None, e.first, links));
-    lemma_links_told(l, m.last, None, e.first, e.vars, w, s, own, x, Value::Missing, links);
-    lemma_lefts_told(l, m.last, None, e, w, s, own, theirs, zero, Value::Missing);
-    lemma_query_apart(m, ctx, keep, l, None, e, feds, zeros, w, s, own, x);
-    assert forall|q: Picks| #[trigger] meets(0, q) by {
-        reveal(may_join);
-    }
+    lemma_asks_told(m, l, e, links, feds, zeros, zero, w, s, own, theirs, x, ctx, keep);
+    lemma_asks_apart(m, l, None, e, feds, zeros, zero, w, s, own, theirs, x, ctx, keep);
     lemma_several_rows(
         ctx,
         keep,
@@ -862,13 +1002,460 @@ proof fn lemma_first_gives(
     }
 }
 
+/// Whether an input gives the rows of its variable's events in every window, and those of one in it.
+spec fn is_inside(
+    w: World,
+    link: Link,
+    s: Scope,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    i: int,
+    start: int,
+    gives: spec_fn(Text) -> Seq<Bound>,
+) -> bool {
+    gives_inside(
+        w,
+        link.plan,
+        s,
+        |u: Tuple, b: Bound| all_panes(feds, panes)(i, u, b),
+        |u: Tuple| in_pane(feds[i], panes[i], start, u),
+        gives(link.var),
+        |u: Tuple, b: Bound| one_pane(feds, panes, start)(i, u, b),
+    )
+}
+
+/// What is asked of the window.
+#[verifier::spinoff_prover]
+proof fn lemma_paned_window(
+    l: Lowering,
+    chain: super::linked::Chained,
+    window: Window,
+    w: World,
+    s: Scope,
+    ctx: Ctx,
+    asked: Matched,
+    lie: Lie,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+)
+    requires
+        paned_right(l, chain, window, w, s, ctx, asked, lie, links, feds, panes),
+    ensures
+        feds.len() == links.len(),
+        panes.len() == links.len(),
+        super::joins::in_blocks(window),
+        super::joins::pivot_of(window.kind) is None,
+        forall|i: int|
+            0 <= i < links.len() ==> (#[trigger] feds[i]).reads.input == input_at(l, chain, i),
+        forall|i: int|
+            0 <= i < links.len() ==> (#[trigger] panes[i] is Some <==> events_at(
+                l,
+                chain[i].0 as int,
+            )),
+{
+    assert forall|i: int| 0 <= i < links.len() implies (#[trigger] panes[i] is Some <==> events_at(
+        l,
+        chain[i].0 as int,
+    )) by {
+        assert(feds[i].reads.world == w);
+    }
+}
+
+/// Each input gives the rows of its variable's events.
+#[verifier::spinoff_prover]
+proof fn lemma_every_inside(
+    l: Lowering,
+    chain: super::linked::Chained,
+    window: Window,
+    w: World,
+    s: Scope,
+    ctx: Ctx,
+    asked: Matched,
+    lie: Lie,
+    sp: Span,
+    every: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+)
+    requires
+        paned_right(l, chain, window, w, s, ctx, asked, lie, every, feds, panes),
+        vars_of(every).no_duplicates(),
+        vars_of(every).to_set() == variables(ctx.query).to_set(),
+        spans_of(ctx, asked).contains(sp),
+    ensures
+        forall|i: int|
+            0 <= i < every.len() ==> is_inside(
+                w,
+                #[trigger] every[i],
+                s,
+                feds,
+                panes,
+                i,
+                sp.start,
+                sifted_of(options_of(ctx, keeps(ctx, Some(sp))), held_by(vars_of(every), feds)),
+            ),
+{
+    let gives = sifted_of(options_of(ctx, keeps(ctx, Some(sp))), held_by(vars_of(every), feds));
+    assert forall|i: int| 0 <= i < every.len() implies is_inside(
+        w,
+        #[trigger] every[i],
+        s,
+        feds,
+        panes,
+        i,
+        sp.start,
+        gives,
+    ) by {
+        assert(feds[i].reads.world == w);
+        lemma_last_gives(ctx, asked, sp, every, feds, panes, window.seconds as int, lie, w, s, i);
+    }
+}
+
+/// The same of the first inputs alone.
+#[verifier::spinoff_prover]
+proof fn lemma_taken_paned(
+    l: Lowering,
+    e: Lefts,
+    window: Window,
+    w: World,
+    s: Scope,
+    ctx: Ctx,
+    asked: Matched,
+    lie: Lie,
+    links: Seq<Link>,
+    lasts: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+)
+    requires
+        paned_right(l, all_inputs(e), window, w, s, ctx, asked, lie, links + lasts, feds, panes),
+        links.len() == e.first.len(),
+    ensures
+        paned_right(
+            l,
+            e.first,
+            window,
+            w,
+            s,
+            ctx,
+            asked,
+            lie,
+            links,
+            feds.take(links.len() as int),
+            panes.take(links.len() as int),
+        ),
+{
+    let n = links.len() as int;
+    let (f1, p1) = (feds.take(n), panes.take(n));
+    let (every, all) = (links + lasts, all_inputs(e));
+    assert forall|i: int| 0 <= i < links.len() implies {
+        &&& feeds_paned(#[trigger] f1[i], p1[i], window.seconds as int, links[i].plan)
+        &&& fed_right(ctx, any_row(), links[i].var, f1[i])
+        &&& clocked(ctx, links[i].var, f1[i], p1[i])
+        &&& f1[i].reads.world == w
+        &&& f1[i].reads.at == s
+        &&& f1[i].reads.input == input_at(l, e.first, i)
+        &&& p1[i] == if events_at(l, e.first[i].0 as int) {
+            Some(lie)
+        } else {
+            None
+        }
+    } by {
+        assert(every[i] == links[i]);
+        assert(f1[i] == feds[i] && p1[i] == panes[i]);
+        assert(all[i] == e.first[i]);
+    }
+}
+
+/// The joins of the events that have to be there give what is chosen of their events.
+#[verifier::spinoff_prover]
+proof fn lemma_first_inside(
+    l: Lowering,
+    events: Events,
+    window: Window,
+    e: Lefts,
+    w: World,
+    s: Scope,
+    x: Said,
+    ctx: Ctx,
+    asked: Matched,
+    lie: Lie,
+    sp: Span,
+    k: int,
+    first: opentide_semantics::json::Json,
+    links: Seq<Link>,
+    lasts: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    gives: spec_fn(Text) -> Seq<Bound>,
+)
+    requires
+        e.vars == vars_of(links),
+        links.len() == e.first.len(),
+        0 < links.len(),
+        feds.len() == links.len() + lasts.len(),
+        panes.len() == feds.len(),
+        paned_right(
+            l,
+            e.first,
+            window,
+            w,
+            s,
+            ctx,
+            asked,
+            lie,
+            links,
+            feds.take(links.len() as int),
+            panes.take(links.len() as int),
+        ),
+        joined_as(l, events, Some(window), e.first, links),
+        spine(first, links, links.len() as int),
+        forall|i: int| 0 < i < links.len() ==> link_read(#[trigger] links[i]),
+        starts_first(l, e.first, k),
+        all_told(
+            l,
+            events,
+            Some(window),
+            e.first,
+            e.vars,
+            w,
+            s,
+            all_panes(feds.take(links.len() as int), panes.take(links.len() as int)),
+            x,
+        ),
+        forall|i: int|
+            0 <= i < (links + lasts).len() ==> is_inside(
+                w,
+                #[trigger] (links + lasts)[i],
+                s,
+                feds,
+                panes,
+                i,
+                sp.start,
+                gives,
+            ),
+    ensures
+        gives_inside(
+            w,
+            first,
+            s,
+            joint(
+                e.vars,
+                all_panes(feds.take(links.len() as int), panes.take(links.len() as int)),
+                links.len() as int,
+            ),
+            |t: Tuple| starts_at(input_at(l, e.first, k), sp.start, t),
+            chosen(
+                e.vars,
+                gives,
+                may_join(l, events, Some(window), e.first, e.vars, w, x),
+                links.len() as int,
+            ),
+            joint(
+                e.vars,
+                one_pane(feds.take(links.len() as int), panes.take(links.len() as int), sp.start),
+                links.len() as int,
+            ),
+        ),
+{
+    let n = links.len() as int;
+    let (f1, p1) = (feds.take(n), panes.take(n));
+    let every = links + lasts;
+    assert forall|i: int| 0 <= i < links.len() implies gives_inside(
+        w,
+        (#[trigger] links[i]).plan,
+        s,
+        |u: Tuple, b: Bound| all_panes(f1, p1)(i, u, b),
+        |u: Tuple| in_pane(f1[i], p1[i], sp.start, u),
+        gives(links[i].var),
+        |u: Tuple, b: Bound| one_pane(f1, p1, sp.start)(i, u, b),
+    ) by {
+        assert(every[i] == links[i]);
+        assert(f1[i] == feds[i] && p1[i] == panes[i]);
+        assert((|u: Tuple, b: Bound| all_panes(f1, p1)(i, u, b)) =~= (|u: Tuple, b: Bound|
+            all_panes(feds, panes)(i, u, b)));
+        assert((|u: Tuple, b: Bound| one_pane(f1, p1, sp.start)(i, u, b)) =~= (|u: Tuple, b: Bound|
+            one_pane(feds, panes, sp.start)(i, u, b)));
+    }
+    lemma_first_gives(
+        l,
+        events,
+        window,
+        e,
+        w,
+        s,
+        x,
+        ctx,
+        asked,
+        lie,
+        sp,
+        k,
+        first,
+        links,
+        f1,
+        p1,
+        gives,
+    );
+}
+
+/// The inputs that may be absent give the rows of their events.
+#[verifier::spinoff_prover]
+proof fn lemma_last_inside(
+    l: Lowering,
+    e: Lefts,
+    w: World,
+    s: Scope,
+    start: int,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    gives: spec_fn(Text) -> Seq<Bound>,
+    events: Events,
+    window: Window,
+)
+    requires
+        links.len() == e.first.len(),
+        feds.len() == links.len() + e.lasts.len(),
+        panes.len() == feds.len(),
+        are_lefts(l, events, Some(window), e),
+        forall|i: int|
+            0 <= i < feds.len() ==> (#[trigger] feds[i]).reads.input == input_at(
+                l,
+                all_inputs(e),
+                i,
+            ),
+        forall|i: int|
+            0 <= i < feds.len() ==> (#[trigger] panes[i] is Some <==> events_at(
+                l,
+                all_inputs(e)[i].0 as int,
+            )),
+        forall|i: int|
+            0 <= i < (links + e.lasts).len() ==> is_inside(
+                w,
+                #[trigger] (links + e.lasts)[i],
+                s,
+                feds,
+                panes,
+                i,
+                start,
+                gives,
+            ),
+    ensures
+        forall|g: int|
+            0 <= g < e.lasts.len() ==> gives_inside(
+                w,
+                (#[trigger] e.lasts[g]).plan,
+                s,
+                |u: Tuple, b: Bound| last_panes(feds, panes, links.len() as int)(g, u, b),
+                |u: Tuple| is_within(l, e, start)(g, u),
+                gives(e.lasts[g].var),
+                |u: Tuple, b: Bound| last_pane(feds, panes, links.len() as int, start)(g, u, b),
+            ),
+{
+    let (n, every, all) = (links.len() as int, links + e.lasts, all_inputs(e));
+    let (any_last, theirs) = (last_panes(feds, panes, n), last_pane(feds, panes, n, start));
+    assert forall|g: int| 0 <= g < e.lasts.len() implies gives_inside(
+        w,
+        (#[trigger] e.lasts[g]).plan,
+        s,
+        |u: Tuple, b: Bound| any_last(g, u, b),
+        |u: Tuple| is_within(l, e, start)(g, u),
+        gives(e.lasts[g].var),
+        |u: Tuple, b: Bound| theirs(g, u, b),
+    ) by {
+        let i = n + g;
+        assert(every[i] == e.lasts[g]);
+        assert(all[i] == e.given[g]);
+        assert(feds[i].reads.input == input_at(l, all, i));
+        assert(e.ones[g] == feds[i].reads.input) by {
+            assert(e.given[g] == all[i]);
+        }
+        assert(panes[i] is Some <==> events_at(l, all[i].0 as int));
+        assert((|u: Tuple, b: Bound| any_last(g, u, b)) =~= (|u: Tuple, b: Bound|
+            all_panes(feds, panes)(i, u, b)));
+        assert((|u: Tuple, b: Bound| theirs(g, u, b)) =~= (|u: Tuple, b: Bound|
+            one_pane(feds, panes, start)(i, u, b)));
+        assert((|u: Tuple| is_within(l, e, start)(g, u)) =~= (|u: Tuple|
+            in_pane(feds[i], panes[i], start, u)));
+    }
+}
+
+/// Each row of the joins has the start of a window of the meaning.
+#[verifier::spinoff_prover]
+proof fn lemma_each_started(
+    m: Made,
+    l: Lowering,
+    window: Window,
+    e: Lefts,
+    w: World,
+    s: Scope,
+    x: Said,
+    ctx: Ctx,
+    asked: Matched,
+    lie: Lie,
+    k: int,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    any_last: spec_fn(int, Tuple, Bound) -> bool,
+    zero: spec_fn(int, int) -> Value,
+    t: Tuple,
+)
+    requires
+        are_lefts(l, m.last, Some(window), e),
+        all_lefts_told(l, m.last, Some(window), e, w, s, all_panes(feds, panes), any_last),
+        all_told(l, m.last, Some(window), e.first, e.vars, w, s, all_panes(feds, panes), x),
+        e.vars == vars_of(links),
+        links.len() == e.first.len(),
+        joined_as(l, m.last, Some(window), e.first, links),
+        paned_right(l, e.first, window, w, s, ctx, asked, lie, links, feds, panes),
+        starts_first(l, e.first, k),
+        variables(ctx.query).contains(links[k].var),
+        exists|q: Picks| #[trigger]
+            left_joint(
+                joint(e.vars, all_panes(feds, panes), links.len() as int),
+                vars_of(e.lasts),
+                e.ones,
+                zero,
+                any_last,
+                e.lasts.len() as int,
+            )(t, q),
+    ensures
+        starts_some(ctx, asked, value_at(t.row, above(input_at(l, e.first, k), "$ws"@))),
+{
+    let g = e.lasts.len() as int;
+    let first = joint(e.vars, all_panes(feds, panes), links.len() as int);
+    let q = choose|q: Picks| #[trigger]
+        left_joint(first, vars_of(e.lasts), e.ones, zero, any_last, g)(t, q);
+    let (low, o) = lemma_start_first(
+        l,
+        m.last,
+        Some(window),
+        e,
+        w,
+        s,
+        all_panes(feds, panes),
+        any_last,
+        zero,
+        first,
+        k,
+        g,
+        t,
+        q,
+    );
+    lemma_told_shape(l, m.last, window, e.first, w, s, x, links, all_panes(feds, panes));
+    lemma_paned_window(l, e.first, window, w, s, ctx, asked, lie, links, feds, panes);
+    assert(panes[k] is Some);
+    lemma_start_picked(l, e.first, window, w, s, ctx, asked, lie, links, feds, panes, low, o, k);
+}
+
 /// The joined rows of such a query with a tumbling or hopping window in `match` that start with
 /// one window are the members of `joined` for it, one for each, as often: each event that may be
 /// absent stands beside those of its own window alone. The start is that of the event at `k`, the
 /// first of those that have to be there. No row has a start there that is no window's
 /// (`starts_some`), so the rows of the windows of the meaning are all there are.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(100)]
 pub(super) proof fn lemma_alone_inside(
     m: Made,
     ctx: Ctx,
@@ -963,36 +1550,6 @@ pub(super) proof fn lemma_alone_inside(
                 value_at((#[trigger] rows[i]).row, above(input_at(l, up.joins[0]@[0]@, k), "$ws"@)),
             ),
 {
-    hide(all_told);
-    hide(all_lefts_told);
-    hide(made_right);
-    hide(plain_query);
-    hide(ordinary_lines);
-    hide(finds_inputs);
-    hide(joins_all);
-    hide(zeros_right);
-    hide(zeros_there);
-    hide(given_there);
-    hide(said_alike);
-    hide(held_of);
-    hide(names_all);
-    hide(spine);
-    hide(left_spine);
-    hide(told_apart);
-    hide(lefts_inside);
-    hide(fed_right);
-    hide(feeds_paned);
-    hide(clocked);
-    hide(lies);
-    hide(matched);
-    hide(are_lefts);
-    hide(parts_apart);
-    hide(may_join);
-    hide(may_stand);
-    hide(inputs_stand);
-    hide(all_panes);
-    hide(one_pane);
-    hide(spans_of);
     let (links, lasts) = (up.apart.links, up.apart.lasts);
     let e = lefts_of(up.joins, up.apart, said);
     let n = links.len() as int;
@@ -1002,77 +1559,21 @@ pub(super) proof fn lemma_alone_inside(
     let (f1, p1) = (feds.take(n), panes.take(n));
     let (any, own) = (all_panes(f1, p1), one_pane(f1, p1, sp.start));
     let (any_last, theirs) = (last_panes(feds, panes, n), last_pane(feds, panes, n, sp.start));
-    lemma_apart_vars(l, up.last, ctx.query, some, up.order, up.joins, up.j, up.apart);
-    lemma_made_lefts(l, up.last, ctx.query, some, up.order, up.joins, up.j, up.apart, said);
-    assert(first_stands(l, m.last, e.first));
+    let (every, all) = (links + lasts, all_inputs(e));
+    lemma_asks_stand(m, l, some, e, feds, zeros, zero, w, s, any, any_last, x, ctx, keep);
+    lemma_paned_window(l, all, window, w, s, ctx, asked, lie, every, feds, panes);
+    lemma_up_read(of, up, l, events, ctx.query, some, grouped, said, p);
     let o = choose|o: int| 0 <= o < n && events_at(l, (#[trigger] e.first[o]).0 as int);
     let k = lemma_starts_first(l, e.first, o);
     let meets = may_join(l, m.last, some, e.first, e.vars, w, x);
     let with = may_stand(l, m.last, some, e, w);
-    let every = links + lasts;
-    let all = all_inputs(e);
-    assert(vars_of(every) =~= all_vars(e));
-    assert(vars_of(every).no_duplicates()) by {
-        reveal(parts_apart);
-    }
-    assert(e.given.len() == lasts.len()) by {
-        reveal(are_lefts);
-    }
     let gives = sifted_of(options_of(ctx, keep), hold);
-    assert forall|i: int| 0 <= i < every.len() implies gives_inside(
-        w,
-        (#[trigger] every[i]).plan,
-        s,
-        |u: Tuple, b: Bound| all_panes(feds, panes)(i, u, b),
-        |u: Tuple| in_pane(feds[i], panes[i], sp.start, u),
-        gives(every[i].var),
-        |u: Tuple, b: Bound| one_pane(feds, panes, sp.start)(i, u, b),
-    ) by {
-        assert(feds[i].reads.world == w);
-        lemma_last_gives(ctx, asked, sp, every, feds, panes, window.seconds as int, lie, w, s, i);
-    }
+    assert(vars_of(links).len() == n);
+    assert(e.given.len() == lasts.len());
+    lemma_every_inside(l, all, window, w, s, ctx, asked, lie, sp, every, feds, panes);
     // the joins of those that have to be there
-    let base = lemma_lefts_read(up.j, p, up.apart.first, lasts, up.apart.ones, lasts.len() as int);
-    lemma_links_read(up.apart.first, base, links, n);
-    assert(paned_right(l, e.first, window, w, s, ctx, asked, lie, links, f1, p1)) by {
-        assert forall|i: int| 0 <= i < links.len() implies {
-            &&& feeds_paned(#[trigger] f1[i], p1[i], window.seconds as int, links[i].plan)
-            &&& fed_right(ctx, any_row(), links[i].var, f1[i])
-            &&& clocked(ctx, links[i].var, f1[i], p1[i])
-            &&& f1[i].reads.world == w
-            &&& f1[i].reads.at == s
-            &&& f1[i].reads.input == input_at(l, e.first, i)
-            &&& p1[i] == if events_at(l, e.first[i].0 as int) {
-                Some(lie)
-            } else {
-                None
-            }
-        } by {
-            assert(every[i] == links[i]);
-            assert(f1[i] == feds[i] && p1[i] == panes[i]);
-            assert(all[i] == e.first[i]);
-        }
-    }
-    assert forall|i: int| 0 <= i < links.len() implies gives_inside(
-        w,
-        (#[trigger] links[i]).plan,
-        s,
-        |u: Tuple, b: Bound| all_panes(f1, p1)(i, u, b),
-        |u: Tuple| in_pane(f1[i], p1[i], sp.start, u),
-        gives(links[i].var),
-        |u: Tuple, b: Bound| one_pane(f1, p1, sp.start)(i, u, b),
-    ) by {
-        reveal(all_panes);
-        reveal(one_pane);
-        assert(every[i] == links[i]);
-        assert(f1[i] == feds[i] && p1[i] == panes[i]);
-        assert((|u: Tuple, b: Bound| all_panes(f1, p1)(i, u, b)) =~= (|u: Tuple, b: Bound|
-            all_panes(feds, panes)(i, u, b)));
-        assert((|u: Tuple, b: Bound| one_pane(f1, p1, sp.start)(i, u, b)) =~= (|u: Tuple, b: Bound|
-            one_pane(feds, panes, sp.start)(i, u, b)));
-    }
-    assert(joined_as(l, m.last, some, e.first, links));
-    lemma_first_gives(
+    lemma_taken_paned(l, e, window, w, s, ctx, asked, lie, links, lasts, feds, panes);
+    lemma_first_inside(
         l,
         m.last,
         window,
@@ -1087,36 +1588,14 @@ pub(super) proof fn lemma_alone_inside(
         k,
         up.apart.first,
         links,
-        f1,
-        p1,
+        lasts,
+        feds,
+        panes,
         gives,
     );
     // the left joins
     lemma_lefts_one(l, m.last, window, e, w, s, ctx, asked, lie, sp.start, k, every, feds, panes);
-    assert forall|g: int| 0 <= g < lasts.len() implies gives_inside(
-        w,
-        (#[trigger] lasts[g]).plan,
-        s,
-        |u: Tuple, b: Bound| any_last(g, u, b),
-        |u: Tuple| is_within(l, e, sp.start)(g, u),
-        gives(lasts[g].var),
-        |u: Tuple, b: Bound| theirs(g, u, b),
-    ) by {
-        let i = n + g;
-        assert(every[i] == lasts[g]);
-        assert(all[i] == e.given[g]);
-        assert(feds[i].reads.input == input_at(l, all, i));
-        assert(e.ones[g] == feds[i].reads.input) by {
-            reveal(are_lefts);
-            assert(e.given[g] == up.joins[g + 1]@[0]@[0]);
-        }
-        assert((|u: Tuple, b: Bound| any_last(g, u, b)) =~= (|u: Tuple, b: Bound|
-            all_panes(feds, panes)(i, u, b)));
-        assert((|u: Tuple, b: Bound| theirs(g, u, b)) =~= (|u: Tuple, b: Bound|
-            one_pane(feds, panes, sp.start)(i, u, b)));
-        assert((|u: Tuple| is_within(l, e, sp.start)(g, u)) =~= (|u: Tuple|
-            in_pane(feds[i], panes[i], sp.start, u)));
-    }
+    lemma_last_inside(l, e, w, s, sp.start, links, feds, panes, gives, m.last, window);
     lemma_lefts_inside(
         l,
         m.last,
@@ -1133,7 +1612,7 @@ pub(super) proof fn lemma_alone_inside(
         k,
         sp.start,
     );
-    lemma_query_apart(m, ctx, keep, l, some, e, feds, zeros, w, s, any, x);
+    lemma_asks_apart(m, l, some, e, feds, zeros, zero, w, s, any, any_last, x, ctx, keep);
     lemma_several_inside(
         ctx,
         keep,
@@ -1157,49 +1636,40 @@ pub(super) proof fn lemma_alone_inside(
         meets,
         with,
     );
+    assert(variables(ctx.query).contains(links[k].var)) by {
+        assert(vars_of(links)[k] == links[k].var);
+        assert(vars_of(links).to_set().contains(links[k].var));
+        assert(variables(ctx.query).to_set().contains(links[k].var));
+    }
     if let Ok(rows) = table(w, p, at) {
         let g = lasts.len() as int;
         let first = joint(e.vars, any, n);
-        let some_row = |t: Tuple|
-            exists|q: Picks| #[trigger]
-                left_joint(first, vars_of(lasts), up.apart.ones, zero, any_last, g)(t, q);
         assert forall|i: int| 0 <= i < rows.len() implies starts_some(
             ctx,
             asked,
             value_at((#[trigger] rows[i]).row, above(input_at(l, e.first, k), "$ws"@)),
         ) by {
-            assert(some_row(rows[i]));
-            let q = choose|q: Picks| #[trigger]
-                left_joint(first, vars_of(lasts), up.apart.ones, zero, any_last, g)(rows[i], q);
-            let (low, o) = lemma_start_first(
+            assert(exists|q: Picks| #[trigger]
+                left_joint(first, vars_of(lasts), up.apart.ones, zero, any_last, g)(rows[i], q));
+            lemma_each_started(
+                m,
                 l,
-                m.last,
-                some,
+                window,
                 e,
                 w,
                 s,
-                any,
+                x,
+                ctx,
+                asked,
+                lie,
+                k,
+                links,
+                f1,
+                p1,
                 any_last,
                 zero,
-                first,
-                k,
-                g,
                 rows[i],
-                q,
             );
-            lemma_told_shape(l, m.last, window, e.first, w, s, x, links, any);
-            assert(variables(ctx.query).contains(links[k].var)) by {
-                assert(variables(ctx.query).to_set() == vars_of(links).to_set().union(
-                    vars_of(lasts).to_set(),
-                ));
-                assert(vars_of(links)[k] == links[k].var);
-                assert(vars_of(links).to_set().contains(links[k].var));
-                assert(variables(ctx.query).to_set().contains(links[k].var));
-            }
-            assert(p1[k] is Some) by {
-                reveal(paned_right);
-            }
-            lemma_start_picked(l, e.first, window, w, s, ctx, asked, lie, links, f1, p1, low, o, k);
         }
     }
     k

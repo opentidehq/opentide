@@ -18,13 +18,18 @@ use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::value::{Record, Text, Value, column, listed, own, value_at};
 use vstd::prelude::*;
 
+use super::among_proof::{in_left_casing, one_casing, tests_casing};
+use super::cased_proof::{
+    argument, casing_side, lemma_reads_under, lemma_reads_under_step, reads_proved, reads_under,
+};
 use super::columns_proof::{
     apart, lemma_flat_reads, lemma_stored_kinds, lemma_unsorted_at, no_other, tidy_row,
 };
 use super::condition_proof::{
-    lemma_no_lone, lemma_no_test, lemma_plain_part, lemma_proved_kind, lemma_proved_part,
+    calm, lemma_calm, lemma_no_lone, lemma_no_test, lemma_plain_part, lemma_proved_kind,
+    lemma_proved_part,
 };
-use super::fits::{everywhere, proved};
+use super::fits::{everywhere, proved, untested};
 use super::meaning::{self, Asked, Columns, Fact, filtered, stored, value};
 use super::sorted_proof::{sort_column, unsorted};
 use super::stages::{Told, asked};
@@ -75,9 +80,15 @@ pub(super) open spec fn extracted(cols: Columns, c: Call) -> Option<Text> {
     }
 }
 
-/// The same of an expression and every part of it.
+/// The same of an expression and every part of it. Of one that tests a casing of a column
+/// (`fits::column_test`) the induction below says nothing, and what it is taken to be is that
+/// it comes to the same on both rows.
 pub(super) open spec fn events_alike(q: Asked, r: Asked, of: Expr) -> bool {
-    everywhere(of, event_told(q, r))
+    if untested(of) {
+        everywhere(of, event_told(q, r))
+    } else {
+        value(q, of) == value(r, of) && filtered(q, of) == filtered(r, of)
+    }
 }
 
 pub(super) open spec fn event_told(q: Asked, r: Asked) -> spec_fn(Expr) -> bool {
@@ -86,7 +97,7 @@ pub(super) open spec fn event_told(q: Asked, r: Asked) -> spec_fn(Expr) -> bool 
 
 /// What the induction takes of an expression.
 spec fn told(q: Asked, r: Asked, of: Expr) -> bool {
-    alike_rows(q, r) && proved(of) && events_alike(q, r, of)
+    alike_rows(q, r) && proved(of) && untested(of) && everywhere(of, event_told(q, r))
 }
 
 /// A part of an expression in which nothing waits has none that does.
@@ -133,6 +144,7 @@ proof fn lemma_told(q: Asked, r: Asked, of: Expr)
     ensures
         alike_rows(q, r),
         proved(of),
+        calm(of),
         event_alike(q, r, of),
 {
     reveal_with_fuel(everywhere, 2);
@@ -1164,6 +1176,7 @@ proof fn lemma_value_step(q: Asked, r: Asked, of: Expr)
     lemma_reads(q, r);
     lemma_told_parts(q, r, of);
     lemma_proved_kind(of);
+    lemma_calm(of);
     match of.says {
         Says::List(..) => lemma_value_list(q, r, of),
         Says::Minus(..) => lemma_value_minus(q, r, of),
@@ -1728,9 +1741,365 @@ proof fn lemma_filtered_alike(q: Asked, r: Asked, of: Expr)
     }
 }
 
+// One test of a casing -------------------------------------------------------------------
+/// A casing gives the same of both rows where what stands under it is proved.
+#[verifier::spinoff_prover]
+proof fn lemma_casing_alike(q: Asked, r: Asked, whole: Expr, at: Expr)
+    requires
+        alike_rows(q, r),
+        reads_proved(whole),
+        reads_under(whole, argument(at)),
+        events_alike(q, r, at),
+        untested(at),
+        meaning::is_casing(at),
+    ensures
+        value(q, at) == value(r, at),
+        meaning::uncased(q, at) == meaning::uncased(r, at),
+    decreases at,
+{
+    hide(proved);
+    hide(meaning::call_value);
+    let x = argument(at);
+    assert(at.says matches Says::Call(c) && c.args@.len() == 1 && c.args@[0] == x);
+    lemma_reads_under(at);
+    assert(everywhere(at, event_told(q, r)));
+    assert(everywhere(x, event_told(q, r)));
+    if meaning::is_casing(x) {
+        lemma_reads_under_step(whole, x);
+        lemma_casing_alike(q, r, whole, x);
+    } else {
+        assert(proved(x));
+        assert(told(q, r, x));
+        lemma_same_said(q, r, x);
+    }
+    assert(event_alike(q, r, at)) by {
+        reveal_with_fuel(everywhere, 2);
+        assert(event_told(q, r)(at));
+    }
+    if let Says::Call(c) = at.says {
+        assert(meaning::value_at(q, at, 0) == meaning::value_at(r, at, 0)) by {
+            assert(value(q, c.args@[0]) == value(r, c.args@[0]));
+        }
+        lemma_each_alike(q, r, at, 1);
+        lemma_call_alike(q, r, at, meaning::values_to(q, at, 1));
+        reveal_strlit("case");
+        reveal_strlit("to_lower");
+        reveal_strlit("to_upper");
+        assert(c.name@ != "case"@) by {
+            assert("case"@.len() == 4 && "to_lower"@.len() == 8 && "to_upper"@.len() == 8);
+        }
+    }
+}
+
+/// The sides of one test of a casing: one is a casing, and the other a text.
+spec fn casing_sides(of: Expr) -> Option<(Expr, Expr)> {
+    match of.says {
+        Says::Compare(_, x, y) => Some((*x, *y)),
+        Says::In(x, _, values) => Some((*x, values@[0])),
+        _ => None,
+    }
+}
+
+/// Whether a side gives the same of both rows, and is no test by itself.
+spec fn side_alike(q: Asked, r: Asked, x: Expr) -> bool {
+    &&& value(q, x) == value(r, x)
+    &&& meaning::uncased(q, x) == meaning::uncased(r, x)
+    &&& meaning::one_test(q, x) is None
+    &&& meaning::one_test(r, x) is None
+    &&& !(x.says is Bool)
+    &&& !(x.says is In)
+}
+
+/// The side that is a casing, of the test `of`.
+proof fn lemma_casing_side(q: Asked, r: Asked, x: Expr)
+    requires
+        alike_rows(q, r),
+        reads_proved(x),
+        events_alike(q, r, x),
+        untested(x),
+        meaning::is_casing(x),
+    ensures
+        side_alike(q, r, x),
+{
+    lemma_reads_under(x);
+    lemma_casing_alike(q, r, x, x);
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// The side that is a text.
+proof fn lemma_text_side(q: Asked, r: Asked, x: Expr)
+    requires
+        meaning::text_literal(x) is Some,
+    ensures
+        side_alike(q, r, x),
+{
+    reveal_with_fuel(meaning::one_test, 1);
+}
+
+/// Each side gives the same of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_sides_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        one_casing(of),
+        events_alike(q, r, of),
+        untested(of),
+    ensures
+        casing_sides(of) matches Some((x, y)) && side_alike(q, r, x) && side_alike(q, r, y),
+{
+    hide(side_alike);
+    hide(reads_proved);
+    hide(value);
+    hide(meaning::uncased);
+    reveal_with_fuel(everywhere, 2);
+    match of.says {
+        Says::Compare(_, x, y) => {
+            if casing_side(*x, *y) == *x && meaning::is_casing(*x) {
+                lemma_casing_side(q, r, *x);
+                lemma_text_side(q, r, *y);
+            } else {
+                lemma_casing_side(q, r, *y);
+                lemma_text_side(q, r, *x);
+            }
+        },
+        Says::In(x, _, values) => {
+            let v = values@[0];
+            assert(events_alike(q, r, v));
+            if in_left_casing(*x, v) {
+                lemma_casing_side(q, r, *x);
+                lemma_text_side(q, r, v);
+            } else {
+                lemma_casing_side(q, r, v);
+                lemma_text_side(q, r, *x);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The test that a casing beside a value is, of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_test_alike(q: Asked, r: Asked, x: Expr, v: Value, s: Value, nots: nat)
+    requires
+        alike_rows(q, r),
+    ensures
+        meaning::test_of(q, x, v, s, nots) == meaning::test_of(r, x, v, s, nots),
+{
+    lemma_reads(q, r);
+}
+
+/// What one test of a casing is to the engine is the same of both rows.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_one_test_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        one_casing(of),
+        casing_sides(of) matches Some((x, y)) && side_alike(q, r, x) && side_alike(q, r, y),
+    ensures
+        meaning::one_test(q, of) == meaning::one_test(r, of),
+        !meaning::lone_in(of),
+{
+    hide(meaning::test_of);
+    hide(meaning::row_free);
+    hide(reads_proved);
+    reveal_with_fuel(meaning::one_test, 1);
+    let (x, y) = casing_sides(of)->0;
+    assert forall|nots: nat| #[trigger]
+        meaning::test_of(q, x, meaning::uncased(q, x), value(q, y), nots) == meaning::test_of(
+            r,
+            x,
+            meaning::uncased(r, x),
+            value(r, y),
+            nots,
+        ) by {
+        lemma_test_alike(q, r, x, meaning::uncased(q, x), value(q, y), nots);
+    }
+    assert forall|nots: nat| #[trigger]
+        meaning::test_of(q, y, meaning::uncased(q, y), value(q, x), nots) == meaning::test_of(
+            r,
+            y,
+            meaning::uncased(r, y),
+            value(r, x),
+            nots,
+        ) by {
+        lemma_test_alike(q, r, y, meaning::uncased(q, y), value(q, x), nots);
+    }
+}
+
+/// What the engine makes of such a test is the same of both rows.
+#[verifier::spinoff_prover]
+proof fn lemma_casing_truth_alike(q: Asked, r: Asked, t: meaning::OneTest)
+    requires
+        alike_rows(q, r),
+    ensures
+        meaning::casing_truth(q, t) == meaning::casing_truth(r, t),
+{
+    lemma_reads(q, r);
+}
+
+/// An `IN` of one value is the comparison with it.
+#[verifier::spinoff_prover]
+proof fn lemma_in_one_is(q: Asked, of: Expr)
+    requires
+        of.says matches Says::In(_, _, values) && values@.len() == 1,
+    ensures
+        of.says matches Says::In(x, is_not, values) ==> value(q, of) == meaning::as_value(
+            beside(
+                q,
+                if is_not {
+                    opentide_esql::reading::Compare::Ne
+                } else {
+                    opentide_esql::reading::Compare::Eq
+                },
+                *x,
+                values@[0],
+            ),
+        ),
+{
+}
+
+/// One test of a casing is the same of both rows, and so is `NOT` of it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_one_casing_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        one_casing(of),
+        events_alike(q, r, of),
+        untested(of),
+    ensures
+        value(q, of) == value(r, of),
+        meaning::negation_truth(q, of) == meaning::negation_truth(r, of),
+        meaning::one_test(q, of) == meaning::one_test(r, of),
+{
+    hide(value);
+    hide(meaning::uncased);
+    hide(meaning::negation_truth);
+    hide(events_alike);
+    hide(reads_proved);
+    hide(beside);
+    lemma_sides_alike(q, r, of);
+    lemma_one_test_alike(q, r, of);
+    let (x, y) = casing_sides(of)->0;
+    let (eq, ne) = (opentide_esql::reading::Compare::Eq, opentide_esql::reading::Compare::Ne);
+    lemma_sides_beside(q, r, eq, x, y);
+    lemma_sides_beside(q, r, ne, x, y);
+    if let Says::Compare(..) = of.says {
+        lemma_compare_is(q, of);
+        lemma_compare_is(r, of);
+    } else {
+        lemma_in_one_is(q, of);
+        lemma_in_one_is(r, of);
+    }
+    if let Some(t) = meaning::one_test(q, of) {
+        lemma_casing_truth_alike(q, r, meaning::under_not(t));
+        lemma_negated_test_is(q, of);
+        lemma_negated_test_is(r, of);
+    } else {
+        lemma_negation_is(q, of);
+        lemma_negation_is(r, of);
+    }
+}
+
+/// A comparison of two sides that give the same.
+proof fn lemma_sides_beside(
+    q: Asked,
+    r: Asked,
+    op: opentide_esql::reading::Compare,
+    x: Expr,
+    y: Expr,
+)
+    requires
+        alike_rows(q, r),
+        side_alike(q, r, x),
+        side_alike(q, r, y),
+    ensures
+        beside(q, op, x, y) == beside(r, op, x, y),
+{
+    hide(value);
+    hide(meaning::uncased);
+    lemma_comparison_alike(
+        q,
+        r,
+        op,
+        x,
+        y,
+        value(q, x),
+        value(q, y),
+        meaning::uncased(q, x),
+        meaning::uncased(q, y),
+    );
+}
+
+/// `NOT` of one test of a casing.
+#[verifier::spinoff_prover]
+proof fn lemma_negated_test_is(q: Asked, of: Expr)
+    requires
+        meaning::one_test(q, of) is Some,
+        !meaning::lone_in(of),
+    ensures
+        meaning::negation_truth(q, of) == meaning::casing_truth(
+            q,
+            meaning::under_not(meaning::one_test(q, of)->0),
+        ),
+{
+    hide(meaning::lone_in);
+    hide(meaning::casing_truth);
+}
+
+/// What a `WHERE` of one test of a casing takes, and of `NOT` of one.
+#[verifier::spinoff_prover]
+proof fn lemma_tested_is(q: Asked, of: Expr)
+    requires
+        tests_casing(of),
+    ensures
+        filtered(q, of) == meaning::as_truth(value(q, of)),
+        of.says matches Says::Not(x) ==> value(q, of) == meaning::as_value(
+            meaning::negation_truth(q, *x),
+        ),
+{
+    hide(reads_proved);
+    if let Says::Not(x) = of.says {
+        assert(x.says is Compare || x.says is In);
+        assert(!meaning::is_logic(*x));
+    }
+}
+
+/// A `WHERE` of one test of a casing, or of `NOT` of one, keeps both rows or neither.
+#[verifier::spinoff_prover]
+proof fn lemma_tested_alike(q: Asked, r: Asked, of: Expr)
+    requires
+        alike_rows(q, r),
+        tests_casing(of),
+        events_alike(q, r, of),
+    ensures
+        filtered(q, of) == filtered(r, of),
+{
+    hide(one_casing);
+    hide(value);
+    hide(filtered);
+    hide(meaning::negation_truth);
+    if !untested(of) {
+        return;
+    }
+    lemma_tested_is(q, of);
+    lemma_tested_is(r, of);
+    if one_casing(of) {
+        lemma_one_casing_alike(q, r, of);
+    } else if let Says::Not(x) = of.says {
+        assert(events_alike(q, r, *x)) by {
+            reveal_with_fuel(everywhere, 2);
+        }
+        lemma_one_casing_alike(q, r, *x);
+    }
+}
+
 // A row with and without the keys of a sort -------------------------------------------------
-/// What the event meets does not turn on the keys of a sort: a premise on the text of a
-/// `KQL` or a `QSTR` alone.
+/// What an expression gives does not turn on the keys of a sort, as [`events_alike`] says
+/// it. It is a premise on the text of a `KQL` or a `QSTR` and on the column that a
+/// `FIELD_EXTRACT` reads. Of an expression with a test of a casing of a column
+/// (`fits::column_test`) it is the whole of it: it comes to the same on both rows.
 pub(super) open spec fn events_mind_no_sort(t: Told, cols: Columns, of: Expr) -> bool {
     forall|row: Record| #[trigger]
         tidy_row(cols, row) ==> events_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of)
@@ -1795,23 +2164,30 @@ pub(super) proof fn lemma_same_value(t: Told, cols: Columns, of: Expr, row: Reco
     ensures
         value(asked(t, cols, unsorted(row)), of) == value(asked(t, cols, row), of),
 {
-    lemma_unsorted_alike(t, cols, row);
-    lemma_same_said(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    if untested(of) {
+        lemma_unsorted_alike(t, cols, row);
+        lemma_same_said(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    }
 }
 
-/// A `WHERE` in which nothing waits keeps a tidy row whether or not the keys of a sort are
+/// A `WHERE` in which nothing waits, or that is one test of a casing, keeps a tidy row whether or not the keys of a sort are
 /// in it.
 pub(super) proof fn lemma_same_kept(t: Told, cols: Columns, of: Expr, row: Record)
     requires
         apart(cols),
         super::columns_proof::flat_row(row),
-        proved(of),
+        proved(of) || tests_casing(of),
         events_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of),
     ensures
         meaning::kept(asked(t, cols, unsorted(row)), of) == meaning::kept(asked(t, cols, row), of),
 {
-    lemma_unsorted_alike(t, cols, row);
-    lemma_filtered_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    if !proved(of) {
+        lemma_unsorted_alike(t, cols, row);
+        lemma_tested_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    } else if untested(of) {
+        lemma_unsorted_alike(t, cols, row);
+        lemma_filtered_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of);
+    }
 }
 
 } // verus!

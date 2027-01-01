@@ -19,11 +19,17 @@ use crate::told::rows::{lemma_key_chain, lemma_key_turn};
 
 verus! {
 
-/// Whether a value is no list with a null or a list in it, as no field of Elasticsearch
-/// gives one: it drops the nulls of an array and flattens what is nested.
+/// Whether a value is no map, and no list with a null, a list or a map in it, as no field of
+/// Elasticsearch gives one: it drops the nulls of an array and flattens what is nested.
 pub(super) open spec fn flat(v: Value) -> bool {
-    v matches Value::List(items) ==> forall|i: int|
-        0 <= i < items.len() ==> !((#[trigger] items[i]) is Missing) && !(items[i] is List)
+    &&& !(v is Map)
+    &&& v matches Value::List(items) ==> forall|i: int|
+        0 <= i < items.len() ==> !((#[trigger] items[i]) is Missing) && is_plain(items[i])
+}
+
+/// Whether a value is no list and no map.
+pub(super) open spec fn is_plain(v: Value) -> bool {
+    !(v is List) && !(v is Map)
 }
 
 // The order of the values ----------------------------------------------------------
@@ -502,8 +508,8 @@ pub(super) proof fn lemma_is_sum(values: Seq<Value>, whole: bool)
                 total(values)
             },
         ),
-        !(total(values) is List),
-        !(mean(values) is List),
+        is_plain(total(values)),
+        is_plain(mean(values)),
 {
 }
 
@@ -633,11 +639,10 @@ pub(super) proof fn lemma_values_arranged(of: Seq<Value>, taken: Seq<Value>)
         forall|a: int, b: int|
             0 <= a < of.len() && 0 <= b < of.len() && key(#[trigger] of[a]) == key(#[trigger] of[b])
                 ==> of[a] == of[b],
-        forall|a: int| 0 <= a < of.len() ==> !((#[trigger] of[a]) is List),
+        forall|a: int| 0 <= a < of.len() ==> is_plain(#[trigger] of[a]),
     ensures
         reordered(different(of), different(taken)),
-        forall|i: int|
-            0 <= i < different(taken).len() ==> !((#[trigger] different(taken)[i]) is List),
+        forall|i: int| 0 <= i < different(taken).len() ==> is_plain(#[trigger] different(taken)[i]),
 {
     broadcast use group_to_multiset_ensures, group_multiset_axioms;
 
@@ -682,7 +687,7 @@ pub(super) proof fn lemma_values_arranged(of: Seq<Value>, taken: Seq<Value>)
         }
     }
     assert(theirs =~= places.map_values(|i: int| mine[i]));
-    assert forall|i: int| 0 <= i < theirs.len() implies !((#[trigger] theirs[i]) is List) by {
+    assert forall|i: int| 0 <= i < theirs.len() implies is_plain(#[trigger] theirs[i]) by {
         assert(goes(mine, theirs[i], places[i]) && of.contains(theirs[i]));
     }
 }

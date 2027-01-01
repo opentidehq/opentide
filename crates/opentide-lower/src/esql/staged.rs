@@ -18,8 +18,10 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::Expr;
-use opentide_semantics::env::{Event, Fate, Run, Scope, Stop, Table, Tuple, each_row};
-use opentide_semantics::equation::{filter_is, saying};
+use opentide_semantics::env::{
+    Crumb, Env, Event, Fate, Run, RunId, Scope, Site, Stop, Table, Tuple, each_row,
+};
+use opentide_semantics::equation::{filter_is, ref_is, saying};
 use opentide_semantics::formed::admits;
 use opentide_semantics::json::Json;
 use opentide_semantics::keys::{all_rows, first_in, last_in, passing, those};
@@ -85,12 +87,124 @@ pub(super) open spec fn is_read(h: How, w: World) -> bool {
     &&& h.t.now == w.run.now
     &&& h.t.events == events_seen(w.run)
     &&& has_plans(w.module, h.named)
-    &&& w.left
-        >= h.named.len()
-    // No plan is evaluated once whatever refers to it: a `FORK` (S3) has to refine this.
-    &&& w.module.once == Set::<Text>::empty()
+    &&& w.left >= h.named.len()
+    &&& stands_still(h, w)
     &&& rows_hold()
     &&& operators_answer(w.env, w.module.tokenizers, w.run.now)
+}
+
+/// The table of a plan that a module reads at several places and evaluates once, by its name,
+/// in a run of these events, where a proof speaks of it. It is left open, and no theorem says
+/// which names have one: a reader takes it to be what the plans give, or `None`.
+pub(super) uninterp spec fn once_table(
+    env: Env,
+    text: Text,
+    events: Seq<Event>,
+    name: Text,
+) -> Option<Table>;
+
+/// The same in the run that a query is asked of.
+pub(super) open spec fn once_of(t: Told, name: Text) -> Option<Table> {
+    once_table(t.env, t.text, t.events, name)
+}
+
+/// Where a plan that is evaluated once is evaluated, whatever refers to it.
+pub(super) open spec fn once_place(run: RunId, name: Text) -> Scope {
+    Scope::empty(Site { run, way: seq![Crumb::Plan(name)] })
+}
+
+/// The same world, where so many `ref`s may still be followed.
+pub(super) open spec fn with_left(w: World, left: nat) -> World {
+    World { left, ..w }
+}
+
+/// Whether each plan that [`once_of`] has a table for is evaluated once, and its table is that
+/// one: wherever as many `ref`s may still be followed as there are plans before it,
+/// which are all that it can refer to. Of a plan that it has no table for nothing is asked,
+/// so where it has none this takes nothing.
+pub(super) open spec fn stands_still(h: How, w: World) -> bool {
+    forall|i: int|
+        0 <= i < h.named.len() && once_of(h.t, (#[trigger] h.named[i]).0) is Some
+            ==> w.module.once.contains(h.named[i].0) && is_table(h, w, i)
+}
+
+/// The same of the plan at one place.
+pub(super) open spec fn is_table(h: How, w: World, i: int) -> bool {
+    let name = h.named[i].0;
+    forall|left: nat, run: RunId|
+        left >= i ==> #[trigger] table(
+            with_left(w, left),
+            w.module.plans[name],
+            once_place(run, name),
+        ) == Ok::<Table, Stop>(once_of(h.t, name)->Some_0)
+}
+
+/// A world that a plan is read in beside more names is one beside fewer.
+pub(super) proof fn lemma_read_less(h: How, more: How, w: World)
+    requires
+        is_read(more, w),
+        more.t == h.t,
+        h.named.is_prefix_of(more.named),
+    ensures
+        is_read(h, w),
+{
+    assert forall|i: int| 0 <= i < h.named.len() implies h.named[i] == more.named[i] by {}
+    assert forall|i: int| 0 <= i < h.named.len() implies w.module.plans.contains_key(
+        (#[trigger] h.named[i]).0,
+    ) && says_plan(h.named[i].1, w.module.plans[h.named[i].0]) by {
+        assert(more.named[i] == h.named[i]);
+    }
+    assert forall|i: int|
+        0 <= i < h.named.len() && once_of(
+            h.t,
+            (#[trigger] h.named[i]).0,
+        ) is Some implies w.module.once.contains(h.named[i].0) && is_table(h, w, i) by {
+        assert(more.named[i] == h.named[i]);
+        assert(is_table(more, w, i));
+    }
+}
+
+/// So is the one behind a `ref` to the last of them.
+pub(super) proof fn lemma_read_deeper(h: How, last: (Text, Json), w: World)
+    requires
+        is_read(How { t: h.t, named: h.named.push(last) }, w),
+    ensures
+        is_read(h, w.deeper()),
+        w.left > 0,
+{
+    let more = How { t: h.t, named: h.named.push(last) };
+    assert(h.named.is_prefix_of(more.named)) by {
+        assert(more.named.subrange(0, h.named.len() as int) =~= h.named);
+    }
+    lemma_read_less(h, more, w);
+    let v = w.deeper();
+    assert forall|i: int|
+        0 <= i < h.named.len() && once_of(
+            h.t,
+            (#[trigger] h.named[i]).0,
+        ) is Some implies v.module.once.contains(h.named[i].0) && is_table(h, v, i) by {
+        assert(is_table(h, w, i));
+        assert forall|left: nat| with_left(v, left) == with_left(w, left) by {}
+    }
+}
+
+/// What a plan with a name is read as: what it is named, where a `ref` evaluates it.
+pub(super) proof fn lemma_named_read(w: World, p: means::Plan, name: Text, at: Scope) -> (below:
+    Scope)
+    requires
+        p == (means::Plan::Ref { plan: name }),
+        w.left > 0,
+        w.module.plans.contains_key(name),
+    ensures
+        table(w, p, at) == table(w.deeper(), w.module.plans[name], below),
+        w.module.once.contains(name) ==> below == once_place(at.site.run, name),
+{
+    ref_is(w, p, at);
+    if w.module.once.contains(name) {
+        once_place(at.site.run, name)
+    } else {
+        Scope { site: at.site.at(Crumb::Plan(name)), ..at }
+    }
 }
 
 /// Whether every row has the columns that `cols` say never hold a list as the meaning of
