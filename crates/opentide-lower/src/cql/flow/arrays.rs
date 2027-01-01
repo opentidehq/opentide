@@ -10,3 +10,5 @@ pub mod expands;
 pub mod pieces;
 #[cfg(verus_keep_ghost)]
 pub mod split_listed;
+#[cfg(verus_keep_ghost)]
+pub mod split_written;
