@@ -1029,6 +1029,33 @@ fn instant(name: &str, at: ByteSpan) -> Term {
     r
 }
 
+verus! {
+
+/// The one value, or else the sum of the seconds and the nanoseconds, is the time
+/// that the three say, and no value where there is none of the two.
+proof fn lemma_instant_said(v: Value, s: Value, n: Value)
+    ensures
+        ({
+            let a = as_kind(v, Kind::Time, None);
+            let d = as_kind(n, Kind::Duration, Some(1int));
+            let m = as_kind(s, Kind::Time, Some(1_000_000_000int));
+            let c = if d is Missing {
+                Value::Duration(0)
+            } else {
+                d
+            };
+            let got = if a is Missing {
+                Work::Add.gives(m, c)
+            } else {
+                a
+            };
+            &&& said(v, s, n) is Some ==> got == Value::Time(said(v, s, n)->0)
+            &&& (v is Missing || v is Map) && s is Missing ==> got is Missing
+        }),
+{
+}
+
+} // verus!
 /// A time that is one value, or else its seconds and nanoseconds. Nothing where it is neither.
 #[verus_spec(r =>
     ensures
@@ -1078,33 +1105,25 @@ pub(super) fn instant_of(whole: Term, seconds: Term, nanos: Term, at: ByteSpan) 
             let a = as_kind(v, Kind::Time, None);
             let d = as_kind(n, Kind::Duration, Some(1int));
             let m = as_kind(s, Kind::Time, Some(1_000_000_000int));
-            let z = Value::Duration(0);
+            let c = if d is Missing { Value::Duration(0) } else { d };
             assert(worth(w, whole_of, sc, a));
-            lemma_placed_worth(w, read, whole_of, sc, a);
             assert(worth(w, nanos_of, sc, d));
+            assert(worth(w, moment_of, sc, m));
+            lemma_placed_worth(w, read, whole_of, sc, a);
             lemma_placed_worth(w, read_nanos, nanos_of, sc, d);
             assert forall|x: means::Term| #[trigger] says_term(none.formal(), x) implies says_term(zero_of, x) by {
                 lemma_dressed_term(none.formal(), zero_of, x);
             }
             lemma_constant_worth(w, Constant::Duration(Duration(0)), none, sc);
-            assert(worth(w, none, sc, z));
-            let c = if d is Missing { z } else { d };
-            assert(two_worth(w, read_nanos, none, sc, d, z));
+            assert(two_worth(w, read_nanos, none, sc, d, Value::Duration(0)));
             lemma_placed_worth(w, counted, counted_of, sc, c);
-            assert(worth(w, moment_of, sc, m));
             lemma_placed_worth(w, since, moment_of, sc, m);
             let sum = Work::Add.gives(m, c);
             assert(two_worth(w, since, counted, sc, m, c));
             lemma_placed_worth(w, parts, parts_made, sc, sum);
-            let got = if a is Missing { sum } else { a };
             assert(two_worth(w, read, parts, sc, a, sum));
-            lemma_placed_worth(w, r, all_of, sc, got);
-            if said(v, s, n) is Some {
-                assert(got == Value::Time(said(v, s, n)->0));
-            }
-            if (v is Missing || v is Map) && s is Missing {
-                assert(got is Missing);
-            }
+            lemma_instant_said(v, s, n);
+            lemma_placed_worth(w, r, all_of, sc, if a is Missing { sum } else { a });
         }
     }
     r
