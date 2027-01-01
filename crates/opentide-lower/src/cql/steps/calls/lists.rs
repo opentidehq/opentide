@@ -944,7 +944,13 @@ impl Lowerer<'_> {
             flow::folds::says_of(self.plans(), s, r.formal(), column_of(name@), says_distinct(of@)),
             says_in(self.plans(), s, r.formal(), column_of(name@), says_distinct(of@)),
     )]
-    fn distinct_aggregate(&self, name: &str, of: &str, cols: &Columns, at: ByteSpan) -> Aggregate {
+    pub(super) fn distinct_aggregate(
+        &self,
+        name: &str,
+        of: &str,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Aggregate {
         let column = stored(name);
         let read = self.key(of, cols, at);
         proof_decl! { let ghost term = read; }

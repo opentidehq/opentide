@@ -958,7 +958,7 @@ impl Lowerer<'_> {
         }
         if call.name.as_str() == "count" {
             let before = flow.cols.clone();
-            if self.count_step(call, flow, at) {
+            if self.count_step(call, flow, at) || self.distinct_step(call, flow, at) {
                 // The rows from here on have columns of their own.
                 self.closes(&before);
                 proof! {
