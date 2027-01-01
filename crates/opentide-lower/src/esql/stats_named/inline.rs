@@ -6,6 +6,8 @@
 //!
 //! Verus: pending #5242
 #[cfg(verus_keep_ghost)]
+mod composed;
+#[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
 mod given;
@@ -28,7 +30,9 @@ use super::super::value::doubled;
 use super::super::value::{Val, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Keys, Op, Plan, Predicate, Term};
+use crate::form::{Agg, Aggregate, Keys, Op, Plan, Predicate, Term, Via};
+#[cfg(verus_keep_ghost)]
+use crate::made::lemma_dressed_plan;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::says_aggregate;
 #[cfg(verus_keep_ghost)]
@@ -112,16 +116,7 @@ impl Lower<'_> {
             self.env.columns.insert(key.name.clone(), column);
         }
         let place = self.s.place(at);
-        let base = match keys_set(&keys) {
-            Some(set) => rows.map(set).at(place, self.s.via()),
-            None => rows,
-        };
-        let base = base.without(all_stored(&names)).at(place, self.s.via());
-        let found = finding(groups, &keys, &names);
-        Some(
-            base.apply(params(&keys), found, true)
-                .at(place, self.s.via()),
-        )
+        Some(joined(rows, groups, &keys, &names, place, self.s.via()))
     }
 
     /// The names of some fields.
@@ -160,20 +155,226 @@ fn once_name(what: &str, n: usize) -> String {
 }
 
 /// The names of the module for some columns.
+#[verus_spec(r =>
+    ensures
+        r@.len() == names@.len(),
+        forall|k: int| 0 <= k < names@.len() ==> (#[trigger] r@[k])@ == doubled(names@[k]@),
+)]
 fn all_stored(names: &[String]) -> Vec<String> {
-    names.iter().map(|name| stored(name)).collect()
+    let mut all: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k])@ == doubled(names@[k]@),
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        all.push(stored(&names[i]));
+        i += 1;
+    }
+    all
 }
 
+verus! {
+
+/// Whether a set has the keys at `places`, which are those that are no columns of their own.
+spec fn sets_keys(set: Seq<(String, Term)>, keys: Seq<KeyOf>, places: Seq<int>) -> bool {
+    &&& places.len() == set.len()
+    &&& forall|i: int, j: int|
+        0 <= i < j < places.len() ==> #[trigger] places[i] < #[trigger] places[j]
+    &&& forall|j: int|
+        0 <= j < places.len() ==> {
+            &&& 0 <= #[trigger] places[j] < keys.len()
+            &&& !keys[places[j]].own
+            &&& set[j].0@ == doubled(keys[places[j]].name@)
+            &&& set[j].1.formal() == keys[places[j]].value.term.formal()
+        }
+    &&& forall|k: int| 0 <= k < keys.len() && !(#[trigger] keys[k]).own ==> places.contains(k)
+}
+
+} // verus!
 /// The keys that are no columns of the rows yet; none where each is.
+#[verus_spec(r =>
+    ensures
+        r matches Some(set) ==> exists|places: Seq<int>|
+            #[trigger] sets_keys(set@, keys@, places),
+        r is None ==> forall|k: int| 0 <= k < keys@.len() ==> (#[trigger] keys@[k]).own,
+)]
 fn keys_set(keys: &[KeyOf]) -> Option<Vec<(String, Term)>> {
-    let mut set = Vec::new();
-    for key in keys {
-        if !key.own {
-            set.push((stored(&key.name), key.value.term.again()));
+    let mut set: Vec<(String, Term)> = Vec::new();
+    let mut i = 0;
+    proof_decl! { let ghost mut places = Seq::<int>::empty(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+            places.len() == set@.len(),
+            forall|a: int, b: int|
+                0 <= a < b < places.len() ==> #[trigger] places[a] < #[trigger] places[b],
+            forall|j: int|
+                0 <= j < places.len() ==> {
+                    &&& 0 <= #[trigger] places[j] < i
+                    &&& !keys@[places[j]].own
+                    &&& set@[j].0@ == doubled(keys@[places[j]].name@)
+                    &&& set@[j].1.formal() == keys@[places[j]].value.term.formal()
+                },
+            forall|k: int| 0 <= k < i && !(#[trigger] keys@[k]).own ==> places.contains(k),
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        if !keys[i].own {
+            proof_decl! { let ghost before = places; }
+            set.push((stored(&keys[i].name), keys[i].value.term.again()));
+            proof! {
+                places = places.push(i as int);
+                assert forall|k: int| 0 <= k <= i && !(#[trigger] keys@[k]).own implies places
+                    .contains(k) by {
+                    if k < i {
+                        let j = choose|j: int| 0 <= j < before.len() && before[j] == k;
+                        assert(places[j] == k);
+                    } else {
+                        assert(places[places.len() - 1] == k);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    let r = if set.is_empty() {
+        proof! {
+            assert forall|k: int| 0 <= k < keys@.len() implies (#[trigger] keys@[k]).own by {
+                if !keys@[k].own {
+                    assert(places.contains(k));
+                }
+            }
+        }
+        None
+    } else {
+        Some(set)
+    };
+    proof! {
+        if r is Some {
+            assert(sets_keys(r->0@, keys@, places));
         }
     }
-    if set.is_empty() { None } else { Some(set) }
+    r
 }
+
+/// Each row with what its groups have: the keys set and the names that are given gone, and
+/// the groups found for each.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> composed::is_joined(
+                p,
+                rows.formal(),
+                groups.formal(),
+                key_names(keys@),
+                owns(keys@),
+                key_terms(keys@),
+                module_names(names@),
+            ),
+)]
+fn joined(
+    rows: Plan,
+    groups: Plan,
+    keys: &[KeyOf],
+    names: &[String],
+    place: ByteSpan,
+    via: &[Via],
+) -> Plan {
+    proof_decl! { let ghost (read, grouped) = (rows, groups); }
+    let set = keys_set(keys);
+    proof_decl! { let ghost given = set; }
+    let keyed = match set {
+        Some(set) => {
+            proof_decl! { let ghost all = set@; }
+            let map = rows.map(set);
+            proof_decl! { let ghost made = map; }
+            let keyed = map.at(place, via);
+            proof! {
+                assert forall|m: means::Plan| #[trigger]
+                    says_plan(keyed.formal(), m) implies composed::sets_over(
+                    m,
+                    read.formal(),
+                    key_names(keys@),
+                    owns(keys@),
+                    key_terms(keys@),
+                ) by {
+                    lemma_dressed_plan(keyed.formal(), made.formal(), m);
+                    let places = choose|places: Seq<int>| #[trigger]
+                        sets_keys(all, keys@, places);
+                    composed::lemma_sets_read(
+                        read,
+                        all,
+                        made,
+                        key_names(keys@),
+                        owns(keys@),
+                        key_terms(keys@),
+                        places,
+                        m,
+                    );
+                }
+            }
+            keyed
+        }
+        None => rows,
+    };
+    let stored_names = all_stored(names);
+    proof_decl! { let ghost (below, gone) = (keyed, stored_names@); }
+    let dropped = keyed.without(stored_names);
+    proof_decl! { let ghost made = dropped; }
+    let base = dropped.at(place, via);
+    let found = finding(groups, keys, names);
+    let passed = params(keys);
+    proof_decl! { let ghost (finds, sent) = (found, passed@); }
+    let apply = base.apply(passed, found, true);
+    proof_decl! { let ghost applied = apply; }
+    let r = apply.at(place, via);
+    proof! {
+        assert forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) implies composed::is_joined(
+            p,
+            read.formal(),
+            grouped.formal(),
+            key_names(keys@),
+            owns(keys@),
+            key_terms(keys@),
+            module_names(names@),
+        ) by {
+            lemma_dressed_plan(r.formal(), applied.formal(), p);
+            composed::lemma_apply_read(base, sent, finds, applied, key_names(keys@), p);
+            let input = *p->Apply_input;
+            lemma_dressed_plan(base.formal(), made.formal(), input);
+            composed::lemma_drop_read(below, gone, made, module_names(names@), input);
+            let m = *input->Map_input;
+            let q = choose|q: means::Plan| #[trigger]
+                found::is_finding(*p->Apply_plan, q, key_names(keys@), module_names(names@))
+                    && says_plan(grouped.formal(), q);
+            if given is None {
+                assert forall|k: int| 0 <= k < keys@.len() implies #[trigger] owns(keys@)[k] by {
+                    assert(keys@[k].own);
+                }
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Which keys are columns of their own.
+spec fn owns(keys: Seq<KeyOf>) -> Seq<bool> {
+    Seq::new(keys.len(), |k: int| keys[k].own)
+}
+
+/// What each key is written as.
+spec fn key_terms(keys: Seq<KeyOf>) -> Seq<opentide_semantics::json::Json> {
+    Seq::new(keys.len(), |k: int| keys[k].value.term.formal())
+}
+
+} // verus!
 
 /// What the plan of the groups is asked with: the keys of a row.
 #[verus_spec(r =>
