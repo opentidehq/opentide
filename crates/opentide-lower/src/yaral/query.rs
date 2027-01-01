@@ -103,7 +103,8 @@ pub(super) fn said(line: &Line) -> Option<&Part> {
         match r {
             Some((left, sign, right)) => line.says matches Says::Part(part) && part.at == line.at
                 && (part.is matches Kind::Compare(a, by, b, _) && *a == *left && by == sign && *b == *right),
-            None => assigned(*line) is None,
+            None => assigned(*line) is None && !(line.says matches Says::Part(part)
+                && part.at == line.at && part.is is Compare),
         },
 )]
 pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
