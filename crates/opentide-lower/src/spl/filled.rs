@@ -99,6 +99,43 @@ pub(in crate::spl) open spec fn is_filled(cols: Layout, name: Text) -> bool {
     &&& !(cols.arrival && name == "_indextime"@)
 }
 
+/// Whether each of some names is.
+pub(in crate::spl) open spec fn are_filled_in(cols: Layout, names: Seq<Text>) -> bool {
+    &&& cols.elements == Map::<Text, Text>::empty()
+    &&& forall|i: int| 0 <= i < names.len() ==> is_filled(cols, #[trigger] names[i])
+}
+
+/// Whether a row is another one with the text in each of these fields that it lacks.
+pub(in crate::spl) open spec fn refill_row(
+    names: Seq<Text>,
+    v: Text,
+    was: Record,
+    r: Record,
+) -> bool {
+    &&& is_plain_row(was)
+    &&& is_plain_row(r)
+    &&& forall|c: Text| #[trigger]
+        is_read(c) ==> cell(r, c) == if columns_of(names).contains(c) {
+            or_text(one(cell(was, c)), v)
+        } else {
+            cell(was, c)
+        }
+}
+
+/// The tables that are allowed, with these fields filled.
+pub(in crate::spl) open spec fn refills(
+    cols: Layout,
+    names: Seq<Text>,
+    v: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, f: Flow|
+        exists|was: Flow| #[trigger]
+            may(g, was) && was.cols == cols && f.cols == texts_written(cols, names, false)
+                && f.rows.len() == was.rows.len() && forall|i: int|
+                0 <= i < f.rows.len() ==> refill_row(names, v, was.rows[i], #[trigger] f.rows[i])
+}
+
 /// A value, or the text where it is none.
 pub open spec fn or_text(a: Value, v: Text) -> Value {
     if a is Missing {
@@ -389,6 +426,35 @@ pub(super) fn filled(of: &Stage, names: &[String], table: Table) -> Result<Table
         return Err(table);
     }
     proof_decl! { let ghost (from, all) = (table, texts_of(names@)); }
+    let r = refilled(names, value, table);
+    proof! {
+        let (pinned, terms, set) = choose|pin: Table, terms: Seq<Term>, set: Seq<(Text, formal::Json)>| are_filled_in(cols_of(from), all) ==> #[trigger] filled_from(from, pin, all, value@, terms, set, r);
+        if told_fill(cols_of(from), *of, all) {
+            reveal(told_fill);
+            assert(filled_from(from, pinned, all, value@, terms, set, r));
+        }
+        assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, r, *of, first)]
+            (of.does matches Does::Fill(Some(all)) && all@ == names@) implies stage_said(me, from, me, r, *of, first) by {
+            lemma_fill(me, from, pinned, r, *of, first, all, value@, terms, set);
+        }
+    }
+    Ok(r)
+}
+
+/// The table with a text in each of some fields that a row lacks.
+#[verus_spec(r =>
+    ensures
+        forall|me: Lowering| #[trigger] carries(me, table, me, r),
+        are_filled_in(cols_of(table), texts_of(names@)) ==> {
+            &&& cols_of(r) == texts_written(cols_of(table), texts_of(names@), false)
+            &&& table.order is By ==> r.order is By
+            &&& exists|pin: Table, terms: Seq<Term>, set: Seq<(Text, formal::Json)>| #[trigger] filled_from(table, pin, texts_of(names@), value@, terms, set, r)
+            &&& forall|me: Lowering, may: spec_fn(Ground, Flow) -> bool| #![trigger flows(me, table, may)]
+                flows(me, table, may) ==> flows(me, r, refills(cols_of(table), texts_of(names@), value@, may))
+        },
+)]
+pub(super) fn refilled(names: &[String], value: &str, table: Table) -> Table {
+    proof_decl! { let ghost (from, all) = (table, texts_of(names@)); }
     let lost = own_all(names);
     let pin = pinned(table, lost.as_slice());
     proof_decl! { let ghost pinned = pin; }
@@ -411,16 +477,15 @@ pub(super) fn filled(of: &Stage, names: &[String], table: Table) -> Result<Table
             super::stopped::lemma_carries_through(me, from, pinned, me, r);
         }
         let terms = made.map_values(|one: (String, Term)| one.1);
-        if told_fill(cols_of(from), *of, all) {
-            reveal(told_fill);
+        if are_filled_in(cols_of(from), all) {
             assert(filled_from(from, pinned, all, value@, terms, sets(made), r));
-        }
-        assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, r, *of, first)]
-            (of.does matches Does::Fill(Some(all)) && all@ == names@) implies stage_said(me, from, me, r, *of, first) by {
-            lemma_fill(me, from, pinned, r, *of, first, all, value@, terms, sets(made));
+            assert forall|me: Lowering, may: spec_fn(Ground, Flow) -> bool| #![trigger flows(me, from, may)]
+                flows(me, from, may) implies flows(me, r, refills(cols_of(from), all, value@, may)) by {
+                lemma_filled_flow(me, from, pinned, r, all, value@, terms, sets(made), may);
+            }
         }
     }
-    Ok(r)
+    r
 }
 
 verus! {
@@ -777,9 +842,60 @@ proof fn lemma_fill(
     if told_stage(cols_of(from), of) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(me, from, may) implies flows(me, to, given(me.whole(), of, first, may)) by {
-            lemma_filled_flow(me, from, pin, to, of, first, names, v, terms, set, may);
+            reveal(told_fill);
+            let cols = cols_of(from);
+            let (less, more) = (refills(cols, names, v, may), given(me.whole(), of, first, may));
+            lemma_filled_flow(me, from, pin, to, names, v, terms, set, may);
+            assert forall|g: Ground, f: Flow| #[trigger]
+                less(g, f) && f.cols == cols_of(to) && rows_in(g, me.whole(), f) implies more(
+                g,
+                f,
+            ) by {
+                lemma_refill_command(asks_of(g, me.whole()), g, of, first, cols, names, v, may, f);
+            }
+            lemma_wider_flow(me, to, less, more);
         }
     }
+}
+
+/// A table with the fields filled is what the command gives.
+#[verifier::spinoff_prover]
+proof fn lemma_refill_command(
+    s: super::meaning::stages::Searched,
+    g: Ground,
+    of: Stage,
+    first: bool,
+    cols: Layout,
+    names: Seq<Text>,
+    v: Text,
+    may: spec_fn(Ground, Flow) -> bool,
+    f: Flow,
+)
+    requires
+        told_fill(cols, of, names),
+        of.does matches Does::Fill(Some(all)) && texts_of(all@) == names,
+        v == fill_value(of),
+        refills(cols, names, v, may)(g, f),
+    ensures
+        exists|before: Flow| #[trigger] may(g, before) && command(s, of, first, before, f),
+{
+    hide(command);
+    hide(filled_all);
+    hide(same_row);
+    hide(texts_written);
+    reveal(told_fill);
+    let was = choose|was: Flow| #[trigger]
+        may(g, was) && was.cols == cols && f.cols == texts_written(cols, names, false)
+            && f.rows.len() == was.rows.len() && forall|i: int|
+            0 <= i < f.rows.len() ==> refill_row(names, v, was.rows[i], #[trigger] f.rows[i]);
+    assert forall|i: int| 0 <= i < f.rows.len() implies same_row(
+        f.cols,
+        #[trigger] f.rows[i],
+        filled_all(cols, was.rows[i], names, v),
+    ) by {
+        lemma_filled_same(cols, f.cols, was.rows[i], f.rows[i], names, v);
+    }
+    lemma_fill_command(s, of, first, names, v, was, f);
 }
 
 #[verifier::spinoff_prover]
@@ -788,8 +904,6 @@ proof fn lemma_filled_flow(
     from: Table,
     pin: Table,
     to: Table,
-    of: Stage,
-    first: bool,
     names: Seq<Text>,
     v: Text,
     terms: Seq<Term>,
@@ -799,18 +913,12 @@ proof fn lemma_filled_flow(
     requires
         flows(me, from, may),
         filled_from(from, pin, names, v, terms, set, to),
-        told_fill(cols_of(from), of, names),
-        of.does matches Does::Fill(Some(all)) && texts_of(all@) == names,
-        v == fill_value(of),
+        are_filled_in(cols_of(from), names),
     ensures
-        flows(me, to, given(me.whole(), of, first, may)),
+        flows(me, to, refills(cols_of(from), names, v, may)),
 {
-    hide(command);
-    hide(filled_all);
     let (whole, cols, after) = (me.whole(), cols_of(from), cols_of(to));
     let some = loosely(may);
-    reveal(told_fill);
-    assert(cols.elements == Map::<Text, Text>::empty());
     assert(flows(me, pin, some)) by {
         if pins(from, pin) {
             lemma_pinned_flow(me, from, pin, may);
@@ -861,7 +969,7 @@ proof fn lemma_filled_flow(
         }
         lemma_alike_row(g, whole, after, full, made(g, row));
     }
-    let more = given(whole, of, first, may);
+    let more = refills(cols, names, v, may);
     assert forall|g: Ground, f: Flow| #[trigger]
         some(g, f) && f.cols == cols && is_run(me, g) && rows_in(g, whole, f) implies more(
         g,
@@ -869,17 +977,16 @@ proof fn lemma_filled_flow(
     ) by {
         let was = choose|was: Flow| #[trigger] may(g, was) && flow_alike(f, was);
         let r = made_flow(g, made, after, f);
-        assert forall|i: int| 0 <= i < r.rows.len() implies same_row(
-            after,
+        assert forall|i: int| 0 <= i < r.rows.len() implies refill_row(
+            names,
+            v,
+            was.rows[i],
             #[trigger] r.rows[i],
-            filled_all(cols, was.rows[i], names, v),
         ) by {
             assert(row_alike(f.rows[i], was.rows[i]));
             assert(r.rows[i] == made(g, f.rows[i]));
             lemma_made_cells(f.rows[i], names, v, terms, set, values(g, f.rows[i]));
-            lemma_filled_same(cols, after, f.rows[i], was.rows[i], r.rows[i], names, v);
         }
-        lemma_fill_command(asks_of(g, whole), of, first, names, v, was, r);
     }
     if let Running::By(keys) = pin.order {
         assert forall|g: Ground, row: Record, k: int, n: Text|
@@ -916,21 +1023,13 @@ proof fn lemma_filled_flow(
 proof fn lemma_filled_same(
     cols: Layout,
     after: Layout,
-    row: Record,
     was: Record,
     r: Record,
     names: Seq<Text>,
     v: Text,
 )
     requires
-        row_alike(row, was),
-        is_plain_row(r),
-        forall|c: Text| #[trigger]
-            cell(r, c) == if columns_of(names).contains(c) {
-                or_text(one(cell(row, c)), v)
-            } else {
-                cell(row, c)
-            },
+        refill_row(names, v, was, r),
         forall|i: int| 0 <= i < names.len() ==> is_filled(cols, #[trigger] names[i]),
     ensures
         same_row(after, r, filled_all(cols, was, names, v)),
@@ -942,8 +1041,7 @@ proof fn lemma_filled_same(
         out,
         c,
     ) is Missing) && one(cell(r, c)) == one(cell(out, c)) by {
-        assert(cell(row, c) == cell(was, c));
-        lemma_one_twice(cell(row, c));
+        lemma_one_twice(cell(was, c));
     }
     assert forall|n: Text| !is_own(n) implies (#[trigger] cell(r, n) is Missing <==> cell(
         out,

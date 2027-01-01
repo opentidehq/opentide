@@ -76,7 +76,8 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Head(_) if of.name != "head" => turned,
         Does::Unread if !shown_only(&of.name) => turned,
         Does::Dedup(dedup) if !dedup.keys.is_empty() => 1,
-        Does::Counts(_) if of.name != "eventstats" => 1,
+        Does::Counts(_) if of.name == "stats" => 1,
+        Does::Counts(_) if of.name == "chart" => 0,
         Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) | Does::Top(_) => 0,
         _ => before,
@@ -92,14 +93,15 @@ fn runs_at(kind: u8, of: &Stage) -> bool {
         Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => {
             kind >= 1
-                || !counts.items.iter().any(|item| {
-                    item.asks.as_ref().is_some_and(|asks| {
-                        matches!(
-                            asks.function.to_ascii_lowercase().as_str(),
-                            "first" | "last" | "list"
-                        )
+                || of.name != "streamstats"
+                    && !counts.items.iter().any(|item| {
+                        item.asks.as_ref().is_some_and(|asks| {
+                            matches!(
+                                asks.function.to_ascii_lowercase().as_str(),
+                                "first" | "last" | "list"
+                            )
+                        })
                     })
-                })
         }
         _ => true,
     }
@@ -185,6 +187,10 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
             if terms.is_some_and(has_rows) {
                 all.push("`tstats` of a subsearch".to_owned());
             }
+            // Its groups are proved (`tallied_span`), and not yet put in the whole.
+            if of.stages[0].options.iter().any(|one| one.name == "span") {
+                all.push("`tstats` with a span".to_owned());
+            }
         }
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
@@ -195,7 +201,10 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
         }
     }
     let mut arrival_listed = false;
-    for stage in &of.stages[1..] {
+    for (i, stage) in of.stages.iter().enumerate().skip(1) {
+        if stage.name == "chart" && super::charted::is_order_read(&of, i) {
+            all.push("a `chart` whose order is read".to_owned());
+        }
         if !runs_at(kind, stage) {
             all.push(format!("an order that is not known: {}", stage.name));
         }
@@ -271,7 +280,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(358, &all);
+    at_least(368, &all);
 }
 
 #[test]

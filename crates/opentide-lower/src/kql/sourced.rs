@@ -155,6 +155,7 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
     &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
     &&& q.spelled == spelled_of(k.told)
+    &&& q.told == names_of_query(k.told)
     &&& given_everywhere(k.given@, q.given, q)
 }
 
