@@ -7,7 +7,7 @@
 //! covered unless no column is behind the pattern's last `*`.
 //!
 //! What is proved is the pattern of texts, `*`s and columns of a text: it is the one whose
-//! first match is KQL's (`kql::matched`).
+//! first match is KQL's (`kql::patterned`).
 //!
 //! Verus: pending #5243
 
@@ -22,7 +22,7 @@ use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::matched::{
+use super::patterned::{
     all_bits, all_plain, bit_of, fate, fitting, is_closed, is_plain, is_sought, lemma_closed_text,
     lemma_escaped_more, lemma_group_taken, lemma_last_piece, lemma_one_more_bit, lemma_test_fits,
     named, pattern_of, taken_of, takes_group, tests_fit, truth,

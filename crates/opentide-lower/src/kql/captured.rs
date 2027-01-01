@@ -23,7 +23,7 @@ use super::extended::{bared, lemma_bare_each, lemma_set_fits};
 use super::frame::{
     asked, covered, goes_on, had_room, is_converted, known, means_term, walks_term,
 };
-use super::matched::{
+use super::patterned::{
     all_plain, fate, fitting, holds_columns, lemma_captures, lemma_last_piece, lemma_tests, named,
     pattern_of, taken, taken_of, takes_group, tests_fit, truth,
 };
@@ -269,7 +269,7 @@ proof fn lemma_filled_means(
         let m = (n - 1) as nat;
         lemma_filled_means(q, t, parts, s, of, row, m);
         let before = filled(parts, s, row, m);
-        assert(super::matched::is_plain(parts[m as int]));
+        assert(super::patterned::is_plain(parts[m as int]));
         if let Piece::Column(name, read, declared) = parts[n - 1] {
             let k = named(parts.take(m as int)).len();
             let v = Value::Str(taken(parts, k as int, s));
@@ -1934,7 +1934,7 @@ proof fn lemma_piece_columns(
         lemma_piece_columns(before, parts, more, m);
         lemma_last_piece(parts, m as int);
         lemma_first_names(parts, n as int);
-        assert(super::matched::is_plain(parts[m as int]));
+        assert(super::patterned::is_plain(parts[m as int]));
         if let Piece::Column(name, _, _) = parts[n - 1] {
             let k = named(parts.take(m as int)).len();
             assert(named(parts.take(n as int))[k as int] == name@);
@@ -2083,7 +2083,7 @@ proof fn lemma_parsed_for(
     assert(reads_text(q, t, some, e));
     lemma_tells_text(k, row0, after, row1, e, made, text, q, t, w0);
     assert forall|i: int| 0 <= i < parts.len() implies !((#[trigger] parts[i]) is Unread) by {
-        assert(super::matched::is_plain(parts[i]));
+        assert(super::patterned::is_plain(parts[i]));
     }
     assert(after_stage(q, t, s) == u);
     if had_room(k, after) {
