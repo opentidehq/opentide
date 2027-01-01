@@ -158,6 +158,8 @@ pub struct Table {
     /// Whether `_indextime` is the event's own: no stage has set it or taken it away.
     pub arrival: bool,
     pub order: Running,
+    /// Where it may have other columns, but only such as begin with `_`: the names of the rest.
+    pub listed: Option<Box<[String]>>,
 }
 
 #[verus_verify]
@@ -176,6 +178,7 @@ impl Table {
             clock: Clock::Gone,
             arrival: false,
             order: Running::Unknown,
+            listed: None,
         }
     }
 
@@ -194,6 +197,7 @@ impl Table {
             clock: Clock::Own,
             arrival: true,
             order: Running::By(vec![(read_column("$time"), true)]),
+            listed: None,
         }
     }
 
@@ -211,6 +215,7 @@ impl Table {
             clock: Clock::Column,
             arrival: false,
             order: Running::Unknown,
+            listed: None,
         }
     }
 
@@ -233,6 +238,7 @@ impl Table {
             clock,
             arrival: false,
             order,
+            listed: None,
         }
     }
 
@@ -242,7 +248,7 @@ impl Table {
             call_requires(make, (self.plan,)),
         ensures
             call_ensures(make, (self.plan,), r.plan),
-            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order,
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order && r.listed == self.listed,
     )]
     pub(super) fn with(self, make: impl FnOnce(Plan) -> Plan) -> Self {
         Self {
@@ -254,7 +260,7 @@ impl Table {
     /// The rows that a predicate keeps, with the columns as they were.
     #[verus_spec(r =>
         ensures
-            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order,
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order && r.listed == self.listed,
             forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> (
                 p matches means::Plan::Filter { input, condition }
                     && says_plan(self.plan.formal(), *input) && says(meets.formal(), condition)),
@@ -272,7 +278,7 @@ impl Table {
         requires
             plain_source(self.plan.formal()),
         ensures
-            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order,
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order && r.listed == self.listed,
             forall|p: means::Plan, q: means::Plan| #![trigger says_plan(r.plan.formal(), p), says_plan(self.plan.formal(), q)] says_plan(r.plan.formal(), p) && says_plan(self.plan.formal(), q) ==> {
                 &&& source_alike(p, q)
                 &&& p->Source_window matches means::Reach::Between(x, y)
@@ -414,6 +420,9 @@ impl Table {
         if name == "_indextime" {
             self.arrival = false;
         }
+        if let Some(listed) = self.listed.take() {
+            self.listed = Some(super::names::with_name(listed, name));
+        }
         self.columns.insert(name, column);
     }
 
@@ -432,11 +441,54 @@ impl Table {
         if name == "_indextime" {
             self.arrival = false;
         }
+        if let Some(listed) = self.listed.take() {
+            self.listed = Some(super::names::without_name(listed, name));
+        }
         self.columns.remove(name);
     }
 }
 
 impl Table {
+    /// The table where every column but those that begin with `_` is known by name, as one with
+    /// no other column: for the commands that go through all of them. `_raw` is one of them, and
+    /// so is another that begins with `_` where `fields` names it.
+    // unproved(pending #5244)
+    pub(super) fn all_known(mut self) -> Self {
+        if self.closed {
+            return self;
+        }
+        let Some(listed) = self.listed.take() else {
+            return self;
+        };
+        for name in &listed {
+            if self.is_arrival(name) {
+                let arrived = vec![(name.clone(), self.read(name))];
+                self.plan = self.plan.map(arrived);
+                self.columns.insert(name, Column::one(Kind::Time));
+            } else if !self.columns.contains_key(name) {
+                self.columns.insert(name, Column::TEXT);
+            }
+        }
+        self.closed = true;
+        self.arrival = false;
+        self
+    }
+
+    /// Whether it is known that it has this column.
+    // unproved(pending #5244)
+    pub(super) fn knows(&self, name: &str) -> bool {
+        match &self.listed {
+            Some(listed) => listed.iter().any(|n| n == name),
+            None => self.closed && self.columns.contains_key(name),
+        }
+    }
+
+    /// Whether every column is known by name, but for some that begin with `_`.
+    // unproved(pending #5244)
+    pub(super) fn is_known(&self) -> bool {
+        self.closed || self.listed.is_some()
+    }
+
     /// The order it runs in, for the node that reads it.
     // unproved(pending #5244)
     pub(super) fn running(&self, profile: &Profile) -> Choice<Order> {
@@ -461,8 +513,12 @@ impl Table {
 }
 
 /// The term that reads a column of the row.
-#[verus_spec(r => ensures reads(r, name@))]
-fn read_column(name: &str) -> Term {
+#[verus_spec(r =>
+    ensures
+        reads(r, name@),
+        r.formal() == super::pins::field_json(name@),
+)]
+pub(super) fn read_column(name: &str) -> Term {
     let r = Term::field(name, None);
     proof! {
         assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, alone(column_at(Value::Map(at.row), name@))) by {
