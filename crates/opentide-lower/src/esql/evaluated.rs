@@ -20,7 +20,8 @@ use super::expr::{Column, Lower, Stands};
 use super::fits::{cols_of, extends, keeps};
 #[cfg(verus_keep_ghost)]
 use super::flags_proof::{
-    inv_flags, lemma_flags_end, lemma_flags_start, lemma_flags_step, says_flags,
+    inv_fit, inv_flags, lemma_fit_step, lemma_flags_end, lemma_flags_start, lemma_flags_step,
+    says_flags,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
@@ -59,7 +60,7 @@ impl Lower<'_> {
             (final(self).aggs is None) == (old(self).aggs is None),
             extends(*old(self), *final(self)),
             old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
-            exists|flags: Seq<bool>| #![trigger flags.len()] flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && (forall|h: How| eval_given(h, *old(self), fields@) && #[trigger] eval_static(h.t, cols_of(old(self).env), fields@, flags) ==> cols_of(final(self).env) == cols_at(h.t, cols_of(old(self).env), fields@, flags, fields@.len())) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+            exists|flags: Seq<bool>| #![trigger flags.len()] flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && inv_fit(*old(self), fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, *old(self), fields@) && #[trigger] eval_static(h.t, cols_of(old(self).env), fields@, flags) ==> cols_of(final(self).env) == cols_at(h.t, cols_of(old(self).env), fields@, flags, fields@.len())) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may), eval_static(h.t, cols_of(old(self).env), fields@, flags)]
                 eval_given(h, *old(self), fields@)
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
@@ -116,6 +117,7 @@ impl Lower<'_> {
                             assert(title(h.t, fields@[i as int]) is Some);
                         }
                     }
+                    assert(inv_fit(start, fields@, flags, fields@.len()));
                     assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(input, h, cols_of(start.env), series, may), eval_static(h.t, cols_of(start.env), fields@, flags)]
                         eval_given(h, start, fields@) && gives(input, h, cols_of(start.env), series, may)
@@ -157,6 +159,7 @@ impl Lower<'_> {
                 (self.aggs is None) == (start.aggs is None),
                 inv_cols(start, *self, fields@, flags, i as nat),
                 inv_flags(start, fields@, flags, i as nat),
+                inv_fit(start, fields@, flags, i as nat),
                 inv_gives(start, *self, input, plan.formal(), fields@, flags, i as nat),
             decreases fields@.len() - i,
         ))]
@@ -204,6 +207,7 @@ impl Lower<'_> {
                     assert(title(t, fields@[i as int]) is Some);
                 }
                 lemma_flags_step(start, before, read, fields@, flags, i as nat);
+                lemma_fit_step(start, before, read, fields@, flags, i as nat);
                 lemma_eval_step(
                     start, before, mid, *self, read, made, own_of, term_of, label, input, current,
                     node_of, placed_of, eased.formal(), fields@, flags, i as nat,

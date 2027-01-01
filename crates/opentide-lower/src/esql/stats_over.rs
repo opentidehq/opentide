@@ -17,13 +17,13 @@ use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends};
 #[cfg(verus_keep_ghost)]
-use super::flags_proof::{lemma_asks_given, says_flags, well};
+use super::flags_proof::{flags_fit, inv_fit, lemma_asks_given, says_flags, well};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, is_aggregate_call, plain_literal, title};
 #[cfg(verus_keep_ghost)]
-use super::stats_over_proof::alike_cols;
+use super::stats_over_proof::{alike_cols, singles_bounded};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{
     around, covers_over, field_split, has_spine, known_may, lemma_known_may, lemma_no_spine,
@@ -430,6 +430,11 @@ impl Lower<'_> {
                     ) && alike_cols(
                         cols_of(final(self).env),
                         stats_cols(h.t, cols_of(old(self).env), *stats),
+                    ) && singles_bounded(
+                        h.t,
+                        cols_of(old(self).env),
+                        *stats,
+                        cols_of(final(self).env),
                     ),
     )]
     pub(super) fn split_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
@@ -472,7 +477,7 @@ impl Lower<'_> {
                 self.env.series = false;
                 proof! {
                     let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                        flags.len() == after@.len() && says_flags(mid, after@, flags) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                        flags.len() == after@.len() && says_flags(mid, after@, flags) && inv_fit(mid, after@, flags, after@.len()) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(made_of, h, cols_of(mid.env), series, may), eval_static(h.t, cols_of(mid.env), after@, flags)]
                         eval_given(h, mid, after@)
                             && gives(made_of, h, cols_of(mid.env), series, may)
@@ -501,7 +506,8 @@ impl Lower<'_> {
                         false,
                         then(may, over_step(h.t, *stats)),
                     ) && tidy(r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env))
-                        && alike_cols(cols_of(self.env), stats_cols(h.t, cols, *stats)) by {
+                        && alike_cols(cols_of(self.env), stats_cols(h.t, cols, *stats))
+                        && singles_bounded(h.t, cols, *stats, cols_of(self.env)) by {
                         lemma_over_ready(input, h, cols, *stats, alone, after@, places);
                         lemma_known_may(input, h, cols, series, may);
                         let known = known_may(may, cols);
@@ -513,6 +519,7 @@ impl Lower<'_> {
                         assert(tidy(made_of, h1, cols_of(mid.env)));
                         lemma_over_covers(input, h, cols, *stats, alone, after@, places, may);
                         assert(eval_given(h1, mid, after@));
+                        assert(flags_fit(h.t, cols_of(mid.env), after@, flags));
                         lemma_asks_given(mid, made_of, h1, after@, flags, false, step);
                         assert(gives(
                             made_of, h1, cols_of(mid.env), false,

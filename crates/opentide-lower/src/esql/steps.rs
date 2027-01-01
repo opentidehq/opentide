@@ -25,12 +25,20 @@
 //! What stays only said to exist:
 //!
 //! - The plan before a command. Where the commands before are ready it gives rows that they
-//!   allow, and one that is no plan only eases a premise.
-//! - Which columns of an `EVAL` or a `ROW` hold no list (`flags`, one for each field), and the
-//!   same of the columns that a `STATS` computes ([`alike_cols`](super::stats_over_proof::alike_cols)
-//!   leaves it out). The lowering's are right (`flags_proof`), but the theorem does not say
-//!   that its flags are the lowering's. A later premise that reads these marks, as that of a
-//!   `STATS` with a first or a last value does, is asked with whichever they are.
+//!   allow. Every premise asks something of all the plans written as it, so one that is no
+//!   plan only eases a premise.
+//! - Which columns of an `EVAL` or a `ROW` hold no list (`Way.flags`, one for each field), and
+//!   the same of the columns that a `STATS` computes. The lowering's are right (`flags_proof`),
+//!   but the theorem does not say that its flags are the lowering's. They are bounded from
+//!   above: a column is said to hold no list only where the query itself says its value is none
+//!   ([`flags_fit`](super::flags_proof::flags_fit), and of a `STATS`
+//!   [`singles_bounded`](super::stats_over_proof::singles_bounded)). Nothing bounds them from
+//!   below. `MV_SORT`, which takes no column of one value, reads them, and the bound is what it
+//!   needs. A `STATS` with a first or a last value reads them too, and asks that a key leave
+//!   the mark of its column as it was: where a key has the name of that column and another
+//!   value, flags that fit and say too little can make that premise false.
+//! - The same flags of a `SORT`: its premise is asked with none of the columns known or with
+//!   whichever they are, so they only ease it.
 //! - The columns of the last `SORT` (`turns`).
 //!
 //! Every command gives tidy rows ([`tidy`](super::columns_proof::tidy)) where it is given
@@ -85,7 +93,9 @@ use super::fits::{
     cols_of, extends, lemma_extends_refl, lemma_extends_trans, proved, whole_literal,
 };
 #[cfg(verus_keep_ghost)]
-use super::flags_proof::{any_flat, any_static, covers_any, lemma_asks_covers, says_flags};
+use super::flags_proof::{
+    any_flat, any_static, covers_any, flags_fit, inv_fit, lemma_asks_covers, says_flags,
+};
 #[cfg(verus_keep_ghost)]
 use super::limited_proof::{covers_limit, limit_by_step};
 #[cfg(verus_keep_ghost)]
@@ -114,7 +124,9 @@ use super::stages::{
 #[cfg(verus_keep_ghost)]
 use super::stats_named;
 #[cfg(verus_keep_ghost)]
-use super::stats_over_proof::{alike_cols, covers_over, over_ready, over_step, split_so};
+use super::stats_over_proof::{
+    alike_cols, covers_over, over_ready, over_step, singles_bounded, split_so,
+};
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{stats_cols, stats_ready, stats_step};
 #[cfg(verus_keep_ghost)]
@@ -289,7 +301,7 @@ pub(super) open spec fn cols_go(
 ) -> bool {
     match step.does {
         Does::Where(_) | Does::Sort(_) | Does::Limit(..) => after == before,
-        Does::Eval(of) => way.flags.len() == of@.len() && after == cols_at(
+        Does::Eval(of) => flags_fit(t, before, of@, way.flags) && after == cols_at(
             t,
             before,
             of@,
@@ -306,7 +318,12 @@ pub(super) open spec fn cols_go(
             after == before
         },
         Does::Stats(_) => if computes(way.kept) {
-            alike_cols(after, stats_cols(t, before, way.kept))
+            alike_cols(after, stats_cols(t, before, way.kept)) && singles_bounded(
+                t,
+                before,
+                way.kept,
+                after,
+            )
         } else {
             after == stats_cols(t, before, way.kept)
         },
@@ -573,7 +590,7 @@ pub(super) open spec fn begun_with(
     match of.steps@[0].does {
         Does::Row(fields) => {
             let flags = been[0].way.flags;
-            flags.len() == fields@.len() && cols == cols_at(
+            flags_fit(t, closed(Map::empty()), fields@, flags) && cols == cols_at(
                 t,
                 closed(Map::empty()),
                 fields@,
@@ -1557,7 +1574,7 @@ impl Lower<'_> {
                 proof! {
                     if is_steady(before, pipe.turns()) {
                         let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                            flags.len() == fields@.len() && says_flags(before, fields@, flags) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            flags.len() == fields@.len() && says_flags(before, fields@, flags) && inv_fit(before, fields@, flags, fields@.len()) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                                 #![trigger gives(input, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
                                 eval_given(h, before, fields@) && gives(input, h, cols, series, may)
                                     && eval_static(h.t, cols, fields@, flags)
@@ -1582,6 +1599,7 @@ impl Lower<'_> {
                             let whole = tidied(turned(turns, may), cols);
                             lemma_gives_tidied(input, h, cols, series, turned(turns, may));
                             assert(gives(input, h, cols, series, whole));
+                            assert(flags_fit(h.t, cols, fields@, flags));
                             lemma_asks_covers(before, input, h, fields@, flags, series, turned(turns, may));
                             lemma_eval_turned(r.formal(), more, cols, fields@, flags, series, turns, may);
                         }

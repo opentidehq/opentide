@@ -26,7 +26,7 @@ use super::columns_proof::{
 use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::Lower;
 use super::fits::{cols_of, said_single, singles_hold};
-use super::flags_proof::{any_asks, any_flat, any_static, says_flags};
+use super::flags_proof::{any_asks, any_flat, any_static, flags_fit, inv_fit, says_flags};
 use super::meaning::{Column, Columns, read, stored};
 use super::metadata_proof::{
     answers_metadata, lemma_metadata_at, lemma_metadata_flat, lemma_metadata_rows, lemma_others,
@@ -768,6 +768,7 @@ pub(super) open spec fn made_of_row(
         #![trigger eval_given(h, before, fields)]
         eval_given(h, before, fields) && row_ready(h.t, fields) ==> {
             let more = How { t: h.t, named: after.s.named() };
+            &&& flags_fit(h.t, closed(Map::empty()), fields, flags)
             &&& cols_of(after.env) == cols_at(
                 h.t,
                 closed(Map::empty()),
@@ -882,6 +883,7 @@ pub(super) proof fn lemma_made_of_row(
     requires
         flags.len() == fields.len(),
         says_flags(before, fields, flags),
+        inv_fit(before, fields, flags, fields.len()),
         cols_of(before.env) == closed(Map::empty()),
         before.s.named().is_prefix_of(after.s.named()),
         forall|h: How|
@@ -929,6 +931,7 @@ pub(super) proof fn lemma_made_of_row(
         #![trigger eval_given(h, before, fields)]
         eval_given(h, before, fields) && row_ready(h.t, fields) implies {
         let more = How { t: h.t, named: after.s.named() };
+        &&& flags_fit(h.t, none, fields, flags)
         &&& cols_of(after.env) == cols_at(h.t, none, fields, flags, n)
         &&& gives(
             made,
@@ -941,6 +944,7 @@ pub(super) proof fn lemma_made_of_row(
     } by {
         let none = closed(Map::empty());
         let more = How { t: h.t, named: after.s.named() };
+        assert(flags_fit(h.t, none, fields, flags));
         assert(eval_static(h.t, none, fields, flags)) by {
             reveal(any_static);
         }
