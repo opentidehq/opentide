@@ -109,6 +109,8 @@ mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod joined;
+#[cfg(verus_keep_ghost)]
+mod joined_said;
 mod kept;
 #[cfg(verus_keep_ghost)]
 mod laid;
