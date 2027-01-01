@@ -44,7 +44,15 @@ use super::fields::{Input, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{has_own, read_term};
 #[cfg(verus_keep_ghost)]
+use super::meaning::fields::looked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::events::applies_at;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::groups::instant_of;
+#[cfg(verus_keep_ghost)]
 use super::named::Names;
+#[cfg(verus_keep_ghost)]
+use super::overlapped::{said, three_worth};
 #[cfg(verus_keep_ghost)]
 use super::page::keeps_case;
 use super::paired::join_on;
@@ -78,13 +86,21 @@ use crate::form::Unknown;
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
+#[cfg(verus_keep_ghost)]
 use crate::made::nodes::aggregate_json;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
+use crate::made::{compares, each_says, put_in};
+#[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, each, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed, lemma_dressed_plan, opens, says, says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_open_tells;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_test_tells, meets};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, second, tells, there as there_is, true_when, worth};
 use crate::words::{JoinKind, Truth};
@@ -93,15 +109,25 @@ use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::lemma_open_pred;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column, one};
+use opentide_semantics::test::folded;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Key, key, listed};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, column, one, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Fraction, Kind};
 
 // ---- The order
 #[verus_verify]
@@ -1266,32 +1292,85 @@ impl Lowering<'_, '_> {
         r
     }
 
-    /// An entity applies at the time of an event.
-    // unproved(pending #5246)
-    #[verus_spec]
+    /// An entity applies at the time of an event: `stages::events::applies_at`, on a row whose
+    /// columns hold the event's time and the ends of the entity's interval ([`interval_row`]).
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, t: int, entity: Record|
+                #![trigger interval_row(*self, w, s, graph, event, right, t, entity)]
+                interval_row(*self, w, s, graph, event, right, t, entity) ==> true_when(
+                    w,
+                    r,
+                    s,
+                    applies_at(entity, t),
+                ),
+    )]
     fn interval(&self, graph: usize, event: usize, right: usize) -> Predicate {
         let at = self.place_of_input(graph);
         let ctx = Ctx::Where { right };
-        let time = self.named(event, "$time", ctx).at(at, &[]);
-        let start = super::overlapped::instant_of(
-            self.named(graph, "metadata.interval.start_time", ctx)
-                .at(at, &[]),
-            self.named(graph, "metadata.interval.start_time.seconds", ctx)
-                .at(at, &[]),
-            self.named(graph, "metadata.interval.start_time.nanos", ctx)
-                .at(at, &[]),
-            at,
-        );
-        let end = super::overlapped::instant_of(
-            self.named(graph, "metadata.interval.end_time", ctx)
-                .at(at, &[]),
-            self.named(graph, "metadata.interval.end_time.seconds", ctx)
-                .at(at, &[]),
-            self.named(graph, "metadata.interval.end_time.nanos", ctx)
-                .at(at, &[]),
-            at,
-        );
-        in_interval(&time, &start, &end, at)
+        let time = self.read_placed(event, "$time", ctx, at);
+        let from = self.read_placed(graph, "metadata.interval.start_time", ctx, at);
+        let seconds = self.read_placed(graph, "metadata.interval.start_time.seconds", ctx, at);
+        let nanos = self.read_placed(graph, "metadata.interval.start_time.nanos", ctx, at);
+        proof_decl! { let ghost low = (from, seconds, nanos); }
+        let start = super::overlapped::instant_of(from, seconds, nanos, at);
+        let until = self.read_placed(graph, "metadata.interval.end_time", ctx, at);
+        let seconds = self.read_placed(graph, "metadata.interval.end_time.seconds", ctx, at);
+        let nanos = self.read_placed(graph, "metadata.interval.end_time.nanos", ctx, at);
+        proof_decl! { let ghost high = (until, seconds, nanos); }
+        let end = super::overlapped::instant_of(until, seconds, nanos, at);
+        let r = in_interval(&time, &start, &end, at);
+        proof! {
+            assert forall|w: World, s: Scope, t: int, entity: Record|
+                #![trigger interval_row(*self, w, s, graph, event, right, t, entity)]
+                interval_row(*self, w, s, graph, event, right, t, entity) implies true_when(
+                w,
+                r,
+                s,
+                applies_at(entity, t),
+            ) by {
+                let a = end_of(entity, "start_time"@);
+                let b = end_of(entity, "end_time"@);
+                reveal_strlit("metadata.interval.");
+                reveal_strlit("start_time");
+                reveal_strlit("end_time");
+                reveal_strlit("metadata.interval.start_time");
+                reveal_strlit("metadata.interval.end_time");
+                reveal_strlit("metadata.interval.start_time.seconds");
+                reveal_strlit("metadata.interval.start_time.nanos");
+                reveal_strlit("metadata.interval.end_time.seconds");
+                reveal_strlit("metadata.interval.end_time.nanos");
+                reveal_strlit(".seconds");
+                reveal_strlit(".nanos");
+                assert("metadata.interval."@ + "start_time"@ =~= "metadata.interval.start_time"@);
+                assert("metadata.interval."@ + "end_time"@ =~= "metadata.interval.end_time"@);
+                assert("metadata.interval.start_time"@ + ".seconds"@ =~= "metadata.interval.start_time.seconds"@);
+                assert("metadata.interval.start_time"@ + ".nanos"@ =~= "metadata.interval.start_time.nanos"@);
+                assert("metadata.interval.end_time"@ + ".seconds"@ =~= "metadata.interval.end_time.seconds"@);
+                assert("metadata.interval.end_time"@ + ".nanos"@ =~= "metadata.interval.end_time.nanos"@);
+                let (x, y) = (said_of(a), said_of(b));
+                assert(three_worth(w, s, low.0, a, low.1, part_of_time(a, "seconds"@), low.2, part_of_time(a, "nanos"@)));
+                assert(three_worth(w, s, high.0, b, high.1, part_of_time(b, "seconds"@), high.2, part_of_time(b, "nanos"@)));
+                assert(worth(w, start, s, x));
+                assert(worth(w, end, s, y));
+                assert(interval_worth(w, s, time, t, start, x, end, y));
+                assert(is_within(t, x, y) == applies_at(entity, t));
+            }
+        }
+        r
+    }
+
+    /// The column of an input where a condition of a join reads it, and where the query writes
+    /// the condition.
+    #[verus_spec(r =>
+        ensures
+            reads(r, read_term(*self, input as int, name@, ctx)),
+    )]
+    fn read_placed(&self, input: usize, name: &str, ctx: Ctx, at: ByteSpan) -> Term {
+        let made = self.named(input, name, ctx);
+        let r = made.again().at(at, &[]);
+        proof! { super::columns::lemma_placed(r, made, read_term(*self, input as int, name@, ctx)); }
+        r
     }
 
     /// Where the query names an input.
@@ -1310,8 +1389,23 @@ impl Lowering<'_, '_> {
     /// two share nothing, and the entity shares something with another that has
     /// a time and has to be there, no page says whether it has to. An entity that
     /// shares nothing with any such event is held to each.
-    // unproved(pending #5246)
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            kept(*self, *events) ==> exists|another: bool|
+                #![trigger met_another(*self, *events, graph, another)]
+                {
+                    &&& met_another(*self, *events, graph, another)
+                    &&& forall|w: World, s: Scope, t: int, entity: Record|
+                        #![trigger interval_row(*self, w, s, graph, event, right, t, entity)]
+                        interval_row(*self, w, s, graph, event, right, t, entity) ==> true_when(
+                            w,
+                            r,
+                            s,
+                            applies_at(entity, t) || (!meets_said(*self, *events, graph, event)
+                                && another && second(w.env, open_name(*self, "interval_events"@))),
+                        )
+                },
+    )]
     pub(super) fn held(
         &self,
         events: &Events,
@@ -1320,32 +1414,70 @@ impl Lowering<'_, '_> {
         right: usize,
     ) -> Predicate {
         let holds = self.interval(graph, event, right);
-        if self.meets(events, graph, event) || !self.meets_another(events, graph) {
+        let met = self.meets(events, graph, event);
+        let another = !met && self.meets_another(events, graph);
+        if !another {
+            proof! {
+                if kept(*self, *events) {
+                    assert(met == meets_said(*self, *events, graph, event));
+                    if met {
+                        lemma_met_either(*self, *events, graph);
+                        let b = choose|b: bool| met_another(*self, *events, graph, b);
+                        assert(met_another(*self, *events, graph, b));
+                    } else {
+                        assert(met_another(*self, *events, graph, false));
+                    }
+                }
+            }
             return holds;
         }
         let at = self.place_of_input(graph);
-        let nothing = Predicate::literal(Truth::True).at(at, &[]);
-        Predicate::open(&self.profile.unknown("interval_events"), holds, nothing).at(at, &[])
+        let literal = Predicate::literal(Truth::True);
+        proof_decl! { let ghost bare = literal.formal(); }
+        let nothing = literal.at(at, &[]);
+        let why = self.profile.unknown("interval_events");
+        proof_decl! { let ghost (yes, no) = (holds, nothing); }
+        let open = Predicate::open(&why, holds, nothing);
+        proof_decl! { let ghost node = open.formal(); }
+        let r = open.at(at, &[]);
+        proof! {
+            if kept(*self, *events) {
+                assert(met_another(*self, *events, graph, true));
+                assert(why.name() =~= open_name(*self, "interval_events"@));
+                assert forall|w: World, s: Scope, t: int, entity: Record|
+                    #![trigger interval_row(*self, w, s, graph, event, right, t, entity)]
+                    interval_row(*self, w, s, graph, event, right, t, entity) implies true_when(
+                    w,
+                    r,
+                    s,
+                    applies_at(entity, t) || second(w.env, open_name(*self, "interval_events"@)),
+                ) by {
+                    let a = applies_at(entity, t);
+                    let b = second(w.env, why.name());
+                    assert(true_when(w, yes, s, a));
+                    assert forall|q: means::Predicate| #[trigger] says(no.formal(), q) implies tells(w, q, s, true) by {
+                        lemma_dressed(no.formal(), bare, q);
+                        lemma_literal_tells(w, Truth::True, s);
+                    }
+                    assert forall|q: means::Predicate| #[trigger] says(r.formal(), q) implies tells(
+                        w,
+                        q,
+                        s,
+                        a || b,
+                    ) by {
+                        lemma_dressed(r.formal(), node, q);
+                        lemma_open_tells(w, q->Open_0, s, a, true);
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// Whether an entity shares something with an event that has to be there.
     #[verus_spec(r =>
         ensures
-            kept(*self, *events) && r ==> exists|i: int|
-                0 <= i < self.inputs@.len() && #[trigger] may_time(*self, i)
-                    && !self.optional@.contains(i as usize) && meets_said(
-                    *self,
-                    *events,
-                    graph,
-                    i as usize,
-                ),
-            kept(*self, *events) && !r ==> forall|i: int| #[trigger]
-                events_at(*self, i) && !self.optional@.contains(i as usize) ==> !meets_said(
-                    *self,
-                    *events,
-                    graph,
-                    i as usize,
-                ),
+            kept(*self, *events) ==> met_another(*self, *events, graph, r),
     )]
     fn meets_another(&self, events: &Events, graph: usize) -> bool {
         let mut i = 0;
@@ -1415,25 +1547,250 @@ impl Lowering<'_, '_> {
 
 /// Whether a time is in an interval: from its start and before its end. One that is not there
 /// bounds nothing.
-// unproved(pending #5246)
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, s: Scope, t: int, a: Value, b: Value|
+            #![trigger interval_worth(w, s, *time, t, *start, a, *end, b)]
+            interval_worth(w, s, *time, t, *start, a, *end, b) ==> true_when(
+                w,
+                r,
+                s,
+                is_within(t, a, b),
+            ),
+)]
 fn in_interval(time: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate {
-    let low = Predicate::test(time.again(), Op::Ge, vec![start.again()], Truth::False)
-        .converted(crate::words::As::Time)
-        .at(at, &[]);
-    let high = Predicate::test(time.again(), Op::Lt, vec![end.again()], Truth::False)
-        .converted(crate::words::As::Time)
-        .at(at, &[]);
-    let low = Predicate::some_of(vec![unset(start, at), low]).at(at, &[]);
-    let high = Predicate::some_of(vec![unset(end, at), high]).at(at, &[]);
-    Predicate::all(vec![low, high]).at(at, &[])
+    let low_made = time_test(time, Op::Ge, start, at);
+    let high_made = time_test(time, Op::Lt, end, at);
+    let no_start = unset(start, at);
+    let no_end = unset(end, at);
+    let lows = vec![no_start, low_made];
+    proof_decl! { let ghost first = lows@; }
+    let low_some = Predicate::some_of(lows);
+    proof_decl! { let ghost low_bare = low_some.formal(); }
+    let low = low_some.at(at, &[]);
+    let highs = vec![no_end, high_made];
+    proof_decl! { let ghost second = highs@; }
+    let high_some = Predicate::some_of(highs);
+    proof_decl! { let ghost high_bare = high_some.formal(); }
+    let high = high_some.at(at, &[]);
+    let both = vec![low, high];
+    proof_decl! { let ghost of = both@; }
+    let bare = Predicate::all(both);
+    proof_decl! { let ghost whole = bare.formal(); }
+    let r = bare.at(at, &[]);
+    proof! {
+        assert(first =~= seq![no_start, low_made]);
+        assert(second =~= seq![no_end, high_made]);
+        assert(of =~= seq![low, high]);
+        assert forall|w: World, s: Scope, t: int, a: Value, b: Value|
+            #![trigger interval_worth(w, s, *time, t, *start, a, *end, b)]
+            interval_worth(w, s, *time, t, *start, a, *end, b) implies true_when(w, r, s, is_within(t, a, b)) by {
+            let from = a matches Value::Time(x) ==> x <= t;
+            let to = b matches Value::Time(y) ==> t < y;
+            lemma_unset_tells(w, no_start, *start, s, a);
+            lemma_unset_tells(w, no_end, *end, s, b);
+            assert(true_when(w, low_made, s, a matches Value::Time(x) && x <= t));
+            assert(true_when(w, high_made, s, b matches Value::Time(y) && t < y));
+            lemma_either_tells(w, low, low_bare, no_start, low_made, s, a is Missing, a matches Value::Time(x) && x <= t);
+            lemma_either_tells(w, high, high_bare, no_end, high_made, s, b is Missing, b matches Value::Time(y) && t < y);
+            let hold = seq![from, to];
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, is_within(t, a, b)) by {
+                lemma_dressed(r.formal(), whole, p);
+                let ps = p->All_0;
+                assert(says(of[0].formal(), ps[0]) && says(of[1].formal(), ps[1]));
+                assert(true_when(w, low, s, from));
+                assert(true_when(w, high, s, to));
+                crate::told::lemma_all_tells(w, ps, s, hold);
+                assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == (hold[0] && hold[1]));
+            }
+        }
+    }
+    r
 }
+
+/// Whether a time is from another, or before it, as `op` says.
+#[verus_spec(r =>
+    requires
+        op is Ge || op is Lt,
+    ensures
+        forall|w: World, s: Scope, t: int, b: Value|
+            #![trigger worth(w, *time, s, Value::Time(t)), worth(w, *bound, s, b)]
+            worth(w, *time, s, Value::Time(t)) && worth(w, *bound, s, b) && (b is Missing || b is Time)
+                ==> true_when(w, r, s, b matches Value::Time(x) && if op is Ge {
+                    x <= t
+                } else {
+                    t < x
+                }),
+)]
+fn time_test(time: &Term, op: Op, bound: &Term, at: ByteSpan) -> Predicate {
+    proof_decl! { let ghost sign = op; }
+    let values = vec![bound.again()];
+    proof_decl! { let ghost of = values@; }
+    let bare = Predicate::test(time.again(), op, values, Truth::False);
+    proof_decl! { let ghost first = bare.formal(); }
+    let converted = bare.converted(crate::words::As::Time);
+    proof_decl! { let ghost second = converted.formal(); }
+    let r = converted.at(at, &[]);
+    proof! {
+        assert forall|w: World, s: Scope, t: int, b: Value|
+            #![trigger worth(w, *time, s, Value::Time(t)), worth(w, *bound, s, b)]
+            worth(w, *time, s, Value::Time(t)) && worth(w, *bound, s, b) && (b is Missing || b is Time)
+            implies true_when(w, r, s, b matches Value::Time(x) && if sign is Ge { x <= t } else { t < x }) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                w,
+                p,
+                s,
+                b matches Value::Time(x) && if sign is Ge { x <= t } else { t < x },
+            ) by {
+                lemma_dressed(r.formal(), second, p);
+                assert(of[0].formal() == bound.formal());
+                lemma_time_tells(w, first, second, *time, sign, of, p, s, t, b);
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// What the conversion to a time of a test of a time against one value tells.
+proof fn lemma_time_tells(
+    w: World,
+    first: formal::Json,
+    j: formal::Json,
+    time: Term,
+    op: Op,
+    values: Seq<Term>,
+    p: means::Predicate,
+    s: Scope,
+    t: int,
+    b: Value,
+)
+    requires
+        op is Ge || op is Lt,
+        values.len() == 1,
+        compares(first, time.formal(), op, each(values), Truth::False.formal()),
+        put_in(first, "as"@, crate::words::As::Time.formal(), j),
+        says(j, p),
+        worth(w, time, s, Value::Time(t)),
+        forall|x: means::Term| #[trigger] says_term(each(values)->List_0[0], x) ==> gives(w, x, s, b),
+        b is Missing || b is Time,
+    ensures
+        tells(w, p, s, b matches Value::Time(x) && if op is Ge {
+            x <= t
+        } else {
+            t < x
+        }),
+{
+    reveal_strlit("as");
+    reveal_strlit("match");
+    reveal_strlit("elements");
+    reveal_strlit("negated");
+    reveal_strlit("both_missing");
+    assert(first is Object);
+    crate::made::lemma_plain_options(first, time.formal(), op, each(values), Truth::False.formal());
+    assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(first, k) by {
+        assert(k != "as"@);
+    }
+    crate::made::lemma_test(first, j, time.formal(), op, each(values), Truth::False.formal(), p);
+    Truth::False.lemma_reads();
+    crate::words::As::Time.lemma_reads();
+    let test = p->Test_0;
+    assert(test.convert == Some(means::Choice::Set(crate::words::As::Time)));
+    assert(says_term(each(values)->List_0[0], test.values[0]));
+    assert(gives(w, test.test, s, Value::Time(t)));
+    let given = seq![b];
+    lemma_test_tells(w, test, s, Value::Time(t), given);
+    let all = listed(one(Value::Time(t)));
+    assert(all =~= seq![Value::Time(t)]);
+    let holds = b matches Value::Time(x) && if op is Ge {
+        x <= t
+    } else {
+        t < x
+    };
+    assert(meets(w, test, Value::Time(t), b) == holds) by {
+        assert(one(Value::Time(t)) == Value::Time(t));
+        assert(one(b) == b);
+        assert(cast(Value::Time(t), Kind::Time, None, Fraction::Cut) == Value::Time(t));
+        if b is Time {
+            let x = b->Time_0;
+            assert(cast(b, Kind::Time, None, Fraction::Cut) == b);
+            assert(key(Value::Time(t)) == Key::Time(t));
+            assert(key(b) == Key::Time(x));
+            assert(folded(taken(w.env, test.case), Value::Time(t)) == Value::Time(t));
+            assert(folded(taken(w.env, test.case), b) == b);
+        }
+    }
+    assert((exists|i: int, j: int|
+        0 <= i < all.len() && 0 <= j < given.len() && #[trigger] meets(w, test, all[i], given[j])) == holds) by {
+        if holds {
+            assert(meets(w, test, all[0], given[0]));
+        }
+    }
+}
+
+/// So a time with no end at that side is told by `unset`.
+proof fn lemma_unset_tells(w: World, r: Predicate, value: Term, s: Scope, v: Value)
+    requires
+        is_unset(r, value),
+        worth(w, value, s, v),
+        v is Missing || v is Time,
+    ensures
+        true_when(w, r, s, v is Missing),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, v is Missing) by {
+        let q = p->Not_0;
+        let x = (*q)->Present_0;
+        assert(gives(w, x, s, v));
+        crate::told::lemma_not_present_tells(w, x, s, v);
+        assert(there_is(v) == !(v is Missing));
+    }
+}
+
+/// `some_of` two holds when one does.
+proof fn lemma_either_tells(
+    w: World,
+    r: Predicate,
+    bare: formal::Json,
+    one: Predicate,
+    other: Predicate,
+    s: Scope,
+    a: bool,
+    b: bool,
+)
+    requires
+        dressed(r.formal(), bare),
+        forall|p: means::Predicate| #[trigger] says(bare, p) ==> (p matches means::Predicate::Any(ps)
+            && each_says(seq![one, other], ps)),
+        true_when(w, one, s, a),
+        true_when(w, other, s, b),
+    ensures
+        true_when(w, r, s, a || b),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, a || b) by {
+        lemma_dressed(r.formal(), bare, p);
+        let ps = p->Any_0;
+        let of = seq![one, other];
+        assert(says(of[0].formal(), ps[0]) && says(of[1].formal(), ps[1]));
+        let hold = seq![a, b];
+        crate::told::lemma_any_tells(w, ps, s, hold);
+        assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (a || b)) by {
+            if a {
+                assert(hold[0]);
+            }
+            if b {
+                assert(hold[1]);
+            }
+        }
+    }
+}
+
+} // verus!
 
 /// Whether a value is not there.
 #[verus_spec(r =>
     ensures
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(q)
-            && (*q matches means::Predicate::Present(x, _) && says_term(value.formal(), x))),
+        is_unset(r, *value),
 )]
 fn unset(value: &Term, at: ByteSpan) -> Predicate {
     let present = Predicate::present(value.again());
@@ -1442,7 +1799,8 @@ fn unset(value: &Term, at: ByteSpan) -> Predicate {
     let r = not.again().at(at, &[]);
     proof! {
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies (p matches means::Predicate::Not(q)
-            && (*q matches means::Predicate::Present(x, _) && says_term(value.formal(), x))) by {
+            && (*q matches means::Predicate::Present(x, empty) && says_term(value.formal(), x)
+            && empty == means::Choice::Set(false))) by {
             lemma_dressed(r.formal(), not.formal(), p);
             match p {
                 means::Predicate::Not(q) => {
@@ -2461,6 +2819,152 @@ pub(super) open spec fn under_as(
 pub(super) open spec fn is_under(l: Lowering, input: usize, set: Seq<(String, Term)>) -> bool {
     exists|names: Seq<String>, mark: Option<(String, Term)>| #[trigger]
         under_as(l, input, set, names, mark)
+}
+
+// ---- The time of an entity
+/// What the time of an event and the two ends of an interval are worth: a time, and each end a
+/// time or nothing.
+pub(super) open spec fn interval_worth(
+    w: World,
+    s: Scope,
+    time: Term,
+    t: int,
+    start: Term,
+    a: Value,
+    end: Term,
+    b: Value,
+) -> bool {
+    worth(w, time, s, Value::Time(t)) && worth(w, start, s, a) && worth(w, end, s, b) && (a is Missing
+        || a is Time) && (b is Missing || b is Time)
+}
+
+/// Whether a time is from the start, where there is one, and before the end, where there is one.
+pub(super) open spec fn is_within(t: int, start: Value, end: Value) -> bool {
+    (start matches Value::Time(x) ==> x <= t) && (end matches Value::Time(y) ==> t < y)
+}
+
+/// Whether a test says that a term has no value.
+pub(super) open spec fn is_unset(r: Predicate, value: Term) -> bool {
+    forall|p: means::Predicate| #[trigger]
+        says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && (*q matches means::Predicate::Present(
+            x,
+            empty,
+        ) && says_term(value.formal(), x) && empty == means::Choice::Set(false)))
+}
+
+/// An end of an entity's interval as its record has it.
+pub(super) open spec fn end_of(entity: Record, end: Text) -> Value {
+    looked(Value::Map(entity), "metadata.interval."@ + end)
+}
+
+/// The seconds or the nanoseconds of a time that is a message.
+pub(super) open spec fn part_of_time(v: Value, name: Text) -> Value {
+    match v {
+        Value::Map(entries) => value_at(entries, name),
+        _ => Value::Missing,
+    }
+}
+
+/// What `instant_of` gives of a time of a record: the instant, or nothing.
+pub(super) open spec fn said_of(v: Value) -> Value {
+    match instant_of(v) {
+        Some(t) => Value::Time(t),
+        None => Value::Missing,
+    }
+}
+
+/// Whether a value of a time field is one that the terms of it read as the meaning does: a time,
+/// its text, or its seconds and nanoseconds, each within what a time holds, or nothing.
+pub(super) open spec fn is_time_value(v: Value) -> bool {
+    match instant_of(v) {
+        Some(t) => said(v, part_of_time(v, "seconds"@), part_of_time(v, "nanos"@)) == Some(t),
+        None => (v is Missing || v is Map) && part_of_time(v, "seconds"@) is Missing,
+    }
+}
+
+/// Whether the three columns of one end of the interval hold what the record holds.
+pub(super) open spec fn end_row(
+    l: Lowering,
+    w: World,
+    s: Scope,
+    graph: usize,
+    right: usize,
+    column: Text,
+    v: Value,
+) -> bool {
+    let ctx = Ctx::Where { right };
+    &&& is_time_value(v)
+    &&& gives(w, read_term(l, graph as int, column, ctx), s, v)
+    &&& gives(
+        w,
+        read_term(l, graph as int, column + ".seconds"@, ctx),
+        s,
+        part_of_time(v, "seconds"@),
+    )
+    &&& gives(w, read_term(l, graph as int, column + ".nanos"@, ctx), s, part_of_time(v, "nanos"@))
+}
+
+/// Whether a row has the time of the event and the ends of the interval of the entity.
+pub(super) open spec fn interval_row(
+    l: Lowering,
+    w: World,
+    s: Scope,
+    graph: usize,
+    event: usize,
+    right: usize,
+    t: int,
+    entity: Record,
+) -> bool {
+    &&& gives(w, read_term(l, event as int, "$time"@, Ctx::Where { right }), s, Value::Time(t))
+    &&& end_row(
+        l,
+        w,
+        s,
+        graph,
+        right,
+        "metadata.interval.start_time"@,
+        end_of(entity, "start_time"@),
+    )
+    &&& end_row(l, w, s, graph, right, "metadata.interval.end_time"@, end_of(entity, "end_time"@))
+}
+
+/// Whether this may be said of an entity: yes only where it shares something with an input that
+/// may have a time and has to be there, and no only where it shares nothing with any such event or
+/// detection.
+pub(super) open spec fn met_another(l: Lowering, events: Events, graph: usize, r: bool) -> bool {
+    &&& r ==> exists|i: int|
+        0 <= i < l.inputs@.len() && #[trigger] may_time(l, i) && !l.optional@.contains(i as usize)
+            && meets_said(l, events, graph, i as usize)
+    &&& !r ==> forall|i: int| #[trigger]
+        events_at(l, i) && !l.optional@.contains(i as usize) ==> !meets_said(
+            l,
+            events,
+            graph,
+            i as usize,
+        )
+}
+
+/// One of the two may be said.
+proof fn lemma_met_either(l: Lowering, events: Events, graph: usize)
+    ensures
+        exists|b: bool| met_another(l, events, graph, b),
+{
+    if exists|i: int|
+        0 <= i < l.inputs@.len() && #[trigger] may_time(l, i) && !l.optional@.contains(i as usize)
+            && meets_said(l, events, graph, i as usize) {
+        assert(met_another(l, events, graph, true));
+    } else {
+        assert forall|i: int| #[trigger]
+            events_at(l, i) && !l.optional@.contains(i as usize) implies !meets_said(
+            l,
+            events,
+            graph,
+            i as usize,
+        ) by {
+            assert(may_time(l, i));
+        }
+        assert(met_another(l, events, graph, false));
+    }
 }
 
 // ---- The joins of several chains
