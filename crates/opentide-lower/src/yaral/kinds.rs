@@ -397,6 +397,7 @@ pub(super) open spec fn typed_as(l: Lowering, part: Part, found: bool) -> bool {
 }
 
 } // verus!
+
 /// One argument of a call.
 #[verus_spec(r =>
     ensures

@@ -162,6 +162,7 @@ pub(super) open spec fn only_told(was: Lowering, is: Lowering) -> bool {
 }
 
 } // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Says of every `and`, `or` and `not` in an expression where it is and
@@ -1851,6 +1852,7 @@ proof fn lemma_placeholder_worth(
 }
 
 } // verus!
+
 #[cfg(test)]
 mod tests {
     /// The module of a rule, as JSON text with no spaces.

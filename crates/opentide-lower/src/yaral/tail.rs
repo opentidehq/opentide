@@ -424,6 +424,7 @@ pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
 }
 
 } // verus!
+
 /// `write_row`, in any case of its letters.
 #[verus_verify]
 #[verus_spec(r =>

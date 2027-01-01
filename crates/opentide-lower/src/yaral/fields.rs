@@ -936,6 +936,7 @@ proof fn lemma_one_more_step(root: super::meaning::asked::Root, raw: Seq<Raw>, i
 }
 
 } // verus!
+
 /// The catalogue's types along a path.
 #[verus_spec(r =>
     ensures
@@ -2102,6 +2103,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
 }
 
 } // verus!
+
     #[verus_spec(r =>
         ensures
             r.source == source,

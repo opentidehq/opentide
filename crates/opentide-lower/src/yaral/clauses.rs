@@ -2,6 +2,7 @@
 //! what is above it.
 //!
 //! Verus: pending #5246
+
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign, WindowKind as Windows};
 use vstd::prelude::*;
@@ -106,6 +107,7 @@ pub(super) proof fn lemma_rows_unsplit(l: Lowering, rows: bool)
 }
 
 } // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The keys that `match` names: a field's value, or a placeholder's column.
@@ -567,6 +569,7 @@ pub(super) open spec fn reads_an_outcome(l: Lowering, expr: Part) -> bool {
 }
 
 } // verus!
+
 /// The name of the column of an input's id.
 #[verus_spec(r =>
     ensures

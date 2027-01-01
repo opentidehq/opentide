@@ -1,5 +1,6 @@
 //! What a query names: values by name, and names alone. Both give what they
 //! hold in the names' order, which is the order of their characters.
+
 use std::cmp::Ordering;
 
 use vstd::prelude::*;
@@ -44,6 +45,7 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
 }
 
 } // verus!
+
     /// Where a name is, or where it would stand.
     #[verus_spec(r =>
         ensures
@@ -329,6 +331,7 @@ pub closed spec fn entries(self) -> Seq<String> {
 }
 
 } // verus!
+
     /// No names.
     #[verus_spec(r =>
         ensures
@@ -651,6 +654,7 @@ proof fn lemma_first_insert<V>(all: Seq<(String, V)>, i: int, entry: (String, V)
 }
 
 } // verus!
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};

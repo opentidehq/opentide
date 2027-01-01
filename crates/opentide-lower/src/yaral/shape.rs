@@ -69,6 +69,7 @@ pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
 }
 
 } // verus!
+
 /// A box that stands for the whole of a query, of what nothing here has.
 #[verus_spec(r =>
     ensures

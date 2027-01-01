@@ -9,6 +9,7 @@
 //! What the query says is read from the plain tree of [`opentide_yaral::reading`].
 //!
 //! Verus: pending #5246
+
 #[cfg(verus_keep_ghost)]
 mod above;
 #[cfg(verus_keep_ghost)]
@@ -260,6 +261,7 @@ verus! {
 pub(super) const NEST: u32 = 10;
 
 } // verus!
+
 /// The profile, read once.
 ///
 /// # Errors

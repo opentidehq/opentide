@@ -559,6 +559,7 @@ proof fn lemma_put_on(
 }
 
 } // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The zero value filters of the match variables.
@@ -1855,8 +1856,7 @@ pub(super) open spec fn equals_in_line(line: Line, name: Seq<char>) -> bool {
 
 /// The same of some line of `events`.
 pub(super) open spec fn equals_in_events(query: Query, name: Seq<char>) -> bool {
-    exists|k: int|
-        0 <= k < query.events@.len() && equals_in_line(#[trigger] query.events@[k], name)
+    exists|k: int| 0 <= k < query.events@.len() && equals_in_line(#[trigger] query.events@[k], name)
 }
 
 /// Whether one of some lines is a `left join` or a `right join`.

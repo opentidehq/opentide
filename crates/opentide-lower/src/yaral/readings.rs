@@ -393,6 +393,7 @@ proof fn lemma_swaps(
 }
 
 } // verus!
+
 /// What one reading of a pattern finds first in a text, or each time: its group where it
 /// has one, else the whole match. `open` is the letter case that a search leaves open.
 #[verus_spec(r =>

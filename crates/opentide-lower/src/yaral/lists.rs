@@ -6,6 +6,7 @@
 //! of one value of a grouped field ([`Lowering::among_rows`]).
 //!
 //! Verus: pending #5246
+
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;

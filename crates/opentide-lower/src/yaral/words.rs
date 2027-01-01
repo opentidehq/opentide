@@ -813,6 +813,7 @@ proof fn lemma_one_column(q: Asked, path: WrittenPath, name: Text, sought: Among
 }
 
 } // verus!
+
 /// The names between the dots of a name.
 #[verus_spec(r =>
     ensures
@@ -1821,6 +1822,7 @@ proof fn lemma_denied(
 }
 
 } // verus!
+
 /// The fields a grouped field of Search stands for, as the search syntax
 /// reference lists them.
 #[verus_spec(r =>

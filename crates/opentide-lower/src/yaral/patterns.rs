@@ -389,6 +389,7 @@ proof fn lemma_pattern_passes(
 }
 
 } // verus!
+
 /// The texts a pattern may be, written as a string or between slashes.
 #[verus_spec(r =>
     ensures

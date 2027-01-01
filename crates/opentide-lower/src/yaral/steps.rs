@@ -3,6 +3,7 @@
 //! columns it leaves out.
 //!
 //! Only ghost code: a normal build has none of it.
+
 use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::module as means;

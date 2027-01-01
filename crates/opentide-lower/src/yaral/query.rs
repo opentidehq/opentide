@@ -950,6 +950,7 @@ pub(super) open spec fn assembled<'a, 's, 'p>(
 }
 
 } // verus!
+
 #[verus_verify]
 impl<'a> Lowering<'a, '_> {
     /// Reads all of a query before its `outcome`.
@@ -1703,6 +1704,7 @@ pub(super) open spec fn has_column_of(one: Matched) -> bool {
 }
 
 } // verus!
+
 /// Whether one of some names is this one.
 #[verus_spec(r =>
     ensures
@@ -1935,6 +1937,7 @@ pub(super) open spec fn are_sorted(
 }
 
 } // verus!
+
 /// Adds the lines that a part is.
 #[verus_spec(
     ensures
@@ -2070,6 +2073,7 @@ pub(super) proof fn lemma_leaf_forces(query: Query, part: Part, var: Text)
 }
 
 } // verus!
+
 verus! {
 
 /// Whether a query has no line that reads or says what to read.

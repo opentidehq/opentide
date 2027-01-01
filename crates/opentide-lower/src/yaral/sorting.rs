@@ -740,6 +740,7 @@ pub(super) proof fn lemma_some_more(
 }
 
 } // verus!
+
 /// Adds a test to the filters of some inputs.
 #[verus_spec(
     ensures

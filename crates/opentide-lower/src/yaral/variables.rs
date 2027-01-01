@@ -19,6 +19,7 @@
 //! part reads. Which variables are set apart is said too ([`is_apart_name`]).
 //!
 //! Verus: pending #5246
+
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(verus_keep_ghost)]
@@ -1707,6 +1708,7 @@ proof fn lemma_from_side(a: Lowering, b: Lowering, sides: Seq<Side>, name: Text,
 }
 
 } // verus!
+
 /// The type and the zero value of a variable with those of another definition, and whether that
 /// changes them. The zero value is that of one of the two, and of one that there is.
 #[verus_spec(r =>
@@ -2020,6 +2022,7 @@ pub(super) open spec fn has_a_narrow_one(l: Lowering, names: Seq<Text>) -> bool 
 }
 
 } // verus!
+
 /// Whether each of some inputs is among others.
 #[verus_spec(r =>
     ensures

@@ -4,6 +4,7 @@
 //! values does, and `all` where each does. It is said of a path whose last field
 //! is its one repeated field, and of an empty list where no value stands for it.
 //! The other tests of `any` and `all` go to [`super::quantify`].
+
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};

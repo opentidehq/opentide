@@ -2,6 +2,7 @@
 //! of its input, where the query asks for it.
 //!
 //! Verus: pending #5246
+
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;

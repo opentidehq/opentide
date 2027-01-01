@@ -2,6 +2,7 @@
 //! the functions that are made here.
 //!
 //! Verus: pending #5246
+
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -360,6 +361,7 @@ pub(super) open spec fn names_of(args: Seq<Written>) -> Seq<Option<Seq<char>>>
 }
 
 } // verus!
+
 verus! {
 
 /// Whether a call has an argument or a `nocase` that its function does not take: a
@@ -2754,6 +2756,7 @@ proof fn lemma_filled_test(
 }
 
 } // verus!
+
 /// Whether a row's expression is of this many arguments (`takes`): a call of another
 /// number is a box.
 #[verus_spec(r =>
@@ -4445,6 +4448,7 @@ proof fn lemma_tested_value(
 }
 
 } // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// `group(..)` of the fields of one event, in a search: the column that has each of their
