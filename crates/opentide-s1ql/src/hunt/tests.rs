@@ -1009,3 +1009,44 @@ fn a_group_keeps_a_column_that_it_names_without_an_aggregate() {
     assert_eq!(sets(&group.after), "x=~x:Number");
     assert_eq!(group.aggs.len(), 1);
 }
+
+#[test]
+fn a_width_of_timebucket_is_told_from_what_is_none() {
+    for unit in ["1h", "h", " 5 minutes ", "30sec", "2 d", "9223372036s"] {
+        assert!(super::context::is_width(unit), "{unit}");
+    }
+    let none = [
+        "",
+        "5",
+        "0s",
+        "1w",
+        "-1h",
+        "1.5h",
+        "h1",
+        // The number, the seconds and the nanoseconds each past an `i64`.
+        "99999999999999999999s",
+        "9223372036854775807d",
+        "9223372037s",
+    ];
+    for unit in none {
+        assert!(!super::context::is_width(unit), "{unit}");
+    }
+}
+
+#[test]
+fn a_name_of_a_function_that_gives_a_list_is_told() {
+    for name in [
+        "array",
+        "array_from_json",
+        "array_agg",
+        "split",
+        "array_split",
+        "sort",
+        "map",
+    ] {
+        assert!(super::calls::gives_list(name), "{name}");
+    }
+    for name in ["array_len", "array_get", "count", "from_json", "agg", "len"] {
+        assert!(!super::calls::gives_list(name), "{name}");
+    }
+}

@@ -14,6 +14,8 @@ use crate::reading::Part;
 mod calls;
 mod combine;
 mod context;
+#[cfg(verus_keep_ghost)]
+mod kinds;
 mod read;
 #[cfg(verus_keep_ghost)]
 #[doc(hidden)]
