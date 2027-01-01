@@ -194,6 +194,8 @@ mod uncounted;
 mod unnested;
 mod variables;
 #[cfg(verus_keep_ghost)]
+mod weak;
+#[cfg(verus_keep_ghost)]
 mod whole;
 #[cfg(verus_keep_ghost)]
 mod windowed;

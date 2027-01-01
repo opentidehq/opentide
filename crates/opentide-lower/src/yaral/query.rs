@@ -790,7 +790,7 @@ pub(super) open spec fn is_read(
 
 /// Whether the lowering before `outcome`, the keys, the window and whether the query groups are
 /// those that `Lowering::read_first` gave of the query.
-pub(super) closed spec fn is_made_of(before: Lowering, made: Made, query: Query) -> bool {
+pub(super) open spec fn is_made_of(before: Lowering, made: Made, query: Query) -> bool {
     exists|read: Read|
         {
             &&& #[trigger] is_read(before, query, made.first, read)
