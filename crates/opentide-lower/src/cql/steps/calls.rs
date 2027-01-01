@@ -4,6 +4,9 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod branches;
+mod collects;
+#[cfg(verus_keep_ghost)]
+mod collects_all;
 mod distinct;
 mod either;
 mod ends;
@@ -11,6 +14,7 @@ mod exists;
 mod group_counts;
 mod group_functions;
 mod groups;
+mod included;
 mod joined;
 mod latest;
 mod lists;
@@ -21,6 +25,7 @@ mod pending;
 mod tables;
 mod ungrouped;
 mod unmatched;
+mod usual_words;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
@@ -1015,6 +1020,7 @@ impl Lowerer<'_> {
                 if !self.define_step(call, flow, at)
                     && !self.join_step(call, flow, at)
                     && !self.matched_step(call, flow, at)
+                    && !self.included_step(call, flow, at)
                 {
                     self.join_entry(call, flow, at);
                 }

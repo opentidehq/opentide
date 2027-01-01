@@ -773,6 +773,7 @@ proof fn lemma_pieces_same(
     a: Tabled,
     b: Tabled,
     parts: Seq<Piece>,
+    relaxed: bool,
     row: Record,
     of: Option<Seq<Text>>,
     n: nat,
@@ -780,28 +781,29 @@ proof fn lemma_pieces_same(
 )
     requires
         a.stored == b.stored,
-        with_pieces(q, a, parts, row, of, n, out),
+        with_pieces(q, a, parts, relaxed, row, of, n, out),
     ensures
-        with_pieces(q, b, parts, row, of, n, out),
+        with_pieces(q, b, parts, relaxed, row, of, n, out),
     decreases n,
 {
     if 0 < n <= parts.len() {
         let m = (n - 1) as nat;
         if parts[n - 1] is Column {
             let was = choose|was: Record|
-                with_pieces(q, a, parts, row, of, m, was) && #[trigger] sets_piece(
+                with_pieces(q, a, parts, relaxed, row, of, m, was) && #[trigger] sets_piece(
                     q,
                     a,
                     parts,
+                    relaxed,
                     of,
                     n,
                     was,
                     out,
                 );
-            lemma_pieces_same(q, a, b, parts, row, of, m, was);
-            assert(sets_piece(q, b, parts, of, n, was, out));
+            lemma_pieces_same(q, a, b, parts, relaxed, row, of, m, was);
+            assert(sets_piece(q, b, parts, relaxed, of, n, was, out));
         } else {
-            lemma_pieces_same(q, a, b, parts, row, of, m, out);
+            lemma_pieces_same(q, a, b, parts, relaxed, row, of, m, out);
         }
     }
 }
@@ -824,16 +826,17 @@ proof fn lemma_parses_same(
     assert(on_row(q, a, rows[i]) == on_row(q, b, rows[i]));
     let parts = p.parts@;
     assert forall|of: Option<Seq<Text>>, out: Record| #[trigger]
-        with_pieces(q, a, parts, rows[i], of, parts.len(), out) implies with_pieces(
+        with_pieces(q, a, parts, p.relaxed, rows[i], of, parts.len(), out) implies with_pieces(
         q,
         b,
         parts,
+        p.relaxed,
         rows[i],
         of,
         parts.len(),
         out,
     ) by {
-        lemma_pieces_same(q, a, b, parts, rows[i], of, parts.len(), out);
+        lemma_pieces_same(q, a, b, parts, p.relaxed, rows[i], of, parts.len(), out);
     }
     if parse_at(q, a, p, e, rows)(i, g) {
         let one = on_row(q, a, rows[i]);
@@ -876,10 +879,11 @@ proof fn lemma_text_same(
     requires
         parses_text(q, a, p, row, text, g),
         forall|of: Option<Seq<Text>>, out: Record| #[trigger]
-            with_pieces(q, a, p.parts@, row, of, p.parts@.len(), out) ==> with_pieces(
+            with_pieces(q, a, p.parts@, p.relaxed, row, of, p.parts@.len(), out) ==> with_pieces(
                 q,
                 b,
                 p.parts@,
+                p.relaxed,
                 row,
                 of,
                 p.parts@.len(),

@@ -1,20 +1,21 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-270 queries: 135 with neither, 129 with a box, 6 with an open value
+270 queries: 135 with neither, 127 with a box, 8 with an open value
     17  box tstats (unsupported)
     14  box `security_content_ctime` (unresolved)
-    14  box search (unsupported)
     13  box `drop_dm_object_name` (unresolved)
+    13  box search (unsupported)
      8  box streamstats (unsupported)
      8  box timechart (unsupported)
+     6  box inputlookup (unsupported)
      6  box spath (unsupported)
      6  box tojson (unsupported)
      5  box foreach (unsupported)
-     5  box inputlookup (unsupported)
      4  box `sysmon` (unresolved)
      4  box eventstats (unsupported)
      4  box lookup (unsupported)
+     4  open spl:mvexpand
      3  box eval (unsupported)
      3  box fillnull (unsupported)
      3  box rename (unsupported)
@@ -32,9 +33,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box join (unsupported)
      2  box metasearch (closed)
      2  box mstats (closed)
-     2  box mvexpand (unsupported)
      2  box where (unsupported)
-     2  open spl:mvexpand
      1  box [ (unsupported)
      1  box `7zip_commandline_to_smb_share_path_filter` (unresolved)
      1  box `access_lsass_memory_for_dump_creation_filter` (unresolved)

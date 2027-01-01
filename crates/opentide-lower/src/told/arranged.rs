@@ -41,7 +41,7 @@ spec fn by_row(
 
 /// How keys stand is an order: it turns round, and what is not after what is not after a key is
 /// not after it.
-proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>)
+pub proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>)
     ensures
         stands(by, b, a, by.len()) == turned(stands(by, a, b, by.len())),
         !(stands(by, a, b, by.len()) is After) && !(stands(by, b, c, by.len()) is After) ==> !(
@@ -417,7 +417,7 @@ proof fn lemma_order_kept(order: Seq<int>, n: nat, f: spec_fn(int) -> bool)
 }
 
 /// What a filter leaves of numbers that are each there once.
-proof fn lemma_filter_once(all: Seq<int>, f: spec_fn(int) -> bool)
+pub proof fn lemma_filter_once(all: Seq<int>, f: spec_fn(int) -> bool)
     requires
         all.no_duplicates(),
     ensures

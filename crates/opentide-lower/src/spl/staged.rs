@@ -2,7 +2,7 @@
 //!
 //! The promise is [`stage_said`]. A stage is asked of the lowering `was` and a table `from`, and
 //! leaves the lowering `me` and a table `to`. Where it is of a kind that is proved
-//! ([`told_stage`], [`stands`]), the lowering goes on from what it was ([`goes_on`]), and where nothing was
+//! ([`told_stage`], [`runs_for`], [`stands`]), the lowering goes on from what it was ([`goes_on`]), and where nothing was
 //! cut or guessed on the way, for every `may` with
 //! - `flows(was, from, may)`: what is said of the table before ([`flows`](super::flows)), and
 //! - `reached(.., may)`: each row that the stage asks is within what the expressions are proved
@@ -20,6 +20,7 @@
 //!
 //! To prove another command:
 //! 1. say in [`told_stage`] which stages of it are proved, for the columns before it;
+//!    A stage that goes by the order of the rows says in [`runs_for`] which it needs;
 //! 2. say in [`in_reach`] what it needs of a row, if it asks an expression of it;
 //! 3. give its lowering a contract that is [`stage_said`], and send it there from
 //!    `Lowering::stage`, by what the stage does.
@@ -35,25 +36,35 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
+use super::binned::{bin_in_reach, told_bin};
 use super::columns::texts_of;
+use super::converted::{dates_in_reach, told_convert, writes_the_zone};
+use super::counted::{stats_in_reach, told_stats};
+use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
 use super::extracted::{rex_in_reach, told_rex};
+use super::filed::{file_reached, told_file};
 use super::filled::told_fill;
 use super::flows::{
     asks_of, cols_of, flows, goes_on, is_among, is_row, lemma_aside_goes_on, lemma_asked,
     lemma_filtered_flow, lemma_flows_on, lemma_placed_flow, names,
 };
+use super::headed::{runs_known, told_cut};
 use super::held::Whole;
 use super::kept::told_columns;
+use super::looked_said::{lookup_in_reach, told_lookup};
 use super::meaning::Layout;
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
-use super::meaning::stages::{Flow, Searched, command, on_row};
+use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::regexed::told_regex;
 use super::renamed::told_rename;
+use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
 use super::searched::{search_in_reach, told_search};
-use super::table::Table;
+use super::sorted::{keys_in_reach, told_sort};
+use super::table::{Running, Table};
+use super::turned::{tells_unread, turns};
 use crate::form::{Predicate, Value as _};
 use crate::made::{dressed, says, says_plan};
 use crate::told::plans::{Ground, ground, has_plans};
@@ -74,7 +85,29 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Rename(Some(pairs)) => told_rename(rename_items(pairs@)),
         Does::Regex(Some(what)) => told_regex(what),
         Does::Rex(Some(pattern)) => told_rex(cols, of, pattern@),
+        Does::Head(cut) => (of.name@ == "head"@ || of.name@ == "tail"@) && told_cut(of, cut),
+        Does::Dedup(dedup) => told_dedup(cols, of, dedup),
+        Does::Sort(sort) => told_sort(cols, of, sort),
+        Does::Makemv(makemv) => told_makemv(cols, of, makemv),
+        Does::Nomv(field) => told_nomv(cols, of, field),
+        Does::Convert(words) => told_convert(cols, of, words@),
+        Does::Unread => tells_unread(of),
+        Does::Counts(counts) => told_stats(cols, of, counts),
+        Does::Bin(words) => told_bin(cols, of, words@),
+        Does::Inputlookup(Some(asks)) => told_file(of, asks),
+        Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
         _ => false,
+    }
+}
+
+/// Whether a stage is told of a table that runs in this order: one that goes by the order is where
+/// the order is known.
+pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
+    match of.does {
+        Does::Head(_) => runs_known(order) && (of.name@ == "head"@ || turns(order)),
+        Does::Unread => shown_only(of.name@) || turns(order),
+        Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
+        _ => true,
     }
 }
 
@@ -90,18 +123,36 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Where(Some(c)) => told_reach(on_row(s, cols, row), c),
         Does::Eval(Some(parts)) => eval_in_reach(s, cols, parts@, row),
         Does::Rex(Some(pattern)) => rex_in_reach(s, cols, of, pattern@, row),
+        Does::Dedup(dedup) => dedup_in_reach(s, cols, dedup, row),
+        Does::Sort(sort) => keys_in_reach(s, cols, sort.keys@, row),
+        Does::Makemv(makemv) => split_in_reach(s, cols, makemv, row),
+        Does::Nomv(field) => nomv_in_reach(s, cols, field, row),
+        Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
+        Does::Bin(words) => bin_in_reach(s, cols, of, words@, row),
+        Does::Lookup(Some(asks)) => lookup_in_reach(s, cols, asks, row),
         _ => true,
     }
 }
 
-/// The same of each row of each table that is allowed.
+/// Whether a table is one that a stage is proved for, beside what [`in_reach`] says of each row.
+pub(in crate::spl) open spec fn table_in_reach(
+    s: Searched,
+    cols: Layout,
+    of: Stage,
+    rows: Seq<Record>,
+) -> bool {
+    of.does matches Does::Counts(counts) ==> stats_in_reach(s, cols, counts, rows)
+}
+
+/// The same of each table that is allowed, of each of its rows, and of the rows that the stage
+/// brings.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
     of: Stage,
     may: spec_fn(Ground, Flow) -> bool,
 ) -> bool {
-    forall|g: Ground, f: Flow, i: int|
+    &&& forall|g: Ground, f: Flow, i: int|
         #![trigger may(g, f), f.rows[i]]
         may(g, f) && f.cols == cols && 0 <= i < f.rows.len() ==> in_reach(
             asks_of(g, whole),
@@ -109,6 +160,9 @@ pub(in crate::spl) open spec fn reached(
             of,
             f.rows[i],
         )
+    &&& forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols ==> table_in_reach(asks_of(g, whole), cols, of, f.rows)
+    &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
 }
 
 /// What a stage may give after a table that is allowed.
@@ -123,9 +177,14 @@ pub(in crate::spl) open spec fn given(
             may(g, before) && command(asks_of(g, whole), of, first, before, after)
 }
 
-/// Whether a stage stands where it is proved: a `search` that reads the index is not.
+/// Whether a stage stands where it is proved: a `search` that reads the index is not, and an
+/// `inputlookup` stands at the start.
 pub(in crate::spl) open spec fn stands(of: Stage, first: bool) -> bool {
-    first ==> !(of.does is Search)
+    if first {
+        !(of.does is Search)
+    } else {
+        !(of.does is Inputlookup)
+    }
 }
 
 /// What a stage promises, as the head of this module says.
@@ -137,7 +196,8 @@ pub(in crate::spl) open spec fn stage_said(
     of: Stage,
     first: bool,
 ) -> bool {
-    told_stage(cols_of(from), of) && stands(of, first) ==> {
+    told_stage(cols_of(from), of) && runs_for(from.order, of) && stands(of, first)
+        && writes_the_zone(was, of) ==> {
         &&& goes_on(me, was)
         &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(

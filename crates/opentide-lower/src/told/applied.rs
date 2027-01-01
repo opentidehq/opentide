@@ -468,7 +468,7 @@ pub proof fn lemma_keys(r: Record, name: Text)
 }
 
 /// The same of the names that the record lists.
-proof fn lemma_key_at(r: Record, name: Text)
+pub proof fn lemma_key_at(r: Record, name: Text)
     ensures
         as_map(r).contains_key(name) <==> exists|i: int|
             0 <= i < r.len() && (#[trigger] r[i]).0 == name,

@@ -88,6 +88,8 @@ mod parted;
 #[cfg(verus_keep_ghost)]
 mod patterned;
 #[cfg(verus_keep_ghost)]
+mod picked;
+#[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
 #[cfg(verus_keep_ghost)]
@@ -95,7 +97,11 @@ mod renamed;
 mod reparsed;
 mod rows;
 mod scalar;
+#[cfg(verus_keep_ghost)]
+mod scanned;
 mod searched;
+#[cfg(verus_keep_ghost)]
+mod shared_columns;
 #[cfg(verus_keep_ghost)]
 mod sorted;
 #[cfg(verus_keep_ghost)]
@@ -113,6 +119,8 @@ mod told_times;
 #[cfg(verus_keep_ghost)]
 mod topped;
 mod tree;
+#[cfg(verus_keep_ghost)]
+mod typed_names;
 mod types;
 #[cfg(verus_keep_ghost)]
 mod united;
