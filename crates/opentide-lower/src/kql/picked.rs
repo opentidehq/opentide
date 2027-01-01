@@ -24,6 +24,7 @@ use super::tree::{Argument, Expr, Gives, Item, Says, Stage};
 use super::types::Type;
 use crate::esql::value::doubled;
 
+pub(in crate::kql) mod alone;
 pub(in crate::kql) mod beside;
 mod columns;
 mod rows;
@@ -194,6 +195,14 @@ pub(in crate::kql) open spec fn picked_by(keys: Seq<Item>, aggs: Seq<Item>) -> S
     } else {
         few
     }
+}
+
+/// What both forms ask of the words, of keys or of none: the columns follow from this alone.
+pub(in crate::kql) open spec fn picks_some(keys: Seq<Item>, aggs: Seq<Item>) -> bool {
+    &&& aggs.len() == 1
+    &&& pick_of(aggs[0]) is Some
+    &&& forall|i: int| 0 <= i < keys.len() ==> key_column(#[trigger] keys[i]) is Some
+    &&& all_differ(picked_by(keys, aggs) + named_in(shown_of(aggs)))
 }
 
 /// Whether a `summarize` is written as one that picks a row of each group.
@@ -393,7 +402,7 @@ proof fn lemma_each_given(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -473,7 +482,7 @@ proof fn lemma_one_shown(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -535,7 +544,7 @@ proof fn lemma_one_shown(
 proof fn lemma_shown_columns(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
     ensures
         ({
@@ -579,10 +588,9 @@ proof fn lemma_summaries_are(
 )
     requires
         s.is is Summarize,
-        keys_of(s).len() > 0,
         keys_at(q, t, s, rows, ks),
         stop_of(ks.flatten()) is None,
-        is_grouping(ks, true, groups),
+        is_grouping(ks, keys_of(s).len() > 0, groups),
         ks.len() == rows.len(),
         xs.len() == groups.len(),
         vs.len() == groups.len(),
@@ -610,7 +618,7 @@ proof fn lemma_all_shown(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(

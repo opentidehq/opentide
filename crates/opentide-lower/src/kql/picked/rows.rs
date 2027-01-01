@@ -108,7 +108,7 @@ pub(super) proof fn lemma_keys_said_of(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggs),
+        picks_some(keys_of(s), aggs),
         picks_from(t, picked_by(keys_of(s), aggs), shown_of(aggs)),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -158,7 +158,7 @@ pub(super) proof fn lemma_keys_said_of(
 pub(super) proof fn lemma_keys_said(q: Asked, t: Tabled, s: Stage, rows: Seq<Record>)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -388,7 +388,7 @@ proof fn lemma_got(
     m: int,
 )
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
         picks_at(t, row, picked_by(keys, aggs), shown_of(aggs)),
         x_list(picked_by(keys, aggs), shown_of(aggs)).len() <= m < x_list(
@@ -444,7 +444,7 @@ pub(super) proof fn lemma_picked_said(
     pick: int,
 )
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -490,7 +490,7 @@ pub(super) proof fn lemma_aggregate_said(
 )
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -547,7 +547,7 @@ proof fn lemma_best_said(
     pick: int,
 )
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(
@@ -674,7 +674,7 @@ proof fn lemma_any_said(
     pick: int,
 )
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
         forall|i: int|
             0 <= i < rows.len() ==> picks_at(

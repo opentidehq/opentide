@@ -236,7 +236,7 @@ pub(super) proof fn lemma_key_said(columns: Seq<(Text, Type)>, keys: Seq<Item>, 
 /// What `take_any(*)` takes: every column that is no key.
 proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         shown_of(aggs).names is None,
         !shown_of(aggs).ordered,
     ensures
@@ -277,7 +277,7 @@ proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
 /// What `x, *` takes: `x`, then every other column.
 proof fn lemma_gets_all(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         shown_of(aggs).names is None,
         shown_of(aggs).ordered,
     ensures
@@ -362,7 +362,7 @@ proof fn lemma_gets_named(t: Tabled, keys: Seq<Item>, c: Call, n: nat)
 /// What the aggregate that picks, alone in `aggs`, takes: `x` where there is one, then what follows it.
 pub(super) proof fn lemma_pick_gets(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
     ensures
         ({
             let by = picked_by(keys, aggs);
@@ -409,7 +409,7 @@ pub(super) proof fn lemma_pick_gets(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
 /// What the one aggregate takes: `x` where there is one, then what follows it.
 pub(super) proof fn lemma_gets(t: Tabled, s: Stage)
     requires
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
     ensures
         ({
             let by = picked_by(keys_of(s), aggregates_of(s));
@@ -438,7 +438,7 @@ pub(super) proof fn lemma_gets(t: Tabled, s: Stage)
 /// What the aggregate that picks, alone in `aggs`, names its columns.
 pub(super) proof fn lemma_pick_said(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
     ensures
         aggs[0].gives == Gives::Unnamed(item_value(aggs[0])),
@@ -492,7 +492,7 @@ pub(super) proof fn lemma_pick_said(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
 proof fn lemma_names_said(t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
     ensures
         summary_names(t, s) == names_for(
@@ -524,7 +524,7 @@ proof fn lemma_names_said(t: Tabled, s: Stage)
 pub(super) proof fn lemma_key_types_said(q: Asked, t: Tabled, s: Stage, aggs: Seq<Item>, n: nat)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggs),
+        picks_some(keys_of(s), aggs),
         picks_from(t, picked_by(keys_of(s), aggs), shown_of(aggs)),
         n <= keys_of(s).len(),
     ensures
@@ -556,7 +556,7 @@ pub(super) proof fn lemma_key_types_said(q: Asked, t: Tabled, s: Stage, aggs: Se
 /// The types of the columns of the aggregate that picks, alone in `aggs`.
 pub(super) proof fn lemma_pick_types(q: Asked, t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
         picks_from(t, picked_by(keys, aggs), shown_of(aggs)),
     ensures
         ({
@@ -617,7 +617,7 @@ pub(super) proof fn lemma_pick_types(q: Asked, t: Tabled, keys: Seq<Item>, aggs:
 proof fn lemma_types_said(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
     ensures
         ({
@@ -803,7 +803,7 @@ proof fn lemma_picked_found(t: Tabled, by: Seq<Text>, shown: Shown)
 
 pub(super) proof fn lemma_picks_apart(keys: Seq<Item>, aggs: Seq<Item>)
     requires
-        picks_rows(keys, aggs),
+        picks_some(keys, aggs),
     ensures
         all_differ(picked_by(keys, aggs)),
         all_differ(picked_by(keys, aggs) + named_in(shown_of(aggs))),
@@ -849,7 +849,7 @@ proof fn lemma_typed_so(q: Asked, t: Tabled, s: Stage)
 pub(in crate::kql) proof fn lemma_picked_columns(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_some(keys_of(s), aggregates_of(s)),
         picks_from(t, picked_by(keys_of(s), aggregates_of(s)), shown_of(aggregates_of(s))),
     ensures
         summary_columns(q, t, s) == picked_columns(
@@ -876,7 +876,7 @@ pub(in crate::kql) proof fn lemma_picked_columns(q: Asked, t: Tabled, s: Stage)
                 == summary_names(t, s)[c] && found(summary_columns(q, t, s), summary_names(t, s)[c])
                 == found(t.columns, summary_names(t, s)[c]),
 {
-    hide(picks_rows);
+    hide(picks_some);
     hide(picks_from);
     hide(names_for);
     hide(picked_columns);
