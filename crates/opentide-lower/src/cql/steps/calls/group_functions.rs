@@ -40,7 +40,7 @@ use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_list::{Worth, own_names, said_by};
+use super::super::super::flow::folds_list::{Worth, numeric, own_names, said_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
@@ -191,7 +191,7 @@ proof fn lemma_functions_answer(
         forall|f: int|
             0 <= f < fields.len() ==> (#[trigger] fields[f]).len() > 0 && fields[f]
                 != aggregates::count_as() && !names_of(columns).contains(fields[f]),
-        t.cols == sets_in(gathered(), grouped_to(fields, names_of(columns))),
+        t.cols == sets_in(gathered(), grouped_to(fields, names_of(columns), worths_of(columns))),
         forall|g: Ground, row: Record|
             (forall|c: Text| #[trigger]
                 of_a_count(columns, c) ==> !(value_at(row, column_of(c)) is Missing))
@@ -235,7 +235,7 @@ proof fn lemma_functions_answer(
         }
     }
     assert(t.cols.elements == Map::<Text, Text>::empty()) by {
-        let to = grouped_to(fields, names);
+        let to = grouped_to(fields, names, worths_of(columns));
         assert forall|k: int| 0 <= k < to.len() implies flow::columns::can_set(
             gathered(),
             (#[trigger] to[k]).0,
@@ -347,19 +347,19 @@ fn count_names(columns: &[Column]) -> Vec<String> {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r.layout() == sets_in(gathered(), grouped_to(texts_of(names@), names_of(columns@))),
+        r.layout() == sets_in(gathered(), grouped_to(texts_of(names@), names_of(columns@), worths_of(columns@))),
         forall|c: Text| #[trigger] r.kept().0.contains(c) ==> of_a_count(columns@, c),
         r.kept().1.len() == 0,
 )]
 fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
-    proof_decl! { let ghost to = grouped_to(texts_of(names@), names_of(columns@)); }
+    proof_decl! { let ghost to = grouped_to(texts_of(names@), names_of(columns@), worths_of(columns@)); }
     let mut cols = grouped_columns();
     let mut next = 0;
     proof! { assert(to.take(0) =~= Seq::empty()); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             next <= names@.len(),
-            to == grouped_to(texts_of(names@), names_of(columns@)),
+            to == grouped_to(texts_of(names@), names_of(columns@), worths_of(columns@)),
             cols.layout() == sets_in(gathered(), to.take(next as int)),
             cols.kept().1.len() == 0,
         decreases names@.len() - next,
@@ -377,7 +377,7 @@ fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= columns@.len(),
-            to == grouped_to(texts_of(names@), names_of(columns@)),
+            to == grouped_to(texts_of(names@), names_of(columns@), worths_of(columns@)),
             cols.layout() == sets_in(gathered(), to.take(names@.len() + i)),
             cols.kept().1.len() == 0,
         decreases columns@.len() - i,
@@ -387,6 +387,7 @@ fn grouped_by_columns(names: &[String], columns: &[Column]) -> Columns {
         proof! {
             let at = names@.len() + i;
             assert(to.take(at + 1).drop_last() =~= to.take(at));
+            assert(numeric(worths_of(columns@)[i as int]));
             assert(to.take(at + 1).last() == (columns@[i as int].name@, true));
             reveal_with_fuel(sets_in, 2);
         }
