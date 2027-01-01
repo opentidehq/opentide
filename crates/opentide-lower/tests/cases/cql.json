@@ -6554,6 +6554,42 @@
   ]
  },
  {
+  "name": "avg() alone is the mean of the numbers",
+  "query": "avg(n)",
+  "covers": [
+   "function::avg"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-avg.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 1.5
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [
