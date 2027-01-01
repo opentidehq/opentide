@@ -10402,5 +10402,98 @@
     "environment": {"references": {"f38.csv": [{"k": "a", "v": "1"}, {"k": "b", "v": "3"}, {"k": "c", "v": "5"}, {"k": "e", "v": "x"}, {"k": "f"}, {"k": "g"}]}},
     "events": [],
     "rows": []
+  },
+  {
+    "name": "stats: without by, no aggregate with a value gives no row",
+    "query": "| makeresults | stats sum(zz) as s",
+    "covers": ["command::makeresults", "command::stats", "aggregate::sum"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "stats: without by, two aggregates without a value give no row",
+    "query": "| makeresults | stats values(zz) as s, max(yy) as m",
+    "covers": ["command::makeresults", "command::stats", "aggregate::values", "aggregate::max"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "stats: a count keeps the row of an aggregate without a value",
+    "query": "| makeresults | stats sum(zz) as s, count as c",
+    "covers": ["command::makeresults", "command::stats", "aggregate::sum", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"c": 1}
+    ]
+  },
+  {
+    "name": "stats: an empty text is a value that keeps the row",
+    "query": "| makeresults | eval zz=\"\" | stats max(zz) as s",
+    "covers": ["command::makeresults", "command::stats", "command::eval", "option::eval:assignment", "aggregate::max"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"s": ""}
+    ]
+  },
+  {
+    "name": "chart: without a field, no aggregate with a value gives no row",
+    "query": "| makeresults | chart sum(zz) as s",
+    "covers": ["command::makeresults", "command::chart", "aggregate::sum"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": []
+  },
+  {
+    "name": "top: a list after by counts a row once for each of its values",
+    "query": "| makeresults count=3 | streamstats count as i | eval c=if(i=1,\"x\",\"y\"), h=case(i=1,split(\"3,3\",\",\"),i=2,split(\"3,4\",\",\"),i=3,\"4\") | top h by c | table c h count percent",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::split", "eval::case", "eval::if", "command::top", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"c": "x", "h": "3", "count": 2, "percent": 200.0},
+      {"c": "y", "h": "4", "count": 2, "percent": 100.0},
+      {"c": "y", "h": "3", "count": 1, "percent": 50.0}
+    ]
+  },
+  {
+    "name": "top: the total of a list after by",
+    "query": "| makeresults count=3 | streamstats count as i | eval h=if(i=1,\"x\",\"y\"), c=case(i=1,split(\"3,3\",\",\"),i=2,split(\"3,4\",\",\"),i=3,\"4\") | top h by c | table c h count percent",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::split", "eval::case", "eval::if", "command::top", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "six_digits": ["percent"],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"c": "3", "h": "x", "count": 2, "percent": 66.666667},
+      {"c": "3", "h": "y", "count": 1, "percent": 33.333333},
+      {"c": "4", "h": "y", "count": 2, "percent": 100.0}
+    ]
+  },
+  {
+    "name": "top: two lists after by",
+    "query": "| makeresults count=2 | streamstats count as i | eval h=\"x\", c=if(i=1,split(\"p,q\",\",\"),\"p\"), d=if(i=1,split(\"1,1,2\",\",\"),\"1\") | top h by c d | table c d h count percent",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::split", "eval::case", "eval::if", "command::top", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"c": "p", "d": "1", "h": "x", "count": 3, "percent": 100.0},
+      {"c": "p", "d": "2", "h": "x", "count": 1, "percent": 100.0},
+      {"c": "q", "d": "1", "h": "x", "count": 2, "percent": 100.0},
+      {"c": "q", "d": "2", "h": "x", "count": 1, "percent": 100.0}
+    ]
   }
 ]

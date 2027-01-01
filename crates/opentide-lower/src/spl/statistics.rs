@@ -13,7 +13,7 @@ use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
     Term, Why, int,
 };
-use crate::words::{ListKey, MissingKey, OnEmpty, Repeats};
+use crate::words::{DropKeep, ListKey, Maps, MissingKey, OnEmpty, Repeats};
 
 /// The names after `by`, each once, `None` where one is no name.
 // unproved(pending #5244)
@@ -111,7 +111,8 @@ impl Lowering<'_> {
             columns.insert(name, *column);
         }
         // With nothing to read, a count still has a row, and another function
-        // has not.
+        // has not: without `by` and a count, there is a row only where an
+        // aggregate has a value.
         let counts = made.all.iter().any(|a| {
             matches!(
                 crate::form::under(a.draft(), "agg").map(|j| &j.kind),
@@ -119,11 +120,19 @@ impl Lowering<'_> {
             )
         });
         let empty = if counts { OnEmpty::Row } else { OnEmpty::None };
+        let valued = (names.is_empty() && !counts).then(|| {
+            let some = (made.columns.iter())
+                .map(|(n, _)| Predicate::present(Term::field(&own(n), None)));
+            Predicate::some_of(some.collect())
+        });
         let keys = self.keys(names, &table);
         let mut made = made;
         let aggs = std::mem::take(&mut made.all);
         let aggs = aggs.into_iter().map(named).collect();
-        let plan = finished(table.plan.group(keys, aggs, empty), made);
+        let mut plan = finished(table.plan.group(keys, aggs, empty), made);
+        if let Some(valued) = valued {
+            plan = plan.filter(valued);
+        }
         let order = sorted(names);
         Table::of(plan, columns, order)
     }
@@ -283,7 +292,7 @@ impl Lowering<'_> {
         clippy::too_many_lines,
         reason = "the options, the counts and their columns"
     )]
-    // unproved(pending #5244): what `ranked` leaves: the share is of a window whose key is a whole list, where Splunk has each of its values, and nothing is proved of the first rows of each `by`
+    // unproved(pending #5244): what `ranked` leaves: lists, and nothing is proved of the first rows of each `by`
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
@@ -339,6 +348,22 @@ impl Lowering<'_> {
             columns.insert(name, key_column(of));
         }
         let keys: Vec<String> = per.iter().chain(&names).cloned().collect();
+        // A row counts once for each value of each field after `by`, repeated
+        // ones too: such a list is opened into rows before anything is counted.
+        let mut table = table;
+        for name in &per {
+            if self.field(name, &table).list {
+                let one = Column {
+                    list: false,
+                    ..table.column(name)
+                };
+                table = table.with(|plan| {
+                    let column = vec![(own(name), own(name))];
+                    plan.expand(column, DropKeep::Drop, DropKeep::Drop, Maps::One)
+                });
+                table.set(name, one);
+            }
+        }
         let read = |name: &String| Term::field(&own(name), None);
         let hits = || Term::field("$count", None);
         // What a percentage is of are the rows that have every field, however many
