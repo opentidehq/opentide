@@ -40,6 +40,8 @@ use super::meaning::{Asked, Tabled, found, kept_as, test, type_of, value};
 use super::staged::{after_stage, after_stages, covers_stage};
 use super::tree::{Does, Expr, Gives, Parse, Piece, Says, Stage};
 use super::types::Type;
+mod after;
+
 use crate::told::orders::{
     as_often, given, lemma_each_run, lemma_run_back, lemma_run_turned, lemma_same_has,
     lemma_same_len, lemma_same_turned, lemma_turned_back, lemma_turned_same, run_on, turned,
@@ -135,6 +137,9 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         | Does::Reorder
         | Does::Render => true,
         Does::As(_, number) => number is None,
+        // It gives one row of each that are the same, however they come. The columns that it
+        // lists are items, as `project`'s are.
+        Does::Distinct(star, _) => star || (!gives_many(s) && alone(items_each(q, t, s))),
         _ => false,
     }
 }
@@ -726,19 +731,15 @@ proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
 {
 }
 
-/// `extend` and `project` go along where they ask each row alone.
-proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+/// What items make of rows goes along where they ask each row alone.
+proof fn lemma_items_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     requires
         has == (Tabled { may: has.may, ..may }),
         blends(has.may, may.may),
-        commutes(q, has, s),
-        s.is is Extend || s.is is Project,
+        alone(items_each(q, has, s)),
     ensures
-        blends(step(q, has, s).may, step(q, may, s).may),
-        step(q, has, s).given == step(q, may, s).given,
-        step(q, has, s).untold == step(q, may, s).untold,
+        blends(then(has.may, made_rows(q, has, s)), then(may.may, made_rows(q, may, s))),
 {
-    lemma_blends_itself(refused());
     let one = items_each(q, has, s);
     lemma_rows_turn(one);
     assert forall|rows: Seq<Record>| #[trigger]
@@ -757,6 +758,22 @@ proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     assert(made_rows(q, has, s) =~= by_each(one));
     assert(made_rows(q, may, s) =~= by_each(one));
     lemma_then_along(has.may, may.may, by_each(one));
+}
+
+/// `extend` and `project` go along where they ask each row alone.
+proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        commutes(q, has, s),
+        s.is is Extend || s.is is Project,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
+{
+    lemma_blends_itself(refused());
+    lemma_items_along(q, has, may, s);
     lemma_step_makes(q, has, s);
     lemma_step_makes(q, may, s);
 }
@@ -1153,6 +1170,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         Does::Fewer(..) | Does::Rename(_) => lemma_names_along(q, has, may, s),
         Does::Count(name) => lemma_count_along(has, may, name@),
         Does::Sort(_) => lemma_sort_along(q, has, may, s),
+        Does::Distinct(..) => after::lemma_distinct_along(q, has, may, s),
         _ => {},
     }
 }
