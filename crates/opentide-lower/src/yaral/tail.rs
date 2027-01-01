@@ -26,6 +26,8 @@ use opentide_semantics::module as means;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
+#[cfg(verus_keep_ghost)]
+use super::carried::above;
 use super::carried::under;
 #[cfg(verus_keep_ghost)]
 use super::catalogue::meant;
@@ -47,6 +49,7 @@ use super::fits::{located, read_term};
 use super::gathering::repeats_in;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::after::{is_kept_field, listed_of, sorts};
+use super::named::Names;
 #[cfg(verus_keep_ghost)]
 use super::page::{
     dedup_step, first_or_last, is_missing_place, is_the_order, lemma_grows_aside, lemma_limits_on,
@@ -729,36 +732,181 @@ impl Lowering<'_, '_> {
     /// the event's columns under its variable go, and of what `unselect` lists a field of the
     /// event goes by its own name. One step does both, after what `export` writes, and once all
     /// that the query reads is read.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(
+        requires
+            own < self.inputs@.len(),
+        ensures
+            shown_as_one(*self, own as int, at, old(steps)@, final(steps)@),
+    )]
     fn shown_alone(&self, own: usize, at: ByteSpan, steps: &mut Vec<(After, ByteSpan)>) {
+        proof! { reveal_strlit(""); assert(""@ =~= Seq::<char>::empty()); }
         let prefix = under(&self.inputs[own], "");
-        let mut names = BTreeSet::new();
+        let mut names = Names::none();
         // Where the step stands without an `unselect`: before the options' boxes.
-        let mut place = steps
-            .iter()
-            .position(|(step, _)| matches!(step, After::Option(_) | After::Suppression(_)))
-            .unwrap_or(steps.len());
+        let mut place = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                place <= steps@.len(),
+                forall|k: int| 0 <= k < place ==> !is_option_box((#[trigger] steps@[k]).0),
+            invariant_except_break
+                true,
+            ensures
+                place <= steps@.len(),
+                is_first_box(steps@, place as int),
+            decreases steps@.len() - place,
+        ))]
+        while place < steps.len() {
+            if matches!(steps[place].0, After::Option(_) | After::Suppression(_)) {
+                break;
+            }
+            place += 1;
+        }
         let mut span = at;
         let mut i = 0;
+        proof_decl! {
+            let ghost was = steps@;
+            let ghost first = place as int;
+            let ghost shown = prefix@;
+            let ghost mut j: int = 0;
+        }
+        proof! {
+            assert(was.take(0) =~= Seq::empty());
+            assert(was.skip(0) =~= was);
+            assert(others(was.take(0)) + was.skip(0) =~= was);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                0 <= j <= was.len(),
+                shown == prefix@,
+                is_first_box(was, first),
+                i == others(was.take(j)).len(),
+                steps@ == others(was.take(j)) + was.skip(j),
+                match last_unselect(was.take(j)) {
+                    Some((stood, said)) => place == stood && span == said,
+                    None => place == first && span == at && others(was.take(j)) == was.take(j),
+                },
+                place <= i || (last_unselect(was.take(j)) is None && place == first),
+                forall|name: Text| #[trigger] names.has(name) <==> bare_listed(was.take(j), shown, name),
+            decreases was.len() - j,
+        ))]
         while i < steps.len() {
-            let (After::Unselect(listed), said) = &steps[i] else {
+            proof! {
+                assert(steps@[i as int] == was[j]);
+                assert(was.take(j + 1).drop_last() =~= was.take(j));
+                assert(was.take(j + 1).last() == was[j]);
+            }
+            let said = steps[i].1;
+            if let After::Unselect(listed) = &steps[i].0 {
+                let mut k = 0;
+                proof_decl! { let ghost had = names; }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        k <= listed@.len(),
+                        shown == prefix@,
+                        forall|name: Text| #[trigger] names.has(name) <==> had.has(name) || exists|m: int|
+                            0 <= m < k && name == bare((#[trigger] listed@[m])@, shown),
+                    decreases listed@.len() - k,
+                ))]
+                while k < listed.len() {
+                    names.insert(bare_name(listed[k].as_str(), prefix.as_str()));
+                    k += 1;
+                }
+                proof! {
+                    lemma_bare_more(was.take(j), was[j], shown);
+                    assert(was.take(j).push(was[j]) =~= was.take(j + 1));
+                }
+                place = i;
+                span = said;
+                steps.remove(i);
+                proof! {
+                    assert(others(was.take(j + 1)) == others(was.take(j)));
+                    assert(steps@ =~= others(was.take(j + 1)) + was.skip(j + 1));
+                }
+            } else {
+                proof! {
+                    assert(others(was.take(j + 1)) == others(was.take(j)).push(was[j]));
+                    assert(steps@ =~= others(was.take(j + 1)) + was.skip(j + 1));
+                    lemma_bare_more(was.take(j), was[j], shown);
+                    assert(was.take(j).push(was[j]) =~= was.take(j + 1));
+                    if last_unselect(was.take(j)) is None {
+                        assert(others(was.take(j + 1)) =~= was.take(j + 1));
+                    }
+                }
                 i += 1;
-                continue;
-            };
-            let bare = listed
-                .iter()
-                .map(|name| name.strip_prefix(&prefix).unwrap_or(name).to_owned());
-            names.extend(bare);
-            (place, span) = (i, *said);
-            steps.remove(i);
+            }
+            proof! { j = j + 1; }
         }
-        for input in 0..self.inputs.len() {
+        proof! {
+            assert(was.skip(j).len() == 0);
+            assert(was.take(j) =~= was);
+        }
+        let mut input = 0;
+        proof_decl! { let ghost listed = names; let ghost mut unders: Seq<Vec<(String, Term)>> = Seq::empty(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                input <= self.inputs@.len(),
+                own < self.inputs@.len(),
+                unders.len() == input,
+                forall|n: int| 0 <= n < input ==> call_ensures(
+                    Lowering::under_name,
+                    (self, n as usize, at),
+                    #[trigger] unders[n],
+                ),
+                forall|name: Text| #[trigger] names.has(name) <==> listed.has(name)
+                    || named_under(*self, own as int, unders, name),
+            decreases self.inputs@.len() - input,
+        ))]
+        while input < self.inputs.len() {
             let made = under(&self.inputs[input], ROW);
-            let columns = self.under_name(input, at).into_iter().map(|(name, _)| name);
-            names.extend(columns.filter(|name| input == own || *name == made));
+            let columns = self.under_name(input, at);
+            let mut c = 0;
+            proof_decl! { let ghost had = names; }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    c <= columns@.len(),
+                    input < self.inputs@.len(),
+                    made@ == above(self.inputs@[input as int], ROW@),
+                    forall|name: Text| #[trigger] names.has(name) <==> had.has(name) || exists|m: int|
+                        0 <= m < c && (#[trigger] columns@[m]).0@ == name && (input == own || name
+                            == made@),
+                decreases columns@.len() - c,
+            ))]
+            while c < columns.len() {
+                if input == own || columns[c].0.as_str() == made.as_str() {
+                    names.insert(columns[c].0.clone());
+                }
+                c += 1;
+            }
+            proof! {
+                lemma_under_more(*self, own as int, unders, columns);
+                unders = unders.push(columns);
+            }
+            input += 1;
         }
-        let names = names.into_iter().collect();
-        steps.insert(place.min(steps.len()), (After::Unselect(names), span));
+        proof_decl! { let ghost taken = names; }
+        let names = names.listed();
+        let place = if place < steps.len() {
+            place
+        } else {
+            steps.len()
+        };
+        proof_decl! { let ghost all = names; }
+        steps.insert(place, (After::Unselect(names), span));
+        proof! {
+            assert(shown == above(self.inputs@[own as int], Seq::empty()));
+            assert forall|name: Text| #[trigger] is_listed(all@, name) <==> bare_listed(was, shown, name)
+                || named_under(*self, own as int, unders, name) by {
+                assert(taken.has(name) <==> listed.has(name) || named_under(*self, own as int, unders, name));
+                assert(listed.has(name) <==> bare_listed(was, shown, name));
+                assert(taken.has(name) <==> is_listed(all@, name));
+            }
+            assert(steps@ =~= others(was).insert(place as int, (After::Unselect(all), span)));
+            let found = named_under(*self, own as int, unders, Seq::empty());
+            let made = others(was).insert(place as int, (After::Unselect(all), span));
+            assert(found || !found);
+            assert(made.len() >= 0);
+        }
     }
 
     /// Says of each write which of its columns a join has made: after all that
@@ -2025,6 +2173,42 @@ fn add_made(set: &[(String, Term)], made: &[String], joined: &mut Vec<String>) {
     proof! { assert(names_of(set@).take(i as int) =~= names_of(set@)); }
 }
 
+/// A name behind a text that it starts with, or as it is.
+#[verus_spec(r =>
+    ensures
+        r@ == bare(name@, prefix@),
+)]
+fn bare_name(name: &str, prefix: &str) -> String {
+    let n = name.unicode_len();
+    let p = prefix.unicode_len();
+    if p > n {
+        return name.to_owned();
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= p,
+            p <= n,
+            n == name@.len(),
+            p == prefix@.len(),
+            forall|k: int| 0 <= k < i ==> name@[k] == #[trigger] prefix@[k],
+        decreases p - i,
+    ))]
+    while i < p {
+        if name.get_char(i) != prefix.get_char(i) {
+            proof! { assert(!prefix@.is_prefix_of(name@)) by {
+                if prefix@.is_prefix_of(name@) {
+                    assert(name@.subrange(0, p as int)[i as int] == name@[i as int]);
+                }
+            } }
+            return name.to_owned();
+        }
+        i += 1;
+    }
+    proof! { assert(prefix@ =~= name@.subrange(0, p as int)); }
+    name.substring_char(p, n).to_owned()
+}
+
 /// Whether a list has a name.
 #[verus_spec(r =>
     ensures
@@ -2082,6 +2266,198 @@ pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
     exists|columns: Seq<Seq<char>>|
         #[trigger] columns.no_duplicates() && columns.len() == of.len() && forall|k: int|
             0 <= k < of.len() ==> names_column(l, of[k], #[trigger] columns[k])
+}
+
+/// A name behind a prefix that it starts with, or as it is.
+pub(super) open spec fn bare(name: Text, prefix: Text) -> Text {
+    if prefix.is_prefix_of(name) {
+        name.subrange(prefix.len() as int, name.len() as int)
+    } else {
+        name
+    }
+}
+
+/// Whether a step is the box of an option.
+pub(super) open spec fn is_option_box(step: After) -> bool {
+    step is Option || step is Suppression
+}
+
+/// Whether `n` is where the first box of an option stands, or the end.
+pub(super) open spec fn is_first_box(steps: Seq<(After, ByteSpan)>, n: int) -> bool {
+    &&& 0 <= n <= steps.len()
+    &&& forall|k: int| 0 <= k < n ==> !is_option_box((#[trigger] steps[k]).0)
+    &&& n < steps.len() ==> is_option_box(steps[n].0)
+}
+
+/// The steps that are no `unselect`, in order.
+pub(super) open spec fn others(steps: Seq<(After, ByteSpan)>) -> Seq<(After, ByteSpan)>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Seq::empty()
+    } else if steps.last().0 is Unselect {
+        others(steps.drop_last())
+    } else {
+        others(steps.drop_last()).push(steps.last())
+    }
+}
+
+/// How many other steps stand before the last `unselect`, and where that is written.
+pub(super) open spec fn last_unselect(steps: Seq<(After, ByteSpan)>) -> Option<(int, ByteSpan)>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        None
+    } else if steps.last().0 is Unselect {
+        Some((others(steps.drop_last()).len() as int, steps.last().1))
+    } else {
+        last_unselect(steps.drop_last())
+    }
+}
+
+/// Whether an `unselect` of the steps lists a column that goes by this name without `prefix`.
+pub(super) open spec fn bare_listed(steps: Seq<(After, ByteSpan)>, prefix: Text, name: Text) -> bool {
+    exists|k: int| 0 <= k < steps.len() && #[trigger] lists_bare(steps[k].0, prefix, name)
+}
+
+/// Whether a step is an `unselect` that lists a column that goes by this name without `prefix`.
+pub(super) open spec fn lists_bare(step: After, prefix: Text, name: Text) -> bool {
+    step matches After::Unselect(listed) && exists|m: int|
+        0 <= m < listed@.len() && name == bare((#[trigger] listed@[m])@, prefix)
+}
+
+/// Whether `under_name` of an input, whose answers `unders` are, names a column that the one
+/// step takes: any of the own event, and of another input the mark of its rows.
+pub(super) open spec fn named_under(
+    l: Lowering,
+    own: int,
+    unders: Seq<Vec<(String, Term)>>,
+    name: Text,
+) -> bool {
+    exists|i: int, k: int|
+        0 <= i < unders.len() && 0 <= k < unders[i]@.len() && (#[trigger] unders[i]@[k]).0@ == name
+            && (i == own || name == above(l.inputs@[i], ROW@))
+}
+
+/// What the steps are behind `shown_alone`: every other step in order, and one `unselect`
+/// where the last one stood, else before the options' boxes. It names what they listed without
+/// the own event's prefix, each column of the own event and the mark of each other input.
+#[verifier::prophetic]
+pub(super) open spec fn shown_as_one(
+    l: Lowering,
+    own: int,
+    at: ByteSpan,
+    was: Seq<(After, ByteSpan)>,
+    is: Seq<(After, ByteSpan)>,
+) -> bool {
+    exists|place: int, span: ByteSpan, names: Vec<String>, unders: Seq<Vec<(String, Term)>>|
+        #![trigger others(was).insert(place, (After::Unselect(names), span)), named_under(l, own, unders, Seq::empty())]
+        {
+            &&& is == others(was).insert(place, (After::Unselect(names), span))
+            &&& match last_unselect(was) {
+                Some((stood, said)) => place == stood && span == said,
+                None => is_first_box(was, place) && span == at,
+            }
+            &&& unders.len() == l.inputs@.len()
+            &&& forall|n: int| 0 <= n < unders.len() ==> call_ensures(
+                Lowering::under_name,
+                (&l, n as usize, at),
+                #[trigger] unders[n],
+            )
+            &&& forall|name: Text| #[trigger] is_listed(names@, name) <==> bare_listed(
+                was,
+                above(l.inputs@[own], Seq::empty()),
+                name,
+            ) || named_under(l, own, unders, name)
+        }
+}
+
+/// What one step more lists.
+proof fn lemma_bare_more(steps: Seq<(After, ByteSpan)>, more: (After, ByteSpan), prefix: Text)
+    ensures
+        forall|name: Text| #[trigger] bare_listed(steps.push(more), prefix, name) <==> bare_listed(
+            steps,
+            prefix,
+            name,
+        ) || lists_bare(more.0, prefix, name),
+{
+    let all = steps.push(more);
+    assert forall|name: Text| #[trigger] bare_listed(all, prefix, name) implies bare_listed(
+        steps,
+        prefix,
+        name,
+    ) || lists_bare(more.0, prefix, name) by {
+        let k = choose|k: int| 0 <= k < all.len() && #[trigger] lists_bare(all[k].0, prefix, name);
+        if k < steps.len() {
+            assert(steps[k] == all[k]);
+        }
+    }
+    assert forall|name: Text| bare_listed(steps, prefix, name) || lists_bare(more.0, prefix, name)
+        implies #[trigger] bare_listed(all, prefix, name) by {
+        if bare_listed(steps, prefix, name) {
+            let k = choose|k: int| 0 <= k < steps.len() && #[trigger] lists_bare(steps[k].0, prefix, name);
+            assert(all[k] == steps[k]);
+        } else {
+            assert(all[steps.len() as int] == more);
+        }
+    }
+}
+
+/// What the columns of one input more name.
+proof fn lemma_under_more(
+    l: Lowering,
+    own: int,
+    unders: Seq<Vec<(String, Term)>>,
+    more: Vec<(String, Term)>,
+)
+    ensures
+        forall|name: Text| #[trigger] named_under(l, own, unders.push(more), name) <==> named_under(
+            l,
+            own,
+            unders,
+            name,
+        ) || exists|m: int|
+            0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (unders.len() == own || name
+                == above(l.inputs@[unders.len() as int], ROW@)),
+{
+    let all = unders.push(more);
+    let last = unders.len() as int;
+    assert forall|name: Text| #[trigger] named_under(l, own, all, name) implies named_under(
+        l,
+        own,
+        unders,
+        name,
+    ) || exists|m: int|
+        0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (last == own || name == above(
+            l.inputs@[last],
+            ROW@,
+        )) by {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < all[i]@.len() && (#[trigger] all[i]@[k]).0@ == name && (i
+                == own || name == above(l.inputs@[i], ROW@));
+        if i < last {
+            assert(unders[i] == all[i]);
+        } else {
+            assert(more@[k].0@ == name);
+        }
+    }
+    assert forall|name: Text| named_under(l, own, unders, name) || (exists|m: int|
+        0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (last == own || name == above(
+            l.inputs@[last],
+            ROW@,
+        ))) implies #[trigger] named_under(l, own, all, name) by {
+        if named_under(l, own, unders, name) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < unders.len() && 0 <= k < unders[i]@.len() && (#[trigger] unders[i]@[k]).0@
+                    == name && (i == own || name == above(l.inputs@[i], ROW@));
+            assert(all[i] == unders[i]);
+        } else {
+            let m = choose|m: int|
+                0 <= m < more@.len() && (#[trigger] more@[m]).0@ == name && (last == own || name
+                    == above(l.inputs@[last], ROW@));
+            assert(all[last]@[m] == more@[m]);
+        }
+    }
 }
 
 /// Whether `held` is an answer to whether a listed part is shown whole: of a field it is read
