@@ -35,11 +35,6 @@ use crate::made::nodes::is_node;
 use crate::made::{each_pair, says_plan, says_term};
 use crate::told::windowed::{lemma_map_rows, reads_row, reads_rows, row_with, values_of};
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- the columns that are split ----

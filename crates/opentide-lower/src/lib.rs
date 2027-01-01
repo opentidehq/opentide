@@ -11,6 +11,17 @@
 // Verus reads its specification of `f64::to_bits`; a normal build, nothing.
 use opentide_spec as _;
 
+/// Tells a proof the letters of some string literals.
+// It stands before the modules, since a macro is seen only after it. Verus compiles the crate a
+// second time with the proofs erased, and nothing uses it there.
+#[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
+macro_rules! letters {
+    ($($name:literal)*) => {
+        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
+    };
+}
+
 pub mod alert;
 pub mod called;
 pub mod cast;
