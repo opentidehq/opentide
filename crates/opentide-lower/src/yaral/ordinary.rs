@@ -317,8 +317,12 @@ pub(super) proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, 
                 assert(less.values.contains_key(x));
                 let k = choose|k: int|
                     0 <= k < n - 1 && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                        && less.values[x] == own_value(ctx, v, b, cols[k]) && less.typed.contains_key(x)
-                        && less.typed[x] == type_by(ctx, only(v, b), cols[k]);
+                        && less.values[x] == own_value(ctx, v, b, cols[k])
+                        && less.typed.contains_key(x) && less.typed[x] == type_by(
+                        ctx,
+                        only(v, b),
+                        cols[k],
+                    );
                 assert(all.values[x] == own_value(ctx, v, b, cols[k]));
             }
         }
@@ -454,8 +458,7 @@ pub(super) open spec fn zero_told(ctx: Ctx, v: Text, f: Fed, g: int, y: Text) ->
 
 /// Whether each variable that has something in `p` has one of its source's events and copies.
 pub(super) open spec fn is_choice(ctx: Ctx, p: Picks) -> bool {
-    forall|v: Text| #[trigger]
-        p.dom().contains(v) ==> options_of(ctx, any_row())(v).contains(p[v])
+    forall|v: Text| #[trigger] p.dom().contains(v) ==> options_of(ctx, any_row())(v).contains(p[v])
 }
 
 /// What lists have together is what one of them has.
@@ -534,12 +537,7 @@ pub(super) proof fn lemma_options_wider(
 }
 
 /// So each way to give every variable one of them is a choice.
-proof fn lemma_picked_choice(
-    ctx: Ctx,
-    vars: Seq<Text>,
-    keep: spec_fn(Text, Source) -> bool,
-    k: int,
-)
+proof fn lemma_picked_choice(ctx: Ctx, vars: Seq<Text>, keep: spec_fn(Text, Source) -> bool, k: int)
     requires
         0 <= k < all_picks(vars, options_of(ctx, keep)).len(),
     ensures

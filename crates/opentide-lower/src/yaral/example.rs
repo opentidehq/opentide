@@ -183,7 +183,9 @@ spec fn is_left_asked<'a, 's, 'p>(
     )
     // What is asked of the filters of the zero values of `match`, of the query and of the events.
     &&& zeros_plain(ctx)
-    &&& zeros_typed(ctx)
+    &&& zeros_typed(
+        ctx,
+    )
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
     &&& !second(ctx.base.env, "yaral:same_event"@)

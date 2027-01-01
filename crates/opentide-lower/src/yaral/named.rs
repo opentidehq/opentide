@@ -408,8 +408,8 @@ pub open spec fn first<V>(all: Seq<(String, V)>, name: Seq<char>) -> Option<V>
 pub(super) proof fn lemma_at_there<V>(of: Named<V>, name: Seq<char>)
     ensures
         of.at(name) matches Some(v) ==> exists|k: int|
-            0 <= k < of.entries().len() && (#[trigger] of.entries()[k]).1 == v
-                && of.entries()[k].0@ == name,
+            0 <= k < of.entries().len() && (#[trigger] of.entries()[k]).1 == v && of.entries()[k].0@
+                == name,
 {
     lemma_first_there(of.all@, name);
     if let Some(v) = of.at(name) {

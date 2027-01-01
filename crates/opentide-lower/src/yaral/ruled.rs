@@ -1632,21 +1632,7 @@ proof fn lemma_ends_read<'a, 's, 'p>(
         }
         lemma_told_apart(of, made, steps, parts, f, ctx, w, asked, window, lines, join);
     }
-    lemma_grouped_rows(
-        asked,
-        window,
-        parts,
-        g,
-        f,
-        ctx,
-        w,
-        at,
-        of,
-        made,
-        steps,
-        lines,
-        join,
-    );
+    lemma_grouped_rows(asked, window, parts, g, f, ctx, w, at, of, made, steps, lines, join);
     assert(of.bounds->0 == (first, window.kind, window.seconds as int));
     lemma_rows_read_all(
         Lowering { rows: false, ..made.first },

@@ -133,13 +133,16 @@ pub(super) open spec fn of_window(name: Text) -> bool {
 }
 
 /// The joined row has under each input's names what the input's row has.
-pub(super) open spec fn carries_inputs(l: Lowering, here: Scope, rows: spec_fn(int) -> Scope) -> bool {
+pub(super) open spec fn carries_inputs(
+    l: Lowering,
+    here: Scope,
+    rows: spec_fn(int) -> Scope,
+) -> bool {
     forall|i: int, name: Text|
         #![trigger carried_name(l, i, name), is_carried(l.inputs@[i], name)]
         0 <= i < l.inputs@.len() && is_carried(l.inputs@[i], name) && !of_placeholder(name)
-            && !of_window(name) ==> one(
-            column(Value::Map(here.row), carried_name(l, i, name)),
-        ) == one(column(Value::Map(rows(i).row), name))
+            && !of_window(name) ==> one(column(Value::Map(here.row), carried_name(l, i, name)))
+            == one(column(Value::Map(rows(i).row), name))
 }
 
 /// A column that the joined row has under another name.
@@ -175,26 +178,14 @@ proof fn lemma_input_column(
         is_carried(l.inputs@[i], name),
         !of_placeholder(name),
         !of_window(name),
-        gives(
-            w,
-            read_term(l, i, name, Ctx::Below(i as usize)),
-            rows(i),
-            v,
-        ),
+        gives(w, read_term(l, i, name, Ctx::Below(i as usize)), rows(i), v),
     ensures
         gives(w, read_term(l, i, name, Ctx::Above), here, v),
 {
     assert(one(column(Value::Map(here.row), carried_name(l, i, name))) == one(
         column(Value::Map(rows(i).row), name),
     ));
-    lemma_gives_above(
-        w,
-        name,
-        carried_name(l, i, name),
-        rows(i),
-        here,
-        v,
-    );
+    lemma_gives_above(w, name, carried_name(l, i, name), rows(i), here, v);
 }
 
 /// Each input fits.
@@ -239,9 +230,10 @@ proof fn lemma_above_paths(
             lemma_same_whole(own, q, path);
             assert(path_value(own, path, all, steps) == path_value(q, path, all, steps));
             let name = super::spelled::read_name(steps, all);
-            if super::fits::plain(l, path) && has(l.inputs@[i], name) && !(super::fits::names_itself(
-                l.inputs@[i].source,
-            ) && super::spelled::own_name(super::spelled::written_as(steps)) is Some) {
+            if super::fits::plain(l, path) && has(l.inputs@[i], name) && !(
+            super::fits::names_itself(l.inputs@[i].source) && super::spelled::own_name(
+                super::spelled::written_as(steps),
+            ) is Some) {
                 lemma_input_column(l, w, here, rows, i, name, path_value(q, path, all, steps));
             }
         }
@@ -262,8 +254,7 @@ proof fn lemma_above_stages(
     ensures
         fits_stages(l, Ctx::Above, q, w, here),
 {
-    assert forall|path: WrittenPath| #[trigger]
-        stage_fits(l, Ctx::Above, q, w, here, path) by {
+    assert forall|path: WrittenPath| #[trigger] stage_fits(l, Ctx::Above, q, w, here, path) by {
         lemma_input_named(l, path.of@);
         if let Some((i, steps)) = super::fits::located(l, path) {
             assert(input_of(l, path.of@) == Some(i));
@@ -459,7 +450,9 @@ proof fn lemma_own_group(l: Lowering, q: Asked, own: Asked, call: Call, i: int)
                 },
         );
     assert(lists(own) =~= lists(q)) by {
-        assert forall|k: int| 0 <= k < call.args@.len() implies #[trigger] lists(own)[k] == lists(q)[k] by {
+        assert forall|k: int| 0 <= k < call.args@.len() implies #[trigger] lists(own)[k] == lists(
+            q,
+        )[k] by {
             assert(call.args@[k].name is None);
             assert(whole(own, path_at(call, k)) == whole(q, path_at(call, k)));
         }
@@ -566,7 +559,8 @@ pub(super) open spec fn inputs_given(
     &&& vars.no_duplicates()
     &&& forall|a: int| 0 <= a < len ==> (#[trigger] chain[a]).0 < len
     &&& forall|a: int, b: int|
-        0 <= a < len && 0 <= b < len && a != b ==> (#[trigger] chain[a]).0 != (#[trigger] chain[b]).0
+        0 <= a < len && 0 <= b < len && a != b ==> (#[trigger] chain[a]).0 != (
+        #[trigger] chain[b]).0
     &&& forall|a: int| 0 <= a < len ==> #[trigger] place_given(m, ctx, chain, vars, feds, w, a)
 }
 
@@ -592,8 +586,8 @@ pub(super) open spec fn place_given(
 
 /// A row that a join takes of the input at a place is a row of that input, as its columns say.
 pub(super) open spec fn taken(feds: Seq<Fed>, own: spec_fn(int, Tuple, Bound) -> bool) -> bool {
-    forall|a: int, u: Tuple, b: Bound|
-        #[trigger] own(a, u, b) ==> exists|low: Tuple, under: Record|
+    forall|a: int, u: Tuple, b: Bound| #[trigger]
+        own(a, u, b) ==> exists|low: Tuple, under: Record|
             #![trigger row_is(feds[a].reads, low, b), carried_row(feds[a].reads.input, feds[a].names, under, u.row)]
             row_is(feds[a].reads, low, b) && carried_row(
                 feds[a].reads.input,
@@ -621,7 +615,13 @@ spec fn fitted(
     at: Scope,
 ) -> bool {
     let i = chain[a].0 as int;
-    &&& fits(m.l, Ctx::Below(i as usize), own_ask(ctx, vars[a], p[vars[a]], cols_of(m, i), feds[a].reads.bound.len() as int), w, at)
+    &&& fits(
+        m.l,
+        Ctx::Below(i as usize),
+        own_ask(ctx, vars[a], p[vars[a]], cols_of(m, i), feds[a].reads.bound.len() as int),
+        w,
+        at,
+    )
     &&& forall|name: Text|
         #![trigger is_carried(m.l.inputs@[i], name)]
         is_carried(m.l.inputs@[i], name) && !of_placeholder(name) && !of_window(name) ==> one(
@@ -660,10 +660,9 @@ proof fn lemma_fitted(
     let (low, under) = choose|low: Tuple, under: Record|
         #![trigger row_is(r, low, b), carried_row(r.input, feds[a].names, under, u.row)]
         row_is(r, low, b) && carried_row(r.input, feds[a].names, under, u.row) && forall|name: Text|
-            !of_placeholder(name) && !of_window(name) ==> #[trigger] column(
-                Value::Map(under),
-                name,
-            ) == column(Value::Map(low.row), name);
+
+            !of_placeholder(name) && !of_window(name) ==> #[trigger] column(Value::Map(under), name)
+                == column(Value::Map(low.row), name);
     let bare = choose|bare: Tuple| #[trigger]
         bare_row(r, bare, b) && low == (Tuple {
             row: opentide_semantics::value::over(bare.row, pairs_with(r.bound, (r.values)(b))),
@@ -673,7 +672,13 @@ proof fn lemma_fitted(
     let at = row_at(r, bare, b, n);
     assert(pairs_with(r.bound, (r.values)(b)).take(n) =~= pairs_with(r.bound, (r.values)(b)));
     assert(at.row == low.row);
-    assert(fits(m.l, Ctx::Below(i as usize), own_ask(ctx, vars[a], b, cols_of(m, i), n), r.world, at));
+    assert(fits(
+        m.l,
+        Ctx::Below(i as usize),
+        own_ask(ctx, vars[a], b, cols_of(m, i), n),
+        r.world,
+        at,
+    ));
     let input = m.l.inputs@[i];
     assert forall|name: Text|
         #![trigger is_carried(input, name)]
@@ -750,7 +755,13 @@ pub(super) proof fn lemma_members_above(
     let rows = lemma_joint_rows(inputs_at(l, chain), vars, own, len, t, p);
     let place = |i: int| choose|a: int| 0 <= a < len && (#[trigger] chain[a]).0 == i;
     let owns = |i: int|
-        own_ask(ctx, vars[place(i)], p[vars[place(i)]], cols_of(m, i), feds[place(i)].reads.bound.len() as int);
+        own_ask(
+            ctx,
+            vars[place(i)],
+            p[vars[place(i)]],
+            cols_of(m, i),
+            feds[place(i)].reads.bound.len() as int,
+        );
     let ats = |i: int|
         choose|at: Scope| #[trigger] fitted(m, ctx, vars, feds, w, t, p, chain, place(i), at);
     assert(l.inputs.len() == l.inputs@.len());
@@ -782,9 +793,8 @@ pub(super) proof fn lemma_members_above(
     assert forall|i: int, name: Text|
         #![trigger carried_name(l, i, name), is_carried(l.inputs@[i], name)]
         0 <= i < l.inputs@.len() && is_carried(l.inputs@[i], name) && !of_placeholder(name)
-            && !of_window(name) implies one(
-        column(Value::Map(here.row), carried_name(l, i, name)),
-    ) == one(column(Value::Map(ats(i).row), name)) by {
+            && !of_window(name) implies one(column(Value::Map(here.row), carried_name(l, i, name)))
+        == one(column(Value::Map(ats(i).row), name)) by {
         assert(input_fits(l, q, owns(i), w, here, ats(i), i));
         assert(carried_name(l, i, name) == above(l.inputs@[i], name));
     }
@@ -871,10 +881,8 @@ proof fn lemma_paned_taken(feds: Seq<Fed>, panes: Seq<Option<Lie>>, start: int)
             under,
             u.row,
         ) && forall|name: Text|
-            !of_placeholder(name) && !of_window(name) ==> #[trigger] column(
-                Value::Map(under),
-                name,
-            ) == column(Value::Map(low.row), name) by {
+            !of_placeholder(name) && !of_window(name) ==> #[trigger] column(Value::Map(under), name)
+                == column(Value::Map(low.row), name) by {
         assert(paned_row(feds[a], panes[a], start, u, b));
         let f = feds[a];
         let low = choose|low: Tuple| #[trigger]
@@ -925,10 +933,8 @@ pub(super) proof fn lemma_matched_fit(
     };
     let own = one_pane(feds, panes, start);
     let all = all_panes(feds, panes);
-    let t = choose|t: Tuple| t.row == here.row && #[trigger] own_in(ctx, vars, feds, panes)(span)(
-        t,
-        mem,
-    );
+    let t = choose|t: Tuple|
+        t.row == here.row && #[trigger] own_in(ctx, vars, feds, panes)(span)(t, mem);
     assert(joint(vars, own, vars.len() as int)(t, mem.picks) && mem == member_of(ctx, mem.picks));
     let inputs = inputs_at(m.l, chain);
     assert forall|i: int, u: Tuple, b: Bound, name: Text|
