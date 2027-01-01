@@ -84,6 +84,7 @@ pub open spec fn vendors(e: Env) -> bool {
 
 /// What an engine estimates for a count is a number. No page says how far off an estimate of
 /// the different values of a field may be (functions-count), so nothing else is taken of it.
+#[verifier::opaque]
 pub open spec fn estimates_counts(e: Env) -> bool {
     forall|site: Site, n: int| #[trigger]
         (e.estimates)(site, Value::Int(n)) is Int || (e.estimates)(site, Value::Int(n)) is Real
@@ -169,6 +170,9 @@ pub proof fn lemma_answering(m: Module)
         }
     }
     assert(admits(m, e));
+    assert(estimates_counts(e)) by {
+        reveal(estimates_counts);
+    }
     assert(vendors(e));
 }
 
