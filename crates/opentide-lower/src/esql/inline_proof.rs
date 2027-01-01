@@ -37,9 +37,13 @@ use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{covers_stats, quiet_keys};
 use super::value::doubled;
 use crate::told::applied::{lemma_staying_dropped, less};
+use crate::told::groups::each::beside::lemma_told_turned;
 use crate::told::groups::each::beside::{is_beside, is_of_groups};
 use crate::told::groups::each::is_told;
+use crate::told::groups::each::{is_exactly, pairs_of, read_of};
 use crate::told::groups::{counted, has_key, is_grouped, keys_by};
+use crate::told::groups::{in_a_group, rises};
+use crate::told::orders::lemma_turned_back;
 use crate::told::rows::set_on;
 use crate::told::rows::stands;
 use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
@@ -687,6 +691,387 @@ pub(super) proof fn lemma_window_tidy(
         ) by {
             lemma_doubled_one(named[k], name);
         }
+    }
+}
+
+/// What an aggregate says of some rows it says of others that it reads alike, each under a
+/// number of its own.
+pub(super) proof fn lemma_renamed_told(
+    e: Env,
+    a: means::Aggregate,
+    rows: Table,
+    next: Table,
+    ids: Seq<int>,
+    p: Seq<int>,
+    value: Option<spec_fn(Record) -> Value>,
+    v: Value,
+)
+    requires
+        value matches Some(read) ==> forall|n: int|
+            0 <= n < ids.len() ==> read(next[#[trigger] ids[n]].row) == read(rows[p[ids[n]]].row),
+        is_told(e, a, rows, ids.map_values(|k: int| p[k]), value, v),
+    ensures
+        is_told(e, a, next, ids, value, v),
+{
+    let old_ids = ids.map_values(|k: int| p[k]);
+    let exact = choose|exact: Value| #[trigger]
+        is_exactly(e, a, rows, old_ids, value, exact) && (v == exact || (a.estimate is Some
+            && exists|site: Site| v == #[trigger] (e.estimates)(site, exact)));
+    if let Some(read) = value {
+        assert(pairs_of(rows, old_ids, read) =~= pairs_of(next, ids, read));
+        lemma_renamed_read(a.each, rows, next, ids, p, read);
+    }
+    assert(is_exactly(e, a, next, ids, value, exact));
+}
+
+proof fn lemma_renamed_read(
+    each: bool,
+    rows: Table,
+    next: Table,
+    ids: Seq<int>,
+    p: Seq<int>,
+    read: spec_fn(Record) -> Value,
+)
+    requires
+        forall|n: int|
+            0 <= n < ids.len() ==> read(next[#[trigger] ids[n]].row) == read(rows[p[ids[n]]].row),
+    ensures
+        read_of(each, rows, ids.map_values(|k: int| p[k]), read) == read_of(each, next, ids, read),
+    decreases ids.len(),
+{
+    let old_ids = ids.map_values(|k: int| p[k]);
+    if ids.len() > 0 {
+        let less = ids.drop_last();
+        assert forall|n: int| 0 <= n < less.len() implies read(next[#[trigger] less[n]].row)
+            == read(rows[p[less[n]]].row) by {
+            assert(less[n] == ids[n]);
+        }
+        lemma_renamed_read(each, rows, next, less, p, read);
+        assert(old_ids.drop_last() =~= less.map_values(|k: int| p[k]));
+        assert(old_ids.last() == p[ids[ids.len() - 1]]);
+    }
+}
+
+/// What one more is put to holds what it did, and that one.
+proof fn lemma_pushed(of: Seq<int>, last: int, x: int)
+    ensures
+        of.push(last).contains(x) <==> of.contains(x) || x == last,
+{
+    let more = of.push(last);
+    if more.contains(x) {
+        let at = choose|at: int| 0 <= at < more.len() && more[at] == x;
+        if at < of.len() {
+            assert(of[at] == x);
+        }
+    }
+    if of.contains(x) {
+        let at = choose|at: int| 0 <= at < of.len() && of[at] == x;
+        assert(more[at] == x);
+    }
+    assert(more[of.len() as int] == last);
+}
+
+/// Some of the numbers that go up go up too.
+proof fn lemma_kept(of: Seq<int>, has: spec_fn(int) -> bool)
+    requires
+        rises(of),
+    ensures
+        rises(of.filter(has)),
+        forall|x: int| #[trigger] of.filter(has).contains(x) <==> of.contains(x) && has(x),
+    decreases of.len(),
+{
+    reveal_with_fuel(Seq::filter, 1);
+    if of.len() > 0 {
+        let less = of.drop_last();
+        let last = of.last();
+        assert(rises(less)) by {
+            assert forall|i: int, j: int| 0 <= i < j < less.len() implies #[trigger] less[i]
+                < #[trigger] less[j] by {
+                assert(of[i] < of[j]);
+            }
+        }
+        lemma_kept(less, has);
+        let few = less.filter(has);
+        assert(of =~= less.push(last));
+        assert forall|n: int| 0 <= n < few.len() implies #[trigger] few[n] < last by {
+            assert(few.contains(few[n]));
+            assert(less.contains(few[n]));
+            let at = choose|at: int| 0 <= at < less.len() && less[at] == few[n];
+            assert(of[at] < of[of.len() - 1]);
+        }
+        let all = of.filter(has);
+        assert(all =~= if has(last) {
+            few.push(last)
+        } else {
+            few
+        });
+        assert forall|x: int| #[trigger] all.contains(x) <==> of.contains(x) && has(x) by {
+            assert(of.contains(x) <==> less.contains(x) || x == last) by {
+                lemma_pushed(less, last, x);
+            }
+            assert(few.contains(x) <==> less.contains(x) && has(x));
+            if has(last) {
+                lemma_pushed(few, last, x);
+            }
+        }
+    } else {
+        assert(of.filter(has) =~= Seq::<int>::empty());
+    }
+}
+
+/// The groups of some rows are those of the rows put in another order, each of which reads
+/// like the one it was: with the same keys, each row in the groups it was in, and each
+/// aggregate says of a group what it said.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_window_carried(
+    e: Env,
+    rows: Table,
+    next: Table,
+    p: Seq<int>,
+    keys: spec_fn(Record) -> Seq<Seq<Value>>,
+    groups: Seq<Group>,
+) -> (r: Seq<Group>)
+    requires
+        is_order(p, rows.len()),
+        next.len() == rows.len(),
+        forall|k: int|
+            0 <= k < next.len() ==> keys((#[trigger] next[k]).row) == keys(rows[p[k]].row),
+        is_grouped(rows, keys, groups),
+    ensures
+        is_grouped(next, keys, r),
+        r.len() == groups.len(),
+        forall|g: int|
+            0 <= g < r.len() ==> as_keys((#[trigger] r[g]).values) == as_keys(groups[g].values),
+        forall|g: int, k: int|
+            0 <= g < r.len() ==> (#[trigger] r[g].rows.contains(k) <==> 0 <= k < next.len()
+                && groups[g].rows.contains(p[k])),
+        forall|
+            g: int,
+            a: means::Aggregate,
+            value: Option<spec_fn(Record) -> Value>,
+            only: Option<spec_fn(Record) -> bool>,
+            v: Value,
+        |
+            #![trigger is_told(e, a, next, counted(next, r[g].rows, only), value, v)]
+            0 <= g < r.len() && (value matches Some(read) ==> forall|k: int|
+                0 <= k < next.len() ==> read((#[trigger] next[k]).row) == read(rows[p[k]].row)) && (
+            only matches Some(says) ==> forall|k: int|
+                0 <= k < next.len() ==> says((#[trigger] next[k]).row) == says(rows[p[k]].row))
+                && is_told(e, a, rows, counted(rows, groups[g].rows, only), value, v) ==> is_told(
+                e,
+                a,
+                next,
+                counted(next, r[g].rows, only),
+                value,
+                v,
+            ),
+{
+    let n = rows.len();
+    let all = Seq::new(n, |k: int| k);
+    assert(rises(all));
+    let undo = lemma_turned_back(all, p);
+    assert forall|j: int| 0 <= j < n implies #[trigger] p[undo[j]] == j by {
+        assert(crate::told::orders::turned(crate::told::orders::turned(all, p), undo)[j] == all[j]);
+    }
+    let has = |g: int| |k: int| groups[g].rows.contains(p[k]);
+    let mine = |g: int| all.filter(has(g));
+    assert forall|g: int| 0 <= g < groups.len() implies rises(#[trigger] mine(g)) && mine(g).len()
+        > 0 && (forall|k: int| #[trigger]
+        mine(g).contains(k) <==> 0 <= k < n && groups[g].rows.contains(p[k])) && keys(
+        next[mine(g)[0]].row,
+    ).len() >= 0 by {
+        lemma_kept(all, has(g));
+        assert forall|k: int| #[trigger]
+            mine(g).contains(k) <==> 0 <= k < n && groups[g].rows.contains(p[k]) by {
+            if 0 <= k < n {
+                assert(all[k] == k);
+            }
+        }
+        assert(groups[g].rows.len() > 0);
+        let j = groups[g].rows[0];
+        assert(groups[g].rows.contains(j));
+        assert(0 <= j < n);
+        assert(mine(g).contains(undo[j]));
+    }
+    let picked = |g: int|
+        choose|w: Seq<Value>|
+            #![trigger as_keys(w)]
+            keys(next[mine(g)[0]].row).contains(w) && as_keys(w) == as_keys(groups[g].values);
+    let r = Seq::new(groups.len(), |g: int| Group { values: picked(g), rows: mine(g) });
+    assert forall|g: int| 0 <= g < groups.len() implies keys(next[mine(g)[0]].row).contains(
+        #[trigger] picked(g),
+    ) && as_keys(picked(g)) == as_keys(groups[g].values) by {
+        let m = mine(g)[0];
+        assert(mine(g).contains(m));
+        assert(groups[g].rows.contains(p[m]));
+        assert(has_key(keys(rows[p[m]].row), groups[g].values));
+        let of = keys(next[m].row);
+        let at = choose|at: int|
+            0 <= at < of.len() && as_keys(#[trigger] of[at]) == as_keys(groups[g].values);
+        assert(of.contains(of[at]));
+    }
+    assert(is_grouped(next, keys, r)) by {
+        assert forall|g: int, h: int| 0 <= g < h < r.len() implies as_keys((#[trigger] r[g]).values)
+            != as_keys((#[trigger] r[h]).values) by {
+            assert(as_keys(groups[g].values) != as_keys(groups[h].values));
+        }
+        assert forall|g: int, i: int| 0 <= g < r.len() implies (#[trigger] r[g].rows.contains(i)
+            <==> 0 <= i < next.len() && has_key(keys(next[i].row), r[g].values)) by {
+            assert(mine(g).contains(i) <==> 0 <= i < n && groups[g].rows.contains(p[i]));
+            if 0 <= i < n {
+                assert(groups[g].rows.contains(p[i]) <==> has_key(
+                    keys(rows[p[i]].row),
+                    groups[g].values,
+                ));
+            }
+        }
+        assert forall|i: int, k: int|
+            0 <= i < next.len() && 0 <= k < keys(next[i].row).len() implies in_a_group(
+            r,
+            #[trigger] keys(next[i].row)[k],
+        ) by {
+            assert(in_a_group(groups, keys(rows[p[i]].row)[k]));
+            let g = choose|g: int|
+                0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(
+                    keys(next[i].row)[k],
+                );
+            assert(as_keys(r[g].values) == as_keys(groups[g].values));
+        }
+        assert forall|g: int| 0 <= g < r.len() implies keys(
+            next[(#[trigger] r[g]).rows[0]].row,
+        ).contains(r[g].values) by {
+            assert(r[g].values == picked(g));
+        }
+    }
+    assert forall|g: int, k: int| 0 <= g < r.len() implies (#[trigger] r[g].rows.contains(k) <==> 0
+        <= k < next.len() && groups[g].rows.contains(p[k])) by {
+        assert(mine(g).contains(k) <==> 0 <= k < n && groups[g].rows.contains(p[k]));
+    }
+    assert forall|
+        g: int,
+        a: means::Aggregate,
+        value: Option<spec_fn(Record) -> Value>,
+        only: Option<spec_fn(Record) -> bool>,
+        v: Value,
+    |
+        #![trigger is_told(e, a, next, counted(next, r[g].rows, only), value, v)]
+        0 <= g < r.len() && (value matches Some(read) ==> forall|k: int|
+            0 <= k < next.len() ==> read((#[trigger] next[k]).row) == read(rows[p[k]].row)) && (
+        only matches Some(says) ==> forall|k: int|
+            0 <= k < next.len() ==> says((#[trigger] next[k]).row) == says(rows[p[k]].row))
+            && is_told(e, a, rows, counted(rows, groups[g].rows, only), value, v) implies is_told(
+        e,
+        a,
+        next,
+        counted(next, r[g].rows, only),
+        value,
+        v,
+    ) by {
+        let old_ids = counted(rows, groups[g].rows, only);
+        let ids = counted(next, mine(g), only);
+        assert(mine(g) == r[g].rows);
+        let was = match only {
+            None => |i: int| true,
+            Some(says) => |i: int| says(rows[i].row),
+        };
+        let is = match only {
+            None => |i: int| true,
+            Some(says) => |i: int| says(next[i].row),
+        };
+        assert(rises(groups[g].rows));
+        lemma_kept(groups[g].rows, was);
+        lemma_kept(mine(g), is);
+        assert(old_ids =~= groups[g].rows.filter(was)) by {
+            if only is None {
+                lemma_all_kept(groups[g].rows, was);
+            }
+        }
+        assert(ids =~= mine(g).filter(is)) by {
+            if only is None {
+                lemma_all_kept(mine(g), is);
+            }
+        }
+        let moved = ids.map_values(|k: int| p[k]);
+        assert forall|k: int| 0 <= k < ids.len() implies 0 <= #[trigger] ids[k] < n by {
+            assert(ids.contains(ids[k]));
+            assert(mine(g).contains(ids[k]));
+        }
+        assert(moved.no_duplicates()) by {
+            assert forall|i: int, j: int|
+                0 <= i < moved.len() && 0 <= j < moved.len() && i != j implies moved[i]
+                != moved[j] by {
+                if i < j {
+                    assert(ids[i] < ids[j]);
+                } else {
+                    assert(ids[j] < ids[i]);
+                }
+                assert(p[ids[i]] != p[ids[j]]) by {
+                    if ids[i] < ids[j] {
+                        assert(p[ids[i]] != p[ids[j]]);
+                    } else {
+                        assert(p[ids[j]] != p[ids[i]]);
+                    }
+                }
+            }
+        }
+        assert(old_ids.no_duplicates()) by {
+            assert forall|i: int, j: int|
+                0 <= i < old_ids.len() && 0 <= j < old_ids.len() && i != j implies old_ids[i]
+                != old_ids[j] by {
+                if i < j {
+                    assert(old_ids[i] < old_ids[j]);
+                } else {
+                    assert(old_ids[j] < old_ids[i]);
+                }
+            }
+        }
+        assert forall|j: int| #[trigger] old_ids.contains(j) <==> moved.contains(j) by {
+            if old_ids.contains(j) {
+                assert(groups[g].rows.contains(j) && was(j));
+                let k = undo[j];
+                assert(0 <= j < n);
+                assert(p[k] == j);
+                assert(mine(g).contains(k));
+                assert(ids.contains(k));
+                let at = choose|at: int| 0 <= at < ids.len() && ids[at] == k;
+                assert(moved[at] == j);
+            }
+            if moved.contains(j) {
+                let at = choose|at: int| 0 <= at < moved.len() && moved[at] == j;
+                let k = ids[at];
+                assert(ids.contains(k));
+                assert(mine(g).contains(k) && is(k));
+                assert(groups[g].rows.contains(j));
+                assert(was(j));
+            }
+        }
+        lemma_told_turned(e, a, rows, old_ids, moved, value, v);
+        if let Some(read) = value {
+            assert forall|k: int| 0 <= k < ids.len() implies read(next[#[trigger] ids[k]].row)
+                == read(rows[p[ids[k]]].row) by {
+                assert(0 <= ids[k] < n);
+            }
+        }
+        lemma_renamed_told(e, a, rows, next, ids, p, value, v);
+    }
+    r
+}
+
+/// Where each is kept, all are.
+proof fn lemma_all_kept(of: Seq<int>, has: spec_fn(int) -> bool)
+    requires
+        forall|x: int| #[trigger] has(x),
+    ensures
+        of.filter(has) == of,
+    decreases of.len(),
+{
+    reveal_with_fuel(Seq::filter, 1);
+    if of.len() > 0 {
+        lemma_all_kept(of.drop_last(), has);
+        assert(has(of.last()));
+        assert(of.filter(has) =~= of);
+    } else {
+        assert(of.filter(has) =~= of);
     }
 }
 
