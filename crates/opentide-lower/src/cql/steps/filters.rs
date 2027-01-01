@@ -40,7 +40,7 @@ use super::super::meaning::captures::named_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, Layout, field, holds};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::boxes::any_events;
+use super::super::stages::read::boxes::all_box;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::writable;
 #[cfg(verus_keep_ghost)]
@@ -128,7 +128,7 @@ impl Lowerer<'_> {
                         of,
                     )
                 } else {
-                    flow::behind(old(flow).may(), any_events())
+                    flow::behind(old(flow).may(), all_box("filter"@))
                 }
             }),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
