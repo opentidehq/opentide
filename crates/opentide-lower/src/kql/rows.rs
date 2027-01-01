@@ -22,8 +22,8 @@ use super::convert::numbered;
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    Rowed, asks, by_box, by_row, either, expressed, filled, given_as, own_constant, passed_on,
-    row_for, row_of as kql_row, row_outcome, rowed,
+    Rowed, asks, by_box, by_row, either, expressed, filled, given_as, own_constant, row_for,
+    row_of as kql_row, row_outcome, rowed,
 };
 use super::own::is_kept;
 #[cfg(verus_keep_ghost)]
@@ -100,10 +100,12 @@ pub(super) open spec fn is_row(found: Option<&Row>, of: Option<Rowed>) -> bool {
     }
 }
 
-/// Whether a term is one that a box may have as an argument, and comes to what
-/// the query's part does wherever that is asked.
+/// Whether each is a term that a box may have as an argument, and none is a test: a box that
+/// stands for a row is asked of what the query's arguments come to, and of nothing else.
 pub(super) open spec fn suits_box(given: Seq<Given>) -> bool {
-    forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal())
+    forall|i: int|
+        0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal())
+            && given[i].test is None
 }
 
 /// Whether each of them that is a constant is read as that constant.
@@ -734,6 +736,7 @@ proof fn lemma_filled_asked(
 /// A box of the name comes to what the environment answers for one.
 proof fn lemma_box_of(r: Term, of: Boxed, row: Option<&Row>, name: Text, given: Seq<Given>)
     requires
+        suits_box(given),
         of.name@ == name,
         of.args@.len() == given.len(),
         forall|i: int| 0 <= i < given.len() ==> as_argument(#[trigger] of.args@[i], given[i]),
@@ -752,32 +755,20 @@ proof fn lemma_box_of(r: Term, of: Boxed, row: Option<&Row>, name: Text, given: 
         at,
         row_makes(q, as_rowed(row), name, args),
     ) by {
-        let terms = Seq::new(
-            args.len(),
-            |i: int|
-                match given[i].test {
-                    Some(_) => told_value(told_truth(args[i])),
-                    None => args[i],
-                },
-        );
-        assert forall|i: int| 0 <= i < terms.len() implies argument_worth(
+        assert forall|i: int| 0 <= i < args.len() implies argument_worth(
             w,
             #[trigger] of.args@[i],
             at,
-            terms[i],
+            args[i],
         ) by {
             assert(as_argument(of.args@[i], given[i]));
             assert(given_as(w, at, given[i], args[i]));
         }
-        lemma_boxed_worth_any(w, r, of, at, terms);
-        assert forall|i: int| 0 <= i < args.len() implies passed_on(
-            args[i],
-            #[trigger] terms[i],
-        ) by {}
-        let boxed = unknown_box(q.env, name, terms);
+        lemma_boxed_worth_any(w, r, of, at, args);
+        let boxed = unknown_box(q.env, name, args);
         let out = row_makes(q, as_rowed(row), name, args);
         assert forall|f: Fate<Value>| #[trigger] boxed(f) implies out(f) by {
-            assert(unknown_box(q.env, name, terms)(f));
+            assert(unknown_box(q.env, name, args)(f));
             assert(by_box(q, name, args)(f));
         }
         lemma_wider_worth_any(w, r, at, boxed, out);

@@ -60,6 +60,8 @@ use crate::told::outcomes::{Comes, comes};
 use crate::told::windowed::ones;
 
 mod asked;
+#[cfg(verus_keep_ghost)]
+mod bins;
 mod ended;
 mod given;
 mod rows;
