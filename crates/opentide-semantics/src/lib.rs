@@ -85,6 +85,9 @@ pub mod owned;
 pub mod part;
 pub mod pattern;
 pub mod perl;
+// It holds proofs only.
+#[cfg(verus_keep_ghost)]
+pub mod perl_alike;
 pub mod powers;
 pub mod provenance;
 pub mod quiet;
