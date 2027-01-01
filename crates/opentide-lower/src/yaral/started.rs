@@ -869,6 +869,14 @@ proof fn lemma_keys_there(
 }
 
 // ---- The joins
+/// Whether a query has an event variable, a window of `match` that is not before or after an event,
+/// and nothing behind its `condition`.
+pub(super) open spec fn joins_some(query: Query) -> bool {
+    &&& ends_there(query)
+    &&& exists|v: Text| #[trigger] names_input(query, v)
+    &&& window_of(query) matches Some(w) ==> !(w.kind is After) && !(w.kind is Before)
+}
+
 /// Whether a query has two event variables at least, a window of `match` that is not before or
 /// after an event, and nothing behind its `condition`.
 pub(super) open spec fn joins_two(query: Query) -> bool {
@@ -894,7 +902,7 @@ pub(super) proof fn lemma_joins_plainly(
         read_by(before, first, then, query, after, read),
         is_new(before),
         starts_plainly(query),
-        joins_two(query),
+        joins_some(query),
         plain_lines(query),
         ordinary_lines(query),
         starts_right(first, then, after, query),
@@ -920,9 +928,8 @@ pub(super) proof fn lemma_joins_plainly(
     assert(grows(m.mid, m.is));
     assert(grows(m.is, m.l));
     assert(widens(after, Lowering { defined: after.defined, ..last }));
-    let (v, u) = choose|v: Text, u: Text|
-        v != u && #[trigger] names_input(query, v) && #[trigger] names_input(query, u);
-    assert(has_var(first.inputs@, v) && has_var(first.inputs@, u));
+    let v = choose|v: Text| #[trigger] names_input(query, v);
+    assert(has_var(first.inputs@, v));
     assert(then.inputs@.len() == first.inputs@.len());
     assert(read.events.wheres@.len() == 0) by {
         if m.sorting.wheres.len() > 0 {
@@ -938,7 +945,7 @@ pub(super) proof fn lemma_joins_plainly(
     if let Some(w) = read.rest.window {
         assert(pivot_of(w.kind) is None);
     }
-    assert(last.inputs@.len() > 1);
+    assert(last.inputs@.len() > 0);
 }
 
 /// Whether no name of an input has a dot in it, starts with a `$` or is empty, as the reader gives

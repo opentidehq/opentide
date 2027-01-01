@@ -10,7 +10,8 @@
 //! (`whole::is_whole`) by the lowering that it leaves, with the box for the windows without
 //! events only where `condition` may hold of one (`whole::is_beside`), of which `whole` says what
 //! the rows are. Where the joins are plain (`whole::joins_plainly`), its joined rows are the joins
-//! of all inputs by the lines that it is given (`whole::is_joined_up`), and where they are plain
+//! of all inputs, or the rows of the one that it has, by the lines that it is given
+//! (`whole::is_joined_up`), and where they are plain
 //! but for events that may be absent, the left joins of those over the joins of the others
 //! (`apart::is_up_apart`), and a rule that says nothing
 //! behind its `condition` has no steps of its own there (`steps_said`). That its zero value
@@ -65,7 +66,7 @@ use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
 #[cfg(verus_keep_ghost)]
 use super::having::keeps_matched;
 #[cfg(verus_keep_ghost)]
-use super::joins::{Apart, events_at, is_order, joined_apart_as, joined_as, may_time};
+use super::joins::{Apart, events_at, input_over, is_order, joined_apart_as, joined_as, may_time};
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
@@ -90,8 +91,8 @@ use super::tail::{After, has_column, is_true};
 use super::variables::column_named;
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    Joining, Whole, asks_a_value, is_beside, is_joined_up, is_whole, joins_plainly, of_a_column,
-    of_count, says_values, taken_by,
+    Joining, Whole, asks_a_value, is_beside, is_joined_up, is_whole, joins_plainly, lone_as,
+    of_a_column, of_count, says_values, taken_by,
 };
 use super::{Ctx, Lowering};
 use crate::form::{
@@ -975,7 +976,13 @@ impl Lowering<'_, '_> {
             join.l = at_joins;
             join.last = events;
             join.chain = chain;
-            if plain {
+            if plain && was.inputs@.len() == 1 {
+                let one = at_joins.inputs@[0];
+                join.links = seq![Link { var: one.var@, plan: plan.formal(), keys: Seq::empty(), tests: Seq::empty() }];
+                assert(chain[0].0 == 0);
+                let base = choose|base: formal::Json| #[trigger] input_over(at_joins, events, said.window, 0, plan.formal(), base);
+                assert(lone_as(at_joins, events, said.window, chain, join.links));
+            } else if plain {
                 join.links = choose|links: Seq<Link>| #[trigger] joined_as(at_joins, events, said.window, chain, links)
                     && spine(plan.formal(), links, links.len() as int);
             }

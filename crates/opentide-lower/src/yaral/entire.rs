@@ -675,7 +675,7 @@ proof fn lemma_one_window_rows(
 /// members in their windows.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
-proof fn lemma_all_windows(
+pub(super) proof fn lemma_all_windows(
     ctx: Pages,
     asked: Matched,
     rows: Table,
@@ -888,7 +888,7 @@ pub(super) proof fn lemma_joined_windows(
 /// Where the groups are of joined rows that are those of the members of each window, the rows
 /// that are found are those of the query.
 #[verifier::rlimit(40)]
-proof fn lemma_found_rows_of(
+pub(super) proof fn lemma_found_rows_of(
     l: Lowering,
     ctx: Pages,
     m: int,
@@ -1205,9 +1205,40 @@ pub(super) open spec fn events_read(
             ))
 }
 
+/// Whether the rows of each plan that `next` may be read as are those of the groups of the meaning,
+/// each of one choice of events (`whole::are_events_of`), by the rows that the joins give.
+#[verifier::opaque]
+pub(super) open spec fn gives_detections(
+    whole: Whole,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    next: formal::Json,
+    once: Option<Seq<int>>,
+) -> bool {
+    forall|p: means::Plan| #[trigger]
+        says_plan(next, p) ==> exists|source: means::Plan, there: Scope|
+            {
+                &&& #[trigger] says_plan(whole.from, source)
+                &&& #[trigger] within(there, at)
+                &&& table(w, source, there) is Ok ==> (table(w, p, at) matches Ok(out) && exists|
+                    groups: Seq<Group>,
+                | #[trigger]
+                    are_groups_of(ctx, groups) && are_events_of(
+                        whole.l,
+                        ctx,
+                        once,
+                        w,
+                        at,
+                        groups,
+                        out,
+                    ))
+            }
+}
+
 /// Members in some order of the meaning's, each alone, are the groups of a query without `match`.
 #[verifier::rlimit(40)]
-proof fn lemma_alone_groups(ctx: Pages, members: Seq<Member>)
+pub(super) proof fn lemma_alone_groups(ctx: Pages, members: Seq<Member>)
     requires
         window_of(ctx.query) is None,
         all_alone(ctx),
@@ -1344,23 +1375,7 @@ pub(super) proof fn lemma_query_events(
         are_steps(whole.then, r.1, false, whole.tail, whole.counted),
         r.2 is Some == (!whole.l.search && has_copies(whole.l)),
         r.2 matches Some(ids) ==> are_kept_ids(whole.l, whole.steps[0].0, ids),
-        forall|p: means::Plan| #[trigger]
-            says_plan(r.0, p) ==> exists|source: means::Plan, there: Scope|
-                {
-                    &&& #[trigger] says_plan(whole.from, source)
-                    &&& #[trigger] within(there, at)
-                    &&& table(w, source, there) is Ok ==> (table(w, p, at) matches Ok(out)
-                        && exists|groups: Seq<Group>| #[trigger]
-                        are_groups_of(ctx, groups) && are_events_of(
-                            whole.l,
-                            ctx,
-                            r.2,
-                            w,
-                            at,
-                            groups,
-                            out,
-                        ))
-                },
+        gives_detections(whole, ctx, w, at, r.0, r.2),
 {
     hide(joins_all_right);
     hide(steps_through);
@@ -1387,6 +1402,7 @@ pub(super) proof fn lemma_query_events(
     hide(may_lack);
     hide(own_of_feds);
     let r = lemma_whole_events(steps, ctx, listed, w, whole, j, None, outcomes, filters, parts, at);
+    reveal(gives_detections);
     let own = row_of_member(ctx, vars_of(links), own_of_feds(feds));
     assert forall|p: means::Plan| #[trigger] says_plan(r.0, p) implies exists|
         source: means::Plan,

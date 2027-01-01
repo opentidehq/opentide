@@ -12,7 +12,8 @@
 //! are what `outcome` makes of its lines and the filters what `condition` makes of its own.
 //!
 //! Where the joins of a query are plain ([`joins_plainly`]), the plan also says what its joined rows
-//! are made of ([`is_joined_up`]), from which `yaral::tied` has what the lemmas here take as a
+//! are made of ([`is_joined_up`]: the joins of its inputs, or the rows of the one that it has,
+//! [`lone_as`]), from which `yaral::tied` has what the lemmas here take as a
 //! premise of the lowering (`comes_before`, `are_conditions`).
 //!
 //! Left out: a query with the box for windows without events beside it (`Whole::beside`), and
@@ -41,7 +42,7 @@ use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_g
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, is_by_events};
 use super::grouping::{are_keys, names_of};
-use super::joins::{all_there, events_sized, joined_as, pivot_of};
+use super::joins::{all_there, events_sized, input_over, joined_as, pivot_of};
 use super::kept_once::{
     are_kept_ids, events_stand, is_once, lemma_events_once, lemma_first_behind, lemma_ids_kept,
     reads_ids, those_met,
@@ -186,7 +187,37 @@ pub(super) ghost struct Joining<'a, 's, 'p> {
     pub j: formal::Json,
 }
 
-/// Whether the joins of a query are plain: a rule of several inputs that all have to be there,
+/// Whether a plan is that of the rows of the one input of a query, which nothing joins: its columns
+/// have no variable's name before them.
+pub(super) open spec fn lone_as(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    chain: Chained,
+    links: Seq<Link>,
+) -> bool {
+    &&& links.len() == 1 && chain.len() == 1
+    &&& links[0].var == l.inputs@[chain[0].0 as int].var@
+    &&& exists|base: formal::Json| #[trigger]
+        input_over(l, events, window, chain[0].0 as int, links[0].plan, base)
+}
+
+/// Whether some links are the inputs of a query in the order of the joins, or the one that it has.
+pub(super) open spec fn linked_as(
+    l: Lowering,
+    events: Events,
+    window: Option<Window>,
+    chain: Chained,
+    links: Seq<Link>,
+) -> bool {
+    if l.inputs@.len() == 1 {
+        lone_as(l, events, window, chain, links)
+    } else {
+        joined_as(l, events, window, chain, links)
+    }
+}
+
+/// Whether the joins of a query are plain: a rule of inputs that all have to be there,
 /// with no condition on several of them but keys, no window before or after an event, and nothing
 /// behind its `condition`.
 pub(super) open spec fn joins_plainly(
@@ -199,7 +230,7 @@ pub(super) open spec fn joins_plainly(
     &&& ends_there(query)
     &&& proved_in(l)
     &&& all_there(l)
-    &&& l.inputs@.len() > 1
+    &&& l.inputs@.len() > 0
     &&& events_sized(l, events)
     &&& events.wheres@.len() == 0
     &&& window matches Some(w) ==> pivot_of(w.kind) is None
@@ -225,7 +256,7 @@ pub(super) open spec fn is_joined_up(
         0 <= a < join.chain.len() ==> (#[trigger] join.chain[a]).0 < l.inputs@.len()
             && join.chain[a].1@.len() == 0
     &&& forall|k: usize| k < l.inputs@.len() ==> #[trigger] is_joined(join.chain, k)
-    &&& joined_as(join.l, join.last, window, join.chain, join.links)
+    &&& linked_as(join.l, join.last, window, join.chain, join.links)
     &&& spine(join.j, join.links, join.links.len() as int)
     &&& if grouped {
         of.from == join.j || says_values(of.l, query)

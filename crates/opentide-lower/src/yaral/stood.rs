@@ -1304,7 +1304,7 @@ pub(super) open spec fn handed_all(
 }
 
 /// The premise of the theorems of `linked` and `by_window`, from the lines.
-proof fn lemma_all_stood(
+pub(super) proof fn lemma_all_stood(
     l: Lowering,
     events: Events,
     window: Option<Window>,

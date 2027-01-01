@@ -1605,7 +1605,7 @@ proof fn lemma_one_fed(
 
 /// The lines were handed on for each choice of events.
 #[verifier::rlimit(80)]
-proof fn lemma_all_handed(
+pub(super) proof fn lemma_all_handed(
     m: Made,
     ctx: Ctx,
     keep: spec_fn(Text, Source) -> bool,

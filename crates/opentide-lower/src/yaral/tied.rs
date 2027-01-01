@@ -23,7 +23,7 @@ use super::fed::Fed;
 use super::fits::{fits, grows, input_grows, lemma_fits_fewer, proved_in, widens};
 use super::group_row::{comes_before, lemma_before_on, lemma_steps_before};
 use super::handing::own_value;
-use super::joins::{all_there, joined_as};
+use super::joins::all_there;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::linked::placed;
 use super::meaning::asked::Asked;
@@ -37,11 +37,11 @@ use super::paired::{spine, vars_of};
 use super::query::{Read, has_joins, read_by};
 use super::read_rows::Reads;
 use super::started::{
-    are_found, is_new, joins_two, lemma_joins_plainly, lemma_starts, nothing_later, starts_plainly,
+    are_found, is_new, joins_some, lemma_joins_plainly, lemma_starts, nothing_later, starts_plainly,
 };
 use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
-    Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, says_values,
+    Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, linked_as, says_values,
 };
 use super::{Ctx, Lowering};
 use crate::told::true_when;
@@ -76,7 +76,8 @@ pub(super) open spec fn starts_right(
 pub(super) open spec fn are_chained(lines: Lines, join: Joining) -> bool {
     &&& join.l.placeholders == lines.mid.placeholders
     &&& join.links.len() == join.chain.len()
-    &&& 1 < join.links.len()
+    &&& 0 < join.links.len()
+    &&& join.links.len() == join.l.inputs@.len()
     &&& forall|k: usize| k < lines.was.inputs@.len() ==> #[trigger] is_joined(join.chain, k)
     &&& forall|a: int|
         0 <= a < join.chain.len() ==> (#[trigger] join.chain[a]).0 < lines.was.inputs@.len()
@@ -126,7 +127,7 @@ pub(super) open spec fn are_tied(
     &&& finds_inputs(lines.was, query)
     &&& lines.last == join.last
     &&& join.l.placeholders == lines.mid.placeholders
-    &&& joined_as(join.l, lines.last, made.window, join.chain, join.links)
+    &&& linked_as(join.l, lines.last, made.window, join.chain, join.links)
     &&& spine(of.from, join.links, join.links.len() as int)
     &&& are_chained(lines, join)
     &&& are_named(lines, join, query)
@@ -148,7 +149,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
     requires
         is_plan_of(of, made, j, query),
         has_joins(before, of, made, query, read),
-        joins_two(query),
+        joins_some(query),
         all_there(made.last),
         // Of every set of the standard library.
         btree_set_inv(&made.first.optional),
