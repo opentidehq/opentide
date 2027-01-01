@@ -164,13 +164,13 @@ fn pieces(format: &str) -> Option<Vec<Piece>> {
             proof! {
                 let made = formal::lettered(rest.skip(1))->Some_0.0;
                 assert(rest.skip(1 + many) =~= s@.skip(at + 1 + many));
-                assert(forall|x: Seq<Piece>| before + (made + x) =~= out@ + x);
+                assert(forall|x: Seq<Piece>| before + (made + x) =~= #[trigger] (out@ + x));
             }
             at += 1 + many;
         } else {
             out.push(Piece::Plain(s[at]));
             proof! {
-                assert(forall|x: Seq<Piece>| before + (seq![Piece::Plain(s@[at as int])] + x) =~= out@ + x);
+                assert(forall|x: Seq<Piece>| before + (seq![Piece::Plain(s@[at as int])] + x) =~= #[trigger] (out@ + x));
             }
             at += 1;
         }
