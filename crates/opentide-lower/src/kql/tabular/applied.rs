@@ -433,9 +433,12 @@ impl Kql<'_> {
     /// as `mv-expand` expands it. A plain column of lists is expanded in place where it has its
     /// lists as it came, from a column of its own where not. Then the stages. The table is given
     /// back where it is none.
-    #[expect(
-        clippy::result_large_err,
-        reason = "the table is moved in, and moved back where it is none"
+    #[cfg_attr(
+        target_pointer_width = "64",
+        expect(
+            clippy::result_large_err,
+            reason = "the table is moved in, and moved back where it is none"
+        )
     )]
     #[verus_spec(r =>
         ensures

@@ -97,6 +97,8 @@ pub(in crate::kql) open spec fn argument_name(
     if 0 <= i < c.args@.len() {
         match c.args@[i] {
             Argument::Of(a) => name_by(columns, a),
+            // `sum(y=c)` is `sum_y`, as measured.
+            Argument::Named(said, Some(_), _) => Some(said@),
             _ => None,
         }
     } else {

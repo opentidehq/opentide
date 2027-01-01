@@ -1231,12 +1231,9 @@ pub(crate) proof fn lemma_letter_escapes()
         crate::ecs::unq_value(seq![92u8, 117u8, 48u8, 48u8, 52u8, 69u8], 0, 0) == seq![78u8],
         !crate::ecs::unq_wild(seq![92u8, 117u8, 48u8, 48u8, 54u8, 69u8], 0, 0),
         !crate::ecs::unq_wild(seq![92u8, 117u8, 48u8, 48u8, 52u8, 69u8], 0, 0),
-        forall|letter: u8|
-            (letter == 116u8 || letter == 114u8 || letter == 110u8)
-                ==> crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![
-                92u8,
-                letter,
-            ],
+        crate::ecs::quoted_value_from(seq![92u8, 92u8, 116u8], 0) == seq![92u8, 116u8],
+        crate::ecs::quoted_value_from(seq![92u8, 92u8, 114u8], 0) == seq![92u8, 114u8],
+        crate::ecs::quoted_value_from(seq![92u8, 92u8, 110u8], 0) == seq![92u8, 110u8],
 {
     let n = seq![92u8, 117u8, 48u8, 48u8, 54u8, 69u8];
     assert(n.subrange(2, 6) =~= seq![48u8, 48u8, 54u8, 69u8]);
@@ -1250,16 +1247,22 @@ pub(crate) proof fn lemma_letter_escapes()
     assert(vstd::utf8::encode_scalar(78u32) =~= seq![78u8]);
     assert(crate::ecs::unq_value(upper, 6, 0) =~= Seq::<u8>::empty());
     assert(crate::ecs::unq_wild(upper, 6, 0) == false);
-    assert forall|letter: u8|
-        (letter == 116u8 || letter == 114u8 || letter
-            == 110u8) implies crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![
-        92u8,
-        letter,
-    ] by {
-        let q = seq![92u8, 92u8, letter];
-        assert(crate::ecs::quoted_value_from(q, 3) =~= Seq::<u8>::empty());
-        assert(crate::ecs::quoted_value_from(q, 2) =~= seq![letter]);
-    }
+    lemma_letter_kept(116u8);
+    lemma_letter_kept(114u8);
+    lemma_letter_kept(110u8);
+}
+
+/// A doubled backslash and one of the letters `t`, `r` and `n` read back inside quotes as a
+/// backslash and that letter.
+proof fn lemma_letter_kept(letter: u8)
+    requires
+        letter == 116u8 || letter == 114u8 || letter == 110u8,
+    ensures
+        crate::ecs::quoted_value_from(seq![92u8, 92u8, letter], 0) == seq![92u8, letter],
+{
+    let q = seq![92u8, 92u8, letter];
+    assert(crate::ecs::quoted_value_from(q, 3) =~= Seq::<u8>::empty());
+    assert(crate::ecs::quoted_value_from(q, 2) =~= seq![letter]);
 }
 
 /// Spans as `opentide_spec::sorted_disjoint` reads them.

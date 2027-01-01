@@ -618,3 +618,69 @@ fn the_staging_peers_are_the_certain_preview_tenants_of_a_release_tenant() {
     assert!(peers("last").is_empty());
     assert!(peers("apart").is_empty());
 }
+
+/// Another workspace's tenants are compared by their setups alone: a name they
+/// share says nothing, and an unset variable leaves it open even when both
+/// name it, since each workspace's job may set it to its own.
+#[test]
+fn another_workspaces_tenants_are_compared_by_their_setup() {
+    let url = |url: &str| format!("url = \"{url}\"");
+    let own = config("graylog", &[("lab", "", &url("https://one.example"))]);
+    let found = |own: &Config, other: &Config, tenant: &str| -> Vec<(String, bool, Vec<String>)> {
+        peers_of(own, "graylog", tenant, other, &env)
+            .into_iter()
+            .map(|it| (it.peer.tenant, it.peer.certain, it.unset))
+            .collect()
+    };
+    let other = config(
+        "graylog",
+        &[
+            ("lab", "", &url("https://two.example")),
+            ("open", "", &url("$NOT_SET")),
+            ("same", "\"PREVIEW\"", &url("$PROD_URL")),
+        ],
+    );
+    let none = Vec::<String>::new();
+    assert_eq!(
+        found(&own, &other, "lab"),
+        [
+            ("same".to_owned(), true, none.clone()),
+            ("open".to_owned(), false, vec!["NOT_SET".to_owned()]),
+        ]
+    );
+    // One name in both, and unset in both: still open, and named once.
+    let unset = config("graylog", &[("lab", "", &url("$NOT_SET"))]);
+    assert_eq!(
+        found(&unset, &unset, "lab"),
+        [("lab".to_owned(), false, vec!["NOT_SET".to_owned()])]
+    );
+    assert_eq!(found(&own, &own, " lab "), [("lab".to_owned(), true, none)]);
+    assert_eq!(found(&own, &other, "absent"), []);
+    // A plugin's platform names no key: any tenant of the other may be it.
+    let plugin = config("acme", &[("lab", "", &url("https://one.example"))]);
+    let peers = peers_of(&plugin, "acme", "lab", &plugin, &env);
+    assert_eq!(peers.len(), 1);
+    assert!(!peers[0].peer.certain && peers[0].unset.is_empty());
+}
+
+/// Each part of a key reads the settings it compares, so an unset variable in
+/// any of them is named.
+#[test]
+fn every_part_of_a_key_names_its_unset_variables() {
+    for (platform, setting) in [
+        ("exabeam", "region"),
+        ("exabeam", "api_url"),
+        ("datadog", "site"),
+        ("datadog", "api_url"),
+        ("sentinel_one", "site_id"),
+        ("crowdstrike", "customer_id"),
+        ("microsoft_defender", "tenant_id"),
+        ("bitdefender", "api_key"),
+    ] {
+        let setup = format!("{setting} = \"$NOT_SET\"");
+        let one = config(platform, &[("lab", "", &setup)]);
+        let peers = peers_of(&one, platform, "lab", &one, &env);
+        let unset: Vec<&[String]> = peers.iter().map(|it| it.unset.as_slice()).collect();
+        assert_eq!(unset, [["NOT_SET".to_owned()]], "{platform} {setting}");
+    }
+}

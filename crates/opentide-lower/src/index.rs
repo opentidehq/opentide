@@ -773,7 +773,7 @@ fn other(of: &Val, literal: &Literal, reading: Reading) -> Option<Predicate> {
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, some_value(v, within(w.env, w.module.tokenizers, from as int, to as int))),
 )]
-fn during(of: &Term, from: i64, to: i64) -> Predicate {
+pub(crate) fn during(of: &Term, from: i64, to: i64) -> Predicate {
     let (t, start, end) = (element(), time(from), time(to));
     let (after, before) = (beside(&t, Op::Ge, start), beside(&t, Op::Lt, end));
     let each = Predicate::all(vec![after, before]);

@@ -202,9 +202,16 @@ impl Sender<'_, '_> {
                 names_rule: false,
                 verb: "",
             }))),
-            // A rule that compiles to nothing to send.
+            // A Carbon Black Cloud block with no query compiles to no report
+            // ([`Self::by_uuid_request`]), so nothing is sent.
             Ok(None) => {
-                log.finished(result);
+                log.skipped(
+                    platform,
+                    &tenant,
+                    &rule.uuid,
+                    &rule.name,
+                    "no carbon_black_cloud query",
+                );
                 Ok(Prep::Next)
             }
             Err(raised) => {

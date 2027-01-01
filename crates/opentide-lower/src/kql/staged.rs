@@ -1085,6 +1085,14 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Extend(items) => lemma_open_items(q, t, items@),
         Does::Project(items) => lemma_open_items(q, t, items@),
         Does::Rename(pairs) => lemma_refused(from.columns@, pairs@),
+        Does::Summarize(..) => {
+            if forall|i: int|
+                0 <= i < t.columns.len() ==> crate::esql::value::doubled(
+                    (#[trigger] t.columns[i]).0,
+                ) == t.columns[i].0 {
+                super::picked::lemma_as_they_are(t.columns);
+            }
+        },
         _ => {},
     }
 }
