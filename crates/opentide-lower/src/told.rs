@@ -83,6 +83,12 @@ pub mod arranged;
 #[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
+pub mod best;
+#[cfg(verus_keep_ghost)]
+pub mod deduped;
+#[cfg(verus_keep_ghost)]
+pub mod doubles;
+#[cfg(verus_keep_ghost)]
 pub mod either;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
@@ -117,6 +123,8 @@ pub mod parts;
 pub mod pending;
 #[cfg(verus_keep_ghost)]
 pub mod plans;
+#[cfg(verus_keep_ghost)]
+pub mod repeated;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
 #[cfg(verus_keep_ghost)]

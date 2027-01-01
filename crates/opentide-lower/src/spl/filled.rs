@@ -283,7 +283,7 @@ fn written(names: &[String], value: &str) -> Vec<(String, Term)> {
     ensures
         r == exists|i: int| 0 <= i < sets(set@).len() && (#[trigger] sets(set@)[i]).0 == name@,
 )]
-fn is_set(set: &[(String, Term)], name: &str) -> bool {
+pub(super) fn is_set(set: &[(String, Term)], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

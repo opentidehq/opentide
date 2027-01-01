@@ -550,7 +550,7 @@ pub(super) struct Dedup {
 pub(super) struct Makemv {
     /// The text after `delim=`, where there is one.
     pub(super) by: Option<String>,
-    /// Its last name, where it has one.
+    /// Its last name, where it has one; none where its delimiter is not read.
     pub(super) field: Option<String>,
 }
 
