@@ -47,7 +47,7 @@ impl Lowerer<'_> {
         } else if name == "kvParse" {
             if self.kv_entry(call, flow, at) {
                 proof! {
-                    let s = choose|s: Stage| #[trigger] kv_means(*call, s) && flow.may() == behind(was, s);
+                    let s = choose|s: Stage| #[trigger] kv_means(query, *call, s) && flow.may() == behind(was, s);
                     assert(parse_means(query, before, *call, depth, s, flow.cols.layout()));
                 }
             } else {
@@ -102,7 +102,7 @@ impl Lowerer<'_> {
             !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
             r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow))
                 && exists|s: Stage|
-                    #[trigger] kv_means(*call, s) && final(flow).may() == behind(old(flow).may(), s),
+                    #[trigger] kv_means(old(self).query@, *call, s) && final(flow).may() == behind(old(flow).may(), s),
     )]
     fn kv_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         self.kv_parse(call, flow, at)
