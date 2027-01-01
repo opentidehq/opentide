@@ -71,25 +71,6 @@ pub(in crate::kql) open spec fn deepest() -> nat {
     super::DEEPEST as nat
 }
 
-/// Whether a number in a text may be beyond the greatest double: it has an exponent, or there is
-/// room for more than 308 digits.
-pub(in crate::kql) open spec fn may_be_past_double(text: Text) -> bool {
-    text.len() > 308 || exists|i: int|
-        0 < i < text.len() && (#[trigger] text[i] == 'e' || text[i] == 'E') && '0' <= text[i - 1]
-            <= '9'
-}
-
-/// Whether `parse_json` reads each text that Kusto does. It does not read one that gives a key
-/// twice in a bag, or that has a number beyond the greatest double (#6159). Of a text that is not
-/// read, only one that can have no such number is covered.
-pub(in crate::kql) open spec fn parsed_alike(may: Comes) -> bool {
-    forall|v: Value| #[trigger]
-        may(Ok::<Value, Stop>(v)) ==> match read_json(text_of(v)) {
-            Some(j) => parses(j),
-            None => !may_be_past_double(text_of(v)),
-        }
-}
-
 /// Whether a step of a path is a name of some characters, or a number of 64 bits.
 pub(in crate::kql) open spec fn is_a_step(step: Value) -> bool {
     match step {
@@ -122,22 +103,12 @@ pub(in crate::kql) open spec fn is_at_path(
 ) -> bool {
     forall|q: Asked, w: World, at: Scope, s: Comes|
         #![trigger asks(q, w, at), worth_any(w, of, at, s)]
-        q.rows == rows && asks(q, w, at) && texts_come(s) && parsed_alike(s) && worth_any(
-            w,
-            of,
-            at,
-            s,
-        ) ==> worth_any(
+        q.rows == rows && asks(q, w, at) && worth_any(w, of, at, s) ==> worth_any(
             w,
             r,
             at,
-            value_converted(q, walked(held_in(s), steps), Type::Dyn, Type::Str),
+            value_converted(q, walked(json_held(q, s), steps), Type::Dyn, Type::Str),
         )
-}
-
-/// What texts of JSON hold.
-pub(in crate::kql) open spec fn held_in(s: Comes) -> Comes {
-    mapped(s, |v: Value| json_held(text_of(v)))
 }
 
 /// `$.a` is a path that the code reads.
@@ -236,7 +207,7 @@ proof fn lemma_at_a_path(
         assert(worth_any(w, text, at, said[1]));
         let p = the_text(types[0], consts[0])->0;
         let steps = path_steps(p.drop_first())->0;
-        let found = value_converted(q, walked(held_in(said[1]), steps), Type::Dyn, Type::Str);
+        let found = value_converted(q, walked(json_held(q, said[1]), steps), Type::Dyn, Type::Str);
         assert(worth_any(w, x, at, found));
         assert(worth_any(w, r, at, mapped_text(found)));
         lemma_said_of_nothing(q, said[1], steps);
@@ -248,15 +219,10 @@ proof fn lemma_at_a_path(
 proof fn lemma_said_of_nothing(q: Asked, s: Comes, steps: Seq<Value>)
     ensures
         forall|f: Fate<Value>| #[trigger]
-            mapped_text(value_converted(q, walked(held_in(s), steps), Type::Dyn, Type::Str))(f)
+            mapped_text(value_converted(q, walked(json_held(q, s), steps), Type::Dyn, Type::Str))(f)
                 ==> path_said(q, s, steps)(f),
 {
-    let found = value_converted(q, walked(held_in(s), steps), Type::Dyn, Type::Str);
-    assert forall|h: spec_fn(Value) -> Value|
-        (forall|v: Value| #[trigger] h(v) == json_held(text_of(v))) implies #[trigger] mapped(s, h)
-        == held_in(s) by {
-        assert(mapped(s, h) =~= held_in(s));
-    }
+    let found = value_converted(q, walked(json_held(q, s), steps), Type::Dyn, Type::Str);
     assert forall|f: Fate<Value>| #[trigger] mapped_text(found)(f) implies path_said(q, s, steps)(
         f,
     ) by {

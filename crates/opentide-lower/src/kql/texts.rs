@@ -68,7 +68,6 @@ use super::element::nth;
 #[cfg(verus_keep_ghost)]
 use super::element::{is_element, lemma_picked_means, picked};
 #[cfg(verus_keep_ghost)]
-use super::json_path::{held_in, parsed_alike};
 #[cfg(verus_keep_ghost)]
 use super::json_path::{is_a_step, is_at_path, reads_path};
 #[cfg(verus_keep_ghost)]
@@ -100,6 +99,7 @@ use super::meaning::values::{as_written, asks, converted as value_converted, ind
 use super::member::{is_member, lemma_named_means, looked};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
+use super::reparsed;
 use super::rows::{given, made};
 #[cfg(verus_keep_ghost)]
 use super::rows::{lemma_call_is_no_constant, no_constant};
@@ -158,10 +158,9 @@ use reads::{
     constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,
     lemma_int_worth, lemma_made_add, lemma_made_capture, lemma_made_capture_all,
     lemma_made_coalesce, lemma_made_format_time, lemma_made_greatest, lemma_made_least,
-    lemma_made_parse_json, lemma_made_replace_first, lemma_made_replace_regex,
-    lemma_made_replace_text, lemma_made_slice, lemma_made_split, lemma_made_substring,
-    lemma_made_to_json, lemma_of_nothing, lemma_of_values, lemma_single, lemma_text_worth,
-    lemma_three, lemma_two, texts,
+    lemma_made_replace_first, lemma_made_replace_regex, lemma_made_replace_text, lemma_made_slice,
+    lemma_made_split, lemma_made_substring, lemma_made_to_json, lemma_of_nothing, lemma_of_values,
+    lemma_single, lemma_text_worth, lemma_three, lemma_two, texts,
 };
 #[cfg(verus_keep_ghost)]
 use regexes::{
@@ -1432,13 +1431,9 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
     if steps.len() > super::DEEPEST {
         return None;
     }
-    let given = vec![of];
-    proof_decl! { let ghost args = given@; }
-    let mut of = Term::call("parse_json", given);
+    let mut of = reparsed::opened(profile, of);
     proof! {
-        assert(args =~= seq![arg]);
-        lemma_walk_parsed(arg, of, args);
-        lemma_call_is_no_constant(of, "parse_json"@, each_written_out(args));
+        lemma_walk_opened(profile.says().rows, arg, of);
         assert(step_values(all).take(0) =~= Seq::<Value>::empty());
         if read {
             assert forall|k: int| 0 <= k < all.len() implies is_a_step(
@@ -1454,7 +1449,7 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
             plainly(of.formal()),
             no_constant(of.formal()),
             read ==> forall|k: int| 0 <= k < all.len() ==> is_a_step(#[trigger] step_value(all[k])),
-            read ==> walks(arg, of, step_values(all).take(iter.index() as int)),
+            read ==> walks(profile.says().rows, arg, of, step_values(all).take(iter.index() as int)),
     ))]
     for step in steps {
         proof_decl! {
@@ -1471,7 +1466,7 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
             let next = member(of, name);
             proof! {
                 if read {
-                    lemma_walk_member(arg, before, named, next, done, step_value(step)->Str_0);
+                    lemma_walk_member(profile.says().rows, arg, before, named, next, done, step_value(step)->Str_0);
                 }
             }
             next
@@ -1481,7 +1476,7 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
             proof! {
                 if read {
                     assert(is_a_step(step_value(step)));
-                    lemma_walk_element(arg, before, next, done, step_value(step)->Int_0);
+                    lemma_walk_element(profile.says().rows, arg, before, next, done, step_value(step)->Int_0);
                 }
             }
             next
@@ -2751,14 +2746,14 @@ proof fn lemma_bracket_step(s: Text, i: nat, close: nat, c: Constant)
 }
 
 /// Whether a term is what stands at some steps of the JSON that another writes.
-spec fn walks(arg: Term, of: Term, done: Seq<Value>) -> bool {
-    forall|w: World, at: Scope, s: Comes|
-        #![trigger worth_any(w, arg, at, s)]
-        texts(s) && parsed_alike(s) && worth_any(w, arg, at, s) ==> worth_any(
+spec fn walks(rows: RowsSay, arg: Term, of: Term, done: Seq<Value>) -> bool {
+    forall|q: Asked, w: World, at: Scope, s: Comes|
+        #![trigger asks(q, w, at), worth_any(w, arg, at, s)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, arg, at, s) ==> worth_any(
             w,
             of,
             at,
-            walked(held_in(s), done),
+            walked(json_held(q, s), done),
         )
 }
 
@@ -2780,122 +2775,52 @@ proof fn lemma_walked_step(v: Comes, done: Seq<Value>, step: Value)
     }
 }
 
-/// What `parse_json` makes of one text.
-#[verifier::spinoff_prover]
-proof fn lemma_parse_value(e: Env, v: Value)
+/// A walk starts at what the row that opens a text gives.
+proof fn lemma_walk_opened(rows: RowsSay, arg: Term, r: Term)
     requires
-        one(v) is Str,
-        read_json(meant(v)) matches Some(j) ==> formal::parses(j),
+        forall|q: Asked, w: World, at: Scope, s: Comes|
+            #![trigger asks(q, w, at), worth_any(w, arg, at, s)]
+            q.rows == rows && asks(q, w, at) && worth_any(w, arg, at, s) ==> worth_any(
+                w,
+                r,
+                at,
+                json_held(q, s),
+            ),
     ensures
-        call(
-            e,
-            means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) },
-            seq![v],
-            false,
-            nothing_own(),
-        ) == Ok::<Value, Stop>(json_held(meant(v))),
+        walks(rows, arg, r, Seq::empty()),
 {
-    let f = means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) };
-    let t = meant(v);
-    assert(one(v) == Value::Str(t));
-    assert(one(Value::Str(t)) == Value::Str(t));
-    assert(as_text(one(v)) == Some(t));
-    assert(group_text(Some(t)) == t);
-    assert(!reads_lists(f));
-    let args = seq![one(v)];
-    assert(seq![v].map_values(|u: Value| one(u)) =~= args);
-    assert(!some_missing(args)) by {
-        assert forall|i: int| 0 <= i < args.len() implies !(#[trigger] args[i] is Missing) by {}
-    }
-    assert(!some_list(args, 0)) by {
-        assert forall|i: int| 0 <= i < args.len() implies !(#[trigger] args[i] is List) by {}
-    }
-    reveal(function);
-    reveal(call);
-    let read = function(e, f, args, nothing_own());
-    assert(origin_given(f, nothing_own()) is None);
-    assert(taken(e, means::Choice::Set(OnFail::Missing)) == OnFail::Missing);
-    assert(failed(OnFail::Missing) == Ok::<Value, Stop>(Value::Missing));
-    assert(args[0] == Value::Str(t));
-    assert(read == Ok::<Value, Stop>(json_held(t)));
-    assert(call(e, f, seq![v], false, nothing_own()) == read);
-}
-
-/// `parse_json` of texts is what they hold.
-proof fn lemma_parsed(w: World, arg: Term, r: Term, at: Scope, s: Comes)
-    requires
-        made_call(
-            r,
-            means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) },
-            seq![arg],
-        ),
-        worth_any(w, arg, at, s),
-        texts(s),
-        parsed_alike(s),
-    ensures
-        worth_any(w, r, at, held_in(s)),
-{
-    let f = means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) };
-    assert forall|out: Fate<Value>| #[trigger]
-        of_each(seq![s], called(w.env, f, false))(out) implies held_in(s)(out) by {
-        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
-            drawn(seq![s], fates) && out == match in_order(fates) {
-                Ok(values) => called(w.env, f, false)(values),
-                Err(stop) => Err::<Value, Stop>(stop),
-            };
-        assert(seq![s][0](fates[0]));
-        assert(s(fates[0]));
-        lemma_single(fates);
-        if let Ok(v) = fates[0] {
-            assert(s(Ok::<Value, Stop>(v)));
-            lemma_parse_value(w.env, v);
-            assert(just(json_held(meant(v)))(out));
-        }
-    }
-    lemma_comes_through(w, r, f, seq![arg], at, seq![s], held_in(s));
-}
-
-/// A walk starts at what `parse_json` reads.
-proof fn lemma_walk_parsed(arg: Term, r: Term, args: Seq<Term>)
-    requires
-        args == seq![arg],
-        r.formal() == crate::made::call_json("parse_json"@, each_written_out(args)),
-    ensures
-        walks(arg, r, Seq::empty()),
-{
-    lemma_made_parse_json(r, args);
-    assert forall|w: World, at: Scope, s: Comes|
-        texts(s) && parsed_alike(s) && #[trigger] worth_any(w, arg, at, s) implies worth_any(
-        w,
-        r,
-        at,
-        walked(held_in(s), Seq::empty()),
-    ) by {
-        lemma_parsed(w, arg, r, at, s);
-    }
 }
 
 /// A step by a name.
-proof fn lemma_walk_member(arg: Term, of: Term, named: Term, r: Term, done: Seq<Value>, name: Text)
+proof fn lemma_walk_member(
+    rows: RowsSay,
+    arg: Term,
+    of: Term,
+    named: Term,
+    r: Term,
+    done: Seq<Value>,
+    name: Text,
+)
     requires
-        walks(arg, of, done),
+        walks(rows, arg, of, done),
         is_member(of, named, r),
         forall|x: means::Term| #[trigger]
             says_term(named.formal(), x) ==> x == means::Term::Const(Value::Str(name)),
     ensures
-        walks(arg, r, done.push(Value::Str(name))),
+        walks(rows, arg, r, done.push(Value::Str(name))),
 {
-    assert forall|w: World, at: Scope, s: Comes|
-        texts(s) && parsed_alike(s) && #[trigger] worth_any(w, arg, at, s) implies worth_any(
+    assert forall|q: Asked, w: World, at: Scope, s: Comes|
+        #![trigger asks(q, w, at), worth_any(w, arg, at, s)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, arg, at, s) implies worth_any(
         w,
         r,
         at,
-        walked(held_in(s), done.push(Value::Str(name))),
+        walked(json_held(q, s), done.push(Value::Str(name))),
     ) by {
-        let a = walked(held_in(s), done);
+        let a = walked(json_held(q, s), done);
         lemma_text_worth(w, named, at, name);
         assert(worth_any(w, of, at, a));
-        lemma_walked_step(held_in(s), done, Value::Str(name));
+        lemma_walked_step(json_held(q, s), done, Value::Str(name));
         assert forall|out: Fate<Value>| #[trigger] looked(a, name)(out) implies indexed(
             a,
             Type::Dyn,
@@ -2909,29 +2834,30 @@ proof fn lemma_walk_member(arg: Term, of: Term, named: Term, r: Term, done: Seq<
             r,
             at,
             looked(a, name),
-            walked(held_in(s), done.push(Value::Str(name))),
+            walked(json_held(q, s), done.push(Value::Str(name))),
         );
     }
 }
 
 /// A step by a number.
-proof fn lemma_walk_element(arg: Term, of: Term, r: Term, done: Seq<Value>, n: int)
+proof fn lemma_walk_element(rows: RowsSay, arg: Term, of: Term, r: Term, done: Seq<Value>, n: int)
     requires
-        walks(arg, of, done),
+        walks(rows, arg, of, done),
         is_element(of, n, r),
     ensures
-        walks(arg, r, done.push(Value::Int(n))),
+        walks(rows, arg, r, done.push(Value::Int(n))),
 {
-    assert forall|w: World, at: Scope, s: Comes|
-        texts(s) && parsed_alike(s) && #[trigger] worth_any(w, arg, at, s) implies worth_any(
+    assert forall|q: Asked, w: World, at: Scope, s: Comes|
+        #![trigger asks(q, w, at), worth_any(w, arg, at, s)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, arg, at, s) implies worth_any(
         w,
         r,
         at,
-        walked(held_in(s), done.push(Value::Int(n))),
+        walked(json_held(q, s), done.push(Value::Int(n))),
     ) by {
-        let a = walked(held_in(s), done);
+        let a = walked(json_held(q, s), done);
         assert(worth_any(w, of, at, a));
-        lemma_walked_step(held_in(s), done, Value::Int(n));
+        lemma_walked_step(json_held(q, s), done, Value::Int(n));
         assert forall|out: Fate<Value>| #[trigger] picked(a, n)(out) implies indexed(
             a,
             Type::Dyn,
@@ -2940,14 +2866,20 @@ proof fn lemma_walk_element(arg: Term, of: Term, r: Term, done: Seq<Value>, n: i
         )(out) by {
             lemma_picked_means(a, Type::Dyn, n, out);
         }
-        lemma_wider_worth_any(w, r, at, picked(a, n), walked(held_in(s), done.push(Value::Int(n))));
+        lemma_wider_worth_any(
+            w,
+            r,
+            at,
+            picked(a, n),
+            walked(json_held(q, s), done.push(Value::Int(n))),
+        );
     }
 }
 
 /// A walk, converted to a text, is what stands at the path.
 proof fn lemma_at_path(rows: RowsSay, arg: Term, of: Term, x: Term, steps: Seq<Value>)
     requires
-        walks(arg, of, steps),
+        walks(rows, arg, of, steps),
         no_constant(of.formal()),
         forall|q: Asked, w: World, at: Scope, may: Comes|
             q.rows == rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, of, at, may)
@@ -2967,18 +2899,13 @@ proof fn lemma_at_path(rows: RowsSay, arg: Term, of: Term, x: Term, steps: Seq<V
 {
     assert forall|q: Asked, w: World, at: Scope, s: Comes|
         #![trigger asks(q, w, at), worth_any(w, arg, at, s)]
-        q.rows == rows && asks(q, w, at) && texts(s) && parsed_alike(s) && worth_any(
-            w,
-            arg,
-            at,
-            s,
-        ) implies worth_any(
+        q.rows == rows && asks(q, w, at) && worth_any(w, arg, at, s) implies worth_any(
         w,
         x,
         at,
-        value_converted(q, walked(held_in(s), steps), Type::Dyn, Type::Str),
+        value_converted(q, walked(json_held(q, s), steps), Type::Dyn, Type::Str),
     ) by {
-        let may = walked(held_in(s), steps);
+        let may = walked(json_held(q, s), steps);
         assert(worth_any(w, of, at, may));
         assert(constant_in(of) is None);
     }

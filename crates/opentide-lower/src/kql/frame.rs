@@ -753,6 +753,7 @@ pub(in crate::kql) open spec fn holds(q: Asked, e: Expr) -> bool
 /// the tables of `let`s that are made and what the parameters of a function stand for.
 pub(in crate::kql) open spec fn reads_alike(before: Kql, after: Kql) -> bool {
     &&& after.names == before.names
+    &&& after.told == before.told
     &&& after.ordered == before.ordered
     &&& after.catalog == before.catalog
     &&& after.made == before.made

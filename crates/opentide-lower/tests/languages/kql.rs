@@ -439,13 +439,14 @@ fn a_rename_is_a_box_only_where_a_name_is_taken() {
     }
 }
 
-/// Of two lists of one name Kusto calls the second `x1`, which no lowering does yet.
+/// Of two lists of one name Kusto calls the second `x1`.
 #[test]
-fn an_mv_apply_of_two_lists_of_one_name_is_a_box() {
+fn an_mv_apply_of_two_lists_of_one_name_reads_both() {
     for stages in ["extend n = 1", "summarize n = count()"] {
         let query = format!("T | mv-apply x = a, x = b on ({stages})");
         let module = lower(&query).unwrap().module.write();
-        assert!(module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+        assert!(!module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+        assert!(module.contains(r#""x1""#), "{query}: {module}");
     }
 }
 

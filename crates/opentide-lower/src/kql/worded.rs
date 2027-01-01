@@ -16,7 +16,7 @@ use vstd::prelude::*;
 use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{choice_named, is_call, is_column, is_literal, types_said, values_said};
 use super::frame::{asked, covered, goes_on, is_converted, ready, settles_its_list, values_of};
-use super::json_path::{parsed_alike, reads_path};
+use super::json_path::reads_path;
 use super::list_slice::{is_a_slice, list_cut, one_list, told_apart};
 use super::meaning::calls::{
     as_texts, builtin, builtin_type, delimiting, extracted, extracted_all, extracted_dynamic,
@@ -220,9 +220,7 @@ pub(in crate::kql) open spec fn fits_word(
             &&& text(0) matches Some(pattern) && !flagged(pattern) && groups_counted(pattern)
                 == Some(1nat) && !may_skip(pattern)
         },
-        Wording::ExtractJson => texts(said[1]) && parsed_alike(said[1]) && (text(0) matches Some(
-            path,
-        ) && reads_path(path)),
+        Wording::ExtractJson => texts(said[1]) && (text(0) matches Some(path) && reads_path(path)),
         // The list is read by the test that it is one, for its length and to cut it.
         Wording::Slice => {
             &&& loose(types[0])
@@ -1128,7 +1126,6 @@ proof fn check_path(q: Asked, e: Expr, path: Expr, s: Expr, a: Constant)
         q.group is None,
         is_column(q, s, Type::Str),
         texts(meaning::value(q, s)),
-        parsed_alike(meaning::value(q, s)),
         a matches Constant::Text(c) && c@ == seq!['$', '.', 'a'],
         is_literal(path, a, Type::Str),
         is_call(e, "extract_json"@, seq![path, s]),

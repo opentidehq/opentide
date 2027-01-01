@@ -384,6 +384,7 @@ opentide-lower = [
     "spl::spread_told",
   ],
   [
+    "esql::branched",
     "esql::forked",
     "esql::forked_proof",
     "esql::looked",
