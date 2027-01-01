@@ -430,6 +430,32 @@ pub(super) open spec fn zeros_typed(ctx: Ctx) -> bool {
         )
 }
 
+/// What is asked of the query for the columns of the placeholders in the joined rows: the fields of
+/// two lines that define one placeholder are of one type by the schema, and no double. A column
+/// has the value of one of those lines and the meaning that of some line: they are one key, and of
+/// such a type the same value. A placeholder that one line defines needs nothing of this.
+pub(super) open spec fn values_plain(ctx: Ctx) -> bool {
+    forall|y: Text, a: int, b: int, p: Picks|
+        #![trigger defines(ctx.query, a, y), defines(ctx.query, b, y), is_choice(ctx, p)]
+        defines(ctx.query, a, y) && defines(ctx.query, b, y) && a != b && is_choice(ctx, p)
+            && p.contains_key(path_of(ctx.query, a).of@) && p.contains_key(
+            path_of(ctx.query, b).of@,
+        ) ==> type_by(ctx, p, a) == type_by(ctx, p, b) && !(type_by(ctx, p, a) is Real)
+}
+
+/// The same of the events: no field of a placeholder is a list, and where two lines define one, each
+/// field has a value of its type or none.
+pub(super) open spec fn values_typed(ctx: Ctx) -> bool {
+    forall|y: Text, a: int, p: Picks|
+        #![trigger defines(ctx.query, a, y), is_choice(ctx, p)]
+        defines(ctx.query, a, y) && is_choice(ctx, p) && p.contains_key(path_of(ctx.query, a).of@)
+            ==> !(super::stood::given_by(ctx, p, a) is List) && ((exists|b: int|
+            b != a && #[trigger] defines(ctx.query, b, y)) ==> is_typed(
+            super::stood::given_by(ctx, p, a),
+            type_by(ctx, p, a),
+        ))
+}
+
 /// What the filter of a zero value that is put holds for: where what the line of its placeholder
 /// gives of the event is none.
 pub(super) open spec fn zero_hold(m: Made, ctx: Ctx, i: int, v: Text, g: int, b: Bound) -> bool {
@@ -488,7 +514,7 @@ pub(super) proof fn lemma_zero_meant(ctx: Ctx, p: Picks, v: Text, y: Text, cols:
 }
 
 /// Where each variable of a line has an event, so has that of the field that it assigns.
-proof fn lemma_has_event(ctx: Ctx, p: Picks, j: int, y: Text)
+pub(super) proof fn lemma_has_event(ctx: Ctx, p: Picks, j: int, y: Text)
     requires
         all_given(ctx, p),
         defines(ctx.query, j, y),
