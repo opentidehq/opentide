@@ -3,6 +3,13 @@
 //!
 //! Each function takes the place it reads from and gives the one behind what
 //! it read, or `None` for a pattern that is not read.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

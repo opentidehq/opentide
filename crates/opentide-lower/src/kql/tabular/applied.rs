@@ -15,7 +15,7 @@ use crate::kql::applied_plan::{
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::names_of_query;
 
-use super::computed::{as_hidden, column_as};
+use super::computed::{as_hidden, column_as, whole_value};
 use super::lists::{casts_of, lists_by_name, spread};
 use crate::esql::value::stored;
 use crate::form::Term;
@@ -81,11 +81,11 @@ use opentide_semantics::module as means;
 #[verus_spec(r =>
     requires
         of.lists@.len() == 1,
-        of.lists@[0].0.gives is Unnamed,
         of.lists@[0].1 is None,
         of.index is None,
         of.limit is None,
         list_of(of.lists@[0].0) == Some(name@),
+        name_of(of.lists@[0].0) == new@,
         forall|x: means::Term| #[trigger] says_term(read.formal(), x) ==> x == means::Term::Field(
             name@,
             None,
@@ -94,10 +94,16 @@ use opentide_semantics::module as means;
         forall|rows: RowsSay| table.copies.keeps_none() && table.order@.len() == 0
             ==> #[trigger] is_applied_column(table, r, *of, name@, rows),
 )]
-pub(super) fn applied_column(table: Table, of: &Expand, name: &str, read: Term) -> Table {
+pub(super) fn applied_column(
+    table: Table,
+    of: &Expand,
+    name: &str,
+    new: &str,
+    read: Term,
+) -> Table {
     proof_decl! { let ghost was = table; }
     let item = &of.lists[0].0;
-    let lists = vec![(column_as(item, name, &as_hidden(name)), None)];
+    let lists = vec![(column_as(item, new, &as_hidden(new)), None)];
     let over = Expand {
         as_arrays: of.as_arrays,
         index: None,
@@ -105,14 +111,13 @@ pub(super) fn applied_column(table: Table, of: &Expand, name: &str, read: Term) 
         limit: None,
         copied: of.copied,
     };
-    let set = vec![(as_hidden(name), listed_column(read, name))];
-    let pairs = vec![(as_hidden(name), name.to_owned())];
-    let gone = vec![as_hidden(name)];
+    let set = vec![(as_hidden(new), listed_column(read, name))];
+    let pairs = vec![(as_hidden(new), new.to_owned())];
+    let gone = vec![as_hidden(new)];
     proof_decl! { let ghost (sets, names) = (set@, gone@); }
     proof! {
-        lemma_as_list(name@, name@);
-        assert(name_of(of.lists@[0].0) == name@);
-        assert(hides_as(*of, 0) == as_list(name@));
+        lemma_as_list(new@, new@);
+        assert(hides_as(*of, 0) == as_list(new@));
         assert(makes(pairs@[0], over.lists@[0].0));
         assert(are_pairs(pairs@, over));
     }
@@ -139,8 +144,8 @@ pub(super) fn applied_column(table: Table, of: &Expand, name: &str, read: Term) 
 }
 
 /// The pairs of the one list of an `mv-apply` that is expanded where it is, as `mv-expand`
-/// expands it: a `dynamic` column that has its lists, under its own name, with no number, no
-/// limit and no type.
+/// expands it: a `dynamic` column that has its lists, under its own name or a new one, with no
+/// number, no limit and no type.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -151,11 +156,10 @@ pub(super) fn direct_column(table: &Table, of: &Expand) -> Option<Vec<(String, S
     if of.lists.len() != 1 || of.lists[0].1.is_some() {
         return None;
     }
-    let Gives::Unnamed(Expr {
-        says: Says::Name(one),
-        ..
-    }) = &of.lists[0].0.gives
-    else {
+    let (Gives::Unnamed(e) | Gives::Named(_, Some(e))) = &of.lists[0].0.gives else {
+        return None;
+    };
+    let Says::Name(one) = &e.says else {
         return None;
     };
     let name = one.text.as_str();
@@ -286,24 +290,25 @@ fn only_adds(stages: &[Stage]) -> bool {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some((name, _)) ==> of.lists@.len() == 1 && of.lists@[0].0.gives is Unnamed
-            && of.lists@[0].1 is None && of.index is None && of.limit is None && list_of(
-            of.lists@[0].0,
-        ) == Some(name@),
+        r matches Some((name, new, _)) ==> of.lists@.len() == 1 && of.lists@[0].1 is None
+            && of.index is None && of.limit is None && list_of(of.lists@[0].0) == Some(name@)
+            && name_of(of.lists@[0].0) == new@,
         forall|q: Asked, t: Tabled|
             #![trigger covers_applied_list(q, t, *of)]
             covers_applied_list(q, t, *of) && t.columns == known(table.columns@) && t.open
                 == table.open && !t.open ==> r is Some,
 )]
-fn own_list<'a>(table: &Table, of: &'a Expand) -> Option<(&'a str, ByteSpan)> {
+fn own_list<'a>(table: &Table, of: &'a Expand) -> Option<(&'a str, &'a str, ByteSpan)> {
     if of.lists.len() != 1 || of.lists[0].1.is_some() || of.index.is_some() || of.limit.is_some() {
         return None;
     }
     if of.as_arrays || of.copied || table.open {
         return None;
     }
-    let Gives::Unnamed(e) = &of.lists[0].0.gives else {
-        return None;
+    let (e, renamed) = match &of.lists[0].0.gives {
+        Gives::Unnamed(e) => (e, None),
+        Gives::Named(new, Some(e)) => (e, Some(new.as_str())),
+        _ => return None,
     };
     let Says::Name(one) = &e.says else {
         return None;
@@ -312,13 +317,18 @@ fn own_list<'a>(table: &Table, of: &'a Expand) -> Option<(&'a str, ByteSpan)> {
         return None;
     }
     let name = one.text.as_str();
+    let new = match renamed {
+        Some(new) => new,
+        None => name,
+    };
     let is_dynamic = matches!(table.find(name), Some(Type::Dyn));
     let module_name = stored(name);
-    let hidden = as_hidden(name);
+    let module_new = stored(new);
+    let hidden = as_hidden(new);
     let taken = table.find(&hidden).is_some();
-    proof! { lemma_found_has(known(table.columns@), as_list(name@)); }
-    if is_dynamic && same_text(&module_name, name) && !taken {
-        Some((name, e.at))
+    proof! { lemma_found_has(known(table.columns@), as_list(new@)); }
+    if is_dynamic && same_text(&module_name, name) && same_text(&module_new, new) && !taken {
+        Some((name, new, e.at))
     } else {
         None
     }
@@ -433,12 +443,16 @@ impl Kql<'_> {
         r
     }
 
-    /// `mv-apply` of one plain column of lists that only adds: the expansion in place where
-    /// the column has its lists as it came, from a column of its own where not, and the
-    /// stages. The table is given back where it is none.
-    #[expect(
-        clippy::result_large_err,
-        reason = "the table is moved in, and moved back where it is none"
+    /// `mv-apply` of one list that only adds. A value that stands for all of a list is expanded
+    /// as `mv-expand` expands it. A plain column of lists is expanded in place where it has its
+    /// lists as it came, from a column of its own where not. Then the stages. The table is given
+    /// back where it is none.
+    #[cfg_attr(
+        target_pointer_width = "64",
+        expect(
+            clippy::result_large_err,
+            reason = "the table is moved in, and moved back where it is none"
+        )
     )]
     #[verus_spec(r =>
         ensures
@@ -460,7 +474,8 @@ impl Kql<'_> {
         }
         let found = own_list(&table, of);
         let adds = only_adds(stages);
-        let Some((name, written)) = (if adds { found } else { None }) else {
+        let whole = adds && whole_value(&table, of);
+        if !whole && (!adds || found.is_none()) {
             proof! {
                 assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
                     == stages@) implies #[trigger] walks_chosen(ordered, k, from, k, Err(from), s) by {
@@ -474,29 +489,37 @@ impl Kql<'_> {
                 }
             }
             return Err(table);
-        };
-        let bare = match direct_column(&table, of) {
-            Some(pairs) => {
-                let bare = self.applied_in_place(table, of, pairs);
-                proof! { assert(walks_stage(k, from, k, bare, expands)); }
-                bare
-            }
-            None => {
-                let field = Term::field(name, None);
-                proof_decl! { let ghost plain = field.formal(); }
-                let read = field.at(self.s.place(written), self.s.via());
-                proof! {
-                    assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies x
-                        == means::Term::Field(name@, None) by {
-                        lemma_dressed_term(read.formal(), plain, x);
-                    }
+        }
+        let bare = if whole {
+            let bare = self.computed(table, of);
+            proof! { assert(walks_stage(k, from, *self, bare, expands)); }
+            bare
+        } else if let Some((name, new, written)) = found {
+            match direct_column(&table, of) {
+                Some(pairs) => {
+                    let bare = self.applied_in_place(table, of, pairs);
+                    proof! { assert(walks_stage(k, from, k, bare, expands)); }
+                    bare
                 }
-                let bare = applied_column(table, of, name, read);
-                proof! { lemma_applied_column_walk(k, from, bare, expands, *of); }
-                bare
+                None => {
+                    let field = Term::field(name, None);
+                    proof_decl! { let ghost plain = field.formal(); }
+                    let read = field.at(self.s.place(written), self.s.via());
+                    proof! {
+                        assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies x
+                            == means::Term::Field(name@, None) by {
+                            lemma_dressed_term(read.formal(), plain, x);
+                        }
+                    }
+                    let bare = applied_column(table, of, name, new, read);
+                    proof! { lemma_applied_column_walk(k, from, bare, expands, *of); }
+                    bare
+                }
             }
+        } else {
+            return Err(table);
         };
-        proof_decl! { let ghost was = bare; }
+        proof_decl! { let ghost (k1, was) = (*self, bare); }
         let plan = bare.plan.at(self.s.place(at), self.s.via());
         proof_decl! { let ghost set = plan; }
         let mid = Table { plan, ..bare };
@@ -522,9 +545,11 @@ impl Kql<'_> {
                         reveal(covers_applied_in_place);
                         lemma_expands_alike(q, t, *of, s, expands);
                     }
-                    assert(carries(k, from, k, was, q, t, u));
-                    lemma_eased_at(k, from, from, k, was, set, k, mid, q, t, u);
-                    lemma_applied_at(ordered, k, from, mid, *self, r, *of, stages@, s, expands, q, w, t);
+                    assert(carries(k, from, k1, was, q, t, u));
+                    lemma_eased_at(k, from, from, k1, was, set, k1, mid, q, t, u);
+                    lemma_applied_at(
+                        ordered, k, from, k1, mid, *self, r, *of, stages@, s, expands, q, w, t,
+                    );
                 }
                 reveal(covers_applied_in_place);
             }
@@ -539,7 +564,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    use super::{any_reads_around, direct_column, has_star};
+    use super::{any_reads_around, direct_column, has_star, own_list};
     use crate::form::Plan;
     use crate::kql::copies::Copies;
     use crate::kql::tree::{Expand, Expr, Gives, Item, Name, Says, Stands};
@@ -590,6 +615,49 @@ mod tests {
         let mut set = table(false);
         set.set("d", Type::Dyn);
         assert!(direct_column(&set, &of("d", None)).is_none());
+    }
+
+    /// The one list of a closed table, under its own name or a new one, where nothing has the
+    /// name it is set under for the while.
+    #[test]
+    fn a_column_is_taken_under_its_name_or_a_new_one() {
+        let table = |columns: &[&str], open| {
+            let columns: Vec<_> = columns
+                .iter()
+                .map(|&name| (name.to_owned(), Type::Dyn))
+                .collect();
+            let names = columns.iter().map(|(name, _)| name.clone()).collect();
+            Table::new(Plan::reference("T", names), columns, open)
+        };
+        let renamed = |new: &str| {
+            let mut renamed = of("d", None);
+            let item = &mut renamed.lists[0].0;
+            if let Gives::Unnamed(e) =
+                std::mem::replace(&mut item.gives, Gives::Several(Vec::new(), None))
+            {
+                item.gives = Gives::Named(new.to_owned(), Some(e));
+            }
+            renamed
+        };
+        let taken = |table: &Table, of: &Expand| {
+            own_list(table, of).map(|(name, new, _)| (name.to_owned(), new.to_owned()))
+        };
+        let both = |name: &str, new: &str| Some((name.to_owned(), new.to_owned()));
+        let plain = table(&["d"], false);
+        assert_eq!(taken(&plain, &of("d", None)), both("d", "d"));
+        assert_eq!(taken(&plain, &renamed("x")), both("d", "x"));
+        assert_eq!(
+            taken(&table(&["d", "x"], false), &renamed("x")),
+            both("d", "x")
+        );
+        assert_eq!(taken(&table(&["d", "list::x"], false), &renamed("x")), None);
+        assert_eq!(taken(&table(&["d"], true), &renamed("x")), None);
+        assert_eq!(taken(&table(&["e"], false), &renamed("x")), None);
+        // Where the column has its lists as they came, a new name changes nothing of that.
+        let mut plain = plain;
+        plain.copies = Copies::of_source();
+        let pairs = direct_column(&plain, &renamed("x")).expect("the column as it is");
+        assert_eq!(pairs, [("d".to_owned(), "x".to_owned())]);
     }
 
     /// `prev`, `next` and the functions of `row_`, but a column of such a name as well.

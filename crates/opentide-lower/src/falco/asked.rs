@@ -64,7 +64,8 @@ pub(super) enum Values {
 #[verus_verify]
 #[derive(Clone, Copy)]
 enum Writes {
-    Glob,
+    /// With `true`, for `iglob`.
+    Glob(bool),
     Posix,
     Under,
 }
@@ -108,7 +109,7 @@ pub open(super) spec fn are_typed(
 /// The pattern something writes.
 spec fn wrote(by: Writes, of: Text) -> Option<Text> {
     match by {
-        Writes::Glob => glob_regex(of),
+        Writes::Glob(folds) => glob_regex(of, folds),
         Writes::Posix => posix_regex(of),
         Writes::Under => under_regex(of),
     }
@@ -132,7 +133,7 @@ impl Writes {
     )]
     fn one(self, of: &str) -> Option<String> {
         match self {
-            Self::Glob => pattern::of_glob(of),
+            Self::Glob(folds) => pattern::of_glob(of, folds),
             Self::Posix => pattern::of_posix(of),
             Self::Under => pattern::under(of),
         }
@@ -200,7 +201,7 @@ pub(super) fn made(sign: Sign, ty: Ty, texts: Vec<String>) -> Made {
         Sign::HexStarts => return unhexed(Asks::Prefix, &texts),
         Sign::Glob(folds) => {
             if any_needs_a_regex(&texts) {
-                return match Writes::Glob.each(&texts) {
+                return match Writes::Glob(folds).each(&texts) {
                     Some(made) => {
                         proof! { assert(views(made@) =~= how(sign, ty, views(texts@))->Test_2); }
                         Made::Test(Asks::Whole(folds), made)

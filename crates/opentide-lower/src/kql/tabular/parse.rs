@@ -8,6 +8,8 @@ use vstd::prelude::*;
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
+use crate::kql::captured::regex::{lemma_test_says_again, test_says};
+#[cfg(verus_keep_ghost)]
 use crate::kql::captured::{
     Steps, are_steps, hidden, is_made_in_steps, is_parsed, is_simple, lemma_are_apart,
     lemma_column_told, lemma_no_steps, lemma_parsed, lemma_set_more, lemma_sets_given, sets_given,
@@ -36,7 +38,7 @@ use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::scanned::{all_scannable, token_blind};
 #[cfg(verus_keep_ghost)]
-use crate::kql::sure::takes_typed;
+use crate::kql::sure::{guesses_nothing, takes_typed};
 #[cfg(verus_keep_ghost)]
 use crate::kql::tabular::parse_typed::{
     lemma_shaped, lemma_token_texts, lemma_typed_not_texts, of_shape, shape_of,
@@ -45,7 +47,7 @@ use crate::kql::tree::{Expr, Parse, Piece};
 use crate::kql::types::{Table, Type};
 use crate::kql::{Kql, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{plainly, says};
+use crate::made::{plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::may_be;
 #[cfg(verus_keep_ghost)]
@@ -202,11 +204,15 @@ fn texts(of: &Written, text: &Term) -> Vec<(String, Term)> {
     ensures
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts)
             ==> tests_fit(parts, *text, r),
+        test_says(of.text@, of.case, *text, r),
 )]
 pub(super) fn tested(of: &Written, text: &Term) -> Predicate {
     let once = text.again();
+    proof_decl! { let ghost copy = once; }
     proof! { lemma_again(once, *text); }
-    crate::kql::parse::matches(of, once)
+    let r = crate::kql::parse::matches(of, once);
+    proof! { lemma_test_says_again(of.text@, of.case, copy, *text, r); }
+    r
 }
 
 /// A column of a typed `parse`, and what stands behind it.
@@ -427,7 +433,10 @@ pub(super) fn marked() -> Predicate {
 }
 
 /// What is not certain of a row: whether it has a match, or what one of its columns gets.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        forall|x: means_as::Term| #[trigger] says_term(r.formal(), x) ==> x is Opaque,
+)]
 pub(super) fn boxed(stage: &Parse, written: &Written, text: &Term, column: Option<&str>) -> Term {
     let name = if stage.only { "parse-where" } else { "parse" };
     let mut args = vec![
@@ -508,9 +517,7 @@ impl Kql<'_> {
         proof_decl! { let ghost (k, from) = (*self, table); }
         // Kusto refuses flags without `kind=regex`.
         if of.regex || !crate::exabeam::glyphs::characters(&of.flags).is_empty() {
-            let r = self.parsed_by_regex(table, of, at);
-            proof! { lemma_no_steps(k, from, *self, r, *of); }
-            return r;
+            return self.parsed_by_regex(table, of, at);
         }
         let written = crate::kql::parse::pattern(&of.parts);
         #[expect(
@@ -537,6 +544,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         requires
             of.of == Some(*column),
+            !of.regex,
             is_simple(*of) ==> names_texts(written.columns@, of.parts@),
             is_simple(*of) && all_plain(of.parts@) ==> written.is_of(of.parts@),
         ensures
@@ -569,7 +577,8 @@ impl Kql<'_> {
                 && names_texts(of.columns@, parts) ==> tests_fit(parts, *text, r.0) && sets_taken(r.1@, parts, *text, named(parts).len() as int),
             token_blind() && takes_typed(stage.parts@, stage.relaxed) && 0 < stage.parts@.len() < i64::MAX
                 && names_texts(of.columns@, stage.parts@) ==> tests_fit(stage.parts@, *text, r.0)
-                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text),
+                && sets_given(self.s.follows().says().rows, r.1@, stage.parts@, *text)
+                && guesses_nothing(stage.parts@, *text, (r.0, r.1@)),
     )]
     fn columns_of(
         &self,

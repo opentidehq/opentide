@@ -25,9 +25,9 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
-use super::applied_plan::{covers_applied, reads_beyond_row};
+use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::captured::{covers_parse, walks_parse};
-use super::computed::{are_computed, covers_computed};
+use super::computed::{are_computed, covers_computed, hides_as};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
@@ -42,6 +42,7 @@ use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 use super::meaning::tables::expanded::{names_once, placed};
 use super::meaning::tables::finds::text_alone;
+use super::meaning::tables::rows::has_column;
 use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
@@ -1044,10 +1045,15 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             keys@,
             aggs@,
         )),
-        Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
+        // Nor is one of computed lists where a column is called as one that a list is set in.
+        Does::Expand(x) => !are_lists(known(from.columns@), x) && !(are_computed(
             known(from.columns@),
             x,
-        ),
+        ) && forall|k: int|
+            0 <= k < x.lists@.len() ==> !has_column(
+                known(from.columns@),
+                #[trigger] hides_as(x, k),
+            )),
         Does::Where(_)
         | Does::Serialize
         | Does::Reorder
@@ -1085,6 +1091,14 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Extend(items) => lemma_open_items(q, t, items@),
         Does::Project(items) => lemma_open_items(q, t, items@),
         Does::Rename(pairs) => lemma_refused(from.columns@, pairs@),
+        Does::Summarize(..) => {
+            if forall|i: int|
+                0 <= i < t.columns.len() ==> crate::esql::value::doubled(
+                    (#[trigger] t.columns[i]).0,
+                ) == t.columns[i].0 {
+                super::picked::lemma_as_they_are(t.columns);
+            }
+        },
         _ => {},
     }
 }
@@ -1428,6 +1442,7 @@ proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
     ensures
         !covers_stage(q, t, s),
 {
+    reveal(covers_applied_in_place);
 }
 
 /// Of a pipeline with such a stage nothing is covered yet.

@@ -97,7 +97,7 @@ pub(crate) fn has_wildcard(text: &str) -> bool {
 #[must_use]
 #[verus_spec(r =>
     ensures
-        forall|k: int| 0 <= k < r@.len() ==> wild_at(text.spec_bytes(), r@[k] as int),
+        forall|k: int| 0 <= k < r@.len() ==> wild_at(text.spec_bytes(), #[trigger] r@[k] as int),
         forall|k: int, l: int| 0 <= k < l < r@.len() ==> r@[k] < r@[l],
         forall|i: int| wild_at(text.spec_bytes(), i) ==> r@.contains(i as usize),
 )]
@@ -111,7 +111,7 @@ pub(crate) fn wildcards(text: &str) -> Vec<usize> {
             b@ == text.spec_bytes(),
             0 <= i <= b@.len(),
             escaped == (run_before(b@, i as int) % 2 == 1),
-            forall|k: int| 0 <= k < found@.len() ==> wild_at(b@, found@[k] as int) && found@[k] < i,
+            forall|k: int| 0 <= k < found@.len() ==> wild_at(b@, #[trigger] found@[k] as int) && found@[k] < i,
             forall|k: int, l: int| 0 <= k < l < found@.len() ==> found@[k] < found@[l],
             forall|j: int| 0 <= j < i && wild_at(b@, j) ==> found@.contains(j as usize),
         decreases b@.len() - i,

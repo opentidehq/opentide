@@ -28,6 +28,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      3  open cql:parameter_value
      3  open cql:round_half
      3  open cql:split_empty
+     3  open cql:top_shown
      2  box base64Decode (unsupported)
      2  box format (unsupported)
      2  box match (unsupported)

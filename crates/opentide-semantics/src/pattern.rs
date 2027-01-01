@@ -2,6 +2,13 @@
 //! its successive matches (specs/mir.md, "Regular expressions").
 //!
 //! `perl.rs` and `lucene.rs` read a pattern's text into a tree.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

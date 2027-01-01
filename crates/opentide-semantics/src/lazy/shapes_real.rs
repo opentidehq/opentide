@@ -12,53 +12,57 @@ verus! {
 
 // ------------------------------------------------------------------ the tree
 /// `[0-9]{least,most}`.
-spec fn digits_of(least: nat, most: nat) -> Tree {
+pub(super) open spec fn digits_of(least: nat, most: nat) -> Tree {
     Tree::Repeat(Box::new(Tree::One(digit_class(), false)), least, Some(most), How::Greedy, true)
 }
 
 /// `[0-9]{1,15}`, the first alternative.
-spec fn no_dot() -> Tree {
+pub(super) open spec fn no_dot() -> Tree {
     before(digits_of(1, 15), Tree::Empty)
 }
 
 /// `[0-9]{0,15}\.[0-9]{1,15}`, the second.
-spec fn with_dot() -> Tree {
+pub(super) open spec fn with_dot() -> Tree {
     before(digits_of(0, 15), before(one('.', Case::Exact), no_dot()))
 }
 
-spec fn mantissa() -> Tree {
+pub(super) open spec fn mantissa() -> Tree {
     Tree::Either(Box::new(no_dot()), Box::new(with_dot()))
 }
 
 /// `[-+][0-9]{1,2}`.
-spec fn signed() -> Tree {
+pub(super) open spec fn signed() -> Tree {
     before(Tree::One(sign_class(), false), before(digits_of(1, 2), Tree::Empty))
 }
 
 /// `[0-9]{2}`.
-spec fn two() -> Tree {
+pub(super) open spec fn two() -> Tree {
     before(digits_of(2, 2), Tree::Empty)
 }
 
-spec fn power() -> Tree {
+pub(super) open spec fn power() -> Tree {
     Tree::Either(Box::new(signed()), Box::new(two()))
 }
 
 /// `[eE]` and the group behind it.
-spec fn exponent(third: Option<nat>) -> Tree {
+pub(super) open spec fn exponent(third: Option<nat>) -> Tree {
     before(Tree::One(e_class(), false), before(Tree::Group(third, Box::new(power())), Tree::Empty))
 }
 
 /// The group of the exponent, and `?`.
-spec fn skippable(second: Option<nat>, third: Option<nat>) -> Tree {
+pub(super) open spec fn skippable(second: Option<nat>, third: Option<nat>) -> Tree {
     maybe(Tree::Group(second, Box::new(exponent(third))))
 }
 
-spec fn ending() -> Tree {
+pub(super) open spec fn ending() -> Tree {
     before(Tree::At(Place::End), Tree::Empty)
 }
 
-spec fn real_shaped(first: Option<nat>, second: Option<nat>, third: Option<nat>) -> Tree {
+pub(super) open spec fn real_shaped(
+    first: Option<nat>,
+    second: Option<nat>,
+    third: Option<nat>,
+) -> Tree {
     before(
         maybe_sign(),
         before(
@@ -509,25 +513,25 @@ proof fn lemma_numbers()
 }
 
 /// What was met behind the mantissa's group.
-spec fn met_one() -> Met {
+pub(super) open spec fn met_one() -> Met {
     one_met(no_met())
 }
 
 /// Inside the exponent's group.
-spec fn met_in_two() -> Met {
+pub(super) open spec fn met_in_two() -> Met {
     Met { groups: 2, ..met_one() }
 }
 
 /// Inside the group in it.
-spec fn met_in_three() -> Met {
+pub(super) open spec fn met_in_three() -> Met {
     Met { groups: 3, ..met_one() }
 }
 
-spec fn met_three() -> Met {
+pub(super) open spec fn met_three() -> Met {
     Met { closed: met_in_two().closed.push(3), ..met_in_three() }
 }
 
-spec fn met_all() -> Met {
+pub(super) open spec fn met_all() -> Met {
     Met { closed: met_three().closed.push(2), ..met_three() }
 }
 
@@ -864,7 +868,7 @@ proof fn lemma_mantissa_read(p: Quoted)
 }
 
 /// The one `\` of the real's shape.
-proof fn lemma_real_text()
+pub(super) proof fn lemma_real_text()
     ensures
         unquoted(Dialect::Kusto, real_shape(), false) == Some(entries(real_shape())),
         real_shape().len() == 77,
@@ -885,7 +889,7 @@ proof fn lemma_real_text()
 }
 
 /// The real's shape is read as its tree, with its three groups.
-proof fn lemma_real_read()
+pub(super) proof fn lemma_real_read()
     ensures
         alternatives(Dialect::Kusto, entries(real_shape()), 0, flat(), no_met()) == Some(
             (
@@ -1011,7 +1015,12 @@ proof fn lemma_real_front(p: Quoted)
 }
 
 /// Engines agree on that tree, and its groups stay where they are asked for.
-proof fn lemma_real_kept(of: Kept, first: Option<nat>, second: Option<nat>, third: Option<nat>)
+pub(super) proof fn lemma_real_kept(
+    of: Kept,
+    first: Option<nat>,
+    second: Option<nat>,
+    third: Option<nat>,
+)
     requires
         first == kept(of, Seq::empty(), 1),
         second == kept(of, Seq::empty(), 2),

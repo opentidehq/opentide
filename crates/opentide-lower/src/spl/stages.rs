@@ -8,7 +8,7 @@ use super::assigned::{
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
-use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
+use super::expression::{groups, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
 use super::pins::put;
@@ -18,13 +18,13 @@ use super::read::unescaped;
 use super::staged::{lemma_where, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
-use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
+use super::table::{Clock, Column, Kind, Running, Table, own};
 #[cfg(verus_keep_ghost)]
 use super::tallied::tallied_so;
 use super::unioned::union;
 use super::{Lowering, Made, plan};
 use crate::form::{
-    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
+    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
 use crate::words::{BoxRows, Case, Dialect, OnEmpty, Truth};
@@ -265,6 +265,19 @@ impl Lowering<'_> {
         let name = of.name.as_str();
         #[cfg(test)]
         super::untold::note("stage", name);
+        let table = match &of.does {
+            Does::Sort(sort) => {
+                match super::mixed::sorted(self.session.profile(), of, sort, table) {
+                    Ok(made) => return made,
+                    Err(table) => table,
+                }
+            }
+            Does::Dedup(dedup) => match super::mixed::deduped(self, of, dedup, table) {
+                Ok(table) => return table.into(),
+                Err(table) => table,
+            },
+            _ => table,
+        };
         match &of.does {
             Does::Search(search) => {
                 // Every other one that is not the first is lowered by now.
@@ -452,6 +465,22 @@ impl Lowering<'_> {
                 }
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
                 union(tables, true)
+            }
+            // Only of a column of times, which is its seconds before the rows
+            // are opened: a row without the field then has an empty text there.
+            "mvexpand" => {
+                let Does::Mvexpand(Some(field)) = &of.does else {
+                    return Err(table);
+                };
+                let limited = super::headed::limit_of(of)
+                    .is_some_and(|n| n.is_none_or(|n| super::headed::count_of(n).is_some()));
+                let timed = matches!(table.column(field).kind, Kind::Time);
+                if !limited || !timed || field == "_time" || table.is_arrival(field) {
+                    return Err(table);
+                }
+                let seconds = super::counted::texts(&self.field(field, &table));
+                let table = put(table, field, seconds, Column::one(Kind::Text));
+                super::spread::spread(self, of, field, table)?
             }
             "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
@@ -674,7 +703,9 @@ impl Lowering<'_> {
                 let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
                 Ok(union(vec![table, inner], false))
             }
-            Does::Join(Some(pipeline), names) => self.join(of, pipeline, names, table),
+            Does::Join(Some(pipeline), names, later) => {
+                self.join(of, pipeline, names, later, table)
+            }
             _ => Err(table),
         }
     }
@@ -686,6 +717,7 @@ impl Lowering<'_> {
         of: &Stage,
         pipeline: &Pipeline,
         names: &[String],
+        later: &[String],
         table: Table,
     ) -> Result<Table, Table> {
         let Some(how) = super::joined::asked(of) else {
@@ -697,7 +729,7 @@ impl Lowering<'_> {
         }
         let inner = self.pipeline(pipeline);
         self.slow();
-        Ok(self.partnered(table, inner, names, how))
+        Ok(self.partnered(table, inner, names, later, how))
     }
 
     // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
@@ -880,10 +912,10 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 }
 
 /// The number that a text starts with, after the blanks at its start.
-const NUMBER: &str = r"^[ \t]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
+const NUMBER: &str = r"^[\t-\r ]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
 /// The part of a text that [`NUMBER`] finds, or its group.
-fn numbered(of: Term, group: u32) -> Term {
+pub(super) fn numbered(of: Term, group: u32) -> Term {
     Term::call("capture", vec![of])
         .with("pattern", NUMBER)
         .with("dialect", Dialect::Pcre)
@@ -904,37 +936,6 @@ fn leading_number(of: super::expression::Val) -> Term {
         let text = Term::call("cast", vec![of.plain()]).with("to", "string");
         numbered(text, 0)
     }
-}
-
-/// The keys Splunk's `sort` compares a text by: the number it starts with, or
-/// else the text. What starts with no number stands before or after the digits, and what is an
-/// address, `10.2.0.1`, goes among the numbers by the first of its four, and among addresses by all.
-/// Splunk compares an address with a number by `10.2`, which puts some of them in a circle: no key
-/// says that, and the whole numbers stand right here.
-// unproved(pending #5244)
-pub(super) fn natural(of: &Term) -> [Term; 4] {
-    let number = number(numbered(of.again(), 1));
-    let before = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
-    let place = Term::choose(
-        vec![
-            (
-                Predicate::not(Predicate::present(of.again())),
-                Term::constant(Constant::Missing),
-            ),
-            (Predicate::present(number.again()), whole(1)),
-            (before, whole(0)),
-        ],
-        Some(whole(2)),
-    );
-    let four = super::expression::matches(of.again(), r"^\d+\.\d+\.\d+\.\d+$");
-    let first = Term::call("capture", vec![of.again()])
-        .with("pattern", r"^(\d+)\.\d+\.\d+\.\d+$")
-        .with("dialect", Dialect::Pcre)
-        .with("case", Case::Exact)
-        .with("group", 1);
-    let number = Term::choose(vec![(four, self::number(first))], Some(number));
-    let address = Term::call("cast", vec![of.again()]).with("to", "ip");
-    [place, number, address, of.again()]
 }
 
 /// Rows that stay where they are when the columns for which `lost` holds change: their keys

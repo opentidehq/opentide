@@ -665,7 +665,9 @@ impl<'a> Kql<'a> {
             let ghost best = made.last().0;
             assert(ordered ==> x == Some(best));
         }
-        let table = Self::unordered(table);
+        // The columns that hold the order stay until the lists are made: the last node leaves
+        // them out.
+        let table = Self::let_go(table, true);
         let picked_cols = reordered(&table.columns, &by, star);
         proof! {
             if was.copies.keeps_none() && was.order@.len() == 0 {
@@ -718,6 +720,7 @@ impl<'a> Kql<'a> {
         let mut r = Table {
             plan,
             columns,
+            order: Vec::new(),
             ..table
         };
         proof_decl! { let ghost bare = r; }

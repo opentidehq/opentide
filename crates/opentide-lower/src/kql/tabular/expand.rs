@@ -114,7 +114,19 @@ impl Kql<'_> {
             });
             read.push((self.items([item], &mut Row::of(table)).pop(), *to));
         }
-        let names = list_names(&table.columns, &own, of.index.as_ref(), rewrites);
+        // A list that is a column by its name shows that the table has the column, also where
+        // not all of its columns are known.
+        let mut columns = table.columns.clone();
+        for (item, _) in &of.lists {
+            if let Gives::Unnamed(of) = &item.gives
+                && let Says::Name(name) = &of.says
+                && matches!(name.stands, Stands::Nothing)
+                && table.find(&name.text).is_none()
+            {
+                columns.push((name.text.clone(), Type::Dyn));
+            }
+        }
+        let names = list_names(&columns, &own, of.index.as_ref(), rewrites);
         for ((made, _), name) in read.iter_mut().zip(names) {
             if let Some(made) = made {
                 made.plain &= made.name == name;
@@ -161,7 +173,7 @@ impl Kql<'_> {
         {
             table.copies = copies;
             if let Some((Some(made), _)) = read.into_iter().next() {
-                let table = applied_column(table, of, name, made.term);
+                let table = applied_column(table, of, name, name, made.term);
                 return (table, Some(vec![name.to_owned()]));
             }
             return (self.unlowered(stage, at, table, BoxRows::Any), None);

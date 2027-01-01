@@ -1945,7 +1945,11 @@ proof fn lemma_union_is(of: Seq<Table>, tag: Option<Text>)
                     },
             ),
     );
-    assert forall|i: int| 0 <= i < of.len() implies direct[i] == tagged(of[i], i, tag) by {
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] direct[i] == tagged(
+        of[i],
+        i,
+        tag,
+    ) by {
         assert(direct[i] =~= tagged(of[i], i, tag));
     }
     assert(direct =~= Seq::new(of.len(), |i: int| tagged(of[i], i, tag)));

@@ -36,8 +36,43 @@ opentide deploy --strategy RELEASE --prune
 - A tenant you made `manual`, when the rule did not name it.
 - A dropped tenant that reaches the same backend as one still selected.
 - A file with no `configurations`, an empty platform block, or a `tenants` that is not a list of names.
+- A rule that [another workspace of the repository](#several-workspaces-in-one-repository) deploys to the same backend.
 
 To take a rule off every platform, write `configurations: {}`. `--prune` with a `PREVIEW`-only run, `--uuid` or `--file` is a usage error (exit `2`).
+
+### Several workspaces in one repository
+
+A repository may hold several workspaces, such as `a/` and `b/`. Before `b/` retires a rule from a tenant, it reads the others. It keeps the rule, with a warning, when `a/` holds it and one of the tenants its file selects there reaches the same backend. This covers a rule that you moved from `b/` to `a/`, and a copy both keep.
+
+A pull request run in `a/` can also adopt a rule that `b/` deployed, by its marker. So `a/` keeps the rule's id when `b/`'s deployment state binds it on the same backend, whether or not `b/` still holds the file. [`deploy retire-staging`](#deploy-retire-staging) keeps it too.
+
+A copy for another backend does not count. Backends are compared by the tenants' `setup` (address, account, organization), never by tenant name.
+
+The rule also stays when opentide cannot tell:
+
+| The other workspace | What to do |
+|---------------------|------------|
+| A `setup` variable that tells the backends apart is not set in this run | Nothing, if they are one backend. Else set it in the job |
+| An object file of it does not load, so it may hold any rule | Fix the file |
+| Its configuration does not load | Fix it |
+| Committed configuration files are not in the work tree (a sparse checkout) | Check them out |
+| Its state file for the rule does not read | Fix the file |
+
+Once `a/` has deployed a moved rule, remove the tenant's entry from `b/.opentide/states/deployment/<uuid>.json`. That ends the warning.
+
+opentide finds the other workspaces in the checked-out commit: every folder with `.opentide/configurations/`, and the workspaces directly inside one.
+
+#### Macros and lists in several workspaces
+
+A Splunk search macro or a Sysdig macro or list is known by its name (Splunk) or id (Sysdig). When the state file of another workspace names it on the same backend, opentide leaves it as it is:
+
+| Run | What happens to it |
+|-----|--------------------|
+| A deploy that would retire or delete it | It stays, with `deployment_state_shard_kept`. Remove the entry from this workspace's state file when the object is the other's |
+| A deploy that only this workspace's inflight record would let overwrite a Splunk macro | `splunk_macro_name_taken`: rename the entry in one workspace |
+| [`deploy retire-staging`](#deploy-retire-staging) | It stays, as `bound elsewhere` |
+
+A Splunk tenant's `setup.app` does not tell backends apart here: a macro names its own app. If the other workspace's state file or configuration cannot be read, the object stays too, and `retire-staging` fails.
 
 ### What opentide can retire
 
@@ -149,12 +184,15 @@ It reads the [inflight id records](./deploy-state.md#pull-request-runs-the-infli
 It leaves a copy, and says why, when:
 
 - Deployment state or another record still points to it.
+- [Another workspace of the repository](#several-workspaces-in-one-repository) on the same backend uses it: its deployment state or an inflight id record binds it. Where the id comes from the rule itself (a platform that keeps no id, or a HarfangLab Sigma rule), holding the rule is enough. For a [macro or list](#macros-and-lists-in-several-workspaces), its state file names it.
 - On a `RELEASE` tenant, the default branch deploys the rule there.
 - The copy does not carry this rule's marker. It is then forgotten.
 - A rule file at the tip does not load, or the tip cannot be read.
 - A Sysdig rename on a production tenant is not finished.
 
 Before each delete, the platform checks that the copy is opentide's, by its marker or the rule's UUID. The [platform specifications](/docs/specifications/specs/platforms/) give each check. A platform plugin without a check keeps its copies.
+
+When it cannot tell what another workspace uses, it keeps the record, and the run fails. The causes are a configuration that does not load or is not checked out, a state file or record that does not read, and, for an id that comes from the rule, an object file that does not load.
 
 A delete the tenant refuses is kept for the next run (`staging_retire_failed`, exit `1`). A record or state file that cannot be read fails the run, and then no other copy is deleted. A tenant that refuses the credential fails its remaining deletes.
 
@@ -175,7 +213,7 @@ GitHub and Azure can run the cleanup beside a production job. A rule added again
 
 ### Macros and lists
 
-The command also cleans up the [Sysdig Falco](../usage/platforms/sysdig.md#falco-macros-and-lists) and [Splunk macro](../usage/platforms/splunk.md#splunk-search-macros) records the same way. It keeps a macro that the state file names, or that the default branch defines for a `RELEASE` tenant.
+The command also cleans up the [Sysdig Falco](../usage/platforms/sysdig.md#falco-macros-and-lists) and [Splunk macro](../usage/platforms/splunk.md#splunk-search-macros) records the same way. It keeps a macro that the state file names, that [another workspace](#macros-and-lists-in-several-workspaces) has, or that the default branch defines for a `RELEASE` tenant.
 
 ### Output
 

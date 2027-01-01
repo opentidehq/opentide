@@ -47,7 +47,8 @@ verus! {
 
 // ------------------------------------------------------------------ what is covered
 /// Whether an expression may come to a column that has lists, by how it is written: a name, or a
-/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own.
+/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own,
+/// and a member or an element of a `dynamic` is read, whose term is taken as it is.
 pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) -> bool
     decreases e,
 {
@@ -76,7 +77,9 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
         | Says::Compare(..)
         | Says::Between(..)
         | Says::Chain(..)
-        | Says::Minus(_) => false,
+        | Says::Minus(_)
+        | Says::Member(..)
+        | Says::Index(..) => false,
         _ => true,
     }
 }
@@ -1487,13 +1490,13 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
 
 /// Its name is no other's.
 #[verifier::spinoff_prover]
-proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
+pub(in crate::kql) proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
     requires
         !x.copied && !x.as_arrays && x.limit is None && x.index is None,
         x.lists@.len() == 1 && x.lists@[0].1 is None,
         x.lists@[0].0.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@)
             == name@,
-        e.says matches Says::Dynamic(c),
+        !may_keep(t.columns, e),
         !has_column(t.columns, hides_as(x, 0)),
     ensures
         are_computed(t.columns, x),
@@ -1549,7 +1552,7 @@ proof fn check_a_written_list(q: Asked, e: Expr)
 
 /// And so is the stage over its column.
 #[verifier::spinoff_prover]
-proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
+pub(in crate::kql) proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
     requires
         x.copied == false && x.as_arrays == false && x.limit is None && x.index is None,
         x.lists@.len() == 1 && x.lists@[0].1 is None,
