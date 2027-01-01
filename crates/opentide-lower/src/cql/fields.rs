@@ -285,7 +285,7 @@ impl Lowerer<'_> {
             let ghost set_in_order = as_flags(flags@);
             let ghost all = as_flags(written@);
             let ghost opens: spec_fn(int) -> spec_fn(Asked) -> Value =
-                |k: int| flag_open(*call, set_in_order[k].1);
+                |k: int| flag_open(*call, set_in_order[k].1, depth);
             let ghost says: spec_fn(int) -> flow::Says = |k: int|
                 |q: Asked| or_else(
                     flag_says(number@, set_in_order[k].0, only_true, opens(k))(q),
@@ -317,7 +317,8 @@ impl Lowerer<'_> {
                         flag_says(number@, set_in_order[k].0, only_true, opens(k))(q),
                         field(q, set_in_order[k].1),
                     )),
-                opens == (|k: int| flag_open(*call, set_in_order[k].1)),
+                depth == old(self).depth as nat,
+                opens == (|k: int| flag_open(*call, set_in_order[k].1, depth)),
                 set@.len() == next,
                 forall|k: int| 0 <= k < next ==> {
                     &&& (#[trigger] set@[k]).name@ == set_in_order[k].1

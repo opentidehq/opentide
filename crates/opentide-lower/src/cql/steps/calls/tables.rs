@@ -55,7 +55,7 @@ use opentide_semantics::module as means;
 verus! {
 
 /// A flow told in a session is told in one that has more plans.
-proof fn lemma_told_more(flow: Flow, query: Text, of: Names, more: Names)
+pub(super) proof fn lemma_told_more(flow: Flow, query: Text, of: Names, more: Names)
     requires
         flow.told(query, of),
         has_all(more, of),
@@ -77,7 +77,7 @@ proof fn lemma_told_more(flow: Flow, query: Text, of: Names, more: Names)
 }
 
 /// A pipeline that was read one deeper is one that a call may mean.
-proof fn lemma_read_inside(
+pub(super) proof fn lemma_read_inside(
     query: Text,
     cols: Layout,
     p: Pipeline,
@@ -139,7 +139,7 @@ proof fn lemma_has_one_more(of: Seq<String>, k: int, name: Text)
     ensures
         r matches Some(p) ==> braced(*arg) == Some(*p),
 )]
-fn in_braces(arg: &Arg) -> Option<&Pipeline> {
+pub(super) fn in_braces(arg: &Arg) -> Option<&Pipeline> {
     match &arg.is {
         Given::Expr(x) => match &x.is {
             Kind::Subquery(Some(p)) => Some(p),
@@ -220,8 +220,9 @@ impl Lowerer<'_> {
             r.told(self.query@, self.plans()),
             staged(r),
             r.cols.layout() == first_layout(),
+            r.may() == searched(self.query@, first_layout()),
     )]
-    fn subquery_flow(&self, at: ByteSpan) -> Flow {
+    pub(super) fn subquery_flow(&self, at: ByteSpan) -> Flow {
         let names = [SOURCE.to_owned()];
         let source = Plan::source(&names);
         proof_decl! { let ghost made = source.formal(); }

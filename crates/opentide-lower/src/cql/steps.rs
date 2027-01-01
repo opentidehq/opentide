@@ -53,7 +53,7 @@ pub(super) mod written;
 
 #[cfg(verus_keep_ghost)]
 pub(super) use chain::staged;
-pub(super) use fields::{all_free, by_bit, flags_given, own_names_all, widths_given};
+pub(super) use fields::{all_free, bit_number, by_bit, flags_given, own_names_all, widths_given};
 #[cfg(verus_keep_ghost)]
 pub(super) use fields::{as_flags, as_widths, flag_open};
 pub(super) use written::{
