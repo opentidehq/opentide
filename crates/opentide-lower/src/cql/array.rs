@@ -256,10 +256,22 @@ impl Lowerer<'_> {
             true => Some("@id"),
             false => (!before.changed).then_some("$id"),
         };
+        // So does the time that an event came in, which is read of the event itself only
+        // until a stage makes a row of it.
+        let came = "@ingesttimestamp";
+        let ingest = (!before.changed
+            && field != came
+            && !before.made.contains(came)
+            && self.mentions(came))
+        .then(|| self.read(came, &before, at));
+        let (ingest, number) = ingest.unzip();
         if before.lists.contains(&field) {
-            self.split_column(flow, at, empty, (&field, id));
+            self.split_column(flow, at, empty, (&field, id), ingest);
         } else {
-            self.split_fields(flow, at, empty, (&field, id));
+            self.split_fields(flow, at, empty, (&field, id), ingest);
+        }
+        if let Some(number) = number {
+            flow.cols.set(came, number);
         }
         if id.is_some() {
             flow.cols.set("@id", false);
@@ -276,6 +288,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
         empty: Choice<DropKeep>,
         (field, id): (&str, Option<&str>),
+        ingest: Option<Term>,
     ) {
         let elements = self.all_elements(field, &flow.cols, at);
         self.node(flow, at, |plan| {
@@ -303,6 +316,7 @@ impl Lowerer<'_> {
             let made = self.id_of_piece(id, of(PLACE), at);
             set.push(("@id".to_owned(), if_split(made, of(id))));
         }
+        set.extend(ingest.map(|time| ("@ingesttimestamp".to_owned(), time)));
         let gone = [PIECES, PIECE, PLACE].map(str::to_owned).into_iter();
         let gone = gone.chain([listed(field)]).collect();
         let like = format!("{name}[*");
@@ -335,6 +349,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
         empty: Choice<DropKeep>,
         (field, id): (&str, Option<&str>),
+        ingest: Option<Term>,
     ) {
         let json = wide::parses(&flow.cols.open).then(|| json_objects(field));
         let shown = self.shows_all(self.stage_key(at));
@@ -346,7 +361,7 @@ impl Lowerer<'_> {
             let asked = self.at(Term::choose(vec![(inside, asked)], None), at);
             self.node(flow, at, |plan| plan.map(vec![(FIELDS.to_owned(), asked)]));
         }
-        self.split_counted(flow, at, empty, (field, id), json);
+        self.split_counted(flow, at, empty, (field, id), (json, ingest));
         wide::open_split(&mut flow.cols.open, self.stage_key(at), field);
     }
 
@@ -477,7 +492,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
         empty: Choice<DropKeep>,
         (field, id): (&str, Option<&str>),
-        json: Option<String>,
+        (json, ingest): (Option<String>, Option<Term>),
     ) {
         let of = |name: &str| self.at(Term::field(name, None), at);
         let count = |op, than| self.holds(of(COUNT), op, self.whole(than, at), at);
@@ -526,6 +541,7 @@ impl Lowerer<'_> {
             let made = self.id_of_piece(id, of(PLACE), at);
             set.push(("@id".to_owned(), if_split(Some(made), of(id))));
         }
+        set.extend(ingest.map(|time| ("@ingesttimestamp".to_owned(), time)));
         for k in 0..=ELEMENTS {
             let element = stored(&field_at(field, k));
             let old = of(&element);

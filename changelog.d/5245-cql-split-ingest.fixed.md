@@ -1,0 +1,1 @@
+- **CQL `split()` keeps `@ingesttimestamp`.** On events as they came, its rows lost the field where the query read it later.
