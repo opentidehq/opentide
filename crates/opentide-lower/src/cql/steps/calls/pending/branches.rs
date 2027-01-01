@@ -26,7 +26,9 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     pub(in crate::cql) fn create_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        self.create_events(call, flow, at);
+        if !self.create_written(call, flow, at) {
+            self.create_events(call, flow, at);
+        }
     }
 
     /// Stated and not proved yet: a `case { }` that is not of the usual form

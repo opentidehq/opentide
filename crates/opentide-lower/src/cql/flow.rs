@@ -258,10 +258,14 @@ pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> boo
     &&& events_timed(cols, row)
 }
 
-/// While the rows are still the events of the search, and no stage has taken the time from
-/// them, each has its time: an event "happened" at one (specs/mir.md, "Traces").
+/// While no stage has made rows of its own or taken the time from them, a row that has the
+/// id of an event has its time: an event "happened" at one (specs/mir.md, "Traces"). A row
+/// that the query writes (`createEvents()`) has neither.
 pub open spec fn events_timed(cols: Layout, row: Record) -> bool {
-    !cols.changed && !cols.no_time ==> value_at(row, "$time"@) is Time
+    !cols.changed && !cols.no_time && !(value_at(row, "$id"@) is Missing) ==> value_at(
+        row,
+        "$time"@,
+    ) is Time
 }
 
 /// What a field holds that is no array: one string, and so does the id of an event that no
