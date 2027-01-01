@@ -503,7 +503,10 @@ impl Lowerer<'_> {
                             Some(made) => Some(made),
                             None => match self.date_stamp(call, cols) {
                                 Some(made) => Some(made),
-                                None => self.flag_text(call, cols),
+                                None => match self.zoned_stamp(call, cols) {
+                                    Some(made) => Some(made),
+                                    None => self.flag_text(call, cols),
+                                },
                             },
                         }
                     } else {
