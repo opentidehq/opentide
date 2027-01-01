@@ -2336,6 +2336,7 @@ fn a_parsed_time_with_a_zone_takes_a_year_as_a_number_is_held() {
         "dd/MM/yyyy",
         "HH:mm:ss dd.MM.yyyy",
         "dd-MMM-yyyy",
+        "MMM d HH:mm:ss yyyy",
     ] {
         let lowered = module(&format!(
             "ms := parseTimestamp(\"{format}\", field=t, timezone=\"Europe/Paris\")"
