@@ -86,7 +86,7 @@ use super::array_proof::{agrees_array, plain_list};
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
 use super::compared_said::{agrees_compared, negated_asked, reads_alike};
-use super::condition::Written;
+use super::condition::{Number, Written};
 use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
@@ -137,6 +137,16 @@ pub(super) open spec fn keeps(before: Lower<'_>, after: Lower<'_>) -> bool {
     &&& after.env == before.env
     &&& after.aggs is None <==> before.aggs is None
     &&& after.text@ == before.text@
+    &&& before.aggs is None ==> after.carried == before.carried && after.last_cut == before.last_cut
+    &&& extends(before, after)
+}
+
+/// The same of a command that puts new columns beside those of the query.
+pub(super) open spec fn keeps_all_but_carried(before: Lower<'_>, after: Lower<'_>) -> bool {
+    &&& after.env == before.env
+    &&& after.aggs is None <==> before.aggs is None
+    &&& after.text@ == before.text@
+    &&& before.aggs is None ==> after.last_cut == before.last_cut
     &&& extends(before, after)
 }
 
@@ -510,7 +520,15 @@ pub(super) open spec fn agrees_truncation(cols: meaning::Columns, of: Expr) -> b
         &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> fixed_span(c.args@[0])
             && meaning::type_of(cols, c.args@[1]) is Time
         &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> fixed_span(c.args@[1])
-            && meaning::type_of(cols, c.args@[0]) is Time
+            && meaning::type_of(
+            cols,
+            c.args@[0],
+        ) is Time
+        // What follows the value is a number of buckets, and its two ends.
+        &&& c.name@ == "bucket"@ && c.args@.len() > 2 ==> !(meaning::type_of(
+            cols,
+            c.args@[1],
+        ) is Span) && !written_only(c.args@[0]) && !written_only(c.args@[1])
         &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> fixed_span(c.args@[0])
     }
 }
@@ -660,8 +678,22 @@ pub(super) open spec fn agrees_match(c: Call) -> bool {
     ) && !written_only(c.args@[1])
 }
 
-/// `MV_MIN` and `MV_MAX` of what has no order of its own are the engine's, and
-/// the lowering gives a rounding of a whole literal as that literal, which the
+/// `MV_MIN` and `MV_MAX` give one value, and the engine that is asked for the function itself
+/// answers what the call gives: where the row's expression is too large to be written, and
+/// where what the values are has no order that a module knows.
+#[verifier::opaque]
+pub(super) open spec fn agrees_furthest_of(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (super::fits_call::furthest_called(c.name@, c.args@.len())
+        ==> {
+        let vs = meaning::values_to(q, of, 1);
+        let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, vs);
+        &&& !(meaning::value(q, of) is List)
+        &&& meaning::held(given) == given
+        &&& crate::told::answer(q.env, meaning::upper(c.name@), vs) == meaning::value(q, of)
+    })
+}
+
+/// The lowering gives a rounding of a whole literal as that literal, which the
 /// function around it then takes as written.
 pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
@@ -674,11 +706,8 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
             c.args@[1],
             c.name@ == "match_phrase"@,
         )
-        &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
-            let t = meaning::type_of(q.cols, c.args@[0]);
-            &&& !(t is Ip) && !(t is Version)
-            &&& t is Unknown ==> !second(q.env, meaning::mapping_id(q, c.args@[0]))
-        }
+        &&& agrees_furthest_of(q, of)
+        &&& super::fits_call::agrees_nothing(q, of)
         &&& forall|i: int|
             0 <= i < c.args@.len() ==> ((#[trigger] c.args@[i]).says matches Says::Call(inner)
                 ==> !(meaning::rounds(inner.name@) && inner.args@.len() > 0 && meaning::row_free(
@@ -714,28 +743,280 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
 /// What a part of an `AND` asks of an operand (`asks`): the operand, the operator
 /// and the literal, read as the type of the operand's column. A function of the
 /// query's text, the columns and the part.
-pub(super) uninterp spec fn seen_asks(text: Text, cols: meaning::Columns, part: Expr) -> Option<
-    (Expr, Compare, Written),
->;
+pub(super) open spec fn seen_asks(text: Text, cols: meaning::Columns, part: Expr) -> Option<
+    (Expr, Compare, Literal),
+> {
+    match seen_against(part) {
+        Some((of, op, literal)) => match seen_literal(cols, part, of, literal) {
+            Some(written) => Some((of, op, written)),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// A literal beside an operand, as a proof holds [`Written`].
+pub(super) enum Literal {
+    Text(Text),
+    Open(Text),
+    Number(Number),
+    Address(std::net::Ipv6Addr),
+}
+
+/// The literal that the lowering holds.
+pub(super) open spec fn literal_of(of: Written) -> Literal {
+    match of {
+        Written::Text(s) => Literal::Text(s@),
+        Written::Open(s) => Literal::Open(s@),
+        Written::Number(n) => Literal::Number(n),
+        Written::Address(a) => Literal::Address(a),
+    }
+}
+
+/// Whether an expression is a literal of a comparison (`is_literal`).
+pub(super) open spec fn written_literal(of: Expr) -> bool {
+    (of.says is Text || of.says is Number || of.says is Bool || of.says is Minus) && !of.has_name
+}
+
+/// The operand and the literal of an `IN` of one value, and of a `LIKE` or `RLIKE`
+/// that one plain text alone matches (`asks_one_text`).
+pub(super) open spec fn seen_one_text(part: Expr) -> Option<(Expr, Expr)> {
+    let (test, under_not) = match part.says {
+        Says::Not(of) => (*of, true),
+        _ => (part, false),
+    };
+    match test.says {
+        Says::In(of, is_not, values) => if is_not == under_not && values@.len() == 1
+            && written_literal(values@[0]) && !written_literal(*of) {
+            Some((*of, values@[0]))
+        } else {
+            None
+        },
+        Says::Like(like) => if like.is_not == under_not && !written_literal(*like.of)
+            && super::like_proof::plain_like(like) && (like.is_regex || meaning::pattern_texts(
+            like,
+        )[0].len() > 0) {
+            Some((*like.of, like.patterns@[0]))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The operand, the operator and the literal of a comparison with one (`against`).
+pub(super) open spec fn seen_beside(part: Expr) -> Option<(Expr, Compare, Expr)> {
+    match part.says {
+        Says::Compare(op, left, right) => if !written_literal(*left) && written_literal(*right) {
+            Some((*left, op, *right))
+        } else if written_literal(*left) && !written_literal(*right) {
+            Some((*right, meaning::turned(op), *left))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The operand that a part tests against a literal, the operator and the literal.
+pub(super) open spec fn seen_against(part: Expr) -> Option<(Expr, Compare, Expr)> {
+    match seen_one_text(part) {
+        Some((of, literal)) => Some((of, Compare::Eq, literal)),
+        None => seen_beside(part),
+    }
+}
+
+/// What the lowering takes a literal for beside an operand: nothing beside a date,
+/// a text beside a column of a known type as that type reads it, and a text that may
+/// be of any type as `Open`.
+pub(super) open spec fn seen_literal(
+    cols: meaning::Columns,
+    part: Expr,
+    of: Expr,
+    literal: Expr,
+) -> Option<Literal> {
+    let ty = if of.says matches Says::Name(Some(_)) {
+        meaning::type_of(cols, of)
+    } else {
+        Ty::Unknown
+    };
+    let read = match meaning::text_literal(literal) {
+        Some(s) => seen_read_as(s, ty),
+        None => match literal.says {
+            Says::Bool(b) => Some(Literal::Text(truth_text(b))),
+            _ => match seen_number(literal) {
+                Some(n) => Some(Literal::Number(n)),
+                None => None,
+            },
+        },
+    };
+    if ty is Time {
+        None
+    } else {
+        match read {
+            Some(Literal::Text(s)) => if (ty is Unknown || ty is Version) && !(part.says is Like)
+                && !meaning::is_casing(of) {
+                Some(Literal::Open(s))
+            } else {
+                read
+            },
+            _ => read,
+        }
+    }
+}
+
+/// `true` or `false`.
+pub(super) open spec fn truth_text(of: bool) -> Text {
+    if of {
+        "true"@
+    } else {
+        "false"@
+    }
+}
+
+/// Whether a text is `true` in any case: any other is `false` beside a boolean.
+pub(super) open spec fn says_true(of: Text) -> bool {
+    fold(Case::Ascii, of) == "true"@
+}
+
+/// A text beside a column of this type (`read_as`).
+pub(super) open spec fn seen_read_as(of: Text, ty: Ty) -> Option<Literal> {
+    match ty {
+        Ty::Ip => match address_written(of) {
+            Some(at) => Some(Literal::Address(at)),
+            None => None,
+        },
+        Ty::Bool => Some(Literal::Text(truth_text(says_true(of)))),
+        _ => Some(Literal::Text(of)),
+    }
+}
+
+/// The address that a text writes, as std reads it, an IPv4 one as the IPv6 one it maps
+/// to.
+pub(super) uninterp spec fn address_written(of: Text) -> Option<std::net::Ipv6Addr>;
+
+/// The number that a text writes, as std reads a double.
+pub(super) uninterp spec fn double_written(of: Text) -> Option<f64>;
+
+/// The whole number that a text writes, as std reads one of 128 bits.
+pub(super) uninterp spec fn whole_written(of: Text) -> Option<i128>;
+
+/// The double below zero that this one is above it.
+pub(super) uninterp spec fn double_negated(of: f64) -> f64;
+
+/// How two doubles stand to one another, as std compares them.
+pub(super) uninterp spec fn doubles_order(a: f64, b: f64) -> Option<core::cmp::Ordering>;
+
+/// How two texts stand to one another, as std compares them.
+pub(super) uninterp spec fn texts_order(a: Text, b: Text) -> core::cmp::Ordering;
+
+/// Whether a value fails a comparison with a limit, whatever the type of the operand may
+/// be (`cannot_stand`, which reads addresses, instants and versions as std does).
+pub(super) uninterp spec fn seen_cannot_stand(value: Literal, op: Compare, limit: Literal) -> bool;
+
+/// A whole number that a `long` or an `unsigned_long` holds; any other is a `double`
+/// to the engine.
+pub(super) open spec fn held(of: Option<int>) -> Option<i128> {
+    match of {
+        Some(n) => if i64::MIN <= n <= u64::MAX {
+            Some(n as i128)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// The number that a literal writes, with its signs (`number_of`).
+pub(super) open spec fn seen_number(of: Expr) -> Option<Number>
+    decreases of,
+{
+    match of.says {
+        Says::Number(s) => match double_written(s@) {
+            Some(x) => Some(
+                Number {
+                    real: x,
+                    whole: held(
+                        match whole_written(s@) {
+                            Some(n) => Some(n as int),
+                            None => None,
+                        },
+                    ),
+                },
+            ),
+            None => None,
+        },
+        Says::Minus(x) => match seen_number(*x) {
+            Some(n) => Some(
+                Number {
+                    real: double_negated(n.real),
+                    whole: held(
+                        match n.whole {
+                            Some(n) => Some(-n),
+                            None => None,
+                        },
+                    ),
+                },
+            ),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// How two whole numbers stand to one another.
+pub(super) open spec fn wholes_order(a: int, b: int) -> core::cmp::Ordering {
+    if a < b {
+        core::cmp::Ordering::Less
+    } else if a == b {
+        core::cmp::Ordering::Equal
+    } else {
+        core::cmp::Ordering::Greater
+    }
+}
+
+/// How two booleans stand to one another: `false` is below `true`.
+pub(super) open spec fn truths_order(a: bool, b: bool) -> core::cmp::Ordering {
+    if a == b {
+        core::cmp::Ordering::Equal
+    } else if b {
+        core::cmp::Ordering::Less
+    } else {
+        core::cmp::Ordering::Greater
+    }
+}
+
+/// How two numbers of the query stand to one another (`literals_order`): two whole ones
+/// as they are, any others as doubles.
+pub(super) open spec fn numbers_order(a: Number, b: Number) -> Option<core::cmp::Ordering> {
+    match (a.whole, b.whole) {
+        (Some(x), Some(y)) => Some(wholes_order(x as int, y as int)),
+        _ => doubles_order(a.real, b.real),
+    }
+}
 
 /// Whether some part of those that are asked rules out what one asks
 /// (`ruled_out`). A function of the query's text and the two.
-pub(super) uninterp spec fn seen_ruled_out(
+pub(super) open spec fn seen_ruled_out(
     text: Text,
-    asked_for: (Expr, Compare, Written),
-    all: Seq<(Expr, Compare, Written)>,
-) -> bool;
+    asked_for: (Expr, Compare, Literal),
+    all: Seq<(Expr, Compare, Literal)>,
+) -> bool {
+    exists|i: int|
+        0 <= i < all.len() && seen_same(text, asked_for.0, (#[trigger] all[i]).0)
+            && seen_cannot_stand(asked_for.2, all[i].1, all[i].2)
+}
 
 /// What the lowering holds of what is asked, as the parts of the query it stands for.
 pub(super) open spec fn asked_parts(held: Seq<(&Expr, Compare, Written)>) -> Seq<
-    (Expr, Compare, Written),
+    (Expr, Compare, Literal),
 > {
-    held.map_values(|a: (&Expr, Compare, Written)| (*a.0, a.1, a.2))
+    held.map_values(|a: (&Expr, Compare, Written)| (*a.0, a.1, literal_of(a.2)))
 }
 
 /// What one part asks, as a list of none or one.
 pub(super) open spec fn seen_ask_one(text: Text, cols: meaning::Columns, part: Expr) -> Seq<
-    (Expr, Compare, Written),
+    (Expr, Compare, Literal),
 > {
     match seen_asks(text, cols, part) {
         Some(asked) => seq![asked],
@@ -746,7 +1027,7 @@ pub(super) open spec fn seen_ask_one(text: Text, cols: meaning::Columns, part: E
 /// What a part of an `AND` asks, `NOT NOT` dropped first, and what an `AND` within
 /// it asks.
 pub(super) open spec fn seen_gather_one(text: Text, cols: meaning::Columns, part: Expr) -> Seq<
-    (Expr, Compare, Written),
+    (Expr, Compare, Literal),
 >
     decreases part, 2nat, 0nat,
 {
@@ -766,7 +1047,7 @@ pub(super) open spec fn seen_gather_upto(
     cols: meaning::Columns,
     of: Expr,
     n: nat,
-) -> Seq<(Expr, Compare, Written)>
+) -> Seq<(Expr, Compare, Literal)>
     decreases of, 1nat, n,
 {
     match of.says {
@@ -789,7 +1070,7 @@ pub(super) open spec fn seen_gather_parts(
     cols: meaning::Columns,
     parts: Seq<Expr>,
     n: nat,
-) -> Seq<(Expr, Compare, Written)>
+) -> Seq<(Expr, Compare, Literal)>
     decreases n,
 {
     if n == 0 || n > parts.len() {
@@ -823,7 +1104,32 @@ pub(super) open spec fn seen_contradiction(
 
 /// What `tested` finds in a part of an `OR`: the casing it tests for equality and
 /// the texts it tests it for. A function of the query's text and the part.
-pub(super) uninterp spec fn seen_tested(text: Text, part: Expr) -> Option<(Expr, Seq<Text>)>;
+pub(super) open spec fn seen_tested(text: Text, part: Expr) -> Option<(Expr, Seq<Text>)> {
+    match part.says {
+        Says::Compare(op, left, right) => if !(op is Eq) {
+            None
+        } else if meaning::is_casing(*left) && meaning::text_literal(*right) is Some {
+            Some((*left, seq![meaning::text_literal(*right)->0]))
+        } else if meaning::is_casing(*right) && meaning::text_literal(*left) is Some {
+            Some((*right, seq![meaning::text_literal(*left)->0]))
+        } else {
+            None
+        },
+        Says::In(of, negated, values) => if !negated && meaning::is_casing(*of) && forall|i: int|
+            0 <= i < values@.len() ==> meaning::text_literal(#[trigger] values@[i]) is Some {
+            Some((*of, values@.map_values(|x: Expr| meaning::text_literal(x)->0)))
+        } else {
+            None
+        },
+        Says::Like(like) => if !like.is_not && meaning::is_casing(*like.of)
+            && super::like_proof::plain_like(like) {
+            Some((*like.of, seq![meaning::pattern_texts(like)[0]]))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
 
 /// Whether a part tests the casing `own` for a text other than `said`.
 pub(super) open spec fn seen_shares_with(text: Text, own: Expr, said: Text, part: Expr) -> bool {
@@ -848,22 +1154,58 @@ pub(super) open spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) ->
 /// How one literal stands to another (`literal_order`): two texts, two numbers or
 /// two booleans, a text beside a boolean being one. A function of the query's
 /// text and the two literals.
-pub(super) uninterp spec fn seen_order(text: Text, left: Expr, right: Expr) -> Option<
+pub(super) open spec fn seen_order(text: Text, left: Expr, right: Expr) -> Option<
     core::cmp::Ordering,
->;
+> {
+    match (meaning::text_literal(left), meaning::text_literal(right)) {
+        (Some(a), Some(b)) => Some(texts_order(a, b)),
+        (Some(a), None) => match right.says {
+            Says::Bool(b) => Some(truths_order(says_true(a), b)),
+            _ => None,
+        },
+        (None, Some(b)) => match left.says {
+            Says::Bool(a) => Some(truths_order(a, says_true(b))),
+            _ => None,
+        },
+        (None, None) => match left.says {
+            Says::Bool(a) => match right.says {
+                Says::Bool(b) => Some(truths_order(a, b)),
+                _ => None,
+            },
+            _ => match (seen_number(left), seen_number(right)) {
+                (Some(a), Some(b)) => numbers_order(a, b),
+                _ => None,
+            },
+        },
+    }
+}
 
 /// What `constant` reads of an `IS NULL` of literals (`always_null` of its operand,
 /// or the operand beside itself): a function of the text, the columns and the
-/// condition. Not a definition: it would read `seen_null`, which reads
-/// `seen_settled`, which reads this.
-pub(super) uninterp spec fn seen_is_null_constant(
+/// condition.
+pub(super) open spec fn seen_is_null_constant(
     text: Text,
     cols: meaning::Columns,
     of: Expr,
-) -> Option<bool>;
+) -> Option<bool>
+    decreases of, 0nat,
+{
+    match of.says {
+        Says::IsNull(x, not) => if seen_null(text, cols, *x) {
+            Some(!not)
+        } else if seen_order(text, *x, *x) == Some(core::cmp::Ordering::Equal) {
+            Some(not)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
 
 /// Whether a pattern is a text of itself (`is_plain`).
-pub(super) uninterp spec fn seen_plain(pattern: Text, regex: bool) -> bool;
+pub(super) open spec fn seen_plain(pattern: Text, regex: bool) -> bool {
+    super::like_proof::plain_text(pattern, regex)
+}
 
 /// Whether a comparison that stands in this order holds.
 pub(super) open spec fn order_holds(op: Compare, order: core::cmp::Ordering) -> bool {
@@ -883,7 +1225,9 @@ pub(super) open spec fn order_holds(op: Compare, order: core::cmp::Ordering) -> 
 #[verifier::opaque]
 pub(super) open spec fn seen_constant_of(text: Text, cols: meaning::Columns, of: Expr) -> Option<
     bool,
-> {
+>
+    decreases of, 1nat,
+{
     match of.says {
         Says::Compare(op, left, right) => match seen_order(text, *left, *right) {
             Some(order) => Some(order_holds(op, order)),
@@ -932,7 +1276,9 @@ pub(super) open spec fn seen_constant(
     cols: meaning::Columns,
     of: Expr,
     to: bool,
-) -> bool {
+) -> bool
+    decreases of, 2nat,
+{
     seen_constant_of(text, cols, of) == Some(to)
 }
 
@@ -940,7 +1286,7 @@ pub(super) open spec fn seen_constant(
 /// before a row is read (`settled`): of `true`, `false`, the connectives and
 /// what `constant` reads.
 pub(super) open spec fn seen_settled(text: Text, cols: meaning::Columns, of: Expr, to: bool) -> bool
-    decreases of,
+    decreases of, 3nat,
 {
     match of.says {
         Says::Bool(b) => b == to,
@@ -999,7 +1345,7 @@ pub(super) open spec fn seen_simplified(
 /// Whether the lowering sees of a condition that it is null before a row is
 /// read (`always_null`).
 pub(super) open spec fn seen_null(text: Text, cols: meaning::Columns, of: Expr) -> bool
-    decreases of,
+    decreases of, 3nat,
 {
     match of.says {
         Says::Null => true,
@@ -2570,23 +2916,22 @@ pub(super) open spec fn one_zero(items: Seq<Value>) -> bool {
         ) ==> items[a] == items[b]
 }
 
-/// The lowering sorts a list, and gives a list of one for a value alone, which
-/// `meaning` gives as it stands: `EVAL a = MV_SORT(x)` over `"x": "one"`. Where
-/// it asks the engine, for addresses, versions and a mapping that says so, it
-/// asks with the list alone and also where there is none, and `meaning` asks
-/// with the order too and only of a list that is there:
-/// `EVAL a = MV_SORT(source.ip, "ASC")`, and `EVAL a = MV_SORT(source.ip)` over
-/// an event without one.
-///
-/// A list of one value and that value are one in every test, key, aggregate
-/// and scalar function of a module (`opentide_semantics::value::one`), so the
-/// rows are the same: the case "MV_SORT and MV_SLICE give one value as it is"
-/// holds what Elasticsearch 9.5.6 gives. What is left out is that the two are
-/// two values of one term, which nothing reads.
+/// Values that are there and no lists, as a column holds them.
+pub(super) open spec fn plain_values(items: Seq<Value>) -> bool {
+    forall|i: int|
+        0 <= i < items.len() ==> !((#[trigger] items[i]) is List) && !(items[i] is Missing)
+}
+
+/// Where the lowering asks the engine to sort, for addresses, versions and a mapping that says
+/// so, it asks with the list alone and also where there is none, and `meaning` asks with the
+/// order too and only of a list that is there: `EVAL a = MV_SORT(source.ip, "ASC")`, and
+/// `EVAL a = MV_SORT(source.ip)` over an event without one. Further, a list is one of a column,
+/// with no `null` and no list in it, and no list is empty.
 pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     let v = meaning::value(q, c.args@[0]);
     let t = meaning::type_of(q.cols, c.args@[0]);
-    &&& v is Missing || (v is List && there(v))
+    &&& v is Missing || there(v)
+    &&& there(v) ==> plain_values(listed(v)) && fits_64(listed(v).len() as int)
     &&& one_zero(listed(v))
     &&& t is Ip || t is Version || (t is Unknown && second(
         q.env,
@@ -2594,11 +2939,7 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     )) ==> c.args@.len() == 1 && there(v)
 }
 
-/// An `MV_SLICE` of one value is a list of one in the module, and the value
-/// itself in `meaning`: `EVAL a = MV_SLICE(x, 0, 0)` over `"x": ["one", "two"]`
-/// is `["one"]` and `"one"`. Further, a list of more values than can be counted
-/// is left out. As for [`agrees_sort`], a list of one is that value to every
-/// reader, and the same case holds the rows.
+/// A list of more values than can be counted is left out, and one that no column holds.
 ///
 /// The lowering asks the engine for a negative place (`MV_SLICE(x, -1)`), where
 /// `meaning` and Elasticsearch 9.5.6 give the last value, and `MV_SLICE(x, 0,
@@ -2606,9 +2947,8 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
 /// signs"), which `meaning` boxes.
 pub(super) open spec fn agrees_slice(v: Value, start: Option<int>, end: Option<int>) -> bool {
     (start matches Some(s) && end matches Some(e) && there(v)) ==> {
-        let n = listed(v).len() as int;
-        &&& fits_64(n)
-        &&& meaning::between_ends(end->0 + 1, n) - meaning::between_ends(start->0, n) != 1
+        &&& fits_64(listed(v).len() as int)
+        &&& plain_values(listed(v))
     }
 }
 
@@ -2617,24 +2957,13 @@ pub(super) open spec fn deduplicated(v: Value) -> bool {
     v matches Value::List(items) && present(items) == items && different(items) == items
 }
 
-/// An `MV_UNION` that leaves one value is a list of one in the module, and the
-/// value itself in `meaning` (`held`): `EVAL a = MV_UNION(x, y)` over an event
-/// with `"x": [1, 1]` and no `y` is `[1]` in the module and `1` in `meaning`, as
-/// in `MV_SLICE` ([`agrees_slice`]); the cases "MV_UNION(x, y) where y is
-/// missing keeps no value twice" and "MV_UNION(null, [2, 2, 1])" hold what
-/// Elasticsearch gives.
-///
-/// The rows are the same (the cases of `MV_UNION(m,null)` and of
-/// `MV_UNION([1, 1], null)`).
-///
-/// Further, the two differ for a list that has a `null` in it, which no column
-/// has, and for more values than a list can be counted to. And both differ from
-/// Elasticsearch where a zero has a sign ([`one_zero`]).
+/// The two differ for a list that has a `null` or a list in it, which no column has, and for
+/// more values than a list can be counted to. And both differ from Elasticsearch where a zero
+/// has a sign ([`one_zero`]).
 pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
     &&& fits_64((listed(a).len() + listed(b).len()) as int)
-    &&& there(a) ==> present(listed(a)) == listed(a)
-    &&& there(b) ==> present(listed(b)) == listed(b)
-    &&& different(meaning::values_there(a) + meaning::values_there(b)).len() != 1
+    &&& there(a) ==> present(listed(a)) == listed(a) && plain_values(listed(a))
+    &&& there(b) ==> present(listed(b)) == listed(b) && plain_values(listed(b))
     &&& one_zero(meaning::values_there(a) + meaning::values_there(b))
 }
 

@@ -10,7 +10,7 @@ use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
 #[cfg(verus_keep_ghost)]
-use super::among_proof::lemma_proved_among;
+use super::among_proof::{in_handled, lemma_proved_among, one_casing, tests_casing};
 use super::cased::is_plain;
 use super::compared::boolean_written;
 #[cfg(verus_keep_ghost)]
@@ -25,18 +25,21 @@ use super::condition_proof::{
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    asked_parts, can_read, cols_of, const_agrees, in_of_casing, is_a_condition, keeps, order_holds,
-    proved, read_at, seen_ask_one, seen_asks, seen_constant, seen_constant_of, seen_contradiction,
-    seen_gather_one, seen_gather_parts, seen_gone, seen_holds, seen_is_null_constant, seen_lone,
-    seen_neutral, seen_null, seen_order, seen_plain, seen_read, seen_ruled_out, seen_same,
-    seen_settled, seen_shares, seen_shares_with, seen_simplified, seen_tested, seen_with_true,
-    seen_within, truth_of,
+    Literal, address_written, asked_parts, can_read, cols_of, const_agrees, double_negated,
+    double_written, doubles_order, held, in_of_casing, is_a_condition, keeps, literal_of,
+    numbers_order, order_holds, proved, read_at, says_true, seen_ask_one, seen_asks, seen_beside,
+    seen_cannot_stand, seen_constant, seen_constant_of, seen_contradiction, seen_gather_one,
+    seen_gather_parts, seen_gone, seen_holds, seen_is_null_constant, seen_lone, seen_neutral,
+    seen_null, seen_number, seen_one_text, seen_order, seen_plain, seen_read, seen_read_as,
+    seen_ruled_out, seen_same, seen_settled, seen_shares, seen_shares_with, seen_simplified,
+    seen_tested, seen_with_true, seen_within, texts_order, truth_of, truths_order, whole_written,
+    written_literal,
 };
 #[cfg(verus_keep_ghost)]
 use super::like_proof::lemma_like_ready;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
-use super::same::same;
+use super::same::{lowered, same};
 use super::value::{Ty, Val, version_ordered};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -56,6 +59,7 @@ use opentide_semantics::value::{Value, one};
 use vstd::prelude::*;
 
 /// A literal beside an operand.
+#[verus_verify]
 pub(super) enum Written {
     Text(String),
     /// A text beside an operand of no known type, or of versions.
@@ -66,20 +70,20 @@ pub(super) enum Written {
 }
 
 /// A number that a query writes: a `double`, and the whole number where it is one.
+#[verus_verify]
 #[derive(Clone, Copy)]
 pub(super) struct Number {
-    real: f64,
-    whole: Option<i128>,
+    pub(super) real: f64,
+    pub(super) whole: Option<i128>,
 }
 
 #[cfg(verus_keep_ghost)]
 verus! {
 
-/// What a part asks of an operand: nothing is said of it but what `seen_asks` and
-/// `seen_ruled_out` name.
+/// An address, of which the proof reads nothing.
 #[verifier::external_type_specification]
 #[verifier::external_body]
-pub struct ExWritten(Written);
+pub struct ExIpv6Addr(Ipv6Addr);
 
 } // verus!
 
@@ -87,10 +91,13 @@ pub struct ExWritten(Written);
 impl Lower<'_> {
     /// An expression as a condition.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> truth_of(*old(self), r, *expr, stands),
+            tests_casing(*expr) && !stands.several ==> truth_of(*old(self), r, *expr, stands),
     )]
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of condition")]
     pub(super) fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
@@ -127,7 +134,7 @@ impl Lower<'_> {
             Says::Not(part) => {
                 let of = self.negated(part, stands);
                 proof! {
-                    if proved(*expr) {
+                    if proved(*expr) || (tests_casing(*expr) && !stands.several) {
                         assert(truth_of(before, of, *expr, Stands { under_not: false, ..stands }));
                         lemma_truth_same(before, of, *expr, stands, whole);
                     }
@@ -142,6 +149,9 @@ impl Lower<'_> {
                 proof! {
                     if proved(*expr) {
                         lemma_proved_among(*expr, Stands { under_not, ..stands });
+                    }
+                    if one_casing(*expr) && !stands.several {
+                        assert(in_handled(*expr, stands));
                     }
                 }
                 of
@@ -193,7 +203,7 @@ impl Lower<'_> {
         proof_decl! { let ghost made = of; }
         let of = of.at(self.s.place(expr.at), self.s.via());
         proof! {
-            if proved(*expr) {
+            if proved(*expr) || (tests_casing(*expr) && !stands.several) {
                 lemma_truth_dressed(before, of, made, *expr, whole);
             }
         }
@@ -459,6 +469,7 @@ impl Lower<'_> {
             r == seen_settled(self.text@, cols_of(self.env), *of, to),
     )]
     fn settled(&self, of: &Expr, to: bool) -> bool {
+        proof! { reveal(seen_constant); }
         match &of.says {
             Says::Bool(of) => *of == to,
             Says::Not(of) => self.settled(of, !to),
@@ -547,7 +558,10 @@ impl Lower<'_> {
             r == seen_constant(self.text@, cols_of(self.env), *of, to),
     )]
     fn constant_is(&self, of: &Expr, to: bool) -> bool {
-        proof! { reveal(seen_constant); }
+        proof! {
+            reveal(seen_constant);
+            reveal(seen_constant_of);
+        }
         match self.constant(of) {
             Some(read) => read == to,
             None => false,
@@ -556,6 +570,7 @@ impl Lower<'_> {
 
     /// What a comparison, an `IN`, an `IS NULL` or a `LIKE` of literals gives.
     /// `None` for anything else, for null, and for what is not read here.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             r == seen_constant_of(self.text@, cols_of(self.env), *of),
@@ -638,9 +653,10 @@ impl Lower<'_> {
     /// What an `IS NULL` of literals gives: `not` where the operand is null before
     /// a row is read, and `not` negated where it is a literal that stands beside
     /// itself.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
+        requires
+            of.says matches Says::IsNull(x, negated) && *x == *operand && negated == not,
         ensures
             r == seen_is_null_constant(self.text@, cols_of(self.env), *of),
     )]
@@ -657,25 +673,30 @@ impl Lower<'_> {
 
     /// How one literal stands to another: two texts, two numbers, or two
     /// booleans, a text beside a boolean being one.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r == seen_order(self.text@, *left, *right),
     )]
     fn literal_order(&self, left: &Expr, right: &Expr) -> Option<Ordering> {
-        let boolean = |of: &Expr| match &of.says {
-            Says::Bool(of) => Some(*of),
-            _ => None,
-        };
-        let true_text = |text: String| text.eq_ignore_ascii_case("true");
         match (self.string(left), self.string(right)) {
-            (Some(left), Some(right)) => Some(left.cmp(&right)),
-            (Some(left), None) => Some(true_text(left).cmp(&boolean(right)?)),
-            (None, Some(right)) => Some(boolean(left)?.cmp(&true_text(right))),
-            (None, None) => match boolean(left) {
-                Some(left) => Some(left.cmp(&boolean(right)?)),
-                None => literals_order(number_of(left)?, number_of(right)?),
+            (Some(left), Some(right)) => Some(in_order(left.as_str(), right.as_str())),
+            (Some(left), None) => match right.says {
+                Says::Bool(right) => Some(truths_in_order(is_true(left.as_str()), right)),
+                _ => None,
+            },
+            (None, Some(right)) => match left.says {
+                Says::Bool(left) => Some(truths_in_order(left, is_true(right.as_str()))),
+                _ => None,
+            },
+            (None, None) => match left.says {
+                Says::Bool(left) => match right.says {
+                    Says::Bool(right) => Some(truths_in_order(left, right)),
+                    _ => None,
+                },
+                _ => match (number_of(left), number_of(right)) {
+                    (Some(left), Some(right)) => literals_order(left, right),
+                    _ => None,
+                },
             },
         }
     }
@@ -734,7 +755,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             forall|whole: Expr|
-                    (whole.says matches Says::Not(x) && *x == *of) && proved(whole) ==> #[trigger] truth_of(*old(self), r, whole, Stands { under_not: false, ..stands }),
+                    (whole.says matches Says::Not(x) && *x == *of) && (proved(whole) || (one_casing(*of) && !stands.several)) ==> #[trigger] truth_of(*old(self), r, whole, Stands { under_not: false, ..stands }),
     )]
     fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
         proof_decl! { let ghost before = *self; }
@@ -775,7 +796,7 @@ impl Lower<'_> {
         proof_decl! { let ghost given = asked; }
         let r = Predicate::not(asked);
         proof! {
-            if proved(*of) {
+            if proved(*of) || (one_casing(*of) && !stands.several) {
                 lemma_truth_negated(before, r, given, *of, stands);
             }
         }
@@ -952,13 +973,12 @@ impl Lower<'_> {
     }
 
     /// Whether two parts of the query are the same but for where they are written.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r == seen_same(self.text@, *a, *b),
     )]
     fn the_same(&self, a: &Expr, b: &Expr) -> bool {
-        same(self.text, a, b)
+        one_part(self.text, a, b)
     }
 
     /// Whether a part changes nothing of the chain it is in.
@@ -1023,8 +1043,6 @@ impl Lower<'_> {
     /// what changes nothing: the one test in it is read as right under that
     /// `NOT`. What is dropped is in the module as it is.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -1040,6 +1058,12 @@ impl Lower<'_> {
                 let and = matches!(expr.says, Says::All(_));
                 let mut read = Vec::with_capacity(parts.len());
                 let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= parts@.len(),
+                        keeps(*old(self), *self),
+                    decreases parts@.len() - i,
+                ))]
                 while i < parts.len() {
                     let part = &parts[i];
                     let of = if self.neutral(part, and, stands) {
@@ -1100,7 +1124,7 @@ impl Lower<'_> {
     )]
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
         proof! { reveal(seen_shares); }
-        let Some((own, text)) = self.tested_of(part) else {
+        let Some((own, text)) = self.tested(part) else {
             return false;
         };
         if text.len() != 1 {
@@ -1118,7 +1142,7 @@ impl Lower<'_> {
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
-            if let Some((other, texts)) = self.tested_of(&parts[i]) {
+            if let Some((other, texts)) = self.tested(&parts[i]) {
                 {
                     let alike = self.the_same(own, other);
                     let has = has_other(&texts, text[0].as_str());
@@ -1150,44 +1174,43 @@ impl Lower<'_> {
         found
     }
 
-    /// What `tested` finds in a part of an `OR`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            match r {
-                Some((e, v)) => seen_tested(self.text@, *part) matches Some((x, texts)) && x == *e
-                    && texts.len() == v@.len() && forall|k: int| 0 <= k < v@.len() ==> texts[k] == (#[trigger] v@[k])@,
-                None => seen_tested(self.text@, *part) is None,
-            },
-    )]
-    fn tested_of<'e>(&self, part: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
-        self.tested(part)
-    }
-
     /// The operand and the literal of an `IN` of one value, and of a `LIKE` or
     /// `RLIKE` that one plain text alone matches: the engine makes `==` of each. It
     /// does not of `LIKE ""`, nor `!=` of a `NOT LIKE`. A pattern with an escape is
     /// left as it is, and so is `1 IN (n)`.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(a) => seen_one_text(*part) == Some((*a.0, *a.1)),
+                None => seen_one_text(*part) is None,
+            },
+    )]
+    #[expect(clippy::collapsible_if, reason = "the proof reads no let chains")]
     fn asks_one_text<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
         let (test, under_not) = match &part.says {
             Says::Not(of) => (&**of, true),
             _ => (part, false),
         };
         match &test.says {
-            Says::In(of, is_not, values) if *is_not == under_not => match values.as_slice() {
-                [value] if is_literal(value) && !is_literal(of) => Some((of, value)),
-                _ => None,
-            },
-            Says::Like(like) if like.is_not == under_not && !is_literal(&like.of) => {
-                let texts = self.strings(&like.patterns)?;
-                let first = texts.first()?;
-                let one = !has_other(&texts, first)
-                    && plain_pattern(first, like.is_regex)
-                    && (like.is_regex || !first.is_empty());
-                one.then_some((&*like.of, &like.patterns[0]))
+            Says::In(of, is_not, values) => {
+                if *is_not == under_not
+                    && values.len() == 1
+                    && is_literal(&values[0])
+                    && !is_literal(of)
+                {
+                    return Some((of, &values[0]));
+                }
+                None
+            }
+            Says::Like(like) => {
+                if like.is_not == under_not && !is_literal(&like.of) {
+                    if let Some(text) = self.one_plain_of(like) {
+                        if like.is_regex || !text.is_empty() {
+                            return Some((&like.of, &like.patterns[0]));
+                        }
+                    }
+                }
+                None
             }
             _ => None,
         }
@@ -1195,12 +1218,25 @@ impl Lower<'_> {
 
     /// What a part asks of an operand: it, the operator and the literal, read
     /// as the type of the operand's column. Of a date the engine asks nothing.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(a) => seen_asks(self.text@, cols_of(self.env), *part) == Some((*a.0, a.1, literal_of(a.2))),
+                None => seen_asks(self.text@, cols_of(self.env), *part) is None,
+            },
+    )]
+    #[expect(
+        clippy::manual_map,
+        clippy::question_mark,
+        reason = "Verus reads neither a closure nor `?`"
+    )]
     fn asks<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
         let (of, operator, literal) = match self.asks_one_text(part) {
             Some((of, text)) => (of, Compare::Eq, text),
-            None => against(part)?,
+            None => match against(part) {
+                Some(of) => of,
+                None => return None,
+            },
         };
         let ty = match &of.says {
             Says::Name(Some(name)) => self.env.column(name).ty,
@@ -1209,37 +1245,33 @@ impl Lower<'_> {
         if matches!(ty, Ty::Time) {
             return None;
         }
-        let written = match (self.string(literal), &literal.says) {
-            (Some(text), _) => read_as(text, ty)?,
-            (None, Says::Bool(of)) => Written::Text(truth_written(*of)),
-            _ => Written::Number(number_of(literal)?),
-        };
-        let written = match written {
-            // Only a text has a `LIKE` or a letter case.
-            Written::Text(text)
-                if matches!(ty, Ty::Unknown | Ty::Version)
-                    && !matches!(part.says, Says::Like(_))
-                    && self.cased(of).is_none() =>
-            {
-                Written::Open(text)
-            }
-            other => other,
-        };
-        Some((of, operator, written))
-    }
-
-    /// What a part asks of an operand.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            match r {
-                Some(a) => seen_asks(self.text@, cols_of(self.env), *part) == Some((*a.0, a.1, a.2)),
-                None => seen_asks(self.text@, cols_of(self.env), *part) is None,
+        let written = match self.string(literal) {
+            Some(text) => read_as(text, ty),
+            None => match &literal.says {
+                Says::Bool(of) => Some(Written::Text(truth_written(*of))),
+                _ => match number_of(literal) {
+                    Some(number) => Some(Written::Number(number)),
+                    None => None,
+                },
             },
-    )]
-    fn asks_of<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
-        self.asks(part)
+        };
+        // Only a text has a `LIKE` or a letter case.
+        let open = matches!(ty, Ty::Unknown | Ty::Version)
+            && !matches!(part.says, Says::Like(_))
+            && self.cased(of).is_none();
+        match written {
+            Some(Written::Text(text)) => Some((
+                of,
+                operator,
+                if open {
+                    Written::Open(text)
+                } else {
+                    Written::Text(text)
+                },
+            )),
+            Some(other) => Some((of, operator, other)),
+            None => None,
+        }
     }
 
     /// What a part asks, added to what is asked.
@@ -1249,13 +1281,13 @@ impl Lower<'_> {
     )]
     fn ask_one<'a>(&self, part: &'a Expr, asked: &mut Vec<(&'a Expr, Compare, Written)>) {
         proof_decl! { let ghost before = asked@; }
-        if let Some(of) = self.asks_of(part) {
+        if let Some(of) = self.asks(part) {
             asked.push(of);
             proof! { lemma_asked_push(before, asked@.last()); }
         }
         proof! {
             if asked@ == before {
-                assert(asked_parts(asked@) =~= asked_parts(before) + Seq::<(Expr, Compare, Written)>::empty());
+                assert(asked_parts(asked@) =~= asked_parts(before) + Seq::<(Expr, Compare, Literal)>::empty());
             }
         }
     }
@@ -1351,6 +1383,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> truth_of(*old(self), r, *expr, stands),
+            one_casing(*expr) && !stands.several ==> truth_of(*old(self), r, *expr, stands),
     )]
     #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
     fn part(&mut self, expr: &Expr, stands: Stands) -> Predicate {
@@ -1363,7 +1396,10 @@ impl Lower<'_> {
         };
         if has_in && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
-                proof! { lemma_in_waits(*expr); }
+                proof! {
+                    assert(in_of_casing(*expr));
+                    lemma_in_waits(*expr);
+                }
                 return of;
             }
         }
@@ -1379,20 +1415,26 @@ impl Lower<'_> {
     /// in any case"`, or `"NOT IN in any case"` for a `NOT IN`, of the value the
     /// casing is of and the text (`open_in` of `meaning`). `None` where it is not
     /// one.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    ///
+    /// The contract says which expressions are one, and not what the box answers: such an
+    /// `IN` waits (`fits::waits`).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r is Some ==> in_of_casing(*expr),
+            r is Some ==> meaning::lone_in(*expr),
     )]
+    #[expect(clippy::question_mark, reason = "the form the proof reads")]
     fn open_in(&mut self, expr: &Expr, stands: Stands) -> Option<Predicate> {
         let (inner, negated) = match &expr.says {
             Says::In(..) => (expr, false),
-            Says::Compare(operator @ (Compare::Eq | Compare::Ne), left, right) => {
-                let (inner, said) = match (&left.says, &right.says) {
-                    (Says::In(..), Says::Bool(said)) => (&**left, *said),
-                    (Says::Bool(said), Says::In(..)) => (&**right, *said),
+            Says::Compare(operator, left, right) => {
+                if !matches!(operator, Compare::Eq | Compare::Ne) {
+                    return None;
+                }
+                let (inner, said): (&Expr, bool) = match (&left.says, &right.says) {
+                    (Says::In(..), Says::Bool(said)) => (left, *said),
+                    (Says::Bool(said), Says::In(..)) => (right, *said),
                     _ => return None,
                 };
                 (inner, matches!(operator, Compare::Eq) != said)
@@ -1405,10 +1447,32 @@ impl Lower<'_> {
         if values.len() < 2 {
             return None;
         }
-        let (read, _) = self.cased(left)?;
-        let texts = self.strings(values)?;
-        if texts.iter().any(|text| *text != texts[0]) {
+        let Some((read, _)) = self.cased(left) else {
             return None;
+        };
+        let Some(texts) = self.strings(values) else {
+            return None;
+        };
+        let mut i = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= i <= texts@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@ == texts@[0]@,
+            decreases texts@.len() - i,
+        ))]
+        while i < texts.len() {
+            if texts[i].as_str() != texts[0].as_str() {
+                return None;
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < values@.len() implies meaning::text_literal(#[trigger] values@[k])
+                == meaning::text_literal(values@[0]) by {
+                assert(texts@[k]@ == texts@[0]@);
+            }
+            assert(meaning::twice_in(*inner));
+            assert(meaning::lone_in(*expr));
         }
         let read = self.value(read, stands);
         let args = vec![Argument::Of(read.term), Argument::Of(Term::text(&texts[0]))];
@@ -1489,8 +1553,6 @@ fn order_holds_of(operator: Compare, order: Ordering) -> bool {
 }
 
 /// Whether a pattern is a text of itself.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == seen_plain(pattern@, regex),
@@ -1543,15 +1605,6 @@ fn unknown(of: Predicate) -> Predicate {
     r
 }
 
-#[cfg(verus_keep_ghost)]
-verus! {
-
-/// Whether an expression is a literal of a comparison.
-spec fn written_literal(of: Expr) -> bool {
-    (of.says is Text || of.says is Number || of.says is Bool || of.says is Minus) && !of.has_name
-}
-
-} // verus!
 /// Whether an expression is a literal of a comparison.
 #[verus_spec(r =>
     ensures
@@ -1575,6 +1628,10 @@ fn is_literal(of: &Expr) -> bool {
         }),
         r is None ==> !(expr.says matches Says::Compare(_, left, right)
             && written_literal(*left) != written_literal(*right)),
+        match r {
+            Some(a) => seen_beside(*expr) == Some((*a.0, a.1, *a.2)),
+            None => seen_beside(*expr) is None,
+        },
 )]
 fn against(expr: &Expr) -> Option<(&Expr, Compare, &Expr)> {
     let Says::Compare(operator, left, right) = &expr.says else {
@@ -1627,16 +1684,72 @@ fn has_other(texts: &[String], text: &str) -> bool {
 
 /// A text beside a column of this type: an address is one however it is
 /// written, and so is a boolean.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(of) => seen_read_as(text@, ty) == Some(literal_of(of)),
+            None => seen_read_as(text@, ty) is None,
+        },
+)]
+#[expect(clippy::manual_map, reason = "Verus reads no closure")]
 fn read_as(text: String, ty: Ty) -> Option<Written> {
-    Some(match ty {
-        Ty::Ip => Written::Address(match text.parse::<IpAddr>().ok()? {
-            IpAddr::V4(at) => at.to_ipv6_mapped(),
-            IpAddr::V6(at) => at,
-        }),
-        Ty::Bool => Written::Text(truth_written(text.eq_ignore_ascii_case("true"))),
-        _ => Written::Text(text),
-    })
+    match ty {
+        Ty::Ip => match address_in(text.as_str()) {
+            Some(at) => Some(Written::Address(at)),
+            None => None,
+        },
+        Ty::Bool => Some(Written::Text(truth_written(is_true(text.as_str())))),
+        _ => Some(Written::Text(text)),
+    }
+}
+
+/// The address that a text writes, an IPv4 one as the IPv6 one it maps to.
+// unproved(library): std's reading of an address.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == address_written(text@),
+)]
+fn address_in(text: &str) -> Option<Ipv6Addr> {
+    match text.parse::<IpAddr>().ok()? {
+        IpAddr::V4(at) => Some(at.to_ipv6_mapped()),
+        IpAddr::V6(at) => Some(at),
+    }
+}
+
+/// Whether a text is `true`, in any case.
+#[verus_spec(r =>
+    ensures
+        r == says_true(text@),
+)]
+fn is_true(text: &str) -> bool {
+    lowered(text).as_str() == "true"
+}
+
+/// How two texts stand to one another.
+// unproved(library): std's order of two texts.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == texts_order(a@, b@),
+)]
+fn in_order(a: &str, b: &str) -> Ordering {
+    a.cmp(b)
+}
+
+/// How two booleans stand to one another.
+#[verus_spec(r =>
+    ensures
+        r == truths_order(a, b),
+)]
+fn truths_in_order(a: bool, b: bool) -> Ordering {
+    if a == b {
+        Ordering::Equal
+    } else if b {
+        Ordering::Less
+    } else {
+        Ordering::Greater
+    }
 }
 
 /// `true` or `false`, as a literal that others follow.
@@ -1653,46 +1766,114 @@ fn truth_written(of: bool) -> String {
 }
 
 /// The number a literal writes, with its signs.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[verus_spec(r =>
+    ensures
+        r == seen_number(*literal),
+        r matches Some(n) ==> (n.whole matches Some(w) ==> i64::MIN <= w <= u64::MAX),
+    decreases literal,
+)]
+#[expect(clippy::manual_map, reason = "Verus reads no closure")]
 fn number_of(literal: &Expr) -> Option<Number> {
     match &literal.says {
-        Says::Number(written) => Some(Number {
-            real: number_written(written)?,
-            whole: written.parse().ok().filter(is_held),
-        }),
-        Says::Minus(of) => {
-            let of = number_of(of)?;
-            Some(Number {
-                real: -of.real,
-                whole: of.whole.map(|whole| -whole).filter(is_held),
-            })
-        }
+        Says::Number(written) => match number_written(written.as_str()) {
+            Some(read) => Some(Number {
+                real: read,
+                whole: match whole_in(written.as_str()) {
+                    Some(whole) => if_held(whole),
+                    None => None,
+                },
+            }),
+            None => None,
+        },
+        Says::Minus(of) => match number_of(of) {
+            Some(of) => Some(Number {
+                real: negative(of.real),
+                whole: match of.whole {
+                    Some(whole) => if_held(-whole),
+                    None => None,
+                },
+            }),
+            None => None,
+        },
         _ => None,
     }
 }
 
-/// Whether a `long` or an `unsigned_long` holds a whole number: any other is a
+/// A whole number that a `long` or an `unsigned_long` holds: any other is a
 /// `double` to the engine.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn is_held(whole: &i128) -> bool {
-    (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(whole)
+#[verus_spec(r =>
+    ensures
+        r == held(Some(whole as int)),
+)]
+fn if_held(whole: i128) -> Option<i128> {
+    if i128::from(i64::MIN) <= whole && whole <= i128::from(u64::MAX) {
+        Some(whole)
+    } else {
+        None
+    }
 }
 
 /// The number a text writes.
+// unproved(library): std's reading of a double.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == double_written(text@),
+)]
 fn number_written(text: &str) -> Option<f64> {
     text.parse().ok()
 }
 
+/// The whole number a text writes.
+// unproved(library): std's reading of a whole number.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == whole_written(text@),
+)]
+fn whole_in(text: &str) -> Option<i128> {
+    text.parse().ok()
+}
+
+/// A double with the other sign.
+// unproved(library): the sign of a double.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == double_negated(of),
+)]
+fn negative(of: f64) -> f64 {
+    -of
+}
+
+/// How two doubles stand to one another.
+// unproved(library): std's order of doubles.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == doubles_order(a, b),
+)]
+fn doubles_in_order(a: f64, b: f64) -> Option<Ordering> {
+    a.partial_cmp(&b)
+}
+
 /// How one number that the query writes stands to another: two whole ones as they
 /// are, past 2^53 too, and any others as doubles.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[verus_spec(r =>
+    ensures
+        r == numbers_order(a, b),
+)]
+#[expect(clippy::comparison_chain, reason = "the order of std has no proof")]
 fn literals_order(a: Number, b: Number) -> Option<Ordering> {
     match (a.whole, b.whole) {
-        (Some(a), Some(b)) => Some(a.cmp(&b)),
-        _ => a.real.partial_cmp(&b.real),
+        (Some(a), Some(b)) => Some(if a < b {
+            Ordering::Less
+        } else if a == b {
+            Ordering::Equal
+        } else {
+            Ordering::Greater
+        }),
+        _ => doubles_in_order(a.real, b.real),
     }
 }
 
@@ -1704,7 +1885,11 @@ fn literals_order(a: Number, b: Number) -> Option<Ordering> {
 /// Of a boolean only its own words are read so. The engine takes every other text for
 /// `false` beside one, and `b == "x" AND b == "y"` is a contradiction here.
 // unproved(library): std's reading of an address, and the order of doubles.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == seen_cannot_stand(literal_of(*value), operator, literal_of(*limit)),
+)]
 fn cannot_stand(value: &Written, operator: Compare, limit: &Written) -> bool {
     match (value, limit) {
         (Written::Number(a), Written::Number(b)) => {
@@ -1721,16 +1906,12 @@ fn cannot_stand(value: &Written, operator: Compare, limit: &Written) -> bool {
         }
         (Written::Open(a), Written::Open(b)) => {
             let ordered = !matches!(operator, Compare::Eq | Compare::Ne);
-            let address = |text: &str| match text.parse::<IpAddr>().ok()? {
-                IpAddr::V4(at) => Some(at.to_ipv6_mapped()),
-                IpAddr::V6(at) => Some(at),
-            };
             // The engine finds no contradiction between two times.
             let times = instant(a).is_some() && instant(b).is_some();
             fails(operator, a.cmp(b))
                 && !times
                 && !(ordered && (version_ordered(a) || version_ordered(b)))
-                && fails_as(operator, address(a), address(b))
+                && fails_as(operator, address_in(a), address_in(b))
                 && fails_as(operator, boolean_written(a), boolean_written(b))
         }
         _ => false,
@@ -1738,7 +1919,8 @@ fn cannot_stand(value: &Written, operator: Compare, limit: &Written) -> bool {
 }
 
 /// Whether two values of a type fail a comparison, or the texts are not both of it.
-// unproved(pending #5242)
+// unproved(library): the order of any type, which its `Ord` gives. `cannot_stand` alone
+// reads it, whose answer the proof takes as it is.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn fails_as<T: Ord>(operator: Compare, a: Option<T>, b: Option<T>) -> bool {
     match (a, b) {
@@ -1771,25 +1953,50 @@ fn fails(operator: Compare, order: Ordering) -> bool {
 }
 
 /// Whether some part rules out the value that one asks its operand for.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r == seen_ruled_out(text@, (*asked_for.0, asked_for.1, asked_for.2), asked_parts(all@)),
+        r == seen_ruled_out(text@, (*asked_for.0, asked_for.1, literal_of(asked_for.2)), asked_parts(all@)),
 )]
 fn ruled_out(
     text: &str,
     asked_for: &(&Expr, Compare, Written),
     all: &[(&Expr, Compare, Written)],
 ) -> bool {
+    proof_decl! {
+        let ghost given = (*asked_for.0, asked_for.1, literal_of(asked_for.2));
+        let ghost asked = asked_parts(all@);
+    }
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            asked == asked_parts(all@),
+            given == (*asked_for.0, asked_for.1, literal_of(asked_for.2)),
+            forall|j: int| 0 <= j < i ==> !(seen_same(text@, given.0, (#[trigger] asked[j]).0)
+                && seen_cannot_stand(given.2, asked[j].1, asked[j].2)),
+        decreases all@.len() - i,
+    ))]
     while i < all.len() {
-        if same(text, asked_for.0, all[i].0) && cannot_stand(&asked_for.2, all[i].1, &all[i].2) {
+        proof! { lemma_asked_at(all@, i as int); }
+        if one_part(text, asked_for.0, all[i].0) && cannot_stand(&asked_for.2, all[i].1, &all[i].2)
+        {
+            proof! { assert(seen_same(text@, given.0, asked[i as int].0)); }
             return true;
         }
         i += 1;
     }
     false
+}
+
+/// Whether two parts of the query are the same but for where they are written.
+// unproved(library): `same` reads the text of the query with `str::get`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == seen_same(text@, *a, *b),
+)]
+fn one_part(text: &str, a: &Expr, b: &Expr) -> bool {
+    same(text, a, b)
 }
 
 /// The predicate a term is, where it is one.

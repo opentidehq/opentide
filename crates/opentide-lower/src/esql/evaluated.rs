@@ -12,7 +12,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{
-    chained, covers_eval, eval_given, eval_static, inv_cols, inv_gives, lemma_eval_start,
+    chained, cols_at, covers_eval, eval_given, eval_static, inv_cols, inv_gives, lemma_eval_start,
     lemma_eval_step, named_by,
 };
 use super::expr::{Column, Lower, Stands};
@@ -54,13 +54,16 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             (final(self).aggs is None) == (old(self).aggs is None),
             extends(*old(self), *final(self)),
+            old(self).aggs is None ==> final(self).carried == old(self).carried && final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series,
             exists|flags: Seq<bool>| #![trigger flags.len()] flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may), eval_static(h.t, cols_of(old(self).env), fields@, flags)]
                 eval_given(h, *old(self), fields@)
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
                     && eval_static(h.t, cols_of(old(self).env), fields@, flags)
                     && covers_eval(plan.formal(), h, cols_of(old(self).env), fields@, flags)
-                    ==> gives(
+                    ==> cols_of(final(self).env)
+                        == cols_at(h.t, cols_of(old(self).env), fields@, flags, fields@.len())
+                    && gives(
                         r.formal(),
                         How { t: h.t, named: final(self).s.named() },
                         cols_of(final(self).env),
@@ -108,7 +111,8 @@ impl Lower<'_> {
                         eval_given(h, start, fields@) && gives(input, h, cols_of(start.env), series, may)
                             && eval_static(h.t, cols_of(start.env), fields@, flags)
                             && covers_eval(input, h, cols_of(start.env), fields@, flags)
-                            implies gives(
+                            implies cols_of(self.env)
+                        == cols_at(h.t, cols_of(start.env), fields@, flags, fields@.len()) && gives(
                         boxed.formal(),
                         How { t: h.t, named: self.s.named() },
                         cols_of(self.env),
@@ -135,6 +139,7 @@ impl Lower<'_> {
                 start == *old(self),
                 forall|j: int| 0 <= j < fields@.len() ==> !(fields@[j].name is Parameter),
                 extends(start, *self),
+                start.aggs is None ==> self.carried == start.carried && self.last_cut == start.last_cut && self.env.series == start.env.series,
                 self.text@ == start.text@,
                 (self.aggs is None) == (start.aggs is None),
                 inv_cols(start, *self, fields@, flags, i as nat),

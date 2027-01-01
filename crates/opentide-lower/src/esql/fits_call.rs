@@ -72,17 +72,26 @@ pub open spec fn plain_operator(name: Text) -> bool {
 pub open spec fn row_called(name: Text, args: nat) -> bool {
     ||| args == 1 && converts(name)
     ||| args == 1 && (name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@
-        || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "log10"@ || name
-        == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
-        == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
-        || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@ || name == "to_lower"@
-        || name == "to_upper"@ || name == "mv_dedupe"@ || narrows(name))
+        || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "exp"@ || name == "log10"@
+        || name == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@
+        || name == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name
+        == "sha256"@ || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@ || name
+        == "to_lower"@ || name == "to_upper"@ || name == "mv_dedupe"@ || gives_end(name) || narrows(
+        name,
+    ))
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
         || name == "right"@ || name == "clamp_max"@ || name == "clamp_min"@ || name == "mv_append"@
         || name == "split"@ || name == "mv_intersection"@ || name == "mv_difference"@
         || test_called(name))
     ||| args == 3 && name == "clamp"@
     ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
+}
+
+/// The functions that give an end of a list as the column has it. Elasticsearch keeps the
+/// lists of a column sorted, and an event has them as its source wrote them, so what the
+/// engine answers is what the call gives where the list came sorted (the head of `meaning`).
+pub open spec fn gives_end(name: Text) -> bool {
+    name == "mv_first"@ || name == "mv_last"@
 }
 
 /// The conversions whose row maps each value of a list: `TO_INTEGER(x)`, `x::integer`.
@@ -92,9 +101,9 @@ pub open spec fn converts(name: Text) -> bool {
         == "to_boolean"@ || name == "to_ip"@ || name == "to_datetime"@
 }
 
-/// The conversions that count a date from 1970 by code of their own, which is not proved.
-pub open spec fn counts_dates(name: Text) -> bool {
-    name == "to_long"@ || name == "to_double"@
+/// Whether the rows that [`meaning::row_with`] names for a column of dates are plain.
+pub open spec fn dated_rows() -> bool {
+    plain_row("operator"@, "to_long_date"@) && plain_row("operator"@, "to_double_date"@)
 }
 
 /// The functions of [`row_called`] whose row gives a list for one value too, or for none:
@@ -141,7 +150,7 @@ pub open spec fn narrows(name: Text) -> bool {
 /// The functions of [`row_called`] whose type is their arguments', `null` where each is.
 #[verifier::opaque]
 pub open spec fn typed_as_given(name: Text) -> bool {
-    cast_whole(name) || narrows(name) || (never_one(name) && name != "split"@)
+    cast_whole(name) || narrows(name) || gives_end(name) || (never_one(name) && name != "split"@)
 }
 
 /// The type of a call of [`row_called`] whose row says it gives this, of arguments of these
@@ -206,7 +215,7 @@ pub open spec fn cast_converts(to: Text) -> bool {
 /// and the engine asked for the function itself, where the row's
 /// expression is too large to be written, answers what the call gives. One of
 /// [`makes_lists`] gives a list of values that are there and no lists, or nothing, which it
-/// does of nothing, and what a column holds of it is what is said above; and one of [`counts_dates`] is not of a date.
+/// does of nothing, and what a column holds of it is what is said above.
 pub(super) open spec fn row_agrees(
     q: Asked,
     name: Text,
@@ -214,7 +223,7 @@ pub(super) open spec fn row_agrees(
     first: Ty,
     values: Seq<Value>,
 ) -> bool {
-    let given = meaning::by_row(q.env, q.own, q.now, "function"@, name, values);
+    let given = meaning::by_row_with(q.env, q.own, q.now, name, first, values);
     let held = meaning::held(given);
     &&& never_one(name) || (takes_lists(name) && exists|i: int|
         0 <= i < values.len() && (#[trigger] values[i] is List)) || !(held is List)
@@ -223,7 +232,6 @@ pub(super) open spec fn row_agrees(
     } else {
         held == given
     }
-    &&& counts_dates(name) ==> !(first is Time)
     &&& narrows(name) && ty is Int ==> given is Int || given is Missing
     &&& cast_whole(name) && ty is Double ==> scalar_number(given)
     &&& answer(q.env, meaning::upper(name), values) == after_row(name, ty, held)
@@ -251,6 +259,51 @@ pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
     }
 }
 
+/// Whether a call takes no argument and gives one value for the whole query: `NOW()`, `E()`,
+/// `PI()` and `TAU()`.
+pub open spec fn nothing_called(name: Text, args: nat) -> bool {
+    args == 0 && (name == "now"@ || constant_called(name))
+}
+
+/// The functions of no argument whose row is a constant.
+pub open spec fn constant_called(name: Text) -> bool {
+    name == "e"@ || name == "pi"@ || name == "tau"@
+}
+
+/// Whether the row of such a function is what the meaning reads as its row, which gives a
+/// `double`.
+pub(super) open spec fn constant_row(name: Text) -> bool {
+    row_for(name) matches Some(e) && {
+        let t = meaning::row_of("function"@, name);
+        &&& e.lowers == LowersSays::Term(t)
+        &&& !meaning::row_is_test("function"@, name)
+        &&& e.absent is None
+        &&& tidy(t)
+        &&& t is Object
+        &&& hole_of(t) is None
+        &&& get(t, "row"@) is None
+        &&& get(t, "field"@) is None
+        &&& get(t, "bool"@) is None
+    }
+}
+
+/// What the proof of such a call takes of the engine: one value, a number where the row is a
+/// constant, and the same where it is asked for the function itself.
+#[verifier::opaque]
+pub(super) open spec fn agrees_nothing(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (nothing_called(c.name@, c.args@.len()) ==> {
+        let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, Seq::empty());
+        &&& !(given is List)
+        &&& constant_called(c.name@) ==> given is Real
+        &&& answer(q.env, meaning::upper(c.name@), Seq::empty()) == given
+    })
+}
+
+/// Whether a call is of the least or the greatest value of a list: `MV_MIN(x)`, `MV_MAX(x)`.
+pub open spec fn furthest_called(name: Text, args: nat) -> bool {
+    (name == "mv_min"@ || name == "mv_max"@) && args == 1
+}
+
 /// Whether a call by this name with so many arguments is a rounding: `CEIL(x)`,
 /// `FLOOR(x)`, `ROUND(x)` or `ROUND(x, n)`.
 pub open spec fn rounding_called(name: Text, args: nat) -> bool {
@@ -264,6 +317,12 @@ pub(super) open spec fn rounding_proved(name: Text, args: Seq<Expr>) -> bool {
     &&& !meaning::row_free(args[0])
     &&& !super::expr_proof::is_condition(args[0])
     &&& forall|i: int| 0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+}
+
+/// The row by which a function is lowered whose first argument has this type.
+pub open spec fn row_typed(name: Text, first: Ty) -> Option<EntrySays> {
+    let (of, row) = meaning::row_with(name, first);
+    row_by(of, row)
 }
 
 /// The row by this name.
@@ -361,7 +420,8 @@ pub open spec fn typed_by_one(name: Text, args: nat) -> bool {
     ||| always_coded(name)
     ||| args <= 2 && name == "mv_sort"@
     ||| args == 3 && name == "mv_slice"@
-    ||| args == 2 && (name == "date_trunc"@ || name == "bucket"@)
+    ||| args == 2 && name == "date_trunc"@
+    ||| 2 <= args <= 4 && name == "bucket"@
 }
 
 /// The calls of a function of code that are proved ([`super::expr::Lower::coded`]).
@@ -442,6 +502,16 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
     ||| {
         &&& super::networks::asks_networks(name, args.len())
         &&& forall|i: int| 0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+    }
+    ||| super::coded::asks_text(name, args)
+    ||| nothing_called(name, args.len())
+    ||| {
+        &&& furthest_called(name, args.len())
+        &&& !super::fits::written_only(
+            args[0],
+        )
+        // Elasticsearch works out a constant before it reads a row.
+        &&& !meaning::row_free(args[0])
     }
     ||| {
         &&& coded_called(name, args.len())

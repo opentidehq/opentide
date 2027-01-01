@@ -6,6 +6,8 @@
 //! asks of the rows is [`stats_row_ok`].
 //!
 //! Only ghost code: a normal build has none of it.
+pub(super) mod ends;
+
 use opentide_esql::reading::{Call, Expr, Field, Kind, Says, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, behind, taken};
 use opentide_semantics::function::{different, present};
@@ -20,11 +22,14 @@ use opentide_semantics::value::{
 use opentide_semantics::words::{ListKey, MissingKey, OnEmpty};
 use vstd::prelude::*;
 
+use self::ends::{end_ok, ends, gives_one, is_last, lemma_agg_ends, lemma_ends_apart, pair_read};
 use super::evaluated_proof::plain;
 use super::fits::{
     covered, proved, said_of, said_single, singles_hold, steady, steady_under, typed, written_only,
 };
-use super::meaning::{Columns, kept, number_type, row_free, stored, type_of, whole_type};
+use super::meaning::{
+    Columns, kept, mapping_id, number_type, row_free, single, stored, type_of, whole_type,
+};
 use super::staged::{How, singles};
 use super::stages::{
     Flow, Told, all_titled, as_sorted, asked, asks_order, call_is, column_of_rows, empties,
@@ -40,8 +45,8 @@ use super::value::{Ty, doubled};
 use crate::told::applied::{lemma_keys, lemma_with_in_order, lemma_with_map};
 use crate::told::gives as term_gives;
 use crate::told::groups::each::{
-    are_groups, is_exactly, is_row_each, is_told, lemma_group_each, lemma_key_parts, read_each,
-    read_of, reads_as,
+    are_groups, is_exactly, is_ranked, is_row_each, is_told, lemma_group_each, lemma_key_parts,
+    read_each, read_of, reads_as,
 };
 use crate::told::groups::{counted, is_grouped, keys_by, keys_in, rises};
 use crate::told::rows::within;
@@ -142,14 +147,16 @@ pub(super) open spec fn precision_in(t: Told, c: Call) -> int {
 
 /// Whether an aggregate reads one expression, and is one of those that are proved.
 pub(super) open spec fn reads_one(c: Call) -> bool {
-    &&& c.args@.len() == 1 || c.args@.len() == 2 && differs(c) && is_precision(c.args@[1])
+    &&& c.args@.len() == 1 || c.args@.len() == 2 && differs(c) && is_precision(c.args@[1]) || ends(
+        c,
+    ) && arg_proved(c.args@[1])
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
-        || gathers(c))
+        || gathers(c) || ends(c))
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
 /// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
-/// `FIRST`, `LAST`, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
+/// `FIRST` and `LAST` but of a column by a column, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
 /// computes, and each of an expression that waits or that names no column.
 pub(super) open spec fn agg_proved(of: Expr) -> bool {
     of.says matches Says::Call(c) && c.kind is Aggregate && (counts_rows(c) || reads_one(c))
@@ -168,6 +175,34 @@ pub(super) open spec fn call_in(of: Expr) -> Call {
 /// mapping says are asked of the engine.
 pub(super) open spec fn type_ranked(ty: Ty) -> bool {
     !(ty is Ip || ty is Version || ty is Unknown)
+}
+
+/// Whether a `MIN` or a `MAX` of a type is proved: where only the mapping says the type,
+/// [`orders_ok`] asks that it is none that the engine alone orders.
+pub(super) open spec fn type_orders(ty: Ty) -> bool {
+    !(ty is Ip || ty is Version)
+}
+
+/// The open value that says how a column whose type only the mapping says is ordered.
+pub(super) open spec fn order_name(cols: Columns, x: Expr) -> Text {
+    match x.says {
+        Says::Name(Some(n)) => "esql:mapping:"@ + stored(cols, n@),
+        _ => "esql:mapping"@,
+    }
+}
+
+/// Whether the mapping says a type of its own order for what each `MIN` and `MAX` reads,
+/// where only the mapping says the type: no address and no version.
+pub(super) open spec fn orders_ok(t: Told, cols: Columns, of: Stats) -> bool {
+    forall|i: int|
+        0 <= i < of.gives@.len() && ranks(call_in((#[trigger] of.gives@[i]).value)) && type_of(
+            cols,
+            call_in(of.gives@[i].value).args@[0],
+        ) is Unknown ==> {
+            let x = call_in(of.gives@[i].value).args@[0];
+            &&& !crate::told::second(t.env, order_name(cols, x))
+            &&& !crate::told::second(t.env, order_name(rows_cols(t, cols, of), x))
+        }
 }
 
 /// Whether the module adds values of a type as the engine does: numbers, and those of a column
@@ -223,8 +258,15 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
             || ty is Summary)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
-        &&& ranks(call_in(f.value)) ==> type_ranked(ty)
-        &&& adds(call_in(f.value)) ==> type_added(ty)
+        &&& ranks(call_in(f.value)) ==> type_orders(ty)
+        &&& adds(call_in(f.value)) ==> type_added(
+            ty,
+        )
+        // Nor does a column of a `FIRST` become one that holds no list.
+        &&& ends(call_in(f.value)) ==> typed(cols, call_in(f.value).args@[1]) && single(
+            rows_cols(t, cols, of),
+            x,
+        ) == single(cols, x)
     }
 }
 
@@ -271,6 +313,7 @@ pub(super) open spec fn arg_ok(
     &&& adds(c) ==> forall|e: Value| #[trigger]
         listed(one(v)).contains(e) ==> e is Int || e is Real && !whole_type(type_of(cols, x))
     &&& gathers(c) ==> written_alike(t, cols, rows, x, v)
+    &&& ends(c) ==> end_ok(t, cols, of, rows, c, row)
 }
 
 /// Whether each element of a value is written like each that is equal to it in the same
@@ -310,9 +353,11 @@ pub(super) open spec fn only_ok(
 
 /// What the proof asks of the engine where a `STATS` has a `COUNT_DISTINCT`: of any of the
 /// rows, no more different values than its precision, and an estimate of their number that
-/// is one the meaning allows: the number, or what the engine answers for these values.
+/// is one the meaning allows: the number, or what the engine answers for these values. And
+/// of its mapping what [`orders_ok`] does.
 pub(super) open spec fn estimates_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
-    forall|i: int, read: Seq<int>, site: Site|
+    &&& orders_ok(t, cols, of)
+    &&& forall|i: int, read: Seq<int>, site: Site|
         #![trigger (t.env.estimates)(site, found_in(t, cols, of, rows, i, read))]
         0 <= i < of.gives@.len() && differs(call_in(of.gives@[i].value)) && reads_one(
             call_in(of.gives@[i].value),
@@ -931,7 +976,7 @@ proof fn lemma_parts_of(a: Expr, e: Expr)
 }
 
 /// The groups of the module's `group` are those of the `STATS`.
-proof fn lemma_groups(
+pub(super) proof fn lemma_groups(
     t: Told,
     cols: Columns,
     of: Stats,
@@ -1058,6 +1103,8 @@ pub(super) open spec fn value_of(t: Told, cols: Columns, c: Call) -> Option<
 > {
     if counts_rows(c) {
         None
+    } else if ends(c) {
+        Some(|row: Record| pair_read(t, cols, c, row))
     } else {
         Some(|row: Record| on(t, cols, row, c.args@[0]))
     }
@@ -1084,7 +1131,8 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& c.name@ == "sum"@ ==> a.agg is Sum
     &&& c.name@ == "avg"@ ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
-    &&& !counts_rows(c) ==> a.each
+    &&& !counts_rows(c) && !ends(c) ==> a.each
+    &&& ends(c) ==> is_ranked(a) && (a.agg is Last <==> is_last(c))
 }
 
 /// The records of some rows that one condition keeps are those of the rows that another
@@ -1313,6 +1361,7 @@ proof fn lemma_agg_differs(
         ),
         !(v is List),
 {
+    lemma_ends_apart(call_in(of.gives@[i].value));
     let value = value_of(t, cols, call_in(of.gives@[i].value))->0;
     let all = read_of(true, rows, read, value);
     let exact = found_in(t, cols, of, rows, i, read);
@@ -1366,6 +1415,7 @@ proof fn lemma_agg_gathers(
                 each,
             )[b],
 {
+    lemma_ends_apart(call_in(of.gives@[i].value));
     let c = call_in(of.gives@[i].value);
     let x = c.args@[0];
     let held = |e: Value|
@@ -1435,6 +1485,7 @@ proof fn lemma_agg_values(
 {
     hide(stats_row_ok);
     hide(on);
+    lemma_ends_apart(call_in(of.gives@[i].value));
     let c = call_in(of.gives@[i].value);
     let value = value_of(t, cols, c)->0;
     let values = read_values(each);
@@ -1475,6 +1526,7 @@ proof fn lemma_agg_values(
 /// What the other aggregates give: the number of the values, the least or the greatest of
 /// them, their sum or their mean.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_agg_folds(
     t: Told,
     cols: Columns,
@@ -1492,6 +1544,7 @@ proof fn lemma_agg_folds(
         field_ready(t, cols, of, of.gives@[i]),
         !counts_rows(call_in(of.gives@[i].value)),
         !differs(call_in(of.gives@[i].value)) && !gathers(call_in(of.gives@[i].value)),
+        !ends(call_in(of.gives@[i].value)),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
         forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len(),
@@ -1527,18 +1580,25 @@ proof fn lemma_agg_folds(
             }
         }),
 {
+    hide(end_ok);
+    hide(pair_read);
+    hide(is_ranked);
     hide(written_alike);
     hide(covered);
     hide(steady);
     hide(only_ok);
     hide(key_ok);
     hide(on);
+    lemma_ends_apart(call_in(of.gives@[i].value));
     letters!["count" "min" "max" "sum" "avg"];
     assert("count"@[0] == 'c' && "min"@[1] == 'i' && "max"@[1] == 'a' && "sum"@[0] == 's'
         && "avg"@[0] == 'a');
     let c = call_in(of.gives@[i].value);
     let x = c.args@[0];
     let value = value_of(t, cols, c)->0;
+    assert(!is_ranked(a)) by {
+        reveal(is_ranked);
+    }
     let values = read_values(each);
     let all = read_of(true, rows, read, value);
     assert(is_exactly(e, a, rows, read, Some(value), v));
@@ -1608,9 +1668,82 @@ proof fn lemma_agg_folds(
     }
 }
 
-/// What the module's aggregate gives of the rows it reads is what the engine's gives of
-/// their records, and a list only of a `VALUES`.
+/// The values of a `MIN` or a `MAX` that is ready go by their own order.
+proof fn lemma_own_order(t: Told, cols: Columns, of: Stats, rows: Table, i: int)
+    requires
+        estimates_ok(t, cols, of, rows),
+        0 <= i < of.gives@.len(),
+        field_ready(t, cols, of, of.gives@[i]),
+        reads_one(call_in(of.gives@[i].value)),
+        !counts_rows(call_in(of.gives@[i].value)),
+        ranks(call_in(of.gives@[i].value)),
+    ensures
+        !asks_order(t, rows_cols(t, cols, of), call_in(of.gives@[i].value).args@[0]),
+{
+    let kc = rows_cols(t, cols, of);
+    let x = call_in(of.gives@[i].value).args@[0];
+    assert(type_of(kc, x) == type_of(cols, x));
+    assert(order_name(kc, x) == mapping_id(asked(t, kc, Seq::empty()), x));
+}
+
+/// The same of a `FIRST` and a `LAST`.
 #[verifier::spinoff_prover]
+proof fn lemma_end_call(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    e: Env,
+    a: means::Aggregate,
+    i: int,
+    read: Seq<int>,
+    v: Value,
+)
+    requires
+        0 <= i < of.gives@.len(),
+        field_ready(t, cols, of, of.gives@[i]),
+        ends(call_in(of.gives@[i].value)),
+        forall|k: int|
+            0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
+        forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len(),
+        agg_is(call_in(of.gives@[i].value), a),
+        is_told(e, a, rows, read, value_of(t, cols, call_in(of.gives@[i].value)), v),
+    ensures
+        call_is(
+            t,
+            rows_cols(t, cols, of),
+            of.gives@[i].value,
+            read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
+            one(v),
+        ),
+        v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
+{
+    hide(stats_row_ok);
+    hide(field_ready);
+    hide(super::stages::is_first);
+    hide(on);
+    hide(single);
+    letters!["first" "last" "count" "present" "absent" "sum" "avg" "std_dev" "variance" "count_distinct"
+        "median" "percentile" "median_absolute_deviation" "min" "max" "values" "sample" "top"];
+    assert("first"@[0] == 'f' && "last"@[0] == 'l' && "count"@[0] == 'c' && "present"@[0] == 'p'
+        && "absent"@[0] == 'a' && "sum"@[0] == 's' && "avg"@[0] == 'a' && "std_dev"@[0] == 's'
+        && "variance"@[0] == 'v' && "count_distinct"@[0] == 'c' && "median"@[0] == 'm'
+        && "percentile"@[0] == 'p' && "median_absolute_deviation"@[0] == 'm' && "min"@[0] == 'm'
+        && "max"@[0] == 'm' && "values"@[0] == 'v' && "sample"@[0] == 's' && "top"@[0] == 't');
+    let c = call_in(of.gives@[i].value);
+    let kc = rows_cols(t, cols, of);
+    lemma_ends_apart(c);
+    assert(agg_proved(of.gives@[i].value) && !row_free(c.args@[0])) by {
+        reveal(field_ready);
+    }
+    let by = |r: Record| on(t, kc, r, c.args@[1]);
+    lemma_agg_ends(t, cols, of, rows, e, a, i, read, by, v);
+}
+
+/// What the module's aggregate gives of the rows it reads is what the engine's gives of
+/// their records, and a list only where the meaning says that there may be one.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_agg_call(
     t: Told,
     cols: Columns,
@@ -1640,7 +1773,7 @@ proof fn lemma_agg_call(
             read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
             one(v),
         ),
-        v is List ==> gathers(call_in(of.gives@[i].value)),
+        v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
 {
     hide(written_alike);
     hide(covered);
@@ -1661,6 +1794,11 @@ proof fn lemma_agg_call(
     let f = of.gives@[i];
     let c = call_in(f.value);
     assert(field_ready(t, cols, of, f));
+    lemma_ends_apart(c);
+    if ends(c) {
+        lemma_end_call(t, cols, of, rows, e, a, i, read, v);
+        return;
+    }
     let records = read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row));
     if !counts_rows(c) {
         let x = c.args@[0];
@@ -1695,7 +1833,9 @@ proof fn lemma_agg_call(
         }
         lemma_agg_folds(t, cols, of, rows, e, a, i, read, each, v);
         assert(!row_free(x));
-        assert(ranks(c) ==> !asks_order(t, kc, x));
+        if ranks(c) {
+            lemma_own_order(t, cols, of, rows, i);
+        }
     }
 }
 
@@ -1720,7 +1860,7 @@ proof fn lemma_flat_one(v: Value, e: Value)
 }
 
 /// What the module gives for a field of a group is what [`field_is`] asks.
-proof fn lemma_field_is(
+pub(super) proof fn lemma_field_is(
     t: Told,
     cols: Columns,
     of: Stats,
@@ -1759,7 +1899,7 @@ proof fn lemma_field_is(
             key_row,
             one(v),
         ),
-        v is List ==> gathers(call_in(of.gives@[i].value)),
+        v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
 {
     let kc = rows_cols(t, cols, of);
     let f = of.gives@[i];
@@ -2115,10 +2255,9 @@ pub(super) open spec fn among(rows: Table) -> spec_fn(Record) -> bool {
     |row: Record| exists|k: int| 0 <= k < rows.len() && (#[trigger] rows[k]).row == row
 }
 
-/// Whether a `group`, as it is read, is the one that a `STATS` stands for: its keys and its
-/// aggregates have the names of the query, and each reads what the query's does of each of
-/// these rows.
-pub(super) open spec fn is_stats_node(
+/// Whether a `group`, as it is read, has the keys of a `STATS`: they have the names of the
+/// query, and each reads what the query's does of each of these rows.
+pub(super) open spec fn has_keys(
     t: Told,
     cols: Columns,
     of: Stats,
@@ -2128,7 +2267,7 @@ pub(super) open spec fn is_stats_node(
     at: Scope,
 ) -> bool {
     let good = among(rows);
-    p matches means::Plan::Group { names, keys, aggs, max_groups, on_empty, .. } && {
+    p matches means::Plan::Group { names, keys, max_groups, on_empty, .. } && {
         &&& max_groups is None
         &&& names.len() == of.by@.len()
         &&& keys.terms.len() == of.by@.len()
@@ -2155,6 +2294,23 @@ pub(super) open spec fn is_stats_node(
                 rows[i].row,
                 of.by@[k].value,
             ) is List)
+    }
+}
+
+/// Whether a `group`, as it is read, is the one that a `STATS` stands for: its keys and its
+/// aggregates have the names of the query, and each reads what the query's does of each of
+/// these rows.
+pub(super) open spec fn is_stats_node(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+) -> bool {
+    &&& has_keys(t, cols, of, rows, w, p, at)
+    &&& p matches means::Plan::Group { aggs, .. } && {
         &&& aggs.len() == of.gives@.len()
         &&& forall|i: int|
             0 <= i < aggs.len() ==> {
@@ -2166,19 +2322,24 @@ pub(super) open spec fn is_stats_node(
                     at,
                     value_of(t, cols, call_in(of.gives@[i].value)),
                     only_of(t, cols, of.gives@[i]),
-                    good,
+                    among(rows),
                 )
             }
     }
 }
 
 /// The row of a group: its keys, then what its aggregates give.
-spec fn row_said(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>) -> Record {
+pub(super) open spec fn row_said(
+    t: Told,
+    of: Stats,
+    keys: Seq<Value>,
+    given: Seq<Value>,
+) -> Record {
     put_all(put_all(Seq::empty(), titles(t, of.by@), keys), titles(t, of.gives@), given)
 }
 
 /// The keys of a group as the module writes them.
-spec fn keys_written(keys: Seq<Value>) -> Seq<Value> {
+pub(super) open spec fn keys_written(keys: Seq<Value>) -> Seq<Value> {
     keys.map_values(|v: Value| with_ints(v))
 }
 
@@ -2221,7 +2382,7 @@ proof fn lemma_shown_row(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>
 
 /// Rows that are each that of a group are those of the `STATS`.
 #[verifier::spinoff_prover]
-proof fn lemma_table_said(
+pub(super) proof fn lemma_table_said(
     t: Told,
     cols: Columns,
     of: Stats,
@@ -2314,15 +2475,26 @@ proof fn lemma_agg_proved(t: Told, cols: Columns, of: Stats, i: int)
 }
 
 /// What a `VALUES` gives may be a list.
-proof fn lemma_gathers_list(cols: Columns, of: Expr)
+proof fn lemma_gathers_list(t: Told, cols: Columns, of: Stats, i: int)
     requires
-        agg_proved(of),
-        gathers(call_in(of)),
+        stats_ready(t, cols, of),
+        0 <= i < of.gives@.len(),
+        !gives_one(cols, call_in(of.gives@[i].value)),
     ensures
-        !over_single(cols, of),
+        !over_single(rows_cols(t, cols, of), of.gives@[i].value),
 {
+    hide(single);
+    assert(field_ready(t, cols, of, of.gives@[i]));
+    lemma_ends_apart(call_in(of.gives@[i].value));
+    letters!["first" "last"];
+    assert("first"@[0] == 'f' && "last"@[0] == 'l');
     letters!["values" "count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev"
         "variance" "weighted_avg" "median_absolute_deviation" "sum" "present" "absent"];
+    assert("count"@[0] == 'c' && "min"@[0] == 'm' && "max"@[0] == 'm' && "count_distinct"@[0] == 'c'
+        && "avg"@[0] == 'a' && "median"@[0] == 'm' && "percentile"@[0] == 'p' && "std_dev"@[0]
+        == 's' && "variance"@[0] == 'v' && "weighted_avg"@[0] == 'w'
+        && "median_absolute_deviation"@[0] == 'm' && "sum"@[0] == 's' && "present"@[0] == 'p'
+        && "absent"@[0] == 'a');
     assert("values"@[0] == 'v' && "variance"@[2] == 'r' && "values"@[2] == 'l');
 }
 
@@ -2403,11 +2575,77 @@ proof fn lemma_group_is(
         members,
         key_row,
         one(#[trigger] said[i]),
-    ) && (said[i] is List ==> gathers(call_in(of.gives@[i].value))) by {
+    ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) by {
+        assert(aggs[i].name == doubled(title(t, of.gives@[i])->Some_0));
         assert(agg_is(call_in(of.gives@[i].value), aggs[i]));
         assert(is_told(w.env, aggs[i], rows, counted(rows, g.rows, onlys[i]), reads[i], said[i]));
         lemma_field_is(t, cols, of, rows, w.env, aggs[i], i, g.rows, key_row, said[i]);
     }
+    assert(more =~= Seq::new(
+        of.gives@.len(),
+        |k: int| (doubled(title(t, of.gives@[k])->Some_0), said[k]),
+    )) by {
+        assert forall|k: int| 0 <= k < more.len() implies #[trigger] more[k] == (
+            doubled(title(t, of.gives@[k])->Some_0),
+            said[k],
+        ) by {
+            assert(aggs[k].name == doubled(title(t, of.gives@[k])->Some_0));
+        }
+    }
+    lemma_group_row(t, cols, of, rows, names, g, said, row)
+}
+
+/// The same of a row of which each column is told.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_group_row(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    names: Seq<Text>,
+    g: Group,
+    said: Seq<Value>,
+    row: Tuple,
+) -> (values: Seq<Value>)
+    requires
+        stats_ready(t, cols, of),
+        names.len() == of.by@.len(),
+        forall|k: int|
+            0 <= k < names.len() ==> #[trigger] names[k] == doubled(title(t, of.by@[k])->Some_0),
+        g.values.len() == of.by@.len(),
+        forall|k: int| 0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List),
+        said.len() == of.gives@.len(),
+        forall|i: int|
+            0 <= i < of.gives@.len() ==> field_is(
+                t,
+                rows_cols(t, cols, of),
+                of.by@,
+                of.gives@[i],
+                g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
+                put_all(Seq::empty(), titles(t, of.by@), g.values),
+                one(#[trigger] said[i]),
+            ) && (said[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))),
+        row.behind == behind(those(rows, g.rows)),
+        row.row == over(
+            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])))),
+            Seq::new(of.gives@.len(), |k: int| (doubled(title(t, of.gives@[k])->Some_0), said[k])),
+        ),
+    ensures
+        group_values(t, cols, rows, of.by@, of.gives@, g, values),
+        bared(row.row) == row_said(t, of, keys_written(g.values), values),
+        singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
+{
+    hide(stats_ready);
+    hide(field_is);
+    hide(over_single);
+    hide(agg_proved);
+    lemma_ready_titled(t, cols, of);
+    let keys = Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])));
+    let shown = keys_written(g.values);
+    let more = Seq::new(
+        of.gives@.len(),
+        |k: int| (doubled(title(t, of.gives@[k])->Some_0), said[k]),
+    );
     assert(in_order(Seq::<(Text, Value)>::empty()));
     assert(bared(Seq::empty()) =~= Seq::<(Text, Value)>::empty()) by {
         reveal(Seq::filter);
@@ -2425,7 +2663,6 @@ proof fn lemma_group_is(
         said[i],
     ) by {
         assert(title(t, of.gives@[i]) is Some);
-        assert(aggs[i].name == doubled(title(t, of.gives@[i])->Some_0));
     }
     lemma_bared_over(over(Seq::empty(), keys), more, titles(t, of.gives@), said);
     assert(no_lists(keys)) by {
@@ -2446,7 +2683,7 @@ proof fn lemma_group_is(
     ) by {
         assert(more[i].1 == said[i]);
         lemma_agg_proved(t, cols, of, i);
-        lemma_gathers_list(rows_cols(t, cols, of), of.gives@[i].value);
+        lemma_gathers_list(t, cols, of, i);
     }
     lemma_given_single(t, cols, of, keys, more);
     values
@@ -2464,7 +2701,7 @@ proof fn lemma_row_keys(t: Told, cols: Columns, of: Stats, rows: Table, row: Rec
 }
 
 /// The columns of a `STATS` that is ready have names.
-proof fn lemma_ready_titled(t: Told, cols: Columns, of: Stats)
+pub(super) proof fn lemma_ready_titled(t: Told, cols: Columns, of: Stats)
     requires
         stats_ready(t, cols, of),
     ensures
@@ -2477,7 +2714,7 @@ proof fn lemma_ready_titled(t: Told, cols: Columns, of: Stats)
 
 /// The keys of a group are no lists.
 #[verifier::spinoff_prover]
-proof fn lemma_key_no_list(
+pub(super) proof fn lemma_key_no_list(
     t: Told,
     cols: Columns,
     of: Stats,

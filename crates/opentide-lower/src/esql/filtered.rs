@@ -4,22 +4,92 @@
 //!
 //! [`Lower::where_stage`] is proved against `stages::where_command`, in the frame of
 //! `staged`.
-use opentide_esql::reading::Expr;
+use opentide_esql::reading::{Expr, Stats};
 use vstd::prelude::*;
 
-use super::expr::{Lower, Stands};
+#[cfg(verus_keep_ghost)]
+use super::among_proof::tests_casing;
+use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, keeps, proved};
+use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, covers, gives, lemma_gives_filter, then, where_step};
 #[cfg(verus_keep_ghost)]
 use super::stages::Flow;
-use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Argument, Plan, Predicate, Term};
 
 #[verus_verify]
 impl Lower<'_> {
+    /// Whether Elasticsearch may run a `WHERE` on the index, where `_ignored` meets a test
+    /// that one of its names meets, and `NOT` of it keeps a document that has none. After a
+    /// `LIMIT` it computes the same test, and a list gives null (measured on 9.5.6).
+    #[verus_spec(r =>
+        ensures
+            r ==> cols_of(self.env).known.contains_key("_ignored"@),
+    )]
+    pub(super) fn reads_index(&self, cond: &Expr, pipe: &Pipe) -> bool {
+        self.holds_ignored(pipe) && self.names_ignored(cond)
+    }
+
+    /// Whether the rows are still those of the index, with an `_ignored` that may hold a
+    /// list: a `MV_EXPAND` or a `STATS` makes a column with one value of it.
+    #[verus_spec(r =>
+        ensures
+            r ==> cols_of(self.env).known.contains_key("_ignored"@),
+    )]
+    fn holds_ignored(&self, pipe: &Pipe) -> bool {
+        match self.env.columns.get("_ignored") {
+            Some(column) => !column.one && pipe.most.is_none(),
+            None => false,
+        }
+    }
+
+    /// Whether Elasticsearch may run the `WHERE`s of the aggregates on the index, as
+    /// [`Self::reads_index`] says: it does where there is no `BY` and each aggregate has
+    /// one, for what they share (measured on 9.5.6, also of `INLINE STATS`).
+    #[verus_spec(r =>
+        ensures
+            r ==> cols_of(self.env).known.contains_key("_ignored"@),
+    )]
+    pub(super) fn counts_index(&self, of: &Stats, pipe: &Pipe) -> bool {
+        self.holds_ignored(pipe) && of.by.is_empty() && self.filters_ignored(of)
+    }
+
+    /// Whether each aggregate has a `WHERE`, and one is written with `_ignored`.
+    // unproved(no-promise): what it finds decides only whether the engine is asked.
+    #[verus_verify(external_body)]
+    fn filters_ignored(&self, of: &Stats) -> bool {
+        let mut names = false;
+        for field in &of.gives {
+            let Some(only) = &field.only else {
+                return false;
+            };
+            names |= self.names_ignored(only);
+        }
+        names
+    }
+
+    /// Whether a condition is written with `_ignored`.
+    // unproved(no-promise): what it finds decides only whether the engine is asked.
+    #[verus_verify(external_body)]
+    fn names_ignored(&self, cond: &Expr) -> bool {
+        self.of(cond.at).contains("_ignored")
+    }
+
+    /// A `WHERE` that is asked of the engine, by its text and the row.
+    // unproved(no-promise): the engine's answer is the command's.
+    #[verus_verify(external_body)]
+    pub(super) fn where_asked(&mut self, plan: Plan, cond: &Expr) -> Plan {
+        let name = format!("WHERE {}", self.of(cond.at));
+        let asked = Term::boxed(pure_of(&name, vec![Argument::Row]));
+        plan.filter(Predicate::truth(
+            asked.at(self.s.place(cond.at), self.s.via()),
+        ))
+    }
+
     /// `WHERE`: the rows its input gives for which the condition is true.
     ///
     /// For every table that its input may give, it gives the rows of it that the
@@ -28,7 +98,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            proved(*cond) ==> forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+            proved(*cond) || tests_casing(*cond) ==> forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
                 old(self).aggs is None && h.t.text == old(self).text@
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
@@ -55,7 +125,7 @@ impl Lower<'_> {
         proof_decl! { let ghost predicate = meets; }
         let made = plan.filter(meets);
         proof! {
-            if proved(*cond) {
+            if proved(*cond) || tests_casing(*cond) {
                 assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                     before.aggs is None && h.t.text == before.text@
                         && gives(input, h, cols_of(before.env), series, may)
