@@ -18,6 +18,7 @@ pub(in crate::cql) mod passed;
 mod pending;
 mod tables;
 mod ungrouped;
+mod unmatched;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
@@ -734,7 +735,10 @@ impl Lowerer<'_> {
             bind_field(&mut bound, cloned_arg(field), self.query);
         }
         proof! { assert(bound_as(query, *call, given_field, bound)); }
-        if !beyond_the_pages(&bound) && self.negated_entry(&bound, flow, at, written) {
+        if !beyond_the_pages(&bound)
+            && (self.unmatched_step(&bound, flow, at, written)
+                || self.negated_entry(&bound, flow, at, written))
+        {
             proof! {
                 let s = choose|s: Stage|
                     (join_not_means(query, before, bound, depth, s, flow.cols.layout()) || is_box(s))

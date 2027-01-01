@@ -388,6 +388,7 @@ proof fn lemma_one_left(one: Tuple, found: bool)
 }
 
 /// Row by row: of what is laid for each, the rows for which none was found stay.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 proof fn lemma_all_left(rows: Table, found: spec_fn(Record) -> bool)
     requires
         forall|i: int| 0 <= i < rows.len() ==> unmet((#[trigger] rows[i]).row),
@@ -462,9 +463,11 @@ pub proof fn lemma_unmatched(
     column: Text,
     file: Text,
     key: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
 )
     requires
         keeps_unmet(r),
+        forall|row: Record| #[trigger] good(row) ==> unmet(row) && one_string(key(row)),
         p matches means::Plan::Filter { input, condition } && {
             &&& says(r.formal(), condition)
             &&& *input matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
@@ -474,12 +477,14 @@ pub proof fn lemma_unmatched(
                 &&& keys_alike(cond, params[0].0, column)
                 &&& marks(w, *plan, cond, file)
                 &&& forall|here: Scope|
-                    within(here, at.part(0)) && unmet(here.row) && one_string(key(here.row))
-                        ==> #[trigger] gives(w, params[0].1, here, key(here.row))
-                &&& table(w, *read, at.part(0).part(0)) matches Ok(rows) ==> forall|i: int|
-                    0 <= i < rows.len() ==> unmet((#[trigger] rows[i]).row) && one_string(
-                        key(rows[i].row),
+                    within(here, at.part(0)) && good(here.row) ==> #[trigger] gives(
+                        w,
+                        params[0].1,
+                        here,
+                        key(here.row),
                     )
+                &&& table(w, *read, at.part(0).part(0)) matches Ok(rows) ==> forall|i: int|
+                    0 <= i < rows.len() ==> good((#[trigger] rows[i]).row)
             }
         },
         forall|i: int|
@@ -502,7 +507,6 @@ pub proof fn lemma_unmatched(
     let params = apply->Apply_params;
     let plan = *apply->Apply_plan;
     let name = params[0].0;
-    let good = |row: Record| unmet(row) && one_string(key(row));
     let values = |row: Record| seq![key(row)];
     let inner = |given: Record| marked(w, file, column, given[0].1);
     let place = at.part(0);
@@ -554,6 +558,9 @@ pub proof fn lemma_unmatched(
         }
         assert(got =~= want);
         assert(made == want.flatten());
+        assert forall|i: int| 0 <= i < rows.len() implies unmet((#[trigger] rows[i]).row) by {
+            assert(good(rows[i].row));
+        }
         lemma_all_left(rows, found);
         let short = |row: Record| !found(row);
         let long = |row: Record| !has_meeting(rows_of(w, file), column, key(row));
