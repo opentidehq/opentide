@@ -1,4 +1,11 @@
 //! `sequence`: rows in an order (specs/mir.md, "Sequences").
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

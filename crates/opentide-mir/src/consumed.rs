@@ -224,13 +224,11 @@ fn event_keys(
                     assert(f.run.events == all);
                 }
                 if let Err(why) = to_place(k) {
-                    assert forall|f: World| #[trigger] suits(*w, f) implies (!(why is Lacks || why is Row) ==> each(
-                        f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms)) is Err && ends(
-                        *w.env, why, each(f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms))->Err_0)) by {
-                        if !(why is Lacks || why is Row) {
-                            assert(f.run.events == all);
-                            lemma_first_stop(all.filter(is).len(), nth_key(f, terms), n);
-                        }
+                    assert forall|f: World| #[trigger] suits(*w, f) && !(why is Lacks || why is Row)
+                        implies each(f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms)) is Err && ends(
+                        *w.env, why, each(f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms))->Err_0) by {
+                        assert(f.run.events == all);
+                        lemma_first_stop(all.filter(is).len(), nth_key(f, terms), n);
                     }
                 }
             }
