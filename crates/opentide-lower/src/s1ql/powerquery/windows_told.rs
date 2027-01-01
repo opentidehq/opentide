@@ -40,7 +40,7 @@ use super::flows::{
 };
 use super::meaning::rows::{
     is_window, made_in, mentions, one_step, over_values, reads_window, set_in, some_mentions,
-    stepped, turn_of, widened, window_held, window_in, window_value,
+    stepped, widened, window_held, window_in, window_value,
 };
 use super::meaning::{Flow, Hunted, on, seen};
 use crate::form::{Agg, Aggregate, Frame, Order, Term, Value as _};
@@ -1757,7 +1757,6 @@ proof fn lemma_batch_output(
         turn,
     ) by {
         let one_window = batch[a];
-        assert(turn_of(one_window, from, turn));
         assert forall|i: int, p: int|
             #![trigger to.rows[i], turn[p]]
             0 <= i < to.rows.len() && 0 <= p < turn.len() && turn[p] == turn[i] implies {

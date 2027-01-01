@@ -26,7 +26,7 @@ use vstd::prelude::*;
 
 use super::meaning::groups::{
     any_of, by_of, deviation_of, has_text, in_this_turn, list_of, mean_of, members, nan, numbers,
-    outer_of, reads_row, sum_of,
+    or_nan, outer_of, reads_row, sum_of, told_text,
 };
 use super::meaning::{Flow, Hunted, second};
 use crate::told::pending::order::lemma_map_multiset;
@@ -35,8 +35,6 @@ use crate::told::lemma_is_order;
 use opentide_s1ql::hunt::Set as By;
 use opentide_s1ql::reading::Part;
 
-use super::super::kind::Kind;
-use super::super::meaning::{kind_of, maybe_nan};
 
 verus! {
 
@@ -287,66 +285,75 @@ proof fn lemma_every(a: Seq<Value>, b: Seq<Value>, f: spec_fn(Value) -> bool)
 
 // ---- The numbers
 /// `sum`, where no value is a text: its column, which is 0 of no numbers.
-pub proof fn lemma_sum(e: Env, a: means::Aggregate, read: Seq<Value>, turn: Seq<int>)
-    requires
-        is_order(turn, read.len()),
-        !has_text(read),
-        a.agg is Sum,
-        a.empty == Some(Value::Int(0)),
-    ensures
-        ({
-            let every = in_this_turn(read, turn);
-            aggregated(e, a, every, present(every)) == sum_of(read)
-        }),
-{
-    let every = in_this_turn(read, turn);
-    lemma_turn(read, turn);
-    lemma_numbers(every, read);
-    lemma_totals(numbers(every), numbers(read), Over::Sample, OfOne::Missing);
-}
-
-/// `avg`, where no value is a text. A mean of numbers that are no numbers of one sort is
-/// `missing` to the meaning, and `NaN` to the module: it is left out here.
-pub proof fn lemma_mean(e: Env, a: means::Aggregate, read: Seq<Value>, turn: Seq<int>)
-    requires
-        is_order(turn, read.len()),
-        !has_text(read),
-        a.agg is Avg,
-        when_empty(a) is Missing,
-        numbers(read).len() > 0 ==> !(mean(numbers(read)) is Missing),
-    ensures
-        ({
-            let every = in_this_turn(read, turn);
-            or_nan(aggregated(e, a, every, present(every))) == mean_of(read)
-        }),
-{
-    let every = in_this_turn(read, turn);
-    lemma_turn(read, turn);
-    lemma_numbers(every, read);
-    lemma_totals(numbers(every), numbers(read), Over::Sample, OfOne::Missing);
-}
-
-/// `stddev`, where no value is a text, with the same reserve as [`lemma_mean`].
-pub proof fn lemma_deviation(
+pub proof fn lemma_sum(
     e: Env,
-    s: Hunted,
     a: means::Aggregate,
+    x: Part,
     read: Seq<Value>,
     turn: Seq<int>,
 )
     requires
         is_order(turn, read.len()),
-        !has_text(read),
+        !told_text(x, read),
+        a.agg is Sum,
+        a.empty == Some(Value::Int(0)),
+    ensures
+        ({
+            let every = in_this_turn(read, turn);
+            aggregated(e, a, every, present(every)) == sum_of(x, read)
+        }),
+{
+    let every = in_this_turn(read, turn);
+    lemma_turn(read, turn);
+    lemma_numbers(every, read);
+    lemma_totals(numbers(every), numbers(read), Over::Sample, OfOne::Missing);
+}
+
+/// `avg`, where no value is a text.
+pub proof fn lemma_mean(
+    e: Env,
+    a: means::Aggregate,
+    x: Part,
+    read: Seq<Value>,
+    turn: Seq<int>,
+)
+    requires
+        is_order(turn, read.len()),
+        !told_text(x, read),
+        a.agg is Avg,
+        when_empty(a) is Missing,
+    ensures
+        ({
+            let every = in_this_turn(read, turn);
+            or_nan(aggregated(e, a, every, present(every))) == mean_of(x, read)
+        }),
+{
+    let every = in_this_turn(read, turn);
+    lemma_turn(read, turn);
+    lemma_numbers(every, read);
+    lemma_totals(numbers(every), numbers(read), Over::Sample, OfOne::Missing);
+}
+
+/// `stddev`, where no value is a text.
+pub proof fn lemma_deviation(
+    e: Env,
+    s: Hunted,
+    a: means::Aggregate,
+    x: Part,
+    read: Seq<Value>,
+    turn: Seq<int>,
+)
+    requires
+        is_order(turn, read.len()),
+        !told_text(x, read),
         a.agg matches means::Agg::Stdev(over, of_one) && taken(e, over) == Over::Sample && (taken(
             e,
             of_one,
         ) is Zero <==> second(s, "one-value-stdev"@)),
-        numbers(read).len() > 1 ==> !(deviation(numbers(read), Over::Sample, OfOne::Missing)
-            is Missing),
     ensures
         ({
             let every = in_this_turn(read, turn);
-            or_nan(aggregated(e, a, every, present(every))) == deviation_of(s, read)
+            or_nan(aggregated(e, a, every, present(every))) == deviation_of(s, x, read)
         }),
 {
     let every = in_this_turn(read, turn);
@@ -418,13 +425,14 @@ proof fn lemma_extreme(of: Seq<Value>, greatest: bool)
 pub proof fn lemma_outer(
     e: Env,
     a: means::Aggregate,
+    x: Part,
     read: Seq<Value>,
     turn: Seq<int>,
     greatest: bool,
 )
     requires
         is_order(turn, read.len()),
-        !has_text(read),
+        !told_text(x, read),
         if greatest {
             a.agg is Max
         } else {
@@ -434,7 +442,7 @@ pub proof fn lemma_outer(
     ensures
         ({
             let every = in_this_turn(read, turn);
-            outer_of(read, greatest, or_nan(aggregated(e, a, every, present(every))))
+            outer_of(x, read, greatest, or_nan(aggregated(e, a, every, present(every))))
         }),
 {
     let every = in_this_turn(read, turn);
@@ -755,7 +763,7 @@ pub proof fn lemma_members_are(
                 wide.rows[i].cols,
             )),
     ensures
-        members(s, by, when, found, wide, rep, group.filter(says)),
+        members(s, by, when, found, wide, false, rep, group.filter(says)),
 {
     let rows = group.filter(says);
     assert forall|k: int| 0 <= k < rows.len() implies 0 <= #[trigger] rows[k] < wide.rows.len()

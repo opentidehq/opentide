@@ -901,29 +901,17 @@ mod checks {
         ensures
             !window_held(s, w, Seq::empty(), from, to, which),
     {
-        assert forall|turn: Seq<int>| !#[trigger] window_in(
-            s,
-            w,
-            Seq::empty(),
-            from,
-            to,
-            which,
-            turn,
-        ) by {
-            if window_in(s, w, Seq::empty(), from, to, which, turn) {
-                assert(turn.len() == 2);
-                assert(turn[0] != turn[1]);
-                assert(0 <= turn[0] < 2 && 0 <= turn[1] < 2);
-                assert(0 <= which[0] < 2);
-                let p: int = if turn[0] == which[0] {
-                    0
-                } else {
-                    1
-                };
-                assert(turn[p] == which[0]);
-                let _ = to.rows[0];
-                assert(window_value(s, w, Seq::empty(), from, turn) == Some(Value::Int(2)));
-            }
+        if window_held(s, w, Seq::empty(), from, to, which) {
+            assert(window_whole(s, w, Seq::empty(), from, to.rows[0].cols));
+            let turn = choose|turn: Seq<int>| #[trigger]
+                is_order(turn, from.rows.len()) && (window_value(
+                    s,
+                    w,
+                    Seq::empty(),
+                    from,
+                    turn,
+                ) matches Some(v) ==> value_at(to.rows[0].cols, w.column@) == v);
+            assert(window_value(s, w, Seq::empty(), from, turn) == Some(Value::Int(2)));
         }
     }
 

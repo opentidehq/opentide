@@ -1206,10 +1206,14 @@ pub(in crate::s1ql) open spec fn meets(
 
 /// What the reader of a hunt sees to of what a command reads of the whole table: each has a
 /// column of its own, `$table0` and so on, and reads only those before it. Only a count has no
-/// expression (`overall_count()`): every other function is read with its one argument.
+/// expression (`overall_count()`): every other function is read with its one argument. There is no
+/// `running_min` and no `running_max`.
 pub open spec fn windows_read(of: Seq<Window>) -> bool {
     &&& forall|k: int|
         0 <= k < of.len() && !((#[trigger] of[k]).gives is Count) ==> of[k].of is Some
+    &&& forall|k: int|
+        0 <= k < of.len() && ((#[trigger] of[k]).gives is Min || of[k].gives is Max)
+            ==> !of[k].so_far
     &&& forall|k: int| 0 <= k < of.len() ==> starts((#[trigger] of[k]).column@, "$table"@)
     &&& forall|j: int, k: int|
         0 <= j < k < of.len() ==> (#[trigger] of[j]).column@ != (#[trigger] of[k]).column@

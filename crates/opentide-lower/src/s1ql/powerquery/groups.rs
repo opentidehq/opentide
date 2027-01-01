@@ -9,7 +9,7 @@ use super::flows::{
     after_knows, commands, gives_kept, goes_on, hunting, knows, makes, meets, names_of, neat,
 };
 #[cfg(verus_keep_ghost)]
-use super::groups_told::is_sure;
+use super::meaning::groups::is_sure;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, is_box};
 #[cfg(verus_keep_ghost)]

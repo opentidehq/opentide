@@ -137,7 +137,7 @@ pub open spec fn times_at(wide: Flow, rows: Seq<int>) -> Seq<Value> {
 /// Whether an expression surely gives a number or null: a field that SentinelOne publishes as a
 /// number or a time ("the fields SentinelOne publishes have types"), or what is computed of such.
 pub open spec fn is_sure(of: Part) -> bool {
-    kind_of(of) is Some && (kind_of(of)->0 is Time || kind_of(of)->0 is Number && !maybe_nan(of))
+    kind_of(of) == Some(Kind::Time) || (kind_of(of) == Some(Kind::Number) && !maybe_nan(of))
 }
 
 /// Whether one of the values of an expression is a text, where that is not ruled out.
@@ -799,7 +799,15 @@ pub open spec fn rows_of_groups(
     &&& mid.len() == after.len()
     &&& forall|j: int|
         0 <= j < after.len() ==> {
-            &&& inner_row(s, of, found, wide, is_partial(s, of.by@, found, wide, reps), reps[j], #[trigger] mid[j])
+            &&& inner_row(
+                s,
+                of,
+                found,
+                wide,
+                is_partial(s, of.by@, found, wide, reps),
+                reps[j],
+                #[trigger] mid[j],
+            )
             &&& outer_row(s, of, found, wide, mid[j], after[j].cols)
             &&& after[j].rank == group_rank(s, of.by@, after[j].cols)
         }
@@ -1000,6 +1008,35 @@ mod checks {
         }
     }
 
+    /// The row of the next check, before what comes after the aggregates.
+    proof fn a_row_that_counts_two(s: Hunted, of: Group, found: Seq<Value>, wide: Flow, row: Record)
+        requires
+            of.by@.len() == 0,
+            of.after@.len() == 0,
+            of.aggs@.len() == 1,
+            of.aggs@[0].gives is Count,
+            of.aggs@[0].when@.len() == 0,
+            of.names@.len() == 1,
+            of.names@[0]@ == of.aggs@[0].column@,
+            wide.rows.len() == 2,
+            row == seq![(of.aggs@[0].column@, Value::Int(2))],
+        ensures
+            inner_row(s, of, found, wide, false, 0, row),
+            outer_row(s, of, found, wide, row, row),
+    {
+        let agg = of.aggs@[0];
+        let name = agg.column@;
+        reveal_with_fuel(opentide_semantics::value::place, 2);
+        assert(value_at(row, name) == Value::Int(2));
+        assert forall|other: Text| other != name implies #[trigger] value_at(row, other)
+            is Missing by {}
+        let rows = seq![0int, 1int];
+        assert(rows[0] == 0 && rows[1] == 1);
+        assert(members(s, of.by@, agg.when@, found, wide, false, 0, rows));
+        assert(gives(s, agg.gives, found, wide, rows, Value::Int(2)));
+        assert(of_group(s, of.by@, agg, found, wide, false, 0, Value::Int(2)));
+    }
+
     /// `group c = count()` of two rows may give the one row that counts 2.
     proof fn a_count_of_two_is_allowed(
         s: Hunted,
@@ -1027,22 +1064,11 @@ mod checks {
         ensures
             grouped(s, of, found, wide, after),
     {
-        let agg = of.aggs@[0];
-        let name = agg.column@;
         let row = after.rows[0].cols;
-        reveal_with_fuel(opentide_semantics::value::place, 2);
-        assert(value_at(row, name) == Value::Int(2));
-        assert forall|other: Text| other != name implies #[trigger] value_at(row, other)
-            is Missing by {}
+        a_row_that_counts_two(s, of, found, wide, row);
         let reps = seq![0int];
         let mid = seq![row];
-        let rows = seq![0int, 1int];
-        assert(rows[0] == 0 && rows[1] == 1);
-        assert(members(s, of.by@, agg.when@, found, wide, false, 0, rows));
-        assert(gives(s, agg.gives, found, wide, rows, Value::Int(2)));
-        assert(of_group(s, of.by@, agg, found, wide, false, 0, Value::Int(2)));
-        assert(inner_row(s, of, found, wide, false, 0, row));
-        assert(outer_row(s, of, found, wide, row, row));
+        assert(!is_partial(s, of.by@, found, wide, reps));
         assert(group_rank(s, of.by@, row) =~= Seq::<Value>::empty());
         assert(group_ways(of.by@) =~= Seq::<(Dir, Place)>::empty());
         assert(rows_of_groups(s, of, found, wide, reps, mid, after.rows));
@@ -1090,12 +1116,20 @@ mod checks {
             };
         let agg = of.aggs@[0];
         let name = of.aggs@[0].column@;
-        assert(inner_row(s, of, found, wide, reps[0], mid[0]));
+        assert(inner_row(
+            s,
+            of,
+            found,
+            wide,
+            is_partial(s, of.by@, found, wide, reps),
+            reps[0],
+            mid[0],
+        ));
         assert(allowed(wide, of.aggs@[0]));
         let v = value_at(mid[0], name);
-        assert(of_group(s, of.by@, agg, found, wide, reps[0], v));
+        assert(of_group(s, of.by@, agg, found, wide, false, reps[0], v));
         let rows = choose|rows: Seq<int>| #[trigger]
-            members(s, of.by@, agg.when@, found, wide, reps[0], rows) && gives(
+            members(s, of.by@, agg.when@, found, wide, false, reps[0], rows) && gives(
                 s,
                 agg.gives,
                 found,
@@ -1119,10 +1153,12 @@ mod checks {
     }
 
     /// "0 where there is no value and NaN where one is a text".
-    proof fn a_sum_of_a_text_is_nan()
+    proof fn a_sum_of_a_text_is_nan(x: Part)
+        requires
+            !is_sure(x),
         ensures
-            sum_of(seq![Value::Int(1), Value::Str("a"@)]) == nan(),
-            sum_of(seq![Value::Missing]) == Value::Int(0),
+            sum_of(x, seq![Value::Int(1), Value::Str("a"@)]) == nan(),
+            sum_of(x, seq![Value::Missing]) == Value::Int(0),
     {
         let texts = seq![Value::Int(1), Value::Str("a"@)];
         assert(texts[1] is Str);
