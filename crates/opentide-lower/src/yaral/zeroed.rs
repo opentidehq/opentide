@@ -53,7 +53,7 @@ use super::read_rows::{Reads, all_bounds, lemma_options, made_for, made_of};
 use super::read_rows::{bare_row, row_is};
 use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
-use super::started::{in_match, lists_fields};
+use super::started::{in_match, keys_said, names_field};
 use super::stood::{
     all_given, asks_zero, assigns, bare_ask, defined, defines, holds_of, is_line, is_test,
     keeps_case, lemma_defined, lemma_lines_hold, line_at, one_value, plain_lines, sorts_query,
@@ -159,12 +159,15 @@ pub(super) open spec fn plain_path(path: opentide_yaral::reading::Path) -> bool 
 }
 
 /// What is asked of a query and its pages so that the filters of the zero values of `match` say
-/// what they should: `options` keeps zero values just where the pages do (opentide#6025), and the
-/// lines of a placeholder of `match` read fields by plain paths ([`plain_path`]), of one type that
-/// the schema has and that is no message.
+/// what they should: it is a rule, `options` keeps zero values just where the pages do
+/// (opentide#6025), no field that `match` lists has the name of a placeholder that a line assigns,
+/// and the lines of a placeholder of `match` read fields by plain paths ([`plain_path`]), of one
+/// type that the schema has and that is no message.
 pub(super) open spec fn zeros_plain(ctx: Ctx) -> bool {
     &&& super::meaning::stages::groups::allows_zero(ctx.query) == zeros_kept(ctx.query)
-    &&& !lists_fields(ctx.query)
+    &&& !ctx.base.search
+    &&& forall|y: Text, a: int| #[trigger]
+        defines(ctx.query, a, y) ==> !names_field(ctx.query, y)
     &&& forall|y: Text, a: int| #[trigger]
         defines(ctx.query, a, y) && in_match(ctx.query, y) ==> path_of(ctx.query, a).known
             && plain_path(path_of(ctx.query, a))
@@ -362,7 +365,7 @@ pub(super) proof fn lemma_zero_row(
         zeros_put(l, ctx.query, m.now, m.last),
         l.placeholders == m.mid.placeholders,
         l.profile == m.l.profile,
-        forall|y: Text| #[trigger] l.keys.has(y) <==> in_match(ctx.query, y),
+        keys_said(l, ctx.query),
         zeros_listed(l, ctx.query),
         0 <= i < m.now.filters@.len(),
         m.now.filters@[i]@.len() <= g < m.last.filters@[i]@.len(),
@@ -392,6 +395,8 @@ pub(super) proof fn lemma_zero_row(
     // The column of the placeholder, and the row that has all the columns.
     lemma_zero_column(m, ctx, i, f, y, found);
     let c0 = choose|c: int| 0 <= c < len && #[trigger] defines(ctx.query, cols[c], y);
+    assert(defines(ctx.query, cols[c0], y));
+    assert(l.keys.has(y));
     assert(in_match(ctx.query, y));
     assert forall|k: int| 0 <= k < len implies defined(
         line_at(ctx.query, #[trigger] cols[k]),

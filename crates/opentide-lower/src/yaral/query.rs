@@ -50,7 +50,7 @@ use super::shape::is_a_box;
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
 use super::started::{
-    all_differ, are_added, are_found, gives_name, groups_first, has_name, has_part, is_found,
+    all_differ, are_added, are_found, gives_name, groups_first, has_name, has_named, has_part, is_found,
     is_named_by, is_sourced, lemma_all_events, lemma_are_found, lemma_one_added, lemma_one_found,
     lemma_one_named, lemma_one_sourced, lemma_same_sourced, line_assigns, lines_assign,
     lines_cross, lines_name, match_names_one, may_name, names_apart, names_first, names_input,
@@ -1176,6 +1176,8 @@ impl Lowering<'_, '_> {
             names_told(*parts, r@),
             old(self).matched@.len() == 0 && names_apart(*parts) ==> r@.len() == parts.matched@[0].by@.len(),
             forall|i: int| 0 <= i < r@.len() ==> has_part(*parts, #[trigger] r@[i]),
+            old(self).matched@.len() == 0 ==> forall|i: int|
+                0 <= i < r@.len() ==> has_named(*parts, #[trigger] r@[i]),
             parts.matched@.len() > 0 && parts.matched@[0].by@.len() > 0
                 && parts.matched@[0].by@[0].is is Variable ==> r@.len() > 0,
     )]
@@ -1202,6 +1204,9 @@ impl Lowering<'_, '_> {
                 c <= parts.matched@.len(),
                 *self == (Lowering { matched: self.matched, ..*old(self) }),
                 forall|i: int| 0 <= i < out@.len() ==> has_part(*parts, #[trigger] out@[i]),
+                old(self).matched@.len() == 0 ==> forall|i: int|
+                    0 <= i < out@.len() ==> has_named(*parts, #[trigger] out@[i]),
+                old(self).matched@.len() == 0 ==> forall|i: int| 0 <= i < self.matched@.len() ==> has_column_of(#[trigger] self.matched@[i]),
                 c > 0 && parts.matched@[0].by@.len() > 0 && parts.matched@[0].by@[0].is is Variable
                     ==> out@.len() > 0,
                 c == 0 ==> out@.len() == 0,
@@ -1226,6 +1231,9 @@ impl Lowering<'_, '_> {
                     *by == parts.matched@[c as int].by,
                     *self == (Lowering { matched: self.matched, ..*old(self) }),
                     forall|i: int| 0 <= i < out@.len() ==> has_part(*parts, #[trigger] out@[i]),
+                    old(self).matched@.len() == 0 ==> forall|i: int|
+                        0 <= i < out@.len() ==> has_named(*parts, #[trigger] out@[i]),
+                    old(self).matched@.len() == 0 ==> forall|i: int| 0 <= i < self.matched@.len() ==> has_column_of(#[trigger] self.matched@[i]),
                     c > 0 && parts.matched@[0].by@.len() > 0 && parts.matched@[0].by@[0].is is Variable
                         ==> out@.len() > 0,
                     c == 0 && i > 0 && by@[0].is is Variable ==> out@.len() > 0,
@@ -1260,6 +1268,10 @@ impl Lowering<'_, '_> {
                         let one = *one;
                         assert(names_part(one, parts.matched@[c as int].by@[i as int]));
                         assert(has_part(*parts, one));
+                        if old(self).matched@.len() == 0 {
+                            assert(may_name(*field, one.0@));
+                            assert(has_named(*parts, one));
+                        }
                         if apart {
                             assert(may_name(*field, one.0@));
                             assert forall|k: int| 0 <= k < had.len() implies (#[trigger] had[k]).0@ != one.0@ by {
