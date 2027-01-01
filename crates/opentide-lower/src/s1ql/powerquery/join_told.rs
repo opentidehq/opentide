@@ -4,76 +4,59 @@
 //! by the steps of the meaning. Each [`super::Making::pair`] is one step more.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_s1ql::hunt::{Branch, Join, Keeps, Start};
-use opentide_semantics::env::{Table as Tuples, Tuple, is_order};
-use opentide_semantics::keys::{Group, as_keys, those};
-use opentide_semantics::canonical::get;
-use opentide_semantics::env::{Crumb, RunId, Scope, Site, Stop, taken};
-use opentide_semantics::equation::ref_is;
-use opentide_semantics::form;
-use opentide_semantics::json as formal;
-use opentide_semantics::kept_columns::lemma_over;
-use opentide_semantics::meaning::{World, table as gives_table};
-use opentide_semantics::module as means;
-use opentide_semantics::nodes::{moved, paired, renamed, staying};
-use opentide_semantics::value::{Key, Record, Text, Value, column, holds, key, one, over, value_at};
-use opentide_semantics::words::{Clash, Dir, JoinKind, KeepTies, ListKey, MissingKey, PastKeep, Place};
-use vstd::prelude::*;
-
-use super::flows::{Knows, flow_of, new_table, plain};
-use crate::made::{dressed, lemma_dressed_plan};
+use super::flows::{
+    Hunting, Knows, carries, flow_of, flows, has_all, hunted, is_plain, lemma_flows_at,
+    lemma_has_less, lemma_more_flows, new_table, once_table, orders, plain, rank_of, ways_of,
+};
 use super::meaning::combine::{
-    first_match, given_names, given_value, gives_at, gives_row, has_keys, is_pair, join_is_box,
-    matched, pair_row, step_at, step_of, stepped,
+    first_match, given_names, given_value, gives_at, gives_row, has_keys, has_rows, is_pair,
+    join_is_box, join_steps, joined, matched, pair_row, step_at, step_of, stepped,
 };
-use super::meaning::{Flow, Hunted, cell, in_turn, pipeline, seen};
+use super::meaning::{
+    Flow, Hunted, alike, all_given, cell, in_turn, is_new, keys_of, pipeline, seen, some_tables,
+};
 use super::order_told::reads_column;
-use super::flows::{Hunting, carries, hunted, orders, rank_of, ways_of};
-use super::meaning::keys_of;
-use crate::told::rows::stands;
-use super::union_told::{given_by, stands_as};
-use crate::form::{From, Order};
-use crate::made::nodes::{by_whom, lemma_count, lemma_keep_says, lemma_order, lemma_order_key};
-use crate::made::nodes::{says_order, lemma_union_says};
-use super::flows::{flows, has_all, lemma_flows_at, lemma_has_less, once_table};
-use super::flows::lemma_more_flows;
-use super::union_told::{all_plain, is_ranked};
-use super::flows::is_plain;
-use crate::form::Plan;
-use super::meaning::combine::{has_rows, join_steps, joined};
-use super::meaning::{all_given, alike, is_new, some_tables};
-use super::whole::{from_start, lemma_less};
-use crate::session::refers;
-use crate::told::plans::lemma_a_ref;
-use crate::told::windowed::{input_at, lemma_union_rows};
-use crate::told::arranged::lemma_some_order;
-use crate::told::best::lemma_best_rows;
-use crate::told::groups::{keys_by, lemma_one_key_in};
-use crate::told::plans::{Names, ground};
-use crate::told::rows::{directions, within};
-use super::rows_told::{kept_only, lemma_staying_value, none};
-use crate::form::{Keys, Term, Value as _};
-use crate::made::nodes::{
-    each_equal, equal, is_node, lemma_join_says, lemma_map_says, lemma_set,
-};
-use crate::made::{Reads as _, each, each_pair, says_plan, says_term};
-use crate::told::joined::{has_left, lemma_join_exists, lemma_join_tables, right_without};
-use crate::told::joined::{all_pairs, missing_is};
-use crate::told::plans::lemma_node;
-use crate::told::rows::lemma_map_on;
-use crate::told::{gives, worth};
 use super::picked_told::lemma_picks_first;
-use super::rows_told::texts_of;
-use super::union_told::gives_rows;
-use crate::told::best::is_best_of_each;
-use crate::told::groups::{has_key, in_a_group};
-use crate::told::rows::is_sorted;
-use crate::told::windowed::ones;
-use crate::told::joined::{
-    has_pair, is_out, is_pair as is_pair_of, lemma_one_is_key, lemma_pair_columns, pairs_for,
-    pairs_of, without_pair,
+use super::rows_told::{kept_only, lemma_staying_value, none, texts_of};
+use super::union_told::{all_plain, given_by, gives_rows, is_ranked, stands_as};
+use super::whole::{from_start, lemma_less};
+use crate::form::{From, Keys, Order, Plan, Term, Value as _};
+use crate::made::nodes::{
+    by_whom, each_equal, equal, is_node, lemma_count, lemma_join_says, lemma_keep_says,
+    lemma_map_says, lemma_order, lemma_order_key, lemma_set, lemma_union_says, says_order,
 };
-use crate::told::kept;
+use crate::made::{Reads as _, dressed, each, each_pair, lemma_dressed_plan, says_plan, says_term};
+use crate::session::refers;
+use crate::told::arranged::lemma_some_order;
+use crate::told::best::{is_best_of_each, lemma_best_rows};
+use crate::told::groups::{has_key, in_a_group, keys_by, lemma_one_key_in};
+use crate::told::joined::{
+    all_pairs, has_left, has_pair, is_out, is_pair as is_pair_of, lemma_join_exists,
+    lemma_join_tables, lemma_one_is_key, lemma_pair_columns, missing_is, pairs_for, pairs_of,
+    right_without, without_pair,
+};
+use crate::told::plans::{Names, ground, lemma_a_ref, lemma_node};
+use crate::told::rows::{directions, is_sorted, lemma_map_on, stands, within};
+use crate::told::windowed::{input_at, lemma_union_rows, ones};
+use crate::told::{gives, kept, worth};
+use opentide_s1ql::hunt::{Branch, Join, Keeps, Start};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{
+    Crumb, RunId, Scope, Site, Stop, Table as Tuples, Tuple, is_order, taken,
+};
+use opentide_semantics::equation::ref_is;
+use opentide_semantics::kept_columns::lemma_over;
+use opentide_semantics::keys::{Group, as_keys, those};
+use opentide_semantics::meaning::{World, table as gives_table};
+use opentide_semantics::nodes::{moved, paired, renamed, staying};
+use opentide_semantics::value::{
+    Key, Record, Text, Value, column, holds, key, one, over, value_at,
+};
+use opentide_semantics::words::{
+    Clash, Dir, JoinKind, KeepTies, ListKey, MissingKey, PastKeep, Place,
+};
+use opentide_semantics::{form, json as formal, module as means};
+use vstd::prelude::*;
 
 verus! {
 
@@ -831,9 +814,8 @@ proof fn lemma_step(
     ) && pair_row(s, branch, a, sub, from[k], cols(all)[k]) by {
         assert(want(from[k]) && ok(from[k], cols(all)[k]));
     }
-    assert forall|p: (int, int)| #[trigger] is_pair(s, of, i, a, sub, turn, p) implies from.contains(
-        p,
-    ) by {
+    assert forall|p: (int, int)| #[trigger]
+        is_pair(s, of, i, a, sub, turn, p) implies from.contains(p) by {
         assert(want(p));
     }
     assert(step_of(s, of, i, a, sub, turn, from, cols(all)));
@@ -1240,7 +1222,12 @@ proof fn lemma_best_firsts(
         && key_at(rows, keys, picks[g]) == as_keys(groups[g].values) by {
         assert(groups[g].rows.contains(picks[g]));
     }
-    assert forall|r: int| 0 <= r < rows.len() implies #[trigger] has_first(rows, keys, picks, r) by {
+    assert forall|r: int| 0 <= r < rows.len() implies #[trigger] has_first(
+        rows,
+        keys,
+        picks,
+        r,
+    ) by {
         let mine = of_key(rows[r].row);
         assert(mine.len() == 1);
         assert(in_a_group(groups, mine[0]));
@@ -1716,7 +1703,10 @@ proof fn lemma_join_gives(
         let one = Seq::new(
             a.len(),
             |i: int|
-                kept(b, |row: Record| is_pair_of(MissingKey::Same, lv(a[i].row), rv(row))).map_values(
+                kept(
+                    b,
+                    |row: Record| is_pair_of(MissingKey::Same, lv(a[i].row), rv(row)),
+                ).map_values(
                     |r: Tuple|
                         Tuple {
                             row: paired(a[i].row, renamed(r.row, names), clash),
@@ -1979,7 +1969,7 @@ pub open spec fn keeps_first(
 }
 
 /// The names that a plan is told to keep.
-pub open spec fn listed_of(names: Option<&[String]>) -> Option<Seq<String>> {
+pub open spec fn listed_of(names: Option<&Vec<String>>) -> Option<Seq<String>> {
     match names {
         Some(names) => Some(names@),
         None => None,

@@ -7,6 +7,8 @@ use super::super::kind::{Kind, kind_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::case_of;
 #[cfg(verus_keep_ghost)]
+use super::flows::{Knows, orders};
+#[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, flows, gives_value, goes_on, has_all, hunting, is_plain, knows,
     lemma_more_flows, lemma_placed_flows, makes, names_of, neat, neat_key, new_table,
@@ -18,21 +20,11 @@ use super::found_told::{
     found_one, lemma_dataset, lemma_finds, lemma_found_more, lemma_one_found, taken_read,
 };
 #[cfg(verus_keep_ghost)]
-use super::flows::{Knows, lemma_more_flows, orders};
-#[cfg(verus_keep_ghost)]
 use super::join_told::{
     Outer, first_says, joined_by, keep_members, keeps_first, lemma_every_case, lemma_first_case,
     lemma_first_query, lemma_join_names, lemma_last_query, lemma_more_orders, lemma_more_ranked,
     lemma_outer_case, listed_of, on_says, per_says, refers_placed, unites, without_says,
 };
-#[cfg(verus_keep_ghost)]
-use super::meaning::combine::has_keys;
-#[cfg(verus_keep_ghost)]
-use super::whole::box_after;
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::lemma_node;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use super::lookup_arms_told::{
     lemma_key_anycase, lemma_key_cidr, lemma_key_either, lemma_key_glob, lemma_key_text,
@@ -99,6 +91,8 @@ use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::ground;
 #[cfg(verus_keep_ghost)]
+use crate::told::plans::lemma_node;
+#[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, lemma_text_worth, true_when, worth};
 use crate::words::{
     As, Case, Dir, Elements, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
@@ -107,6 +101,8 @@ use opentide_core::ByteSpan;
 use opentide_s1ql::hunt::{Branch, Given, How, Join, Keeps, Key, Lookup, Stage, Within};
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Does, Start};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
 #[cfg(verus_keep_ghost)]
@@ -616,6 +612,7 @@ impl Making<'_, '_> {
                 knows(*final(known)), from_start(Start::Join(*of))),
         decreases of, 5nat,
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn join(&mut self, source: Plan, known: &mut Known, of: &Join) -> Plan {
         let at = of.at;
         if of.queries.len() < 2 || of.on.len() != of.queries.len() || !keyed(of) {
@@ -746,6 +743,7 @@ impl Making<'_, '_> {
             flows(r.formal(), names_of(*final(self)), hunting(*final(self)), new_table(true),
                 joined_by(*of, i + 1)),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     fn pair(&mut self, left: Plan, right: Ranked, of: &Join, i: usize) -> Plan {
         let at = of.at;
         let every = of.every;
@@ -806,10 +804,7 @@ impl Making<'_, '_> {
             let ghost (left_read, right_read) = (left.formal(), right.formal());
         }
         let (left_name, right_name) = (reference(&left), reference(&right));
-        let listed = match &names {
-            Some(names) => Some(names.as_slice()),
-            None => None,
-        };
+        let listed = names.as_ref();
         proof_decl! { let ghost columns = listed_of(listed); }
         let right = if every {
             right
@@ -896,7 +891,7 @@ impl Making<'_, '_> {
         &self,
         right: Plan,
         order: Order,
-        names: Option<&[String]>,
+        names: Option<&Vec<String>>,
         keys: &[String],
         at: ByteSpan,
     ) -> Plan {
@@ -936,7 +931,7 @@ impl Making<'_, '_> {
         ensures
             without_says(r.formal(), plan.formal(), listed_of(names)),
     )]
-    fn without_order(&self, plan: Plan, names: Option<&[String]>, at: ByteSpan) -> Plan {
+    fn without_order(&self, plan: Plan, names: Option<&Vec<String>>, at: ByteSpan) -> Plan {
         let Some(names) = names else {
             return plan;
         };
