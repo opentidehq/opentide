@@ -19103,5 +19103,67 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "two events that may be absent, of which some fit one another",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $h = $c.principal.hostname\n    $k = $b.target.hostname\n    $k = $c.target.hostname\n  match:\n    $h by 5m\n  outcome:\n    $na = count($a.metadata.id)\n    $nb = count($b.metadata.id)\n    $nc = count($c.metadata.id)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$b` of `r` stands with `$c` of `r`; `$b` of `q` has no `$c` and `$c` of `s` no `$b`, and each is there without the other. So the one `$a` is in three rows.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "target.hostname": "q"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "target.hostname": "r"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "target.hostname": "r"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "target.hostname": "s"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "h": "h",
+    "na": 3,
+    "nb": 2,
+    "nc": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

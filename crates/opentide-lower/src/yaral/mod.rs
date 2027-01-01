@@ -20,6 +20,7 @@ mod aggs;
 mod aggs_read;
 #[cfg(verus_keep_ghost)]
 mod allowed;
+mod apart;
 mod arrays;
 #[cfg(verus_keep_ghost)]
 mod beside;
@@ -91,6 +92,8 @@ mod kept_once;
 mod keyed;
 mod kinds;
 #[cfg(verus_keep_ghost)]
+mod lacked;
+#[cfg(verus_keep_ghost)]
 mod laid;
 mod letters;
 #[cfg(verus_keep_ghost)]
@@ -111,6 +114,7 @@ mod medians;
 #[cfg(verus_keep_ghost)]
 mod members;
 mod named;
+mod needs;
 mod nested;
 #[cfg(verus_keep_ghost)]
 mod node_rows;

@@ -9,6 +9,8 @@
 //! `bare_variable` read. The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
+use super::apart::stands_up;
+#[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
 use std::collections::BTreeSet;
 
@@ -418,7 +420,8 @@ pub(super) closed spec fn is_made_of(before: Lowering, made: Made, query: Query)
 }
 
 /// The same, and the joined rows of the plan are those of the lines of `events` that it gave,
-/// where they are joined plainly.
+/// where they are joined plainly, and where events may be absent the left joins of those over the
+/// joins of the others.
 pub(super) open spec fn has_joins(
     before: Lowering,
     of: Whole,
@@ -433,6 +436,7 @@ pub(super) open spec fn has_joins(
     &&& joins_plainly(made.last, read.events, query, made.window) ==> exists|join: Joining|
      #[trigger]
         is_joined_up(of, join, made.last, read.events, query, made.window, made.grouped)
+    &&& stands_up(of, made.last, read.events, query, made.window, made.grouped)
 }
 
 } // verus!
@@ -613,7 +617,8 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
                 made.filters,
             ) && of.then == *l && is_beside(of, made.window, *parts) && (joins_plainly(
                 made.last, given.events, *parts, made.window) ==> exists|join: Joining| #[trigger]
-                is_joined_up(of, join, made.last, given.events, *parts, made.window, grouped));
+                is_joined_up(of, join, made.last, given.events, *parts, made.window, grouped))
+                && stands_up(of, made.last, given.events, *parts, made.window, grouped);
             assert(is_plan_of(of, made, plan.formal(), *parts));
             assert(has_joins(*old(l), of, made, *parts, given));
         }

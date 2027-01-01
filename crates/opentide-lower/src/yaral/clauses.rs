@@ -10,8 +10,6 @@ use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
 #[cfg(verus_keep_ghost)]
-use super::aggs_read::leaves_none;
-#[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, reads};
@@ -32,6 +30,8 @@ use super::lines::{
     Steps, are_lines, assigned, columns_of, is_bare, is_line, lemma_one_step, lemma_total_told,
     lemma_value_told, line_makes, steps_through,
 };
+#[cfg(verus_keep_ghost)]
+use super::needs::{lemma_every_grows, reads_every};
 #[cfg(verus_keep_ghost)]
 use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
 #[cfg(verus_keep_ghost)]
@@ -477,7 +477,9 @@ impl Lowering<'_, '_> {
                 assert(of == *value);
                 if is_bare(of) {
                     if let Kind::Call(call) = of.is {
-                        lemma_total_told(was, start, mid, now.aggregates.last(), call.name@, x, values_of(call.args@)[0], leaves_none(was));
+                        let one = values_of(call.args@)[0];
+                        lemma_every_grows(was, start, one);
+                        lemma_total_told(was, start, mid, now.aggregates.last(), call.name@, x, one, reads_every(was, one));
                     }
                 } else if now.rows.len() > had.rows.len() {
                     lemma_value_told(was, start, mid, now.rows.last().1, of, Ctx::Above);

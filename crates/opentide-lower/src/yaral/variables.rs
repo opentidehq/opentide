@@ -697,20 +697,6 @@ impl Lowering<'_, '_> {
         }
         found
     }
-
-    /// The inputs that a part has to have an event of to have a value, one of each
-    /// set: that of a field, and any that has the variable.
-    // unproved(pending #5246)
-    pub(super) fn needs_of(&self, part: &Part) -> Vec<BTreeSet<usize>> {
-        let fields = self.fields_of(part).into_iter();
-        let mut needs: Vec<_> = fields.map(|input| BTreeSet::from([input])).collect();
-        for name in placeholder_names(part) {
-            if let Some(found) = self.placeholders.get(&name) {
-                needs.push(found.inputs.iter().copied().collect());
-            }
-        }
-        needs
-    }
 }
 
 #[verus_verify]

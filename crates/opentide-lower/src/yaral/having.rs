@@ -4,7 +4,8 @@
 //! them, and keeps just those that have an event of one of the inputs of each need
 //! ([`lemma_having_rows`], [`all_have`]), where an event that is there has an id. A need whose
 //! inputs are not all ones that may be absent is met by every row and is not tested. Which
-//! inputs a thing of `match` needs is not said ([`match_needs`] is just a name for them).
+//! inputs a thing of `match` needs is said by `yaral::needs`, and so the rows that are kept are
+//! those for which the meaning has a value of each thing of `match` (`needs::lemma_match_there`).
 //!
 //! Verus: pending #5246
 
@@ -21,7 +22,7 @@ use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Value, column, one};
-use opentide_yaral::reading::{Kind, Query};
+use opentide_yaral::reading::Query;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
@@ -33,6 +34,8 @@ use super::expr::lemma_placed_true;
 #[cfg(verus_keep_ghost)]
 use super::fits::{carried_name, has_own};
 use super::given::listed;
+#[cfg(verus_keep_ghost)]
+use super::needs::are_needs;
 #[cfg(verus_keep_ghost)]
 use super::sifted::sieves;
 use super::{Ctx, Lowering};
@@ -86,10 +89,6 @@ pub(super) open spec fn is_owned(l: Lowering, of: Set<usize>) -> bool {
         of.contains(i) ==> i < l.inputs@.len() && has_own(l.inputs@[i as int].source)
 }
 
-/// The inputs that each thing of `match` needs an event of, one of each set: the name of an
-/// answer of which nothing is known.
-pub(super) uninterp spec fn match_needs(l: Lowering, query: Query) -> Seq<BTreeSet<usize>>;
-
 /// Whether a plan is another with just those of its rows that have an event for each need.
 pub(super) open spec fn keeps_having(
     j: formal::Json,
@@ -101,6 +100,17 @@ pub(super) open spec fn keeps_having(
         || exists|test: Predicate| #[trigger]
         sieves(j, from, test.formal()) && forall|w: World, s: Scope| #[trigger]
             true_when(w, test, s, all_have(l, s.row, needs))
+}
+
+/// Whether it is so by what each thing of `match` needs.
+pub(super) open spec fn keeps_matched(
+    j: formal::Json,
+    from: formal::Json,
+    l: Lowering,
+    query: Query,
+) -> bool {
+    exists|needs: Seq<BTreeSet<usize>>| #[trigger]
+        are_needs(l, query, needs) && keeps_having(j, from, l, needs)
 }
 
 /// The rows of such a plan: those of the other that have an event for each need, in their order.
@@ -261,7 +271,7 @@ impl Lowering<'_, '_> {
     /// there and has no such field groups by the missing value.
     #[verus_spec(r =>
         ensures
-            keeps_having(r.formal(), plan.formal(), *self, match_needs(*self, *parts)),
+            keeps_matched(r.formal(), plan.formal(), *self, *parts),
     )]
     pub(super) fn with_match_events(&self, parts: &Query, plan: Plan, place: ByteSpan) -> Plan {
         let needs = self.needed_by_match(parts);
@@ -272,6 +282,7 @@ impl Lowering<'_, '_> {
                 proof_decl! { let ghost bare = made.formal(); }
                 let r = made.at(place, &[]);
                 proof! {
+                    assert(are_needs(*self, *parts, needs@));
                     assert(sieves(r.formal(), from, test.formal())) by {
                         assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
                             p matches means::Plan::Filter { input, condition } && says_plan(from, *input)
@@ -282,22 +293,11 @@ impl Lowering<'_, '_> {
                 }
                 r
             }
-            None => plan,
+            None => {
+                proof! { assert(are_needs(*self, *parts, needs@)); }
+                plan
+            }
         }
-    }
-
-    /// The inputs that each thing of `match` needs an event of.
-    // unproved(pending #5246): it claims nothing, and `match_needs` is just a name for its answer
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            r@ == match_needs(*self, *parts),
-    )]
-    fn needed_by_match(&self, parts: &Query) -> Vec<BTreeSet<usize>> {
-        let by = parts.matched.iter().flat_map(|clause| &clause.by);
-        by.filter(|one| matches!(one.is, Kind::Variable(_) | Kind::Field(_)))
-            .flat_map(|one| self.needs_of(one))
-            .collect()
     }
 
     /// That a joined row has an event of one of the inputs of each set, or nothing
@@ -405,7 +405,7 @@ impl Lowering<'_, '_> {
         ensures
             btree_set_inv(&self.optional) ==> r == forall|k: int| 0 <= k < of@.len() ==> self.optional@.contains(#[trigger] of@[k]),
     )]
-    fn may_lack(&self, of: &[usize]) -> bool {
+    pub(super) fn may_lack(&self, of: &[usize]) -> bool {
         proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(

@@ -12,8 +12,9 @@
 //! With a window in `match` the same holds of the rows of each window ([`lemma_several_inside`]):
 //! an event that meets one of another window only is absent in this one.
 //!
-//! Not said here: that the lowering gives the joins these keys and tests, and events that may be
-//! absent and are joined with one another.
+//! That the lowering gives such joins is said by `yaral::lacked`. Not said here: that their keys
+//! and tests hold where the lines do, and events that may be absent and are joined with one
+//! another.
 //!
 //! Ghost only.
 
