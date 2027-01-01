@@ -17557,7 +17557,7 @@
   "quiet": true
  },
  {
-  "name": "a row without a value to sort by is not the last",
+  "name": "a row whose value to sort by stays missing is not the last",
   "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $first = window.first($e.metadata.collected_timestamp, $e.principal.hostname)\n    $last = window.last($e.metadata.collected_timestamp, $e.principal.hostname)\n  condition:\n    $e\n}",
   "covers": [
    "function::window.first",
@@ -18451,6 +18451,51 @@
     ],
     "metadata.entity_type": "ASSET",
     "metadata.interval.start_time": "2026-01-01T00:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event without the seconds to sort by sorts as 0",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $first = window.first($e.metadata.collected_timestamp.seconds, $e.principal.hostname)\n    $last = window.last($e.metadata.collected_timestamp.seconds, $e.principal.hostname)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::window.first",
+   "function::window.last"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; what is sorted by is an integer, of which an absent one is 0",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "none"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "metadata.collected_timestamp": "2026-01-01T00:01:00Z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "y",
+     "metadata.collected_timestamp": "2026-01-01T00:02:00Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "first": "none",
+    "last": "y",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
    }
   ],
   "quiet": true

@@ -6,7 +6,7 @@
   - A rule with two event variables says that no page tells whether one event can be both (`yaral:same_event`), where it always let it.
   - A detection of a composite rule is in each hop window that its own time window overlaps, not only in those of its time. Whether that holds of the other windows is open.
   - `window.median` and `window.range` give floats, of whole numbers too.
-  - `window.last` takes no event without a value to sort by, where it took that one first.
+  - `window.last` takes no event whose value to sort by stays missing, as an absent time does, where it took that one first. An absent integer, as `.seconds` of a time, sorts as 0.
   - `earliest` and `latest` give a time in microseconds. Whether it is cut or rounded to them is open.
   - `select` and `unselect` of a search of single events keep `metadata.enrichment_state`, and of entities `metadata.entity_type` and the start of the interval. So does `select` of one joined to data tables.
   - `arrays.min` and `arrays.max` give floats, of whole numbers too.

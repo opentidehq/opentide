@@ -311,7 +311,8 @@ impl Lowering<'_, '_> {
             Some(Agg::Percentile(first, half, Choice::of(Method::Nearest)))
         } else if name == "window.first" || name == "window.last" {
             let value = values.pop()?;
-            // A row without a value to sort by is neither the first nor the last.
+            // A row whose value to sort by stays missing is neither the first nor the last. An
+            // absent integer, as `.seconds` of a time, is 0 and no missing value.
             let last = name == "window.last";
             let missing = if last { Place::First } else { Place::Last };
             let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(missing))]);
