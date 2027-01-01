@@ -5,6 +5,8 @@ use vstd::prelude::*;
 
 use super::copies::Copies;
 #[cfg(verus_keep_ghost)]
+use super::cut::orders_by;
+#[cfg(verus_keep_ghost)]
 use super::frame::known;
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::rows::set_column;
@@ -337,24 +339,48 @@ impl Table {
         self.plan = plan(self.plan);
         self
     }
+}
 
+#[verus_verify]
+impl Table {
     /// The order of its rows.
+    #[verus_spec(r =>
+        ensures
+            orders_by(self.order@, r),
+    )]
     pub(super) fn order(&self) -> Order {
         order_of(&self.order)
     }
 }
 
 /// An order by columns.
+#[verus_spec(r =>
+    ensures
+        orders_by(by@, r),
+)]
 pub(super) fn order_of(by: &[(String, Dir, Place)]) -> Order {
-    Order(
-        by.iter()
-            .map(|(name, dir, place)| {
-                (
-                    Term::field(name, None),
-                    Choice::of(*dir),
-                    Choice::of(*place),
-                )
-            })
-            .collect(),
-    )
+    let mut keys = Vec::with_capacity(by.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= by@.len(),
+            orders_by(by@.take(i as int), Order(keys)),
+        decreases by@.len() - i,
+    ))]
+    while i < by.len() {
+        let (name, dir, place) = &by[i];
+        proof_decl! { let ghost was = keys@; }
+        keys.push((
+            Term::field(name, None),
+            Choice::of(*dir),
+            Choice::of(*place),
+        ));
+        i += 1;
+        proof! {
+            let some = by@.take(i as int);
+            assert forall|j: int| 0 <= j < was.len() implies #[trigger] keys@[j] == was[j] && some[j] == by@.take(i - 1)[j] by {}
+        }
+    }
+    proof! { assert(by@.take(i as int) =~= by@); }
+    Order(keys)
 }

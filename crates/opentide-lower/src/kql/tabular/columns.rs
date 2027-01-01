@@ -7,14 +7,20 @@ use vstd::prelude::*;
 
 use super::union::fresh;
 use super::{Item, TABLE, reads};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
-    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Limit, Plan, Term, Why,
+    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Plan, Term, Why,
 };
-use crate::kql::convert::{custom, text_of, whole_of};
+use crate::kql::convert::{custom, text_of};
 use crate::kql::copies::Gets;
+#[cfg(verus_keep_ghost)]
+use crate::kql::frame::goes_on;
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{lemma_filtered, walks_where};
+#[cfg(verus_keep_ghost)]
+use crate::kql::topped::{has_no_order, names_order};
 use crate::kql::tree::{Argument, Call, Column, Expr, Gives, Name, Says, Sort, Stands};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
@@ -236,25 +242,52 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             table.order@.len() == 0 ==> r == table,
+            table.order@.len() > 0 ==> has_no_order(table, r),
     )]
     pub(super) fn without_order(table: Table) -> Table {
         if table.order.is_empty() {
             return table;
         }
-        Self::with_no_order(table)
-    }
-
-    // unproved(pending #5243): no stage that is covered sorts the rows
-    #[verus_verify(external_body)]
-    fn with_no_order(mut table: Table) -> Table {
-        let order = std::mem::take(&mut table.order);
-        Self::dropped(table, order.into_iter().map(|(n, ..)| n).collect())
+        let mut gone: Vec<String> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= table.order@.len(),
+                names_order(gone@, table.order@.take(i as int)),
+            decreases table.order@.len() - i,
+        ))]
+        while i < table.order.len() {
+            proof_decl! { let ghost before = gone@; }
+            gone.push(table.order[i].0.clone());
+            proof! {
+                let (less, more) = (table.order@.take(i as int), table.order@.take(i + 1));
+                assert forall|j: int| 0 <= j < gone@.len() implies (#[trigger] gone@[j])@ == more[j].0@ by {
+                    if j < i {
+                        assert(gone@[j] == before[j]);
+                        assert(less[j] == more[j]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(table.order@.take(i as int) =~= table.order@); }
+        let plan = table.plan.without(gone);
+        Table {
+            plan,
+            order: Vec::new(),
+            ..table
+        }
     }
 }
 
+#[verus_verify]
 impl Kql<'_> {
     /// `as X`: the rows so far, which the stages after it read as `X`. It has a
     /// number where something may read it.
+    #[verus_spec(r =>
+        ensures
+            number is None ==> r == table && goes_on(*old(self), *final(self)),
+    )]
     pub(super) fn named_as(
         &mut self,
         at: ByteSpan,
@@ -263,9 +296,16 @@ impl Kql<'_> {
         table: Table,
     ) -> Table {
         self.s.leave_out(at, "it names the rows and changes none");
-        let Some(number) = number else {
-            return table;
-        };
+        match number {
+            Some(number) => self.held_as(name, number, table),
+            None => table,
+        }
+    }
+
+    /// The rows so far under a name that a later part of the query reads.
+    // unproved(pending #5243): a name that is read
+    #[verus_verify(external_body)]
+    fn held_as(&mut self, name: &str, number: usize, table: Table) -> Table {
         let plan_name = format!("as::{name}::{}", self.number());
         let plan = self.s.plan(&plan_name, table.plan, true);
         let rows = Self::unordered(Table {
@@ -280,7 +320,9 @@ impl Kql<'_> {
         self.bound.insert(name.to_owned());
         Table { plan, ..table }
     }
+}
 
+impl Kql<'_> {
     /// The columns items give, each value reading the row before all of them.
     pub(super) fn items<'i>(
         &mut self,
@@ -678,35 +720,6 @@ impl Kql<'_> {
         } else {
             table.with(|plan| plan.without(list))
         }
-    }
-
-    /// The first rows, in the order there is.
-    pub(super) fn first(
-        &mut self,
-        table: Table,
-        n: Option<&Expr>,
-        name: &str,
-        at: ByteSpan,
-    ) -> Table {
-        let count = n.map(|n| self.term(n, &mut Row::nothing()).0);
-        let n = count
-            .as_ref()
-            .and_then(whole_of)
-            .and_then(|n| u32::try_from(n).ok());
-        let Some(n) = n else {
-            let text = Term::text(self.text(at));
-            let args = [text]
-                .into_iter()
-                .chain(count)
-                .map(BoxArgument::Of)
-                .collect();
-            let of = Boxed::new(name, Why::Unsupported, args);
-            let table = Self::unordered(table);
-            let plan = Plan::boxed(of, vec![table.plan], BoxRows::Some);
-            return Table::new(plan, table.columns, true);
-        };
-        let order = table.order();
-        table.with(|plan| plan.keep(Limit::stated(n), Keys::None, order))
     }
 
     /// Rows in an order, whose keys are columns `order::N`.

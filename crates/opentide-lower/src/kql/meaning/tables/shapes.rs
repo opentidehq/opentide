@@ -589,6 +589,14 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
     decreases s, 9nat, 0nat,
 {
     match s.is {
+        Does::Summarize(..) => if super::grouped::keyed_plainly(s) {
+            Tabled {
+                given: before.given,
+                ..shape_of(q, super::grouped::summary_columns(q, before, s), false, Map::empty())
+            }
+        } else {
+            refused_table(before)
+        },
         Does::Where(Some(_)) => before,
         Does::Where(None) => refused_table(before),
         Does::Extend(_) => shape_extended(q, before, s),
@@ -597,7 +605,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
         Does::Reorder => before,
         Does::Rename(pairs) => renamed(before, pairs@),
-        Does::Count(name) => shape_of(q, seq![(name@, Type::Long)], false, Map::empty()),
+        // What an `as` before it names stays known, as in the meaning of the stage.
+        Does::Count(name) => Tabled {
+            given: before.given,
+            ..shape_of(q, seq![(name@, Type::Long)], false, Map::empty())
+        },
         Does::Distinct(star, items) => if star && items@.len() == 0 {
             before
         } else if !star {
@@ -640,11 +652,6 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                 None => None,
             },
         ),
-        Does::Summarize(..) => if super::grouped::keyed_plainly(s) {
-            shape_of(q, super::grouped::summary_columns(q, before, s), false, Map::empty())
-        } else {
-            refused_table(before)
-        },
         Does::Join(j) => match (j.right, j.on, super::joined::kind_of(j)) {
             (Some(r), Some(on), Some(kind)) => match super::joined::pairs_of(on@) {
                 Some(pairs) => {
