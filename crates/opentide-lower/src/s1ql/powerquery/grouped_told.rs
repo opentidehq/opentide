@@ -1097,7 +1097,7 @@ proof fn lemma_filter_twice<A>(s: Seq<A>, first: spec_fn(A) -> bool, then: spec_
 }
 
 /// What a filter leaves of some numbers, each there once.
-pub proof fn lemma_left(s: Seq<int>, keep: spec_fn(int) -> bool)
+pub proof fn lemma_left_once(s: Seq<int>, keep: spec_fn(int) -> bool)
     requires
         s.no_duplicates(),
     ensures
@@ -1112,7 +1112,7 @@ pub proof fn lemma_left(s: Seq<int>, keep: spec_fn(int) -> bool)
     reveal(Seq::filter);
     if s.len() > 0 {
         let rest = s.drop_last();
-        lemma_left(rest, keep);
+        lemma_left_once(rest, keep);
         let (left, less) = (s.filter(keep), rest.filter(keep));
         assert(left == if keep(s.last()) {
             less.push(s.last())
@@ -1499,7 +1499,7 @@ proof fn lemma_members(
     let keep = |i: int| meets(s, when, found, a.rows[i].cols);
     let rows = read_rows(s, when, found, a, sub);
     assert(rows == sub.filter(keep));
-    lemma_left(sub, keep);
+    lemma_left_once(sub, keep);
     assert forall|x: int| 0 <= x < rows.len() implies 0 <= #[trigger] rows[x] < wide.rows.len()
         && reads_row(s, by, when, found, wide, rep, rows[x]) by {
         let i = rows[x];
