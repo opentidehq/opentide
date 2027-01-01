@@ -18,6 +18,7 @@ mod absent_rows;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
+mod apart;
 mod arrays;
 #[cfg(verus_keep_ghost)]
 mod beside;
@@ -86,6 +87,8 @@ mod kept_once;
 #[cfg(verus_keep_ghost)]
 mod keyed;
 mod kinds;
+#[cfg(verus_keep_ghost)]
+mod lacked;
 #[cfg(verus_keep_ghost)]
 mod laid;
 mod letters;

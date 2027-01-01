@@ -103,6 +103,16 @@ pub(super) open spec fn keeps_having(
             true_when(w, test, s, all_have(l, s.row, needs))
 }
 
+/// Whether it is so by what each thing of `match` needs.
+pub(super) open spec fn keeps_matched(
+    j: formal::Json,
+    from: formal::Json,
+    l: Lowering,
+    query: Query,
+) -> bool {
+    keeps_having(j, from, l, match_needs(l, query))
+}
+
 /// The rows of such a plan: those of the other that have an event for each need, in their order.
 pub(super) proof fn lemma_having_rows(
     w: World,
@@ -261,7 +271,7 @@ impl Lowering<'_, '_> {
     /// there and has no such field groups by the missing value.
     #[verus_spec(r =>
         ensures
-            keeps_having(r.formal(), plan.formal(), *self, match_needs(*self, *parts)),
+            keeps_matched(r.formal(), plan.formal(), *self, *parts),
     )]
     pub(super) fn with_match_events(&self, parts: &Query, plan: Plan, place: ByteSpan) -> Plan {
         let needs = self.needed_by_match(parts);
@@ -405,7 +415,7 @@ impl Lowering<'_, '_> {
         ensures
             btree_set_inv(&self.optional) ==> r == forall|k: int| 0 <= k < of@.len() ==> self.optional@.contains(#[trigger] of@[k]),
     )]
-    fn may_lack(&self, of: &[usize]) -> bool {
+    pub(super) fn may_lack(&self, of: &[usize]) -> bool {
         proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(

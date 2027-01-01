@@ -40,6 +40,8 @@ use super::fields::Source;
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, has_own, input_grows, input_of, lemma_same_input, read_term};
 #[cfg(verus_keep_ghost)]
+use super::joins::is_full;
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{counted as counted_of, exists_named};
@@ -434,6 +436,7 @@ impl Lowering<'_, '_> {
     /// one that has.
     #[verus_spec(r =>
         ensures
+            btree_set_inv(&self.optional) ==> r == is_full(*self),
             btree_set_inv(&self.optional) && self.optional@ == Set::<usize>::empty() ==> !r,
     )]
     pub(super) fn all_optional(&self) -> bool {

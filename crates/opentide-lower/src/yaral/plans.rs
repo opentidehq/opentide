@@ -10,7 +10,9 @@
 //! (`whole::is_whole`) by the lowering that it leaves, with the box for the windows without
 //! events just where `windows_of_none` gives one (`whole::is_beside`), of which `whole` says what
 //! the rows are. Where the joins are plain (`whole::joins_plainly`), its joined rows are the joins
-//! of all inputs by the lines that it is given (`whole::is_joined_up`), and a rule that says nothing
+//! of all inputs by the lines that it is given (`whole::is_joined_up`), and where they are plain
+//! but for events that may be absent, the left joins of those over the joins of the others
+//! (`apart::is_up_apart`), and a rule that says nothing
 //! behind its `condition` has no steps of its own there (`steps_said`). That its zero value
 //! filters, the steps of a query that says some and its boxes are the right ones is not said. The
 //! rest of the file is pending #5246.
@@ -31,6 +33,8 @@ use opentide_semantics::{
 use opentide_yaral::reading::{Kind, Line, Query, Says, Sign};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::apart::{UpApart, is_up_apart, joins_apart, lemma_up_stands, stands_up};
 #[cfg(verus_keep_ghost)]
 use super::carried::above;
 use super::carried::under;
@@ -55,7 +59,9 @@ use super::funcs::duration;
 #[cfg(verus_keep_ghost)]
 use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
 #[cfg(verus_keep_ghost)]
-use super::joins::{events_at, is_order, joined_as, may_time};
+use super::having::keeps_matched;
+#[cfg(verus_keep_ghost)]
+use super::joins::{Apart, events_at, is_order, joined_apart_as, joined_as, may_time};
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 #[cfg(verus_keep_ghost)]
@@ -519,6 +525,8 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             self.optional@.is_empty() ==> r == plan || says_values(*self, *parts, true),
+            !self.optional@.is_empty() ==> exists|m: formal::Json| #[trigger]
+                keeps_matched(m, plan.formal(), *self, *parts) && (r.formal() == m || says_values(*self, *parts, true)),
     )]
     fn grouped_rows(&self, parts: &Query, plan: Plan, at: ByteSpan) -> Plan {
         let plan = if self.optional.is_empty() {
@@ -551,7 +559,8 @@ impl Lowering<'_, '_> {
                 condition.filters@,
             ) && of.then == *final(self) && is_beside(of, rest.window, *parts) && (joins_plainly(
                 *old(self), events, *parts, rest.window) ==> exists|join: Joining| #[trigger]
-                is_joined_up(of, join, *old(self), events, *parts, rest.window, grouped)),
+                is_joined_up(of, join, *old(self), events, *parts, rest.window, grouped))
+                && stands_up(of, *old(self), events, *parts, rest.window, grouped),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -575,6 +584,7 @@ impl Lowering<'_, '_> {
             let ghost mut of: Whole = arbitrary();
             let ghost (was, given) = (*self, events);
             let ghost plain = joins_plainly(was, given, *parts, said.window);
+            let ghost lacking = joins_apart(was, given, *parts, said.window);
         }
         let at = self.session.place(parts.at);
         let Rest {
@@ -596,7 +606,19 @@ impl Lowering<'_, '_> {
         let joins = self.chains(&events, order.as_slice());
         proof_decl! { let ghost at_joins = *self; }
         let tail = self.steps_said(parts, grouped);
-        proof_decl! { let ghost chain = joins@[0]@[0]@; }
+        proof_decl! {
+            let ghost chain = joins@[0]@[0]@;
+            let ghost mut up: UpApart = arbitrary();
+        }
+        proof! {
+            up.last = events;
+            up.order = order@;
+            up.joins = joins@;
+            if lacking {
+                lemma_up_stands(was, given, *parts, said.window, order@, joins@);
+                assert(*self == was && tail@.len() == 0);
+            }
+        }
         proof! {
             if plain {
                 assert(is_order(order@, was.inputs@.len() as int));
@@ -626,6 +648,12 @@ impl Lowering<'_, '_> {
                     && spine(plan.formal(), links, links.len() as int);
             }
         }
+        proof! {
+            up.j = plan.formal();
+            if lacking {
+                up.apart = choose|apart: Apart| #[trigger] joined_apart_as(was, events, said.window, up.joins, plan.formal(), apart);
+            }
+        }
         let (counted, counts) = self.taken_counts();
         let group_at = self.session.place(match group_at {
             Some(at) => at,
@@ -653,6 +681,11 @@ impl Lowering<'_, '_> {
         proof! {
             of.l = *self;
             of.from = plan.formal();
+            if lacking && grouped {
+                assert(!self.optional@.is_empty());
+                up.having = choose|m: formal::Json| #[trigger] keeps_matched(m, up.j, *self, *parts)
+                    && (of.from == m || says_values(*self, *parts, true));
+            }
             of.bounds = window_of(bounds);
             of.counts = counts@;
             of.beside = none is Some;
@@ -691,6 +724,9 @@ impl Lowering<'_, '_> {
             assert(is_beside(of, said.window, *parts));
             if plain {
                 assert(is_joined_up(of, join, was, given, *parts, said.window, grouped));
+            }
+            if lacking {
+                assert(is_up_apart(of, up, was, given, *parts, said.window, grouped));
             }
         }
         plan
