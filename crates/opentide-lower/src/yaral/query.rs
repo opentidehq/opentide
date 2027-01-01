@@ -920,6 +920,7 @@ impl<'a> Lowering<'a, '_> {
         };
         self.group_keys(parts, names, &mut rest);
         let grouped = !rest.keys.is_empty() || self.aggregates(parts);
+        proof! { super::clauses::lemma_rows_unsplit(*self, !grouped); }
         self.rows = !grouped;
         (rest, grouped)
     }

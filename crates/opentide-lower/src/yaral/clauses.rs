@@ -80,6 +80,23 @@ pub(super) open spec fn timed_unsplit(l: Lowering) -> bool {
     &&& no_stage(l)
 }
 
+/// That is so whether a row stands for an event or for a group.
+pub(super) proof fn lemma_rows_unsplit(l: Lowering, rows: bool)
+    ensures
+        timed_unsplit(Lowering { rows, ..l }) == timed_unsplit(l),
+{
+    let m = Lowering { rows, ..l };
+    assert forall|i: int| events_at(m, i) == #[trigger] events_at(l, i) by {}
+    if timed_unsplit(m) {
+        let i = choose|i: int| #[trigger] events_at(m, i);
+        assert(events_at(l, i));
+    }
+    if timed_unsplit(l) {
+        let i = choose|i: int| #[trigger] events_at(l, i);
+        assert(events_at(m, i));
+    }
+}
+
 } // verus!
 
 #[verus_verify]
