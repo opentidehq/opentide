@@ -324,6 +324,9 @@ struct Lowerer<'q> {
     profile: &'static Profile,
     /// How deep in filters, expressions, branches and subqueries.
     depth: usize,
+    /// Whether the query may read what `parseTimestamp()` writes beside its value,
+    /// `@timezone` and `@error`.
+    stamp_read: bool,
     /// The tables `defineTable()` made.
     tables: BTreeMap<String, join::Table>,
     /// How many names were made up.
@@ -1276,6 +1279,7 @@ impl<'q> Lowerer<'q> {
             base: 0,
             profile,
             depth: 0,
+            stamp_read: times::reads_stamp_fields(query, saved),
             tables: BTreeMap::new(),
             names: 0,
             orders: 0,

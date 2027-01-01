@@ -7,7 +7,9 @@
 //! What is proved (see [`super::meaning::times`]): `now()`, `start()`, `end()`,
 //! `formatTime()` and the functions of one part of a time (`time:year()` and its
 //! like), each worth what `meaning` says of its arguments, and what the box of the
-//! call is worth where it says nothing. The others are `// unproved(pending #5245)`.
+//! call is worth where it says nothing. So is `parseTimestamp()` of the numbers since
+//! the epoch (`epochs`) and in its default format without a `timezone` (`dates`). The
+//! others are `// unproved(pending #5245)`.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
@@ -45,11 +47,14 @@ use super::meaning::{Asked, args_of, field, millis, open_name, other};
 use super::seen::{lemma_field_seen, lemma_seen};
 use super::texts::chosen_if;
 use super::values::Claim;
-use super::{Columns, Lowerer};
+use super::{Columns, Lowerer, saved};
 use opentide_cql::reading::Call;
 
+mod dates;
+mod epochs;
 mod made;
 pub(super) mod shown;
+mod stamps;
 mod weeks;
 pub(super) mod written;
 #[cfg(verus_keep_ghost)]
@@ -64,9 +69,6 @@ use weeks::{seen, target_of, written_view};
 
 /// The default format of `parseTimestamp()`.
 const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
-
-/// The texts it reads: up to nine digits of a second, and a zone.
-const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
 
 /// The abbreviations LogScale has, and what it takes each for.
 const ABBREVIATIONS: [(&str, &str); 28] = [
@@ -236,6 +238,17 @@ fn reads_zone_field(query: &str) -> bool {
         .split("time:")
         .skip(1)
         .any(|after| !after.starts_with("dayofmonth"))
+}
+
+/// Whether a query, or a saved search it calls, may read what `parseTimestamp()` writes
+/// beside its value: it names `@timezone` or `@error`, or has a function of a part of a
+/// time, whose zone is the former's.
+pub(super) fn reads_stamp_fields(query: &str, saved: &saved::Saved) -> bool {
+    ["@timezone", "@error"]
+        .iter()
+        .any(|n| query.contains(n) || saved.mentions(n))
+        || reads_zone_field(query)
+        || saved.any(reads_zone_field)
 }
 
 /// The short English names of the months, as `MMM` writes them.
@@ -490,8 +503,10 @@ impl Lowerer<'_> {
         let Some((written_zone, open)) = self.zone_option(call) else {
             return boxed;
         };
-        let by_day = match part {
-            Shown::Date(DatePart::Day) => true,
+        // Those whose value the zone of the field `@timezone` does not change, or whose page
+        // does not name it.
+        let zoneless = match part {
+            Shown::Date(DatePart::Day) | Shown::Millisecond => true,
             _ => false,
         };
         let written = match call.get("field") {
@@ -514,7 +529,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost (so, no, partly) = (counted, missed, counted); }
         let core = term(&self.s, chosen_if(test, counted, missed), call.at);
         proof_decl! { let ghost cored = core; }
-        let built = if open && !by_day {
+        let built = if open && !zoneless {
             self.unless_zoned(core, &boxed, cols, call.at)
         } else {
             core
@@ -576,12 +591,9 @@ impl Lowerer<'_> {
     /// `parseTimestamp()`, which gives milliseconds since the epoch.
     fn parse_timestamp(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
         // It also writes `@timezone`, and `@error` where it fails, which this
-        // leaves out: a query that names one of them, or has a function of a part of a
-        // time, whose zone is that field's, gets the box.
+        // leaves out: a query that may read one of them gets the box.
         if !call.only(&["field", "format", "timezone", "as", "caseSensitive"])
-            || ["@timezone", "@error"].iter().any(|n| self.mentions(n))
-            || reads_zone_field(self.whole)
-            || self.saved.any(reads_zone_field)
+            || self.stamp_read
             || !call.flag("caseSensitive", true)?
         {
             return None;
@@ -605,16 +617,8 @@ impl Lowerer<'_> {
                     .with("to", "time")
                     .with("unit", unit)
             }
-            // The text has its own zone, which a `timezone` would replace.
-            _ if format == ISO => {
-                if call.get("timezone").is_some() {
-                    return None;
-                }
-                let tested = value.again();
-                let test = self.matches(tested, ISO_TEXT, call.at);
-                let time = self.at(Term::call("cast", vec![value]).with("to", "time"), call.at);
-                Term::choose(vec![(test, time)], None)
-            }
+            // Without a zone it is `date_stamp`'s; a `timezone` would replace the text's own.
+            _ if format == ISO => return None,
             _ => {
                 // Without a zone in the text or the call there is no time.
                 let zone = zone_of(&call.literal("timezone")?)?;
