@@ -29,11 +29,16 @@ use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
 use super::extended::{all_new, all_own, covers_extend, walks_extend};
+<<<<<<< HEAD
 use super::frame::{
     asked, goes_on, had_room, has_its_strings, holds, known, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
+=======
+use super::frame::{asked, goes_on, had_room, has_its_strings, holds, known, walks_test};
+use super::grouped::{covers_groups, tells_groups};
+>>>>>>> 041ab50af02dc8f9fcb621b67ce4878c5f813b79
 use super::meaning::tables::by_pattern;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;

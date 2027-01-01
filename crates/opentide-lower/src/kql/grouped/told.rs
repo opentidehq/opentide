@@ -36,7 +36,8 @@ use crate::form::{Agg, Term, Value as _};
 use crate::made::nodes::{aggregate_json, says_aggregate};
 use crate::made::{dressed, says_term};
 use crate::told::groups::{
-    counted, is_given, is_grouped, is_row_where, keys_by, lemma_group_on, lemma_one_key_in, read_on,
+    counted, is_given, is_grouped, is_row_given, keys_by, lemma_group_given, lemma_one_key_in,
+    read_given,
 };
 use crate::told::outcomes::{comes, worth_any};
 use crate::told::rows::within;
@@ -536,7 +537,7 @@ proof fn lemma_calls_read(
                 item_value(aggregates_of(s)[k]),
             ),
     ensures
-        read_on(w, own, at, read, whole, is_covered(q, t, keys_of(s), aggregates_of(s))),
+        read_given(w, own, at, read, whole, is_covered(q, t, keys_of(s), aggregates_of(s))),
         forall|k: int|
             0 <= k < own.len() ==> (#[trigger] own[k]).name == all_names(
                 keys_of(s),
@@ -561,9 +562,8 @@ proof fn lemma_calls_read(
         lemma_covered_said(items[k]);
         lemma_agg_read(aggs[k], rest[k], item_value(items[k]), calls[k], own[k]);
     }
-    assert forall|k: int| 0 <= k < own.len() implies crate::told::groups::is_plain(
-        #[trigger] own[k],
-    ) && (own[k].condition is None <==> whole[k] is None) && (own[k].of is None
+    assert forall|k: int| 0 <= k < own.len() implies crate::told::groups::is_bare(#[trigger] own[k])
+        && (own[k].condition is None <==> whole[k] is None) && (own[k].of is None
         <==> read[k] is None) && (own[k].of is None ==> own[k].agg is Count) by {
         assert(aggregate_name(items[k]) is Some);
         lemma_covered_said(items[k]);
@@ -749,7 +749,7 @@ proof fn lemma_one_given(
                 (#[trigger] rows[i]).row,
             ),
         forall|i: int| 0 <= i < of.rows.len() ==> 0 <= #[trigger] of.rows[i] < rows.len(),
-        is_row_where(w.env, rows, few, own, read, whole, of, out),
+        is_row_given(w.env, rows, few, own, read, whole, of, out),
     ensures
         may_say(
             q,
@@ -822,7 +822,7 @@ proof fn lemma_rows_given(
         },
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
+            0 <= g < groups.len() ==> is_row_given(
                 w.env,
                 rows,
                 all_names(keys_of(s), aggregates_of(s)).take(keys_of(s).len() as int),
@@ -953,7 +953,7 @@ proof fn lemma_out_given(
         },
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
+            0 <= g < groups.len() ==> is_row_given(
                 w.env,
                 rows,
                 all_names(keys_of(s), aggregates_of(s)).take(keys_of(s).len() as int),
@@ -1084,7 +1084,7 @@ pub(super) proof fn lemma_groups_here(
                 assert(covers_row(on_row(q, t, all[i]), shape, keys, items));
             }
         }
-        lemma_group_on(w, p, at, values, read, whole, good);
+        lemma_group_given(w, p, at, values, read, whole, good);
         match table(w, *input, at.part(0)) {
             Err(stop) => {
                 lemma_stops(q, t, s, stop);
@@ -1105,7 +1105,7 @@ pub(super) proof fn lemma_groups_here(
                             is_grouped(rows, of, groups)
                         }
                         &&& forall|g: int|
-                            0 <= g < groups.len() ==> is_row_where(
+                            0 <= g < groups.len() ==> is_row_given(
                                 w.env,
                                 rows,
                                 said,
@@ -1255,7 +1255,7 @@ pub(super) proof fn lemma_values_told(
     out: opentide_semantics::env::Tuple,
 )
     requires
-        is_row_where(w.env, rows, names, own, read, whole, of, out),
+        is_row_given(w.env, rows, names, own, read, whole, of, out),
     ensures
         ({
             let told = values_told(w, rows, names, own, read, whole, of, out);
