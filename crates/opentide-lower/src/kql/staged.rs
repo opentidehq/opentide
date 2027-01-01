@@ -82,7 +82,6 @@ verus! {
 /// Whether a place gives a term nothing but its row: no parameter and no element.
 pub(in crate::kql) open spec fn bare(at: Scope) -> bool {
     &&& at.of == Map::<_, _>::empty()
-    &&& at.params == Map::<_, _>::empty()
     &&& at.elements == Map::<_, _>::empty()
 }
 

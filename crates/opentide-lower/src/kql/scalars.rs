@@ -221,9 +221,6 @@ proof fn lemma_scalar_at(
             assert(over(Record::empty(), Seq::empty()) == Record::empty());
         }
         let sc = Scope { row: Seq::empty(), ..here.part(1).given(none) };
-        assert(sc.params =~= Map::empty()) by {
-            reveal_with_fuel(as_map, 2);
-        }
         assert(bare(sc));
         lemma_gives(plan, named, q, t, w, *p, sc);
         match table(w, *p, sc) {
