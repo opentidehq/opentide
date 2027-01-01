@@ -294,7 +294,8 @@ unverified = [
 # `yaral` were one until they took 20, then two (#5927). `esql` took 23 minutes and is two: what
 # conditions and their operands come to has a part of its own, half of the work (#5242). `spl` took
 # 17 minutes and is two: its expressions have a part of their own (#5244). `yaral` took 22
-# minutes and is two: the theorem of a whole rule has a part of its own (#5246).
+# minutes and is two: the theorem of a whole rule has a part of its own (#5246). Without its
+# expressions `spl` took 19 minutes again: its meaning and its statistics are a third part (#5244).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -349,6 +350,35 @@ opentide-lower = [
     "yaral::started",
     "yaral::tied",
     "yaral::together",
+  ],
+  [
+    "spl::beside",
+    "spl::beside_alike",
+    "spl::beside_flow",
+    "spl::beside_key",
+    "spl::beside_rows",
+    "spl::beside_table",
+    "spl::binned",
+    "spl::counted",
+    "spl::counted_amounts",
+    "spl::counted_ends",
+    "spl::counted_flow",
+    "spl::counted_gives",
+    "spl::counted_rows",
+    "spl::counted_said",
+    "spl::counted_spreads",
+    "spl::counted_sums",
+    "spl::counted_table",
+    "spl::covers_ranked",
+    "spl::covers_stats",
+    "spl::meaning",
+    "spl::ranked",
+    "spl::ranked_flow",
+    "spl::ranked_said",
+    "spl::spread",
+    "spl::spread_read",
+    "spl::spread_said",
+    "spl::spread_told",
   ],
 ]
 

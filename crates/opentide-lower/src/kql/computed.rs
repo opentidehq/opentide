@@ -1415,17 +1415,6 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 }
 
 // ------------------------------------------------------------------ that it covers something
-/// A `dynamic([…])` is covered on every row, and is of the type `dynamic` there.
-#[verifier::spinoff_prover]
-proof fn check_json_is_covered(q: Asked, t: Tabled, row: Record, e: Expr)
-    requires
-        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
-    ensures
-        covered(on_row(q, t, row), e),
-        type_of(on_row(q, t, row), e) == Type::Dyn,
-{
-}
-
 /// A `dynamic([…])` with a name is covered, over any table that has no `string` column of which
 /// the query asks and no column of the lowering's own. No proof says so yet of what is asked
 /// where there are several lists, a type or a limit: that a `split` of a text is never a stop,
@@ -1448,21 +1437,11 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     ensures
         covers_computed(q, t, x),
 {
-    hide(covered);
-    hide(meaning::value);
-    hide(meaning::constant);
-    hide(meaning::shaped);
-    hide(covers_expand);
-    assert(is_computed(t.columns, x.lists@[0]));
-    assert(name_of(x.lists@[0].0) != hides_as(x, 0)) by {
-        reveal_strlit("list::");
-        assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
+    check_its_names(q, t, x, e);
+    check_a_row_of_nothing(q, t, x, e);
+    assert forall|row: Record| #[trigger] values_covered(q, t, x, row) by {
+        check_a_written_values(q, t, x, e, row);
     }
-    assert forall|row: Record| values_covered(q, t, x, row) by {
-        check_json_is_covered(q, t, row, e);
-    }
-    let none: Record = Seq::empty();
-    assert(fits_row(q, t, none) && values_covered(q, t, x, none));
     assert forall|y: Expand| #[trigger] reads_hidden(x, y) implies covers_expand(
         q,
         listed_table(q, t, x),
@@ -1472,7 +1451,70 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     }
 }
 
+/// Its name is no other's.
+#[verifier::spinoff_prover]
+proof fn check_its_names(q: Asked, t: Tabled, x: Expand, e: Expr)
+    requires
+        !x.copied && !x.as_arrays && x.limit is None && x.index is None,
+        x.lists@.len() == 1 && x.lists@[0].1 is None,
+        x.lists@[0].0.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@)
+            == name@,
+        e.says matches Says::Dynamic(c),
+        !has_column(t.columns, hides_as(x, 0)),
+    ensures
+        are_computed(t.columns, x),
+        lists_apart(t, x),
+        casts_go(q, t, x),
+{
+    assert(is_computed(t.columns, x.lists@[0]));
+    assert(name_of(x.lists@[0].0) != hides_as(x, 0)) by {
+        reveal_strlit("list::");
+        assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
+    }
+}
+
+/// A row with no field is one of such a table.
+#[verifier::spinoff_prover]
+proof fn check_a_row_of_nothing(q: Asked, t: Tabled, x: Expand, e: Expr)
+    requires
+        x.lists@.len() == 1,
+        x.lists@[0].0.gives matches Gives::Named(_, Some(value)) && value == e,
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+        forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str) || !q.names.contains(c),
+    ensures
+        exists|row: Record| #[trigger] fits_row(q, t, row) && values_covered(q, t, x, row),
+{
+    let none: Record = Seq::empty();
+    check_a_written_values(q, t, x, e, none);
+    assert(fits_row(q, t, none) && values_covered(q, t, x, none));
+}
+
+/// Its values are covered at any row.
+#[verifier::spinoff_prover]
+proof fn check_a_written_values(q: Asked, t: Tabled, x: Expand, e: Expr, row: Record)
+    requires
+        x.lists@.len() == 1,
+        x.lists@[0].0.gives matches Gives::Named(_, Some(value)) && value == e,
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+    ensures
+        values_covered(q, t, x, row),
+{
+    check_a_written_list(on_row(q, t, row), e);
+}
+
+/// Such a list means the same on any row.
+#[verifier::spinoff_prover]
+proof fn check_a_written_list(q: Asked, e: Expr)
+    requires
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+    ensures
+        covered(q, e),
+        type_of(q, e) == Type::Dyn,
+{
+}
+
 /// And so is the stage over its column.
+#[verifier::spinoff_prover]
 proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
     requires
         x.copied == false && x.as_arrays == false && x.limit is None && x.index is None,

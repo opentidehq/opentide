@@ -35,7 +35,7 @@ use super::flow::{Stage, behind};
 #[cfg(verus_keep_ghost)]
 use super::lemma_told_text;
 #[cfg(verus_keep_ghost)]
-use super::stages::read::boxes::{any_events, left_open};
+use super::stages::read::boxes::{all_box, left_open};
 #[cfg(verus_keep_ghost)]
 use super::stages::read::branches::{chain_tried, piped, pipeline_reads};
 #[cfg(verus_keep_ghost)]
@@ -434,11 +434,12 @@ impl<'q> Lowerer<'q> {
             Err(why) => self.opaque(flow, at, "saved search", why),
         }
         proof! {
-            lemma_behind_closed(was.may(), any_events());
-            assert(is_box(any_events())) by {
-                assert(any_events() == left_open(BoxRows::Any, None::<Set<Text>>));
+            let s = all_box("saved search"@);
+            lemma_behind_closed(was.may(), s);
+            assert(is_box(s)) by {
+                assert(s == left_open("saved search"@, BoxRows::Any, None::<Set<Text>>));
             }
-            assert(flow.may() == behind(was.may(), any_events()));
+            assert(flow.may() == behind(was.may(), s));
             assert(has_all(self.plans(), first));
         }
     }

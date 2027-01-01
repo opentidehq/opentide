@@ -528,37 +528,18 @@ proof fn lemma_picked_out(
     assert(keyed =~= rows.map_values(|one: Tuple| picked_keys(q, t, ends(keys, aggs))(one.row)));
     assert(keys_one(of, rows, keyed));
     lemma_groups_cells(t, rows, of, keyed, by.drop_last(), groups);
-    assert forall|g: int| 0 <= g < members.len() implies is_best(
+    lemma_picks_are_best(
         t,
-        all,
-        members[g],
-        #[trigger] picks[g],
+        rows,
+        of,
+        d,
+        picked_x(q, t, e),
+        groups,
+        picks,
+        out,
         greatest_of(aggs),
         by.last(),
-    ) && 0 <= picks[g] < rows.len() by {
-        assert(groups[g].rows.contains(picks[g]));
-        assert forall|k: int| 0 <= k < members[g].len() implies 0 <= #[trigger] members[g][k]
-            < rows.len() by {
-            assert(groups[g].rows.contains(groups[g].rows[k]));
-        }
-        assert forall|k: int| 0 <= k < members[g].len() implies !(row_stands(
-            d,
-            as_keys(picked_x(q, t, e)(rows[picks[g]].row)),
-            as_keys(picked_x(q, t, e)(rows[#[trigger] members[g][k]].row)),
-            1,
-        ) is After) by {
-            assert(groups[g].rows[k] == members[g][k]);
-        }
-        lemma_pick_is_best(
-            t,
-            rows,
-            picked_x(q, t, e),
-            members[g],
-            picks[g],
-            greatest_of(aggs),
-            by.last(),
-        );
-    }
+    );
     assert(picks.map_values(|i: int| all[i]) =~= bare_rows(out));
     assert forall|i: int| 0 <= i < all.len() implies picks_at(t, #[trigger] all[i], by) by {
         assert(all[i] == rows[i].row);
@@ -567,15 +548,110 @@ proof fn lemma_picked_out(
     lemma_picked_plainly(s);
     lemma_after_is(q, t, s);
     lemma_given(t.may, summaries(q, t, s, summary_names(t, s)), all, bare_rows(out));
-    assert forall|i: int| 0 <= i < bare_rows(out).len() implies fits_row(
-        q,
-        after_stage(q, t, s),
-        #[trigger] bare_rows(out)[i],
-    ) by {
-        assert(0 <= picks[i] < rows.len());
-        assert(bare_rows(out)[i] == all[picks[i]]);
+    assert forall|i: int| 0 <= i < bare_rows(out).len() implies 0 <= picks[i] < rows.len()
+        && #[trigger] bare_rows(out)[i] == all[picks[i]] by {}
+    lemma_picked_all_fit(q, t, s, after_stage(q, t, s));
+    lemma_some_fit(q, t, after_stage(q, t, s), all, picks, bare_rows(out));
+}
+
+/// Of each group, the row that no other stands before is the best of it.
+#[verifier::spinoff_prover]
+proof fn lemma_picks_are_best(
+    t: Tabled,
+    rows: Tuples,
+    of: spec_fn(Record) -> Seq<Seq<Value>>,
+    d: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    groups: Seq<Group>,
+    picks: Seq<int>,
+    out: Tuples,
+    greatest: bool,
+    x: Text,
+)
+    requires
+        d == seq![(way(greatest), Place::Last)],
+        is_best_of_each(rows, of, d, values, groups, picks, out),
+        forall|i: int|
+            0 <= i < rows.len() ==> values((#[trigger] rows[i]).row) == seq![
+                cell(t, rows[i].row, x),
+            ] && (key(cell(t, rows[i].row, x)) is Missing <==> cell(t, rows[i].row, x) is Missing),
+    ensures
+        forall|g: int|
+            0 <= g < members_of(groups).len() ==> is_best(
+                t,
+                bare_rows(rows),
+                members_of(groups)[g],
+                #[trigger] picks[g],
+                greatest,
+                x,
+            ) && 0 <= picks[g] < rows.len(),
+{
+    let all = bare_rows(rows);
+    let members = members_of(groups);
+    assert forall|g: int| 0 <= g < members.len() implies is_best(
+        t,
+        all,
+        members[g],
+        #[trigger] picks[g],
+        greatest,
+        x,
+    ) && 0 <= picks[g] < rows.len() by {
+        assert(groups[g].rows.contains(picks[g]));
+        assert forall|k: int| 0 <= k < members[g].len() implies 0 <= #[trigger] members[g][k]
+            < rows.len() by {
+            assert(groups[g].rows.contains(groups[g].rows[k]));
+        }
+        assert forall|k: int| 0 <= k < members[g].len() implies !(row_stands(
+            d,
+            as_keys(values(rows[picks[g]].row)),
+            as_keys(values(rows[#[trigger] members[g][k]].row)),
+            1,
+        ) is After) by {
+            assert(groups[g].rows[k] == members[g][k]);
+        }
+        lemma_pick_is_best(t, rows, values, members[g], picks[g], greatest, x);
+    }
+}
+
+/// A row of the table is one of what the stage gives.
+#[verifier::spinoff_prover]
+proof fn lemma_picked_all_fit(q: Asked, t: Tabled, s: Stage, u: Tabled)
+    requires
+        s.is is Summarize,
+        picks_rows(keys_of(s), aggregates_of(s)),
+        picks_from(t, picked_by(keys_of(s), aggregates_of(s))),
+        u == after_stage(q, t, s),
+        u.columns == summary_columns(q, t, s),
+        u.stored == t.stored,
+    ensures
+        forall|row: Record| #[trigger] fits_row(q, t, row) ==> fits_row(q, u, row),
+{
+    assert forall|row: Record| #[trigger] fits_row(q, t, row) implies fits_row(q, u, row) by {
+        lemma_picked_fits(q, t, s, row);
+    }
+}
+
+/// Rows that are some of a table's fit wherever those of the table do.
+#[verifier::spinoff_prover]
+proof fn lemma_some_fit(
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    all: Seq<Record>,
+    picks: Seq<int>,
+    out: Seq<Record>,
+)
+    requires
+        all_fit(q, t, all),
+        forall|row: Record| #[trigger] fits_row(q, t, row) ==> fits_row(q, u, row),
+        forall|i: int|
+            0 <= i < out.len() ==> 0 <= picks[i] < all.len() && #[trigger] out[i] == all[picks[i]],
+    ensures
+        all_fit(q, u, out),
+{
+    assert forall|i: int| 0 <= i < out.len() implies fits_row(q, u, #[trigger] out[i]) by {
+        assert(out[i] == all[picks[i]]);
         assert(fits_row(q, t, all[picks[i]]));
-        lemma_picked_fits(q, t, s, all[picks[i]]);
     }
 }
 

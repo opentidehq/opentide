@@ -35,7 +35,7 @@ use super::super::meaning::captures::named_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Asked, Layout};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::boxes::any_events;
+use super::super::stages::read::boxes::all_box;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::branches::{case_means, match_means};
 #[cfg(verus_keep_ghost)]
@@ -313,7 +313,7 @@ impl Lowerer<'_> {
                     let s = if forall|i: int| 0 <= i < of.len() ==> writable(before, (#[trigger] of[i]).0) {
                         captured(kept, query, before, of)
                     } else {
-                        any_events()
+                        all_box("filter"@)
                     };
                     if of.len() > 0 {
                         lemma_behind_then(was, kept, flow::each_by(takes(query, before, of)));
@@ -397,15 +397,15 @@ impl Lowerer<'_> {
             reading::Stage::Link(..) => {
                 self.opaque(flow, at, "link", Why::Unsupported);
                 proof! {
-                    lemma_behind_closed(was, any_events());
-                    assert(means_at(step_means(query, depth), before, *step, any_events(), flow.cols.layout()));
+                    lemma_behind_closed(was, all_box("link"@));
+                    assert(means_at(step_means(query, depth), before, *step, all_box("link"@), flow.cols.layout()));
                 }
             }
             reading::Stage::Deep | reading::Stage::Broken => {
                 self.opaque(flow, at, "stage", Why::Unsupported);
                 proof! {
-                    lemma_behind_closed(was, any_events());
-                    assert(means_at(step_means(query, depth), before, *step, any_events(), flow.cols.layout()));
+                    lemma_behind_closed(was, all_box("stage"@));
+                    assert(means_at(step_means(query, depth), before, *step, all_box("stage"@), flow.cols.layout()));
                 }
             }
         }
