@@ -2974,7 +2974,7 @@ impl Plan {
         like: Vec<String>,
     ) -> Self {
         proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@))], each(like@)); }
-        let map = self.moving(set, drop);
+        let map = self.replace(set, drop);
         if like.is_empty() {
             return map;
         }
