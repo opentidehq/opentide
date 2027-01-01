@@ -7,7 +7,6 @@
 //! [`beside_pivot`] is true where the detection's first to last instant meets the window of the
 //! pivot as `stages::groups::anchored_at` draws it. The windows that [`overlapped`] makes are not.
 use opentide_core::ByteSpan;
-use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -22,37 +21,37 @@ use opentide_semantics::text::fits;
 use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Sign;
+use vstd::prelude::*;
 
-use super::query::{Window, WindowKind};
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_placed_worth;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::data::time_in;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::groups::{anchored_at, meets, nanos};
-use super::sliding::{far_end, on_side};
+use super::query::{Window, WindowKind};
 #[cfg(verus_keep_ghost)]
 use super::sliding::_VERUS_VERIFIED_on_side;
 #[cfg(verus_keep_ghost)]
 use super::sliding::{beside, far};
+use super::sliding::{far_end, on_side};
 use super::windows::epoch;
 #[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
 use crate::cast::{as_a, moment};
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Constant, Duration, Fill, Limit, Op, Plan, Predicate, Term, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed, lemma_dressed_term, plainly, says, says_term};
+use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_all_tells, lemma_constant_worth, lemma_open_tells, second, tells, true_when, worth};
-use crate::worked::{Work, first_there, work};
+use crate::told::{
+    lemma_all_tells, lemma_constant_worth, lemma_open_tells, second, tells, true_when, worth,
+};
+use crate::words::{Kind, OnEmpty, Truth};
 #[cfg(verus_keep_ghost)]
 use crate::worked::two_worth;
-use crate::form::{
-    Constant, Duration, Fill, Limit, Op, Plan, Predicate, Term, Unknown,
-};
-use crate::profile::Profile;
-use crate::words::{Kind, OnEmpty, Truth};
+use crate::worked::{Work, first_there, work};
 
 /// The first instant of a detection, on its row.
 const FROM: &str = "$from";
@@ -306,7 +305,9 @@ pub(super) open spec fn said(v: Value, s: Value, n: Value) -> Option<int> {
                 } else {
                     None
                 },
-                (Value::Int(sec), Value::Missing) => if time(nanos(sec)) == Value::Time(nanos(sec)) {
+                (Value::Int(sec), Value::Missing) => if time(nanos(sec)) == Value::Time(
+                    nanos(sec),
+                ) {
                     Some(nanos(sec))
                 } else {
                     None

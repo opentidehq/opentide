@@ -555,7 +555,9 @@ impl Lowering<'_, '_> {
                 one.table.insert(name.to_owned());
             }
             one.set(0, column.as_str(), Term::field(name, None).at(place, &[]));
-            let value = self.named(input, column.as_str(), Ctx::Above).at(place, &[]);
+            let value = self
+                .named(input, column.as_str(), Ctx::Above)
+                .at(place, &[]);
             proof_decl! { let ghost before = set@; }
             set.push((name.to_owned(), value));
             proof! {
@@ -875,7 +877,7 @@ impl Lowering<'_, '_> {
             proof! { reveal_strlit("%"); reveal_strlit("."); }
             let mut column = String::from_str("%");
             column.push_str(table.as_str());
-            column.push_str(".");
+            column.push('.');
             column.push_str(name.as_str());
             set.push((column, self.value(value, ctx, 0)));
         }
@@ -1565,7 +1567,9 @@ pub(super) open spec fn has_named(set: Seq<(String, Term)>, name: Seq<char>) -> 
 }
 
 /// The arguments that have a value, in order.
-pub(super) open spec fn valued(of: Seq<opentide_yaral::reading::Argument>) -> Seq<opentide_yaral::reading::Argument>
+pub(super) open spec fn valued(of: Seq<opentide_yaral::reading::Argument>) -> Seq<
+    opentide_yaral::reading::Argument,
+>
     decreases of.len(),
 {
     if of.len() == 0 {
