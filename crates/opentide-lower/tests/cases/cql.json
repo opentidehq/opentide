@@ -18442,6 +18442,18 @@
   "rows": [{"a": "p", "_index": 0, "k": "v"}, {"a": "q", "_index": 1, "k": "v"}]
  },
  {
+  "name": "split leaves the rows in no order that a sort gave them",
+  "query": "sort(n, order=asc) | split(a) | head(1) | select([n])",
+  "covers": ["function::split", "function::head"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [
+   {"fields": {"n": "1", "a[0]": "x"}, "time": "2026-01-01T00:00:02Z"},
+   {"fields": {"n": "2", "a[0]": "y"}, "time": "2026-01-01T00:00:01Z"}
+  ],
+  "rows": [{"n": "2"}]
+ },
+ {
   "name": "rows keep the order of a field that is then written over",
   "query": "sort(n, order=asc) | n := 0 | accumulate(sum(a))",
   "covers": [
