@@ -12,21 +12,26 @@ use opentide_semantics::value::{Record, Text, Value, in_order};
 use vstd::prelude::*;
 
 use super::Kql;
-use super::applied_plan::covers_adds;
+use super::applied_plan::{
+    covers_adds, lemma_columns_alike, lemma_same_lists, lemma_shape_alike, lemma_shape_walked,
+};
 use super::applied_project::{
     adds_new, adds_of, beside_of, covers_applied_projected, dropped, given, lemma_names,
     lemma_projected_allows, lemma_projected_columns, lemma_projected_premises, lemma_same_start,
     projects, stays_of, touched,
 };
 use super::applied_rows::{lemma_applied_stages, lemma_parts, said_of};
-use super::applied_where::covers_pipeline;
+use super::applied_where::{adds_only, covers_pipeline, is_added};
 use super::computed::covers_computed;
 use super::extended::{
     bared, beside_asked, covers_extend, item_name, sets_beside, sets_over, walks_beside,
     walks_extend, without_drop,
 };
 use super::frame::{had_room, known};
-use super::meaning::tables::expanded::{applied, expanded, sub_table};
+use super::meaning::tables::expanded::{
+    applied, applied_stages, expanded, stages_of, sub_table, well_listed,
+};
+use super::meaning::tables::shapes::{shape_applied, shape_step};
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::spread::covers_expand;
 use super::staged::{
@@ -35,6 +40,11 @@ use super::staged::{
 };
 use super::tree::{Does, Expand, Item, Stage};
 use super::types::{Table, Type};
+use crate::form::Plan;
+use crate::made::{dressed, refers};
+use super::frame::reads_alike;
+use crate::session::{is_named, refers};
+use super::sourced::lemma_knows_on;
 use crate::cql::flow::maps::{lemma_replaces, lemma_sets, says_map};
 use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
@@ -607,6 +617,266 @@ pub(in crate::kql) proof fn lemma_projected_step(
                     lemma_dropped_stands(before, mid, wide, to, set, gone, q, w, t, s, c, e);
                 }
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ as a stage
+/// What a covered `mv-apply` that ends in a `project` is as a stage.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_projected_stage(q: Asked, t: Tabled, of: Stage)
+    requires
+        covers_applied_projected(q, t, of),
+    ensures
+        after_stage(q, t, of) == applied(q, t, of),
+        shape_step(q, t, of).columns == applied(q, t, of).columns,
+        shape_step(q, t, of).open == applied(q, t, of).open,
+        shape_step(q, t, of).stored == t.stored,
+        shape_step(q, t, of).given == t.given,
+        after_stage(q, t, of).stored == t.stored,
+        after_stage(q, t, of).given == t.given,
+{
+    hide(covers_applied_projected);
+    lemma_projected_premises(q, t, of);
+    if let Does::Apply(x, stages, _) = of.is {
+        let p = stages@.last();
+        let adds = adds_of(stages@);
+        assert(stages@ =~= adds.push(p));
+        if let Does::Project(items) = p.is {
+            let e = Stage { is: Does::Extend(items), at: p.at };
+            lemma_parts(q, t, of, x, adds.push(e));
+            lemma_shape_is(q, t, of, t, of, x, adds, items@, p);
+        }
+    }
+}
+
+/// The same of the columns from another table of the same ones.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_projected_same(q: Asked, was: Tabled, before: Tabled, of: Stage)
+    requires
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+        covers_applied_projected(q, before, of),
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, of), after_stage(q, before, of));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    hide(covers_applied_projected);
+    lemma_projected_premises(q, before, of);
+    lemma_projected_stage(q, before, of);
+    if let Does::Apply(x, stages, _) = of.is {
+        let p = stages@.last();
+        let adds = adds_of(stages@);
+        assert(stages@ =~= adds.push(p));
+        if let Does::Project(items) = p.is {
+            let e = Stage { is: Does::Extend(items), at: p.at };
+            lemma_parts(q, before, of, x, adds.push(e));
+            lemma_same_lists(was, before, x);
+            lemma_shape_is(q, was, of, before, of, x, adds, items@, p);
+        }
+    }
+}
+
+/// The shape of such a stage over a table of the same columns is that of `mv-apply` of it.
+#[verifier::spinoff_prover]
+proof fn lemma_shape_is(
+    q: Asked,
+    was: Tabled,
+    of: Stage,
+    t: Tabled,
+    s: Stage,
+    x: Expand,
+    adds: Seq<Stage>,
+    items: Seq<Item>,
+    p: Stage,
+)
+    requires
+        of == s,
+        s.is matches Does::Apply(y, stages, _) && y == x && stages@ == adds.push(p),
+        p.is matches Does::Project(l) && l@ == items,
+        adds_new(adds),
+        was.columns == t.columns,
+        was.open == t.open,
+        was.stored == t.stored,
+        was.given == t.given,
+        well_listed(t, x),
+        well_listed(was, x),
+    ensures
+        shape_step(q, was, s).columns == applied(q, t, s).columns,
+        shape_step(q, was, s).open == applied(q, t, s).open,
+        shape_step(q, was, s).stored == t.stored,
+        shape_step(q, was, s).given == t.given,
+{
+    let stages = adds.push(p);
+    let k = adds.len();
+    let n = stages.len();
+    lemma_same_lists(was, t, x);
+    let start = sub_table(t, x, Seq::empty());
+    let other = sub_table(was, x, Seq::empty());
+    assert(adds_only(adds)) by {
+        assert forall|j: int| 0 <= j < adds.len() implies is_added(#[trigger] adds[j]) by {}
+    }
+    assert forall|j: int| 0 <= j < adds.len() implies #[trigger] adds[j] == stages[j] by {}
+    assert forall|j: int| 0 <= j < stages.len() implies !((#[trigger] stages[j]).is is Sort) by {
+        if j < k {
+            assert(stages[j] == adds[j]);
+        }
+    }
+    assert(stages[k as int] == p);
+    lemma_applied_stages(q, start, s, n);
+    lemma_same_start(q, start, stages, adds, k);
+    lemma_shape_alike(q, start, other, s, adds, k);
+    lemma_shape_walked(q, start, s, adds, k);
+    lemma_shape_stays(q, start, adds, k);
+    let a = shape_applied(q, other, s, k);
+    let c = shape_applied(q, start, s, k);
+    let b = after_stages(q, start, adds, k);
+    assert(c == said_of(b, c.may));
+    assert(shape_applied(q, other, s, n) == shape_step(q, a, p));
+    assert(stages_of(s) == n);
+    assert(applied_stages(q, start, s, n) == after_stage(q, b, p));
+    lemma_types(q, b, a, p, items.len());
+    let (left, right) = (shape_step(q, a, p), after_stage(q, b, p));
+    assert(left.columns == right.columns);
+    assert(left.open == right.open);
+    lemma_columns_alike(t, x, left, right);
+}
+
+// ------------------------------------------------------------------ the walk after the expansion
+/// The walk of the items and the drop, with what was too large set aside and the plan placed
+/// and eased, after the walk of the expansion and the stages: a step to the table of `mv-apply`.
+#[verifier::spinoff_prover]
+pub(in crate::kql) proof fn lemma_projected_at(
+    k: Kql,
+    from: Table,
+    mid: Kql,
+    between: Table,
+    clean: Kql,
+    walked: Kql,
+    wide: Table,
+    dropped: Table,
+    gone: Seq<String>,
+    placed: Plan,
+    done: Kql,
+    to: Table,
+    after: Kql,
+    q: Asked,
+    w: World,
+    t: Tabled,
+    s: Stage,
+    c: Tabled,
+    e: Stage,
+)
+    requires
+        covers_applied_projected(q, t, s),
+        s.is matches Does::Apply(x, stages, _) && (stages@.last().is matches Does::Project(of) && ({
+            let adds = adds_of(stages@);
+            &&& e == Stage { is: Does::Extend(of), at: stages@.last().at }
+            &&& c == after_stages(q, expanded(q, t, s), adds, adds.len())
+            &&& walks_extend(clean, between, walked, wide, of@)
+            &&& walks_beside(clean, between, walked, wide, of@)
+            &&& forall|n: Text| #[trigger] names_gone(gone)(n) == super::applied_project::dropped(t, x, adds, of@)(n)
+        })),
+        is_dropped(wide, dropped, gone),
+        at_work(k, from, q, t),
+        sees(q, w),
+        carries(k, from, mid, between, q, t, c),
+        mid.work < super::MOST_WORK,
+        clean.work == mid.work,
+        clean.s.follows() == mid.s.follows(),
+        clean.s.named() == mid.s.named(),
+        clean.s.large().len() == 0,
+        reads_alike(mid, clean),
+        dressed(placed.formal(), dropped.plan.formal()),
+        to.columns == dropped.columns,
+        to.open == dropped.open,
+        to.copies == dropped.copies,
+        to.order == dropped.order,
+        to.split == dropped.split,
+        walked.s.follows() == done.s.follows(),
+        done.s.large() == walked.s.large(),
+        done.work == walked.work,
+        reads_alike(walked, done),
+        to.plan == placed && done.s.named() == walked.s.named() || exists|name: Text|
+            !is_named(walked.s.named(), name) && name != "main"@ && done.s.named()
+                == walked.s.named().push((name, placed.formal())) && #[trigger] refers(
+                to.plan.formal(),
+                name,
+            ),
+        after.work == done.work,
+        after.s.follows() == done.s.follows(),
+        after.s.named() == done.s.named(),
+        after.s.large() == mid.s.large() + done.s.large(),
+        reads_alike(done, after),
+    ensures
+        carries(k, from, after, to, q, t, applied(q, t, s)),
+{
+    hide(covers_applied_projected);
+    hide(after_stages);
+    hide(applied);
+    assert(after.s.large().len() == mid.s.large().len() + done.s.large().len());
+    assert(mid.s.large().len() >= k.s.large().len());
+    if after.s.large().len() == k.s.large().len() {
+        assert(mid.s.large().len() == k.s.large().len());
+        assert(moves_on(k, mid));
+        assert(works(mid, between, q, c));
+        assert(at_work(mid, between, q, c));
+        lemma_knows_on(mid, clean, q);
+        assert(at_work(clean, between, q, c));
+        let made = applied(q, t, s);
+        lemma_projected_step(clean, between, walked, wide, dropped, gone, q, w, t, s, c, e);
+        lemma_eased_at(clean, between, between, walked, dropped, placed, done, to, q, c, made);
+        assert(carries(clean, between, done, to, q, c, made));
+        assert(moves_on(clean, done));
+        assert(moves_on(k, after));
+        assert(works(after, to, q, made)) by {
+            assert(works(done, to, q, made));
+            if after.work < super::MOST_WORK {
+                lemma_knows_on(done, after, q);
+            }
+        }
+        if had_room(k, after) && stands(k, from, q, t) {
+            assert(had_room(k, mid));
+            assert(stands(mid, between, q, c));
+            assert(stands(clean, between, q, c));
+            assert(had_room(clean, done));
+            assert(stands(done, to, q, made));
+        }
+    }
+}
+
+/// What the walk of the stages before the `project` asks of what is covered.
+pub(in crate::kql) proof fn lemma_projected_adds(q: Asked, t: Tabled, s: Stage)
+    requires
+        covers_applied_projected(q, t, s),
+    ensures
+        t.stored == Map::<Text, Text>::empty(),
+        s.is matches Does::Apply(_, stages, _) && ({
+            let adds = adds_of(stages@);
+            &&& covers_adds(q, expanded(q, t, s), adds)
+            &&& after_stages(q, expanded(q, t, s), adds, adds.len()).stored == t.stored
+        }),
+{
+    hide(covers_pipeline);
+    hide(covers_expand);
+    hide(covers_computed);
+    hide(covers_extend);
+    lemma_projected_premises(q, t, s);
+    if let Does::Apply(x, stages, _) = s.is {
+        let p = stages@.last();
+        let adds = adds_of(stages@);
+        if let Does::Project(items) = p.is {
+            let e = Stage { is: Does::Extend(items), at: p.at };
+            lemma_parts(q, t, s, x, adds.push(e));
+            let u = expanded(q, t, s);
+            assert(u == said_of(sub_table(t, x, Seq::empty()), u.may));
+            assert(u.stored == t.stored);
+            lemma_shape_stays(q, u, adds, adds.len());
         }
     }
 }
