@@ -65,7 +65,7 @@ use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, some_missing};
+use opentide_semantics::function::{call, function, some_list, some_missing};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -334,6 +334,58 @@ pub(super) proof fn lemma_cut(
     }
 }
 
+/// `bin` of a second from the epoch.
+spec fn by_second(o: Box<means::Term>) -> means::Function {
+    means::Function::Bin { width: means::Choice::Set(Value::Duration(1_000)), origin: Some(o) }
+}
+
+/// The function of a time is the calendar's `bin`.
+#[verifier::spinoff_prover]
+proof fn lemma_second_of(
+    e: Env,
+    o: Box<means::Term>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+    v: Value,
+)
+    requires
+        inner(0, v) == Ok::<Value, Stop>(Value::Time(0)),
+    ensures
+        function(e, by_second(o), seq![v], inner) == Ok::<Value, Stop>(
+            opentide_semantics::number::bin(v, Value::Duration(1_000), Value::Time(0)),
+        ),
+{
+    reveal(function);
+    assert(seq![v][0] == v);
+}
+
+/// It cuts a time down to its second, and gives nothing of nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_by_second(
+    e: Env,
+    o: Box<means::Term>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+    v: Value,
+)
+    requires
+        forall|u: Value| #[trigger] inner(0, u) == Ok::<Value, Stop>(Value::Time(0)),
+        v is Missing || v is Time && in_range(v->Time_0 - 1_000) && in_range(v->Time_0 + 0),
+    ensures
+        call(e, by_second(o), seq![v], false, inner) == Ok::<Value, Stop>(cut_down(v)),
+{
+    reveal(call);
+    let f = by_second(o);
+    let args = seq![v];
+    assert(args.map_values(|v: Value| one(v)) =~= args);
+    assert(args[0] == v);
+    assert(some_missing(args) <==> v is Missing);
+    assert(!some_list(args, 0));
+    if v is Time {
+        let n = v->Time_0;
+        assert(n / 1_000 * 1_000 <= n && n - 1_000 < n / 1_000 * 1_000) by (nonlinear_arith);
+        lemma_second_of(e, o, inner, v);
+    }
+}
+
 /// What the module's `bin` of that width and origin gives.
 #[verifier::spinoff_prover]
 proof fn lemma_binned(
@@ -364,17 +416,9 @@ proof fn lemma_binned(
         reveal(gives);
         assert(term(w, o, here) matches Ok(u) && u == Value::Time(0));
         let inner = inner_of(w, f, here);
-        assert(inner(0, Value::Missing) == Ok::<Value, Stop>(Value::Time(0)));
-        assert(inner(0, v) == Ok::<Value, Stop>(Value::Time(0)));
-        reveal(call);
-        reveal(function);
-        assert(seq![v].map_values(|v: Value| one(v)) =~= seq![v]);
-        assert(seq![v][0] == v);
-        assert(some_missing(seq![v]) <==> v is Missing);
-        if v is Time {
-            let n = v->Time_0;
-            assert(n / 1_000 * 1_000 <= n && n - 1_000 < n / 1_000 * 1_000) by (nonlinear_arith);
-        }
+        assert forall|u: Value| #[trigger] inner(0, u) == Ok::<Value, Stop>(Value::Time(0)) by {}
+        assert(f == by_second(f->Bin_origin->0));
+        lemma_by_second(w.env, f->Bin_origin->0, inner, v);
     }
     assert(seq![x].len() == seq![v].len());
     lemma_call_gives(w, f, seq![x], at, seq![v], cut_down(v));

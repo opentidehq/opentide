@@ -136,8 +136,8 @@ use crate::form::{
 #[cfg(verus_keep_ghost)]
 use crate::made::{box_says, dressed, lemma_dressed, plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::profile::Profile;
-use crate::profile::{Given, Lowers, Row, Template, asks};
+use crate::profile::EntrySays;
+use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
 use crate::texts::behind_flag;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{lemma_only_tells, may_be, only};
@@ -2988,11 +2988,7 @@ impl Lowering<'_, '_> {
                         };
                         return match made {
                             Some(r) => r,
-                            // The row of the profile that the lowering has now.
-                            None => match self.profile.row("function", name) {
-                                Some(row) => self.call_elsewhere(expr, call, row, ctx, depth),
-                                None => self.boxed_term(expr, "yaral", why, ctx),
-                            },
+                            None => self.call_elsewhere(expr, call, row, ctx, depth),
                         };
                     }
                     Lowers::Box(_) => {
@@ -4686,11 +4682,9 @@ impl Lowering<'_, '_> {
             depth < NEST,
             expr.is matches Kind::Call(of) && of == *call,
             call.args@.len() <= ARGUMENTS,
-            old(self).profile.says().rows.contains_key(("function"@, call.name@)),
-            row.says() == old(self).profile.says().rows[("function"@, call.name@)],
         ensures
             // One that only the vendor answers.
-            proved_in(*old(self)) && asks_vendor(*call, depth as nat) ==> answered_by_vendor(
+            proved_in(*old(self)) && is_row_of(row.says(), call.name@) && asks_vendor(*call, depth as nat) ==> answered_by_vendor(
                 *old(self),
                 *final(self),
                 r,
@@ -4699,7 +4693,7 @@ impl Lowering<'_, '_> {
                 depth as nat,
             ),
             // One that has no meaning here, but for an aggregate, is the box of the part.
-            proved_in(*old(self)) && !is_aggregate(*call) && (call.nocase || has_metric_argument(*call))
+            proved_in(*old(self)) && is_row_of(row.says(), call.name@) && !is_aggregate(*call) && (call.nocase || has_metric_argument(*call))
                 && defined(call.name@) != Some(Defined::Vendor) ==> is_part_box(
                 *old(self),
                 *final(self),
@@ -4708,7 +4702,7 @@ impl Lowering<'_, '_> {
                 ctx,
             ),
             // One of a regular expression of one text.
-            codes_covered(*old(self), *expr, *call, depth as nat) ==> coded_as(
+            is_row_of(row.says(), call.name@) && codes_covered(*old(self), *expr, *call, depth as nat) ==> coded_as(
                 *old(self),
                 *final(self),
                 r,
@@ -4727,77 +4721,102 @@ impl Lowering<'_, '_> {
         ctx: Ctx,
         depth: u32,
     ) -> Term {
-        proof_decl! {
-            let ghost was = *self;
-            let ghost below = depth as nat + 1;
-        }
-        proof! {
-            lemma_still(was);
-            if proved_in(was) {
-                lemma_row_defined(*was.profile, call.name@);
-            }
-        }
+        proof! { lemma_no_aggregate_regex(*call); }
         let name = call.name.as_str();
-        let at = expr.at;
         if AGGREGATES.contains(&name) && !names_arguments(call) {
-            proof! {
-                lemma_no_aggregate_regex(*call);
-            }
             return self.aggregate(expr, name, call, depth);
         }
-        let made = match &row.lowers {
-            _ if call.nocase => None,
-            Lowers::Box(signature) => {
-                let args = self.box_arguments(call, ctx, depth);
-                proof_decl! { let ghost given = args@; }
-                let of = signature.of(name, args);
-                proof_decl! { let ghost of_is = of; }
-                let boxed = Term::boxed(of);
-                proof! {
-                    if proved_in(was) && asks_vendor(*call, depth as nat) {
-                        assert(grows(was, *self));
-                        lemma_boxed_answer(was, *self, boxed, of_is, *call, ctx, depth as nat);
-                    }
-                }
-                Some(boxed)
-            }
-            _ if metric_arguments(call) => None,
-            _ => {
-                let found = self.coded(expr, name, call, ctx, depth);
-                proof! { name_letters!(); }
-                found
-            }
-        };
-        match made {
-            Some(term) => {
-                proof_decl! { let ghost bare = term; }
-                let r = term.at(self.session.place(at), self.session.via());
-                proof! {
-                    if proved_in(was) && asks_vendor(*call, depth as nat) {
-                        lemma_placed_answer(was, *self, bare, r, *call, ctx, depth as nat);
-                    }
-                    if codes_covered(was, *expr, *call, depth as nat) {
-                        lemma_placed_coded(was, *self, bare, r, *expr, *call, ctx, depth as nat);
-                    }
-                }
-                r
-            }
-            None => {
-                proof_decl! { let ghost mid = *self; }
-                let r = self.boxed_call(expr, Why::Unsupported, ctx);
-                proof! {
-                    if proved_in(was) && (call.nocase || has_metric_argument(*call) || codes_covered(
-                        was,
-                        *expr,
-                        *call,
-                        depth as nat,
-                    )) && defined(call.name@) != Some(Defined::Vendor) {
-                        lemma_part_boxed(was, mid, *self, r, *expr, ctx);
-                    }
-                }
-                r
+        if call.nocase {
+            return self.boxed_call(expr, Why::Unsupported, ctx);
+        }
+        if let Lowers::Box(signature) = &row.lowers {
+            return self.asked_of_vendor(call, signature, expr.at, ctx, depth);
+        }
+        if metric_arguments(call) {
+            return self.boxed_call(expr, Why::Unsupported, ctx);
+        }
+        self.made_in_code(expr, call, ctx, depth)
+    }
+
+    /// A call that only the vendor answers: the box of its arguments.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            proved_in(*old(self)) && asks_vendor(*call, depth as nat) ==> answered_by_vendor(
+                *old(self),
+                *final(self),
+                r,
+                *call,
+                ctx,
+                depth as nat,
+            ),
+        decreases *call, 1nat,
+    )]
+    fn asked_of_vendor(
+        &mut self,
+        call: &Call,
+        signature: &Signature,
+        at: ByteSpan,
+        ctx: Ctx,
+        depth: u32,
+    ) -> Term {
+        proof_decl! { let ghost was = *self; }
+        let args = self.box_arguments(call, ctx, depth);
+        let of = signature.of(call.name.as_str(), args);
+        proof_decl! { let ghost boxed = of; }
+        let made = Term::boxed(of);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if proved_in(was) && asks_vendor(*call, depth as nat) {
+                lemma_boxed_answer(was, *self, bare, boxed, *call, ctx, depth as nat);
+                lemma_placed_answer(was, *self, bare, r, *call, ctx, depth as nat);
             }
         }
+        r
+    }
+
+    /// A call that is made here in code, or the box of the part where the code makes nothing.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+            !has_metric_argument(*call),
+        ensures
+            codes_covered(*old(self), *expr, *call, depth as nat) ==> coded_as(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                *call,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 3nat, 1nat,
+    )]
+    fn made_in_code(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
+        proof_decl! { let ghost was = *self; }
+        let at = expr.at;
+        let Some(made) = self.coded(expr, call.name.as_str(), call, ctx, depth) else {
+            proof_decl! { let ghost mid = *self; }
+            let r = self.boxed_call(expr, Why::Unsupported, ctx);
+            proof! {
+                if codes_covered(was, *expr, *call, depth as nat) {
+                    lemma_part_boxed(was, mid, *self, r, *expr, ctx);
+                }
+            }
+            return r;
+        };
+        proof! { name_letters!(); }
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if codes_covered(was, *expr, *call, depth as nat) {
+                lemma_placed_coded(was, *self, bare, r, *expr, *call, ctx, depth as nat);
+            }
+        }
+        r
     }
 
     /// The arguments of a function that only the vendor answers, one for each written one,
@@ -4830,7 +4849,7 @@ impl Lowering<'_, '_> {
                         vendor_told(q, *call, argument_values(q, *call, depth as nat + 1))[i],
                     )
             },
-        decreases *call,
+        decreases *call, 0nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -5173,14 +5192,11 @@ pub(super) open spec fn replace_coded(
 }
 
 // ---- The functions that are not one expression
-/// A function's row says what the function is.
-proof fn lemma_row_defined(profile: Profile, name: Seq<char>)
-    requires
-        rows_hold(profile),
-    ensures
-        defined(name) == row_says(profile, name),
-{
-    reveal(rows_hold);
+/// Whether a row of the profile is a box, or the code's, just where the meaning names the function
+/// as one.
+pub(super) open spec fn is_row_of(row: EntrySays, name: Seq<char>) -> bool {
+    &&& (row.lowers is Box) == (defined(name) == Some(Defined::Vendor))
+    &&& (row.lowers is Code) == (defined(name) == Some(Defined::Here))
 }
 
 /// The box of the arguments as they are told is worth the vendor's answer for them.
@@ -5403,11 +5419,12 @@ proof fn lemma_part_boxed(was: Lowering, mid: Lowering, is: Lowering, r: Term, p
 
 /// No function of a regular expression is an aggregate.
 proof fn lemma_no_aggregate_regex(call: Call)
-    requires
-        is_aggregate(call),
     ensures
-        !is_regex(call.name@),
+        is_aggregate(call) ==> !is_regex(call.name@),
 {
+    if !is_aggregate(call) {
+        return;
+    }
     let k = choose|k: int| 0 <= k < AGGREGATES@.len() && (#[trigger] AGGREGATES@[k])@ == call.name@;
     reveal_strlit("re.capture");
     reveal_strlit("re.capture_all");
