@@ -41,7 +41,7 @@ use super::grouped::{
     keyed_in, keys_shown, lemma_group_gives, lemma_grouped, match_key, one_each, pages, reads_aim,
     shows_group, shows_key, shows_keyed,
 };
-use super::grouping::{are_keys, groups_by, is_group, is_summed, names_of};
+use super::grouping::{are_keys, are_said, groups_by, is_group, is_summed, lemma_said, names_of};
 use super::lines::{Steps, asked_at, assigned, columns_of, steps_through};
 use super::meaning::asked::Asked;
 use super::meaning::stages::after::{Found, found_of, group_asked};
@@ -1251,6 +1251,7 @@ pub(super) proof fn lemma_query_groups(
         !is_by_events(ctx),
         window_of(ctx.query) is Some ==> ends_named(names_of(by)),
     ensures
+        are_said(by),
         says_plan(below, source.0),
         within(source.1, at),
         table(w, source.0, source.1) is Err ==> table(w, p, at) is Err,
@@ -1278,6 +1279,7 @@ pub(super) proof fn lemma_query_groups(
     hide(stands_over);
     hide(comes_before);
     hide(is_group);
+    hide(are_said);
     hide(proved_in);
     hide(names_of);
     hide(are_found_of);
@@ -1303,6 +1305,7 @@ pub(super) proof fn lemma_query_groups(
     );
     let (group, there) = upper;
     assert(is_group(group, below, by, made));
+    lemma_said(group, below, by, made);
     let source = (*group->Group_input, there.part(0));
     assert(says_plan(below, source.0)) by {
         reveal(is_group);
@@ -1664,6 +1667,7 @@ pub(super) proof fn lemma_gathered_groups(
         window_of(ctx.query) is Some ==> window is Some,
     ensures
         are_keys(by_then, keys, window, r.0),
+        are_said(r.0),
         says_plan(below, r.1),
         within(r.2, at),
         table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,

@@ -33,7 +33,7 @@ use super::ordinary::ordinary_lines;
 use super::query::{Read, has_joins};
 use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told};
 use super::ruled::{is_asked, is_fed_so};
-use super::started::{asks_each, is_new, joins_two, names_plain, starts_plainly};
+use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, starts_plainly};
 use super::stood::{keeps_case, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
 use super::zero::zeros_listed;
@@ -216,6 +216,7 @@ proof fn lemma_lines_asked(
         joins_two(query),
         asks_each(query),
         names_plain(query),
+        names_apart(query),
         match_by(query).len() > 0,
         match_by(query)[0].is is Variable,
         are_lines(l, query.outcome@, true),

@@ -35,7 +35,7 @@
 //! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
 //! for which the joined rows are tested (`whole::says_values`), that the filters of the zero values are the right ones
 //! (`ordinary::zeros_right`), and that the columns of the placeholders have a value on each row
-//! (`handing::is_put`). Of the world ([`is_fed`], `entire::group_reads`): what the source gives,
+//! (`handing::has_values`). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
 //! how large it is, and the types of the fields.
 //!
 //! What was one and is proved: no event is taken for one that may be absent where `condition` asks
@@ -77,8 +77,8 @@ use super::fed::{
 use super::fits::proved_in;
 use super::group_row::{comes_before, in_turn};
 use super::grouped::Aim;
-use super::grouping::are_keys;
-use super::handing::{is_put, lemma_given_apart, lemma_put_placed};
+use super::grouping::{are_keys, are_said};
+use super::handing::{has_values, is_put, lemma_given_apart, lemma_put_placed};
 use super::joint::named_apart;
 use super::kept_once::are_kept_ids;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
@@ -97,13 +97,18 @@ use super::ordinary::{
 use super::paired::{spine, vars_of};
 use super::plans::{are_behind, are_steps, has_copies};
 use super::query::{Read, Window, has_joins};
+use super::row_keys::{
+    is_of_some, lemma_group_reads, lemma_keys_first, lemma_windows_alike, read_members,
+    totals_read, values_of, windows_alike,
+};
 use super::single::{
     lemma_lone_events, lemma_lone_windows, lone_all_given, lone_all_own, lone_given, lone_in,
     lone_lines,
 };
 use super::spans::Lie;
 use super::started::{
-    asks_each, is_new, joins_some, lemma_groups, lemma_named_apart, names_plain, starts_plainly,
+    asks_each, is_new, joins_some, lemma_groups, lemma_named_apart, names_apart, names_plain,
+    starts_plainly,
 };
 use super::stood::{all_given, plain_lines, plain_query};
 use super::tail::After;
@@ -215,7 +220,7 @@ pub(super) open spec fn lines_fed(
     let vars = vars_of(join.links);
     let feds = feds_made(lines, ctx, join, f.given);
     &&& f.given.len() == join.chain.len()
-    &&& forall|a: int| 0 <= a < feds.len() ==> is_put(join.l, join.chain, a, #[trigger] feds[a])
+    &&& forall|a: int| 0 <= a < feds.len() ==> has_values(#[trigger] feds[a])
     &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& inputs_stored(lines, join.l, ctx, keep, join.chain, vars, feds)
     &&& vars.to_set() == variables(ctx.query).to_set()
@@ -262,7 +267,7 @@ pub(super) open spec fn is_fed_joined(
     let vars = vars_of(join.links);
     let feds = feds_made(lines, ctx, join, f.given);
     &&& f.given.len() == join.chain.len()
-    &&& forall|a: int| 0 <= a < feds.len() ==> is_put(join.l, join.chain, a, #[trigger] feds[a])
+    &&& forall|a: int| 0 <= a < feds.len() ==> has_values(#[trigger] feds[a])
     &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& forall|sp: Span, q: Picks|
         #![trigger spans_of(ctx, asked).contains(sp), all_given(ctx, q)]
@@ -293,11 +298,11 @@ pub(super) ghost struct Grouped {
     /// How many of the first lines of `outcome` are an aggregate alone; none behind them is.
     pub m: int,
     pub aims: Seq<Aim>,
-    pub values: spec_fn(Record) -> Seq<Value>,
-    pub good: spec_fn(Record) -> bool,
 }
 
-/// Whether the keys and the aggregates read what the pages read of the events (`group_reads`).
+/// Whether each joined row reads what the pages ask of its events (`row_keys::reads_member`), and the
+/// aggregates read what the pages read of the events (`row_keys::totals_read`). That the keys do is
+/// then proved (`entire::group_reads`, [`lemma_grouped_so`]).
 pub(super) open spec fn is_grouped(
     g: Grouped,
     f: Given,
@@ -312,8 +317,17 @@ pub(super) open spec fn is_grouped(
 ) -> bool {
     &&& in_turn(ctx.query.outcome@, g.m)
     &&& made.by || g.m == ctx.query.outcome@.len()
+    &&& read_members(
+        Lowering { rows: false, ..made.first },
+        of.l,
+        of.bounds->0,
+        ctx,
+        w,
+        at,
+        own_of(f, ctx, lines, join),
+    )
     &&& forall|by: Seq<(String, Term)>| #[trigger]
-        are_keys(of.l, made.keys, of.bounds, by) ==> group_reads(
+        are_keys(of.l, made.keys, of.bounds, by) && are_said(by) ==> totals_read(
             steps,
             made.last,
             ctx,
@@ -324,9 +338,95 @@ pub(super) open spec fn is_grouped(
             made.outcomes.aggregates@ + of.counts,
             g.aims,
             own_of(f, ctx, lines, join),
-            g.values,
-            g.good,
         )
+}
+
+/// So the `group` reads what the pages read of the events.
+#[verifier::spinoff_prover]
+proof fn lemma_grouped_so<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    steps: Steps<'a, 's>,
+    lines: Lines<'a, 's, 'p>,
+    join: Joining<'a, 's, 'p>,
+    f: Given,
+    g: Grouped,
+)
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+    ensures
+        forall|by: Seq<(String, Term)>| #[trigger]
+            are_keys(of.l, made.keys, of.bounds, by) && are_said(by) ==> group_reads(
+                steps,
+                made.last,
+                ctx,
+                g.m,
+                w,
+                at,
+                by,
+                made.outcomes.aggregates@ + of.counts,
+                g.aims,
+                own_of(f, ctx, lines, join),
+                values_of(ctx, own_of(f, ctx, lines, join)),
+                is_of_some(ctx, own_of(f, ctx, lines, join)),
+            ),
+{
+    hide(are_keys);
+    hide(are_said);
+    hide(totals_read);
+    hide(group_reads);
+    hide(read_members);
+    hide(windows_alike);
+    hide(own_of);
+    hide(is_fed_so);
+    hide(super::row_keys::keys_first);
+    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
+    lemma_groups(before, ctx.query, made.first, read);
+    lemma_keys_first(before, ctx.query, made.first, read);
+    lemma_windows_alike(ctx);
+    let own = own_of(f, ctx, lines, join);
+    let l = Lowering { rows: false, ..made.first };
+    let all = made.outcomes.aggregates@ + of.counts;
+    assert forall|by: Seq<(String, Term)>| #[trigger]
+        are_keys(of.l, made.keys, of.bounds, by) && are_said(by) implies group_reads(
+        steps,
+        made.last,
+        ctx,
+        g.m,
+        w,
+        at,
+        by,
+        all,
+        g.aims,
+        own,
+        values_of(ctx, own),
+        is_of_some(ctx, own),
+    ) by {
+        lemma_group_reads(
+            steps,
+            l,
+            of.l,
+            made.last,
+            of.bounds->0,
+            ctx,
+            g.m,
+            w,
+            at,
+            made.keys,
+            by,
+            all,
+            g.aims,
+            own,
+        );
+    }
 }
 
 /// Each input has a placeholder by a line of its own, as the lines of the query are.
@@ -378,12 +478,7 @@ proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fe
         are_chained(lines, join),
         given.len() == join.chain.len(),
         forall|a: int|
-            0 <= a < given.len() ==> is_put(
-                join.l,
-                join.chain,
-                a,
-                #[trigger] feds_made(lines, ctx, join, given)[a],
-            ),
+            0 <= a < given.len() ==> has_values(#[trigger] feds_made(lines, ctx, join, given)[a]),
     ensures
         forall|a: int|
             0 <= a < given.len() ==> placed(
@@ -401,8 +496,9 @@ proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fe
         #[trigger] feds[a],
     ) by {
         let i = join.chain[a].0 as int;
-        assert(feds[a] == fed_with(lines, ctx, i, given[a]));
+        assert(feds[a] == fed_with(lines, join.l, ctx, i, given[a]));
         assert(lines.none.bound@[i]@.len() == 0);
+        assert(is_put(join.l, join.chain, a, feds[a]));
         assert(lines.now.bound == lines.had.bound);
         lemma_put_placed(
             lines.was,
@@ -460,10 +556,7 @@ proof fn lemma_all_joined(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fe
         are_named(lines, join, ctx.query),
         given.len() == join.chain.len(),
         forall|a: int|
-            0 <= a < feds_made(lines, ctx, join, given).len() ==> is_put(
-                join.l,
-                join.chain,
-                a,
+            0 <= a < feds_made(lines, ctx, join, given).len() ==> has_values(
                 #[trigger] feds_made(lines, ctx, join, given)[a],
             ),
     ensures
@@ -661,6 +754,7 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& starts_plainly(ctx.query)
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
+    &&& names_apart(ctx.query)
     &&& match_by(ctx.query).len() > 0
     &&& match_by(ctx.query)[0].is is Variable
     &&& are_lines(made.first, ctx.query.outcome@, true)
@@ -923,6 +1017,9 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         lines,
         join,
     );
+    lemma_grouped_so(before, of, made, j, ctx, read, asked, w, at, steps, lines, join, f, g);
+    let own = own_of(f, ctx, lines, join);
+    let (values, good) = (values_of(ctx, own), is_of_some(ctx, own));
     assert(super::joins::pivot_of(window.kind) is None);
     assert(plain_lines(ctx.query));
     let feds = feds_made(lines, ctx, join, f.given);
@@ -954,8 +1051,8 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
             f.lie,
             feds,
             f.zeros,
-            g.values,
-            g.good,
+            values,
+            good,
             p,
             at,
         );
@@ -989,8 +1086,8 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         f.zeros,
         f.panes,
         f.k,
-        g.values,
-        g.good,
+        values,
+        good,
         p,
         at,
     );

@@ -152,6 +152,8 @@ mod readings;
 #[cfg(verus_keep_ghost)]
 mod returned;
 #[cfg(verus_keep_ghost)]
+mod row_keys;
+#[cfg(verus_keep_ghost)]
 mod rule_asked;
 #[cfg(verus_keep_ghost)]
 mod rule_met;

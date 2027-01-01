@@ -12,7 +12,8 @@
 //! not proved of any source. That the plan of an input of events gives what the world has in the
 //! table of the events is proved and not a part of it (`fed::lemma_source_stored`). What is missing
 //! for it is that this table holds the events of the variable, each under the columns that the lowering reads, with the types and the
-//! zero values of the fields, and that the keys of the `group` are read of those.
+//! zero values of the fields, and that the joined rows fit what the pages ask of them. The keys of the
+//! `group` then read what `match` lists (`yaral::row_keys`).
 //!
 //! The rows are said of a plan that has a table: a join or a test may be too large or fail, and then
 //! it has none. They are read by a lowering that reads the columns as the one that is left does
@@ -68,8 +69,8 @@ use super::ruled::{
     lemma_rule_gives,
 };
 use super::started::{
-    asks_each, is_new, joins_some, lemma_groups, lemma_names_read, lemma_starts, names_plain,
-    names_read, starts_plainly,
+    asks_each, is_new, joins_some, lemma_groups, lemma_names_read, lemma_starts, names_apart,
+    names_plain, names_read, starts_plainly,
 };
 use super::steps::{is_over, is_step, map_members, texts_of};
 use super::stood::{plain_lines, plain_query};
@@ -99,6 +100,7 @@ pub(super) open spec fn is_ordinary_rule(ctx: Pages, asked: Matched) -> bool {
     &&& starts_plainly(ctx.query)
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
+    &&& names_apart(ctx.query)
     &&& lines_covered(ctx.query.condition@)
     &&& window_of(ctx.query) == Some(asked)
     &&& asked.kind is Tumbling || asked.kind is Hop

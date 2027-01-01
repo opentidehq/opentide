@@ -41,7 +41,7 @@ use super::found_events::{events_ask, events_found, lemma_events_found};
 use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_groups};
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, is_by_events};
-use super::grouping::{are_keys, names_of};
+use super::grouping::{are_keys, are_said, names_of};
 use super::joins::{all_there, events_sized, input_over, joined_as, pivot_of};
 use super::kept_once::{
     are_kept_ids, events_stand, is_once, lemma_events_once, lemma_first_behind, lemma_ids_kept,
@@ -507,6 +507,7 @@ pub(super) proof fn lemma_whole_groups(
         are_behind(j, whole.mid, whole.steps),
         are_steps(whole.then, whole.steps, false, whole.tail, whole.counted),
         are_keys(whole.l, keys, whole.bounds, r.0),
+        are_said(r.0),
         says_plan(whole.from, r.1),
         within(r.2, at),
         table(w, r.1, r.2) is Err ==> table(w, p, at) is Err,
