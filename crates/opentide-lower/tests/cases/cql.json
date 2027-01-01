@@ -14490,6 +14490,27 @@
   ]
  },
  {
+  "name": "kvparse-sets-a-field-whose-name-starts-with-a-dollar",
+  "query": "kvParse(as=\"$p\") | table([\"$p.a\"])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "a module writes the name `$x` as `$$x`; https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$p.a": "1"
+   }
+  ]
+ },
+ {
   "name": "kvparse-takes-the-key-as-a-whole",
   "query": "kvParse() | table([id, name, email])",
   "covers": [
