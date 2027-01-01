@@ -3,13 +3,36 @@
 //! Two tables that can stand in one as they are go to `appended` and `woven`, which are proved.
 //! What is here makes others so first: a time that is the event's own in one table alone is a
 //! column of each, and a time beside something else is its seconds.
+#[cfg(verus_keep_ghost)]
+use super::Lowering;
 use super::appended::appended;
+#[cfg(verus_keep_ghost)]
+use super::appended::{can_mix, is_mix, one_behind};
 use super::columns::Columns;
+#[cfg(verus_keep_ghost)]
+use super::flows::{cols_of, flows};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::Flow;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, is_arrival};
 use super::pins::put;
 use super::table::{Clock, Column, Kind, Running, Table};
+#[cfg(verus_keep_ghost)]
+use super::woven::woven_from;
 use super::woven::{newest_first, runs_by_time, woven};
 use crate::cast::seconds;
 use crate::form::Plan;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::each;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
 /// The rows of several tables. Where all only stream events, Splunk runs them as one search, so
 /// the rows run as the events do; else those of each table come behind those of the one before.
@@ -88,23 +111,67 @@ pub(super) fn union(tables: Vec<Table>, streams: bool) -> Table {
 }
 
 /// The rows of two tables, where they are two and can stand in one as they are.
-// unproved(pending #5244): it hands the tables to `appended` or `woven`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(to) => tables@.len() == 2 && is_mix(cols_of(tables@[0]), cols_of(tables@[1]), cols_of(to))
+                && (!streams ==> to.order is Unknown
+                    && is_node(to.plan.formal(), "union"@, seq![("inputs"@, each(seq![tables@[0].plan, tables@[1].plan]))]))
+                && forall|me: Lowering, x: spec_fn(Ground, Flow) -> bool, y: spec_fn(Ground, Flow) -> bool|
+                    #![trigger flows(me, tables@[0], x), flows(me, tables@[1], y)]
+                    flows(me, tables@[0], x) && flows(me, tables@[1], y)
+                        && (streams ==> (to.order is By || !(cols_of(tables@[0]).clock is Own)))
+                        ==> flows(me, to, if streams { woven_from(x, y) } else { one_behind(x, y) }),
+            Err(of) => of@ == tables@
+                && (tables@.len() == 2 ==> !can_mix(cols_of(tables@[0]), cols_of(tables@[1]))),
+        },
+)]
 fn two(tables: Vec<Table>, streams: bool) -> Result<Table, Vec<Table>> {
-    let [one, other] = <[Table; 2]>::try_from(tables)?;
+    if tables.len() != 2 {
+        return Err(tables);
+    }
+    proof_decl! { let ghost all = tables@; }
+    let mut tables = tables;
+    let other = tables.pop().unwrap();
+    let one = tables.pop().unwrap();
     let both = if streams {
         woven(one, other)
     } else {
         appended(one, other)
     };
-    both.map_err(|two| vec![two.0, two.1])
+    match both {
+        Ok(to) => Ok(to),
+        Err(two) => {
+            let (one, other) = *two;
+            let back = vec![one, other];
+            proof! { assert(back@ =~= all); }
+            Err(back)
+        }
+    }
 }
 
 /// Whether the time of indexing stays the event's own: in each table, or gone from it.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r == keeps_arrival(tables@),
+)]
 fn keep_arrival(tables: &[Table]) -> bool {
-    tables
-        .iter()
-        .all(|t| t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime"))
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+            forall|k: int| 0 <= k < i ==> keeps_its_arrival(#[trigger] tables@[k]),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        let t = &tables[i];
+        if !(t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime")) {
+            proof! { assert(!keeps_its_arrival(tables@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The tables with their times said in one way.
@@ -151,20 +218,55 @@ fn alike(tables: Vec<Table>) -> Vec<Table> {
 }
 
 /// Whether a column of a table holds times.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r == holds_times(cols_of(*table), name@),
+)]
 fn is_time(table: &Table, name: &str) -> bool {
-    table
-        .columns
-        .get(name)
-        .is_some_and(|c| c.kind == Kind::Time)
+    match table.columns.get(name) {
+        Some(column) => matches!(column.kind, Kind::Time),
+        None => false,
+    }
 }
 
 /// Whether the rows of a table may have something else than a time in a column. `_time` and
 /// `_indextime` are what the table knows of them, or nothing.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r == has_other_than_time(cols_of(*table), name@),
+)]
 fn has_other(table: &Table, name: &str) -> bool {
     match table.columns.get(name) {
-        Some(column) => column.kind != Kind::Time,
+        Some(column) => !matches!(column.kind, Kind::Time),
         None => !table.closed && name != "_time" && name != "_indextime",
     }
 }
+
+verus! {
+
+/// Whether a column is known to hold times.
+pub(super) open spec fn holds_times(cols: Layout, name: Text) -> bool {
+    cols.known.contains_key(name) && cols.known[name].kind is Time
+}
+
+/// Whether rows may have something else than a time in a column.
+pub(super) open spec fn has_other_than_time(cols: Layout, name: Text) -> bool {
+    if cols.known.contains_key(name) {
+        !(cols.known[name].kind is Time)
+    } else {
+        !cols.closed && name != "_time"@ && name != "_indextime"@
+    }
+}
+
+/// Whether the time of indexing of a table is the event's own, or gone from it.
+pub(super) open spec fn keeps_its_arrival(table: Table) -> bool {
+    is_arrival(cols_of(table), "_indextime"@) || table.closed
+        && !table.columns.known().contains_key("_indextime"@)
+}
+
+/// Whether that is so of each.
+pub(super) open spec fn keeps_arrival(tables: Seq<Table>) -> bool {
+    forall|i: int| 0 <= i < tables.len() ==> keeps_its_arrival(#[trigger] tables[i])
+}
+
+} // verus!
