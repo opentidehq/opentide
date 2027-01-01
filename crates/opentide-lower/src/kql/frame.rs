@@ -684,10 +684,9 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
         Says::Among(op, left, set) => {
             &&& covered(q, *left)
             &&& type_of(q, *left) == Type::Str
-            &&& among_rows(q, op@, *left, set) || (set_texts(q, set) matches Some(ss) && (((op@ == "in"@ || op@ == "!in"@) && no_list(
-                meaning::value(q, *left),
-                false,
-            )) || ((op@ == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, ss))))
+            &&& among_rows(q, op@, *left, set) || (set_texts(q, set) matches Some(ss) && (((op@
+                == "in"@ || op@ == "!in"@) && no_list(meaning::value(q, *left), false)) || ((op@
+                == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, ss))))
         },
         Says::Dynamic(c) => is_json(c),
         Says::Scalar(t) => (q.reads)(q.given, *t) && is_rows(q.columns, *t),

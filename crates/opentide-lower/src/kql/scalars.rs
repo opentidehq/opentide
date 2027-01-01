@@ -926,7 +926,9 @@ pub(in crate::kql) proof fn lemma_scalar_arm(
     requires
         of.says is Scalar,
         walks(k, row0, after, row1, of, made),
-        of.says matches Says::Scalar(body) && is_rows(known(row0.columns@), *body) ==> is_part(made),
+        of.says matches Says::Scalar(body) && is_rows(known(row0.columns@), *body) ==> is_part(
+            made,
+        ),
         is_part(made) ==> r == made,
     ensures
         walks(k, row0, after, row1, of, r),
@@ -951,8 +953,7 @@ pub(in crate::kql) open spec fn stands_for_texts(v: Value, rows: Seq<Record>, na
         v == Value::List(Seq::empty())
     } else {
         &&& forall|i: int| 0 <= i < held.len() ==> (#[trigger] held[i]) is Str
-        &&& forall|i: int|
-            0 <= i < rows.len() ==> held.contains(text_at(#[trigger] rows[i], name))
+        &&& forall|i: int| 0 <= i < rows.len() ==> held.contains(text_at(#[trigger] rows[i], name))
         &&& forall|i: int|
             0 <= i < held.len() ==> exists|k: int|
                 0 <= k < rows.len() && text_at(#[trigger] rows[k], name) == #[trigger] held[i]
@@ -974,20 +975,22 @@ pub(in crate::kql) open spec fn texts_listed(q: Asked, t: Tabled, name: Text) ->
 }
 
 /// Whether a term is the list of the texts of a table's first column, whatever the table is of.
-pub(in crate::kql) open spec fn reads_texts(before: Kql, after: Kql, table: Table, x: Term) -> bool {
+pub(in crate::kql) open spec fn reads_texts(
+    before: Kql,
+    after: Kql,
+    table: Table,
+    x: Term,
+) -> bool {
     &&& plainly(x.formal())
     &&& no_constant(x.formal())
     &&& forall|q: Asked, t: Tabled, w: World, at: Scope|
         #![trigger gives(table.plan.formal(), before.s.named(), q, t), asks(q, w, at)]
-        gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at)
-            && plans_said(after.s.named(), w) && t.columns == known(table.columns@) && t.stored
-            == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
-            && q.names.contains(t.columns[0].0) && holds_texts(q, t) ==> worth_any(
+        gives(table.plan.formal(), before.s.named(), q, t) && sees(q, w) && bare(at) && plans_said(
+            after.s.named(),
             w,
-            x,
-            at,
-            texts_listed(q, t, t.columns[0].0),
-        )
+        ) && t.columns == known(table.columns@) && t.stored == Map::<Text, Text>::empty()
+            && doubled(t.columns[0].0) == t.columns[0].0 && q.names.contains(t.columns[0].0)
+            && holds_texts(q, t) ==> worth_any(w, x, at, texts_listed(q, t, t.columns[0].0))
 }
 
 /// What `in` and `!in` of a text and a list made of a table's texts promise: what KQL says of
@@ -1007,18 +1010,15 @@ pub(in crate::kql) open spec fn tells_rows(
         t: Tabled,
     |
         #![trigger asks(q, w, at), worth_any(w, left.0, at, a), column_members(t)]
-        q.rows == rows && asks(q, w, at) && worth_any(w, left.0, at, a) && no_list(a, false) && no_stop(a) && gives_texts(a)
-            && t.columns.len() > 0 && t.columns[0].1 == Type::Str && t.stored == Map::<
-            Text,
-            Text,
-        >::empty() && doubled(t.columns[0].0) == t.columns[0].0 && q.names.contains(
-            t.columns[0].0,
-        ) && worth_any(w, x, at, texts_listed(q, t, t.columns[0].0)) ==> may_be(
+        q.rows == rows && asks(q, w, at) && worth_any(w, left.0, at, a) && no_list(a, false)
+            && no_stop(a) && gives_texts(a) && t.columns.len() > 0 && t.columns[0].1 == Type::Str
+            && t.stored == Map::<Text, Text>::empty() && doubled(t.columns[0].0) == t.columns[0].0
+            && q.names.contains(t.columns[0].0) && worth_any(
             w,
-            r,
+            x,
             at,
-            among(q, op, a, Type::Str, constant_in(left.0), column_members(t)),
-        )
+            texts_listed(q, t, t.columns[0].0),
+        ) ==> may_be(w, r, at, among(q, op, a, Type::Str, constant_in(left.0), column_members(t)))
 }
 
 } // verus!
