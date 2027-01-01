@@ -21,7 +21,7 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, column_of, field, millis};
+use super::super::meaning::{Asked, column_of, field, millis, read};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates::{latest_has, newer};
 #[cfg(verus_keep_ghost)]
@@ -69,9 +69,33 @@ pub open spec fn by_the_time(order: Order, time: Term) -> bool {
     &&& order.0@[0].2.formal() == Place::Last.formal()
 }
 
-/// Whether a term reads the time that a row came with.
+/// Whether a term reads the column of the time that a row came with.
 pub open spec fn reads_the_time(time: Term) -> bool {
-    forall|w: World, here: Scope| #[trigger] worth(w, time, here, value_at(here.row, "$time"@))
+    forall|q: Asked, w: World, here: Scope|
+        q.row == here.row ==> #[trigger] worth(w, time, here, read(q, "$time"@))
+}
+
+/// The column of the time of a row that fits is what stands under its name.
+proof fn lemma_read_time(g: Ground, s: Shape, row: Record)
+    requires
+        crate::cql::flow::sound(g, s.query, s.cols, row),
+    ensures
+        asked(g, s.query, s.cols, row).row == row,
+        read(asked(g, s.query, s.cols, row), "$time"@) == value_at(row, "$time"@),
+        super::a_time(value_at(row, "$time"@)),
+{
+    hide(crate::cql::flow::sound);
+    reveal_strlit("$time");
+    assert forall|c: Text| !super::own(c) implies super::flat(#[trigger] value_at(row, c)) by {
+        reveal(crate::cql::flow::sound);
+    }
+    super::columns::lemma_reads(g, s.query, s.cols, row, "$time"@);
+    assert(super::a_time(value_at(row, "$time"@))) by {
+        reveal(crate::cql::flow::sound);
+    }
+    assert(one(value_at(row, "$time"@)) == value_at(row, "$time"@)) by {
+        reveal_with_fuel(one, 2);
+    }
 }
 
 /// What the latest value is read as: its name, its word, the term it reads and the order of
@@ -287,7 +311,10 @@ proof fn lemma_latest_made(
         Value,
         opentide_semantics::env::Stop,
     >(stamp(table[i].row)) by {
-        assert(worth(w, time, here, value_at(here.row, "$time"@)));
+        assert(crate::cql::flow::sound(g0, s.query, s.cols, here.row));
+        lemma_read_time(g0, s, here.row);
+        let q = asked(g0, s.query, s.cols, here.row);
+        assert(worth(w, time, here, read(q, "$time"@)));
         assert(crate::told::gives(w, said[0].by, here, value_at(here.row, "$time"@)));
         reveal(crate::told::gives);
         assert(crate::told::alike(here, here));
@@ -337,7 +364,6 @@ proof fn lemma_latest_run(
         worth_there(names, s.query, s.cols, term, |q: Asked| field(q, f)),
         !s.cols.made.contains(column_of("@timestamp"@)),
         !s.cols.lists.contains(column_of("@timestamp"@)),
-        !s.cols.elements.contains_key("@timestamp"@),
         has_plans(w, names),
         says_aggregate(j, a),
         forall|i: int| 0 <= i < table.len() ==> fit(ground(w), s, (#[trigger] table[i]).row),
@@ -458,7 +484,6 @@ proof fn lemma_time_field(g: Ground, s: Shape, row: Record)
         crate::cql::flow::sound(g, s.query, s.cols, row),
         !s.cols.made.contains(column_of("@timestamp"@)),
         !s.cols.lists.contains(column_of("@timestamp"@)),
-        !s.cols.elements.contains_key("@timestamp"@),
     ensures
         field(asked(g, s.query, s.cols, row), "@timestamp"@) == (if s.cols.no_time {
             Value::Missing
@@ -469,19 +494,12 @@ proof fn lemma_time_field(g: Ground, s: Shape, row: Record)
     hide(crate::cql::flow::sound);
     hide(millis);
     let q = asked(g, s.query, s.cols, row);
+    lemma_read_time(g, s, row);
     reveal_strlit("@timestamp");
-    reveal_strlit("$time");
-    assert forall|c: Text| !super::own(c) implies super::flat(#[trigger] value_at(row, c)) by {
-        reveal(crate::cql::flow::sound);
-    }
-    super::columns::lemma_reads(g, s.query, s.cols, row, "$time"@);
-    assert(super::a_time(value_at(row, "$time"@))) by {
-        reveal(crate::cql::flow::sound);
-    }
-    assert(one(value_at(row, "$time"@)) == value_at(row, "$time"@)) by {
-        reveal_with_fuel(one, 2);
-    }
     assert(q.cols == s.cols);
+    assert(s.cols.elements == Map::<Text, Text>::empty()) by {
+        reveal(crate::cql::flow::sound);
+    }
     assert("@timestamp"@.last() == 'p');
     assert(crate::cql::meaning::list_of(q, "@timestamp"@) is None);
 }
@@ -549,7 +567,6 @@ pub proof fn lemma_says_latest(
         worth_there(names, s.query, s.cols, term, |q: Asked| field(q, f)),
         !s.cols.made.contains(column_of("@timestamp"@)),
         !s.cols.lists.contains(column_of("@timestamp"@)),
-        !s.cols.elements.contains_key("@timestamp"@),
     ensures
         says_of(names, s, j, column, says_latest(f)),
 {
@@ -604,7 +621,6 @@ pub proof fn lemma_in_latest(
         worth_there(names, s.query, s.cols, term, |q: Asked| field(q, f)),
         !s.cols.made.contains(column_of("@timestamp"@)),
         !s.cols.lists.contains(column_of("@timestamp"@)),
-        !s.cols.elements.contains_key("@timestamp"@),
     ensures
         says_in(names, s, j, column, says_latest(f)),
 {
