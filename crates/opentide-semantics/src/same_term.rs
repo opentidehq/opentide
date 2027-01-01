@@ -225,7 +225,7 @@ same! {
     lemma_term(r, q, j) of [term_form(r, j)] => [term_form(q, canonical(j))],
     when [true],
     keys ["field" "of" "from" "call" "args" "lists" "choose" "else" "bool" "scalar" "column"
-        "params" "run" "param" "element" "row" "box"],
+        "params" "run" "param" "element" "row" "box" "held"],
     words [],
     {
         reveal(term_form);
@@ -250,6 +250,7 @@ same! {
             lemma_kind(get(j, "row"@)->0);
         } else if has_key(j, "box"@) {
             lemma_opaque(r, q, j);
+        } else if has_key(j, "held"@) {
         } else {
             lemma_open_inside(j, r.term, q.term);
         }

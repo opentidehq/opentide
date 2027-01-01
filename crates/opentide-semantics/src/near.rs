@@ -375,6 +375,9 @@ pub proof fn lemma_term(
         Term::Field(name, side) => {
             lemma_field(w, v, name, side, a, b, columns, sides);
         },
+        Term::Held(name, side) => {
+            lemma_held(w, v, name, side, a, b, columns, sides);
+        },
         Term::Call(f, args, each_element) => {
             lemma_call(w, v, f, args, each_element, a, b, columns, sides);
         },
@@ -446,7 +449,59 @@ proof fn lemma_field(
     hide(asks);
     hide(near);
     reveal(term);
-    let of = Part::Term(Term::Field(name, side));
+    lemma_named(w, v, Term::Field(name, side), name, side, a, b, columns, sides);
+}
+
+/// A name as the row has it.
+proof fn lemma_held(
+    w: World,
+    v: World,
+    name: Text,
+    side: Option<Text>,
+    a: Scope,
+    b: Scope,
+    columns: Columns,
+    sides: Sides,
+)
+    requires
+        paired(w, v, a, b, columns, sides),
+        good(w, v, Part::Term(Term::Held(name, side)), columns, sides),
+    ensures
+        term(w, Term::Held(name, side), a) == term(v, Term::Held(name, side), b),
+{
+    hide(agree);
+    hide(asks);
+    hide(near);
+    reveal(term);
+    lemma_named(w, v, Term::Held(name, side), name, side, a, b, columns, sides);
+}
+
+/// The column that a name reads is the same in both.
+proof fn lemma_named(
+    w: World,
+    v: World,
+    x: Term,
+    name: Text,
+    side: Option<Text>,
+    a: Scope,
+    b: Scope,
+    columns: Columns,
+    sides: Sides,
+)
+    requires
+        x == Term::Field(name, side) || x == Term::Held(name, side),
+        paired(w, v, a, b, columns, sides),
+        good(w, v, Part::Term(x), columns, sides),
+    ensures
+        side is None ==> column(Value::Map(a.row), name) == column(Value::Map(b.row), name),
+        side matches Some(s) ==> a.of.contains_key(s) == b.of.contains_key(s) && (a.of.contains_key(
+            s,
+        ) ==> column(Value::Map(a.of[s]), name) == column(Value::Map(b.of[s]), name)),
+{
+    hide(agree);
+    hide(asks);
+    hide(near);
+    let of = Part::Term(x);
     lemma_asks_own(of, side);
     assert(stems(name).within(asks(of, side))) by {
         assert forall|c: Text| #[trigger] stems(name).names.contains(c) implies asks(

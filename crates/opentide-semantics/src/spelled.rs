@@ -159,6 +159,29 @@ pub broadcast proof fn lemma_field(w: World, name: Text, of: Option<Text>, at: S
     reveal(term);
 }
 
+/// "The value of the same column as the row has it."
+#[verifier::spinoff_prover]
+pub broadcast proof fn lemma_held(w: World, name: Text, of: Option<Text>, at: Scope)
+    ensures
+        #[trigger] term(w, Term::Held(name, of), at) == Ok::<Value, Stop>(
+            column(
+                Value::Map(
+                    match of {
+                        None => at.row,
+                        Some(side) => if at.of.contains_key(side) {
+                            at.of[side]
+                        } else {
+                            Seq::empty()
+                        },
+                    },
+                ),
+                name,
+            ),
+        ),
+{
+    reveal(term);
+}
+
 /// A constant.
 #[verifier::spinoff_prover]
 pub broadcast proof fn lemma_const(w: World, v: Value, at: Scope)

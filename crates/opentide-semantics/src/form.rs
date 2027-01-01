@@ -1228,6 +1228,15 @@ pub open spec fn term_form(r: Readers, j: Json) -> Option<Term> {
             (true, Some(call)) => Some(Term::Opaque(call)),
             _ => None,
         }
+    } else if has_key(j, "held"@) {
+        match (
+            only(j, seq!["held"@, "of"@]),
+            need(j, "held"@, |v: Json| a_name(v)),
+            maybe(j, "of"@, |v: Json| a_name(v)),
+        ) {
+            (true, Some(name), Some(of)) => Some(Term::Held(name, of)),
+            _ => None,
+        }
     } else {
         match open_form(j, r.term) {
             Some(open) => Some(Term::Open(open)),
