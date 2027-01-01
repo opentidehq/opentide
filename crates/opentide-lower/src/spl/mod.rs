@@ -181,6 +181,8 @@ mod time;
 mod times;
 mod turned;
 mod unioned;
+#[cfg(verus_keep_ghost)]
+mod unioned_many;
 #[cfg(test)]
 mod untold;
 mod whole;
