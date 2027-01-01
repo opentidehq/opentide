@@ -1725,3 +1725,44 @@ fn spl_reads_a_span_as_splunk_does() {
         assert!(module(span).contains(r#""box""#), "{span}");
     }
 }
+
+/// A command that names thousands of fields is kept whole, and none of it is a box.
+#[test]
+fn spl_keeps_a_command_of_many_fields() {
+    let all = |one: &dyn Fn(usize) -> String, between: &str| {
+        (0..3_000).map(one).collect::<Vec<_>>().join(between)
+    };
+    for command in [
+        format!("eval {}", all(&|i| format!("a{i}=b{i}"), ",")),
+        format!("fields {}", all(&|i| format!("a{i}"), ",")),
+        format!("rename {}", all(&|i| format!("a{i} as b{i}"), ",")),
+        format!("fillnull {}", all(&|i| format!("a{i}"), " ")),
+        format!("search {}", all(&|i| format!("a{i}=b"), " OR ")),
+        all(&|i| format!("regex a{i}=\"b\""), " | "),
+        all(&|i| format!("rex field=a{i} \"(?<b{i}>c)\""), " | "),
+    ] {
+        let lowered = lower("spl", &format!("index=main | {command}"));
+        assert!(
+            lowered.as_drafted && lowered.large.is_empty(),
+            "{command:.20}: {:?}",
+            lowered.gave_up
+        );
+        assert!(
+            !lowered.module.write().contains(r#""box""#),
+            "{command:.20}"
+        );
+    }
+}
+
+/// Each group of a `rex` writes the whole pattern: what gets too long by that is a box.
+#[test]
+fn spl_boxes_a_rex_of_too_many_groups() {
+    for (many, boxed) in [(1, false), (100, false), (1_000, true)] {
+        let groups: Vec<String> = (0..many).map(|i| format!("(?<b{i}>c)")).collect();
+        let groups = groups.concat();
+        let lowered = lower("spl", &format!("index=main | rex max_match=0 \"{groups}\""));
+        let module = lowered.module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{many}");
+        assert!(module.len() < 2_000_000, "{many}: {}", module.len());
+    }
+}
