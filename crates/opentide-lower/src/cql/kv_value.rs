@@ -7,7 +7,7 @@
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, numbered_group};
 #[cfg(verus_keep_ghost)]
@@ -43,6 +43,10 @@ use super::flow::kv_text as said;
 use super::kv_build::Pairs;
 #[cfg(verus_keep_ghost)]
 use super::kv_build::defaults;
+#[cfg(verus_keep_ghost)]
+use super::meaning::open_name;
+#[cfg(verus_keep_ghost)]
+use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::stages::parsed::{kv_plain, kv_read};
 #[cfg(verus_keep_ghost)]
@@ -88,6 +92,66 @@ spec fn group_value(pattern: Text, t: Text, group: nat) -> Value {
         },
         None => Value::Missing,
     }
+}
+
+/// Whether a part of a text matches an expression.
+pub(super) open spec fn hits(pattern: Text, t: Text) -> bool {
+    regex_matches(
+        opentide_semantics::words::Dialect::Java,
+        pattern,
+        Seq::empty(),
+        opentide_semantics::words::Case::Exact,
+        Asks::Part,
+        t,
+    ) matches Some(of) && of.len() > 0
+}
+
+/// What the term for a key is worth, with the defaults: nothing without a text, what
+/// the expression takes where the text is of the forms that leave no doubt, and what
+/// the run has for `kv_form` otherwise.
+pub(super) closed spec fn kv_term(e: Env, key: Text, of: Option<Text>) -> Value {
+    match of {
+        None => Value::Missing,
+        Some(t) => if hits(kv_holds::pattern(), t) {
+            let pattern = said::pattern(key);
+            first_of_three(
+                group_value(pattern, t, 1),
+                group_value(pattern, t, 2),
+                group_value(pattern, t, 3),
+            )
+        } else {
+            (e.opened)(open_name("kv_form"@)).value
+        },
+    }
+}
+
+/// Where `meaning` reads the pairs of a text, the term has the value of the key's last.
+pub(super) proof fn lemma_kv_term(e: Env, key: Text, t: Text, ps: Seq<(Text, Text)>)
+    requires
+        a_key(key),
+        kv_plain(t),
+        kv_read(t, '=') == Some(ps),
+    ensures
+        kv_term(e, key, Some(t)) == held(last_of(ps, key)),
+{
+    lemma_plain(t);
+    lemma_groups(key, t, ps);
+}
+
+/// Without a text there is no value.
+pub(super) proof fn lemma_kv_term_none(e: Env, key: Text)
+    ensures
+        kv_term(e, key, None) == Value::Missing,
+{
+}
+
+/// It is a value that a field holds, where what the run has is one.
+pub(super) proof fn lemma_kv_term_one(e: Env, key: Text, of: Option<Text>)
+    requires
+        one_string((e.opened)(open_name("kv_form"@)).value),
+    ensures
+        one_string(kv_term(e, key, of)),
+{
 }
 
 /// Whether a term is what a group takes, wherever its text is the value.
@@ -327,14 +391,9 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, t: Text|
                 #![trigger worth(w, value, s, Value::Str(t))]
-                worth(w, value, s, Value::Str(t)) && (regex_matches(
-                    opentide_semantics::words::Dialect::Java,
-                    pattern@,
-                    Seq::empty(),
-                    opentide_semantics::words::Case::Exact,
-                    Asks::Part,
-                    t,
-                ) matches Some(of) && of.len() > 0) ==> true_when(w, r, s, true),
+                worth(w, value, s, Value::Str(t)) ==> true_when(w, r, s, hits(pattern@, t)),
+            forall|w: World, s: Scope|
+                #[trigger] worth(w, value, s, Value::Missing) ==> true_when(w, r, s, false),
     )]
     pub(super) fn found(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
         let written = term(&self.s, Term::text(pattern), at);
@@ -347,14 +406,7 @@ impl Lowerer<'_> {
             reveal_strlit("");
             assert forall|w: World, s: Scope, t: Text|
                 #![trigger worth(w, tested, s, Value::Str(t))]
-                worth(w, tested, s, Value::Str(t)) && (regex_matches(
-                    opentide_semantics::words::Dialect::Java,
-                    pattern@,
-                    Seq::empty(),
-                    opentide_semantics::words::Case::Exact,
-                    Asks::Part,
-                    t,
-                ) matches Some(found) && found.len() > 0) implies true_when(w, r, s, true) by {
+                worth(w, tested, s, Value::Str(t)) implies true_when(w, r, s, hits(pattern@, t)) by {
                 lemma_text_worth(w, written, s, pattern@);
                 let v = Value::Str(t);
                 let u = Value::Str(pattern@);
@@ -363,7 +415,7 @@ impl Lowerer<'_> {
                     w,
                     p,
                     s,
-                    true,
+                    hits(pattern@, t),
                 ) by {
                     let test = p->Test_0;
                     Case::Exact.lemma_reads();
@@ -401,6 +453,35 @@ impl Lowerer<'_> {
                         case,
                         listed[0],
                         pattern@,
+                    );
+                }
+            }
+            assert forall|w: World, s: Scope| #[trigger]
+                worth(w, tested, s, Value::Missing) implies true_when(w, r, s, false) by {
+                lemma_text_worth(w, written, s, pattern@);
+                let given = seq![Value::Str(pattern@)];
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                    w,
+                    p,
+                    s,
+                    false,
+                ) by {
+                    assert forall|i: int| 0 <= i < all.len() implies worth(
+                        w,
+                        #[trigger] all[i],
+                        s,
+                        given[i],
+                    ) by {}
+                    crate::tested::lemma_made_so_tells(
+                        w,
+                        p,
+                        tested,
+                        of,
+                        all,
+                        as_texts(false, Truth::False),
+                        s,
+                        Value::Missing,
+                        given,
                     );
                 }
             }
@@ -451,7 +532,13 @@ impl Lowerer<'_> {
                 #![trigger worth(w, *text, s, Value::Str(t)), last_of(ps, key@)]
                 worth(w, *text, s, Value::Str(t)) && kv_plain(t) && kv_read(t, '=') == Some(ps)
                     ==> worth(w, r, s, held(last_of(ps, key@))),
+            !first && !no_empty && defaults(*pairs) && a_key(key@) ==> forall|
+                w: World,
+                s: Scope,
+                of: Option<Text>,
+            | #[trigger] worth(w, *text, s, held(of)) ==> worth(w, r, s, kv_term(w.env, key@, of)),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(super) fn kv_value(
         &self,
         text: &Term,
@@ -488,7 +575,7 @@ impl Lowerer<'_> {
         let plain = self.found(searched, &pairs.text, at);
         let present = Predicate::present(text.again());
         let other = put(&self.s, present, at);
-        let unknown = self.profile.unknown("kv_form");
+        let unknown = self.unknown("kv_form");
         let unsaid = term(&self.s, Term::any(&unknown), at);
         let value = term(&self.s, parsed, at);
         let cases = vec![(plain, value), (other, unsaid)];
@@ -521,6 +608,51 @@ impl Lowerer<'_> {
                     assert(worth(w, tested, s, Value::Str(t)));
                     assert(true_when(w, plain, s, true));
                     lemma_chosen(w, r, made, given, *text, s, t, v);
+                }
+                assert forall|w: World, s: Scope, of: Option<Text>| #[trigger]
+                    worth(w, *text, s, held(of)) implies worth(w, r, s, kv_term(w.env, key@, of)) by {
+                    reveal_strlit("cql:");
+                    reveal_strlit("kv_form");
+                    assert(all.len() == 3);
+                    assert(takes(all[0], *text, pattern@, 1));
+                    assert(takes(all[1], *text, pattern@, 2));
+                    assert(takes(all[2], *text, pattern@, 3));
+                    match of {
+                        Some(t) => {
+                            let hit = hits(kv_holds::pattern(), t);
+                            assert(worth(w, tested, s, Value::Str(t)));
+                            assert(true_when(w, plain, s, hit));
+                            if hit {
+                                lemma_three(
+                                    w,
+                                    coalesced,
+                                    all,
+                                    s,
+                                    group_value(pattern@, t, 1),
+                                    group_value(pattern@, t, 2),
+                                    group_value(pattern@, t, 3),
+                                );
+                                assert(worth(w, value, s, kv_term(w.env, key@, of)));
+                                lemma_chosen(w, r, made, given, *text, s, t, kv_term(w.env, key@, of));
+                            } else {
+                                assert forall|x: means::Term| #[trigger]
+                                    says_term(unsaid.formal(), x) implies gives(
+                                    w,
+                                    x,
+                                    s,
+                                    kv_term(w.env, key@, of),
+                                ) by {
+                                    crate::told::fields::lemma_any_value(w, x->Open_0, s);
+                                }
+                                lemma_unread(w, r, made, given, *text, s, t, kv_term(w.env, key@, of));
+                            }
+                        },
+                        None => {
+                            assert(worth(w, tested, s, Value::Missing));
+                            assert(true_when(w, plain, s, false));
+                            lemma_without(w, r, made, given, *text, s);
+                        },
+                    }
                 }
             }
         }
@@ -642,6 +774,106 @@ proof fn lemma_chosen(
             assert(i == 0 || i == 1);
         }
         lemma_choose_gives(w, ps, None, at, 0, holds, v);
+    }
+}
+
+/// Where the text is not of those forms, the term has the value of the second case.
+proof fn lemma_unread(
+    w: World,
+    r: Term,
+    made: Term,
+    cases: Seq<(Predicate, Term)>,
+    text: Term,
+    at: Scope,
+    t: Text,
+    v: Value,
+)
+    requires
+        cases.len() == 2,
+        true_when(w, cases[0].0, at, false),
+        worth(w, cases[1].1, at, v),
+        worth(w, text, at, Value::Str(t)),
+        forall|p: means::Predicate| #[trigger]
+            says(cases[1].0.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(text.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Choose(ps, other)
+                && crate::made::cases_say(cases, ps) && other is None),
+        forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> says_term(made.formal(), x),
+    ensures
+        worth(w, r, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        assert(says_term(made.formal(), x));
+        let ps = x->Choose_0;
+        assert(says(cases[0].0.formal(), ps[0].0));
+        assert(says_term(cases[1].1.formal(), ps[1].1));
+        assert(says(cases[1].0.formal(), ps[1].0));
+        let here = ps[1].0->Present_0;
+        lemma_present_tells(w, here, at, Value::Str(t));
+        let holds = seq![false, true];
+        assert forall|i: int| 0 <= i < ps.len() implies tells(
+            w,
+            #[trigger] ps[i].0,
+            at,
+            holds[i],
+        ) by {
+            assert(i == 0 || i == 1);
+        }
+        lemma_choose_gives(w, ps, None, at, 1, holds, v);
+    }
+}
+
+/// Without a text, no case is so.
+proof fn lemma_without(
+    w: World,
+    r: Term,
+    made: Term,
+    cases: Seq<(Predicate, Term)>,
+    text: Term,
+    at: Scope,
+)
+    requires
+        cases.len() == 2,
+        true_when(w, cases[0].0, at, false),
+        worth(w, text, at, Value::Missing),
+        forall|p: means::Predicate| #[trigger]
+            says(cases[1].0.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(text.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Choose(ps, other)
+                && crate::made::cases_say(cases, ps) && other is None),
+        forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> says_term(made.formal(), x),
+    ensures
+        worth(w, r, at, Value::Missing),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        Value::Missing,
+    ) by {
+        assert(says_term(made.formal(), x));
+        let ps = x->Choose_0;
+        assert(says(cases[0].0.formal(), ps[0].0));
+        assert(says(cases[1].0.formal(), ps[1].0));
+        let here = ps[1].0->Present_0;
+        lemma_present_tells(w, here, at, Value::Missing);
+        let holds = seq![false, false];
+        assert forall|i: int| 0 <= i < ps.len() implies tells(
+            w,
+            #[trigger] ps[i].0,
+            at,
+            holds[i],
+        ) by {
+            assert(i == 0 || i == 1);
+        }
+        lemma_choose_gives(w, ps, None, at, 2, holds, Value::Missing);
     }
 }
 

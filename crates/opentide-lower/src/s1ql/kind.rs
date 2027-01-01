@@ -186,6 +186,7 @@ fn kind_of_call(
         Function::Bool
         | Function::IsEmpty
         | Function::IsBlank
+        | Function::IsText
         | Function::IsIp
         | Function::IsIpv4
         | Function::IsIpv6

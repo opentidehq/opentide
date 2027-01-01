@@ -204,7 +204,11 @@ impl Lowering<'_, '_> {
 
 /// Whether a test is `inside = true` or `inside != false`, which says what
 /// `inside` alone does.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r ==> (test.is matches Kind::Compare(left, sign, right, _) && (sign is Eq || sign is Ne)
+            && (left.is == Kind::Bool(sign is Eq) || right.is == Kind::Bool(sign is Eq))),
+)]
 fn only_asks_whether(test: &Part, inside: &Part) -> bool {
     let Kind::Compare(left, sign, right, _) = &test.is else {
         return false;
@@ -214,7 +218,6 @@ fn only_asks_whether(test: &Part, inside: &Part) -> bool {
         Sign::Ne => false,
         _ => return false,
     };
-    let is_inside = |side: &Part| itself(side).at == inside.at;
-    let says = |side: &Part| matches!(side.is, Kind::Bool(truth) if truth == same);
-    is_inside(left) && says(right) || is_inside(right) && says(left)
+    matches!(right.is, Kind::Bool(truth) if truth == same) && itself(left).at == inside.at
+        || matches!(left.is, Kind::Bool(truth) if truth == same) && itself(right).at == inside.at
 }

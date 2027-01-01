@@ -36,7 +36,7 @@ verus! {
 // ---- Reading a column of a flat row
 /// What is below a prefix of a name, where no prefix of it is a column that holds a
 /// map, is nothing.
-proof fn lemma_nothing_below(row: Record, name: Text, most: nat)
+pub(in crate::cql) proof fn lemma_nothing_below(row: Record, name: Text, most: nat)
     requires
         forall|at: int|
             0 < at < name.len() && name[at] == '.' ==> flat(
