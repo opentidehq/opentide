@@ -21,10 +21,14 @@ use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::{in_lucene, not_folded};
+#[cfg(verus_keep_ghost)]
+use crate::eql::value::finds_alike;
+#[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Constant, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, each, lemma_plain_options, lemma_test, lemma_usual, says, says_term,
+    Reads as _, each, lemma_plain_options, lemma_test, lemma_usual, put_in, says, says_term,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{as_known, only};
@@ -208,6 +212,90 @@ pub(super) open spec fn plain_like(l: Like) -> bool {
             == meaning::pattern_texts(l)[0]
 }
 
+/// The patterns of a `LIKE` of a casing that are in the case the call puts a text in: the
+/// engine drops the others.
+pub(super) open spec fn kept_of(l: Like) -> Seq<Text> {
+    in_the_case_of(meaning::pattern_texts(l), casing_of(*l.of, true))
+}
+
+/// Whether nothing is said of a `LIKE` of a casing: a pattern that one text alone matches
+/// but is not written plainly (`"a\\*"`), which the engine makes `==` of and the lowering
+/// does not, and patterns that the lowering asks the engine about: of `LIKE` those past
+/// ASCII, of `RLIKE` those that `folded` has no expression for.
+pub(super) open spec fn cased_open(l: Like) -> bool {
+    !plain_like(l) && (meaning::one_text(meaning::pattern_texts(l), l.is_regex) is Some
+        || if l.is_regex {
+        not_folded(kept_of(l))
+    } else {
+        exists|i: int|
+            0 <= i < kept_of(l).len() && !super::cased_proof::ascii_text(#[trigger] kept_of(l)[i])
+    })
+}
+
+/// What a test of the lowering that folds the case finds of one pattern.
+pub(super) open spec fn folds_to(v: Value, t: Text, regex: bool, case: Case) -> Truth {
+    match one(v) {
+        Value::Missing | Value::List(_) => Truth::Unknown,
+        Value::Str(s) => meaning::said(
+            if regex {
+                in_lucene(t, true, s) == Some(true)
+            } else {
+                meaning::glob_matches(t, case, s)
+            },
+        ),
+        _ => Truth::False,
+    }
+}
+
+/// The case that `glob_ignoring_case` folds: one pattern of a `LIKE` that chooses rows is a
+/// query of the index's own (`queried`), any other an automaton.
+pub(super) open spec fn glob_case(queried: bool) -> Case {
+    if queried {
+        Case::Ascii
+    } else {
+        Case::Simple
+    }
+}
+
+/// What the lowering takes of a `LIKE` or `RLIKE` of a casing whose patterns are no one
+/// plain text:
+///
+/// - `TO_LOWER` and `TO_UPPER` leave a pattern as it is exactly where Rust does, so also
+///   one that matches every text.
+/// - A pattern of `RLIKE` that is read is read whatever the case.
+/// - Of a value or a pattern with a letter past ASCII, the engine finds what the test of
+///   the lowering does, whether that folds as ASCII or as Unicode does (`glob_case`), and
+///   the second finds what the first does of any other value. So nothing is said of a row
+///   whose value the two foldings tell apart, the Kelvin sign beside `"k*"`: which one the
+///   engine takes goes by whether it hands the condition to the index. Measured on 9.5.6:
+///   `WHERE TO_LOWER(s) LIKE "k*"` leaves that sign out, and with `OR LENGTH(s) > 100`,
+///   after a `LIMIT` or in an `EVAL` it is found.
+pub(super) open spec fn agrees_uncased(q: Asked, l: Like) -> bool {
+    let texts = meaning::pattern_texts(l);
+    let kept = kept_of(l);
+    let x = meaning::uncased(q, *l.of);
+    &&& forall|i: int|
+        0 <= i < texts.len() ==> meaning::unchanged(q, *l.of, #[trigger] texts[i]) == in_case_of(
+            texts[i],
+            casing_of(*l.of, true),
+        ) && (meaning::matches_all(texts[i], l.is_regex) ==> in_case_of(
+            texts[i],
+            casing_of(*l.of, true),
+        ))
+    &&& l.is_regex ==> forall|i: int, s: Text|
+        0 <= i < kept.len() ==> (#[trigger] in_lucene(kept[i], true, s)) is Some
+    &&& forall|queried: bool|
+        (one(x) matches Value::Str(v) && (meaning::foreign(v) || (exists|i: int|
+            0 <= i < kept.len() && meaning::foreign(#[trigger] kept[i])) || (!l.is_regex
+            && !queried))) ==> meaning::matches_uncased(q, x, kept, l.is_regex)
+            == #[trigger] folds_any(x, kept, l.is_regex, queried)
+}
+
+/// What such a test finds of some patterns.
+pub(super) open spec fn folds_any(v: Value, kept: Seq<Text>, regex: bool, queried: bool) -> Truth {
+    any(kept.map_values(|t: Text| folds_to(v, t, regex, glob_case(queried))))
+}
+
 /// What the lowering takes of a `LIKE`.
 ///
 /// - It is of something that has a value: Elasticsearch refuses `* LIKE "a"`.
@@ -259,6 +347,7 @@ pub(super) open spec fn agrees_like(q: Asked, of: Expr) -> bool {
                 l.is_regex,
             ) == meaning::computed_equals(q, of)
         }
+        &&& !plain_like(l) && meaning::is_casing(*l.of) ==> agrees_uncased(q, l)
     }
 }
 
@@ -277,19 +366,18 @@ pub(super) open spec fn like_edge(l: Like) -> bool {
     meaning::row_free(*l.of)
 }
 
-/// Whether a `LIKE` waits: those above, a casing, and `like_edge`. A casing is
-/// proved here (`like_ready`) for patterns that are one plain text, but the
-/// connectives do not yet: a test of a casing is one that `NOT` and `AND` of
-/// `condition` read as a whole (`meaning::one_test`), which `lemma_proved_kind`
-/// leaves out.
+/// Whether a `LIKE` waits: those above, `like_edge`, and of a casing `cased_open` and one
+/// plain text. That one is proved here (`like_ready`), but the connectives do not take it
+/// yet: it is a test that `NOT` and `AND` of `condition` read as a whole
+/// (`meaning::one_test`), which `lemma_proved_kind` leaves out.
 pub(super) open spec fn like_waits(l: Like) -> bool {
-    meaning::is_casing(*l.of) || like_open(l) || like_edge(l)
+    meaning::is_casing(*l.of) && (plain_like(l) || cased_open(l)) || like_open(l) || like_edge(l)
 }
 
 /// A `LIKE` that `like` gives a predicate that says what `meaning` does: it waits for
 /// nothing but a casing with one plain text.
 pub(super) open spec fn like_ready(expr: Expr) -> bool {
-    expr.says matches Says::Like(l) && !like_open(l) && (meaning::is_casing(*l.of) ==> plain_like(
+    expr.says matches Says::Like(l) && !like_open(l) && (meaning::is_casing(*l.of) ==> !cased_open(
         l,
     )) && proved(*l.of)
 }
@@ -310,7 +398,7 @@ pub(super) proof fn lemma_like_proved(expr: Expr, l: Like)
         expr.says == Says::Like(l),
         like_ready(expr),
     ensures
-        meaning::is_casing(*l.of) ==> plain_like(l),
+        meaning::is_casing(*l.of) ==> !cased_open(l),
         meaning::patterns_read(l),
         l.is_regex ==> forall|i: int|
             0 <= i < l.patterns@.len() ==> regex_all(
@@ -498,59 +586,130 @@ pub(super) proof fn lemma_like_reads(
 }
 
 // What a test of patterns says ------------------------------------------------------
+/// Whether an expression of Lucene is read in a letter case.
+pub(super) open spec fn readable(t: Text, case: Case) -> bool {
+    forall|s: Text|
+        (#[trigger] regex_matches(Dialect::Lucene, t, Seq::empty(), case, Asks::Whole, s)) is Some
+}
+
+/// What a test of the lowering in a letter case finds of one pattern.
+pub(super) open spec fn finds_by(v: Value, t: Text, regex: bool, case: Case) -> Truth {
+    match one(v) {
+        Value::Missing | Value::List(_) => Truth::Unknown,
+        Value::Str(s) => meaning::said(
+            if regex {
+                meaning::lucene_matches(t, case, s)
+            } else {
+                meaning::glob_matches(t, case, s)
+            },
+        ),
+        _ => Truth::False,
+    }
+}
+
+/// A pattern that is read is read of every text, and finds what `meaning` says.
+proof fn lemma_finds_exact(q: Asked, v: Value, t: Text, regex: bool)
+    requires
+        regex ==> meaning::pattern_read(t, Case::Exact),
+    ensures
+        regex ==> readable(t, Case::Exact),
+        finds_by(v, t, regex, Case::Exact) == meaning::matches_one(q, v, t, regex, Case::Exact),
+{
+    reveal(opentide_semantics::text::regex_matches);
+}
+
+/// The flag that the lowering gives an expression of Lucene says nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_flag(t: Text, case: Case, s: Text)
+    ensures
+        regex_matches(Dialect::Lucene, t, "s"@, case, Asks::Whole, s) == regex_matches(
+            Dialect::Lucene,
+            t,
+            Seq::empty(),
+            case,
+            Asks::Whole,
+            s,
+        ),
+{
+    reveal(opentide_semantics::text::regex_matches);
+    reveal(opentide_semantics::text::read_pattern);
+    reveal_strlit("s");
+    assert("s"@.len() == 1);
+    assert(opentide_semantics::text::are_flags(Dialect::Lucene, Seq::empty()));
+    assert(opentide_semantics::text::are_flags(Dialect::Lucene, "s"@)) by {
+        assert forall|i: int| 0 <= i < "s"@.len() implies "s"@[i] == 's' by {
+            assert(i == 0);
+        }
+    }
+}
+
+/// What a pattern finds in a text.
+#[verifier::spinoff_prover]
+proof fn lemma_on_pattern(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    regex: bool,
+    case: Case,
+    s: Text,
+    t: Text,
+)
+    requires
+        regex ==> op == means::Op::Regex(
+            means::Choice::Set(Dialect::Lucene),
+            "s"@,
+            means::Choice::Set(Span::Whole),
+        ) && readable(t, case),
+        !regex ==> op == means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
+    ensures
+        opentide_semantics::test::on_texts(e, own, op, case, s, t) == finds_by(
+            Value::Str(s),
+            t,
+            regex,
+            case,
+        ),
+{
+    reveal(opentide_semantics::test::on_texts);
+    assert(one(Value::Str(s)) == Value::Str(s));
+    if regex {
+        lemma_flag(t, case, s);
+        assert(regex_matches(Dialect::Lucene, t, Seq::empty(), case, Asks::Whole, s) is Some);
+    }
+}
+
 /// What one pattern says of a value that a test compares it with, each of the
 /// test's options as the lowering writes it.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(100)]
+#[verifier::rlimit(200)]
 proof fn lemma_like_one(
     e: Env,
     own: Map<Text, Text>,
-    q: Asked,
     p: means::Test,
     regex: bool,
+    case: Case,
     a: Value,
     t: Text,
 )
     requires
-        p.case == means::Choice::Set(Case::Exact),
+        !(case is Full),
+        p.case == means::Choice::Set(case),
         p.convert is None,
         regex ==> p.op == means::Op::Regex(
             means::Choice::Set(Dialect::Lucene),
             "s"@,
             means::Choice::Set(Span::Whole),
-        ) && meaning::pattern_read(t, Case::Exact),
+        ) && readable(t, case),
         !regex ==> p.op == means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
         !(one(a) is List) || one(a) == Value::List(Seq::empty()),
     ensures
-        compare(e, own, p, a, Value::Str(t)) == meaning::matches_one(q, a, t, regex, Case::Exact),
+        compare(e, own, p, a, Value::Str(t)) == finds_by(a, t, regex, case),
 {
-    reveal(opentide_semantics::test::on_texts);
-    reveal(opentide_semantics::text::regex_matches);
-    reveal(opentide_semantics::text::read_pattern);
     let x = one(a);
     assert(one(Value::Str(t)) == Value::Str(t));
-    assert(opentide_semantics::text::are_flags(Dialect::Lucene, Seq::empty()));
-    if regex {
-        reveal_strlit("s");
-        assert("s"@.len() == 1);
-        assert(opentide_semantics::text::are_flags(Dialect::Lucene, "s"@)) by {
-            assert forall|i: int| 0 <= i < "s"@.len() implies "s"@[i] == 's' by {
-                assert(i == 0);
-            }
-        }
-    }
     if let Value::Str(s) = x {
-        if regex {
-            let found = regex_matches(Dialect::Lucene, t, "s"@, Case::Exact, Asks::Whole, s);
-            assert(found == regex_matches(
-                Dialect::Lucene,
-                t,
-                Seq::empty(),
-                Case::Exact,
-                Asks::Whole,
-                s,
-            ));
-        }
+        lemma_on_pattern(e, own, p.op, regex, case, s, t);
+        assert(one(Value::Str(s)) == Value::Str(s));
+        assert(finds_by(a, t, regex, case) == finds_by(Value::Str(s), t, regex, case));
     }
 }
 
@@ -560,15 +719,17 @@ proof fn lemma_like_one(
 #[verifier::rlimit(100)]
 pub(super) proof fn lemma_like_test_says(
     w: World,
-    q: Asked,
     p: means::Test,
     regex: bool,
+    case: Case,
     single: bool,
+    negated: bool,
     v: Value,
     patterns: Seq<Text>,
 )
     requires
-        p.case == means::Choice::Set(Case::Exact),
+        !(case is Full),
+        p.case == means::Choice::Set(case),
         p.convert is None,
         p.elements == means::Choice::Set(
             if single {
@@ -578,15 +739,14 @@ pub(super) proof fn lemma_like_test_says(
             },
         ),
         p.matches == means::Choice::Set(Quantor::Any),
-        p.negated == means::Choice::Set(false),
+        p.negated == means::Choice::Set(negated),
         p.missing == means::Choice::Set(Truth::Unknown),
         p.both_missing == p.missing,
         regex ==> p.op == means::Op::Regex(
             means::Choice::Set(Dialect::Lucene),
             "s"@,
             means::Choice::Set(Span::Whole),
-        ) && forall|i: int|
-            0 <= i < patterns.len() ==> meaning::pattern_read(#[trigger] patterns[i], Case::Exact),
+        ) && forall|i: int| 0 <= i < patterns.len() ==> readable(#[trigger] patterns[i], case),
         !regex ==> p.op == means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
         !single ==> !(one(v) is List),
     ensures
@@ -596,7 +756,10 @@ pub(super) proof fn lemma_like_test_says(
             p,
             v,
             patterns.map_values(|t: Text| Value::Str(t)),
-        ) == any(patterns.map_values(|t: Text| meaning::matches_one(q, v, t, regex, Case::Exact))),
+        ) == meaning::negate_if(
+            negated,
+            any(patterns.map_values(|t: Text| finds_by(v, t, regex, case))),
+        ),
 {
     hide(compare);
     reveal(opentide_semantics::test::test);
@@ -613,7 +776,7 @@ pub(super) proof fn lemma_like_test_says(
     let against = compared_with(vs, how);
     assert(against == vs);
     let tested = tested_as(v, how);
-    let ours = patterns.map_values(|t: Text| meaning::matches_one(q, v, t, regex, Case::Exact));
+    let ours = patterns.map_values(|t: Text| finds_by(v, t, regex, case));
     assert forall|i: int| 0 <= i < vs.len() implies compare(
         e,
         own,
@@ -629,9 +792,8 @@ pub(super) proof fn lemma_like_test_says(
             _ => {},
         }
         assert(!(one(tested) is List) || one(tested) == Value::List(Seq::empty()));
-        lemma_like_one(e, own, q, p, regex, tested, patterns[i]);
-        assert(meaning::matches_one(q, tested, patterns[i], regex, Case::Exact)
-            == meaning::matches_one(q, v, patterns[i], regex, Case::Exact));
+        lemma_like_one(e, own, p, regex, case, tested, patterns[i]);
+        assert(finds_by(tested, patterns[i], regex, case) == finds_by(v, patterns[i], regex, case));
     }
     assert forall|f: spec_fn(Value) -> Truth|
         (forall|i: int|
@@ -645,33 +807,47 @@ pub(super) proof fn lemma_like_test_says(
 /// Whether an operator is the test of `LIKE` (`regex` false) or of `RLIKE`, as the
 /// lowering writes it.
 pub(super) open spec fn like_op(op: Op, regex: bool) -> bool {
+    like_op_of(op, regex, Case::Exact)
+}
+
+/// The same in a letter case.
+pub(super) open spec fn like_op_of(op: Op, regex: bool, case: Case) -> bool {
     if regex {
-        op matches Op::Regex(c, d, f, s) && c.formal() == Case::Exact.formal() && d
-            == Dialect::Lucene && f@ == "s"@ && s == Span::Whole
+        op matches Op::Regex(c, d, f, s) && c.formal() == case.formal() && d == Dialect::Lucene
+            && f@ == "s"@ && s == Span::Whole
     } else {
-        op matches Op::Glob(c, wl) && c.formal() == Case::Exact.formal() && wl
-            == Wildcards::StarMark
+        op matches Op::Glob(c, wl) && c.formal() == case.formal() && wl == Wildcards::StarMark
     }
 }
 
 /// What a test of patterns says of the values that its terms are worth.
 pub(super) proof fn lemma_like_tests_say(
     w: World,
-    q: Asked,
     r: Predicate,
+    mid: Predicate,
     first: Predicate,
     of: Term,
     op: Op,
     regex: bool,
+    case: Case,
     values: Seq<Term>,
     single: bool,
+    negated: bool,
     at: Scope,
     v: Value,
     patterns: Seq<Text>,
 )
     requires
-        tests_these(r, first, of, op, values, single),
-        like_op(op, regex),
+        tests_these(mid, first, of, op, values, single),
+        negated ==> put_in(
+            mid.formal(),
+            "negated"@,
+            opentide_semantics::json::Json::Bool(true),
+            r.formal(),
+        ),
+        !negated ==> r.formal() == mid.formal(),
+        like_op_of(op, regex, case),
+        !(case is Full),
         stays_worth(w, of, at, v),
         patterns.len() == values.len(),
         forall|i: int|
@@ -682,14 +858,16 @@ pub(super) proof fn lemma_like_tests_say(
                 Value::Str(patterns[i]),
             ),
         !single ==> !(one(v) is List),
-        regex ==> forall|i: int|
-            0 <= i < patterns.len() ==> meaning::pattern_read(#[trigger] patterns[i], Case::Exact),
+        regex ==> forall|i: int| 0 <= i < patterns.len() ==> readable(#[trigger] patterns[i], case),
     ensures
         stays_truth(
             w,
             r,
             at,
-            any(patterns.map_values(|t: Text| meaning::matches_one(q, v, t, regex, Case::Exact))),
+            meaning::negate_if(
+                negated,
+                any(patterns.map_values(|t: Text| finds_by(v, t, regex, case))),
+            ),
         ),
 {
     reveal_strlit("elements");
@@ -698,7 +876,10 @@ pub(super) proof fn lemma_like_tests_say(
     reveal_strlit("both_missing");
     reveal_strlit("as");
     let vs = patterns.map_values(|t: Text| Value::Str(t));
-    let t = any(patterns.map_values(|t: Text| meaning::matches_one(q, v, t, regex, Case::Exact)));
+    let t = meaning::negate_if(
+        negated,
+        any(patterns.map_values(|t: Text| finds_by(v, t, regex, case))),
+    );
     let listed = each(values);
     let missing = Word::Unknown.formal();
     assert forall|here: Scope| #[trigger] elsewhere(here, at) implies crate::told::exact::may_be(
@@ -710,14 +891,14 @@ pub(super) proof fn lemma_like_tests_say(
         assert forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) implies crate::told::exact::comes_to(w, p, here, only(t)) by {
             lemma_plain_options(first.formal(), of.formal(), op, listed, missing);
-            if single {
+            if single || negated {
                 lemma_test(first.formal(), r.formal(), of.formal(), op, listed, missing, p);
                 Elements::Single.lemma_reads();
             } else {
                 lemma_usual(r.formal(), of.formal(), op, listed, missing, p);
             }
             Word::Unknown.lemma_reads();
-            Case::Exact.lemma_reads();
+            case.lemma_reads();
             let test = p->Test_0;
             assert(worth(w, of, here, v));
             assert(says_term(of.formal(), test.test));
@@ -735,13 +916,13 @@ pub(super) proof fn lemma_like_tests_say(
             }
             crate::told::exact::lemma_test_comes(w, test, here, v, vs);
             if regex {
-                lemma_regex_op(Case::Exact, op, test);
+                lemma_regex_op(case, op, test);
                 Dialect::Lucene.lemma_reads();
                 Span::Whole.lemma_reads();
             } else {
                 Wildcards::StarMark.lemma_reads();
             }
-            lemma_like_test_says(w, q, test, regex, single, v, patterns);
+            lemma_like_test_says(w, test, regex, case, single, negated, v, patterns);
         }
     }
 }
@@ -831,7 +1012,7 @@ proof fn lemma_like_facts(q: Asked, expr: Expr, l: Like, whole: Stands, pats: Se
         expr.says == Says::Like(l),
         !meaning::is_casing(*l.of) || (whole.several && !whole.under_not && meaning::cased_test(
             expr,
-        ) is Some && plain_like(l)),
+        ) is Some && plain_like(l)) || (!cased_open(l) && asks_all(l, pats)),
         read_as(l, pats),
         agrees_like(q, expr),
     ensures
@@ -850,6 +1031,9 @@ proof fn lemma_like_facts(q: Asked, expr: Expr, l: Like, whole: Stands, pats: Se
     lemma_read_as(l, pats);
     if !meaning::is_casing(*l.of) {
         lemma_like_said(q, expr, l, whole);
+    } else if asks_all(l, pats) {
+        lemma_every_says_of(q, expr, l, pats);
+        lemma_uncased_said(q, expr, l, whole);
     } else {
         lemma_like_computed(q, expr, l, whole);
     }
@@ -863,6 +1047,719 @@ proof fn lemma_like_facts(q: Asked, expr: Expr, l: Like, whole: Stands, pats: Se
         )) by {
             assert(meaning::text_literal(l.patterns@[i]) == Some(pats[i]));
         }
+    }
+}
+
+/// Whether the patterns of a `LIKE` are no one plain text and ask only for a value.
+pub(super) open spec fn asks_all(l: Like, pats: Seq<Text>) -> bool {
+    !plain_like(l) && every_of(pats, l.is_regex, pats.len() as nat) == Some(true)
+}
+
+/// Then one of them matches every text.
+proof fn lemma_every_says_of(q: Asked, expr: Expr, l: Like, pats: Seq<Text>)
+    requires
+        expr.says == Says::Like(l),
+        read_as(l, pats),
+        agrees_like(q, expr),
+    ensures
+        every_of(pats, l.is_regex, pats.len() as nat) == Some(true) ==> exists|i: int|
+            0 <= i < pats.len() && meaning::matches_all(#[trigger] pats[i], l.is_regex),
+        every_of(pats, l.is_regex, pats.len() as nat) == Some(false) ==> forall|i: int|
+            0 <= i < pats.len() ==> !meaning::matches_all(#[trigger] pats[i], l.is_regex),
+{
+    if l.is_regex {
+        assert forall|i: int| 0 <= i < pats.len() implies (regex_all(#[trigger] pats[i]) == Some(
+            true,
+        ) ==> meaning::matches_all(pats[i], true)) && (regex_all(pats[i]) == Some(false)
+            ==> meaning::pattern_read(pats[i], Case::Exact) && !meaning::matches_all(
+            pats[i],
+            true,
+        )) by {
+            assert(meaning::text_literal(l.patterns@[i]) == Some(pats[i]));
+        }
+    }
+    lemma_every_says(pats, l.is_regex, pats.len() as nat);
+}
+
+/// What `LIKE` of a casing says before a `NOT` stands on it.
+pub(super) open spec fn uncased_says(q: Asked, l: Like) -> Truth {
+    let texts = meaning::pattern_texts(l);
+    let kept = kept_of(l);
+    if exists|i: int|
+        0 <= i < texts.len() && meaning::matches_all(#[trigger] texts[i], l.is_regex) {
+        meaning::said(there(meaning::value(q, *l.of)))
+    } else if kept.len() == 0 {
+        Truth::False
+    } else {
+        meaning::matches_uncased(q, meaning::uncased(q, *l.of), kept, l.is_regex)
+    }
+}
+
+/// The texts of a list that pass, where two ways to ask agree on each of it.
+proof fn lemma_filter_alike(s: Seq<Text>, f: spec_fn(Text) -> bool, g: spec_fn(Text) -> bool)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> f(#[trigger] s[i]) == g(s[i]),
+    ensures
+        s.filter(f) == s.filter(g),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let head = s.drop_last();
+        assert(s =~= head.push(s.last()));
+        assert forall|i: int| 0 <= i < head.len() implies f(#[trigger] head[i]) == g(head[i]) by {
+            assert(head[i] == s[i]);
+        }
+        lemma_filter_alike(head, f, g);
+        lemma_filter_push(head, s.last(), f);
+        lemma_filter_push(head, s.last(), g);
+        assert(f(s[s.len() - 1]) == g(s[s.len() - 1]));
+    } else {
+        assert(s =~= Seq::<Text>::empty());
+        reveal(Seq::filter);
+    }
+}
+
+/// What passes is of the list.
+proof fn lemma_filter_of(s: Seq<Text>, f: spec_fn(Text) -> bool)
+    ensures
+        forall|i: int|
+            0 <= i < s.filter(f).len() ==> f(#[trigger] s.filter(f)[i]) && exists|j: int|
+                0 <= j < s.len() && s[j] == s.filter(f)[i],
+        (exists|j: int| 0 <= j < s.len() && f(#[trigger] s[j])) ==> s.filter(f).len() > 0,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let head = s.drop_last();
+        let last = s.last();
+        assert(s =~= head.push(last));
+        lemma_filter_of(head, f);
+        lemma_filter_push(head, last, f);
+        let all = s.filter(f);
+        let before = head.filter(f);
+        assert forall|i: int| 0 <= i < all.len() implies f(#[trigger] all[i]) && exists|j: int|
+            0 <= j < s.len() && s[j] == all[i] by {
+            if i < before.len() {
+                assert(all[i] == before[i]);
+                let j = choose|j: int| 0 <= j < head.len() && head[j] == before[i];
+                assert(s[j] == all[i]);
+            } else {
+                assert(all[i] == last);
+                assert(s[s.len() - 1] == all[i]);
+            }
+        }
+        if exists|j: int| 0 <= j < s.len() && f(#[trigger] s[j]) {
+            let j = choose|j: int| 0 <= j < s.len() && f(#[trigger] s[j]);
+            if j < head.len() {
+                assert(f(head[j]));
+            } else {
+                assert(f(last));
+            }
+        }
+    } else {
+        reveal(Seq::filter);
+    }
+}
+
+/// A `LIKE` of a casing whose patterns are no one text is no test of the casing, and says
+/// what its patterns do of the value under the casing, `NOT` before it or not.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_uncased_said(q: Asked, expr: Expr, l: Like, stands: Stands)
+    requires
+        expr.says == Says::Like(l),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        !cased_open(l),
+        meaning::patterns_read(l),
+        agrees_like(q, expr),
+    ensures
+        said_of(q, expr, stands) == meaning::negate_if(l.is_not, uncased_says(q, l)),
+{
+    let texts = meaning::pattern_texts(l);
+    let v = meaning::value(q, *l.of);
+    let x = meaning::uncased(q, *l.of);
+    let casing = *l.of;
+    let plain = uncased_says(q, l);
+    assert(agrees_uncased(q, l));
+    lemma_filter_alike(
+        texts,
+        |p: Text| meaning::unchanged(q, casing, p),
+        |p: Text| in_case_of(p, casing_of(casing, true)),
+    );
+    lemma_uncased_not(q, expr, l, stands);
+    assert(meaning::like_truth(q, l, v, x, false) == plain) by {
+        reveal(meaning::like_truth);
+    }
+}
+
+/// `NOT` before such a `LIKE` is the `not` of it.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_uncased_not(q: Asked, expr: Expr, l: Like, stands: Stands)
+    requires
+        expr.says == Says::Like(l),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        !cased_open(l),
+        meaning::patterns_read(l),
+    ensures
+        said_of(q, expr, stands) == meaning::negate_if(
+            l.is_not,
+            meaning::like_truth(q, l, meaning::value(q, *l.of), meaning::uncased(q, *l.of), false),
+        ),
+{
+    let v = meaning::value(q, *l.of);
+    let x = meaning::uncased(q, *l.of);
+    let plain = meaning::like_truth(q, l, v, x, false);
+    assert forall|negated: bool| #[trigger]
+        meaning::like_truth(q, l, v, x, negated) == meaning::negate_if(negated, plain) by {
+        reveal(meaning::like_truth);
+    }
+    lemma_uncased_no_test(q, expr, l);
+    assert(meaning::like_truth(q, l, v, x, l.is_not) == meaning::negate_if(l.is_not, plain));
+    assert(meaning::holds(q, expr) == meaning::negate_if(l.is_not, plain));
+    if stands.under_not {
+        assert(meaning::negation_truth(q, expr) == meaning::like_truth(q, l, v, x, !l.is_not));
+    } else if stands.choosing {
+        assert(meaning::filtered(q, expr) == meaning::holds(q, expr));
+    }
+}
+
+/// Such a `LIKE` is no test of a casing.
+pub(super) proof fn lemma_uncased_no_test(q: Asked, expr: Expr, l: Like)
+    requires
+        expr.says == Says::Like(l),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        !cased_open(l),
+    ensures
+        meaning::one_test(q, expr) is None,
+        meaning::cased_test(expr) is None,
+        meaning::tested_casing(expr) is None,
+{
+    reveal(meaning::one_test);
+}
+
+/// What the patterns that are in the case ask, where none of them asks for a value alone, is
+/// what the test of the lowering finds.
+#[verifier::spinoff_prover]
+proof fn lemma_uncased_found(q: Asked, l: Like, queried: bool)
+    requires
+        agrees_uncased(q, l),
+        l.is_regex ==> forall|i: int|
+            0 <= i < kept_of(l).len() ==> meaning::pattern_read(
+                #[trigger] kept_of(l)[i],
+                Case::Exact,
+            ),
+    ensures
+        meaning::matches_uncased(q, meaning::uncased(q, *l.of), kept_of(l), l.is_regex)
+            == folds_any(meaning::uncased(q, *l.of), kept_of(l), l.is_regex, queried),
+{
+    let kept = kept_of(l);
+    let x = meaning::uncased(q, *l.of);
+    let ours = kept.map_values(|t: Text| folds_to(x, t, l.is_regex, glob_case(queried)));
+    let theirs = kept.map_values(|t: Text| meaning::matches_folded(q, x, t, l.is_regex));
+    let asked = one(x) matches Value::Str(v) && (meaning::foreign(v) || exists|i: int|
+        0 <= i < kept.len() && meaning::foreign(#[trigger] kept[i]));
+    if !asked && (one(x) is Str ==> l.is_regex || queried) {
+        assert forall|i: int| 0 <= i < kept.len() implies ours[i] == theirs[i] by {
+            if let Value::Str(v) = one(x) {
+                if l.is_regex {
+                    assert(in_lucene(kept[i], true, v) is Some);
+                    assert(meaning::pattern_read(kept[i], Case::Exact));
+                }
+            }
+        }
+        assert(ours =~= theirs);
+    }
+}
+
+/// What `texts` makes of the patterns that `regex_ignoring_case` or `glob_ignoring_case`
+/// says: a test in a letter case that finds what `folds_to` says of the patterns.
+pub(super) open spec fn asks_folded(
+    op: Op,
+    vals: Seq<Val>,
+    kept: Seq<String>,
+    regex: bool,
+    queried: bool,
+) -> bool {
+    exists|made: Seq<String>, case: Case| #[trigger]
+        folds_with(op, vals, made, case) && if regex {
+            !(case is Full) && like_op_of(op, true, case) && finds_alike(kept, made, case)
+        } else {
+            case == glob_case(queried) && like_op_of(op, false, case) && views(made) == views(kept)
+        }
+}
+
+/// Whether a test is given these texts.
+pub(super) open spec fn folds_with(op: Op, vals: Seq<Val>, made: Seq<String>, case: Case) -> bool {
+    &&& vals.len() == made.len()
+    &&& forall|i: int|
+        0 <= i < made.len() ==> gives_constant(
+            #[trigger] vals[i],
+            Constant::Text(made[i]),
+            Ty::Text,
+        )
+}
+
+/// A test of the patterns whatever the letter case finds what `folds_to` says of each.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_folded_test(
+    w: World,
+    at: Scope,
+    v: Value,
+    given: Val,
+    mid: Predicate,
+    r: Predicate,
+    op: Op,
+    vals: Seq<Val>,
+    kept: Seq<String>,
+    regex: bool,
+    queried: bool,
+    negated: bool,
+)
+    requires
+        asks_folded(op, vals, kept, regex, queried),
+        stays_worth(w, given.term, at, v),
+        given.one ==> !(v is List),
+        exists|first: Predicate| #[trigger]
+            tests_these(mid, first, given.term, op, terms_of(vals), single_test(given, vals)),
+        negated ==> put_in(
+            mid.formal(),
+            "negated"@,
+            opentide_semantics::json::Json::Bool(true),
+            r.formal(),
+        ),
+        !negated ==> r.formal() == mid.formal(),
+        regex ==> forall|i: int, s: Text|
+            0 <= i < kept.len() ==> (#[trigger] in_lucene(views(kept)[i], true, s)) is Some,
+    ensures
+        stays_truth(
+            w,
+            r,
+            at,
+            meaning::negate_if(negated, folds_any(v, views(kept), regex, queried)),
+        ),
+{
+    let (made, case) = choose|made: Seq<String>, case: Case| #[trigger]
+        folds_with(op, vals, made, case) && if regex {
+            !(case is Full) && like_op_of(op, true, case) && finds_alike(kept, made, case)
+        } else {
+            case == glob_case(queried) && like_op_of(op, false, case) && views(made) == views(kept)
+        };
+    let texts = views(made);
+    assert(views(kept).len() == kept.len());
+    let single = single_test(given, vals);
+    let first = choose|first: Predicate| #[trigger]
+        tests_these(mid, first, given.term, op, terms_of(vals), single);
+    assert forall|i: int| 0 <= i < terms_of(vals).len() implies stays_worth(
+        w,
+        #[trigger] terms_of(vals)[i],
+        at,
+        Value::Str(texts[i]),
+    ) by {
+        assert(value_in(Constant::Text(made[i])) == Some(Value::Str(made[i]@)));
+    }
+    assert(texts.len() == kept.len()) by {
+        assert(views(made).len() == made.len());
+    }
+    if regex {
+        assert forall|i: int| 0 <= i < texts.len() implies readable(#[trigger] texts[i], case)
+            && finds_by(v, texts[i], true, case) == folds_to(
+            v,
+            views(kept)[i],
+            true,
+            glob_case(queried),
+        ) by {
+            lemma_found_alike(kept, made, case, i);
+        }
+    }
+    assert(texts.map_values(|t: Text| finds_by(v, t, regex, case)) =~= views(kept).map_values(
+        |t: Text| folds_to(v, t, regex, glob_case(queried)),
+    ));
+    if !single {
+        assert(given.one);
+        super::compared_proof::lemma_one_twice(v);
+    }
+    lemma_like_tests_say(
+        w,
+        r,
+        mid,
+        first,
+        given.term,
+        op,
+        regex,
+        case,
+        terms_of(vals),
+        single,
+        negated,
+        at,
+        v,
+        texts,
+    );
+}
+
+/// What `folded` writes of a pattern is read, and has the texts that the pattern has whatever
+/// their case.
+proof fn lemma_found_alike(kept: Seq<String>, made: Seq<String>, case: Case, i: int)
+    requires
+        finds_alike(kept, made, case),
+        !(case is Full),
+        0 <= i < made.len(),
+        forall|s: Text| (#[trigger] in_lucene(kept[i]@, true, s)) is Some,
+    ensures
+        readable(made[i]@, case),
+        forall|s: Text|
+            (in_lucene(kept[i]@, true, s) == Some(true)) == #[trigger] meaning::lucene_matches(
+                made[i]@,
+                case,
+                s,
+            ),
+{
+    assert forall|s: Text|
+        (#[trigger] regex_matches(
+            Dialect::Lucene,
+            made[i]@,
+            Seq::empty(),
+            case,
+            Asks::Whole,
+            s,
+        )) is Some && (in_lucene(kept[i]@, true, s) == Some(true)) == meaning::lucene_matches(
+            made[i]@,
+            case,
+            s,
+        ) by {
+        assert(in_lucene(kept[i]@, true, s) is Some);
+        lemma_flag(made[i]@, case, s);
+    }
+    assert forall|s: Text|
+        (in_lucene(kept[i]@, true, s) == Some(true)) == #[trigger] meaning::lucene_matches(
+            made[i]@,
+            case,
+            s,
+        ) by {
+        assert(regex_matches(
+            Dialect::Lucene,
+            made[i]@,
+            Seq::empty(),
+            case,
+            Asks::Whole,
+            s,
+        ) is Some);
+    }
+}
+
+/// A `LIKE` of a casing none of whose patterns is in the case is false.
+pub(super) proof fn lemma_uncased_none(
+    before: Lower<'_>,
+    expr: Expr,
+    l: Like,
+    whole: Stands,
+    pats: Seq<Text>,
+    lower: bool,
+    r: Predicate,
+)
+    requires
+        expr.says == Says::Like(l),
+        like_ready(expr),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        casing_of(*l.of, lower),
+        read_as(l, pats),
+        forall|i: int| 0 <= i < pats.len() ==> !in_case_of(#[trigger] pats[i], lower),
+        forall|w: World, at: Scope| #[trigger]
+            stays_truth(w, r, at, meaning::negate_if(l.is_not, Truth::False)),
+    ensures
+        truth_of(before, r, expr, whole),
+{
+    hide(said_of);
+    hide(plain_like);
+    hide(cased_open);
+    hide(agrees_like);
+    hide(fits);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
+        fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
+            && !written_only(expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
+        lemma_like_reads(q, whole.choosing, whole, expr, l);
+        lemma_uncased_none_says(q, expr, l, whole, pats, lower);
+        assert(stays_truth(w, r, at, meaning::negate_if(l.is_not, Truth::False)));
+    }
+}
+
+/// What it says.
+#[verifier::spinoff_prover]
+proof fn lemma_uncased_none_says(
+    q: Asked,
+    expr: Expr,
+    l: Like,
+    whole: Stands,
+    pats: Seq<Text>,
+    lower: bool,
+)
+    requires
+        expr.says == Says::Like(l),
+        like_ready(expr),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        casing_of(*l.of, lower),
+        read_as(l, pats),
+        agrees_like(q, expr),
+        forall|i: int| 0 <= i < pats.len() ==> !in_case_of(#[trigger] pats[i], lower),
+    ensures
+        said_of(q, expr, whole) == meaning::negate_if(l.is_not, Truth::False),
+{
+    hide(said_of);
+    lemma_read_as(l, pats);
+    lemma_lower_is(*l.of, lower);
+    lemma_uncased_said(q, expr, l, whole);
+    let f = |p: Text| in_case_of(p, lower);
+    lemma_filter_of(pats, f);
+    assert(agrees_uncased(q, l));
+    assert(kept_of(l) == pats.filter(f));
+    assert(kept_of(l).len() == 0) by {
+        if kept_of(l).len() > 0 {
+            assert(f(pats.filter(f)[0]));
+            let j = choose|j: int| 0 <= j < pats.len() && pats[j] == pats.filter(f)[0];
+            assert(!in_case_of(pats[j], lower));
+        }
+    }
+    assert(uncased_says(q, l) == Truth::False);
+}
+
+/// The two casings are not one.
+pub(super) proof fn lemma_lower_is(of: Expr, lower: bool)
+    requires
+        casing_of(of, lower),
+    ensures
+        casing_of(of, true) == lower,
+{
+    reveal_strlit("to_lower");
+    reveal_strlit("to_upper");
+    assert("to_lower"@[3] != "to_upper"@[3]);
+}
+
+/// Where the patterns that are in the case ask for more than a value or not at all
+/// (`every_text`), so do all of them.
+pub(super) proof fn lemma_kept_every(l: Like, pats: Seq<Text>, lower: bool)
+    requires
+        read_as(l, pats),
+        casing_of(*l.of, lower),
+        !like_open(l),
+        every_of(kept_of(l), l.is_regex, kept_of(l).len() as nat) != Some(false),
+    ensures
+        every_of(pats, l.is_regex, pats.len() as nat) == Some(true),
+{
+    lemma_read_as(l, pats);
+    let kept = kept_of(l);
+    lemma_filter_of(pats, |p: Text| in_case_of(p, casing_of(*l.of, true)));
+    lemma_every_true(kept, l.is_regex, kept.len() as nat);
+    lemma_every_true(pats, l.is_regex, pats.len() as nat);
+    if every_of(kept, l.is_regex, kept.len() as nat) is None {
+        lemma_every_none(kept, l.is_regex, kept.len() as nat);
+        let i = choose|i: int| 0 <= i < kept.len() && regex_all(#[trigger] kept[i]) is None;
+        let j = choose|j: int| 0 <= j < pats.len() && pats[j] == kept[i];
+        assert(meaning::text_literal(l.patterns@[j]) == Some(pats[j]));
+        assert(regex_all(meaning::text_literal(l.patterns@[j])->0) is Some);
+        assert(false);
+    }
+    let i = choose|i: int|
+        0 <= i < kept.len() && asks_a_value(#[trigger] kept[i], l.is_regex) == Some(true);
+    let j = choose|j: int| 0 <= j < pats.len() && pats[j] == kept[i];
+    assert(asks_a_value(pats[j], l.is_regex) == Some(true));
+}
+
+/// One pattern that asks only for a value makes the whole ask that.
+proof fn lemma_every_true(patterns: Seq<Text>, regex: bool, n: nat)
+    ensures
+        (every_of(patterns, regex, n) == Some(true)) == exists|i: int|
+            0 <= i < n && asks_a_value(#[trigger] patterns[i], regex) == Some(true),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_every_true(patterns, regex, m);
+        if asks_a_value(patterns[n - 1], regex) == Some(true) {
+            assert(every_of(patterns, regex, n) == Some(true));
+        }
+        if every_of(patterns, regex, m) == Some(true) {
+            let i = choose|i: int|
+                0 <= i < m && asks_a_value(#[trigger] patterns[i], regex) == Some(true);
+            assert(0 <= i < n && asks_a_value(patterns[i], regex) == Some(true));
+        }
+    }
+}
+
+/// A `LIKE` of a casing whose patterns ask for more than a value says what the test of the
+/// value under the casing does, whatever the letter case.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+pub(super) proof fn lemma_uncased_tested(
+    before: Lower<'_>,
+    expr: Expr,
+    l: Like,
+    whole: Stands,
+    stands: Stands,
+    pats: Seq<Text>,
+    lower: bool,
+    read: Expr,
+    given: Val,
+    kept: Seq<String>,
+    op: Op,
+    vals: Seq<Val>,
+    queried: bool,
+    mid: Predicate,
+    r: Predicate,
+)
+    requires
+        expr.says == Says::Like(l),
+        like_ready(expr),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        casing_of(*l.of, lower),
+        reads_under(*l.of, read),
+        !meaning::is_casing(read),
+        read_as(l, pats),
+        whole.choosing == stands.choosing,
+        whole.several == stands.several,
+        views(kept) == in_the_case_of(pats, lower),
+        exists|i: int| 0 <= i < pats.len() && in_case_of(#[trigger] pats[i], lower),
+        every_of(views(kept), l.is_regex, kept.len()) == Some(false),
+        proved(read) ==> gives_expr(before, given, read, stands),
+        asks_folded(op, vals, kept, l.is_regex, queried),
+        exists|first: Predicate| #[trigger]
+            tests_these(mid, first, given.term, op, terms_of(vals), single_test(given, vals)),
+        l.is_not ==> put_in(
+            mid.formal(),
+            "negated"@,
+            opentide_semantics::json::Json::Bool(true),
+            r.formal(),
+        ),
+        !l.is_not ==> r.formal() == mid.formal(),
+    ensures
+        truth_of(before, r, expr, whole),
+{
+    lemma_like_proved(expr, l);
+    assert(proved(read)) by {
+        assert(everywhere(*l.of, |e: Expr| !super::fits::waits(e)));
+    }
+    lemma_read_as(l, pats);
+    lemma_lower_is(*l.of, lower);
+    assert(kept_of(l) == views(kept));
+    assert(views(kept).len() == kept.len());
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
+        fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
+            && !written_only(expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
+        lemma_side_of_like(q, whole.choosing, whole, expr, l, read);
+        lemma_like_reads(q, whole.choosing, whole, expr, l);
+        lemma_uncased_said(q, expr, l, whole);
+        let x = meaning::value(q, read);
+        assert(meaning::uncased(q, *l.of) == meaning::uncased(q, read));
+        assert(meaning::uncased(q, read) == x);
+        assert(steady(q, stands, read));
+        assert(covered(q, stands.choosing, read));
+        assert(worth_of(before, given, read, stands));
+        assert(stays_worth(w, given.term, at, x));
+        lemma_uncased_tested_says(q, expr, l, pats, lower, queried);
+        lemma_folded_test(w, at, x, given, mid, r, op, vals, kept, l.is_regex, queried, l.is_not);
+    }
+}
+
+/// What such a `LIKE` says is what the patterns in the case find.
+#[verifier::spinoff_prover]
+proof fn lemma_uncased_tested_says(
+    q: Asked,
+    expr: Expr,
+    l: Like,
+    pats: Seq<Text>,
+    lower: bool,
+    queried: bool,
+)
+    requires
+        expr.says == Says::Like(l),
+        like_ready(expr),
+        meaning::is_casing(*l.of),
+        !plain_like(l),
+        casing_of(*l.of, true) == lower,
+        read_as(l, pats),
+        agrees_like(q, expr),
+        exists|i: int| 0 <= i < pats.len() && in_case_of(#[trigger] pats[i], lower),
+        every_of(kept_of(l), l.is_regex, kept_of(l).len() as nat) == Some(false),
+    ensures
+        l.is_regex ==> forall|i: int, s: Text|
+            0 <= i < kept_of(l).len() ==> (#[trigger] in_lucene(kept_of(l)[i], true, s)) is Some,
+        uncased_says(q, l) == folds_any(
+            meaning::uncased(q, *l.of),
+            kept_of(l),
+            l.is_regex,
+            queried,
+        ),
+{
+    let kept = kept_of(l);
+    let n = kept.len();
+    let f = |p: Text| in_case_of(p, lower);
+    lemma_read_as(l, pats);
+    assert(agrees_uncased(q, l));
+    lemma_filter_of(pats, f);
+    assert(n > 0) by {
+        let i = choose|i: int| 0 <= i < pats.len() && in_case_of(#[trigger] pats[i], lower);
+        assert(f(pats[i]));
+    }
+    assert forall|i: int|
+        0 <= i < pats.len() && in_case_of(#[trigger] pats[i], lower) && l.is_regex implies (
+    regex_all(pats[i]) == Some(true) ==> meaning::matches_all(pats[i], true)) && (regex_all(pats[i])
+        == Some(false) ==> meaning::pattern_read(pats[i], Case::Exact) && !meaning::matches_all(
+        pats[i],
+        true,
+    )) by {
+        assert(meaning::text_literal(l.patterns@[i]) == Some(pats[i]));
+    }
+    assert forall|i: int| 0 <= i < n implies l.is_regex ==> (regex_all(#[trigger] kept[i]) == Some(
+        true,
+    ) ==> meaning::matches_all(kept[i], true)) && (regex_all(kept[i]) == Some(false)
+        ==> meaning::pattern_read(kept[i], Case::Exact) && !meaning::matches_all(
+        kept[i],
+        true,
+    )) by {
+        let j = choose|j: int| 0 <= j < pats.len() && pats[j] == kept[i];
+        assert(f(kept[i]));
+        assert(in_case_of(pats[j], lower));
+    }
+    lemma_every_says(kept, l.is_regex, n);
+    assert forall|i: int| 0 <= i < pats.len() implies !meaning::matches_all(
+        #[trigger] pats[i],
+        l.is_regex,
+    ) by {
+        if meaning::matches_all(pats[i], l.is_regex) {
+            assert(in_case_of(pats[i], lower));
+            lemma_filter_has(pats, f, i);
+            let k = choose|k: int| 0 <= k < n && kept[k] == pats[i];
+            assert(!meaning::matches_all(kept[k], l.is_regex));
+        }
+    }
+    lemma_uncased_found(q, l, queried);
+}
+
+/// What passes of a list is among what passes.
+proof fn lemma_filter_has(s: Seq<Text>, f: spec_fn(Text) -> bool, i: int)
+    requires
+        0 <= i < s.len(),
+        f(s[i]),
+    ensures
+        exists|k: int| 0 <= k < s.filter(f).len() && s.filter(f)[k] == s[i],
+    decreases s.len(),
+{
+    let head = s.drop_last();
+    let before = head.filter(f);
+    assert(s =~= head.push(s.last()));
+    lemma_filter_push(head, s.last(), f);
+    if i < head.len() {
+        lemma_filter_has(head, f, i);
+        let k = choose|k: int| 0 <= k < before.len() && before[k] == head[i];
+        assert(s.filter(f)[k] == s[i]);
+    } else {
+        assert(s.filter(f)[before.len() as int] == s[i]);
     }
 }
 
@@ -910,7 +1807,8 @@ pub(super) proof fn lemma_like_value(
         read_as(l, pats),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
-        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
+        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not && plain_like(l))
+            || asks_all(l, pats),
         gives_expr(held, given, *l.of, stands),
         fits(before, q, w, at),
         covered(q, whole.choosing, expr),
@@ -954,7 +1852,8 @@ pub(super) proof fn lemma_like_present(
     every: Option<bool>,
 )
     requires
-        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
+        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not && plain_like(l))
+            || asks_all(l, pats),
         keeps(before, held),
         expr.says == Says::Like(l),
         like_ready(expr),
@@ -1011,7 +1910,7 @@ pub(super) proof fn lemma_like_tested(
     every: Option<bool>,
 )
     requires
-        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
+        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not && plain_like(l)),
         keeps(before, held),
         expr.says == Says::Like(l),
         like_ready(expr),
@@ -1076,16 +1975,32 @@ pub(super) proof fn lemma_like_tested(
     if !single_test(given, vals) {
         assert(given.one);
     }
+    assert forall|i: int| 0 <= i < pats.len() implies finds_by(
+        v,
+        #[trigger] pats[i],
+        l.is_regex,
+        Case::Exact,
+    ) == meaning::matches_one(q, v, pats[i], l.is_regex, Case::Exact) && (l.is_regex ==> readable(
+        pats[i],
+        Case::Exact,
+    )) by {
+        lemma_finds_exact(q, v, pats[i], l.is_regex);
+    }
+    assert(pats.map_values(|t: Text| finds_by(v, t, l.is_regex, Case::Exact)) =~= pats.map_values(
+        |t: Text| meaning::matches_one(q, v, t, l.is_regex, Case::Exact),
+    ));
     lemma_like_tests_say(
         w,
-        q,
+        made,
         made,
         first,
         given.term,
         asked_for,
         l.is_regex,
+        Case::Exact,
         terms_of(vals),
         single_test(given, vals),
+        false,
         at,
         v,
         pats,
@@ -1108,7 +2023,8 @@ pub(super) proof fn lemma_like_present_all(
     every: Option<bool>,
 )
     requires
-        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
+        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not && plain_like(l))
+            || asks_all(l, pats),
         keeps(before, held),
         expr.says == Says::Like(l),
         like_ready(expr),
@@ -1171,7 +2087,7 @@ pub(super) proof fn lemma_like_tested_all(
     every: Option<bool>,
 )
     requires
-        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
+        !meaning::is_casing(*l.of) || (whole.several && !whole.under_not && plain_like(l)),
         keeps(before, held),
         expr.says == Says::Like(l),
         like_ready(expr),

@@ -7,7 +7,8 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Pipeline, Says, Stats};
 
-use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by, some_of_it};
+use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by};
+use super::sorted::end;
 use super::stats_made::{is_computed, is_name_or_constant};
 use super::stats_whole::keyed;
 use super::value::{Ty, Val, stored};
@@ -31,7 +32,7 @@ struct Grouped {
 }
 
 /// Why a field of `STATS` whose name another one takes is left out.
-const REPLACED: &str = "another field of the same name is the column";
+pub(super) const REPLACED: &str = "another field of the same name is the column";
 
 impl Lower<'_> {
     /// Its keys, aggregates and outputs; `None` where a part does not read.
@@ -236,11 +237,6 @@ impl Lower<'_> {
                 let plain = self.made(agg, each);
                 Val::one(self.or_by_rank(plain, &rank, function, args, stands), ty)
             }
-            "values" => Val {
-                term: self.made(Agg::Set(term), |of| each(of).with("empty", "missing")),
-                ty,
-                one: false,
-            },
             "top" => {
                 let count = args.get(1).and_then(|n| self.value(n, stands).int());
                 let count = count.and_then(|n| u32::try_from(n).ok());
@@ -621,16 +617,6 @@ impl Lower<'_> {
         let unknown = Predicate::all(vec![more("nulls"), Predicate::literal(Truth::Unknown)]);
         Predicate::all(vec![more("rows"), Predicate::some_of(vec![is, unknown])])
     }
-}
-
-/// The least of the values of a sort key, or the greatest.
-pub fn end(of: Val, greatest: bool) -> Term {
-    if of.one {
-        return of.term;
-    }
-    let at = Term::constant(Constant::Int(if greatest { -1 } else { 0 }));
-    let sorted = some_of_it(Term::call("list_sort", vec![of.term]), of.ty).term;
-    Term::call("get", vec![sorted, at])
 }
 
 /// The aggregates under the names the query gives them, where each output is one

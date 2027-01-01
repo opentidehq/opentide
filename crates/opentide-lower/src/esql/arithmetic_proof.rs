@@ -3254,6 +3254,53 @@ proof fn lemma_over_question(
     assert(stays_worth(w, r.term, at, v));
 }
 
+/// The types of a step of a chain that divides.
+#[verifier::spinoff_prover]
+proof fn lemma_over_types(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    e: Expr,
+    m: int,
+    next: Expr,
+    stands: Stands,
+)
+    requires
+        chain_step(e, m, Sign::Over, next),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        l.aggs is None,
+        typed(cols_of(l.env), e),
+    ensures
+        lowered_sum(left.ty, rv.ty) == meaning::chain_type(cols_of(l.env), e, (m + 1) as nat),
+        shaped(cols_of(l.env), rv, next),
+        !written_only(next),
+        left.ty == meaning::chain_type(cols_of(l.env), e, m as nat),
+        meaning::chain_type(cols_of(l.env), e, (m + 1) as nat) == meaning::joined_type(
+            meaning::chain_type(cols_of(l.env), e, m as nat),
+            meaning::type_of(cols_of(l.env), next),
+        ),
+{
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    reveal_with_fuel(everywhere, 2);
+    assert(agrees_chain_types(cols, e));
+    assert(typed(cols, next));
+    assert(agrees_read(e));
+    assert(!written_only(next));
+    assert(shaped(cols, rv, next));
+    let (sign0, next0) = step_at(rest, m);
+    assert(sign0 == Sign::Over && next0 == next);
+    assert(left.ty == meaning::chain_type(cols, e, m as nat));
+    assert(meaning::chain_type(cols, e, (m + 1) as nat) == meaning::joined_type(
+        meaning::chain_type(cols, e, m as nat),
+        meaning::type_of(cols, next),
+    ));
+}
+
 /// The same of one step of a chain.
 #[verifier::spinoff_prover]
 proof fn lemma_over_chain(
@@ -3278,25 +3325,8 @@ proof fn lemma_over_chain(
     ensures
         gives_chain(l, r, e, m + 1, stands),
 {
-    let cols = cols_of(l.env);
-    let (first, rest) = match e.says {
-        Says::Chain(f, rr) => (*f, rr@),
-        _ => arbitrary(),
-    };
-    if l.aggs is None && typed(cols, e) {
-        reveal_with_fuel(everywhere, 2);
-        assert(agrees_chain_types(cols, e));
-        assert(typed(cols, next));
-        assert(agrees_read(e));
-        assert(!written_only(next));
-        assert(shaped(cols, rv, next));
-        let (sign0, next0) = step_at(rest, m);
-        assert(sign0 == Sign::Over && next0 == next);
-        assert(left.ty == meaning::chain_type(cols, e, m as nat));
-        assert(meaning::chain_type(cols, e, (m + 1) as nat) == meaning::joined_type(
-            meaning::chain_type(cols, e, m as nat),
-            meaning::type_of(cols, next),
-        ));
+    if l.aggs is None && typed(cols_of(l.env), e) {
+        lemma_over_types(l, left, rv, e, m, next, stands);
     }
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))]

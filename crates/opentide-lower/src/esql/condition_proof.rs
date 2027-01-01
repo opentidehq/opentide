@@ -14,7 +14,7 @@ use opentide_semantics::truth::{Truth, all, any, not};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
-use super::call_proof::lemma_call_not_null;
+use super::call_proof::{lemma_call_not_null, lemma_cast_missing, lemma_cast_type};
 use super::expr::{Lower, Stands};
 use super::fits::{
     asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
@@ -900,9 +900,11 @@ proof fn lemma_proved_kind(of: Expr)
                 )
         },
         of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c),
-        !(of.says is Cast),
+        of.says matches Says::Cast(x, to) ==> proved(*x) && super::fits_call::cast_converts(to@),
         of.says matches Says::Like(l) ==> {
-            &&& !meaning::is_casing(*l.of)
+            &&& meaning::is_casing(*l.of) ==> !super::like_proof::plain_like(l)
+                && !super::like_proof::cased_open(l)
+            &&& meaning::tested_casing(of) is None
             &&& meaning::patterns_read(l)
             &&& !meaning::row_free(*l.of)
         },
@@ -911,6 +913,11 @@ proof fn lemma_proved_kind(of: Expr)
 {
     reveal_with_fuel(super::fits::everywhere, 2);
     assert(!super::fits::waits(of));
+    if let Says::Like(l) = of.says {
+        if meaning::is_casing(*l.of) {
+            super::like_proof::lemma_uncased_no_test(arbitrary(), of, l);
+        }
+    }
 }
 
 /// An `IN` with no part that waits is of no casing, and lists none.
@@ -989,7 +996,13 @@ proof fn lemma_no_test(q: Asked, of: Expr)
             }
             lemma_no_test_parts(q, of, parts@);
         },
-        Says::Like(_) | Says::In(..) => {
+        Says::Like(l) => {
+            if meaning::is_casing(*l.of) {
+                super::like_proof::lemma_uncased_no_test(q, of, l);
+            }
+            reveal(meaning::one_test);
+        },
+        Says::In(..) => {
             reveal(meaning::one_test);
         },
         Says::Compare(op, left, right) => {
@@ -1422,8 +1435,13 @@ proof fn lemma_negation_plain(q: Asked, of: Expr)
     if let Says::Like(like) = of.says {
         let under = Stands { choosing: false, several: false, under_not: true };
         let plain = Stands { choosing: false, several: false, under_not: false };
-        super::like_proof::lemma_like_said(q, of, like, under);
-        super::like_proof::lemma_like_said(q, of, like, plain);
+        if meaning::is_casing(*like.of) {
+            super::like_proof::lemma_uncased_not(q, of, like, under);
+            super::like_proof::lemma_uncased_not(q, of, like, plain);
+        } else {
+            super::like_proof::lemma_like_said(q, of, like, under);
+            super::like_proof::lemma_like_said(q, of, like, plain);
+        }
         assert(meaning::negation_truth(q, of) == not(meaning::holds(q, of)));
     }
     if of.says is Compare {
@@ -1667,9 +1685,40 @@ proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
             assert(!meaning::row_free(*like.of));
             assert(false);
         },
+        Says::Cast(x, _) => {
+            lemma_constant_cast(q, choosing, of, *x);
+        },
         _ => {
             assert(!(meaning::type_of(q.cols, of) is Null));
         },
+    }
+}
+
+/// The same of a cast.
+#[verifier::spinoff_prover]
+proof fn lemma_constant_cast(q: Asked, choosing: bool, of: Expr, x: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        meaning::row_free(of),
+        of.says matches Says::Cast(y, _) && *y == x,
+    ensures
+        !(meaning::type_of(q.cols, of) is Null),
+        meaning::null_for_all(q, x) ==> meaning::value(q, of) is Missing,
+    decreases of, 1nat,
+{
+    lemma_proved_kind(of);
+    assert(covered(q, choosing, x) && super::fits_call::agrees_rows(q, of)) by {
+        reveal_with_fuel(super::fits::everywhere, 1);
+    }
+    let to = match of.says {
+        Says::Cast(_, to) => to@,
+        _ => arbitrary(),
+    };
+    lemma_cast_type(to, meaning::type_of(q.cols, x));
+    lemma_constant(q, choosing, x);
+    if meaning::null_for_all(q, x) {
+        lemma_cast_missing(q, of, x);
     }
 }
 
@@ -1893,6 +1942,7 @@ proof fn lemma_constant_all(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_constant_any(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>)
     requires
         proved(of),
@@ -1906,6 +1956,7 @@ proof fn lemma_constant_any(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>
         meaning::filtered(q, of) == meaning::holds(q, of),
     decreases of, 1nat,
 {
+    hide(meaning::is_casing);
     hide(meaning::value);
     assert(super::fits::parts_of(of) == parts);
     lemma_constant_parts(q, choosing, of, parts);
@@ -3279,6 +3330,7 @@ proof fn lemma_and_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_and_where(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::All(list) && list@ == parts,
@@ -3397,6 +3449,7 @@ proof fn lemma_or_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_or_where(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
@@ -3405,6 +3458,7 @@ proof fn lemma_or_where(q: Asked, of: Expr, parts: Seq<Expr>)
     ensures
         meaning::filtered(q, of) == joined_truth(q, of, false, true),
 {
+    hide(meaning::is_casing);
     hide(meaning::value);
     hide(meaning::holds);
     lemma_covered_whole(q, true, of);

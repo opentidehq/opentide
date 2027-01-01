@@ -850,6 +850,18 @@ pub open spec fn parse_zone(q: Asked, args: Seq<(Text, Arg)>) -> Option<Option<T
     }
 }
 
+/// Whether a format has a year, and with a day also its month: a day of no month is
+/// no date, and no page says what the vendor makes of it.
+pub open spec fn dates(f: Text) -> bool {
+    &&& has_piece(f, Piece::Year)
+    &&& has_piece(f, Piece::Day { short: true }) || has_piece(f, Piece::Day { short: false }) ==> {
+        ||| has_piece(f, Piece::Month { short: true })
+        ||| has_piece(f, Piece::Month { short: false })
+        ||| has_piece(f, Piece::MonthName { short: true })
+        ||| has_piece(f, Piece::MonthName { short: false })
+    }
+}
+
 /// `parseTimestamp()` of a value by a pattern of Java's: a year is needed, "a
 /// pattern with another letter or without a year … the vendor guesses"
 /// (`parseTimestamp`). An offset in the pattern with a `timezone` beside it has
@@ -860,7 +872,7 @@ pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: 
     match java_formats(format) {
         None => None,
         Some(formats) => if !(forall|i: int|
-            0 <= i < formats.len() ==> has_piece(#[trigger] formats[i], Piece::Year)) {
+            0 <= i < formats.len() ==> dates(#[trigger] formats[i])) {
             None
         } else {
             let offsets = exists|i: int|
@@ -911,6 +923,11 @@ pub open spec fn stamp_read_at(query: Text, i: int) -> bool {
     ||| stands_at(small, i, "time:"@) && !stands_at(small, i + 5, "dayofmonth"@)
 }
 
+/// This looks at the query's text alone. A saved search that the query calls has a
+/// text of its own (`saved_search`, `stages/read/saved.rs`), but nothing says that
+/// the texts that the lowering looked at are all of them, so a meaning that named
+/// them could not be proved of the module. A query whose saved search alone reads the
+/// two fields gets the box, though a value is said here.
 pub open spec fn reads_stamps(query: Text) -> bool {
     exists|i: int| #[trigger] stamp_read_at(query, i)
 }

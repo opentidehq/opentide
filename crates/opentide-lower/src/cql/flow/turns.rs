@@ -138,13 +138,16 @@ pub proof fn lemma_turns_map(
         forall|w: World, here: Scope, k: int|
             has_plans(w, names) && good(ground(w), here.row) && 0 <= k < of.len()
                 ==> #[trigger] worth(w, of[k].1, here, values(ground(w), here.row)[k]),
-        forall|g: Ground, a: Record, b: Record, new: Record|
-            #![trigger turns(g, a, b), is_behind(b, new, of, values(g, b), None, Seq::empty())]
-            turns(g, a, b) && is_behind(b, new, of, values(g, b), None, Seq::empty()) ==> more(
-                g,
-                a,
+        forall|w: World, a: Record, b: Record, new: Record|
+            #![trigger turns(ground(w), a, b), is_behind(b, new, of, values(ground(w), b), None, Seq::empty())]
+            has_plans(w, names) && turns(ground(w), a, b) && is_behind(
+                b,
                 new,
-            ),
+                of,
+                values(ground(w), b),
+                None,
+                Seq::empty(),
+            ) ==> more(ground(w), a, new),
     ensures
         turns_from(j, start, names, more),
 {

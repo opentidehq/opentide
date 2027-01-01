@@ -1,0 +1,1148 @@
+//! The lines of `events` that are no definition, sorted by where they are tested.
+//!
+//! What is proved ([`is_sorted`]): once `Lowering::definitions` has said which lines it used,
+//! `Lowering::sort_lines` gives each other line one place and no two ([`Place`]): it is a filter of
+//! the inputs that it is said of, a key of the join of the two inputs that its sides read, or a
+//! condition of the joins; every filter, key and condition is of such a line, in the order of
+//! the lines; a filter holds where its line does, and the terms of a key are worth the two
+//! sides of its line. So a choice of events meets all those lines exactly where it meets the
+//! filters, the keys and the conditions ([`lemma_all_met`]). The terms of a key are what
+//! `linked::sides_told` asks of the keys of a join ([`lemma_sides_told`]).
+//!
+//! Not proved: which inputs a line reads and is said of (`Lowering::goes_to`), so that it is
+//! filtered on an input at all, and what `definitions` does with the others.
+
+use std::collections::BTreeSet;
+
+use opentide_yaral::reading::{Kind, Part, Sign};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::boxes::lemma_grows_on;
+use super::compare::grouped_fields;
+#[cfg(verus_keep_ghost)]
+use super::expr::{
+    covered, covered_truth, gives_truth, gives_value, lemma_same_ready, lemma_same_test_ready,
+    lemma_still, ready, test_ready,
+};
+#[cfg(verus_keep_ghost)]
+use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::linked::{Chained, Said, input_at, shows, sides_told};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::events::Bound;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{holds, value_in as meant};
+use super::query::{Conjunct, Events, Pair};
+use super::{Ctx, Lowering, walk};
+use crate::form::Predicate;
+#[cfg(verus_keep_ghost)]
+use crate::form::{Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::dressed;
+#[cfg(verus_keep_ghost)]
+use crate::told::{true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Tuple};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+
+/// Where a line is said to go: what it reads, what it needs, and the inputs whose filter it is.
+#[verus_verify]
+struct Placed {
+    reads: BTreeSet<usize>,
+    needs: Vec<BTreeSet<usize>>,
+    /// Of one input, or of each that has all the variables, unless others have them together too.
+    on: Vec<usize>,
+    /// Whether it is a filter of those.
+    below: bool,
+}
+
+verus! {
+
+/// Where a line is tested.
+#[cfg(verus_keep_ghost)]
+pub(super) enum Place {
+    /// It was a definition.
+    Used,
+    /// It is a filter of these inputs, made on the first of them.
+    Below(Seq<usize>),
+    /// It is a key of a join.
+    Key,
+    /// It is a condition of the joins.
+    Where,
+}
+
+/// The lines that the filters of each input, the keys and the conditions are of, by their number.
+#[cfg(verus_keep_ghost)]
+#[verifier::ext_equal]
+pub(super) struct Sorting {
+    pub(super) places: Seq<Place>,
+    pub(super) filters: Seq<Seq<int>>,
+    pub(super) pairs: Seq<int>,
+    pub(super) wheres: Seq<int>,
+}
+
+/// How often an input is among the first `n` of some.
+pub(super) open spec fn times(on: Seq<usize>, k: int, n: int) -> nat
+    decreases n,
+{
+    if n <= 0 {
+        0
+    } else {
+        times(on, k, n - 1) + if on[n - 1] == k {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// An input is among some where it is there once or more.
+proof fn lemma_times(on: Seq<usize>, k: int, n: int)
+    requires
+        0 <= n <= on.len(),
+    ensures
+        times(on, k, n) > 0 <==> exists|m: int| 0 <= m < n && #[trigger] on[m] == k,
+    decreases n,
+{
+    if n > 0 {
+        lemma_times(on, k, n - 1);
+        if times(on, k, n) > 0 && times(on, k, n - 1) == 0 {
+            assert(on[n - 1] == k);
+        }
+    }
+}
+
+/// Whether some numbers of lines are those of the lines that `place` says, in their order.
+pub(super) open spec fn just_those(js: Seq<int>, n: int, place: spec_fn(int) -> bool) -> bool {
+    &&& forall|g: int| 0 <= g < js.len() ==> 0 <= #[trigger] js[g] < n && place(js[g])
+    &&& forall|g: int, h: int| 0 <= g < h < js.len() ==> #[trigger] js[g] <= #[trigger] js[h]
+    &&& forall|i: int| 0 <= i < n && #[trigger] place(i) ==> js.contains(i)
+}
+
+/// Whether a line is a filter of an input.
+pub(super) open spec fn filters_on(places: Seq<Place>, k: int) -> spec_fn(int) -> bool {
+    |i: int| places[i] is Below && among(places[i]->Below_0, k)
+}
+
+/// Whether an input is one of some.
+pub(super) open spec fn among(on: Seq<usize>, k: int) -> bool {
+    exists|m: int| 0 <= m < on.len() && #[trigger] on[m] == k
+}
+
+/// Whether the terms of a key are worth the two sides of a line, an equality.
+pub(super) open spec fn pair_told(was: Lowering, is: Lowering, pair: Pair, part: Part) -> bool {
+    part.is matches Kind::Compare(left, _, right, _) && gives_value(
+        was,
+        is,
+        pair.terms.0,
+        *left,
+        Ctx::Above,
+        0,
+    ) && gives_value(was, is, pair.terms.1, *right, Ctx::Above, 0)
+}
+
+/// Whether a line is an equality of two sides, by the letter case of both.
+pub(super) open spec fn equates(part: Part) -> bool {
+    part.is matches Kind::Compare(_, sign, _, nocase) && sign is Eq && !nocase
+}
+
+/// Whether a line is of a kind that is proved, and so are its sides where it is an equality.
+pub(super) open spec fn line_covered(part: Part) -> bool {
+    covered_truth(part, 0) && (equates(part) ==> (part.is matches Kind::Compare(left, _, right, _)
+        && covered(*left, 0) && covered(*right, 0)))
+}
+
+/// Whether each line that is no definition is.
+pub(super) open spec fn lines_covered(l: Lowering, lines: Seq<&Part>, used: Seq<bool>) -> bool {
+    proved_in(l) && forall|i: int|
+        0 <= i < lines.len() && i < used.len() && !used[i] ==> line_covered(*#[trigger] lines[i])
+}
+
+/// Whether the first `n` lines are sorted into what was there and more.
+pub(super) open spec fn sorts(
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    n: int,
+    had: Events,
+    now: Events,
+    by: Sorting,
+) -> bool {
+    &&& by.places.len() == n
+    &&& forall|i: int| 0 <= i < n ==> (#[trigger] by.places[i] is Used) == used[i]
+    &&& now.bound == had.bound
+    &&& now.filters@.len() == had.filters@.len() && by.filters.len() == had.filters@.len()
+    &&& forall|k: int|
+        #![trigger by.filters[k]]
+        #![trigger now.filters@[k]]
+        0 <= k < by.filters.len() ==> just_those(by.filters[k], n, filters_on(by.places, k))
+            && now.filters@[k]@.len() == had.filters@[k]@.len() + by.filters[k].len()
+            && had.filters@[k]@.is_prefix_of(now.filters@[k]@)
+    &&& just_those(by.pairs, n, |i: int| by.places[i] is Key)
+    &&& now.pairs@.len() == had.pairs@.len() + by.pairs.len()
+    &&& had.pairs@.is_prefix_of(now.pairs@)
+    &&& forall|g: int|
+        0 <= g < by.pairs.len() ==> equates(*lines[#[trigger] by.pairs[g]])
+            && now.pairs@[had.pairs@.len() + g].left != now.pairs@[had.pairs@.len() + g].right
+    &&& just_those(by.wheres, n, |i: int| by.places[i] is Where)
+    &&& now.wheres@.len() == had.wheres@.len() + by.wheres.len()
+    &&& had.wheres@.is_prefix_of(now.wheres@)
+    &&& forall|g: int|
+        0 <= g < by.wheres.len() ==> now.wheres@[had.wheres@.len() + g].part
+            == lines[#[trigger] by.wheres[g]]
+}
+
+/// Whether what the lines were sorted into says what they do, in a lowering that has grown.
+pub(super) open spec fn sorted_told(
+    was: Lowering,
+    is: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    by: Sorting,
+) -> bool {
+    &&& grows(was, is)
+    &&& forall|k: int, g: int|
+        #![trigger by.filters[k][g]]
+        0 <= k < by.filters.len() && 0 <= g < by.filters[k].len() ==> gives_truth(
+            was,
+            is,
+            now.filters@[k]@[had.filters@[k]@.len() + g],
+            *lines[by.filters[k][g]],
+            Ctx::Below(by.places[by.filters[k][g]]->Below_0[0]),
+            0,
+        )
+    &&& forall|g: int|
+        0 <= g < by.pairs.len() ==> pair_told(
+            was,
+            is,
+            now.pairs@[had.pairs@.len() + g],
+            *lines[#[trigger] by.pairs[g]],
+        )
+}
+
+/// Whether the lines are sorted, each that is no definition into one place, and what they were
+/// sorted into says what they do.
+pub(super) open spec fn is_sorted(
+    was: Lowering,
+    is: Lowering,
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    had: Events,
+    now: Events,
+) -> bool {
+    exists|by: Sorting| #[trigger]
+        sorts(lines, used, lines.len() as int, had, now, by) && (lines_covered(was, lines, used)
+            ==> sorted_told(was, is, lines, had, now, by))
+}
+
+/// All lines that are no definition hold exactly where those do that the filters, the keys and
+/// the conditions are of, if each filter has an input to stand on.
+pub(super) proof fn lemma_all_met(
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    had: Events,
+    now: Events,
+    by: Sorting,
+    hold: spec_fn(int) -> bool,
+)
+    requires
+        sorts(lines, used, lines.len() as int, had, now, by),
+        forall|i: int|
+            0 <= i < lines.len() ==> (#[trigger] by.places[i] matches Place::Below(on) ==> on.len()
+                > 0 && on[0] < had.filters@.len()),
+    ensures
+        (forall|i: int| 0 <= i < lines.len() && !used[i] ==> #[trigger] hold(i)) <==> {
+            &&& forall|k: int, g: int|
+                0 <= k < by.filters.len() && 0 <= g < by.filters[k].len() ==> hold(
+                    #[trigger] by.filters[k][g],
+                )
+            &&& forall|g: int| 0 <= g < by.pairs.len() ==> hold(#[trigger] by.pairs[g])
+            &&& forall|g: int| 0 <= g < by.wheres.len() ==> hold(#[trigger] by.wheres[g])
+        },
+{
+    let n = lines.len() as int;
+    let key = |i: int| by.places[i] is Key;
+    let other = |i: int| by.places[i] is Where;
+    if forall|i: int| 0 <= i < n && !used[i] ==> #[trigger] hold(i) {
+        assert forall|k: int, g: int|
+            0 <= k < by.filters.len() && 0 <= g < by.filters[k].len() implies hold(
+            #[trigger] by.filters[k][g],
+        ) by {
+            let i = by.filters[k][g];
+            assert(filters_on(by.places, k)(i));
+            assert(!(by.places[i] is Used));
+        }
+        assert forall|g: int| 0 <= g < by.pairs.len() implies hold(#[trigger] by.pairs[g]) by {
+            assert(key(by.pairs[g]));
+            assert(!(by.places[by.pairs[g]] is Used));
+        }
+        assert forall|g: int| 0 <= g < by.wheres.len() implies hold(#[trigger] by.wheres[g]) by {
+            assert(other(by.wheres[g]));
+            assert(!(by.places[by.wheres[g]] is Used));
+        }
+    }
+    if (forall|k: int, g: int|
+        0 <= k < by.filters.len() && 0 <= g < by.filters[k].len() ==> hold(
+            #[trigger] by.filters[k][g],
+        )) && (forall|g: int| 0 <= g < by.pairs.len() ==> hold(#[trigger] by.pairs[g])) && (forall|
+        g: int,
+    |
+        0 <= g < by.wheres.len() ==> hold(#[trigger] by.wheres[g])) {
+        assert forall|i: int| 0 <= i < n && !used[i] implies #[trigger] hold(i) by {
+            match by.places[i] {
+                Place::Used => {},
+                Place::Below(on) => {
+                    let k = on[0] as int;
+                    assert(on[0] == k);
+                    assert(among(on, k));
+                    assert(filters_on(by.places, k)(i));
+                    assert(by.filters[k].contains(i));
+                    let g = choose|g: int| 0 <= g < by.filters[k].len() && by.filters[k][g] == i;
+                    assert(hold(by.filters[k][g]));
+                },
+                Place::Key => {
+                    assert(key(i));
+                    let g = choose|g: int| 0 <= g < by.pairs.len() && by.pairs[g] == i;
+                    assert(hold(by.pairs[g]));
+                },
+                Place::Where => {
+                    assert(other(i));
+                    let g = choose|g: int| 0 <= g < by.wheres.len() && by.wheres[g] == i;
+                    assert(hold(by.wheres[g]));
+                },
+            }
+        }
+    }
+}
+
+/// A test is still one of its line when more is read, and when it was made of a state after
+/// another.
+proof fn lemma_truth_later(
+    was: Lowering,
+    from: Lowering,
+    to: Lowering,
+    is: Lowering,
+    r: Predicate,
+    more: Predicate,
+    part: Part,
+    ctx: Ctx,
+)
+    requires
+        proved_in(from),
+        gives_truth(from, to, r, part, ctx, 0),
+        more.formal() == r.formal(),
+        grows(was, from),
+        grows(to, is),
+    ensures
+        gives_truth(was, is, more, part, ctx, 0),
+{
+    lemma_grows_on(was, from, to);
+    lemma_grows_on(was, to, is);
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), holds(q, part, 0)]
+        fits(is, ctx, q, w, s) && test_ready(was, ctx, q, part, 0) implies true_when(
+        w,
+        more,
+        s,
+        holds(q, part, 0),
+    ) by {
+        lemma_fits_fewer(to, is, ctx, q, w, s);
+        lemma_same_test_ready(was, from, ctx, q, part, 0);
+        assert(true_when(w, r, s, holds(q, part, 0)));
+    }
+}
+
+/// The same of a term.
+proof fn lemma_value_later(
+    was: Lowering,
+    from: Lowering,
+    to: Lowering,
+    is: Lowering,
+    r: Term,
+    more: Term,
+    part: Part,
+    ctx: Ctx,
+)
+    requires
+        proved_in(from),
+        gives_value(from, to, r, part, ctx, 0),
+        dressed(more.formal(), r.formal()) || more == r,
+        crate::made::plainly(more.formal()),
+        grows(was, from),
+        grows(to, is),
+    ensures
+        gives_value(was, is, more, part, ctx, 0),
+{
+    lemma_grows_on(was, from, to);
+    lemma_grows_on(was, to, is);
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, 0, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, 0) implies worth(
+        w,
+        more,
+        s,
+        meant(q, part, 0, None),
+    ) by {
+        lemma_fits_fewer(to, is, ctx, q, w, s);
+        lemma_same_ready(was, from, ctx, q, part, 0);
+        assert(worth(w, r, s, meant(q, part, 0, None)));
+        if more != r {
+            super::expr::lemma_placed_worth(w, more, r, s, meant(q, part, 0, None));
+        }
+    }
+}
+
+/// What the lines before were sorted into still says what they do.
+proof fn lemma_told_later(
+    was: Lowering,
+    to: Lowering,
+    is: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    by: Sorting,
+)
+    requires
+        proved_in(was),
+        sorted_told(was, to, lines, had, now, by),
+        grows(to, is),
+    ensures
+        sorted_told(was, is, lines, had, now, by),
+{
+    lemma_still(was);
+    lemma_grows_on(was, to, is);
+    assert forall|k: int, g: int|
+        #![trigger by.filters[k][g]]
+        0 <= k < by.filters.len() && 0 <= g < by.filters[k].len() implies gives_truth(
+        was,
+        is,
+        now.filters@[k]@[had.filters@[k]@.len() + g],
+        *lines[by.filters[k][g]],
+        Ctx::Below(by.places[by.filters[k][g]]->Below_0[0]),
+        0,
+    ) by {
+        let f = now.filters@[k]@[had.filters@[k]@.len() + g];
+        lemma_truth_later(
+            was,
+            was,
+            to,
+            is,
+            f,
+            f,
+            *lines[by.filters[k][g]],
+            Ctx::Below(by.places[by.filters[k][g]]->Below_0[0]),
+        );
+    }
+    assert forall|g: int| 0 <= g < by.pairs.len() implies pair_told(
+        was,
+        is,
+        now.pairs@[had.pairs@.len() + g],
+        *lines[#[trigger] by.pairs[g]],
+    ) by {
+        let pair = now.pairs@[had.pairs@.len() + g];
+        if let Kind::Compare(left, _, right, _) = lines[by.pairs[g]].is {
+            lemma_value_later(was, was, to, is, pair.terms.0, pair.terms.0, *left, Ctx::Above);
+            lemma_value_later(was, was, to, is, pair.terms.1, pair.terms.1, *right, Ctx::Above);
+        }
+    }
+}
+
+/// One line more, which goes to none of some numbers of lines.
+proof fn lemma_none_more(js: Seq<int>, n: int, a: spec_fn(int) -> bool, b: spec_fn(int) -> bool)
+    requires
+        just_those(js, n, a),
+        forall|i: int| 0 <= i < n ==> #[trigger] b(i) == a(i),
+        !b(n),
+    ensures
+        just_those(js, n + 1, b),
+{
+    assert forall|i: int| 0 <= i < n + 1 && #[trigger] b(i) implies js.contains(i) by {
+        assert(a(i));
+    }
+}
+
+/// One line more, which goes to them, once or more.
+proof fn lemma_some_more(
+    js: Seq<int>,
+    more: Seq<int>,
+    n: int,
+    a: spec_fn(int) -> bool,
+    b: spec_fn(int) -> bool,
+)
+    requires
+        just_those(js, n, a),
+        0 <= n,
+        forall|i: int| 0 <= i < n ==> #[trigger] b(i) == a(i),
+        b(n),
+        more.len() > js.len(),
+        forall|g: int| 0 <= g < js.len() ==> more[g] == js[g],
+        forall|g: int| js.len() <= g < more.len() ==> more[g] == n,
+    ensures
+        just_those(more, n + 1, b),
+{
+    assert forall|i: int| 0 <= i < n + 1 && #[trigger] b(i) implies more.contains(i) by {
+        if i < n {
+            assert(a(i));
+            let g = choose|g: int| 0 <= g < js.len() && js[g] == i;
+            assert(more[g] == i);
+        } else {
+            assert(more[js.len() as int] == i);
+        }
+    }
+    assert forall|g: int| 0 <= g < more.len() implies 0 <= #[trigger] more[g] < n + 1 && b(
+        more[g],
+    ) by {
+        if g < js.len() {
+            assert(a(js[g]));
+        }
+    }
+    assert forall|g: int, h: int| 0 <= g < h < more.len() implies #[trigger] more[g]
+        <= #[trigger] more[h] by {
+        if h < js.len() {
+            assert(js[g] <= js[h]);
+        } else if g < js.len() {
+            assert(0 <= js[g] < n);
+        }
+    }
+}
+
+} // verus!
+
+/// Adds a test to the filters of some inputs.
+#[verus_spec(
+    ensures
+        final(filters)@.len() == old(filters)@.len(),
+        forall|k: int| #![trigger final(filters)@[k]] 0 <= k < old(filters)@.len() ==> {
+            &&& final(filters)@[k]@.len() == old(filters)@[k]@.len() + times(on@, k, on@.len() as int)
+            &&& old(filters)@[k]@.is_prefix_of(final(filters)@[k]@)
+            &&& forall|g: int| old(filters)@[k]@.len() <= g < final(filters)@[k]@.len()
+                ==> (#[trigger] final(filters)@[k]@[g]).formal() == made.formal()
+        },
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::ptr_arg,
+        reason = "Verus reads the vector's contents, not a slice's, through `&mut`"
+    )
+)]
+fn filtered_on(filters: &mut Vec<Vec<Predicate>>, on: &[usize], made: &Predicate) {
+    let mut m = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m <= on@.len(),
+            filters@.len() == old(filters)@.len(),
+            forall|k: int| #![trigger filters@[k]] 0 <= k < old(filters)@.len() ==> {
+                &&& filters@[k]@.len() == old(filters)@[k]@.len() + times(on@, k, m as int)
+                &&& old(filters)@[k]@.is_prefix_of(filters@[k]@)
+                &&& forall|g: int| old(filters)@[k]@.len() <= g < filters@[k]@.len()
+                    ==> (#[trigger] filters@[k]@[g]).formal() == made.formal()
+            },
+        decreases on@.len() - m,
+    ))]
+    while m < on.len() {
+        let input = on[m];
+        proof_decl! { let ghost before = filters@; }
+        if input < filters.len() {
+            filters[input].push(made.again());
+        }
+        m += 1;
+        proof! {
+            assert forall|k: int| #![trigger filters@[k]] 0 <= k < old(filters)@.len() implies {
+                &&& filters@[k]@.len() == old(filters)@[k]@.len() + times(on@, k, m as int)
+                &&& old(filters)@[k]@.is_prefix_of(filters@[k]@)
+                &&& forall|g: int| old(filters)@[k]@.len() <= g < filters@[k]@.len()
+                    ==> (#[trigger] filters@[k]@[g]).formal() == made.formal()
+            } by {
+                assert(on@[m - 1] == input);
+                if k == input {
+                    assert(filters@[k]@ == before[k]@.push(filters@[k]@.last()));
+                    assert forall|g: int| old(filters)@[k]@.len() <= g < filters@[k]@.len()
+                        implies (#[trigger] filters@[k]@[g]).formal() == made.formal() by {
+                        if g < before[k]@.len() {
+                            assert(filters@[k]@[g] == before[k]@[g]);
+                        }
+                    }
+                } else {
+                    assert(filters@[k] == before[k]);
+                }
+            }
+        }
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// Sorts the lines that are no definition into filters, keys and the rest.
+    #[verus_spec(
+        requires
+            conjuncts@.len() == used@.len(),
+        ensures
+            is_sorted(*old(self), *final(self), conjuncts@, used@, *old(out), *final(out)),
+    )]
+    pub(super) fn sort_lines<'p>(
+        &mut self,
+        conjuncts: &[&'p Part],
+        used: &[bool],
+        out: &mut Events<'p>,
+    ) {
+        let mut i = 0;
+        proof_decl! {
+            let ghost was = *self;
+            let ghost had = *out;
+            let ghost lines = conjuncts@;
+            let ghost all = lines_covered(was, lines, used@);
+            let ghost mut by = Sorting {
+                places: Seq::empty(),
+                filters: Seq::new(had.filters@.len(), |k: int| Seq::empty()),
+                pairs: Seq::empty(),
+                wheres: Seq::empty(),
+            };
+        }
+        proof! { lemma_still(was); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= conjuncts@.len(),
+                conjuncts@.len() == used@.len(),
+                lines == conjuncts@,
+                all == lines_covered(was, lines, used@),
+                sorts(lines, used@, i as int, had, *out, by),
+                all ==> sorted_told(was, *self, lines, had, *out, by),
+            decreases conjuncts@.len() - i,
+        ))]
+        while i < conjuncts.len() {
+            let expr = conjuncts[i];
+            proof_decl! { let ghost (before, so_far, old_by) = (*self, *out, by); }
+            proof! { assert(all && !used@[i as int] ==> line_covered(*lines[i as int])); }
+            if used[i] {
+                proof! {
+                    by = Sorting { places: old_by.places.push(Place::Used), ..old_by };
+                    lemma_kept_filters(old_by, by, i as int);
+                    lemma_kept_rest(old_by, by, i as int);
+                }
+                i += 1;
+                continue;
+            }
+            let placed = self.goes_to(expr);
+            if placed.below {
+                let input = if placed.on.is_empty() {
+                    0
+                } else {
+                    placed.on[0]
+                };
+                let made = self.truth(expr, Ctx::Below(input), 0);
+                // A variable has one name on each input.
+                filtered_on(&mut out.filters, placed.on.as_slice(), &made);
+                proof! {
+                    by = lemma_one_filter(was, before, *self, lines, used@, i as int, had, so_far, *out, old_by, placed.on@, made, all);
+                }
+                i += 1;
+                continue;
+            }
+            let one = Conjunct {
+                part: expr,
+                reads: placed.reads,
+                needs: placed.needs,
+            };
+            let keyed = self.may_key(&one);
+            let pair = self.pair_of(expr);
+            match pair {
+                Some(pair) if keyed => {
+                    out.pairs.push(pair);
+                    proof! {
+                        by = Sorting {
+                            places: old_by.places.push(Place::Key),
+                            pairs: old_by.pairs.push(i as int),
+                            ..old_by
+                        };
+                        lemma_kept_filters(old_by, by, i as int);
+                        lemma_kept_rest(old_by, by, i as int);
+                        if all {
+                            lemma_told_later(was, before, *self, lines, had, so_far, old_by);
+                            lemma_pair_later(was, before, *self, pair, *expr);
+                            lemma_told_more(was, *self, lines, had, so_far, *out, old_by, by, i as int);
+                        }
+                    }
+                }
+                _ => {
+                    out.wheres.push(one);
+                    proof! {
+                        by = Sorting {
+                            places: old_by.places.push(Place::Where),
+                            wheres: old_by.wheres.push(i as int),
+                            ..old_by
+                        };
+                        lemma_kept_filters(old_by, by, i as int);
+                        lemma_kept_rest(old_by, by, i as int);
+                        if all {
+                            lemma_still(before);
+                            lemma_told_later(was, before, *self, lines, had, so_far, old_by);
+                            lemma_told_more(was, *self, lines, had, so_far, *out, old_by, by, i as int);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    /// An equality between two inputs, which is a key of their join.
+    #[verus_spec(r =>
+        ensures
+            r is None ==> *final(self) == *old(self),
+            r matches Some(pair) ==> pair.left != pair.right && equates(*expr) && (
+                proved_in(*old(self)) && line_covered(*expr) ==> grows(*old(self), *final(self))
+                    && pair_told(*old(self), *final(self), pair, *expr)),
+    )]
+    pub(super) fn pair_of(&mut self, expr: &Part) -> Option<Pair> {
+        let Kind::Compare(left, Sign::Eq, right, false) = &expr.is else {
+            return None;
+        };
+        if self.search {
+            return None;
+        }
+        let (a, b) = (self.only_read(left)?, self.only_read(right)?);
+        if a == b {
+            return None;
+        }
+        let at = self.session.place(expr.at);
+        proof_decl! { let ghost was = *self; }
+        // A key is read over the columns that each side of the join has.
+        let first = self.value(left, Ctx::Above, 0);
+        proof_decl! { let ghost (mid, one) = (*self, first); }
+        let first = first.at(at, &[]);
+        let second = self.value(right, Ctx::Above, 0);
+        proof_decl! { let ghost two = second; }
+        let second = second.at(at, &[]);
+        proof! {
+            if proved_in(was) && line_covered(*expr) {
+                lemma_still(was);
+                lemma_still(*self);
+                lemma_value_later(was, was, mid, *self, one, first, **left, Ctx::Above);
+                lemma_value_later(was, mid, *self, *self, two, second, **right, Ctx::Above);
+                lemma_grows_on(was, mid, *self);
+            }
+        }
+        Some(Pair {
+            left: a,
+            right: b,
+            terms: (first, second),
+        })
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// Where a line that is no definition goes.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn goes_to(&self, expr: &Part) -> Placed {
+        let mut fields = self.fields_of(expr);
+        // `ip` and the like stand for fields without a variable.
+        if walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some())) {
+            fields.extend(self.input_named(""));
+        }
+        let mut reads = self.reads_of(expr);
+        reads.extend(&fields);
+        let mut needs = self.needs_of(expr);
+        needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
+        needs.sort();
+        needs.dedup();
+        let on = match fields.first() {
+            Some(input) => vec![*input],
+            None => self.said_of(expr),
+        };
+        let input = on.first().copied().unwrap_or(0);
+        let alone = !fields.is_empty() || needs.is_empty() || self.settles(input, expr);
+        let below = reads.len() < 2 && alone;
+        Placed {
+            reads,
+            needs,
+            on,
+            below,
+        }
+    }
+
+    /// Whether a condition may be a key: a key of a join says nothing of an input that may be
+    /// absent, but of the one it is joined by.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn may_key(&self, one: &Conjunct<'_>) -> bool {
+        let absent: Vec<_> = one.open(&self.optional).collect();
+        absent.is_empty() || matches!(absent[..], [set] if set.len() == 1)
+    }
+
+    /// The input that a side reads, where it reads one and no other.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn only_read(&self, part: &Part) -> Option<usize> {
+        let reads = self.reads_of(part);
+        if reads.len() == 1 {
+            reads.first().copied()
+        } else {
+            None
+        }
+    }
+}
+
+verus! {
+
+/// The filters are of the same lines where one more is none.
+proof fn lemma_kept_filters(a: Sorting, b: Sorting, n: int)
+    requires
+        0 <= n,
+        a.places.len() == n,
+        b.places.len() == n + 1,
+        forall|i: int| 0 <= i < n ==> b.places[i] == a.places[i],
+        !(b.places[n] is Below),
+        b.filters == a.filters,
+        forall|k: int|
+            0 <= k < a.filters.len() ==> just_those(
+                #[trigger] a.filters[k],
+                n,
+                filters_on(a.places, k),
+            ),
+    ensures
+        forall|k: int|
+            0 <= k < b.filters.len() ==> just_those(
+                #[trigger] b.filters[k],
+                n + 1,
+                filters_on(b.places, k),
+            ),
+{
+    assert forall|k: int| 0 <= k < b.filters.len() implies just_those(
+        #[trigger] b.filters[k],
+        n + 1,
+        filters_on(b.places, k),
+    ) by {
+        assert(just_those(a.filters[k], n, filters_on(a.places, k)));
+        lemma_none_more(a.filters[k], n, filters_on(a.places, k), filters_on(b.places, k));
+    }
+}
+
+/// The keys and the conditions are of the same lines and of the one more where it is one.
+proof fn lemma_kept_rest(a: Sorting, b: Sorting, n: int)
+    requires
+        0 <= n,
+        a.places.len() == n,
+        b.places.len() == n + 1,
+        forall|i: int| 0 <= i < n ==> b.places[i] == a.places[i],
+        b.pairs == if b.places[n] is Key {
+            a.pairs.push(n)
+        } else {
+            a.pairs
+        },
+        b.wheres == if b.places[n] is Where {
+            a.wheres.push(n)
+        } else {
+            a.wheres
+        },
+        just_those(a.pairs, n, |i: int| a.places[i] is Key),
+        just_those(a.wheres, n, |i: int| a.places[i] is Where),
+    ensures
+        just_those(b.pairs, n + 1, |i: int| b.places[i] is Key),
+        just_those(b.wheres, n + 1, |i: int| b.places[i] is Where),
+{
+    let (ka, kb) = (|i: int| a.places[i] is Key, |i: int| b.places[i] is Key);
+    let (wa, wb) = (|i: int| a.places[i] is Where, |i: int| b.places[i] is Where);
+    if b.places[n] is Key {
+        lemma_some_more(a.pairs, b.pairs, n, ka, kb);
+    } else {
+        lemma_none_more(a.pairs, n, ka, kb);
+    }
+    if b.places[n] is Where {
+        lemma_some_more(a.wheres, b.wheres, n, wa, wb);
+    } else {
+        lemma_none_more(a.wheres, n, wa, wb);
+    }
+}
+
+/// The terms of a key say the same when they were made of a state after another.
+proof fn lemma_pair_later(was: Lowering, from: Lowering, is: Lowering, pair: Pair, part: Part)
+    requires
+        proved_in(from),
+        grows(was, from),
+        pair_told(from, is, pair, part),
+    ensures
+        pair_told(was, is, pair, part),
+{
+    if let Kind::Compare(left, _, right, _) = part.is {
+        lemma_still(is);
+        let (a, b) = (pair.terms.0, pair.terms.1);
+        lemma_value_later(was, from, is, is, a, a, *left, Ctx::Above);
+        lemma_value_later(was, from, is, is, b, b, *right, Ctx::Above);
+    }
+}
+
+/// One key or condition more says what its line does beside the others.
+proof fn lemma_told_more(
+    was: Lowering,
+    is: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    now: Events,
+    then: Events,
+    a: Sorting,
+    b: Sorting,
+    n: int,
+)
+    requires
+        sorted_told(was, is, lines, had, now, a),
+        a.places.len() == n,
+        b.places == a.places.push(b.places[n]),
+        b.filters == a.filters,
+        then.filters == now.filters,
+        now.pairs@.len() == had.pairs@.len() + a.pairs.len(),
+        forall|k: int, g: int|
+            0 <= k < a.filters.len() && 0 <= g < a.filters[k].len() ==> 0
+                <= #[trigger] a.filters[k][g] < n,
+        (b.pairs == a.pairs && then.pairs == now.pairs) || (b.pairs == a.pairs.push(n)
+            && then.pairs@ == now.pairs@.push(then.pairs@.last()) && pair_told(
+            was,
+            is,
+            then.pairs@.last(),
+            *lines[n],
+        )),
+    ensures
+        sorted_told(was, is, lines, had, then, b),
+{
+    assert forall|k: int, g: int|
+        #![trigger b.filters[k][g]]
+        0 <= k < b.filters.len() && 0 <= g < b.filters[k].len() implies gives_truth(
+        was,
+        is,
+        then.filters@[k]@[had.filters@[k]@.len() + g],
+        *lines[b.filters[k][g]],
+        Ctx::Below(b.places[b.filters[k][g]]->Below_0[0]),
+        0,
+    ) by {
+        assert(0 <= a.filters[k][g] < n);
+    }
+    assert forall|g: int| 0 <= g < b.pairs.len() implies pair_told(
+        was,
+        is,
+        then.pairs@[had.pairs@.len() + g],
+        *lines[#[trigger] b.pairs[g]],
+    ) by {
+        if g < a.pairs.len() {
+            assert(a.pairs[g] == b.pairs[g]);
+        }
+    }
+}
+
+/// One line more, a filter of some inputs.
+proof fn lemma_one_filter(
+    was: Lowering,
+    from: Lowering,
+    is: Lowering,
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    n: int,
+    had: Events,
+    now: Events,
+    then: Events,
+    a: Sorting,
+    on: Seq<usize>,
+    made: Predicate,
+    all: bool,
+) -> (b: Sorting)
+    requires
+        0 <= n < lines.len(),
+        lines.len() == used.len(),
+        !used[n],
+        sorts(lines, used, n, had, now, a),
+        then == (Events { filters: then.filters, ..now }),
+        then.filters@.len() == now.filters@.len(),
+        forall|k: int|
+            #![trigger then.filters@[k]]
+            0 <= k < now.filters@.len() ==> {
+                &&& then.filters@[k]@.len() == now.filters@[k]@.len() + times(
+                    on,
+                    k,
+                    on.len() as int,
+                )
+                &&& now.filters@[k]@.is_prefix_of(then.filters@[k]@)
+                &&& forall|g: int|
+                    now.filters@[k]@.len() <= g < then.filters@[k]@.len() ==> (
+                    #[trigger] then.filters@[k]@[g]).formal() == made.formal()
+            },
+        all ==> proved_in(was) && proved_in(from) && sorted_told(was, from, lines, had, now, a) && (
+        on.len() > 0 ==> gives_truth(from, is, made, *lines[n], Ctx::Below(on[0]), 0)) && grows(
+            from,
+            is,
+        ),
+    ensures
+        sorts(lines, used, n + 1, had, then, b),
+        all ==> sorted_told(was, is, lines, had, then, b),
+{
+    let b = Sorting {
+        places: a.places.push(Place::Below(on)),
+        filters: Seq::new(
+            a.filters.len(),
+            |k: int| a.filters[k] + Seq::new(times(on, k, on.len() as int), |g: int| n),
+        ),
+        ..a
+    };
+    lemma_kept_rest(a, b, n);
+    assert forall|k: int|
+        #![trigger b.filters[k]]
+        #![trigger then.filters@[k]]
+        0 <= k < b.filters.len() implies just_those(b.filters[k], n + 1, filters_on(b.places, k))
+        && then.filters@[k]@.len() == had.filters@[k]@.len() + b.filters[k].len()
+        && had.filters@[k]@.is_prefix_of(then.filters@[k]@) by {
+        assert(just_those(a.filters[k], n, filters_on(a.places, k)));
+        assert(now.filters@[k]@.is_prefix_of(then.filters@[k]@));
+        lemma_times(on, k, on.len() as int);
+        let (p, q) = (filters_on(a.places, k), filters_on(b.places, k));
+        assert(b.places[n] == Place::Below(on));
+        if times(on, k, on.len() as int) > 0 {
+            assert(among(on, k));
+            assert(b.places[n]->Below_0 == on);
+            assert(q(n));
+            lemma_some_more(a.filters[k], b.filters[k], n, p, q);
+        } else {
+            assert(b.filters[k] =~= a.filters[k]);
+            lemma_none_more(a.filters[k], n, p, q);
+        }
+    }
+    if all {
+        lemma_told_later(was, from, is, lines, had, now, a);
+        lemma_still(is);
+        assert forall|k: int, g: int|
+            #![trigger b.filters[k][g]]
+            0 <= k < b.filters.len() && 0 <= g < b.filters[k].len() implies gives_truth(
+            was,
+            is,
+            then.filters@[k]@[had.filters@[k]@.len() + g],
+            *lines[b.filters[k][g]],
+            Ctx::Below(b.places[b.filters[k][g]]->Below_0[0]),
+            0,
+        ) by {
+            let at = had.filters@[k]@.len() + g;
+            assert(now.filters@[k]@.is_prefix_of(then.filters@[k]@));
+            assert(just_those(a.filters[k], n, filters_on(a.places, k)));
+            if g < a.filters[k].len() {
+                assert(b.filters[k][g] == a.filters[k][g]);
+                assert(then.filters@[k]@[at] == now.filters@[k]@[at]);
+            } else {
+                assert(b.filters[k][g] == n);
+                lemma_times(on, k, on.len() as int);
+                let test = then.filters@[k]@[at];
+                assert(test.formal() == made.formal());
+                lemma_truth_later(was, from, is, is, made, test, *lines[n], Ctx::Below(on[0]));
+            }
+        }
+    }
+    b
+}
+
+/// A side of an equality.
+pub(super) open spec fn side_of(part: Part, left: bool) -> Part {
+    match part.is {
+        Kind::Compare(a, _, b, _) => if left {
+            *a
+        } else {
+            *b
+        },
+        _ => part,
+    }
+}
+
+/// The input that a side of a key reads.
+pub(super) open spec fn input_of_side(pair: Pair, left: bool) -> usize {
+    if left {
+        pair.left
+    } else {
+        pair.right
+    }
+}
+
+/// What the joins ask of the keys (`linked::sides_told`): each side is worth on a row with the
+/// columns of its input what the meaning gives for it, where such a row fits what is asked of
+/// that input's event and copy alone, with the placeholders that the row has. The columns of
+/// the other inputs are not asked of the row (`fits::stands_here`), and a side of fields has its
+/// value whatever a placeholder is, so an ordinary equality of two events meets this. One that
+/// reads a placeholder beside a field does not: `linked::sides_told` does not say which value
+/// the row has of it.
+pub(super) proof fn lemma_sides_told(
+    was: Lowering,
+    is: Lowering,
+    l: Lowering,
+    lines: Seq<&Part>,
+    had: Events,
+    events: Events,
+    by: Sorting,
+    chain: Chained,
+    w: World,
+    s: Scope,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    x: Said,
+    ask: spec_fn(int, bool, Bound, Record) -> Asked,
+)
+    requires
+        proved_in(was),
+        sorted_told(was, is, lines, had, events, by),
+        had.pairs@.len() == 0,
+        by.pairs.len() == events.pairs@.len(),
+        forall|m: int, left: bool, k: int, t: Record, u: Tuple, b: Bound|
+            #![trigger input_of_side(events.pairs@[m], left), own(k, u, b), shows(input_at(l, chain, k), t, u.row)]
+            0 <= m < events.pairs@.len() && 0 <= k < chain.len() && own(k, u, b) && shows(
+                input_at(l, chain, k),
+                t,
+                u.row,
+            ) && input_of_side(events.pairs@[m], left) == chain[k].0 ==> {
+                let q = ask(m, left, b, t);
+                let side = side_of(*lines[by.pairs[m]], left);
+                &&& fits(is, Ctx::Above, q, w, Scope { row: t, ..s })
+                &&& ready(was, Ctx::Above, q, side, 0)
+                &&& (x.side)(m, left, b) == meant(q, side, 0, None)
+            },
+    ensures
+        sides_told(l, events, chain, w, s, own, x),
+{
+    assert forall|m: int, k: int, t: Record, u: Tuple, b: Bound|
+        #![trigger events.pairs@[m], own(k, u, b), shows(input_at(l, chain, k), t, u.row)]
+        0 <= m < events.pairs@.len() && 0 <= k < chain.len() && own(k, u, b) && shows(
+            input_at(l, chain, k),
+            t,
+            u.row,
+        ) implies {
+        let pair = events.pairs@[m];
+        &&& pair.left == chain[k].0 ==> worth(
+            w,
+            pair.terms.0,
+            Scope { row: t, ..s },
+            (x.side)(m, true, b),
+        )
+        &&& pair.right == chain[k].0 ==> worth(
+            w,
+            pair.terms.1,
+            Scope { row: t, ..s },
+            (x.side)(m, false, b),
+        )
+    } by {
+        let pair = events.pairs@[m];
+        let line = *lines[by.pairs[m]];
+        assert(events.pairs@[had.pairs@.len() + m] == pair);
+        assert(pair_told(was, is, pair, line));
+        let at = Scope { row: t, ..s };
+        if input_of_side(pair, true) == chain[k].0 {
+            let q = ask(m, true, b, t);
+            assert(fits(is, Ctx::Above, q, w, at));
+            assert(worth(w, pair.terms.0, at, meant(q, side_of(line, true), 0, None)));
+        }
+        if input_of_side(pair, false) == chain[k].0 {
+            let q = ask(m, false, b, t);
+            assert(fits(is, Ctx::Above, q, w, at));
+            assert(worth(w, pair.terms.1, at, meant(q, side_of(line, false), 0, None)));
+        }
+    }
+}
+
+} // verus!

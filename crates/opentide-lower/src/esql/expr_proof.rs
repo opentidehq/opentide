@@ -908,13 +908,15 @@ pub(super) proof fn lemma_untyped(cols: meaning::Columns, of: Expr)
 /// The same of what does not read.
 pub(super) proof fn lemma_unread(cols: meaning::Columns, of: Expr)
     requires
-        of.says is Broken || of.says matches Says::Text(None),
+        of.says is Broken || (of.says matches Says::Text(None)) || (of.says matches Says::Cast(_, t)
+            && !super::fits::cast_named(t@)),
     ensures
         !typed(cols, of),
 {
     hide(agrees_chain_types);
     if typed(cols, of) {
         assert(agrees_read(of));
+        assert(super::fits::agrees_cast(of));
     }
 }
 

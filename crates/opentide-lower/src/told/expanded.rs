@@ -398,7 +398,7 @@ pub open spec fn lands(rows: Table, o: Opening, n: int, j: int, i: int) -> bool 
 }
 
 /// One more input row gives its rows after those of the rows before it.
-proof fn lemma_spread_push(rows: Table, o: Opening, t: Tuple)
+pub proof fn lemma_spread_push(rows: Table, o: Opening, t: Tuple)
     ensures
         spread(rows.push(t), o) == spread(rows, o) + rows_of(t, o),
 {
@@ -408,7 +408,7 @@ proof fn lemma_spread_push(rows: Table, o: Opening, t: Tuple)
 }
 
 /// No input row gives no row.
-proof fn lemma_spread_none(o: Opening)
+pub proof fn lemma_spread_none(o: Opening)
     ensures
         spread(Seq::<Tuple>::empty(), o) == Seq::<Tuple>::empty(),
 {
@@ -647,7 +647,7 @@ pub open spec fn arises_but(rows: Table, o: Opening, n: int, k: int, x: int) -> 
 }
 
 /// The longest of one list is its length.
-proof fn lemma_longest_one(x: Seq<Value>)
+pub proof fn lemma_longest_one(x: Seq<Value>)
     ensures
         longest(seq![x]) == x.len(),
 {

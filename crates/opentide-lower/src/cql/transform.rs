@@ -189,6 +189,13 @@ impl SortKey {
     pub closed spec fn says(self) -> (Seq<char>, bool, Compared, bool) {
         (self.column@, self.descending, self.compared, self.present)
     }
+
+    /// The first of what a key says is its column.
+    pub(in crate::cql) proof fn lemma_says_column(self)
+        ensures
+            self.says().0 == self.column@,
+    {
+    }
 }
 
 /// What a key says of its column.
@@ -710,6 +717,7 @@ impl Lowerer<'_> {
             ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(60))]
     fn sort_key(
         &self,
         key: &SortKey,

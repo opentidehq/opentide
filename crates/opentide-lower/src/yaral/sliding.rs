@@ -150,7 +150,7 @@ fn bounds(time: &Term, low: &Term, high: &Term, inclusive: bool, at: ByteSpan) -
     ensures
         moved(r, *from, after, by.0 as int),
 )]
-fn far_end(from: &Term, after: bool, by: Duration, at: ByteSpan) -> Term {
+pub(super) fn far_end(from: &Term, after: bool, by: Duration, at: ByteSpan) -> Term {
     let constant = Term::constant(Constant::Duration(by));
     proof_decl! { let ghost first = constant.formal(); }
     let width = constant.at(at, &[]);
@@ -293,7 +293,7 @@ proof fn lemma_far(t: int, by: int, after: bool)
 }
 
 /// Whether a term is worth the time so long after that of another, or before it.
-spec fn moved(r: Term, from: Term, after: bool, by: int) -> bool {
+pub(super) open spec fn moved(r: Term, from: Term, after: bool, by: int) -> bool {
     forall|w: World, s: Scope, t: int| #[trigger]
         worth(w, from, s, Value::Time(t)) && fits(far(t, by, after)) ==> worth(
             w,

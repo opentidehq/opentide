@@ -751,18 +751,28 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
 }
 
 /// An assignment after another reads the event that the other one changed, so a copy of a
-/// field that the branch has set, or a computed value after the first assignment, is read
-/// branch by branch and not by one `map` over the event as it came.
+/// field that the branch has set, or a computed value after the first assignment, is not
+/// read by one `map` over the event as it came. Branches that only assign are a chain of
+/// `map`s, one for each assignment, over the plan read once.
 #[test]
-fn a_value_that_may_read_what_the_branch_set_is_read_branch_by_branch() {
+fn a_value_that_may_read_what_the_branch_set_has_a_map_of_its_own() {
     for query in [
         "case { x=a | y := n | z := y ; * }",
         r#"case { x=a | y := "k" | z := lower(y) ; * }"#,
         r#"case { x=a | y := "k" | y := n ; * }"#,
+        r#"x match { a => y := "k" | y := n ; * => y := 1 }"#,
     ] {
         let made = module(query);
-        assert!(made.contains(r#""union""#), "{query}: {made}");
+        assert!(!made.contains(r#""union""#), "{query}: {made}");
+        assert!(made.contains(r#""$case""#), "{query}: {made}");
     }
+}
+
+/// A branch with another stage is read branch by branch, in a union.
+#[test]
+fn a_branch_with_another_stage_beside_its_assignments_is_read_alone() {
+    let made = module(r#"case { x=a | y := "k" | z := y | drop([n]) ; * }"#);
+    assert!(made.contains(r#""union""#), "{made}");
 }
 
 /// Where one branch takes `@timestamp` away, the others write it as a column: the
@@ -994,6 +1004,40 @@ fn group_by_with_count_written_out_is_the_node_of_its_default() {
         let written = module(query);
         assert!(written.contains(r#""node":"group""#), "{query}: {written}");
         assert!(!written.contains("on_empty"), "{query}: {written}");
+    }
+}
+
+/// `groupBy()` with functions is one `group` node with an aggregate for each. It has no
+/// `on_empty`, and past its limit of groups a group may count fewer events than it has.
+#[test]
+fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
+    for (query, columns) in [
+        ("groupBy(u, function=max(n))", &["_max"][..]),
+        ("groupBy(u, function=count(f))", &["_count"]),
+        ("groupBy(u, function=avg(n))", &["_avg"]),
+        (
+            "groupBy(u, function=[count(), max(n)])",
+            &["_count", "_max"],
+        ),
+        (
+            "groupBy([u, v], function=[count(f, as=c), min(n, as=low)])",
+            &["c", "low"],
+        ),
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        assert!(
+            written.contains(r#""past":"partial""#),
+            "{query}: {written}"
+        );
+        assert!(!written.contains("on_empty"), "{query}: {written}");
+        for column in columns {
+            assert!(written.contains(column), "{query}: {column} in {written}");
+        }
     }
 }
 
@@ -2226,5 +2270,66 @@ fn a_table_that_no_page_writes_is_a_box() {
     ] {
         let made = module(&format!("{table} | t=use"));
         assert!(made.contains(r#""box":"defineTable""#), "{table}: {made}");
+    }
+}
+
+#[test]
+fn the_flags_as_one_text_read_digits_alone_and_stand_from_the_lowest_bit() {
+    let lowered = module("s := bitfield:extractFlagsAsString(field=f, flagNames=[[2,c],[0,a]])");
+    // The number is held where the sum of its text and 0 is an `int`, as for one flag.
+    assert!(lowered.contains("\"call\":\"type_of\""), "{lowered}");
+    assert!(!lowered.contains("-?[0-9]+"), "{lowered}");
+    let (a, c) = (
+        lowered.find("\"const\":\"a\"").expect("the flag of bit 0"),
+        lowered.find("\"const\":\"c\"").expect("the flag of bit 2"),
+    );
+    assert!(a < c, "{lowered}");
+    // Two flags of one bit, a field that is computed and a parameter have no value here.
+    for query in [
+        "s := bitfield:extractFlagsAsString(field=f, flagNames=[[0,a],[0,b]])",
+        "s := bitfield:extractFlagsAsString(field=lower(f), flagNames=[[0,a]])",
+        "s := bitfield:extractFlagsAsString(field=?f, flagNames=[[0,a]])",
+    ] {
+        let lowered = module(query);
+        assert!(
+            !lowered.contains("\"call\":\"bit_and\""),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
+    // The year is read again where it stands: at the start, or behind it to the end.
+    for format in ["yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy", "MMM d HH:mm:ss yyyy"] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{format}\", field=t, timezone=UTC)"
+        ));
+        assert!(
+            lowered.contains("\"box\":\"parseTimestamp\""),
+            "{format}: {lowered}"
+        );
+        assert!(
+            lowered.contains("\"call\":\"modulo\""),
+            "{format}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn the_letters_of_a_java_pattern_of_digits_are_read_as_java_has_them() {
+    for (pattern, format) in [
+        ("yyyy-MM-dd HH:mm:ss.SSS", "%Y-%m-%d %H:%M:%S.%3f"),
+        ("yyyy-MM-dd'T'HH:mm:ss", "%Y-%m-%dT%H:%M:%S"),
+        ("d/M/yyyy HH:mm", "%-d/%-m/%Y %H:%M"),
+        ("yyyy ''%''", "%Y '%%'"),
+    ] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{pattern}\", field=t, timezone=UTC)"
+        ));
+        assert!(
+            lowered.contains(&format!("\"format\":\"{format}\"")),
+            "{pattern}: {lowered}"
+        );
     }
 }

@@ -5,10 +5,17 @@
 //! one filter and one `map` (`steps/calls/branches.rs`). Any other is lowered here.
 //!
 //! Where the filters of each branch come first, `$case` holds the number of a row's
-//! branch, the first whose filters the row meets. Each branch is a plan of its own
-//! over the rows with its number: its stages are lowered one after another, so that
-//! a value reads what the stages before it in the branch set, and no branch reads
-//! what another wrote. The result is the union of those plans.
+//! branch, the first whose filters the row meets. Where the branches then only assign,
+//! one filter keeps the rows that some branch takes, and each assignment of each branch
+//! is a `map` over them, which sets its field on the rows of that branch and leaves it on
+//! every other: the input is read once. Where every branch has a filter before its first
+//! assignment and no filter names a group, that form is lowered and proved in
+//! `steps/calls/branches/chosen.rs`, and `one_reading` here writes it for the rest.
+//!
+//! With any other stage, each branch is a plan of its own over the rows with its number:
+//! its stages are lowered one after another, so that a value reads what the stages before
+//! it in the branch set, and no branch reads what another wrote. The result is the union of
+//! those plans.
 //!
 //! A filter after another stage may read what that stage set, and a row that it
 //! refuses falls to the next branch as it came to the statement. So the rows are
@@ -341,6 +348,9 @@ impl Lowerer<'_> {
             }
             return self.late(flow, branches, at);
         }
+        if self.one_reading(flow, &branches, at) {
+            return;
+        }
         let mut cases = Vec::new();
         for (i, branch) in branches.iter_mut().enumerate() {
             let number = self.at(Term::constant(number_of(i)), branch.at);
@@ -378,6 +388,87 @@ impl Lowerer<'_> {
         }
         self.depth -= 1;
         self.united(flow, &before, arms, columns, at);
+    }
+
+    /// Branches whose stages only assign values, as one filter and a chain of
+    /// `map`s, which reads its input once. `$case` holds the number of a row's
+    /// branch, the first whose filters it meets. What the filters of a branch
+    /// take with named groups is one `map`, and each assignment after it one more,
+    /// each of which sets its fields on the rows of that branch and leaves them on
+    /// every other. Whether the branches are of that form; where they are not, the
+    /// flow is as it was.
+    fn one_reading(&mut self, flow: &mut Flow, branches: &[Branch], at: ByteSpan) -> bool {
+        let assigns = |s: &Step| matches!(s.is, Stage::Assign(_));
+        if !branches.iter().all(|b| b.steps.iter().all(assigns)) {
+            return false;
+        }
+        let mut made = Flow::new(flow.plan.again());
+        made.cols = flow.cols.clone();
+        made.aggregated = flow.aggregated;
+        let mut tests: Vec<Predicate> = branches.iter().map(|b| b.when.again()).collect();
+        let taken = match tests.len() {
+            1 => tests.remove(0),
+            _ => self.at(Predicate::some_of(tests), at),
+        };
+        self.node(&mut made, at, |plan| plan.filter(taken));
+        let mut cases = Vec::new();
+        for (i, branch) in branches.iter().enumerate() {
+            let number = self.at(Term::constant(number_of(i)), branch.at);
+            cases.push((branch.when.again(), number));
+        }
+        let chosen = self.at(Term::choose(cases, None), at);
+        self.node(&mut made, at, |plan| {
+            plan.map(vec![("$case".to_owned(), chosen)])
+        });
+        self.depth += 1;
+        let done = self.assigned_each(&mut made, branches);
+        self.depth -= 1;
+        if done {
+            *flow = made;
+        }
+        done
+    }
+
+    /// The `map`s of each branch. `false` for an assignment that is not read as a
+    /// value.
+    fn assigned_each(&mut self, flow: &mut Flow, branches: &[Branch]) -> bool {
+        for (i, branch) in branches.iter().enumerate() {
+            let extracts = branch
+                .extracts
+                .iter()
+                .map(|(name, value)| {
+                    let value = self.of_branch(i, value.again(), branch.at);
+                    (name.clone(), value)
+                })
+                .collect();
+            self.extract(flow, extracts, branch.at);
+            for step in &branch.steps {
+                let Stage::Assign(assignment) = &step.is else {
+                    return false;
+                };
+                // A value reads what the assignments before it set. On a row of
+                // this branch the columns of other branches hold what the fields
+                // held.
+                let Some((name, value, number)) = self.assigned_value(assignment, &flow.cols)
+                else {
+                    return false;
+                };
+                let value = self.of_branch(i, value, step.at);
+                self.set(flow, step.at, &name, value, number);
+            }
+        }
+        true
+    }
+
+    /// A value on the rows of branch `i`, and none on any other.
+    fn of_branch(&mut self, i: usize, value: Term, at: ByteSpan) -> Term {
+        let chosen = self.at(Term::field("$case", None), at);
+        let number = self.at(Term::constant(number_of(i)), at);
+        let here = self.at(
+            Predicate::test(chosen, Op::Eq(None), vec![number], Truth::False),
+            at,
+        );
+        self.at(Term::choose(vec![(here, value)], None), at)
     }
 
     /// The union of the plans of the branches, and its columns. `before` holds those

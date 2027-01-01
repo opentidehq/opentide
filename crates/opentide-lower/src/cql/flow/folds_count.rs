@@ -227,7 +227,7 @@ proof fn lemma_having(items: Seq<Value>, read: Events, name: Text)
 
 /// The term of a field gives, at every place of a row that fits, what the field holds.
 #[verifier::spinoff_prover]
-proof fn lemma_term_gives(
+pub(super) proof fn lemma_term_gives(
     names: Names,
     s: Shape,
     term: Term,
@@ -326,7 +326,7 @@ pub proof fn lemma_says_values(
 }
 
 /// The values that the node reads are present as often as the events have the field.
-proof fn lemma_read_values(
+pub(super) proof fn lemma_read_values(
     g: Ground,
     s: Shape,
     rows: Table,

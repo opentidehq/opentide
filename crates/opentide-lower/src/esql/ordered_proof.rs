@@ -873,7 +873,7 @@ pub(super) proof fn lemma_is_in(
 }
 
 /// The two networks: the IPv6 addresses below 2^48, and every IPv4 address.
-proof fn lemma_networks(w: World, v: Value)
+pub(super) proof fn lemma_networks(w: World, v: Value)
     requires
         plain_address(v),
         address_or_none(v),

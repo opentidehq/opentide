@@ -38,6 +38,8 @@ use super::rows::within;
 use super::*;
 
 pub mod each;
+#[cfg(verus_keep_ghost)]
+pub mod ended;
 pub mod one;
 
 verus! {

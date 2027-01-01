@@ -39,6 +39,8 @@ use super::columns::lemma_placed;
 #[cfg(verus_keep_ghost)]
 use super::counts::counts_term;
 #[cfg(verus_keep_ghost)]
+use super::ended::{is_end_made, is_end_name, is_order_by};
+#[cfg(verus_keep_ghost)]
 use super::exists::counted_input;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, ready};
@@ -264,6 +266,8 @@ impl Lowering<'_, '_> {
                 &&& agg.says() == said_by(name@)
             },
             is_proved(name@) && count == 1 && values@.len() > 0 ==> r is Some,
+            is_end_name(name@) && count == 2 && values@.len() == 2 ==> (r matches Some(agg)
+                && is_end_made(name@, agg, values@[0], values@[1])),
     )]
     fn aggregate_of(name: &str, count: usize, flag: bool, values: Vec<Term>) -> Option<Agg> {
         let read = if name == "window.first" || name == "window.last" {
@@ -306,10 +310,17 @@ impl Lowering<'_, '_> {
         } else if name == "window.first" || name == "window.last" {
             let value = values.pop()?;
             let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
+            proof_decl! { let ghost order = by; }
+            let by = Choice::of(by);
+            proof! {
+                assert(order.0@.len() == 1);
+                assert(by.formal() == order.formal());
+                assert(is_order_by(by, first));
+            }
             Some(if name == "window.first" {
-                Agg::First(value, Choice::of(by))
+                Agg::First(value, by)
             } else {
-                Agg::Last(value, Choice::of(by))
+                Agg::Last(value, by)
             })
         } else {
             None

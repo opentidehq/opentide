@@ -364,7 +364,7 @@ pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, s
             &&& fields.len() > 0
             &&& names.len() == fields.len()
             &&& exists|s: Stage| #[trigger]
-                inner(query, first_layout(), p, depth, s) && stage == joined(
+                stage_tried(s) && inner(query, first_layout(), p, depth, s) && stage == joined(
                     query,
                     own_window(args),
                     s,
@@ -600,11 +600,42 @@ pub open spec fn self_joined(
 }
 
 // ---- Files and tables
+/// The stages a query's text is read as. It is what `reading::pipeline` gives of the
+/// parser's tree of the text, which is trusted as that reading is.
+pub uninterp spec fn read_as(query: Text) -> Pipeline;
+
+/// Whether a stage is a `defineTable()` of the table `name`.
+pub open spec fn defines(step: Step, name: Text) -> bool {
+    step.is matches Written::Call(call) && call.name@ == "defineTable"@ && (argument(
+        args_of(call),
+        "name"@,
+    ) matches Some(arg) && spelled(arg) == Some(name))
+}
+
+/// The last of some stages that defines the table `name`.
+pub open spec fn last_defining(steps: Seq<Step>, name: Text) -> Option<Call>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        None
+    } else if defines(steps.last(), name) {
+        match steps.last().is {
+            Written::Call(call) => Some(call),
+            _ => None,
+        }
+    } else {
+        last_defining(steps.drop_last(), name)
+    }
+}
+
 /// The call of `defineTable()` that names this table in the query, where it has one:
 /// the name is "Used to reference the table in other functions within the primary
-/// query", and the function "Must Come Before Main query" (functions-definetable). The
-/// reading of the query's text answers it.
-pub uninterp spec fn defined_table(query: Text, name: Text) -> Option<Call>;
+/// query", and the function "Must Come Before Main query" (functions-definetable). So
+/// it is one of the query's own stages, not one of a subquery or of a saved search.
+/// Of two with one name it is the last: the page does not say which counts.
+pub open spec fn defined_table(query: Text, name: Text) -> Option<Call> {
+    last_defining(read_as(query).steps@, name)
+}
 
 /// The rows a file or a table may have, in a run.
 pub type Rows = spec_fn(Ground, Events) -> bool;
@@ -877,7 +908,7 @@ pub open spec fn match_says(
             &&& of_parameters(args, parameters)
             &&& name.len() > 0
             &&& exists|rows: Rows| #[trigger]
-                named_rows(query, name, depth, rows) && stage == looked_up(
+                rows_tried(rows) && named_rows(query, name, depth, rows) && stage == looked_up(
                     rows,
                     t,
                     array,

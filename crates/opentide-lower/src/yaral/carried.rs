@@ -234,7 +234,7 @@ pub(super) fn carried(
     ensures
         r@ == above(*one, name@),
 )]
-fn under(one: &Input, name: &str) -> String {
+pub(super) fn under(one: &Input, name: &str) -> String {
     let mut out = one.shown.as_str().to_owned();
     out.push('.');
     out.push_str(name);

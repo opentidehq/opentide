@@ -1,11 +1,13 @@
 //! A list of functions, `[min(a), max(b)]`, as a stage: a `group` of all rows with an
 //! aggregate for each function, and one row of no event too, as the page of `stats()`
-//! says. It is proved for two functions at least, each `count()`, `min()` or `max()` under a
+//! says. It is proved for two functions at least, each `count()`, `min()`, `max()` or `avg()` under a
 //! name of its own, also as `stats([…])`. What the row of such a list is, is
 //! `flow::folds_list`. A list with a count in it also counts all rows, so that a count of no
 //! events can be taken out of the row (`flow::folds_noughts`).
 //!
 //! Every other list goes to `stats_entry`, which is not proved yet.
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::aggregates::members::says_in;
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
@@ -57,7 +59,7 @@ use super::super::super::flow::folds_list::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_noughts::{
-    lemma_counted_list_flows, nought_of, takes_noughts,
+    lemma_counted_list_flows, lemma_shown_of_none, nought_of, takes_noughts,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::layouts::sets_in;
@@ -74,51 +76,55 @@ use super::super::super::stages::read::aggregates::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::{aggregate_means, is_box, stats_means};
-use super::super::super::{DEPTH, Flow, Lowerer};
+use super::super::super::{Columns, DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
 use super::super::folds::written_of;
-use super::super::folds::{count_asked, extreme_asked, grouped_columns};
+use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
 use super::super::written::{each_once, given, items_in};
 
 /// What a function of a list is.
 #[verus_verify]
-enum Function {
+pub(super) enum Function {
     /// `min()` or `max()` of a field: the greatest where the flag holds.
     Furthest(String, bool),
     /// `count()`, of all events or of those with a field.
     Count(Option<String>),
+    /// `avg()` of a field.
+    Mean(String),
 }
 
 /// One function of a list: the column that it writes, and where it is written.
 #[verus_verify]
-struct Column {
-    name: String,
-    of: Function,
-    at: ByteSpan,
+pub(super) struct Column {
+    pub(super) name: String,
+    pub(super) of: Function,
+    pub(super) at: ByteSpan,
 }
 
 verus! {
 
 /// What the column of each function of a list is worth.
-spec fn worth_of(column: Column) -> Worth {
+pub(super) open spec fn worth_of(column: Column) -> Worth {
     match column.of {
         Function::Furthest(field, greatest) => Worth::Furthest(field@, greatest),
         Function::Count(of) => Worth::Count(written_of(of)),
+        Function::Mean(field) => Worth::Mean(field@),
     }
 }
 
 /// Whether the fields that a function names are written.
-spec fn named(of: Function) -> bool {
+pub(super) open spec fn named(of: Function) -> bool {
     match of {
         Function::Furthest(field, _) => field@.len() > 0,
         Function::Count(of) => of matches Some(field) ==> field@.len() > 0,
+        Function::Mean(field) => field@.len() > 0,
     }
 }
 
 /// Whether an item of a list is read as the function that a column is of.
-spec fn written_as(item: Arg, column: Column) -> bool {
+pub(super) open spec fn written_as(item: Arg, column: Column) -> bool {
     &&& column.name@.len() > 0
     &&& named(column.of)
     &&& forall|cols: Layout, depth: nat|
@@ -126,28 +132,33 @@ spec fn written_as(item: Arg, column: Column) -> bool {
             && reads_as_column(reading, column.name@, worth_of(column)))
 }
 
-spec fn names_of(columns: Seq<Column>) -> Seq<Text> {
+pub(super) open spec fn names_of(columns: Seq<Column>) -> Seq<Text> {
     columns.map_values(|one: Column| one.name@)
 }
 
-spec fn worths_of(columns: Seq<Column>) -> Seq<Worth> {
+pub(super) open spec fn worths_of(columns: Seq<Column>) -> Seq<Worth> {
     columns.map_values(|one: Column| worth_of(one))
 }
 
 /// Whether the items of a list are the functions that these columns are of.
-spec fn all_written(items: Seq<Arg>, columns: Seq<Column>) -> bool {
+pub(super) open spec fn all_written(items: Seq<Arg>, columns: Seq<Column>) -> bool {
     &&& columns.len() == items.len()
     &&& own_names(names_of(columns))
     &&& forall|i: int| 0 <= i < columns.len() ==> written_as(items[i], #[trigger] columns[i])
 }
 
 /// The readings of the items of a list.
-spec fn readings(cols: Layout, items: Seq<Arg>, depth: nat) -> Seq<Reading> {
+pub(super) open spec fn readings(cols: Layout, items: Seq<Arg>, depth: nat) -> Seq<Reading> {
     Seq::new(items.len(), |i: int| item_reading(cols, items[i], depth)->0)
 }
 
 /// The readings of the items of a list are those of its columns.
-proof fn lemma_read_items(cols: Layout, items: Seq<Arg>, depth: nat, columns: Seq<Column>)
+pub(super) proof fn lemma_read_items(
+    cols: Layout,
+    items: Seq<Arg>,
+    depth: nat,
+    columns: Seq<Column>,
+)
     requires
         depth < DEPTH,
         all_written(items, columns),
@@ -177,7 +188,7 @@ proof fn lemma_read_items(cols: Layout, items: Seq<Arg>, depth: nat, columns: Se
 
 /// A list whose items are all read is read as `stats()` of them.
 #[verifier::rlimit(60)]
-proof fn lemma_read_list(cols: Layout, items: Seq<Arg>, depth: nat)
+pub(super) proof fn lemma_read_list(cols: Layout, items: Seq<Arg>, depth: nat)
     requires
         forall|i: int|
             #![trigger items[i]]
@@ -244,7 +255,7 @@ proof fn lemma_called_stats(cols: Layout, args: Seq<(Text, Arg)>, depth: nat, fu
     ensures
         r matches Some(column) ==> written_as(*item, column),
 )]
-fn column_asked(item: &Arg) -> Option<Column> {
+pub(super) fn column_asked(item: &Arg) -> Option<Column> {
     let Given::Expr(x) = &item.is else {
         return None;
     };
@@ -261,6 +272,9 @@ fn column_asked(item: &Arg) -> Option<Column> {
     } else if greatest || call.name.as_str() == "min" {
         let (name, field) = extreme_asked(call, greatest)?;
         (name, Function::Furthest(field, greatest))
+    } else if call.name.as_str() == "avg" {
+        let (name, field) = mean_asked(call)?;
+        (name, Function::Mean(field))
     } else {
         return None;
     };
@@ -282,6 +296,11 @@ fn column_asked(item: &Arg) -> Option<Column> {
             assert(call.name@ == if greatest { "max"@ } else { "min"@ });
             assert(call.name@ != "count"@);
         }
+        if column.of is Mean {
+            assert(call.name@ == "avg"@);
+            assert(call.name@ != "count"@);
+            assert(call.name@ != "min"@ && call.name@ != "max"@);
+        }
         assert forall|cols: Layout, depth: nat| depth < DEPTH implies (#[trigger] item_reading(
             cols,
             *item,
@@ -300,7 +319,7 @@ fn column_asked(item: &Arg) -> Option<Column> {
     ensures
         r == names_of(columns@).contains(name@),
 )]
-fn named_already(columns: &[Column], name: &str) -> bool {
+pub(super) fn named_already(columns: &[Column], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -335,6 +354,16 @@ fn columns_asked(items: &[Arg]) -> Option<Vec<Column>> {
     if items.len() < 2 {
         return None;
     }
+    columns_read(items)
+}
+
+/// The columns of a list of functions that are proved here, under names that differ.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(columns) ==> all_written(items@, columns@),
+)]
+pub(super) fn columns_read(items: &[Arg]) -> Option<Vec<Column>> {
     let mut columns: Vec<Column> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -379,12 +408,12 @@ fn columns_asked(items: &[Arg]) -> Option<Vec<Column>> {
     ensures
         r == exists|i: int| 0 <= i < columns@.len() && (#[trigger] columns@[i]).of is Count,
 )]
-fn counts_among(columns: &[Column]) -> bool {
+pub(super) fn counts_among(columns: &[Column]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= columns@.len(),
-            forall|k: int| 0 <= k < i ==> (#[trigger] columns@[k]).of is Furthest,
+            forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Count),
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
@@ -500,6 +529,97 @@ impl Lowerer<'_> {
         r
     }
 
+    /// The aggregate of each column of a list, of rows with these columns.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            forall|k: int| 0 <= k < columns@.len() ==> (#[trigger] columns@[k]).name@.len() > 0 && named(columns@[k].of),
+        ensures
+            r@.len() == columns@.len(),
+            forall|k: int|
+                0 <= k < columns@.len() ==> flow::folds::says_of(
+                    self.plans(),
+                    s,
+                    (#[trigger] r@[k]).formal(),
+                    column_of(columns@[k].name@),
+                    said_by(worth_of(columns@[k])),
+                ) && says_in(
+                    self.plans(),
+                    s,
+                    r@[k].formal(),
+                    column_of(columns@[k].name@),
+                    said_by(worth_of(columns@[k])),
+                ),
+    )]
+    pub(super) fn column_aggregates(&self, columns: &[Column], cols: &Columns) -> Vec<Aggregate> {
+        proof_decl! {
+            let ghost (query, plans) = (self.query@, self.plans());
+            let ghost cols_g = cols.layout();
+        }
+        let mut aggs: Vec<Aggregate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= columns@.len(),
+                aggs@.len() == i,
+                s.cols == cols_g,
+                cols_g == cols.layout(),
+                s.query == query,
+                query == self.query@,
+                plans == self.plans(),
+                forall|k: int| 0 <= k < columns@.len() ==> (#[trigger] columns@[k]).name@.len() > 0 && named(columns@[k].of),
+                forall|k: int|
+                    0 <= k < i ==> flow::folds::says_of(
+                        plans,
+                        s,
+                        (#[trigger] aggs@[k]).formal(),
+                        column_of(columns@[k].name@),
+                        said_by(worth_of(columns@[k])),
+                    ) && says_in(
+                        plans,
+                        s,
+                        aggs@[k].formal(),
+                        column_of(columns@[k].name@),
+                        said_by(worth_of(columns@[k])),
+                    ),
+            decreases columns@.len() - i,
+        ))]
+        while i < columns.len() {
+            let column = &columns[i];
+            proof! { assert(columns@[i as int].name@.len() > 0 && named(columns@[i as int].of)); }
+            match &column.of {
+                Function::Furthest(field, greatest) => {
+                    proof_with! { Ghost(s) }
+                    let made = self.extreme_aggregate(
+                        column.name.as_str(),
+                        field.as_str(),
+                        *greatest,
+                        cols,
+                        column.at,
+                    );
+                    aggs.push(made);
+                }
+                Function::Mean(field) => {
+                    proof_with! { Ghost(s) }
+                    let made =
+                        self.mean_aggregate(column.name.as_str(), field.as_str(), cols, column.at);
+                    aggs.push(made);
+                }
+                Function::Count(of) => {
+                    let name = column.name.as_str();
+                    proof_with! { Ghost(s) }
+                    let made = self.count_aggregate(name, of.as_ref(), cols, column.at);
+                    aggs.push(made);
+                }
+            }
+            i += 1;
+        }
+        aggs
+    }
+
     /// `[f(), g()]` as a stage, where it is one that is proved here. Else the flow is as it
     /// was.
     #[verus_spec(r =>
@@ -547,54 +667,14 @@ impl Lowerer<'_> {
             let ghost names = names_of(columns@);
             let ghost worths = worths_of(columns@);
         }
-        let mut aggs: Vec<Aggregate> = Vec::new();
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= columns@.len(),
-                aggs@.len() == i,
-                *flow == was,
-                s == was.shape(query),
-                s.cols == cols_g,
-                cols_g == flow.cols.layout(),
-                s.query == query,
-                query == self.query@,
-                plans == self.plans(),
-                all_written(items@, columns@),
-                forall|k: int|
-                    0 <= k < i ==> flow::folds::says_of(
-                        plans,
-                        s,
-                        (#[trigger] aggs@[k]).formal(),
-                        column_of(columns@[k].name@),
-                        said_by(worth_of(columns@[k])),
-                    ),
-            decreases columns@.len() - i,
-        ))]
-        while i < columns.len() {
-            let column = &columns[i];
-            proof! { assert(written_as(items@[i as int], columns@[i as int])); }
-            match &column.of {
-                Function::Furthest(field, greatest) => {
-                    proof_with! { Ghost(s) }
-                    let made = self.extreme_aggregate(
-                        column.name.as_str(),
-                        field.as_str(),
-                        *greatest,
-                        &flow.cols,
-                        column.at,
-                    );
-                    aggs.push(made);
-                }
-                Function::Count(of) => {
-                    let name = column.name.as_str();
-                    proof_with! { Ghost(s) }
-                    let made = self.count_aggregate(name, of.as_ref(), &flow.cols, column.at);
-                    aggs.push(made);
-                }
+        proof! {
+            assert forall|k: int| 0 <= k < columns@.len() implies (#[trigger] columns@[k]).name@.len() > 0
+                && named(columns@[k].of) by {
+                assert(written_as(items@[k], columns@[k]));
             }
-            i += 1;
         }
+        proof_with! { Ghost(s) }
+        let mut aggs = self.column_aggregates(columns.as_slice(), &flow.cols);
         proof_decl! { let ghost functions = aggs@; }
         if counts {
             let column = stored(rows.as_str());
@@ -806,8 +886,8 @@ impl Lowerer<'_> {
                 ) by {
                     assert(listed[k] == functions[k].formal());
                 }
-                assert forall|i: int| 0 <= i < worths.len() implies (#[trigger] worths[i]) is Furthest by {
-                    assert(columns@[i].of is Furthest);
+                assert forall|i: int| 0 <= i < worths.len() implies !((#[trigger] worths[i]) is Count) by {
+                    assert(!(columns@[i].of is Count));
                 }
                 lemma_extreme_list_node(node, under, listed, on, plans, s, was.said@, t, of, names, worths);
                 lemma_as_flows(flow.plan.formal(), node, plans, t, behind);
@@ -916,7 +996,7 @@ proof fn lemma_extremes_shown(
 )
     requires
         worths.len() == columns.len(),
-        forall|i: int| 0 <= i < worths.len() ==> (#[trigger] worths[i]) is Furthest,
+        forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
         exists|values: Seq<opentide_semantics::value::Value>|
             #![trigger flow::folds::row_of(columns, values)]
             values.len() == columns.len() && row == flow::folds::row_of(columns, values) && forall|
@@ -943,17 +1023,7 @@ proof fn lemma_extremes_shown(
             == values[i] by {
             assert(said_by(worths[i])(e, read, values[i]));
             if read.len() == 0 {
-                assert(crate::cql::flow::folds_extreme::says_extreme(
-                    worths[i]->Furthest_0,
-                    worths[i]->Furthest_1,
-                )(e, read, values[i]));
-                let f = worths[i]->Furthest_0;
-                reveal(Seq::filter);
-                assert(crate::cql::stages::aggregates::numbers_of(read, f) =~= Seq::empty());
-                reveal_with_fuel(opentide_semantics::function::extreme, 1);
-                assert(crate::cql::stages::read::aggregates::plain_in(read, f));
-                assert(opentide_semantics::value::key(values[i])
-                    == opentide_semantics::value::Key::Missing);
+                lemma_shown_of_none(worths[i], e, read, values[i]);
             }
         }
     }
@@ -982,7 +1052,7 @@ proof fn lemma_extreme_list_flows(
         ),
         own_names(names),
         all_read_as(of, names, worths),
-        forall|i: int| 0 <= i < worths.len() ==> (#[trigger] worths[i]) is Furthest,
+        forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
         t.cols == sets_in(gathered(), numbered(names)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
@@ -1032,7 +1102,7 @@ proof fn lemma_extreme_list_flows(
     lemma_list_flows(node, plans, s, may, of_none, holds, t, of, names, worths);
 }
 
-/// A list of `min()` and `max()` alone: its `group` is a flow of `stats()` of them.
+/// A list with no count: its `group` is a flow of `stats()` of its functions.
 proof fn lemma_extreme_list_node(
     node: formal::Json,
     under: formal::Json,
@@ -1071,7 +1141,7 @@ proof fn lemma_extreme_list_node(
         forall|e: Env| #[trigger] picks::<OnEmpty>(on, e, on_none(true)),
         own_names(names),
         all_read_as(of, names, worths),
-        forall|i: int| 0 <= i < worths.len() ==> (#[trigger] worths[i]) is Furthest,
+        forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Count),
         t.cols == sets_in(gathered(), numbered(names)),
         t.by == flow::ways::by_keys(Seq::empty(), false),
         forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record| #[trigger]
