@@ -4,43 +4,56 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::{Fate, Stop};
+use opentide_semantics::env::{Fate, Stop, is_order};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
 use super::meaning::tables::grouped::{
-    aggregate, aggregate_box, aggregated_of, boxed_aggregate, estimated, first_type, is_bare,
-    limit_of, member, of_each_row, of_group, of_outcomes, one_value, stop_of, test_place, tests_at,
-    values_at,
+    aggregate, aggregate_box, aggregated_of, boxed_aggregate, estimated, first_type, in_some_order,
+    is_bare, limit_of, member, of_each_row, of_group, of_members, of_outcomes, one_value, places,
+    stop_of, test_place, tests_at, values_at,
 };
-use super::meaning::tables::on_row;
-use super::meaning::{Asked, Tabled, call, constant, plain, test, type_of, value};
+use super::meaning::tables::rows::{any_order, in_order_of};
+use super::meaning::{Asked, Members, Tabled, call, constant, plain, test, type_of, value};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
 
 verus! {
 
-/// A bare aggregate comes to what it does of its group, at whichever row it is asked.
-pub(in crate::kql) proof fn lemma_bare_reads_no_row(
+/// What a bare aggregate may give of its group, it may give within an expression at any row.
+pub(in crate::kql) proof fn lemma_bare_within(
     q: Asked,
     t: Tabled,
     rows: Seq<Record>,
     r: Record,
     e: Expr,
+    f: Fate<Value>,
 )
     requires
         is_bare(e),
+        in_some_order(q, t, rows, e)(f),
     ensures
-        value(Asked { group: Some(rows), ..on_row(q, t, r) }, e) == value(of_group(q, t, rows), e),
+        value(of_members(q, t, rows, r), e)(f),
 {
-    let a = Asked { group: Some(rows), ..on_row(q, t, r) };
-    let b = of_group(q, t, rows);
-    lemma_same_aggregate(a, b, e);
+    let b = of_members(q, t, rows, r);
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && value(
+            of_group(q, t, in_order_of(rows, order)),
+            e,
+        )(f);
+    let turned = in_order_of(rows, order);
+    let a = of_group(q, t, turned);
+    let c = Asked { group: Some(Members { of: turned, free: false }), ..b };
     assert(value(a, e) == plain(a, e));
-    assert(value(b, e) == plain(b, e));
     assert(plain(a, e) == call(a, e));
+    assert(value(b, e) == plain(b, e));
     assert(plain(b, e) == call(b, e));
+    lemma_same_aggregate(a, c, e);
+    if !any_order(t) {
+        assert(turned =~= rows);
+        assert(c == b);
+    }
 }
 
 /// What an aggregate may come to at one row it may at the other.
@@ -53,7 +66,7 @@ proof fn lemma_aggregate_go(a: Asked, b: Asked, e: Expr, f: Fate<Value>)
         aggregate(b, e)(f),
 {
     lemma_same_env(a, b);
-    if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
+    if let (Some(Members { of: rows, .. }), Says::Call(c)) = (a.group, e.says) {
         let (name, args, n) = (c.name@, c.args@.len(), rows.len());
         assert(member(a, Seq::empty()) == member(b, Seq::empty()));
         assert(limit_of(a, c) == limit_of(b, c)) by {
@@ -143,7 +156,7 @@ proof fn lemma_same_values_go(a: Asked, b: Asked, e: Expr, k: int, xs: Seq<Fate<
         values_at(b, e, k, xs),
 {
     reveal(values_at);
-    if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
+    if let (Some(Members { of: rows, .. }), Says::Call(c)) = (a.group, e.says) {
         match c.args@[k] {
             Argument::Of(x) => {
                 assert forall|i: int| 0 <= i < rows.len() implies value(member(b, rows[i]), x)(
@@ -189,7 +202,7 @@ proof fn lemma_same_tests_go(a: Asked, b: Asked, e: Expr, k: int, ps: Seq<Fate<T
         tests_at(b, e, k, ps),
 {
     reveal(tests_at);
-    if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
+    if let (Some(Members { of: rows, .. }), Says::Call(c)) = (a.group, e.says) {
         match c.args@[k] {
             Argument::Of(x) => {
                 assert forall|i: int| 0 <= i < rows.len() implies test(member(b, rows[i]), x)(
@@ -206,7 +219,7 @@ proof fn lemma_same_tests_go(a: Asked, b: Asked, e: Expr, k: int, ps: Seq<Fate<T
                 }
             },
         }
-        assert(b.group == Some(rows));
+        assert(b.group == a.group);
         assert(ps.len() == rows.len());
         assert(0 <= k < c.args@.len());
         assert(c.args@[k] is Of || rows.len() == 0);

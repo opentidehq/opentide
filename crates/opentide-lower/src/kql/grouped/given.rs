@@ -24,7 +24,7 @@ use super::super::meaning::tables::grouped::{
 };
 use super::super::meaning::tables::on_row;
 use super::super::meaning::tables::rows::{any_order, in_order_of};
-use super::super::meaning::{self, Asked, Tabled, constant, number_type, test, type_of, value};
+use super::super::meaning::{self, Asked, Members, Tabled, constant, number_type, test, type_of, value};
 use super::super::staged::bare_rows;
 use super::super::tabular::asks::Which;
 use super::super::tree::{Argument, Call, Expr, Item, Says};
@@ -768,7 +768,7 @@ proof fn lemma_value_is(at: Asked, e: Expr)
     requires
         said(e) is Some,
         e.says matches Says::Call(c) && is_aggregate(c.name@),
-        at.group is Some,
+        at.group is Some && !at.group->0.free,
     ensures
         value(at, e) == aggregate(at, e),
 {
@@ -850,7 +850,7 @@ proof fn lemma_counts_all(at: Asked, e: Expr, c: Call, v: Value)
         c.name@ == "count"@,
         c.args@.len() == 0,
         !boxed_aggregate(c.name@),
-        at.group matches Some(rows) && v == Value::Int(rows.len() as int),
+        at.group matches Some(Members { of: rows, .. }) && v == Value::Int(rows.len() as int),
     ensures
         aggregate(at, e)(Ok(v)),
 {
@@ -905,7 +905,7 @@ proof fn lemma_gives_of_each(
         e.says == Says::Call(c),
         c.name@ != "count"@,
         !boxed_aggregate(c.name@),
-        at.group matches Some(rows) && of_each_row(rows.len(), xs, ps) && aggregated_of(
+        at.group matches Some(Members { of: rows, .. }) && of_each_row(rows.len(), xs, ps) && aggregated_of(
             at,
             e,
             rows.len(),
@@ -922,7 +922,7 @@ proof fn lemma_gives_of_each(
 {
     reveal(aggregated_of);
     reveal(limit_of);
-    assert(of_each_row(at.group->0.len(), xs, ps));
+    assert(of_each_row(at.group->0.of.len(), xs, ps));
 }
 
 /// What it gives of outcomes is by the type of its first argument.

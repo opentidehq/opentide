@@ -21,7 +21,7 @@ use super::super::super::meaning::tables::grouped::{
 };
 use super::super::super::meaning::tables::rows::then;
 use super::super::super::meaning::tables::{cell, on_row};
-use super::super::super::meaning::{Asked, Tabled, type_of};
+use super::super::super::meaning::{Asked, Members, Tabled, type_of};
 use super::super::super::meaning::{found, kept_as};
 use super::super::super::projected::lemma_found_typed;
 use super::super::super::sorted::lemma_stop_orders;
@@ -147,7 +147,7 @@ proof fn lemma_alone_none_given(q: Asked, t: Tabled, s: Stage)
     let of = of_group(q, t, Seq::empty());
     let none = Seq::<Fate<Value>>::empty();
     let said = Ok::<Seq<Value>, Stop>(none_said(q, t, s));
-    assert(of.group == Some(Seq::<Record>::empty()));
+    assert(of.group == Some(Members { of: Seq::<Record>::empty(), free: false }));
     if picks_a_row(c.name@) {
         assert(c.args@.len() >= 2);
         reveal_with_fuel(values_at, 2);
