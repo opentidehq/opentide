@@ -18,6 +18,8 @@ use opentide_semantics::meaning::{World, visible};
 use opentide_semantics::value::{Record, Text, Value, one};
 
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_eased, lemma_carries_placed, lemma_carries_put};
+#[cfg(verus_keep_ghost)]
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::alike::{alike, lemma_alike_told};
@@ -818,6 +820,7 @@ pub(in crate::spl) open spec fn evaluated(
 ) -> bool {
     let cols = cols_of(from);
     &&& goes_on(me, was)
+    &&& carries(was, from, me, table)
     &&& told_eval(cols, parts) && cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool|
      #[trigger]
         flows(was, from, may) && eval_reached(was.whole(), cols, parts, may) ==> {
@@ -877,6 +880,7 @@ pub(in crate::spl) proof fn lemma_evaluated_more(
     let cols = cols_of(from);
     lemma_aside_goes_on(after, me);
     lemma_goes_on_after(after, me, was);
+    lemma_carries_put(me, table, after, to, parts[n as int].name@, val.term, column);
     if told_eval(cols, parts) && cut_free(after, was) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && eval_reached(was.whole(), cols, parts, may) implies flows(
@@ -926,6 +930,8 @@ pub(in crate::spl) proof fn lemma_evaluated_eased(
 {
     reveal(evaluated);
     lemma_eased(me, placed, after, to);
+    lemma_carries_placed(me, table, placed);
+    lemma_carries_eased(me, placed, after, to);
     lemma_goes_on_after(after, me, was);
     let cols = cols_of(from);
     if told_eval(cols, parts) && cut_free(after, was) {

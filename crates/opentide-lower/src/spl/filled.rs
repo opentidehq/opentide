@@ -21,6 +21,8 @@ use opentide_semantics::value::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::assigned::has_char;
 #[cfg(verus_keep_ghost)]
@@ -372,7 +374,7 @@ fn known(table: Table, names: &[String]) -> Table {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
+            Ok(to) => (forall|me: Lowering| #[trigger] carries(me, table, me, to)) && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
                 (of.does matches Does::Fill(Some(all)) && all@ == names@) ==> stage_said(me, table, me, to, *of, first),
             Err(from) => from == table && !told_fill(cols_of(table), *of, texts_of(names@)),
         },
@@ -404,6 +406,10 @@ pub(super) fn filled(of: &Stage, names: &[String], table: Table) -> Result<Table
     };
     proof! {
         lemma_maps(r.plan.formal(), pinned.plan.formal(), made);
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, r) by {
+            lemma_goes_on_itself(me);
+            super::stopped::lemma_carries_through(me, from, pinned, me, r);
+        }
         let terms = made.map_values(|one: (String, Term)| one.1);
         if told_fill(cols_of(from), *of, all) {
             reveal(told_fill);

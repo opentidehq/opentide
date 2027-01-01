@@ -25,19 +25,27 @@ use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::begun::{refused, refuses};
 #[cfg(verus_keep_ghost)]
-use super::flows::{goes_on, lemma_more_named};
+use super::flows::{goes_on, lemma_goes_on_itself, lemma_more_named};
 #[cfg(verus_keep_ghost)]
 use super::held::{Runs, Whole};
 #[cfg(verus_keep_ghost)]
+use super::pins::{pins, put_from};
+#[cfg(verus_keep_ghost)]
 use super::plain::{Does, Search, Stage};
 #[cfg(verus_keep_ghost)]
-use super::table::Table;
+use super::table::{Column, Table};
 #[cfg(verus_keep_ghost)]
 use super::windowed::fails;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed_plan, says_plan};
+use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{
+    is_node, lemma_apply_says, lemma_expand_says, lemma_keep_says, lemma_window_says,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed_plan, lemma_there, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
@@ -77,6 +85,11 @@ pub(in crate::spl) open spec fn carries(
     forall|these: Runs| #[trigger] stops(was, from, these) ==> stops(me, to, these)
 }
 
+/// Whether no list function is being looked into.
+pub(in crate::spl) open spec fn has_no_element(me: Lowering) -> bool {
+    me.elements() == Map::<Text, Text>::empty()
+}
+
 /// The runs whose window Splunk refuses.
 pub(in crate::spl) open spec fn refusals(whole: Whole, of: Search) -> Runs {
     |g: Ground| refuses(g, whole, of)
@@ -86,6 +99,10 @@ pub(in crate::spl) open spec fn refusals(whole: Whole, of: Search) -> Runs {
 pub(in crate::spl) open spec fn stops_on(of: Stage) -> bool {
     match of.does {
         Does::Search(_) | Does::Where(_) | Does::Regex(_) => true,
+        Does::Eval(_) | Does::Columns(_) | Does::Rename(_) | Does::Fill(_) | Does::Rex(_) => true,
+        Does::Makemv(_) | Does::Nomv(_) | Does::Convert(_) | Does::Bin(_) => true,
+        Does::Counts(_) | Does::Top(_) | Does::Lookup(_) | Does::Mvexpand(_) => true,
+        Does::Head(_) | Does::Unread | Does::Dedup(_) | Does::Sort(_) => true,
         _ => false,
     }
 }
@@ -99,8 +116,16 @@ pub(in crate::spl) open spec fn input_of(p: means::Plan) -> Option<means::Plan> 
         means::Plan::Group { input, .. } => Some(*input),
         means::Plan::Window { input, .. } => Some(*input),
         means::Plan::Keep { input, .. } => Some(*input),
+        means::Plan::Apply { input, .. } => Some(*input),
         _ => None,
     }
+}
+
+/// Whether a plan of a draft stops wherever another does.
+pub(in crate::spl) open spec fn rests(j: formal::Json, of: formal::Json) -> bool {
+    forall|w: World, p: means::Plan| #[trigger]
+        says_plan(j, p) && (forall|q: means::Plan| #[trigger] says_plan(of, q) ==> fails(w, q))
+            ==> #[trigger] fails(w, p)
 }
 
 /// Whether what a plan of a draft says reads another first.
@@ -123,6 +148,85 @@ proof fn lemma_over_fails(w: World, p: means::Plan)
         reveal(gives_table);
         assert(gives_table(w, input, at.part(0)) == Err::<Tuples, Stop>(Stop::Run));
     }
+}
+
+/// A plan that reads another first stops wherever that does.
+pub(in crate::spl) proof fn lemma_rests_over(j: formal::Json, of: formal::Json)
+    requires
+        is_over(j, of),
+    ensures
+        rests(j, of),
+{
+    assert forall|w: World, p: means::Plan| #[trigger]
+        says_plan(j, p) && (forall|q: means::Plan| #[trigger]
+            says_plan(of, q) ==> fails(w, q)) implies #[trigger] fails(w, p) by {
+        lemma_over_fails(w, p);
+    }
+}
+
+/// It does through the plans between them.
+pub(in crate::spl) proof fn lemma_rests_through(
+    j: formal::Json,
+    mid: formal::Json,
+    of: formal::Json,
+)
+    requires
+        rests(j, mid),
+        rests(mid, of),
+    ensures
+        rests(j, of),
+{
+    assert forall|w: World, p: means::Plan| #[trigger]
+        says_plan(j, p) && (forall|q: means::Plan| #[trigger]
+            says_plan(of, q) ==> fails(w, q)) implies #[trigger] fails(w, p) by {
+        assert forall|q: means::Plan| #[trigger] says_plan(mid, q) implies fails(w, q) by {}
+    }
+}
+
+/// A node of these kinds reads what is under `input` first.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_node_rests(
+    j: formal::Json,
+    kind: Text,
+    of: formal::Json,
+    fields: Seq<(Text, formal::Json)>,
+)
+    requires
+        kind == "keep"@ || kind == "expand"@ || kind == "apply"@ || kind == "window"@,
+        is_node(j, kind, fields),
+        fields.len() > 0,
+        fields[0] == ("input"@, of),
+        forall|i: int|
+            0 < i < fields.len() ==> (#[trigger] fields[i]).0 != "input"@ && fields[i].0 != "node"@,
+    ensures
+        rests(j, of),
+{
+    assert("input"@ != "node"@) by {
+        reveal_strlit("node");
+        reveal_strlit("input");
+    }
+    let all = seq![("node"@, formal::Json::Str(kind))] + fields;
+    assert(all[1] == fields[0]);
+    assert forall|n: int| 1 < n < all.len() implies (#[trigger] all[n]).0 != "input"@ && all[n].0
+        != "node"@ by {
+        assert(all[n] == fields[n - 1]);
+    }
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies (input_of(p) matches Some(
+        input,
+    ) && says_plan(of, input)) by {
+        if kind == "keep"@ {
+            lemma_keep_says(j, p);
+        } else if kind == "expand"@ {
+            lemma_expand_says(j, p);
+        } else if kind == "apply"@ {
+            lemma_apply_says(j, p);
+        } else {
+            lemma_window_says(j, p);
+        }
+    }
+    lemma_rests_over(j, of);
 }
 
 // ---- The first stage
@@ -177,6 +281,87 @@ pub(in crate::spl) proof fn lemma_carries_over(was: Lowering, from: Table, me: L
             lemma_over_fails(w, p);
         }
     }
+}
+
+/// So does one that stops wherever it does.
+pub(in crate::spl) proof fn lemma_carries_rests(was: Lowering, from: Table, me: Lowering, to: Table)
+    requires
+        goes_on(me, was),
+        rests(to.plan.formal(), from.plan.formal()),
+    ensures
+        carries(was, from, me, to),
+{
+    lemma_carries_on(was, me, from);
+    assert forall|these: Runs| #[trigger] stops(was, from, these) implies stops(me, to, these) by {
+        assert(stops(me, from, these));
+        reveal(stops);
+    }
+}
+
+/// So does one over a plan over it, which pins what its rows run by, or is it.
+pub(in crate::spl) proof fn lemma_carries_through(
+    was: Lowering,
+    from: Table,
+    pin: Table,
+    me: Lowering,
+    to: Table,
+)
+    requires
+        goes_on(me, was),
+        pins(from, pin) || pin.plan == from.plan,
+        is_over(to.plan.formal(), pin.plan.formal()),
+    ensures
+        carries(was, from, me, to),
+{
+    lemma_goes_on_itself(was);
+    if pin.plan == from.plan {
+        lemma_carries_placed(was, from, pin);
+    } else {
+        lemma_carries_over(was, from, was, pin);
+    }
+    lemma_carries_over(was, pin, me, to);
+}
+
+/// A table with one new column carries the one it is made of.
+pub(in crate::spl) proof fn lemma_carries_put(
+    was: Lowering,
+    from: Table,
+    me: Lowering,
+    to: Table,
+    name: Text,
+    term: Term,
+    column: Column,
+)
+    requires
+        goes_on(me, was),
+        exists|pin: Table| #[trigger] put_from(from, pin, name, term, column, to),
+    ensures
+        carries(was, from, me, to),
+{
+    let pin = choose|pin: Table| #[trigger] put_from(from, pin, name, term, column, to);
+    lemma_carries_through(was, from, pin, me, to);
+}
+
+/// A table of some first rows carries the one that it keeps them of.
+pub(in crate::spl) proof fn lemma_carries_first(
+    was: Lowering,
+    from: Table,
+    me: Lowering,
+    to: Table,
+    fields: Seq<(Text, formal::Json)>,
+)
+    requires
+        goes_on(me, was),
+        is_node(to.plan.formal(), "keep"@, fields),
+        fields.len() > 0,
+        fields[0] == ("input"@, from.plan.formal()),
+        forall|i: int|
+            0 < i < fields.len() ==> (#[trigger] fields[i]).0 != "input"@ && fields[i].0 != "node"@,
+    ensures
+        carries(was, from, me, to),
+{
+    lemma_node_rests(to.plan.formal(), "keep"@, from.plan.formal(), fields);
+    lemma_carries_rests(was, from, me, to);
 }
 
 /// The place of a plan says nothing of where it stops.
@@ -259,10 +444,7 @@ proof fn lemma_named_fails(
     assert(has_named(deeper, was)) by {
         assert forall|i: int| 0 <= i < few.len() implies {
             let one = #[trigger] few[i];
-            deeper.module.plans.contains_key(one.0) && says_plan(
-                one.1,
-                deeper.module.plans[one.0],
-            )
+            deeper.module.plans.contains_key(one.0) && says_plan(one.1, deeper.module.plans[one.0])
         } by {
             assert(few[i] == all[i]);
         }

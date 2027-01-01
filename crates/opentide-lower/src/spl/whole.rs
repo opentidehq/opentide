@@ -60,7 +60,7 @@ use super::plain::Search;
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
 use super::stopped::{
-    carries, lemma_carries_eased, lemma_carries_on, lemma_carries_placed, lemma_first_stops,
+    carries, has_no_element, lemma_carries_eased, lemma_carries_on, lemma_carries_placed, lemma_first_stops,
     lemma_last_stops, refusals, stops, stops_on,
 };
 #[cfg(verus_keep_ghost)]
@@ -153,7 +153,7 @@ pub(in crate::spl) open spec fn walked(
         &&& goes_on(me, was)
         &&& walk.len() == 1 ==> cols_of(table) == of_events() && table.order is By
         &&& cut_free(me, was) ==> flows(me, table, after(was.whole(), of, walk.len()))
-        &&& was.speaks_spl() && stages_stop(of, walk.len()) ==> stops(
+        &&& cut_free(me, was) && was.speaks_spl() && stages_stop(of, walk.len()) ==> stops(
             me,
             table,
             refusals(was.whole(), first_of(of)),
@@ -396,7 +396,7 @@ proof fn lemma_next(
         ),
         told_stage(cols_of(from), of.stages@[walk.len() as int]) && stops_on(
             of.stages@[walk.len() as int],
-        ) ==> carries(mid, from, me, to),
+        ) && has_no_element(mid) && cut_free(me, mid) ==> carries(mid, from, me, to),
     ensures
         walked(was, of, walk.push((mid, from)), me, to),
 {
@@ -417,6 +417,7 @@ proof fn lemma_next(
             }
         }
         assert(told_at(more[n as int].0, more[n as int].1, stage, false));
+        super::begun::lemma_starts_alone(was);
         lemma_goes_on_after(me, mid, was);
         lemma_goes_on_same(mid, was);
         lemma_goes_on_same(me, was);
@@ -706,13 +707,7 @@ proof fn lemma_search_said(
             Stop::Run,
         ) by {
             lemma_enough(named, m.plans.dom());
-            lemma_last_stops(
-                me,
-                table,
-                refusals(whole, first_of(of)),
-                w,
-                m.plans["main"@],
-            );
+            lemma_last_stops(me, table, refusals(whole, first_of(of)), w, m.plans["main"@]);
         }
     }
     let may = after(whole, of, of.stages@.len());
@@ -1054,7 +1049,8 @@ impl Lowering<'_> {
             )),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage),
-            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage)
+            i > 0 && told_stage(cols_of(table), *stage) && stops_on(*stage) && has_no_element(*old(self))
+                && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
     )]
     fn one_stage(&mut self, of: &Pipeline, i: usize, stage: &Stage, table: Table) -> Made {

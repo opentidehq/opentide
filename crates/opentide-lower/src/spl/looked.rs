@@ -30,6 +30,8 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::cells::{cell, lemma_reads_itself};
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
@@ -701,11 +703,66 @@ fn unknown(table: Table, outputs: &[(String, String)]) -> Table {
     table
 }
 
+verus! {
+
+/// A lookup stops where the table that it looks for stops.
+proof fn lemma_looks_stop(
+    me: Lowering,
+    from: Table,
+    pin: Table,
+    half: Table,
+    to: Table,
+    passed: Seq<(String, Term)>,
+    inner: crate::form::Plan,
+)
+    requires
+        super::pins::pins(from, pin) || pin == from,
+        is_node(
+            half.plan.formal(),
+            "apply"@,
+            seq![
+                ("input"@, pin.plan.formal()),
+                ("params"@, crate::made::each_pair(passed)),
+                ("plan"@, inner.formal()),
+                ("kind"@, crate::words::JoinKind::Left.formal()),
+            ],
+        ),
+        super::stopped::is_over(to.plan.formal(), half.plan.formal()),
+    ensures
+        carries(me, from, me, to),
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("params");
+    reveal_strlit("plan");
+    reveal_strlit("kind");
+    assert("node"@[0] == 'n' && "input"@[0] == 'i' && "params"@[0] == 'p' && "plan"@[0] == 'p'
+        && "kind"@[0] == 'k');
+    super::flows::lemma_goes_on_itself(me);
+    let fields = seq![
+        ("input"@, pin.plan.formal()),
+        ("params"@, crate::made::each_pair(passed)),
+        ("plan"@, inner.formal()),
+        ("kind"@, crate::words::JoinKind::Left.formal()),
+    ];
+    super::stopped::lemma_node_rests(half.plan.formal(), "apply"@, pin.plan.formal(), fields);
+    super::stopped::lemma_rests_over(to.plan.formal(), half.plan.formal());
+    super::stopped::lemma_rests_through(to.plan.formal(), half.plan.formal(), pin.plan.formal());
+    if pin == from {
+        super::stopped::lemma_carries_placed(me, from, pin);
+    } else {
+        super::stopped::lemma_carries_over(me, from, me, pin);
+    }
+    super::stopped::lemma_carries_rests(me, pin, me, to);
+}
+
+} // verus!
+
 /// A `lookup` of a file.
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
+            Ok(to) => carries(*me, table, *me, to) && forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
                 of.does == Does::Lookup(Some(*asks)) ==> stage_said(*me, table, *me, to, *of, first),
             Err(from) => from == table && !told_lookup(cols_of(table), *of, *asks),
         },
@@ -752,6 +809,7 @@ pub(super) fn looked(
         assert(cols_of(pinned) == cols_of(from));
         assert(firsts(asks.outputs@) == looks.gives);
         assert(brings(*me, from, pinned, half, *asks, passed@, inner, made, r));
+        lemma_looks_stop(*me, from, pinned, half, r, passed@, inner);
         assert forall|first: bool| #![trigger stage_said(*me, from, *me, r, *of, first)]
             of.does == Does::Lookup(Some(*asks)) implies stage_said(*me, from, *me, r, *of, first) by {
             lemma_looked(*me, from, pinned, half, r, *of, *asks, first, passed@, inner, made);

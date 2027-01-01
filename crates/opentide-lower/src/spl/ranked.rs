@@ -25,6 +25,8 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 use super::counted::{among, counted, is_name};
 #[cfg(verus_keep_ghost)]
@@ -1042,13 +1044,7 @@ proof fn lemma_groups_of(
 }
 
 /// The lowering goes on.
-proof fn lemma_groups_go_on(
-    was: Lowering,
-    me: Lowering,
-    from: Table,
-    mid: Table,
-    counts: Counts,
-)
+proof fn lemma_groups_go_on(was: Lowering, me: Lowering, from: Table, mid: Table, counts: Counts)
     requires
         groups_said(was, from, me, mid, counts),
     ensures
@@ -1152,11 +1148,7 @@ proof fn lemma_top(
 
 // ---- How a cut is read
 /// Whether a key of an order is read by a term, in this direction, and what lacks it last.
-pub open spec fn is_key(
-    k: (Term, Choice<Dir>, Choice<Place>),
-    name: Text,
-    rare: bool,
-) -> bool {
+pub open spec fn is_key(k: (Term, Choice<Dir>, Choice<Place>), name: Text, rare: bool) -> bool {
     &&& reads(k.0, column_of(name))
     &&& k.1.formal() == super::ranked_said::rank_way(rare).0.formal()
     &&& k.2.formal() == Place::Last.formal()
@@ -1317,7 +1309,9 @@ fn counting(asks: &Asks, at: &At) -> Counts {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first),
+            Ok(to) => (forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first))
+                && (of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@) && has_no_element(*old(me))
+                    && cut_free(*final(me), *old(me)) ==> carries(*old(me), table, *final(me), to)),
             Err(from) => from == table && !(of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@)) && *final(me) == *old(me),
         },
 )]
@@ -1402,6 +1396,15 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     };
     proof! {
         letters!["top" "rare"];
+        if told_top(cols_of(from), *of, words@) && has_no_element(was) && cut_free(*me, was) {
+            lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);
+            super::flows::lemma_goes_on_itself(*me);
+            if to.plan == groups.plan {
+                super::stopped::lemma_carries_placed(*me, groups, to);
+            } else {
+                super::stopped::lemma_carries_over(*me, groups, *me, to);
+            }
+        }
         assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
             if told_top(cols_of(from), *of, words@) {
                 lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);

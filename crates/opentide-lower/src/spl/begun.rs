@@ -991,6 +991,15 @@ pub(in crate::spl) closed spec fn starts(me: Lowering) -> bool {
     &&& me.timed@.len() == 0
 }
 
+/// No list function is being looked into there.
+pub(in crate::spl) proof fn lemma_starts_alone(me: Lowering)
+    requires
+        starts(me),
+    ensures
+        me.elements() == Map::<Text, Text>::empty(),
+{
+}
+
 /// A lowering that has read nothing is one.
 pub(in crate::spl) proof fn lemma_begins_empty(me: Lowering)
     requires

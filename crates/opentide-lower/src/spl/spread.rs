@@ -19,6 +19,8 @@ use vstd::prelude::*;
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::cells::{is_plain_row, lemma_reads_itself};
 use super::expression::choose::or_else;
 use super::expression::is;
@@ -74,7 +76,7 @@ const PLACE: &str = "$index";
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*old(me), table, *final(me), to, *of, first)]
+            Ok(to) => (told_spread(cols_of(table), *of, name@) ==> carries(*old(me), table, *final(me), to)) && forall|first: bool| #![trigger stage_said(*old(me), table, *final(me), to, *of, first)]
                 (of.does matches Does::Mvexpand(Some(n)) && n@ == name@) ==> stage_said(*old(me), table, *final(me), to, *of, first),
             Err(from) => from == table && *final(me) == *old(me) && !told_spread(cols_of(table), *of, name@),
         },
@@ -108,6 +110,10 @@ pub(super) fn spread(
     );
     proof! {
         lemma_noted(was, from, *me, to, *of, name@);
+        if told_spread(cols_of(from), *of, name@) {
+            super::flows::lemma_noted_goes_on(*me, was);
+            super::stopped::lemma_carries_on(was, *me, to);
+        }
     }
     Ok(to)
 }
@@ -116,6 +122,7 @@ pub(super) fn spread(
 #[verus_spec(r =>
     ensures
         forall|of: Stage| most_of(of) == Some(most as nat) ==> #[trigger] is_told(*me, table, r, of, name@),
+        carries(*me, table, *me, r),
 )]
 fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     proof_decl! { let ghost from = table; }
@@ -169,6 +176,22 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
         listed: table.listed,
     };
     proof! {
+        let c = column_of(name@);
+        let text = formal::Json::Str(c);
+        assert(each_two(both)->List_0 =~= seq![formal::Json::List(seq![text, text])]);
+        assert(is_node(b, "expand"@, opener(a, c)));
+        lemma_maps(to.plan.formal(), d, pair);
+        reveal_strlit("node"); reveal_strlit("input"); reveal_strlit("columns"); reveal_strlit("index"); reveal_strlit("missing"); reveal_strlit("empty"); reveal_strlit("maps");
+        super::stopped::lemma_node_rests(b, "expand"@, a, opener(a, c));
+        if most > 0 {
+            super::stopped::lemma_rests_over(d, b);
+        }
+        super::stopped::lemma_rests_over(to.plan.formal(), d);
+        super::stopped::lemma_rests_through(to.plan.formal(), d, b);
+        super::stopped::lemma_rests_through(to.plan.formal(), b, a);
+        super::stopped::lemma_rests_through(to.plan.formal(), a, from.plan.formal());
+        super::flows::lemma_goes_on_itself(*me);
+        super::stopped::lemma_carries_rests(*me, from, *me, to);
         assert forall|of: Stage, first: bool| #![trigger stage_said(*me, from, *me, to, of, first)]
             (of.does matches Does::Mvexpand(Some(n)) && n@ == name@) && most_of(of) == Some(most as nat)
             implies stage_said(*me, from, *me, to, of, first) by {
@@ -251,6 +274,7 @@ fn left(me: &Lowering<'_>, known: bool) -> Term {
         cols_of(r) == cols_of(table),
         table.order is By ==> by_its_place(r.order)
             && numbers(r.plan.formal(), table.plan.formal(), keys_of(table.order)),
+        super::stopped::rests(r.plan.formal(), table.plan.formal()),
 )]
 fn counted(me: &Lowering<'_>, table: Table) -> Table {
     if !matches!(table.order, Running::By(_)) {
@@ -277,6 +301,8 @@ fn counted(me: &Lowering<'_>, table: Table) -> Table {
         assert(seq![("input"@, input), ("partition"@, nothing)] + Seq::empty() + seq![("order"@, by)]
             + seq![("frame"@, every)] + seq![("aggs"@, only)] =~= numbering(input, by));
         assert(runs_by(by, keys));
+        reveal_strlit("node"); reveal_strlit("input"); reveal_strlit("partition"); reveal_strlit("order"); reveal_strlit("frame"); reveal_strlit("aggs");
+        super::stopped::lemma_node_rests(r.plan.formal(), "window"@, input, numbering(input, by));
     }
     r
 }

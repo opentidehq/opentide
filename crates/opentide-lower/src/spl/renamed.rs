@@ -30,6 +30,8 @@ use opentide_semantics::value::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_eased, lemma_carries_through};
+#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::assigned::has_char;
 #[cfg(verus_keep_ghost)]
@@ -353,7 +355,7 @@ fn moved(table: Table, old: &str, new: &str) -> Table {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|of: Stage, first: bool| #![trigger stage_said(*old(me), table, *final(me), to, of, first)]
+            Ok(to) => carries(*old(me), table, *final(me), to) && forall|of: Stage, first: bool| #![trigger stage_said(*old(me), table, *final(me), to, of, first)]
                 (of.does matches Does::Rename(Some(all)) && all@ == pairs@) ==> stage_said(*old(me), table, *final(me), to, of, first),
             Err(from) => from == table && *final(me) == *old(me) && !told_rename(rename_items(pairs@)),
         },
@@ -411,6 +413,7 @@ pub(super) fn renamed(
             (of.does matches Does::Rename(Some(all)) && all@ == pairs@) implies stage_said(was, from, *me, table, of, first) by {
             lemma_rename(was, from, *me, table, of, first, items);
         }
+        reveal(renamed_so_far);
     }
     Ok(table)
 }
@@ -855,6 +858,7 @@ spec fn renamed_so_far(
     n: nat,
 ) -> bool {
     &&& goes_on(me, was)
+    &&& carries(was, from, me, table)
     &&& cols_of(table) == rename_layout(cols_of(from), items, n)
     &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
         flows(was, from, may) ==> flows(me, table, so_far(items, n, only_with(cols_of(from), may)))
@@ -967,6 +971,14 @@ proof fn lemma_renamed_more(
     let cols = cols_of(from);
     assert(cols_of(bare) == renamed_layout(cols_of(table), old, new)) by {
         reveal(moved_from);
+    }
+    assert(carries(was, from, after, to)) by {
+        reveal(moved_from);
+        let (pin, term) = choose|pin: Table, term: Term| #[trigger]
+            moved_from(table, pin, old, new, term, bare);
+        lemma_goes_on_itself(me);
+        lemma_carries_through(me, table, pin, me, bare);
+        lemma_carries_eased(me, bare, after, to);
     }
     assert(cols_of(to) == rename_layout(cols, items, n + 1));
     if cut_free(after, was) {

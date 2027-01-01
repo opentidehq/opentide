@@ -44,6 +44,8 @@ use super::Lowering;
 use super::assigned::has_char;
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 use super::counted_amounts::amounts;
 #[cfg(verus_keep_ghost)]
@@ -2465,7 +2467,10 @@ proof fn lemma_groups_said(
         match r {
             Ok(to) => {
                 &&& of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first)
+                &&& of.name@ == "stats"@
                 &&& told_stats(cols_of(table), *of, *counts) ==> groups_said(*old(me), table, *final(me), to, *counts)
+                &&& told_stats(cols_of(table), *of, *counts) && has_no_element(*old(me)) && cut_free(*final(me), *old(me))
+                    ==> carries(*old(me), table, *final(me), to)
             },
             Err(from) => from == table && !told_stats(cols_of(table), *of, *counts) && *final(me) == *old(me),
         },
@@ -2506,6 +2511,11 @@ pub(super) fn counted(
         }
         if told_stats(cols_of(from), *of, *counts) {
             lemma_groups_said(was, *me, from, to, *of, *counts, keys, terms);
+            super::flows::lemma_goes_on_same(*me, was);
+            if has_no_element(was) && cut_free(*me, was) {
+                reveal(is_grouped);
+                super::stopped::lemma_carries_over(was, from, *me, to);
+            }
         }
     }
     Ok(to)

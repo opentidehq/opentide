@@ -28,6 +28,8 @@ use opentide_semantics::words::MissingKey;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::Made;
 #[cfg(verus_keep_ghost)]
@@ -631,7 +633,7 @@ fn other_way(keys: &[(Term, bool)]) -> Vec<(Term, bool)> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
+            Ok(to) => (forall|me: Lowering| #[trigger] carries(me, table, me, to)) && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
                 of.does == Does::Head(*cut) ==> stage_said(me, table, me, to, *of, first),
             Err(from) => from == table && !(of.name@ == "tail"@ && told_cut(*of, *cut)),
         },
@@ -666,6 +668,17 @@ pub(super) fn tailed(
         assert(start + Seq::<(Text, formal::Json)>::empty() =~= start);
         assert(crate::made::each(Seq::<Term>::empty()) == formal::Json::List(Seq::empty())) by {
             assert(crate::made::each(Seq::<Term>::empty())->List_0 =~= Seq::empty());
+        }
+        let fields = start + seq![("order"@, by)];
+        reveal_strlit("node");
+        reveal_strlit("input");
+        reveal_strlit("n");
+        reveal_strlit("per");
+        reveal_strlit("order");
+        assert("node"@.len() == 4 && "input"@.len() == 5 && "n"@.len() == 1 && "per"@.len() == 3 && "order"@[0] == 'o' && "order"@.len() == 5 && "input"@[0] == 'i');
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, to) by {
+            lemma_goes_on_itself(me);
+            super::stopped::lemma_carries_first(me, from, me, to, fields);
         }
         assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, to, *of, first)]
             of.does == Does::Head(*cut) implies stage_said(me, from, me, to, *of, first) by {
@@ -785,7 +798,7 @@ pub(in crate::spl) open spec fn tells_unread(of: Stage) -> bool {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(made) => forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, made.table, *of, first)]
+            Ok(made) => (forall|me: Lowering| #[trigger] carries(me, table, me, made.table)) && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, made.table, *of, first)]
                 of.does is Unread ==> stage_said(me, table, me, made.table, *of, first),
             Err(from) => from == table && !tells_unread(*of),
         },
@@ -800,6 +813,9 @@ pub(super) fn unread(of: &Stage, table: Table) -> Result<Made, Table> {
             ..table
         };
         proof! {
+            assert forall|me: Lowering| #[trigger] carries(me, from, me, to) by {
+                super::stopped::lemma_carries_placed(me, from, to);
+            }
             assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, to, *of, first)]
                 of.does is Unread implies stage_said(me, from, me, to, *of, first) by {
                 lemma_reversed(me, from, to, *of, first);
@@ -823,7 +839,10 @@ pub(super) fn unread(of: &Stage, table: Table) -> Result<Made, Table> {
         return Err(table);
     }
     proof! {
-        assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, from, *of, first)]
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, from) by {
+                super::stopped::lemma_carries_placed(me, from, from);
+            }
+            assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, from, *of, first)]
             of.does is Unread implies stage_said(me, from, me, from, *of, first) by {
             lemma_shown(me, from, *of, first);
         }

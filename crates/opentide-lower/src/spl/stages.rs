@@ -2,7 +2,9 @@
 
 use super::assigned::all_whole;
 #[cfg(verus_keep_ghost)]
-use super::stopped::{carries, lemma_carries_over, stops_on};
+use super::expression::cut_free;
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element, lemma_carries_over, stops_on};
 #[cfg(verus_keep_ghost)]
 use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
@@ -60,10 +62,15 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             stage_said(*old(self), table, *final(self), r.table, *of, first),
-            told_stage(cols_of(table), *of) && stops_on(*of) && !first
+            told_stage(cols_of(table), *of) && stops_on(*of) && !first && has_no_element(*old(self)) && cut_free(*final(self), *old(self))
                 ==> carries(*old(self), table, *final(self), r.table),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
+        proof! {
+            reveal(super::beside_rows::told_eventstats);
+            reveal_strlit("stats");
+            reveal_strlit("eventstats");
+        }
         let done = match &of.does {
             Does::Search(Some(search)) if !first => {
                 Ok(super::searched::searched(self, search, table))
@@ -162,7 +169,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             match r {
-                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Ok(to) => (forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first))
+                    && carries(*old(self), table, *final(self), to),
                 Err(from) => !(of.does matches Does::Eval(_) && told_stage(cols_of(table), *of)),
             },
     )]
@@ -238,6 +246,7 @@ impl Lowering<'_> {
             assert forall|first: bool| stage_said(was, from, *self, table, *of, first) by {
                 lemma_eval(was, from, *self, table, *of, first, parts);
             }
+            assert(carries(was, from, *self, table)) by { reveal(evaluated); }
         }
         Ok(table)
     }

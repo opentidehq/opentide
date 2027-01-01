@@ -105,11 +105,7 @@ spec fn is_it(of: Pipeline) -> bool {
 /// The fields of the event.
 spec fn its_fields() -> Record {
     with(
-        with(
-            with(Seq::empty(), "index"@, Value::Str("main"@)),
-            "a"@,
-            Value::Str("b"@),
-        ),
+        with(with(Seq::empty(), "index"@, Value::Str("main"@)), "a"@, Value::Str("b"@)),
         "x"@,
         Value::Str("1"@),
     )
@@ -160,7 +156,8 @@ proof fn lemma_texts_alone(r: Record, name: Text, v: Value)
         forall|i: int| 0 <= i < r.len() ==> (#[trigger] r[i]).1 is Str,
         v is Str,
     ensures
-        forall|i: int| 0 <= i < with(r, name, v).len() ==> (#[trigger] with(r, name, v)[i]).1 is Str,
+        forall|i: int|
+            0 <= i < with(r, name, v).len() ==> (#[trigger] with(r, name, v)[i]).1 is Str,
     decreases r.len(),
 {
     if r.len() > 0 {
@@ -292,9 +289,8 @@ proof fn lemma_its_row(w: World, of: Whole)
     lemma_its_columns();
     let row = event_row(its_event());
     let on = on_row(asks_of(ground(w), of), of_events(), row);
-    assert forall|at: Text| #[trigger] read(on, at) == one(cell(row, at)) && is_flat(
-        read(on, at),
-    ) by {
+    assert forall|at: Text| #[trigger]
+        read(on, at) == one(cell(row, at)) && is_flat(read(on, at)) by {
         lemma_reads_itself(row, at);
     }
     assert forall|name: Text| true implies !(#[trigger] read(on, column_of(name)) is Time) && !(
@@ -302,7 +298,8 @@ proof fn lemma_its_row(w: World, of: Whole)
         lemma_column_of(name, name);
     }
     assert(laid_out(on)) by {
-        assert forall|name: Text| !on.cols.known.contains_key(name) implies super::meaning::can_hold(
+        assert forall|name: Text|
+            !on.cols.known.contains_key(name) implies super::meaning::can_hold(
             super::table::Column { kind: super::table::Kind::Text, list: true, evaluated: false },
             #[trigger] read(on, column_of(name)),
         ) by {
@@ -311,7 +308,8 @@ proof fn lemma_its_row(w: World, of: Whole)
         }
     }
     assert(fields_as_splunk(on)) by {
-        assert forall|name: Text| super::expression::as_splunk_holds(#[trigger] field(on, name)) by {
+        assert forall|name: Text|
+            super::expression::as_splunk_holds(#[trigger] field(on, name)) by {
             let at = place_of(on.cols, name);
             assert(field(on, name) == read(on, at));
             assert(read(on, at) == one(cell(row, at)));
@@ -549,42 +547,71 @@ proof fn lemma_first_ready(g: crate::told::plans::Ground, whole: Whole, of: Sear
     lemma_first_heard(on_row(s, of_events(), event_row(its_event())), of);
 }
 
-/// The run is within what each stage is proved for, and its window is none that Splunk refuses.
+/// The window is none that Splunk refuses.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(20)]
-proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
+proof fn lemma_its_window(s: super::meaning::stages::Searched, of: Pipeline)
     requires
-        is_it(of),
-        g.run == its_run(),
+        of.stages@.len() > 0,
+        of.stages@[0].does matches Does::Search(Some(search)) && !terms::window_fails(
+            on_row(s, of_events(), Seq::empty()),
+            search,
+            false,
+        ),
+    ensures
+        !fails(s, of),
+{
+    hide(terms::window_fails);
+}
+
+/// The rows that the first stage gives are within reach of the second.
+#[verifier::spinoff_prover]
+proof fn lemma_its_rows(
+    s: super::meaning::stages::Searched,
+    of: Pipeline,
+    n: nat,
+    f: super::meaning::stages::Flow,
+)
+    requires
+        of.stages@.len() == 2,
+        of.stages@[1].does matches Does::Where(Some(condition)) && is_second(condition),
+        0 < n < 2,
+    ensures
+        forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(
+                s,
+                f.cols,
+                of.stages@[n as int],
+                #[trigger] f.rows[i],
+            ),
+        table_in_reach(s, f.cols, of.stages@[n as int], f.rows),
+{
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(is_second);
+    assert(n == 1);
+    lemma_stage_reached(s, f.cols, of.stages@[1], f.rows);
+}
+
+/// What the run is ready for is what its stages are.
+#[verifier::spinoff_prover]
+proof fn lemma_ready_by(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
+    requires
+        of.stages@.len() == 2,
+        of.stages@[0].does matches Does::Search(Some(search)) && first_ready(g, whole, search),
+        of.stages@[1].does matches Does::Where(Some(condition)) && is_second(condition),
     ensures
         ready(g, whole, of),
-        !fails(asks_of(g, whole), of),
 {
     hide(run);
     hide(is_row);
     hide(first_ready);
     hide(in_reach);
     hide(table_in_reach);
-    hide(terms::window_fails);
-    hide(is_first);
     hide(is_second);
-    hide(fails);
+    hide(asks_of);
     let s = asks_of(g, whole);
-    assert(!fails(s, of)) by {
-        reveal(fails);
-        if let Does::Search(Some(search)) = of.stages@[0].does {
-            lemma_first_ready(g, whole, search);
-        }
-    }
-    if let Does::Search(Some(search)) = of.stages@[0].does {
-        lemma_first_ready(g, whole, search);
-    }
     assert forall|n: nat, f: super::meaning::stages::Flow| #[trigger]
-        run(s, of, n, f) && 0 < n < of.stages@.len() && super::flows::rows_in(
-            g,
-            whole,
-            f,
-        ) implies {
+        run(s, of, n, f) && 0 < n < of.stages@.len() && super::flows::rows_in(g, whole, f) implies {
         &&& forall|i: int|
             0 <= i < f.rows.len() ==> in_reach(
                 s,
@@ -594,9 +621,33 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
             )
         &&& table_in_reach(s, f.cols, of.stages@[n as int], f.rows)
     } by {
-        assert(n == 1);
-        lemma_stage_reached(s, f.cols, of.stages@[1], f.rows);
+        lemma_its_rows(s, of, n, f);
     }
+}
+
+/// The run is within what each stage is proved for, and its window is none that Splunk refuses.
+#[verifier::spinoff_prover]
+proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
+    requires
+        is_it(of),
+        g.run == its_run(),
+    ensures
+        ready(g, whole, of),
+        !fails(asks_of(g, whole), of),
+{
+    hide(ready);
+    hide(fails);
+    hide(is_first);
+    hide(is_second);
+    hide(first_ready);
+    hide(asks_of);
+    hide(terms::window_fails);
+    hide(its_run);
+    if let Does::Search(Some(search)) = of.stages@[0].does {
+        lemma_first_ready(g, whole, search);
+    }
+    lemma_ready_by(g, whole, of);
+    lemma_its_window(asks_of(g, whole), of);
 }
 
 /// Some environment answers as Splunk does, in the zone UTC and with no file.
@@ -613,11 +664,35 @@ proof fn lemma_some_env(m: Module) -> (e: Env)
             && super::expression::answers_no_span(e)
 }
 
+/// The run is one of Splunk's.
+#[verifier::spinoff_prover]
+proof fn lemma_its_splunk(w: World, e: Env)
+    requires
+        w.run == its_run(),
+        w.env == its_env(e),
+        super::meaning::values::known::answers_as_splunk(w.env),
+        super::expression::answers_no_span(w.env),
+    ensures
+        as_splunk(ground(w)),
+{
+    hide(is_row);
+    hide(super::meaning::values::known::answers_as_splunk);
+    hide(super::expression::answers_no_span);
+    let g = ground(w);
+    assert forall|i: int, of: Whole| 0 <= i < g.run.events.len() implies #[trigger] is_row(
+        g,
+        of,
+        of_events(),
+        event_row(g.run.events[i]),
+    ) by {
+        lemma_its_row(w, of);
+    }
+}
+
 /// Some run meets what the theorem takes for granted, for any module that spells its
 /// tokenizers: it is one of Splunk's, within what each stage is proved for, with the event in
 /// its window.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(20)]
 proof fn check_some_run(m: Module, whole: Whole, of: Pipeline)
     requires
         is_it(of),
@@ -639,22 +714,14 @@ proof fn check_some_run(m: Module, whole: Whole, of: Pipeline)
     hide(is_it);
     hide(asks_of);
     hide(admits);
+    hide(as_splunk);
     hide(super::meaning::values::known::answers_as_splunk);
     hide(super::expression::answers_no_span);
     let e = lemma_some_env(m);
     let w = World { module: m, env: its_env(e), run: its_run(), left: m.plans.dom().len() };
     let g = ground(w);
     assert(admits(m, w.env));
-    assert(as_splunk(g)) by {
-        assert forall|i: int, of: Whole| 0 <= i < g.run.events.len() implies #[trigger] is_row(
-            g,
-            of,
-            of_events(),
-            event_row(g.run.events[i]),
-        ) by {
-            lemma_its_row(w, of);
-        }
-    }
+    lemma_its_splunk(w, e);
     lemma_its_ready(g, whole, of);
 }
 

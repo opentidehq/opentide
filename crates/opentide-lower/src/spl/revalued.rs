@@ -29,6 +29,8 @@ use vstd::prelude::*;
 use super::Lowering;
 use super::assigned::has_char;
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::assigned::lemma_put_alike;
 #[cfg(verus_keep_ghost)]
 use super::cells::{
@@ -403,7 +405,7 @@ pub(super) fn is_written(name: &str, table: &Table) -> bool {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*old(lower), table, *final(lower), to, *of, first)]
+            Ok(to) => carries(*old(lower), table, *final(lower), to) && forall|first: bool| #![trigger stage_said(*old(lower), table, *final(lower), to, *of, first)]
                 of.does == Does::Makemv(*makemv) ==> stage_said(*old(lower), table, *final(lower), to, *of, first),
             Err(from) => from == table && *final(lower) == *old(lower) && !told_makemv(cols_of(table), *of, *makemv),
         },
@@ -460,6 +462,8 @@ pub(super) fn split_field(
                 }
             }
         }
+        lemma_emptied_goes_on(*lower, was);
+        super::stopped::lemma_carries_put(was, from, *lower, to, name@, term, super::table::any_text());
         assert forall|first: bool| #![trigger stage_said(was, from, *lower, to, *of, first)]
             of.does == Does::Makemv(*makemv) implies stage_said(was, from, *lower, to, *of, first) by {
             lemma_split_field(was, from, *lower, to, *of, first, *makemv, name@, term);
@@ -837,7 +841,7 @@ pub(in crate::spl) open spec fn nomv_in_reach(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #![trigger stage_said(*old(lower), table, *final(lower), to, *of, first)]
+            Ok(to) => carries(*old(lower), table, *final(lower), to) && forall|first: bool| #![trigger stage_said(*old(lower), table, *final(lower), to, *of, first)]
                 of.does == Does::Nomv(*field) ==> stage_said(*old(lower), table, *final(lower), to, *of, first),
             Err(from) => from == table && *final(lower) == *old(lower) && !told_nomv(cols_of(table), *of, *field),
         },
@@ -888,6 +892,8 @@ pub(super) fn one_line_field(
                 }
             }
         }
+        lemma_goes_on_itself(me);
+        super::stopped::lemma_carries_put(me, from, me, to, name@, made, column);
         assert forall|first: bool| #![trigger stage_said(me, from, *lower, to, *of, first)]
             of.does == Does::Nomv(*field) implies stage_said(me, from, *lower, to, *of, first) by {
             lemma_nomv_field(me, from, to, *of, first, *field, name@, made);

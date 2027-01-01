@@ -24,6 +24,8 @@ use opentide_semantics::value::{Record, Text, Value, column as column_at, one, o
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, lemma_carries_placed, lemma_carries_through};
+#[cfg(verus_keep_ghost)]
 use super::Lowering;
 use super::Made;
 #[cfg(verus_keep_ghost)]
@@ -650,7 +652,8 @@ fn searched_name(column: &str) -> Option<String> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(made) => forall|me: Lowering, first: bool| #[trigger] stage_said(me, table, me, made.table, *of, first),
+            Ok(made) => (forall|me: Lowering, first: bool| #[trigger] stage_said(me, table, me, made.table, *of, first))
+                && (told_stage(cols_of(table), *of) ==> forall|me: Lowering| #[trigger] carries(me, table, me, made.table)),
             Err(from) => from == table && !(of.does matches Does::Columns(_) && told_stage(cols_of(table), *of)),
         },
 )]
@@ -677,8 +680,9 @@ pub(super) fn kept(of: &Stage, table: Table) -> Result<Made, Table> {
     }
     if !columns.minus && asked.is_all() && !(only && table.closed && table.arrival) {
         proof! {
-            assert forall|me: Lowering, first: bool| #[trigger] stage_said(me, table, me, table, *of, first) by {
+            assert forall|me: Lowering, first: bool| (#[trigger] stage_said(me, table, me, table, *of, first)) && carries(me, table, me, table) by {
                 lemma_all_kept(me, table, *of, first, only, texts_of(names@));
+                lemma_carries_placed(me, table, table);
             }
         }
         return Ok(Made {
@@ -689,10 +693,18 @@ pub(super) fn kept(of: &Stage, table: Table) -> Result<Made, Table> {
     proof_decl! { let ghost from = table; }
     let r = asked.of(table);
     proof! {
-        assert forall|me: Lowering, first: bool| #[trigger] stage_said(me, from, me, r, *of, first) by {
+        assert forall|me: Lowering, first: bool| (#[trigger] stage_said(me, from, me, r, *of, first)) && (told_stage(cols_of(from), *of) ==> carries(me, from, me, r)) by {
             lemma_goes_on_itself(me);
             if told_stage(cols_of(from), *of) {
                 lemma_kept(me, from, r, *of, first, only, columns.minus, texts_of(names@));
+                let (pin, keep, drop, term) = choose|pin: Table, keep: Option<means::Naming>, drop: means::Naming, term: Option<Term>|
+                    #[trigger] kept_by(from, pin, r, only, columns.minus, texts_of(names@), keep, drop, term);
+                lemma_carries_through(me, from, pin, me, r);
+            }
+        }
+        if told_stage(cols_of(from), *of) {
+            assert forall|me: Lowering| #[trigger] carries(me, from, me, r) by {
+                assert(stage_said(me, from, me, r, *of, false));
             }
         }
     }
