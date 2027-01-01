@@ -844,26 +844,29 @@ fn a_part_too_long_to_lower_is_a_box_with_all_its_text() {
 }
 
 /// A grouped field of Search is lowered for `=` and `!=` with a text that is
-/// not empty, the group on the left. Any other test of one asks a box.
+/// not empty, the group on the left, beside a regular expression, and in a
+/// list. Any other test of one asks a box.
 #[test]
-fn a_grouped_field_is_lowered_beside_a_text_alone() {
-    for query in [r#"ip = "a""#, r#"ip != "a""#] {
+fn a_grouped_field_is_lowered_beside_a_text_a_pattern_and_a_list() {
+    for query in [
+        r#"ip = "a""#,
+        r#"ip != "a""#,
+        "ip = /a/",
+        "/a/ != ip",
+        "email = /a/ nocase",
+        "ip in %l",
+        "ip in cidr %l",
+        "not ip in regex %l",
+    ] {
         assert_eq!(boxes(&module_of(query)), [""; 0], "{query}");
     }
-    for query in [
-        r#"ip = """#,
-        r#"ip != """#,
-        r#""" = ip"#,
-        "ip = /a/",
-        "ip != /a/",
-        "ip in %l",
-        r#""a" = ip"#,
-    ] {
+    for query in [r#"ip = """#, r#"ip != """#, r#""" = ip"#, r#""a" = ip"#] {
         let module = module_of(query);
         assert_eq!(boxes(&module), ["yaral"], "{query}");
         let args = &having(&module, "box")[0]["args"];
         assert_eq!(args[0]["const"], "ip", "{query}");
     }
+    assert_eq!(boxes(&module_of("ip < /a/")), ["yaral"]);
 }
 
 /// `!=` with a pattern is `not =`: it holds of a missing value.

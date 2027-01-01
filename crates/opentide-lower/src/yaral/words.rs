@@ -2,7 +2,8 @@
 //! several fields, and their table.
 //!
 //! What is proved: `ip = "10.0.0.1"` holds where a value of one of the word's fields is
-//! that text, and `!=` where none is ([`of_word`]).
+//! that text, and `!=` where none is ([`of_word`]). Not proved: the word beside a regular
+//! expression or in a list ([`Lowering::word_among`]).
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -15,7 +16,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::text::split;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
-use opentide_yaral::reading::{Kind, Part};
+use opentide_yaral::reading::{Kind, Part, Within};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Path as WrittenPath, Sign};
 use vstd::prelude::*;
@@ -69,11 +70,9 @@ use super::spelled::{Said, all_said, own_name, said, walk_step, walked, written_
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_find;
-use crate::form::Predicate;
-#[cfg(verus_keep_ghost)]
-use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{each_says, lemma_dressed, says};
 #[cfg(verus_keep_ghost)]
@@ -580,6 +579,15 @@ fn names_in(name: &str) -> Vec<Raw> {
     out
 }
 
+/// What a grouped field is compared with, other than a text.
+#[verus_verify]
+enum Among<'a> {
+    /// A regular expression, and whether `nocase` is written.
+    Pattern(&'a String, bool),
+    /// The rows of a list or of a table, how it compares, and whether `nocase` is written.
+    Rows(Within, &'a Part, bool),
+}
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
@@ -732,6 +740,148 @@ impl Lowering<'_, '_> {
             }
         }
         Some(r)
+    }
+
+    /// Whether a part is a word of a search that stands for several fields.
+    #[verus_spec(r =>
+        ensures
+            r ==> self.search && (part.is matches Kind::Word(name) && grouped_names(name@) is Some),
+    )]
+    pub(super) fn is_grouped_word(&self, part: &Part) -> bool {
+        match &part.is {
+            Kind::Word(name) => self.search && fields_of(name.as_str()).is_some(),
+            _ => false,
+        }
+    }
+
+    /// A grouped field of Search beside a regular expression or in a list: some value of
+    /// some of its fields. "You can match a grouped field using a regular expression and
+    /// using the nocase operator. Reference lists are also supported" (search syntax).
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn word_among(&mut self, expr: &Part, ctx: Ctx) -> Predicate {
+        let at = expr.at;
+        let (side, sought, negated) = match &expr.is {
+            Kind::Compare(left, sign, right, nocase) => {
+                let (side, pattern) = match (&left.is, &right.is) {
+                    (Kind::Word(name), Kind::Regex(pattern))
+                    | (Kind::Regex(pattern), Kind::Word(name)) => (name, pattern),
+                    _ => return self.boxed_truth(expr, ctx),
+                };
+                let negated = match Compare::read(*sign) {
+                    Compare::Eq => false,
+                    Compare::Ne => true,
+                    _ => return self.boxed_truth(expr, ctx),
+                };
+                (side, Among::Pattern(pattern, *nocase), negated)
+            }
+            Kind::In(left, within, right, nocase)
+                if matches!(right.is, Kind::List(_) | Kind::Column(..)) =>
+            {
+                let Kind::Word(name) = &left.is else {
+                    return self.boxed_truth(expr, ctx);
+                };
+                (name, Among::Rows(*within, right, *nocase), false)
+            }
+            _ => return self.boxed_truth(expr, ctx),
+        };
+        let (Some(fields), Some(input), false) = (
+            grouped_fields(side),
+            self.input_named(""),
+            matches!(ctx, Ctx::Grouped),
+        ) else {
+            return self.boxed_truth(expr, ctx);
+        };
+        let place = self.session.place(at);
+        let tests = fields
+            .into_iter()
+            .map(|name| self.field_among(input, name, &sought, ctx, at))
+            .collect();
+        let any = Predicate::some_of(tests);
+        if negated {
+            let settled = Predicate::settle(any.at(place, &[]));
+            Predicate::not(settled.at(place, &[]))
+        } else {
+            any
+        }
+    }
+
+    /// The test of one field of [`Lowering::word_among`].
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn field_among(
+        &mut self,
+        input: usize,
+        name: &str,
+        sought: &Among<'_>,
+        ctx: Ctx,
+        at: ByteSpan,
+    ) -> Predicate {
+        let place = self.session.place(at);
+        let mut raw = names_in(name);
+        let path = fields::walk(fields::Root::Event, raw.as_slice());
+        let k = fields::first_list(path.steps.as_slice());
+        if k < path.steps.len() {
+            raw.truncate(k + 1);
+            if let Some(column) = self.inputs[input].outer(&path, place) {
+                let list = self.named(input, column.as_str(), ctx);
+                let list = list.at(place, self.session.via());
+                let body = self.under_among("$m1", 1, &path.steps[k + 1..], &path, sought, at);
+                return Predicate::some(list, "$m1", body).at(place, &[]);
+            }
+        }
+        let value = self.column(input, &path, false, at, ctx);
+        self.is_among(value, sought, at)
+    }
+
+    /// The same of what the steps lead to from an element of a list.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn under_among(
+        &self,
+        name: &str,
+        n: usize,
+        steps: &[fields::Step],
+        path: &fields::Path,
+        sought: &Among<'_>,
+        at: ByteSpan,
+    ) -> Predicate {
+        let place = self.session.place(at);
+        let element = Term::element(name);
+        let k = fields::first_list(steps);
+        if k >= steps.len() {
+            let read = fields::steps_into(element.at(place, &[]), steps, path.timed, place);
+            let zero = if steps.is_empty() {
+                None
+            } else {
+                path.zero.term(self.profile)
+            };
+            let value = match zero {
+                Some(zero) => super::coded::or_else(read, zero).at(place, &[]),
+                None => read,
+            };
+            return self.is_among(value, sought, at);
+        }
+        let list = fields::or_empty(
+            fields::steps_into(element, &steps[..=k], false, place),
+            place,
+        );
+        let inner = format!("$m{}", n + 1);
+        let body = self.under_among(&inner, n + 1, &steps[k + 1..], path, sought, at);
+        Predicate::some(list, &inner, body).at(place, &[])
+    }
+
+    /// Whether one value has the pattern or is in the list.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn is_among(&self, value: Term, sought: &Among<'_>, at: ByteSpan) -> Predicate {
+        match sought {
+            Among::Pattern(pattern, nocase) => {
+                let case = self.case_of(*nocase, Some(pattern));
+                self.pattern(value, std::slice::from_ref(*pattern), case, at, false)
+            }
+            Among::Rows(within, rows, nocase) => self.among_rows(value, *within, rows, *nocase, at),
+        }
     }
 
     /// The test of one field of a word: of its value, or over its lists.

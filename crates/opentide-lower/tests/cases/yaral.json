@@ -17746,5 +17746,80 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a grouped field is compared with a pattern",
+  "query": "ip = /^10\\./\nselect:\n  principal.port",
+  "covers": [
+   "operator::/regex/"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.1"
+     ],
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "target.ip": [
+      "11.1"
+     ],
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a grouped field is looked up in a list",
+  "query": "ip in %l\nselect:\n  principal.port",
+  "covers": [
+   "operator::in %list"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference",
+  "events": [
+   {
+    "fields": {
+     "target.ip": [
+      "10.1"
+     ],
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "target.ip": [
+      "11.1"
+     ],
+     "principal.port": 2
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "l": [
+     {
+      "value": "10.1"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.port": 1
+   }
+  ],
+  "quiet": true
  }
 ]
