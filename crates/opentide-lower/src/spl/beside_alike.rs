@@ -362,8 +362,23 @@ pub(in crate::spl) proof fn lemma_seen_alike(seen: Seen, a: Seq<Record>, b: Seq<
 {
     hide(row_alike);
     let (x, y) = (seen_at(seen, a, i), seen_at(seen, b, i));
+    let off = match seen {
+        Seen::UpTo(current, n) => {
+            let m = if current {
+                i + 1
+            } else {
+                i
+            };
+            if n == 0 || n >= m {
+                0
+            } else {
+                m - n
+            }
+        },
+        Seen::All => 0,
+    };
     assert forall|k: int| 0 <= k < x.len() implies row_alike(#[trigger] x[k], y[k]) by {
-        assert(x[k] == a[k] && y[k] == b[k]);
+        assert(x[k] == a[off + k] && y[k] == b[off + k]);
     }
 }
 

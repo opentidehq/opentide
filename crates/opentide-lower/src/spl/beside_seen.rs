@@ -24,8 +24,8 @@ use super::flows::{asks_of, flow_in, flowing, is_row, lemma_a_flow, may_run, way
 use super::held::Whole;
 use super::meaning::Layout;
 use super::meaning::stages::Flow;
-use super::meaning::stages::rows::flag;
-use super::meaning::stages::statistics::of_key;
+use super::meaning::stages::rows::{option, option_flag, option_says, options_in};
+use super::meaning::stages::statistics::{last_rows, of_key, window_size};
 use super::pins::{flow_alike, loosely, row_alike};
 use super::plain::Stage;
 use super::table::{Running, keys_of, runs_by};
@@ -42,32 +42,44 @@ verus! {
 pub ghost enum Seen {
     /// Every one.
     All,
-    /// Those before the row and, where it says so, the row.
-    UpTo(bool),
+    /// Those before the row and, where it says so, the row; the last so many of them, or with 0
+    /// all.
+    UpTo(bool, nat),
 }
 
 /// These rows, for the row at a place.
 pub open spec fn seen_at(seen: Seen, rows: Seq<Record>, i: int) -> Seq<Record> {
     match seen {
         Seen::All => rows,
-        Seen::UpTo(current) => rows.take(
-            if current {
-                i + 1
-            } else {
-                i
-            },
+        Seen::UpTo(current, n) => last_rows(
+            rows.take(
+                if current {
+                    i + 1
+                } else {
+                    i
+                },
+            ),
+            n,
         ),
     }
 }
 
-/// Whether a stage is an `eventstats` without an option, or a `streamstats` with none but
-/// `current`.
+/// Whether a stage is an `eventstats` without an option, or a `streamstats` with those that Splunk
+/// takes, but for `allnum=t`.
 pub(in crate::spl) open spec fn is_beside_stage(of: Stage) -> bool {
     ||| of.name@ == "eventstats"@ && of.options@.len() == 0
-    ||| of.name@ == "streamstats"@ && (of.options@.len() == 0 || of.options@.len() == 1
-        && of.options@[0].name@ == "current"@ && !of.options@[0].joins && flag(
-        of.options@[0].value@,
-    ) is Some)
+    ||| {
+        &&& of.name@ == "streamstats"@
+        &&& options_in(of, stream_options())
+        &&& option_flag(of, "allnum"@) && !option_says(of, "allnum"@)
+        &&& option_flag(of, "current"@) && option_flag(of, "global"@)
+        &&& window_size(of) is Some
+    }
+}
+
+/// The options of a `streamstats`.
+pub open spec fn stream_options() -> Seq<Text> {
+    seq!["allnum"@, "current"@, "global"@, "window"@]
 }
 
 /// What the aggregates of such a stage read.
@@ -75,24 +87,37 @@ pub(in crate::spl) open spec fn seen_of(of: Stage) -> Seen {
     if of.name@ == "eventstats"@ {
         Seen::All
     } else {
-        Seen::UpTo(of.options@.len() == 0 || flag(of.options@[0].value@) == Some(true))
+        Seen::UpTo(
+            option(of, "current"@) is None || option_says(of, "current"@),
+            window_size(of)->0,
+        )
     }
+}
+
+/// Whether only the last rows are read.
+pub open spec fn is_short(seen: Seen) -> bool {
+    seen matches Seen::UpTo(_, n) && n > 0
 }
 
 /// The frame of the node.
 pub open spec fn frame_of(seen: Seen) -> means::Frame {
     match seen {
         Seen::All => means::Frame::All,
-        Seen::UpTo(current) => means::Frame::Rows(
-            None,
-            Some(
-                if current {
-                    0
+        Seen::UpTo(current, n) => {
+            let last: int = if current {
+                0
+            } else {
+                -1
+            };
+            means::Frame::Rows(
+                if n == 0 {
+                    None
                 } else {
-                    -1
+                    Some(last - n + 1)
                 },
-            ),
-        ),
+                Some(last),
+            )
+        },
     }
 }
 
@@ -104,7 +129,7 @@ pub(in crate::spl) open spec fn order_so(
 ) -> bool {
     match seen {
         Seen::All => of matches means::Choice::Set(all) && all.len() == 0,
-        Seen::UpTo(_) => order matches Running::By(keys) ==> exists|
+        Seen::UpTo(..) => order matches Running::By(keys) ==> exists|
             j: opentide_semantics::json::Json,
         | #[trigger]
             says_order(j, of) && runs_by(j, keys@),
@@ -115,7 +140,7 @@ pub(in crate::spl) open spec fn order_so(
 pub(in crate::spl) open spec fn ways_in(seen: Seen, order: Running) -> Seq<(Dir, Place)> {
     match seen {
         Seen::All => Seq::empty(),
-        Seen::UpTo(_) => ways(keys_of(order)),
+        Seen::UpTo(..) => ways(keys_of(order)),
     }
 }
 
@@ -127,7 +152,7 @@ pub(in crate::spl) open spec fn values_in(
 ) -> spec_fn(Record) -> Seq<Value> {
     match seen {
         Seen::All => |row: Record| Seq::empty(),
-        Seen::UpTo(_) => |row: Record| values(g, row),
+        Seen::UpTo(..) => |row: Record| values(g, row),
     }
 }
 
@@ -307,6 +332,219 @@ proof fn lemma_one_way(
     }
 }
 
+/// Rows that do not tie have one order.
+proof fn lemma_one_order(
+    rows: Tuples,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    a: Seq<int>,
+    b: Seq<int>,
+)
+    requires
+        parted(rows, ways, values),
+        is_sorted(rows, a, ways, values),
+        is_sorted(rows, b, ways, values),
+        a.no_duplicates(),
+        b.no_duplicates(),
+        forall|j: int| #[trigger] a.contains(j) <==> b.contains(j),
+        forall|j: int| #[trigger] a.contains(j) ==> 0 <= j < rows.len(),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    hide(stands);
+    if a.len() == 0 {
+        if b.len() > 0 {
+            assert(b.contains(b[0]));
+            assert(a.contains(b[0]));
+        }
+        assert(a =~= b);
+    } else {
+        let (x, n) = (a.last(), a.len() - 1);
+        assert(a[n] == x);
+        assert(a.contains(x));
+        assert(b.contains(x));
+        let p = choose|p: int| 0 <= p < b.len() && b[p] == x;
+        let (y, m) = (b.last(), b.len() - 1);
+        assert(b[m] == y);
+        assert(b.contains(y));
+        assert(a.contains(y));
+        let q = choose|q: int| 0 <= q < a.len() && a[q] == y;
+        if x != y {
+            assert(p < m && q < n);
+            assert(!(stands(
+                ways,
+                as_keys(values(rows[b[p]].row)),
+                as_keys(values(rows[b[m]].row)),
+                ways.len(),
+            ) is After));
+            assert(!(stands(
+                ways,
+                as_keys(values(rows[a[q]].row)),
+                as_keys(values(rows[a[n]].row)),
+                ways.len(),
+            ) is After));
+            lemma_one_way(rows, ways, values, x, y);
+        }
+        let (c, d) = (a.drop_last(), b.drop_last());
+        lemma_but_last(a);
+        lemma_but_last(b);
+        assert(is_sorted(rows, c, ways, values)) by {
+            assert forall|i: int, j: int| #![trigger c[i], c[j]] 0 <= i < j < c.len() implies !(
+            stands(
+                ways,
+                as_keys(values(rows[c[i]].row)),
+                as_keys(values(rows[c[j]].row)),
+                ways.len(),
+            ) is After) by {
+                assert(c[i] == a[i] && c[j] == a[j]);
+            }
+        }
+        assert(is_sorted(rows, d, ways, values)) by {
+            assert forall|i: int, j: int| #![trigger d[i], d[j]] 0 <= i < j < d.len() implies !(
+            stands(
+                ways,
+                as_keys(values(rows[d[i]].row)),
+                as_keys(values(rows[d[j]].row)),
+                ways.len(),
+            ) is After) by {
+                assert(d[i] == b[i] && d[j] == b[j]);
+            }
+        }
+        lemma_one_order(rows, ways, values, c, d);
+        assert(a =~= c.push(x));
+        assert(b =~= d.push(x));
+    }
+}
+
+/// Numbers that are each there once, without the last.
+proof fn lemma_but_last(a: Seq<int>)
+    requires
+        a.len() > 0,
+        a.no_duplicates(),
+    ensures
+        a.drop_last().no_duplicates(),
+        forall|j: int| #[trigger] a.drop_last().contains(j) <==> a.contains(j) && j != a.last(),
+{
+    let c = a.drop_last();
+    assert forall|j: int| #[trigger] c.contains(j) <==> a.contains(j) && j != a.last() by {
+        if c.contains(j) {
+            let i = choose|i: int| 0 <= i < c.len() && c[i] == j;
+            assert(a[i] == j);
+        }
+        if a.contains(j) && j != a.last() {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == j;
+            assert(c[i] == j);
+        }
+    }
+}
+
+/// The same of the last rows, where there are no keys: the part is the table, in its one order.
+#[verifier::spinoff_prover]
+proof fn lemma_short_rows(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    seen: Seen,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    rows: Tuples,
+    found: Seq<int>,
+    o: int,
+    part: Seq<int>,
+    i: int,
+)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        forall|i: int| 0 <= i < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[i]).row),
+        is_order(found, rows.len()),
+        0 <= o < found.len(),
+        0 <= i < part.len(),
+        part[i] == found[o],
+        part.no_duplicates(),
+        forall|j: int| #[trigger]
+            part.contains(j) <==> 0 <= j < rows.len() && has_all(
+                keys_read(asks_of(g, of), cols, by),
+                rows,
+                j,
+            ) && key_at(keys_read(asks_of(g, of), cols, by), rows, j) == key_at(
+                keys_read(asks_of(g, of), cols, by),
+                rows,
+                found[o],
+            ),
+        is_sorted(rows, part, ways, values),
+        is_sorted(rows, found, ways, values),
+        parted(rows, ways, values),
+        is_short(seen),
+        by.len() == 0,
+    ensures
+        ({
+            let mine = framed_at(g.env, frame_of(seen), rows, part, i);
+            &&& rows_at(rows, mine).to_multiset() == of_key(
+                asks_of(g, of),
+                cols,
+                by,
+                seen_at(seen, arranged(rows, found), o),
+                rows[found[o]].row,
+            ).to_multiset()
+            &&& forall|m: int| 0 <= m < mine.len() ==> 0 <= #[trigger] mine[m] < rows.len()
+        }),
+{
+    hide(is_row);
+    hide(stands);
+    let keys = keys_read(asks_of(g, of), cols, by);
+    let r = found[o];
+    let mine = framed_at(g.env, frame_of(seen), rows, part, i);
+    assert forall|j: int| 0 <= j < rows.len() implies has_all(keys, rows, j) && #[trigger] key_at(
+        keys,
+        rows,
+        j,
+    ) == key_at(keys, rows, r) by {
+        assert(keys(rows[j].row) =~= keys(rows[r].row));
+    }
+    assert(found.no_duplicates());
+    assert forall|j: int| #[trigger] part.contains(j) <==> found.contains(j) by {
+        if 0 <= j < rows.len() {
+            lemma_order_has(found, rows.len(), j);
+            assert(key_at(keys, rows, j) == key_at(keys, rows, r));
+        }
+        if found.contains(j) {
+            let b = choose|b: int| 0 <= b < found.len() && found[b] == j;
+            assert(0 <= found[b] < rows.len());
+        }
+    }
+    lemma_one_order(rows, ways, values, part, found);
+    assert(i == o);
+    if let Seen::UpTo(current, n) = seen {
+        let last = if current {
+            o + 1
+        } else {
+            o
+        };
+        let first = if n >= last {
+            0
+        } else {
+            last - n
+        };
+        assert(mine =~= found.subrange(first, last));
+        assert(arranged(rows, mine) =~= seen_at(seen, arranged(rows, found), o));
+    }
+    assert forall|k: int| 0 <= k < mine.len() implies 0 <= #[trigger] mine[k] < rows.len() by {
+        assert(part.contains(part[k]));
+    }
+    assert forall|j: int| #[trigger]
+        mine.contains(j) <==> mine.contains(j) && has_all(keys, rows, j) && key_at(keys, rows, j)
+            == key_at(keys, rows, r) by {
+        if mine.contains(j) {
+            let k = choose|k: int| 0 <= k < mine.len() && mine[k] == j;
+            assert(0 <= mine[k] < rows.len());
+            assert(key_at(keys, rows, j) == key_at(keys, rows, r));
+        }
+    }
+    lemma_part_rows(g, of, cols, by, rows, mine, r, mine);
+}
+
 /// The rows of a frame are, in some order, those that Splunk takes for the row at place `o` of the
 /// table.
 #[verifier::spinoff_prover]
@@ -345,6 +583,7 @@ pub(in crate::spl) proof fn lemma_frame_rows(
             ),
         seen is UpTo ==> is_sorted(rows, part, ways, values) && is_sorted(rows, found, ways, values)
             && parted(rows, ways, values),
+        is_short(seen) ==> by.len() == 0,
     ensures
         ({
             let mine = framed_at(g.env, frame_of(seen), rows, part, i);
@@ -368,7 +607,7 @@ pub(in crate::spl) proof fn lemma_frame_rows(
     assert(found.no_duplicates());
     let some = match seen {
         Seen::All => found,
-        Seen::UpTo(current) => found.take(
+        Seen::UpTo(current, n) => found.take(
             if current {
                 o + 1
             } else {
@@ -376,9 +615,13 @@ pub(in crate::spl) proof fn lemma_frame_rows(
             },
         ),
     };
+    if is_short(seen) {
+        lemma_short_rows(g, of, cols, by, seen, ways, values, rows, found, o, part, i);
+        return;
+    }
     let m = match seen {
         Seen::All => part.len() as int,
-        Seen::UpTo(current) => if current {
+        Seen::UpTo(current, n) => if current {
             i + 1
         } else {
             i

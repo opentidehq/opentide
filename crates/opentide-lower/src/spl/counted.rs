@@ -210,7 +210,7 @@ impl Word {
 
     /// Whether it goes by the time of the rows.
     #[verus_spec(r => ensures r == by_time(self.function()))]
-    const fn timed(self) -> bool {
+    pub(super) const fn timed(self) -> bool {
         matches!(self, Self::Earliest | Self::Latest)
     }
 

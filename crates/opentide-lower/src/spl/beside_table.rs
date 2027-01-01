@@ -23,7 +23,7 @@ use super::beside_rows::{
     are_kept, beside_cols, full_row, is_always, is_full, lemma_beside_command, lemma_full_fits,
     lemma_seeming_row, merged, seems, told_beside, told_besides,
 };
-use super::beside_seen::{Seen, lemma_untied_loosely, seen_at, seen_of, untied};
+use super::beside_seen::{Seen, is_short, lemma_untied_loosely, seen_at, seen_of, untied};
 use super::cells::{cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself};
 use super::columns::texts_of;
 use super::counted::ask_columns;
@@ -271,6 +271,9 @@ proof fn lemma_node_flow(
         lemma_no_element(from);
         lemma_other_way(f.rows, was.rows);
         lemma_ready_alike(asks_of(g, whole), cols, by, asks, seen, was.rows, f.rows);
+    }
+    assert(is_short(seen) ==> by.len() == 0) by {
+        reveal(told_besides);
     }
     lemma_beside_flow(me, pin, mid, by, asks, names, keys, terms, seen, some);
     reveal(window_flows);

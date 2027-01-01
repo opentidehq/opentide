@@ -2,13 +2,14 @@
 //!
 //! What is proved: each row stays where it was, and has in the column of each aggregate what the
 //! meaning's `stats` gives for the rows with its key (of `streamstats` those up to the row, or with
-//! `current=f` those before it), or what was there where that is nothing
+//! `current=f` those before it, and of a `window` the last of these), or what was there where that is nothing
 //! ([`beside`], through [`lemma_direct`] and [`lemma_hidden`]). A row without a key stays as it
 //! was.
 //!
 //! Left out of what is said, by name ([`told_besides`]), beside what `stats` leaves out:
-//! - an option but the one `current` of a `streamstats` (`window`, `global`, `allnum`, `time_window`
-//!   and the resets), `where` and `over`;
+//! - an option, but of a `streamstats` `current`, `global`, `allnum=f` and a `window` of up to 10000
+//!   rows; `where` and `over`;
+//! - a `window` other than 0 with a field after `by`, or with `earliest` or `latest`;
 //! - a `streamstats` of a table whose order is not known;
 //! - an aggregate that is written to `_time`, to a column that holds a time, or to one that
 //!   begins with no letter of a name that may be written ([`is_filled`](super::filled::is_filled));
@@ -38,10 +39,11 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::{
-    beside_cols, beside_column, either, is_always, is_written, told_beside, told_besides,
+    beside_cols, beside_column, copies_none, either, is_always, is_written, told_beside,
+    told_besides,
 };
 #[cfg(verus_keep_ghost)]
-use super::beside_seen::{Seen, is_beside_stage, seen_of};
+use super::beside_seen::{Seen, is_beside_stage, is_short, seen_of, stream_options};
 #[cfg(verus_keep_ghost)]
 use super::beside_table::{
     are_hidden, is_beside_node, is_pin, is_plain_write, lemma_direct, lemma_hidden, window_stands,
@@ -57,6 +59,8 @@ use super::counted::{
 #[cfg(verus_keep_ghost)]
 use super::counted::{all_tested, are_fit, are_made, asked_all, is_fit, told_stats};
 #[cfg(verus_keep_ghost)]
+use super::counted_ends::by_time;
+#[cfg(verus_keep_ghost)]
 use super::counted_flow::{asks_read, is_ask, reads_texts};
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::Source;
@@ -67,8 +71,11 @@ use super::expression::cut_free;
 use super::flows::{
     cols_of, flows, lemma_aside_goes_on, lemma_flows_on, lemma_goes_on_same, names_field,
 };
+use super::headed::count_of;
 #[cfg(verus_keep_ghost)]
 use super::mapped::{lemma_maps_dropping, maps, sets};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{Asked, all_asked, names_of};
 #[cfg(verus_keep_ghost)]
@@ -469,20 +476,20 @@ proof fn lemma_members(
     assert(holds(j, "aggs"@, flat));
 }
 
-/// The frame of the rows that are read.
-spec fn framed(seen: Seen) -> Frame {
+/// Whether a frame is that of the rows that are read.
+spec fn is_framed(frame: Frame, seen: Seen) -> bool {
     match seen {
-        Seen::All => Frame::All,
-        Seen::UpTo(current) => Frame::Rows(
-            None,
-            Some(
-                if current {
-                    0i64
-                } else {
-                    (-1) as i64
-                },
-            ),
-        ),
+        Seen::All => frame == Frame::All,
+        Seen::UpTo(current, n) => frame matches Frame::Rows(from, Some(last)) && last == (
+        if current {
+            0int
+        } else {
+            -1
+        }) && (if n == 0 {
+            from is None
+        } else {
+            from matches Some(first) && first == last - n + 1
+        }),
     }
 }
 
@@ -515,9 +522,9 @@ proof fn lemma_node_read(
         none.0@.len() == 0,
         match seen {
             Seen::All => order == none.formal(),
-            Seen::UpTo(_) => from.order matches Running::By(held) ==> runs_by(order, held@),
+            Seen::UpTo(..) => from.order matches Running::By(held) ==> runs_by(order, held@),
         },
-        frame == framed(seen),
+        is_framed(frame, seen),
         get(j, "frame"@) == Some(frame.formal()),
         get(j, "reset"@) is None,
         get(j, "aggs"@) == Some(each(aggs)),
@@ -567,8 +574,9 @@ proof fn lemma_node_read(
 enum Rows {
     /// Every one.
     All,
-    /// Those before the row and, where it says so, the row.
-    UpTo(bool),
+    /// Those before the row and, where it says so, the row; the last so many of them, or with 0
+    /// all.
+    UpTo(bool, u32),
 }
 
 #[cfg(verus_keep_ghost)]
@@ -577,7 +585,7 @@ verus! {
 spec fn seen_by(rows: Rows) -> Seen {
     match rows {
         Rows::All => Seen::All,
-        Rows::UpTo(current) => Seen::UpTo(current),
+        Rows::UpTo(current, n) => Seen::UpTo(current, n as nat),
     }
 }
 
@@ -611,10 +619,18 @@ fn window(
     proof_decl! { let ghost empty = none; }
     let (order, frame) = match seen {
         Rows::All => (Choice::of(none), Frame::All),
-        Rows::UpTo(current) => (
-            table.running(me.session.profile()),
-            Frame::Rows(None, Some(if current { 0 } else { -1 })),
-        ),
+        Rows::UpTo(current, n) => {
+            let last: i64 = if current { 0 } else { -1 };
+            let first = if n == 0 {
+                None
+            } else {
+                Some(last - i64::from(n) + 1)
+            };
+            (
+                table.running(me.session.profile()),
+                Frame::Rows(first, Some(last)),
+            )
+        }
     };
     proof_decl! {
         let ghost from = table;
@@ -956,7 +972,138 @@ proof fn lemma_pinned_so(
 
 } // verus!
 
-/// What the aggregates of a stage read, where it has no option but `current`.
+/// Whether the options of a stage are those of a `streamstats`, each once.
+#[verus_spec(r => ensures r == options_in(*of, stream_options()))]
+fn are_known(of: &Stage) -> bool {
+    let all = of.options.as_slice();
+    proof! {
+        let names = stream_options();
+        assert(names[0] == "allnum"@ && names[1] == "current"@ && names[2] == "global"@ && names[3] == "window"@);
+        assert forall|t: Text| #[trigger] names.contains(t) <==> t == "allnum"@ || t == "current"@ || t == "global"@ || t == "window"@ by {}
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == of.options@,
+            i <= all@.len(),
+            forall|t: Text| #[trigger] stream_options().contains(t) <==> t == "allnum"@ || t == "current"@ || t == "global"@ || t == "window"@,
+            forall|k: int| 0 <= k < i ==> {
+                &&& !(#[trigger] of.options@[k]).joins
+                &&& stream_options().contains(of.options@[k].name@)
+            },
+            forall|k: int, m: int| 0 <= k < m < i ==> (#[trigger] of.options@[k]).name@ != (#[trigger] of.options@[m]).name@,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        let one = &all[i];
+        proof! { assert(of.options@[i as int] == *one); }
+        let name = one.name.as_str();
+        if one.joins
+            || name != "allnum" && name != "current" && name != "global" && name != "window"
+        {
+            return false;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all@ == of.options@,
+                j <= i < all@.len(),
+                name@ == of.options@[i as int].name@,
+                forall|k: int| 0 <= k < j ==> (#[trigger] of.options@[k]).name@ != name@,
+            decreases i - j,
+        ))]
+        while j < i {
+            if all[j].name.as_str() == name {
+                proof! {
+                    assert(of.options@[j as int].name@ == of.options@[i as int].name@);
+                }
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// What a stage's option says, where it has it: of several, the first.
+#[verus_spec(r =>
+    requires
+        options_in(*of, stream_options()),
+    ensures
+        option(*of, name@) == match r { Some(t) => Some(t@), None => None },
+)]
+fn valued<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
+    let all = of.options.as_slice();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == of.options@,
+            i <= all@.len(),
+            options_in(*of, stream_options()),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of.options@[k]).name@ != name@,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        let one = &all[i];
+        proof! { assert(of.options@[i as int] == *one); }
+        if one.name.as_str() == name {
+            proof! {
+                let k = choose|k: int| 0 <= k < of.options@.len() && (#[trigger] of.options@[k]).name@ == name@;
+                assert(k == i) by {
+                    if k != i {
+                        assert(of.options@[k].name@ != of.options@[i as int].name@);
+                    }
+                }
+            }
+            return Some(one.value.as_str());
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the aggregates are proved of these rows: of the last ones without a key alone, and none
+/// that goes by the time.
+#[verus_spec(r =>
+    ensures
+        r <==> (is_short(seen_by(seen)) ==> texts_of(names@).len() == 0 && copies_none(asked_all(asks@))),
+)]
+fn may_slide(seen: Rows, names: &[String], asks: &[Ask]) -> bool {
+    let short = match seen {
+        Rows::UpTo(_, n) => n > 0,
+        Rows::All => false,
+    };
+    if !short {
+        return true;
+    }
+    if !names.is_empty() {
+        proof! { assert(names@.len() != 0 && texts_of(names@).len() == names@.len()); }
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= asks@.len(),
+            is_short(seen_by(seen)),
+            forall|j: int| 0 <= j < i ==> !by_time((#[trigger] asked_all(asks@)[j]).function),
+        decreases asks@.len() - i,
+    ))]
+    while i < asks.len() {
+        proof! { assert(asked_all(asks@)[i as int] == asks@[i as int].asked()); }
+        if asks[i].word.timed() {
+            proof! {
+                let all = asked_all(asks@);
+                assert(0 <= i < all.len() && by_time(all[i as int].function));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// What the aggregates of a stage read, where it has no option that is not said.
 #[verus_spec(r =>
     ensures
         r matches Some(seen) ==> is_beside_stage(*of) && seen_of(*of) == seen_by(seen),
@@ -971,18 +1118,30 @@ fn reads(of: &Stage) -> Option<Rows> {
             None
         };
     }
-    if of.name.as_str() != "streamstats" {
+    if of.name.as_str() != "streamstats" || !are_known(of) {
         return None;
     }
-    if of.options.is_empty() {
-        return Some(Rows::UpTo(true));
-    }
-    let one = &of.options[0];
-    if of.options.len() != 1 || one.name.as_str() != "current" || one.joins {
-        return None;
-    }
-    if let Some(says) = flagged(one.value.as_str()) {
-        return Some(Rows::UpTo(says));
+    let current = match valued(of, "current") {
+        Some(text) => flagged(text),
+        None => Some(true),
+    };
+    let global = match valued(of, "global") {
+        Some(text) => flagged(text),
+        None => Some(true),
+    };
+    let more = match valued(of, "allnum") {
+        Some(text) => flagged(text),
+        None => Some(false),
+    };
+    let most = match valued(of, "window") {
+        Some(text) => count_of(text),
+        None => Some(0),
+    };
+    if let (Some(current), Some(_), Some(false), Some(n)) = (current, global, more, most) {
+        // Splunk: "maximum size = 10000".
+        if n <= 10_000 {
+            return Some(Rows::UpTo(current, n));
+        }
     }
     None
 }
@@ -1021,6 +1180,7 @@ pub(super) fn beside(
     if !are_keys(names, &table)
         || !are_asks(&asks, names, &table, true)
         || !are_written(&asks, names, &table)
+        || !may_slide(seen, names, &asks)
     {
         return Err(table);
     }

@@ -19,8 +19,8 @@ use vstd::prelude::*;
 use super::Lowering;
 use super::beside_key::{lemma_has_key, lemma_same_key};
 use super::beside_seen::{
-    Seen, frame_of, lemma_frame_rows, lemma_parted, order_so, parted, seen_at, untied, values_in,
-    ways_in,
+    Seen, frame_of, is_short, lemma_frame_rows, lemma_parted, order_so, parted, seen_at, untied,
+    values_in, ways_in,
 };
 use super::cells::{cell, is_plain_row, lemma_reads_itself};
 use super::counted_flow::{
@@ -364,6 +364,7 @@ proof fn lemma_sits(
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == names[j],
         beside_ready(asks_of(g, of), cols, by, asks, seen, arranged(rows, found)),
         seen is UpTo ==> is_sorted(rows, found, ways, values) && parted(rows, ways, values),
+        is_short(seen) ==> by.len() == 0,
         has_all(keys_read(asks_of(g, of), cols, by), rows, found[o]) ==> part.no_duplicates() && (
         seen is UpTo ==> is_sorted(rows, part, ways, values)) && forall|j: int| #[trigger]
             part.contains(j) <==> 0 <= j < rows.len() && has_all(
@@ -547,7 +548,7 @@ proof fn lemma_window_node(
     let places = values_in(seen, g, values);
     let (partition, aggs, o) = (p->Window_partition, p->Window_aggs, p->Window_order->Set_0);
     assert(p->Window_order is Set && directions(w.env, o) == ways_in(seen, from.order)) by {
-        if let (Seen::UpTo(_), Running::By(held)) = (seen, from.order) {
+        if let (Seen::UpTo(..), Running::By(held)) = (seen, from.order) {
             let j = choose|j: opentide_semantics::json::Json| #[trigger]
                 says_order(j, p->Window_order) && runs_by(j, held@);
             lemma_reads_order(j, held@, p->Window_order);
@@ -561,7 +562,7 @@ proof fn lemma_window_node(
         here,
         places(here.row)[k],
     ) by {
-        if let (Seen::UpTo(_), Running::By(held)) = (seen, from.order) {
+        if let (Seen::UpTo(..), Running::By(held)) = (seen, from.order) {
             let j = choose|j: opentide_semantics::json::Json| #[trigger]
                 says_order(j, p->Window_order) && runs_by(j, held@);
             lemma_reads_order(j, held@, p->Window_order);
@@ -573,7 +574,7 @@ proof fn lemma_window_node(
         }
     }
     assert(forall|row: Record| #[trigger] places(row).len() == o.len()) by {
-        if let (Seen::UpTo(_), Running::By(held)) = (seen, from.order) {
+        if let (Seen::UpTo(..), Running::By(held)) = (seen, from.order) {
             let j = choose|j: opentide_semantics::json::Json| #[trigger]
                 says_order(j, p->Window_order) && runs_by(j, held@);
             lemma_reads_order(j, held@, p->Window_order);
@@ -870,6 +871,7 @@ proof fn lemma_sat(
         forall|i: int| 0 <= i < out.len() ==> #[trigger] was[i] == from[found[i]],
         beside_ready(asks_of(g, of), cols, by, asks, seen, arranged(rows, was)),
         seen is UpTo ==> is_sorted(rows, was, ways, values) && parted(rows, ways, values),
+        is_short(seen) ==> by.len() == 0,
     ensures
         sits_beside(
             asks_of(g, of),
@@ -1004,6 +1006,7 @@ proof fn lemma_beside_flowing(
             out,
         ),
         seen is UpTo ==> from.order is By && untied(cols_of(from), may),
+        is_short(seen) ==> by.len() == 0,
     ensures
         flowing(
             g,
@@ -1193,6 +1196,7 @@ pub(in crate::spl) proof fn lemma_beside_flow(
                 p,
             ),
         seen is UpTo ==> from.order is By && untied(cols_of(from), may),
+        is_short(seen) ==> by.len() == 0,
     ensures
         flows(
             me,

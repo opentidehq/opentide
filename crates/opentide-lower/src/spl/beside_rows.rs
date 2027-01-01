@@ -11,13 +11,14 @@ use opentide_semantics::value::{Record, Text, Value, listed, one, own, with};
 use vstd::prelude::*;
 
 use super::beside_flow::{is_given_beside, is_one_beside};
-use super::beside_seen::{Seen, is_beside_stage, seen_at, seen_of};
+use super::beside_seen::{is_beside_stage, is_short, seen_at, seen_of};
 use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself, lemma_same_row,
     lemma_time_names, lemma_written,
 };
 use super::columns::texts_of;
 use super::counted::{is_plain_item, lemma_items_said, lemma_lasting};
+use super::counted_ends::by_time;
 use super::counted_said::{
     ask_column, counts_always, is_told, lemma_well_flat, most_values, texts_found, told_asks, well,
 };
@@ -29,9 +30,9 @@ use super::meaning::stages::rows::{
     alike_but, at as at_name, option, option_flag, option_says, options_in, row_key, shown,
 };
 use super::meaning::stages::statistics::{
-    Asked, all_asked, beside, copies_made_text, eventstats_command, gives as gives_of, honest,
-    keys_said, lasting, names_of, of_key, row_with, said_again, streamstats_command, up_to,
-    windowed, written_over,
+    Asked, all_asked, beside, copies_first, copies_made_text, eventstats_command,
+    gives as gives_of, honest, keys_said, last_rows, lasting, names_of, of_key, row_with,
+    said_again, streamstats_command, up_to, window_size, window_spoils, windowed, written_over,
 };
 use super::meaning::stages::{Flow, Searched, command};
 use super::meaning::{
@@ -66,6 +67,12 @@ pub(in crate::spl) open spec fn told_beside(cols: Layout, by: Seq<Text>, asks: S
     &&& forall|j: int| 0 <= j < asks.len() ==> is_written(cols, by, #[trigger] asks[j])
 }
 
+/// Whether no aggregate copies a value by its time: the one of several it copies of a window is
+/// not said.
+pub(in crate::spl) open spec fn copies_none(asks: Seq<Asked>) -> bool {
+    forall|j: int| 0 <= j < asks.len() ==> !by_time((#[trigger] asks[j]).function)
+}
+
 /// Whether something is said of an `eventstats` or a `streamstats`.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Counts) -> bool {
@@ -76,6 +83,9 @@ pub(in crate::spl) open spec fn told_besides(cols: Layout, of: Stage, counts: Co
     &&& forall|i: int|
         0 <= i < counts.items@.len() ==> !#[trigger] said_again(all_asked(counts.items@), i)
     &&& counts.by matches Some(by) && told_beside(cols, texts_of(by@), all_asked(counts.items@))
+    &&& is_short(seen_of(of)) ==> texts_of(counts.by->0@).len() == 0 && copies_none(
+        all_asked(counts.items@),
+    )
 }
 
 // ---- The columns
@@ -936,11 +946,40 @@ pub(in crate::spl) proof fn lemma_beside_command(
         assert(eventstats_command(s, stage, counts, first, before, after));
     } else {
         lemma_stream_options(stage);
+        let n = window_size(stage)->0;
         let current = option(stage, "current"@) is None || option_says(stage, "current"@);
-        let to = |i: int| up_to(s, cols, by, before.rows, i, current, 0, true);
-        assert forall|i: int| 0 <= i < before.rows.len() implies #[trigger] each(i) == to(i) by {}
+        let global = option(stage, "global"@) is None || option_says(stage, "global"@);
+        let to = |i: int| up_to(s, cols, by, before.rows, i, current, n, global);
+        assert forall|i: int| 0 <= i < before.rows.len() implies #[trigger] each(i) == to(i) by {
+            let so_far = before.rows.take(
+                if current {
+                    i + 1
+                } else {
+                    i
+                },
+            );
+            if n > 0 {
+                lemma_no_key(s, cols, by, so_far, before.rows[i]);
+                lemma_no_key(s, cols, by, last_rows(so_far, n), before.rows[i]);
+            }
+        }
         lemma_beside_same(s, before, after, by, asks, each, to);
-        assert(lasting(asks).map_values(|a: Asked| windowed(a, 0)) =~= asks);
+        assert(lasting(asks).map_values(|a: Asked| windowed(a, n)) =~= asks) by {
+            reveal(told_beside);
+            assert forall|j: int| 0 <= j < asks.len() implies windowed(#[trigger] asks[j], n)
+                == asks[j] by {
+                assert(is_told(cols, asks[j]));
+            }
+        }
+        assert(!window_spoils(s, before, all_asked(items), n)) by {
+            reveal(told_beside);
+            assert forall|j: int| 0 <= j < asks.len() && n > 0 implies !copies_first(
+                (#[trigger] asks[j]).function,
+            ) by {
+                assert(is_told(cols, asks[j]));
+                assert(is_short(seen));
+            }
+        }
         assert(streamstats_command(s, stage, counts, first, before, after));
     }
 }
@@ -979,6 +1018,23 @@ proof fn lemma_beside_same(
     }
 }
 
+/// Without a key each row has the one of every other.
+#[verifier::spinoff_prover]
+proof fn lemma_no_key(s: Searched, cols: Layout, by: Seq<Text>, rows: Seq<Record>, row: Record)
+    requires
+        by.len() == 0,
+    ensures
+        of_key(s, cols, by, rows, row) == rows,
+{
+    let keep = |r: Record| row_key(s, cols, by, r) == row_key(s, cols, by, row);
+    assert forall|i: int| 0 <= i < rows.len() implies keep(#[trigger] rows[i]) by {
+        let (a, b) = (row_key(s, cols, by, rows[i]), row_key(s, cols, by, row));
+        assert(a is Some && b is Some);
+        assert(a->0 =~= b->0);
+    }
+    opentide_semantics::algebra::seqs::lemma_filter_all(rows, keep);
+}
+
 /// What the options of a `streamstats` that is proved say.
 #[verifier::spinoff_prover]
 proof fn lemma_stream_options(stage: Stage)
@@ -988,25 +1044,10 @@ proof fn lemma_stream_options(stage: Stage)
     ensures
         stage.name@ == "streamstats"@,
         options_in(stage, seq!["allnum"@, "current"@, "global"@, "window"@]),
-        option(stage, "allnum"@) is None,
-        option(stage, "global"@) is None,
-        option(stage, "window"@) is None,
-        option_flag(stage, "current"@),
-        seen_of(stage) == Seen::UpTo(
-            option(stage, "current"@) is None || option_says(stage, "current"@),
-        ),
+        option_flag(stage, "allnum"@) && !option_says(stage, "allnum"@),
+        option_flag(stage, "current"@) && option_flag(stage, "global"@),
+        window_size(stage) is Some,
 {
-    reveal_strlit("allnum");
-    reveal_strlit("current");
-    reveal_strlit("global");
-    reveal_strlit("window");
-    let names = seq!["allnum"@, "current"@, "global"@, "window"@];
-    assert(names[1] == "current"@);
-    assert("allnum"@.len() == 6 && "current"@.len() == 7 && "global"@.len() == 6 && "window"@.len()
-        == 6);
-    if stage.options@.len() == 1 {
-        assert(stage.options@[0].name@ == "current"@);
-    }
 }
 
 } // verus!

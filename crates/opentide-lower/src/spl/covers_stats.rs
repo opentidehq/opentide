@@ -282,7 +282,10 @@ proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Run
     ensures
         told_stage(cols, of),
         runs_for(order, of),
-        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(of.options@.len() == 0),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(
+            of.options@.len() == 0,
+            0,
+        ),
 {
     hide(super::beside_rows::told_beside);
     hide(said_again);
@@ -294,9 +297,56 @@ proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Run
     reveal_strlit("true");
     reveal_strlit("1");
     reveal_strlit("f");
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    assert(super::beside_seen::stream_options()[1] == "current"@);
+    if of.options@.len() == 1 {
+        assert(of.options@[0].name@ == "current"@);
+        assert(option(of, "current"@) == Some("f"@));
+    }
+    assert(option(of, "allnum"@) is None);
+    assert(option(of, "global"@) is None);
+    assert(option(of, "window"@) is None);
     lemma_items(items);
     lemma_told_groups(cols, all_asked(items));
     lemma_told_beside(cols, all_asked(items));
+}
+
+/// `streamstats window=2 count` is said of too: the last rows of the table, of any key.
+#[verifier::spinoff_prover]
+proof fn check_window(of: Stage)
+    requires
+        of.name@ == "streamstats"@,
+        of.options@.len() == 1 && of.options@[0].name@ == "window"@ && !of.options@[0].joins
+            && of.options@[0].value@ == "2"@,
+    ensures
+        super::beside_seen::is_beside_stage(of),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(true, 2),
+        super::beside_seen::is_short(super::beside_seen::seen_of(of)),
+{
+    reveal_strlit("eventstats");
+    reveal_strlit("streamstats");
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    reveal_strlit("2");
+    assert(super::beside_seen::stream_options()[3] == "window"@);
+    assert(of.options@[0].name@ == "window"@);
+    assert(option(of, "window"@) == Some("2"@));
+    assert("window"@[0] != "global"@[0]);
+    assert(option(of, "allnum"@) is None);
+    assert(option(of, "global"@) is None);
+    assert(option(of, "current"@) is None);
+    let t = "2"@;
+    assert(t =~= seq!['2']);
+    reveal_with_fuel(digits_value, 3);
+    reveal_with_fuel(leading, 3);
+    assert(t.skip(1) =~= Seq::empty());
+    assert(t.drop_last() =~= Seq::empty());
+    assert(leading(t) == 1 && digits_value(t) == 2);
 }
 
 /// Two rows that differ in a field have one order, where the table is the one that is allowed.
