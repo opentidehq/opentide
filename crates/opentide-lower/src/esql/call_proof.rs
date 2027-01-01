@@ -24,28 +24,31 @@ use super::fits::{
     written_only,
 };
 use super::fits_call::{
-    after_row, agrees_call_types, agrees_calls, agrees_coded, agrees_rows, always_coded, box_row,
-    boxed_gives, call_pending, cast_converts, cast_whole, code_type, coded_called, converts,
-    counts_dates, makes_lists, narrows, never_one, pending_name, plain_box_row, plain_function,
+    after_row, agrees_call_types, agrees_calls, agrees_coded, agrees_nothing, agrees_rows,
+    always_coded, box_row, boxed_gives, call_pending, cast_converts, cast_whole, code_type,
+    coded_called, constant_called, constant_row, converts, dated_rows, furthest_called,
+    makes_lists, narrows, never_one, nothing_called, pending_name, plain_box_row, plain_function,
     plain_operator, proved_name, row_agrees, row_called, row_for, row_of_operator, row_type,
-    takes_lists, test_called, typed_as_given,
+    row_typed, takes_lists, test_called, typed_as_given,
 };
 use super::meaning::{self, Asked};
 use super::once::{held_as, holding, lemma_held, once_name, premises};
 use super::settled::{plain_items, settles};
-use super::texts_proof::{lemma_call_value, lemma_part};
+use super::texts_proof::{function_names, lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
 use super::widened::{scalar_number, widened_of};
 use crate::fill::{Hole, expression_gives, has, hole_of, number};
-use crate::form::{Argument, Boxed, Predicate, Term, Value as _};
-use crate::made::{argument_says, box_name, box_says, lemma_absent, plainly, says, says_term};
+use crate::form::{Argument, Boxed, Predicate, Term, Unknown, Value as _};
+use crate::made::{
+    argument_says, box_name, box_says, lemma_absent, plainly, says, says_term, term_opens,
+};
 use crate::profile::{EntrySays, Given, LowersSays};
 use crate::told::filled::{
     elsewhere, held_name, kept as within, lemma_row_keys, lemma_row_truth, lemma_row_truth_kept,
     lemma_row_worth, lemma_row_worth_kept, may_bind, row_truth, row_value, stays_truth,
     stays_worth, tidy, tidy_test,
 };
-use crate::told::{answer, asks, gives, lemma_asks_worth, worth};
+use crate::told::{answer, asks, gives, lemma_asks_worth, second, worth};
 use crate::words::{Depends, OnFailure, Repeats};
 
 verus! {
@@ -93,11 +96,6 @@ pub(super) open spec fn word_of(gives: Text) -> Text
     } else {
         gives
     }
-}
-
-/// Whether what a row says it gives is a list: it ends in `[]`.
-pub(super) open spec fn gives_list(gives: Text) -> bool {
-    gives.len() >= 2 && gives[gives.len() - 2] == '[' && gives[gives.len() - 1] == ']'
 }
 
 /// Whether what a row says it gives may be a list: it ends in `*` or `]`.
@@ -335,6 +333,708 @@ pub(super) open spec fn gives_scalars(
         calls_scalar(of, name, args) ==> gives_expr(l, r, of, stands) && bare(l, r, of, stands)
 }
 
+/// What is said of every call by this name is said of one of the catalogue's scalars.
+pub(super) proof fn lemma_scalars_of(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+)
+    requires
+        super::fits::gives_call(l, r, name, args, stands),
+        super::fits::gives_bare(l, r, name, args, stands),
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        assert(super::fits::calls(of, name, args));
+    }
+}
+
+/// What `MV_MIN` and `MV_MAX` choose between: the row over the list, where the values have an
+/// order of their own, the engine asked for the function, or the one or the other by the
+/// mapping.
+pub(super) open spec fn furthest_from(
+    list: Val,
+    own: Option<Term>,
+    boxed: Term,
+    why: Option<Unknown>,
+    body: Term,
+) -> bool {
+    ||| body == boxed
+    ||| own == Some(body) && !(list.ty is Ip) && !(list.ty is Version) && !(list.ty is Unknown)
+    ||| {
+        &&& own is Some
+        &&& why matches Some(u) && u.name() == super::fits::mapping_of(list) && forall|
+            x: means::Term,
+        | #[trigger]
+            says_term(body.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                u,
+                own->0.formal(),
+                boxed.formal(),
+            ))
+        &&& list.ty is Unknown
+    }
+}
+
+/// What the meaning makes of `MV_MIN` and `MV_MAX`.
+#[verifier::spinoff_prover]
+proof fn lemma_furthest_meant(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Scalar,
+        furthest_called(c.name@, c.args@.len()),
+        !written_only(c.args@[0]),
+    ensures
+        meaning::values_to(q, of, 1) == seq![meaning::value(q, c.args@[0])],
+        ({
+            let v = meaning::value(q, c.args@[0]);
+            let t = meaning::type_of(q.cols, c.args@[0]);
+            !(t is Ip || t is Version || (t is Unknown && second(
+                q.env,
+                meaning::mapping_id(q, c.args@[0]),
+            ))) ==> meaning::value(q, of) == meaning::held(
+                meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, seq![v]),
+            )
+        }),
+{
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("case");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
+    reveal_strlit("ceil");
+    reveal_strlit("floor");
+    reveal_strlit("round");
+    reveal_strlit("abs");
+    reveal_strlit("mv_sum");
+    reveal_strlit("coalesce");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("to_long");
+    reveal_strlit("to_double");
+    lemma_call_value(q, of, c);
+    assert(meaning::values_to(q, of, 1) =~= seq![meaning::value(q, c.args@[0])]);
+    assert(meaning::written(c, 0) == Some(c.args@[0]));
+    reveal(meaning::called);
+}
+
+/// `MV_MIN` and `MV_MAX` are worth what the meaning says.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_furthest(
+    l: Lower<'_>,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+    list: Val,
+    copy: Seq<Val>,
+    now: Seq<Val>,
+    around: Seq<(String, Term)>,
+    asked: Seq<Val>,
+    own: Option<Term>,
+    boxed: Term,
+    why: Option<Unknown>,
+    body: Term,
+    r: Val,
+)
+    requires
+        furthest_called(name, args.len()),
+        plain_function(name),
+        !written_only(args[0]),
+        gives_expr(l, list, args[0], stands),
+        copy.len() == 1,
+        copy[0].term.formal() == list.term.formal(),
+        held_as(copy, now, around),
+        asked.len() == 1,
+        asked[0].term.formal() == now[0].term.formal(),
+        own matches Some(t) ==> row_worth_under(row_for(name)->0, now, t),
+        forall|x: means::Term| #[trigger]
+            says_term(boxed.formal(), x) ==> asks(
+                x,
+                meaning::upper(name),
+                asked.map_values(|x: Val| x.term),
+            ),
+        furthest_from(list, own, boxed, why, body),
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, body, around, at, kept, v) ==> stays_worth(w, r.term, at, v),
+        r.ty == list.ty,
+        r.one,
+        plainly(r.term.formal()),
+        get(r.term.formal(), "const"@) is None,
+        get(r.term.formal(), "field"@) is None,
+        get(r.term.formal(), "bool"@) is None,
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        let c = match of.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        assert(!written_only(of));
+        if l.aggs is None && typed(cols, of) {
+            lemma_typed_part(cols, of, c, 0);
+            lemma_furthest_shaped(cols, r, of, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& !(meaning::value(q, of) is List)
+        } by {
+            lemma_furthest_at(
+                l,
+                of,
+                c,
+                stands,
+                list,
+                copy,
+                now,
+                around,
+                asked,
+                own,
+                boxed,
+                why,
+                body,
+                r,
+                q,
+                w,
+                at,
+            );
+        }
+        lemma_bare_plain(l, r, of, stands);
+    }
+}
+
+/// What the question says of such a call: the engine's answer, and where the row gives it.
+#[verifier::spinoff_prover]
+proof fn lemma_furthest_told(
+    l: Lower<'_>,
+    of: Expr,
+    c: Call,
+    stands: Stands,
+    list: Val,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Scalar,
+        fits(l, q, w, at),
+        covered(q, stands.choosing, of),
+        steady(q, stands, of),
+        furthest_called(c.name@, c.args@.len()),
+        !written_only(c.args@[0]),
+        gives_expr(l, list, c.args@[0], stands),
+    ensures
+        ({
+            let v = meaning::value(q, c.args@[0]);
+            let got = meaning::value(q, of);
+            &&& stays_worth(w, list.term, at, v)
+            &&& answer(w.env, meaning::upper(c.name@), seq![v]) == got
+            &&& !(got is List)
+            &&& !(list.ty is Ip || list.ty is Version || (list.ty is Unknown && second(
+                w.env,
+                super::fits::mapping_of(list),
+            ))) ==> got == meaning::by_row(
+                w.env,
+                w.module.tokenizers,
+                w.run.now,
+                "function"@,
+                c.name@,
+                seq![v],
+            )
+        }),
+{
+    assert(super::fits::agrees_furthest_of(q, of) && typed(q.cols, of)) by {
+        reveal_with_fuel(everywhere, 1);
+        assert(super::fits::agrees_call(q, of));
+    }
+    reveal(super::fits::agrees_furthest_of);
+    lemma_furthest_meant(q, of, c);
+    lemma_part(q, of, c, 0, stands);
+    lemma_typed_part(q.cols, of, c, 0);
+    assert(list.ty is Unknown ==> super::fits::mapping_of(list) == meaning::mapping_id(
+        q,
+        c.args@[0],
+    ));
+}
+
+/// What is chosen is worth the call's value under the elements that hold the list.
+#[verifier::spinoff_prover]
+proof fn lemma_furthest_held(
+    name: Text,
+    w: World,
+    at: Scope,
+    list: Val,
+    copy: Seq<Val>,
+    now: Seq<Val>,
+    around: Seq<(String, Term)>,
+    asked: Seq<Val>,
+    own: Option<Term>,
+    boxed: Term,
+    why: Option<Unknown>,
+    body: Term,
+    v: Value,
+    got: Value,
+) -> (kept: Seq<Value>)
+    requires
+        plain_function(name),
+        name == "mv_min"@ || name == "mv_max"@,
+        admits(w.module, w.env),
+        plainly(list.term.formal()),
+        stays_worth(w, list.term, at, v),
+        copy.len() == 1,
+        copy[0].term.formal() == list.term.formal(),
+        held_as(copy, now, around),
+        asked.len() == 1,
+        asked[0].term.formal() == now[0].term.formal(),
+        own matches Some(t) ==> row_worth_under(row_for(name)->0, now, t),
+        forall|x: means::Term| #[trigger]
+            says_term(boxed.formal(), x) ==> asks(
+                x,
+                meaning::upper(name),
+                asked.map_values(|x: Val| x.term),
+            ),
+        furthest_from(list, own, boxed, why, body),
+        answer(w.env, meaning::upper(name), seq![v]) == got,
+        !(list.ty is Ip || list.ty is Version || (list.ty is Unknown && second(
+            w.env,
+            super::fits::mapping_of(list),
+        ))) ==> got == meaning::by_row(
+            w.env,
+            w.module.tokenizers,
+            w.run.now,
+            "function"@,
+            name,
+            seq![v],
+        ),
+    ensures
+        premises(w, body, around, at, kept, got),
+{
+    assert(args_worth(w, seq![list], at, seq![v]));
+    let kept = lemma_under_held(w, at, seq![list], copy, now, around, seq![v]);
+    assert forall|here: Scope|
+        #![trigger worth(w, body, here, got)]
+        elsewhere(here, at) && holding(here, around, kept) implies worth(w, body, here, got) by {
+        lemma_furthest_here(name, w, at, here, now, around, kept, asked, own, boxed, v, got);
+        if list.ty is Unknown && body != boxed {
+            super::lists_proof::lemma_open_worth(w, body, why->0, own->0, boxed, here, got);
+        }
+    }
+    kept
+}
+
+/// The same at one place.
+#[verifier::spinoff_prover]
+proof fn lemma_furthest_at(
+    l: Lower<'_>,
+    of: Expr,
+    c: Call,
+    stands: Stands,
+    list: Val,
+    copy: Seq<Val>,
+    now: Seq<Val>,
+    around: Seq<(String, Term)>,
+    asked: Seq<Val>,
+    own: Option<Term>,
+    boxed: Term,
+    why: Option<Unknown>,
+    body: Term,
+    r: Val,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Scalar,
+        fits(l, q, w, at),
+        covered(q, stands.choosing, of),
+        steady(q, stands, of),
+        furthest_called(c.name@, c.args@.len()),
+        plain_function(c.name@),
+        !written_only(c.args@[0]),
+        gives_expr(l, list, c.args@[0], stands),
+        copy.len() == 1,
+        copy[0].term.formal() == list.term.formal(),
+        held_as(copy, now, around),
+        asked.len() == 1,
+        asked[0].term.formal() == now[0].term.formal(),
+        own matches Some(t) ==> row_worth_under(row_for(c.name@)->0, now, t),
+        forall|x: means::Term| #[trigger]
+            says_term(boxed.formal(), x) ==> asks(
+                x,
+                meaning::upper(c.name@),
+                asked.map_values(|x: Val| x.term),
+            ),
+        furthest_from(list, own, boxed, why, body),
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, body, around, at, kept, v) ==> stays_worth(w, r.term, at, v),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, of)),
+        !(meaning::value(q, of) is List),
+{
+    let v = meaning::value(q, c.args@[0]);
+    let got = meaning::value(q, of);
+    lemma_furthest_told(l, of, c, stands, list, q, w, at);
+    let kept = lemma_furthest_held(
+        c.name@,
+        w,
+        at,
+        list,
+        copy,
+        now,
+        around,
+        asked,
+        own,
+        boxed,
+        why,
+        body,
+        v,
+        got,
+    );
+    assert(premises(w, body, around, at, kept, got));
+}
+
+/// What the row over the list and the engine are worth where the elements hold what is held.
+#[verifier::spinoff_prover]
+proof fn lemma_furthest_here(
+    name: Text,
+    w: World,
+    at: Scope,
+    here: Scope,
+    now: Seq<Val>,
+    around: Seq<(String, Term)>,
+    kept: Seq<Value>,
+    asked: Seq<Val>,
+    own: Option<Term>,
+    boxed: Term,
+    v: Value,
+    got: Value,
+)
+    requires
+        plain_function(name),
+        name == "mv_min"@ || name == "mv_max"@,
+        admits(w.module, w.env),
+        elsewhere(here, at),
+        holding(here, around, kept),
+        args_under(w, now, at, around, kept, seq![v]),
+        asked.len() == 1,
+        asked[0].term.formal() == now[0].term.formal(),
+        own matches Some(t) ==> row_worth_under(row_for(name)->0, now, t),
+        forall|x: means::Term| #[trigger]
+            says_term(boxed.formal(), x) ==> asks(
+                x,
+                meaning::upper(name),
+                asked.map_values(|x: Val| x.term),
+            ),
+        answer(w.env, meaning::upper(name), seq![v]) == got,
+    ensures
+        worth(w, boxed, here, got),
+        own matches Some(t) ==> worth(
+            w,
+            t,
+            here,
+            meaning::by_row(w.env, w.module.tokenizers, w.run.now, "function"@, name, seq![v]),
+        ),
+{
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("contains");
+    reveal_strlit("starts_with");
+    reveal_strlit("ends_with");
+    reveal_strlit("mv_contains");
+    reveal_strlit("mv_intersects");
+    reveal_strlit("cidr_match");
+    let terms = asked.map_values(|x: Val| x.term);
+    assert(plainly(now[0].term.formal()) && worth(w, now[0].term, here, seq![v][0]));
+    assert(worth(w, terms[0], here, v));
+    assert forall|x: means::Term| #[trigger] says_term(boxed.formal(), x) implies gives(
+        w,
+        x,
+        here,
+        got,
+    ) by {
+        lemma_asks_worth(w, x, meaning::upper(name), terms, here, seq![v]);
+    }
+}
+
+/// The type and the one value of such a call.
+#[verifier::spinoff_prover]
+proof fn lemma_furthest_shaped(cols: meaning::Columns, r: Val, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        furthest_called(c.name@, c.args@.len()),
+        r.ty == meaning::type_of(cols, c.args@[0]),
+        get(r.term.formal(), "const"@) is None,
+        get(r.term.formal(), "field"@) is None,
+    ensures
+        shaped(cols, r, of),
+{
+    let n = c.args@.len();
+    meaning::lemma_types_to(cols, of, n);
+    let types = meaning::types_to(cols, of, n);
+    assert(meaning::type_at(cols, of, 0) == meaning::type_of(cols, c.args@[0]));
+    lemma_type_of_one(c.name@, types);
+    lemma_furthest_single(c.name@);
+    reveal_with_fuel(meaning::type_of, 1);
+    reveal_with_fuel(meaning::single, 1);
+    assert(meaning::type_of(cols, of) == r.ty);
+    assert(meaning::text_literal(of) is None);
+    assert(whole_literal(of) is None);
+}
+
+/// The two names give one value, and are neither of the other functions that are proved.
+pub(super) proof fn lemma_furthest_single(name: Text)
+    ensures
+        name == "mv_min"@ || name == "mv_max"@ ==> {
+            &&& forall|each: bool, gives: Ty| #[trigger] meaning::call_single(name, each, gives)
+            &&& !row_called(name, 1) && !coded_called(name, 1) && !meaning::rounds(name)
+            &&& name != "cidr_match"@ && !meaning::is_full_text(name)
+            &&& pending_name(name)
+        },
+{
+    lemma_row_called(name, 1);
+    lemma_coded_called(name, 1);
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("coalesce");
+    reveal_strlit("case");
+    reveal_strlit("to_string");
+    reveal_strlit("to_text");
+    reveal_strlit("to_version");
+    reveal_strlit("to_long");
+    reveal_strlit("to_integer");
+    reveal_strlit("to_unsigned_long");
+    reveal_strlit("to_double");
+    reveal_strlit("to_boolean");
+    reveal_strlit("to_ip");
+    reveal_strlit("to_datetime");
+    reveal_strlit("to_date_nanos");
+    reveal_strlit("to_lower");
+    reveal_strlit("to_upper");
+    reveal_strlit("ceil");
+    reveal_strlit("floor");
+    reveal_strlit("round");
+    reveal_strlit("split");
+    reveal_strlit("mv_append");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("field_extract");
+    reveal_strlit("cidr_match");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
+}
+
+/// The names of [`nothing_called`] in the meaning.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_nothing_called(name: Text)
+    ensures
+        nothing_called(name, 0) ==> {
+            &&& meaning::has_row(name) && pending_name(name)
+            &&& name.len() > 0 && name[0] != '?' && name != "case"@
+            &&& !meaning::is_full_text(name) && !meaning::rounds(name) && !meaning::clamps(name)
+            &&& name != "abs"@ && name != "mv_sum"@ && name != "coalesce"@
+            &&& name != "mv_min"@ && name != "mv_max"@
+            &&& meaning::row_with(name, Ty::Unknown) == ("function"@, name)
+            &&& forall|each: bool, gives: Ty| #[trigger] meaning::call_single(name, each, gives)
+            &&& forall|types: Seq<Ty>| #[trigger]
+                meaning::call_of(name, types) == if name == "now"@ {
+                    Ty::Time
+                } else {
+                    Ty::Double
+                }
+            &&& name == "now"@ ==> !test_called(name) && !constant_called(name)
+        },
+{
+    function_names!();
+    reveal_strlit("now");
+    reveal_strlit("e");
+    reveal_strlit("pi");
+    reveal_strlit("tau");
+    reveal_strlit("case");
+    reveal_strlit("ceil");
+    reveal_strlit("floor");
+    reveal_strlit("round");
+    reveal_strlit("abs");
+    reveal_strlit("mv_sum");
+    reveal_strlit("coalesce");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("to_long");
+    reveal_strlit("to_double");
+    reveal_strlit("mv_append");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
+    reveal_strlit("contains");
+    reveal_strlit("starts_with");
+    reveal_strlit("ends_with");
+    reveal_strlit("mv_contains");
+    reveal_strlit("mv_intersects");
+    reveal_strlit("cidr_match");
+    reveal_strlit("greatest");
+    reveal_strlit("least");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_first");
+    reveal_strlit("mv_last");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("to_counter");
+    reveal_strlit("to_gauge");
+    reveal_strlit("to_string");
+    reveal_strlit("to_text");
+    reveal_strlit("to_version");
+    reveal_strlit("to_integer");
+    reveal_strlit("to_unsigned_long");
+    reveal_strlit("to_boolean");
+    reveal_strlit("to_ip");
+    reveal_strlit("to_datetime");
+    reveal_strlit("to_date_nanos");
+    reveal_strlit("to_lower");
+    reveal_strlit("to_upper");
+    reveal_strlit("split");
+    reveal_strlit("field_extract");
+    reveal_strlit("acos");
+    reveal_strlit("asin");
+    reveal_strlit("atan");
+    reveal_strlit("cos");
+    reveal_strlit("sin");
+    reveal_strlit("tan");
+    reveal_strlit("exp");
+    reveal_strlit("atan2");
+    reveal_strlit("sqrt");
+    reveal_strlit("pow");
+    reveal_strlit("log");
+    reveal_strlit("log10");
+    reveal_strlit("signum");
+}
+
+/// A call of no argument is worth what its row gives, or what the engine answers.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_nothing(
+    l: Lower<'_>,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+    boxed: bool,
+    r: Val,
+)
+    requires
+        nothing_called(name, args.len()),
+        plain_function("now"@),
+        constant_called(name) ==> constant_row(name),
+        !boxed ==> row_worth(row_for(name)->0, Seq::empty(), r.term),
+        boxed ==> forall|x: means::Term| #[trigger]
+            says_term(r.term.formal(), x) ==> asks(x, meaning::upper(name), Seq::empty()),
+        plainly(r.term.formal()),
+        get(r.term.formal(), "field"@) is None,
+        get(r.term.formal(), "bool"@) is None,
+        get(r.term.formal(), "const"@) matches Some(k) ==> constant_called(name) && !(k is Bool)
+            && !(k is Int),
+        r.ty == if name == "now"@ {
+            Ty::Time
+        } else {
+            Ty::Double
+        },
+        r.one,
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    lemma_nothing_called(name);
+    let cols = cols_of(l.env);
+    assert(args =~= Seq::empty());
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        let c = match of.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        assert(!written_only(of));
+        if l.aggs is None && typed(cols, of) {
+            reveal_with_fuel(meaning::type_of, 1);
+            reveal_with_fuel(meaning::single, 1);
+            assert(shaped(cols, r, of));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            #![trigger fits(l, q, w, at), meaning::value(q, of)]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& !(meaning::value(q, of) is List)
+            &&& constant_called(name) ==> meaning::value(q, of) is Real
+        } by {
+            assert(agrees_nothing(q, of)) by {
+                reveal_with_fuel(everywhere, 1);
+                assert(super::fits::agrees_call(q, of));
+            }
+            reveal(agrees_nothing);
+            lemma_call_value(q, of, c);
+            assert(meaning::values_to(q, of, 0) =~= Seq::<Value>::empty());
+            reveal(meaning::called);
+            let given = meaning::by_row(q.env, q.own, q.now, "function"@, name, Seq::empty());
+            assert(meaning::value(q, of) == given);
+            assert(args_worth(w, Seq::empty(), at, Seq::empty()));
+            if boxed {
+                assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+                    w,
+                    r.term,
+                    here,
+                    given,
+                ) by {
+                    assert forall|x: means::Term| #[trigger]
+                        says_term(r.term.formal(), x) implies gives(w, x, here, given) by {
+                        lemma_asks_worth(
+                            w,
+                            x,
+                            meaning::upper(name),
+                            Seq::empty(),
+                            here,
+                            Seq::empty(),
+                        );
+                    }
+                }
+            }
+        }
+        reveal(bare);
+    }
+}
+
 /// A box is no constant, no column and no predicate.
 pub(super) proof fn lemma_box_shape(b: Boxed, made: Term)
     requires
@@ -427,6 +1127,8 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
         },
 {
     reveal(typed_as_given);
+    reveal_strlit("mv_first");
+    reveal_strlit("mv_last");
     reveal_strlit("acos");
     reveal_strlit("asin");
     reveal_strlit("atan");
@@ -434,6 +1136,7 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
     reveal_strlit("sin");
     reveal_strlit("tan");
     reveal_strlit("sqrt");
+    reveal_strlit("exp");
     reveal_strlit("log10");
     reveal_strlit("length");
     reveal_strlit("byte_length");
@@ -555,7 +1258,8 @@ proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
     ensures
         ({
             let values = meaning::values_to(q, of, c.args@.len());
-            let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
+            let first = meaning::type_of(q.cols, c.args@[0]);
+            let given = meaning::by_row_with(q.env, q.own, q.now, c.name@, first, values);
             let ty = meaning::type_of(q.cols, of);
             &&& meaning::value(q, of) == after_row(c.name@, ty, meaning::held(given))
             &&& row_agrees(q, c.name@, ty, meaning::type_of(q.cols, c.args@[0]), values)
@@ -587,7 +1291,7 @@ proof fn lemma_called_row(q: Asked, c: Call, args: Seq<Value>, types: Seq<Ty>, i
         types.len() == args.len(),
     ensures
         ({
-            let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, args);
+            let given = meaning::by_row_with(q.env, q.own, q.now, c.name@, types[0], args);
             meaning::called(q, c, args, types, ids) == after_row(
                 c.name@,
                 meaning::call_of(c.name@, types),
@@ -598,6 +1302,7 @@ proof fn lemma_called_row(q: Asked, c: Call, args: Seq<Value>, types: Seq<Ty>, i
     hide(meaning::by_row);
     hide(meaning::case_value);
     hide(meaning::narrow);
+    reveal(meaning::by_row_with);
     lemma_row_called(c.name@, c.args@.len());
     if narrows(c.name@) {
         lemma_type_of_one(c.name@, types);
@@ -605,14 +1310,16 @@ proof fn lemma_called_row(q: Asked, c: Call, args: Seq<Value>, types: Seq<Ty>, i
     reveal(meaning::called);
 }
 
-/// The type of a call of [`narrows`] is its argument's.
+/// The type of a call of [`narrows`], and of `MV_MIN` and `MV_MAX`, is its argument's.
 proof fn lemma_type_of_one(name: Text, types: Seq<Ty>)
     requires
-        narrows(name),
+        narrows(name) || name == "mv_min"@ || name == "mv_max"@,
         types.len() == 1,
     ensures
         meaning::call_of(name, types) == types[0],
 {
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
     reveal_strlit("abs");
     reveal_strlit("mv_sum");
     reveal_strlit("case");
@@ -657,7 +1364,7 @@ pub(super) open spec fn around_row(name: Text, ty: Ty, made: Term, r: Term) -> b
 }
 
 /// Whether a value is what `row_call` makes: the row filled and what is written around it, or
-/// the box of the function; or a date that is counted, of which nothing is said.
+/// the box of the function.
 pub(super) open spec fn made_row(
     name: Text,
     given: Seq<Val>,
@@ -665,8 +1372,7 @@ pub(super) open spec fn made_row(
     made: Term,
     r: Val,
 ) -> bool {
-    ||| counts_dates(name) && given[0].ty is Time
-    ||| {
+    {
         &&& boxed ==> forall|x: means::Term| #[trigger]
             says_term(made.formal(), x) ==> asks(
                 x,
@@ -674,9 +1380,9 @@ pub(super) open spec fn made_row(
                 given.map_values(|x: Val| x.term),
             )
         &&& !boxed ==> if makes_lists(name) {
-            row_settles(row_for(name)->0, given, r.term, r.one)
+            row_settles(row_typed(name, given[0].ty)->0, given, r.term, r.one)
         } else {
-            row_worth(row_for(name)->0, given, made)
+            row_worth(row_typed(name, given[0].ty)->0, given, made)
         }
         &&& !makes_lists(name) || boxed ==> around_row(name, r.ty, made, r.term)
     }
@@ -715,6 +1421,7 @@ pub(super) proof fn lemma_row_call(
     stands: Stands,
 )
     requires
+        dated_rows(),
         row_called(name, args.len()),
         plain_function(name),
         all_proved(args),
@@ -724,7 +1431,7 @@ pub(super) proof fn lemma_row_call(
         get(r.term.formal(), "const"@) is None,
         get(r.term.formal(), "field"@) is None,
         boxed || !test_called(name) ==> get(r.term.formal(), "bool"@) is None,
-        !boxed ==> row_unwraps(row_for(name)->0, given, r.term),
+        !boxed ==> row_unwraps(row_typed(name, given[0].ty)->0, given, r.term),
         r.ty == row_type(name, boxed_gives(row_for(name)->0), types_of(given)),
         r.one == (!never_one(name) && (!takes_lists(name) || forall|i: int|
             0 <= i < given.len() ==> (#[trigger] given[i]).one)),
@@ -733,6 +1440,8 @@ pub(super) proof fn lemma_row_call(
         gives_scalars(l, r, name, args, stands),
 {
     lemma_row_called(name, args.len());
+    lemma_exclusive(name);
+    assert(gives_expr(l, given[0], args[0], stands));
     assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
         l,
         r,
@@ -781,6 +1490,7 @@ proof fn lemma_test_bare(l: Lower<'_>, r: Val, of: Expr, c: Call, given: Seq<Val
         bare(l, r, of, stands),
 {
     reveal(bare);
+    reveal(meaning::by_row_with);
     assert forall|p: Predicate, q: Asked, w: World, at: Scope|
         #![trigger stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))]
         get(r.term.formal(), "bool"@) == Some(p.formal()) && fits(l, q, w, at) && covered(
@@ -958,6 +1668,7 @@ proof fn lemma_row_call_worth(
     at: Scope,
 )
     requires
+        dated_rows(),
         of.says == Says::Call(c),
         c.kind is Scalar,
         row_called(c.name@, c.args@.len()),
@@ -1024,6 +1735,7 @@ proof fn lemma_row_made(
     values: Seq<Value>,
 )
     requires
+        dated_rows(),
         plain_function(name),
         made_row(name, given, boxed, made, r),
         given[0].ty == first,
@@ -1038,12 +1750,13 @@ proof fn lemma_row_made(
         r.one ==> !never_one(name),
     ensures
         ({
-            let of = meaning::by_row(q.env, q.own, q.now, "function"@, name, values);
+            let of = meaning::by_row_with(q.env, q.own, q.now, name, first, values);
             let v = after_row(name, r.ty, meaning::held(of));
             stays_worth(w, r.term, at, v) && (r.one ==> !(v is List))
         }),
 {
-    let of = meaning::by_row(q.env, q.own, q.now, "function"@, name, values);
+    reveal(meaning::by_row_with);
+    let of = meaning::by_row_with(q.env, q.own, q.now, name, first, values);
     let v = after_row(name, r.ty, meaning::held(of));
     lemma_exclusive(name);
     if boxed {
@@ -1077,7 +1790,13 @@ proof fn lemma_exclusive(name: Text)
     ensures
         makes_lists(name) ==> !cast_whole(name) && !narrows(name),
         never_one(name) ==> !cast_whole(name) && !narrows(name),
+        test_called(name) ==> !converts(name),
 {
+    reveal_strlit("contains");
+    reveal_strlit("starts_with");
+    reveal_strlit("ends_with");
+    reveal_strlit("mv_contains");
+    reveal_strlit("mv_intersects");
     reveal_strlit("coalesce");
     reveal_strlit("clamp");
     reveal_strlit("clamp_max");
@@ -1311,6 +2030,7 @@ pub(super) proof fn lemma_row_casts(
     stands: Stands,
 )
     requires
+        dated_rows(),
         converts(name),
         plain_function(name),
         gives_each(l, given, seq![x], stands),
@@ -1384,12 +2104,12 @@ proof fn lemma_cast_value(q: Asked, of: Expr)
         of.says matches Says::Cast(_, to) && cast_converts(to@),
     ensures
         of.says matches Says::Cast(x, to) && meaning::value(q, of) == meaning::held(
-            meaning::by_row(
+            meaning::by_row_with(
                 q.env,
                 q.own,
                 q.now,
-                "function"@,
                 meaning::cast_function(to@),
+                meaning::type_of(q.cols, *x),
                 seq![meaning::value(q, *x)],
             ),
         ),
@@ -1417,6 +2137,8 @@ pub(super) proof fn lemma_call_not_null(cols: meaning::Columns, of: Expr, c: Cal
     assert(!waits(of));
     lemma_row_called(c.name@, c.args@.len());
     lemma_coded_called(c.name@, c.args@.len());
+    super::coded::lemma_asks_text(c.name@, c.args@);
+    lemma_furthest_single(c.name@);
     reveal_with_fuel(meaning::type_of, 2);
 }
 
@@ -1458,6 +2180,55 @@ pub(super) proof fn lemma_coded_called(name: Text, args: nat)
     reveal_strlit("qstr");
 }
 
+/// The type of a `BUCKET` of a value of this type.
+pub(super) open spec fn bucket_type(t: Ty) -> Ty {
+    if t is Time {
+        Ty::Time
+    } else if meaning::number_type(t) {
+        Ty::Double
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// The type of a `BUCKET`, of a width or of a number of buckets.
+#[verifier::spinoff_prover]
+proof fn lemma_bucket_type(types: Seq<Ty>)
+    requires
+        types.len() >= 2,
+        !(types[1] is Span) || types[0] is Time,
+    ensures
+        meaning::call_of("bucket"@, types) == bucket_type(types[0]),
+{
+    function_names!();
+    reveal_strlit("case");
+    reveal_strlit("round");
+    reveal_strlit("abs");
+    reveal_strlit("ceil");
+    reveal_strlit("floor");
+    reveal_strlit("greatest");
+    reveal_strlit("least");
+    reveal_strlit("coalesce");
+    reveal_strlit("mv_append");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_first");
+    reveal_strlit("mv_last");
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("mv_sum");
+    reveal_strlit("to_counter");
+    reveal_strlit("to_gauge");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("bucket");
+}
+
 /// The type of a call of code that the engine is asked: its own, or that of the argument
 /// that gives it one.
 #[verifier::spinoff_prover]
@@ -1483,8 +2254,8 @@ pub(super) proof fn lemma_coded_type(
                 0int
             };
             &&& first matches Some(v) && gives_expr(l, v, c.args@[i], stands)
-            &&& ty == if c.name@ == "bucket"@ && !(first->0.ty is Time) {
-                Ty::Unknown
+            &&& ty == if c.name@ == "bucket"@ {
+                bucket_type(first->0.ty)
             } else {
                 first->0.ty
             }
@@ -1512,7 +2283,12 @@ pub(super) proof fn lemma_coded_type(
         lemma_typed_part(cols, of, c, i);
         assert(types[i] == meaning::type_at(cols, of, i));
         assert(types[i] == first->0.ty);
-        if i == 0 && c.name@ != "bucket"@ {
+        if c.name@ == "bucket"@ {
+            lemma_typed_part(cols, of, c, 1);
+            assert(types[1] == meaning::type_at(cols, of, 1));
+            assert(super::fits::agrees_truncation(cols, of));
+            lemma_bucket_type(types);
+        } else if i == 0 {
             assert(!(types[0] is Null));
             lemma_first_is_known(types);
             assert(types.take(1).drop_last() =~= Seq::<Ty>::empty());

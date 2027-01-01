@@ -11,13 +11,13 @@ use super::compared::{boolean_written, converted, readings};
 use super::compared_proof::{held, lemma_ordered_boxed};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{all_proved, gives_call, keeps, proved};
+use super::fits::{gives_bare, gives_call, keeps, proved};
 #[cfg(verus_keep_ghost)]
 use super::matched_proof::{
     ecs_text, lemma_branch_address, lemma_branch_box, lemma_branch_cidr, lemma_branch_left,
     lemma_branch_number, lemma_branch_plain, lemma_branch_text, lemma_branch_time,
     lemma_branch_words, lemma_fraction_push, lemma_kql_gives, lemma_qstr_gives, match_box,
-    match_name, truth_matched,
+    match_name, reads_text, truth_matched,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -272,7 +272,8 @@ impl Lower<'_> {
             function@ == "kql"@ || function@ == "qstr"@,
         ensures
             keeps(*old(self), *final(self)),
-            all_proved(args@) ==> (r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands)),
+            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands) && gives_bare(*old(self), v, function@, args@, stands),
+            r is None && args@.len() == 1 ==> !reads_text(old(self).env.open, function@, args@[0]),
     )]
     #[expect(
         clippy::question_mark,

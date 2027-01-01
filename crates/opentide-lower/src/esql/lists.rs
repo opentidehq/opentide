@@ -256,7 +256,7 @@ impl Lower<'_> {
                 Rank::Open(why) => of.ty is Unknown && why.name() == mapping_of(*of),
             },
     )]
-    fn ranked(&self, of: &Val) -> Rank {
+    pub(super) fn ranked(&self, of: &Val) -> Rank {
         match of.ty {
             Ty::Ip | Ty::Version => Rank::Other,
             Ty::Unknown => {

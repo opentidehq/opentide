@@ -520,7 +520,15 @@ pub(super) open spec fn agrees_truncation(cols: meaning::Columns, of: Expr) -> b
         &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> fixed_span(c.args@[0])
             && meaning::type_of(cols, c.args@[1]) is Time
         &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> fixed_span(c.args@[1])
-            && meaning::type_of(cols, c.args@[0]) is Time
+            && meaning::type_of(
+            cols,
+            c.args@[0],
+        ) is Time
+        // What follows the value is a number of buckets, and its two ends.
+        &&& c.name@ == "bucket"@ && c.args@.len() > 2 ==> !(meaning::type_of(
+            cols,
+            c.args@[1],
+        ) is Span) && !written_only(c.args@[0]) && !written_only(c.args@[1])
         &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> fixed_span(c.args@[0])
     }
 }
@@ -670,8 +678,22 @@ pub(super) open spec fn agrees_match(c: Call) -> bool {
     ) && !written_only(c.args@[1])
 }
 
-/// `MV_MIN` and `MV_MAX` of what has no order of its own are the engine's, and
-/// the lowering gives a rounding of a whole literal as that literal, which the
+/// `MV_MIN` and `MV_MAX` give one value, and the engine that is asked for the function itself
+/// answers what the call gives: where the row's expression is too large to be written, and
+/// where what the values are has no order that a module knows.
+#[verifier::opaque]
+pub(super) open spec fn agrees_furthest_of(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (super::fits_call::furthest_called(c.name@, c.args@.len())
+        ==> {
+        let vs = meaning::values_to(q, of, 1);
+        let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, vs);
+        &&& !(meaning::value(q, of) is List)
+        &&& meaning::held(given) == given
+        &&& crate::told::answer(q.env, meaning::upper(c.name@), vs) == meaning::value(q, of)
+    })
+}
+
+/// The lowering gives a rounding of a whole literal as that literal, which the
 /// function around it then takes as written.
 pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
@@ -684,11 +706,8 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
             c.args@[1],
             c.name@ == "match_phrase"@,
         )
-        &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
-            let t = meaning::type_of(q.cols, c.args@[0]);
-            &&& !(t is Ip) && !(t is Version)
-            &&& t is Unknown ==> !second(q.env, meaning::mapping_id(q, c.args@[0]))
-        }
+        &&& agrees_furthest_of(q, of)
+        &&& super::fits_call::agrees_nothing(q, of)
         &&& forall|i: int|
             0 <= i < c.args@.len() ==> ((#[trigger] c.args@[i]).says matches Says::Call(inner)
                 ==> !(meaning::rounds(inner.name@) && inner.args@.len() > 0 && meaning::row_free(

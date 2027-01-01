@@ -721,14 +721,18 @@ impl Lower<'_> {
     }
 
     /// Leaves arguments out of the answer, which is null whatever they say.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(
         ensures
             keeps(*old(self), *final(self)),
     )]
     fn leave_all_out(&mut self, args: &[Expr]) {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= args@.len(),
+                keeps(*old(self), *self),
+            decreases args@.len() - i,
+        ))]
         while i < args.len() {
             self.s
                 .leave_out(args[i].outer, "the answer is null whatever it says");

@@ -265,6 +265,34 @@ pub uninterp spec fn row_written(of: Text, name: Text) -> bool;
 /// Whether that row is a `test`.
 pub uninterp spec fn row_is_test(of: Text, name: Text) -> bool;
 
+/// The row that says what a function gives whose first argument has this type: its own, but
+/// that `TO_LONG` and `TO_DOUBLE` of a column of dates count from 1970, which no row can tell
+/// from a value alone (a `date_nanos` counts in nanoseconds).
+pub open spec fn row_with(name: Text, first: Ty) -> (Text, Text) {
+    if first is Time && name == "to_long"@ {
+        ("operator"@, "to_long_date"@)
+    } else if first is Time && name == "to_double"@ {
+        ("operator"@, "to_double_date"@)
+    } else {
+        ("function"@, name)
+    }
+}
+
+/// What that row gives for these values. A proof that needs the row itself reveals it: every
+/// reading of a cast has it.
+#[verifier::opaque]
+pub open spec fn by_row_with(
+    e: Env,
+    own: Map<Text, Text>,
+    now: int,
+    name: Text,
+    first: Ty,
+    args: Seq<Value>,
+) -> Value {
+    let (of, row) = row_with(name, first);
+    by_row(e, own, now, of, row, args)
+}
+
 /// What a function or an operator gives whose row of the profile is a `term` or a
 /// `test`, for these values of its arguments: the row is the definition, read as
 /// [`crate::told::filled`] reads it.
@@ -3303,7 +3331,7 @@ pub open spec fn called(
         // Each value is in the type of the call, as those of a `CASE` are.
         case_value(call_of(name, types), of_row(q, "function"@, name, args))
     } else if has_row(name) {
-        of_row(q, "function"@, name, args)
+        of_row(q, row_with(name, t).0, row_with(name, t).1, args)
     } else if name == "log"@ {
         log(q, c, args)
     } else if name == "greatest"@ || name == "least"@ {
@@ -3737,7 +3765,7 @@ pub open spec fn cast_value(q: Asked, of: Expr, v: Value) -> Value {
         Says::Cast(x, t) => {
             let function = cast_function(t@);
             if has_row(function) {
-                of_row(q, "function"@, function, seq![v])
+                held(by_row_with(q.env, q.own, q.now, function, type_of(q.cols, *x), seq![v]))
             } else if function == "to_dateperiod"@ || function == "to_timeduration"@ {
                 match span_of(of) {
                     Some(span) => span_value(span, written_words(*x)),
