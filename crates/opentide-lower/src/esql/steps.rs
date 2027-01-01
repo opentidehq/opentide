@@ -14,9 +14,10 @@
 //! one empty the claim. So what stands of the first commands ([`stands`]) says the columns
 //! before the next one, from the source ([`begun_with`]) on, each from those before it
 //! ([`cols_go`]), with no word of a plan, and the text and whether the rows are a time
-//! series. Whether a command is one of those that are proved is then a function of the query
-//! (`whole::lemma_sayable_pinned`), and a `FROM` and a `WHERE` give their rows for every
-//! history (`whole::lemma_where_answers`). What is decided of a command ([`is_way`]: whether
+//! series. Whether a command is one of those that are proved is then a function of the query,
+//! where the commands before are ready (`whole::lemma_sayable_pinned`), and a `FROM` and a
+//! `WHERE` give their rows for every history (`whole::lemma_where_answers`, with its
+//! premises). What is decided of a command ([`is_way`]: whether
 //! a `SORT` is left out, the fields of a `STATS` that nothing shadows) is pinned to what the
 //! query says, and the plans named before a command are the first of those named after it
 //! ([`has_grown`]).

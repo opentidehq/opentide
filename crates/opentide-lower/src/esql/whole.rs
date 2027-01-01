@@ -13,8 +13,8 @@
 //!
 //! The lowering's states before each command are only said to exist (`been`). The columns of
 //! each are those that the commands before leave ([`answers`], `steps::cols_go`), so no choice
-//! of them changes which commands are proved ([`lemma_sayable_pinned`]), and a `FROM` and a
-//! `WHERE` give their rows for every choice ([`lemma_where_answers`]). The head of `steps` says
+//! of them changes which commands are proved, where those before are ready
+//! ([`lemma_sayable_pinned`]), and a `FROM` and a `WHERE` give their rows for every choice ([`lemma_where_answers`]). The head of `steps` says
 //! what is still only said to exist; of longer queries, that no choice makes a later premise
 //! false is not proved.
 //!
