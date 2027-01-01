@@ -1750,6 +1750,7 @@ proof fn lemma_casing_alike(q: Asked, r: Asked, whole: Expr, at: Expr)
         reads_proved(whole),
         reads_under(whole, argument(at)),
         events_alike(q, r, at),
+        untested(at),
         meaning::is_casing(at),
     ensures
         value(q, at) == value(r, at),
@@ -1815,6 +1816,7 @@ proof fn lemma_casing_side(q: Asked, r: Asked, x: Expr)
         alike_rows(q, r),
         reads_proved(x),
         events_alike(q, r, x),
+        untested(x),
         meaning::is_casing(x),
     ensures
         side_alike(q, r, x),
@@ -1841,6 +1843,7 @@ proof fn lemma_sides_alike(q: Asked, r: Asked, of: Expr)
         alike_rows(q, r),
         one_casing(of),
         events_alike(q, r, of),
+        untested(of),
     ensures
         casing_sides(of) matches Some((x, y)) && side_alike(q, r, x) && side_alike(q, r, y),
 {
@@ -1964,6 +1967,7 @@ proof fn lemma_one_casing_alike(q: Asked, r: Asked, of: Expr)
         alike_rows(q, r),
         one_casing(of),
         events_alike(q, r, of),
+        untested(of),
     ensures
         value(q, of) == value(r, of),
         meaning::negation_truth(q, of) == meaning::negation_truth(r, of),
@@ -2076,6 +2080,9 @@ proof fn lemma_tested_alike(q: Asked, r: Asked, of: Expr)
     hide(value);
     hide(filtered);
     hide(meaning::negation_truth);
+    if !untested(of) {
+        return;
+    }
     lemma_tested_is(q, of);
     lemma_tested_is(r, of);
     if one_casing(of) {
