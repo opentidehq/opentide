@@ -83,6 +83,10 @@ pub mod arranged;
 #[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
+pub mod deduped;
+#[cfg(verus_keep_ghost)]
+pub mod doubles;
+#[cfg(verus_keep_ghost)]
 pub mod either;
 #[cfg(verus_keep_ghost)]
 pub mod exact;

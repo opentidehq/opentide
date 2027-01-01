@@ -329,6 +329,8 @@ pub(in crate::kql) proof fn lemma_only(row: Record, names: Seq<Text>)
         let before = only_columns(Map::empty(), row, rest);
         assert(kept_as(Map::empty(), last) == last);
         lemma_with_map(before, last, column(Value::Map(row), last));
+        assert(made == with(before, last, column(Value::Map(row), last)));
+        assert(as_map(made) == as_map(before).insert(last, column(Value::Map(row), last)));
         assert forall|c: Text| #[trigger]
             as_map(made).contains_key(c) == names.contains(c) && (names.contains(c) ==> as_map(
                 made,
@@ -347,9 +349,19 @@ pub(in crate::kql) proof fn lemma_only(row: Record, names: Seq<Text>)
                 assert(names[names.len() - 1] == last);
             }
             assert(as_map(before).contains_key(c) == rest.contains(c));
+            if c != last && rest.contains(c) {
+                assert(as_map(before)[c] == column(Value::Map(row), c));
+            }
         }
     } else {
+        assert(made =~= Seq::empty());
         assert(as_map(made) =~= Map::empty());
+        assert forall|c: Text| #[trigger]
+            as_map(made).contains_key(c) == names.contains(c) && (names.contains(c) ==> as_map(
+                made,
+            )[c] == column(Value::Map(row), c)) by {
+            assert(!names.contains(c));
+        }
     }
 }
 

@@ -200,7 +200,13 @@ pub proof fn lemma_new_group(groups: Seq<Group>, key: GroupKey, values: Seq<Valu
 }
 
 /// A row more of a group's key is in that group.
-proof fn lemma_joins_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>, m: Member, h: int)
+pub proof fn lemma_joins_group(
+    groups: Seq<Group>,
+    key: GroupKey,
+    values: Seq<Value>,
+    m: Member,
+    h: int,
+)
     requires
         0 <= h < groups.len(),
         groups[h].key == key,

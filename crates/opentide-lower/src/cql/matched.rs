@@ -1,0 +1,242 @@
+//! The nodes of `match()` with an empty `include` over a file, by one key in exact mode.
+//!
+//! What is proved: an inner `apply` whose plan keeps one of the rows of a reference that
+//! `exact_key` takes, and no column of it, gives exactly the input's rows that a row of the
+//! reference meets, each once, in their order ([`lemma_matched`]).
+
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Stop, Table, Tuple};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::merged;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, over};
+
+#[cfg(verus_keep_ghost)]
+use super::keyed_test::{cell_of, keys_alike};
+#[cfg(verus_keep_ghost)]
+use super::seen::one_string;
+#[cfg(verus_keep_ghost)]
+use super::unmatched::{has_meeting, lemma_marked, lemma_one_passed, marked, picks};
+#[cfg(verus_keep_ghost)]
+use crate::form::Predicate;
+#[cfg(verus_keep_ghost)]
+use crate::told::applied::{is_run_of, passed_in};
+#[cfg(verus_keep_ghost)]
+use crate::told::joined::{laid, lemma_apply_known};
+#[cfg(verus_keep_ghost)]
+use crate::told::lookup::rows_of;
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::within;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, kept};
+
+verus! {
+
+/// What one row of the input gives behind the apply: itself where a row was found
+/// for it, and else nothing.
+proof fn lemma_one_met(one: Tuple, found: bool)
+    ensures
+        laid(
+            one,
+            if found {
+                seq![Tuple { row: Seq::<(Text, Value)>::empty(), behind: Set::empty() }]
+            } else {
+                Seq::empty()
+            },
+            false,
+        ) == if found {
+            seq![one]
+        } else {
+            Seq::<Tuple>::empty()
+        },
+{
+    let none = Seq::<(Text, Value)>::empty();
+    let table = if found {
+        seq![Tuple { row: none, behind: Set::empty() }]
+    } else {
+        Seq::empty()
+    };
+    let made = laid(one, table, false);
+    if found {
+        broadcast use vstd::seq_lib::group_filter_ensures;
+
+        reveal_with_fuel(Seq::filter, 2);
+        reveal_with_fuel(over, 2);
+        let wins = |c: (Text, Value)|
+            !(opentide_semantics::value::value_at(none, c.0) is Missing)
+                || !opentide_semantics::value::holds(one.row, c.0);
+        assert(none.filter(wins) =~= none);
+        assert(merged(one.row, none) =~= one.row);
+        assert(one.behind.union(Set::empty()) =~= one.behind);
+        assert(made =~= seq![one]);
+    } else {
+        assert(made =~= Seq::<Tuple>::empty());
+    }
+}
+
+/// Row by row: the rows for which one was found stay.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+proof fn lemma_all_met(rows: Table, found: spec_fn(Record) -> bool)
+    ensures
+        Seq::new(
+            rows.len(),
+            |i: int|
+                laid(
+                    rows[i],
+                    if found(rows[i].row) {
+                        seq![Tuple { row: Seq::<(Text, Value)>::empty(), behind: Set::empty() }]
+                    } else {
+                        Seq::empty()
+                    },
+                    false,
+                ),
+        ).flatten() == kept(rows, found),
+    decreases rows.len(),
+{
+    let pred = |t: Tuple| found(t.row);
+    let each = |rows: Table|
+        Seq::new(
+            rows.len(),
+            |i: int|
+                laid(
+                    rows[i],
+                    if found(rows[i].row) {
+                        seq![Tuple { row: Seq::<(Text, Value)>::empty(), behind: Set::empty() }]
+                    } else {
+                        Seq::empty()
+                    },
+                    false,
+                ),
+        );
+    reveal_with_fuel(Seq::filter, 2);
+    if rows.len() == 0 {
+        assert(each(rows).flatten() =~= Seq::<Tuple>::empty());
+        assert(rows.filter(pred) =~= Seq::<Tuple>::empty());
+    } else {
+        let rest = rows.drop_last();
+        let last = rows.last();
+        lemma_all_met(rest, found);
+        assert(each(rows) =~= each(rest).push(each(rows).last()));
+        each(rest).lemma_flatten_push(each(rows).last());
+        lemma_one_met(last, found(last.row));
+        assert(rows =~= rest + seq![last]);
+        Seq::filter_distributes_over_add(rest, seq![last], pred);
+        assert(seq![last].drop_last() =~= Seq::<Tuple>::empty());
+        assert(seq![last].filter(pred) =~= if found(last.row) {
+            seq![last]
+        } else {
+            Seq::<Tuple>::empty()
+        });
+        assert(kept(rows, found) == rows.filter(pred));
+        assert(kept(rest, found) == rest.filter(pred));
+    }
+}
+
+/// An inner `apply` that gives the empty row where a row of the file meets the key keeps
+/// the rows of the input that a row meets.
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+pub proof fn lemma_matched(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    cond: Predicate,
+    column: Text,
+    file: Text,
+    key: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        forall|row: Record| #[trigger] good(row) ==> one_string(key(row)),
+        p matches means::Plan::Apply { input: read, params, plan, left, max, .. } && {
+            &&& !left
+            &&& max is None
+            &&& params.len() == 1
+            &&& keys_alike(cond, params[0].0, column)
+            &&& picks(w, *plan, cond, file, Seq::<(Text, Value)>::empty())
+            &&& forall|here: Scope|
+                within(here, at) && good(here.row) ==> #[trigger] gives(
+                    w,
+                    params[0].1,
+                    here,
+                    key(here.row),
+                )
+            &&& table(w, *read, at.part(0)) matches Ok(rows) ==> forall|i: int|
+                0 <= i < rows.len() ==> good((#[trigger] rows[i]).row)
+        },
+        forall|i: int|
+            0 <= i < rows_of(w, file).len() ==> one_string(
+                cell_of(#[trigger] rows_of(w, file)[i], column),
+            ),
+    ensures
+        p matches means::Plan::Apply { input: read, .. } && table(w, p, at) == match table(
+            w,
+            *read,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(
+                kept(rows, |row: Record| has_meeting(rows_of(w, file), column, key(row))),
+            ),
+        },
+{
+    let read = *p->Apply_input;
+    let params = p->Apply_params;
+    let plan = *p->Apply_plan;
+    let name = params[0].0;
+    let none = Seq::<(Text, Value)>::empty();
+    let values = |row: Record| seq![key(row)];
+    let inner = |given: Record| marked(w, file, column, given[0].1, none);
+    assert forall|here: Scope, k: int|
+        within(here, at) && good(here.row) && 0 <= k < params.len() implies #[trigger] gives(
+        w,
+        params[k].1,
+        here,
+        values(here.row)[k],
+    ) by {
+        assert(gives(w, params[0].1, here, key(here.row)));
+    }
+    assert forall|here: Scope, row: Record|
+        good(row) && #[trigger] is_run_of(here, at, passed_in(params, values(row))) implies table(
+        w,
+        plan,
+        here,
+    ) == Ok::<Table, Stop>(inner(passed_in(params, values(row)))) by {
+        let v = key(row);
+        lemma_one_passed(params, v);
+        lemma_marked(w, plan, here, cond, name, column, file, v, none);
+    }
+    lemma_apply_known(w, p, at, values, good, inner);
+    let found = |row: Record| has_meeting(rows_of(w, file), column, key(row));
+    if let Ok(rows) = table(w, read, at.part(0)) {
+        let want = Seq::new(
+            rows.len(),
+            |i: int|
+                laid(
+                    rows[i],
+                    if found(rows[i].row) {
+                        seq![Tuple { row: none, behind: Set::empty() }]
+                    } else {
+                        Seq::empty()
+                    },
+                    false,
+                ),
+        );
+        let got = Seq::new(
+            rows.len(),
+            |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), false),
+        );
+        assert forall|i: int| 0 <= i < rows.len() implies got[i] == #[trigger] want[i] by {
+            lemma_one_passed(params, key(rows[i].row));
+        }
+        assert(got =~= want);
+        lemma_all_met(rows, found);
+    }
+}
+
+} // verus!

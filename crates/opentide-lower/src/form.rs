@@ -1450,6 +1450,7 @@ impl Term {
     #[must_use]
     #[verus_spec(r =>
         ensures
+            r.formal() == one("bool"@, of.formal()),
             plainly(r.formal()),
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,

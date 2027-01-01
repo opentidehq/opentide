@@ -4215,14 +4215,14 @@
       {"fields": {"index": "main", "id": "8", "st": "200"}}
     ],
     "rows": [
-      {"id": "1", "index": "main", "s": 404.0, "st": "404"},
-      {"id": "2", "index": "main", "s": 200.0, "st": "200"},
+      {"id": "1", "index": "main", "s": "404", "st": "404"},
+      {"id": "2", "index": "main", "s": "200", "st": "200"},
       {"id": "3", "index": "main", "st": "ok"},
-      {"id": "4", "index": "main", "s": 500.0, "st": "500"},
-      {"id": "5", "index": "main", "s": 200.0, "st": "200"},
-      {"id": "6", "index": "main", "s": 404.0, "st": "404"},
-      {"id": "7", "index": "main", "s": 500.0, "st": "500"},
-      {"id": "8", "index": "main", "s": 200.0, "st": "200"}
+      {"id": "4", "index": "main", "s": "500", "st": "500"},
+      {"id": "5", "index": "main", "s": "200", "st": "200"},
+      {"id": "6", "index": "main", "s": "404", "st": "404"},
+      {"id": "7", "index": "main", "s": "500", "st": "500"},
+      {"id": "8", "index": "main", "s": "200", "st": "200"}
     ]
   },
   {
@@ -9334,5 +9334,228 @@
       {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
     ],
     "rows": []
+  },
+  {
+    "name": "makemv: of several values, with line feeds between them",
+    "query": "| makeresults | eval a=split(\"x,y;z\", \";\") | makemv delim=\",\" a | eval c=mvcount(a) | table a c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::makemv", "option::makemv:delim", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": ["x", "y\nz"], "c": 2}
+    ]
+  },
+  {
+    "name": "makemv: without delim, by blanks",
+    "query": "| makeresults | eval a=\"x y  z\" | makemv a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": ["x", "y", "z"]}
+    ]
+  },
+  {
+    "name": "sort: a sign apart holds for the keys after",
+    "query": "| makeresults | eval r=split(\"1:a:x,1:b:y,2:a:y,2:b:x,1:a:y,2:b:y\", \",\") | mvexpand r | streamstats count as i | eval k=mvindex(split(r,\":\"),0), u=mvindex(split(r,\":\"),1), w=mvindex(split(r,\":\"),2) | sort 0 - k +u w | head 2 | table i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::streamstats", "aggregate::count", "eval::mvindex", "command::sort", "option::sort:limit", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"i": 3},
+      {"i": 6}
+    ]
+  },
+  {
+    "name": "convert: num keeps the number a text starts with",
+    "query": "| makeresults | eval x=\"5 a\", z=\" 7\" | convert num(x) as y num(z) as w | table y w",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::convert", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"y": "5", "w": " 7"}
+    ]
+  },
+  {
+    "name": "convert: num of a list",
+    "query": "| makeresults | eval x=split(\"1,a,3\",\",\") | convert num(x) as y | table y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::convert", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"y": ["1", "3"]}
+    ]
+  },
+  {
+    "name": "sort: addresses by their four numbers",
+    "query": "| makeresults | eval a=split(\"10.10.0.1,10.2.0.1,10.0.0.9,10.0.0.10\",\",\") | mvexpand a | sort 0 a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `sort_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"a": "10.0.0.9"},
+      {"a": "10.0.0.10"},
+      {"a": "10.2.0.1"},
+      {"a": "10.10.0.1"}
+    ]
+  },
+  {
+    "name": "sort: an address among numbers, up",
+    "query": "| makeresults | eval a=split(\"500,192.168.1.1,7,192.168.1.1:443\",\",\") | mvexpand a | sort 0 a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `text_order` of the meaning says",
+    "events": [],
+    "rows": [{"a": "7"}, {"a": "192.168.1.1"}, {"a": "192.168.1.1:443"}, {"a": "500"}]
+  },
+  {
+    "name": "sort: an address among numbers, down",
+    "query": "| makeresults | eval a=split(\"7,192.168.1.1,500,192.168.1.1:443\",\",\") | mvexpand a | sort 0 - a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `text_order` of the meaning says",
+    "events": [],
+    "rows": [{"a": "500"}, {"a": "192.168.1.1:443"}, {"a": "192.168.1.1"}, {"a": "7"}]
+  },
+  {
+    "name": "nomv: of one number",
+    "query": "| makeresults | eval a=5 | nomv a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::nomv", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `nomv_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"a": 5}
+    ]
+  },
+  {
+    "name": "convert: a time that a time was written to",
+    "query": "| makeresults | eval x=86400, y=0 | convert timeformat=\"%Y-%m-%d\" ctime(x) ctime(y) as z | table x y z",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::convert", "option::convert:timeformat", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `convert_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"x": "1970-01-02", "y": 0, "z": "1970-01-01"}
+    ]
+  },
+  {
+    "name": "mvexpand: _indextime stays",
+    "query": "index=main | mvexpand _indextime | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::mvexpand", "command::eval", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "mvexpand: its limit",
+    "query": "| makeresults | eval a=split(\"p,q,r\",\",\") | mvexpand a limit=2 | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "p"},
+      {"a": "q"}
+    ]
+  },
+  {
+    "name": "reverse: a row without the key is first",
+    "query": "index=main | eval n=tonumber(v) | sort 0 n | reverse | head 1 | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::tonumber", "command::sort", "command::reverse", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `reverse_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "1"}},
+      {"fields": {"index": "main", "id": "2", "v": "2"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"}
+    ]
+  },
+  {
+    "name": "tail: a row without the key is first",
+    "query": "index=main | eval n=tonumber(v) | sort 0 - n | tail limit=2 | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::tonumber", "command::sort", "command::tail", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `tail_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "1"}},
+      {"fields": {"index": "main", "id": "2", "v": "2"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "mvexpand: a limit keeps a row without the field",
+    "query": "index=main | makemv delim=\",\" v | mvexpand v limit=1 | table id v",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `mvexpand_command` of the meaning says",
+    "environment": {"open": {"spl:mvexpand": 1}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "a,b"}},
+      {"fields": {"index": "main", "id": "2", "v": "c"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "1", "v": "a"},
+      {"id": "2", "v": "c"},
+      {"id": "3", "v": ""}
+    ]
+  },
+  {
+    "name": "makemv: a field that leaves no value is there",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval k=if(isnull(a),\"null\",\"not\"), c=mvcount(a) | table k c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "eval::if", "eval::isnull", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "not", "c": 0}
+    ]
+  },
+  {
+    "name": "makemv: where != keeps a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | where a!=\"q\" | eval k=\"kept\" | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "kept"}
+    ]
+  },
+  {
+    "name": "makemv: search != keeps a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | search a!=q | eval k=\"kept\" | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "kept"}
+    ]
   }
 ]
