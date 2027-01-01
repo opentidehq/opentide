@@ -20,6 +20,7 @@ use crate::words::{Clash, DropKeep, JoinKind, Maps, MissingKey, Truth};
 use super::elements::{ELEMENTS, field_at};
 use super::expr::Ty;
 use super::names::listed;
+use super::reshape::Written;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer, wide};
 
@@ -179,6 +180,22 @@ impl Lowerer<'_> {
 
     /// `array:filter()`, `array:eval()` and `array:append()`.
     pub(super) fn array_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if call.name == "array:append"
+            && call.only(&["array", "values"])
+            && let Some(name) = self.array(call, "array")
+            && !flow.cols.lists.contains(&name)
+        {
+            let values: Vec<Term> = call
+                .all("values")
+                .iter()
+                .map(|v| self.arg_value(v, &flow.cols).0)
+                .collect();
+            let many = u32::try_from(values.len()).unwrap_or(u32::MAX);
+            // One without a value is skipped, as a list does.
+            let list = self.at(Term::call("list", values), at);
+            let write = ("array:append", Written::AtGap(many));
+            return self.write_fields(flow, (&name, &name), list, write, at);
+        }
         let Some((name, list)) = self.array_value(call, &flow.cols) else {
             return self.box_call(call, flow, at);
         };
