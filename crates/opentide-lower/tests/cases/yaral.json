@@ -18499,5 +18499,45 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "one entity is that of two variables, also where one event is not",
+  "query": "$e.metadata.event_type = \"A\"\n$e.principal.hostname = $h\n$e.principal.ip = $ip\n$g.graph.entity.hostname = $h\n$i.graph.entity.ip = $ip\nmatch:\n  $h\noutcome:\n  $n = count_distinct($e.metadata.id)",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page that counts the combinations of events for two variables is not about entities.",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "x",
+      "entity.ip": [
+       "1"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "h": "x",
+    "n": 1
+   }
+  ],
+  "quiet": true
  }
 ]

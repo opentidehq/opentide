@@ -465,18 +465,16 @@ pub open spec fn picks_of(vars: Seq<Text>, of: spec_fn(Text) -> Seq<Bound>, lack
     }
 }
 
-/// Whether two variables of some picks have one event: one row of one source that is no data
-/// table and no stage.
+/// Whether two variables of some picks have one event: one row of the events, or of the
+/// detections. What the pages count are combinations of events (`same_event`), so two variables of
+/// the entity graph may have one entity.
 pub open spec fn one_event(ctx: Ctx, picks: Picks, a: Text, b: Text) -> bool {
     &&& a != b
     &&& picks.contains_key(a)
     &&& picks.contains_key(b)
     &&& picks[a].row == picks[b].row
     &&& source_of(ctx, a) == source_of(ctx, b)
-    &&& (source_of(ctx, a) is Events || source_of(ctx, a) is Graph || source_of(
-        ctx,
-        a,
-    ) is Detections)
+    &&& (source_of(ctx, a) is Events || source_of(ctx, a) is Detections)
 }
 
 /// Whether some picks may stand: where `same_event` takes its second candidate, no event is the
