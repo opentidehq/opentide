@@ -125,6 +125,7 @@ pub(super) proof fn lemma_keys_mean(
     let one = on_row(q, t, row);
     let shape = on_row(q, t, Seq::empty());
     lemma_fits(q, t, row);
+    crate::kql::frame::lemma_given_here(k.given@, t.given, q, row);
     assert(crate::kql::frame::asked(k, row0, one));
     assert(asks(one, w, here));
     assert(covers_items(one, shape, keys)) by {

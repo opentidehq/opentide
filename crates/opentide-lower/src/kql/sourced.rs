@@ -26,9 +26,10 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over
 use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
+use super::calling_tables::{covers_table_call, is_own_table, lemma_call_shape};
 use super::datatable::covers_written;
 use super::extended::all_own;
-use super::frame::{goes_on, had_room, known, reads_alike};
+use super::frame::{given_everywhere, goes_on, had_room, known, reads_alike};
 use super::matched::lemma_join_step;
 use super::meaning::tables::named::items_of;
 use super::meaning::tables::rows::{
@@ -41,7 +42,11 @@ use super::meaning::tables::{
     workspace_columns,
 };
 use super::meaning::{Asked, Tabled, found, kept_as, outside};
+#[cfg(verus_keep_ghost)]
+use super::printed::{covers_print, lemma_print_shape, printable};
 use super::projected::lemma_made_columns;
+#[cfg(verus_keep_ghost)]
+use super::ranged::{covers_points, lemma_range_shape};
 use super::sorted::{
     blends, commutes, lemma_along, lemma_blends_itself, order_is_read, settles, sorts,
 };
@@ -144,6 +149,7 @@ pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
     &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
     &&& forall|name: Text| #[trigger] (q.listed)(name) == catalog_lists(k.catalog, name)
     &&& q.spelled == spelled_of(k.names)
+    &&& given_everywhere(k.given@, q.given, q)
 }
 
 /// What it knows it knows still, once more plans have names.
@@ -285,6 +291,9 @@ pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
         Primary::Once(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
         Primary::Written(columns, values) => covers_written(q, columns@, values@),
         Primary::Union(u) => covers_union(q, None, u),
+        Primary::Print(items) => covers_print(q, items@),
+        Primary::Call(e) => covers_table_call(q, *e),
+        Primary::Points(name, from, to, by) => covers_points(q, name@, *from, *to, *by),
         _ => false,
     }
 }
@@ -1258,6 +1267,9 @@ pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
             Primary::Written(columns, values) => columns@.len() == 0 || values@.len()
                 % columns@.len() != 0 || !named_apart(columns@),
             Primary::Union(_) => false,
+            Primary::Print(items) => !printable(items@),
+            Primary::Call(e) => !is_own_table(*e),
+            Primary::Points(..) => false,
             _ => true,
         },
     ensures
@@ -2154,6 +2166,11 @@ proof fn lemma_source_shape(q: Asked, of: Source)
             lemma_leg_shapes(q, u);
             lemma_union_begins(q, of);
         },
+        Primary::Print(items) => {
+            lemma_print_shape(q, of, items@);
+        },
+        Primary::Call(e) => lemma_call_shape(q, of, *e),
+        Primary::Points(..) => lemma_range_shape(q, of),
         _ => {},
     }
 }
@@ -2407,7 +2424,7 @@ proof fn lemma_all_staged(q: Asked, of: Tabular, n: nat)
 }
 
 /// What the stages make of the table is what the pipeline gives.
-proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
+pub(in crate::kql) proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
     requires
         n <= of.stages@.len(),
         covers_tabular(q, of),
@@ -2543,6 +2560,7 @@ pub(in crate::kql) proof fn lemma_answers(
         begun.catalog == k.catalog,
         begun.names == k.names,
         begun.ordered == k.ordered,
+        begun.given@ == k.given@,
         begun.s.named() == k.s.named(),
         begun.s.follows() == k.s.follows(),
         begun.s.large() == k.s.large(),

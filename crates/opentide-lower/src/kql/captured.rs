@@ -21,7 +21,8 @@ use vstd::prelude::*;
 use super::Kql;
 use super::extended::{bared, lemma_bare_each, lemma_set_fits};
 use super::frame::{
-    asked, covered, goes_on, had_room, is_converted, known, means_term, walks_term,
+    asked, covered, goes_on, had_room, is_converted, known, lemma_given_here, means_term,
+    walks_term,
 };
 use super::meaning::tables::on_row;
 use super::meaning::tables::parsed::{
@@ -1456,6 +1457,7 @@ pub(in crate::kql) proof fn lemma_tells_text(
         elements: Map::empty(),
         site: Site { run: arbitrary(), way: Seq::empty() },
     };
+    lemma_given_here(k.given@, t.given, q, one.row);
     assert(asked(k, row0, one) && asks(one, w, here));
     if had_room(k, after) {
         assert forall|row: Record, here: Scope|
@@ -1466,6 +1468,7 @@ pub(in crate::kql) proof fn lemma_tells_text(
             ) implies worth_any(w, text, here, fate(text_at(q, t, row, e))) by {
             lemma_fits(q, t, row);
             let one = on_row(q, t, row);
+            lemma_given_here(k.given@, t.given, q, one.row);
             assert(asked(k, row0, one));
             assert(means_term(made, one, w, here, e));
             let may = value(one, e);

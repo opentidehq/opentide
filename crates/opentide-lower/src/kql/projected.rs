@@ -1899,6 +1899,7 @@ proof fn lemma_typed_columns(
         after_stage(q, t, s).columns == known(columns),
         !after_stage(q, t, s).open,
         after_stage(q, t, s).stored == t.stored,
+        after_stage(q, t, s).given == t.given,
 {
     let of = items_of(s);
     lemma_made_columns(q, t, s);
@@ -1909,6 +1910,126 @@ proof fn lemma_typed_columns(
             assert(columns[i].0@ == item_name(of[i]) && columns[i].1 == made[i].1);
         }
     }
+}
+
+/// A `project` that is covered is one of such items.
+proof fn lemma_stage_is_project(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Project,
+        super::staged::covers_stage(q, t, s),
+    ensures
+        covers_project(q, t, items_of(s)),
+        all_own(items_of(s)),
+{
+}
+
+/// What such a `map` makes is the table after the stage.
+proof fn lemma_projected_work(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    s: Stage,
+    set: Seq<(String, Term)>,
+    stay: Seq<String>,
+    columns: Seq<(String, Type)>,
+    made: Seq<(Term, Type)>,
+    to: Table,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        s.is is Project,
+        all_own(items_of(s)),
+        typed_so(columns, items_of(s), made),
+        forall|n: int|
+            0 <= n < made.len() ==> (#[trigger] made[n]).1 == type_of(
+                on_row(q, t, Seq::empty()),
+                item_value(items_of(s)[n]),
+            ),
+        goes_on(k, after),
+        is_alone(from, to, set, stay, columns),
+        at_work(k, from, q, t),
+    ensures
+        at_work(after, to, q, after_stage(q, t, s)),
+{
+    lemma_typed_columns(q, t, s, columns, made);
+}
+
+/// A walk of the row of a table reads its rows.
+proof fn lemma_reads_from(k: Kql, from: Table, row0: Row, q: Asked, t: Tabled)
+    requires
+        at_work(k, from, q, t),
+        row0.columns@ == from.columns@,
+        row0.open == from.open,
+        row0.side is None,
+        row0.search is None,
+        row0.aggregates is None,
+    ensures
+        reads_table(k, row0, q, t),
+        from.copies.keeps_none(),
+        from.order@.len() == 0,
+{
+}
+
+/// What is left to say of a step that goes on.
+proof fn lemma_carried(k: Kql, from: Table, after: Kql, to: Table, q: Asked, t: Tabled, u: Tabled)
+    requires
+        goes_on(k, after),
+    ensures
+        (had_room(k, after) ==> at_work(after, to, q, u) && (stands(k, from, q, t) ==> stands(
+            after,
+            to,
+            q,
+            u,
+        ))) ==> carries(k, from, after, to, q, t, u),
+{
+}
+
+/// The plan of such a `map` gives what the stage allows.
+proof fn lemma_projected_stands(
+    k: Kql,
+    from: Table,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    s: Stage,
+    set: Seq<(String, Term)>,
+    stay: Seq<String>,
+    columns: Seq<(String, Type)>,
+    made: Seq<(Term, Type)>,
+    kept: Seq<bool>,
+    to: Table,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        s.is is Project,
+        walks_terms(k, row0, after, row1, values_in(items_of(s)), made),
+        reads_table(k, row0, q, t),
+        goes_on(k, after),
+        had_room(k, after),
+        covers_project(q, t, items_of(s)),
+        stands(k, from, q, t),
+        split_so(set, stay, items_of(s), made, kept),
+        is_alone(from, to, set, stay, columns),
+    ensures
+        stands(after, to, q, after_stage(q, t, s)),
+{
+    lemma_project(
+        k,
+        row0,
+        after,
+        row1,
+        s,
+        set,
+        stay,
+        made,
+        kept,
+        from.plan.formal(),
+        to.plan.formal(),
+        q,
+        t,
+    );
 }
 
 /// The same of one table in one run.
@@ -1952,25 +2073,26 @@ proof fn lemma_projected_here(
     ensures
         carries(k, from, after, to, q, t, after_stage(q, t, s)),
 {
-    let of = items_of(s);
-    assert(reads_table(k, row0, q, t));
+    lemma_stage_is_project(q, t, s);
+    lemma_reads_from(k, from, row0, q, t);
     lemma_project_goes_on(k, row0, after, row1, s, made, q, w, t);
+    lemma_carried(k, from, after, to, q, t, after_stage(q, t, s));
     if had_room(k, after) {
-        lemma_typed_columns(q, t, s, columns, made);
-        assert(at_work(after, to, q, after_stage(q, t, s)));
+        lemma_projected_work(k, from, after, s, set, stay, columns, made, to, q, t);
         if stands(k, from, q, t) {
-            lemma_project(
+            lemma_projected_stands(
                 k,
+                from,
                 row0,
                 after,
                 row1,
                 s,
                 set,
                 stay,
+                columns,
                 made,
                 kept,
-                from.plan.formal(),
-                to.plan.formal(),
+                to,
                 q,
                 t,
             );

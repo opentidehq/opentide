@@ -10,20 +10,22 @@ use opentide_core::ByteSpan;
 use opentide_semantics::canonical::get;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::called::lemma_own_call;
 use super::convert::{self, custom, member, on_row, unset};
 use super::element::at_index;
 #[cfg(verus_keep_ghost)]
 use super::frame::{
     goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing, is_part,
     is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
-    lemma_a_let, lemma_a_member, lemma_a_timed_call, lemma_a_word, lemma_an_element, lemma_as_term,
-    lemma_as_test, lemma_chain, lemma_dynamic, lemma_every, lemma_first_term, lemma_in_a_list,
-    lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
-    lemma_minus, lemma_minus_written, lemma_named, lemma_negated, lemma_no_relation,
-    lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched,
-    lemma_some, lemma_two_compared, lemma_unlisted, lemma_untold_call, names_list, parts_of,
-    reads_alike, signs_of, tells_compared, tells_listed, tells_searched, values_of, walks,
-    walks_each, walks_let, walks_term, walks_terms, walks_test,
+    lemma_a_let, lemma_a_member, lemma_a_parameter, lemma_a_timed_call, lemma_a_word,
+    lemma_an_element, lemma_as_term, lemma_as_test, lemma_chain, lemma_dynamic, lemma_every,
+    lemma_first_term, lemma_in_a_list, lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level,
+    lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named, lemma_negated,
+    lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed,
+    lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
+    lemma_untold_call, names_list, parts_of, reads_alike, signs_of, tells_compared, tells_listed,
+    tells_searched, values_of, walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
@@ -297,16 +299,17 @@ fn has_decimals(source: &str) -> bool {
 #[verus_spec(r =>
     ensures
         is_part(r),
-        made is Test ==> r == made,
+        is_part(made) ==> r == made,
 )]
-fn as_part(made: Expressed) -> Expressed {
+pub(super) fn as_part(made: Expressed) -> Expressed {
     if let Expressed::Value(term, _) = &made {
         let of = term.draft();
         let is_object = matches!(of.kind, Is::Object(_));
         let is_mark = match under(of, "row") {
-            Some(row) => matches!(row.kind, Is::Bool(_)),
+            Some(row) => matches!(row.kind, Is::Bool(true)),
             None => false,
         };
+        proof! { lemma_json(*of); }
         if !is_object || is_mark {
             return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
         }
@@ -855,6 +858,11 @@ impl Kql<'_> {
             return self.lost(of.at, "an expression");
         };
         let name = call.name.as_str();
+        if is_own(call) {
+            let r = self.function(name, call, row);
+            proof! { lemma_own_call(k, row0, *self, *row, *of, *call, r); }
+            return r;
+        }
         let profile = self.s.followed();
         let plain = row.aggregates.is_none() && !is_own(call) && are_values(&call.args);
         let choice = if plain {
@@ -1394,10 +1402,27 @@ impl Kql<'_> {
         if let Some((written_at, value)) = bound {
             self.uses(written_at);
             // `let T = SigninLogs;` is a table: the parser cannot know.
-            let r = self.let_value(name, value, of.at);
+            let r = self.expansion(&convert::joined_name("let", name), name, value, of.at);
             proof! {
                 assert forall|e: Expr| e.says == Says::Name(*of) implies #[trigger] walks(k, *row, *self, *row, e, r) by {
                     lemma_a_let(k, *row, *self, e, *value, r);
+                }
+            }
+            return r;
+        }
+        let given = match &of.stands {
+            Stands::Given(number) => match self.held(*number) {
+                Some(Held::Value(term, ty)) => Some((term.again(), *ty)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((term, ty)) = given {
+            self.takes_all_of(term.draft());
+            let r = as_part(Expressed::Value(term, ty));
+            proof! {
+                assert forall|e: Expr| e.says == Says::Name(*of) implies #[trigger] walks(k, *row, *self, *row, e, r) by {
+                    lemma_a_parameter(k, *row, *self, e, term, ty, r);
                 }
             }
             return r;
@@ -1411,20 +1436,27 @@ impl Kql<'_> {
         r
     }
 
-    /// The value of a `let`, as an expansion, or a box where there are too many.
+    /// The value of a `let`, or of a function's body, as an expansion with a label, or a box
+    /// where there are too many.
     #[verus_spec(r =>
         ensures
             is_part(r),
             walks_let(*old(self), *final(self), *value, r),
         decreases *value, 5nat,
     )]
-    fn let_value(&mut self, name: &str, value: &Expr, at: ByteSpan) -> Expressed {
+    pub(super) fn expansion(
+        &mut self,
+        label: &str,
+        name: &str,
+        value: &Expr,
+        at: ByteSpan,
+    ) -> Expressed {
         proof_decl! { let ghost k = *self; }
         if !self.may_expand() {
             self.s.too_large(at);
             return self.undefined(unlabelled(name), at);
         }
-        self.enter(&convert::joined_name("let", name), at);
+        self.enter(label, at);
         proof_decl! { let ghost inside = *self; }
         let mut nothing = Row::nothing();
         proof_decl! { let ghost row0 = nothing; }
@@ -1536,19 +1568,16 @@ impl Kql<'_> {
     fn unlisted(&mut self, of: &Name, row: &Row<'_>) -> Expressed {
         let name = of.text.as_str();
         match &of.stands {
-            Stands::Given(number) => match self.held(*number) {
-                Some(Held::Value(term, ty)) => {
-                    let (term, ty) = (term.again(), *ty);
-                    self.takes_all_of(term.draft());
-                    Expressed::Value(term, ty)
-                }
-                _ => self.table_value(of),
-            },
+            // `name` reads what is a value.
+            Stands::Given(_) => self.table_value(of),
             Stands::Let(one) => match &one.of {
                 // `name` reads it.
                 Of::Value(_) => self.lost(of.at, name),
                 Of::Table(_) => self.table_value(of),
-                Of::Function(_) => self.function(name, of.at, &[], &of.stands, row),
+                Of::Function(_) => {
+                    let call = Call::bare(name, of.at, &of.stands);
+                    self.function(name, &call, row)
+                }
                 Of::Unset(ty) => Expressed::Value(unset(&one.name), *ty),
             },
             Stands::Nothing => {

@@ -1442,8 +1442,7 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
         assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
     }
     assert forall|row: Record| values_covered(q, t, x, row) by {
-        assert(covered(on_row(q, t, row), e));
-        assert(type_of(on_row(q, t, row), e) == Type::Dyn);
+        check_a_written_list(on_row(q, t, row), e);
     }
     let none: Record = Seq::empty();
     assert(fits_row(q, t, none) && values_covered(q, t, x, none));
@@ -1454,6 +1453,16 @@ proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
     ) by {
         check_its_column_is_covered(q, t, x, y);
     }
+}
+
+/// Such a list means the same on any row.
+proof fn check_a_written_list(q: Asked, e: Expr)
+    requires
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+    ensures
+        covered(q, e),
+        type_of(q, e) == Type::Dyn,
+{
 }
 
 /// And so is the stage over its column.

@@ -32,7 +32,8 @@ use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
 use super::extended::{all_new, all_own, covers_extend, walks_extend};
 use super::frame::{
-    asked, goes_on, had_room, has_its_strings, holds, known, reads_alike, walks_test,
+    asked, given_everywhere, given_holds, goes_on, had_room, has_its_strings, holds, known,
+    lemma_given_here, moment, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
@@ -505,6 +506,7 @@ pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Table
     &&& row.side is None
     &&& row.search is None
     &&& row.aggregates is None
+    &&& given_everywhere(k.given@, t.given, q)
 }
 
 /// A meaning is asked of each of them.
@@ -522,7 +524,9 @@ pub(in crate::kql) proof fn lemma_asked_at(
         0 <= i < rows.len(),
     ensures
         asked(k, row, at_row(q, t, rows, i)),
+        given_holds(k.given@, t.given, moment(at_row(q, t, rows, i))),
 {
+    lemma_given_here(k.given@, t.given, q, rows[i]);
     assert(fits_row(q, t, rows[i]));
     lemma_fits(q, t, rows[i]);
     let one = at_row(q, t, rows, i);
@@ -586,6 +590,7 @@ pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Table
     &&& table.order@.len() == 0
     &&& table.split@.len() == 0
     &&& all_apart(k.s.named())
+    &&& given_everywhere(k.given@, t.given, q)
     &&& knows(k, q)
 }
 
@@ -648,6 +653,7 @@ pub(in crate::kql) open spec fn moves_on(before: Kql, after: Kql) -> bool {
     &&& after.s.follows() == before.s.follows()
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
+    &&& after.given@ == before.given@
     &&& extends(before.s.named(), after.s.named())
 }
 

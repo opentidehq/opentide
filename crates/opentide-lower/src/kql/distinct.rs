@@ -842,6 +842,7 @@ spec fn allows(q: Asked, t: Tabled, star: bool, of: Seq<Item>, u: Tabled) -> boo
     &&& u.columns == columns
     &&& !u.open
     &&& u.stored == t.stored
+    &&& u.given == t.given
     &&& forall|stop: Stop| #[trigger] (t.may)(Err(stop)) ==> (u.may)(Err(stop))
     &&& forall|rows: Tuples, which: Seq<int>, out: Tuples| #[trigger]
         is_one_of_each(rows, names_of(columns), held(columns), which, out) && (t.may)(

@@ -152,6 +152,8 @@ pub fn object(of: Vec<(&str, Json)>) -> Json {
 #[verus_spec(r =>
     ensures
         json(r) == json(*of),
+        r.kind is Int == of.kind is Int,
+        forall|key: Seq<char>| is_int(#[trigger] last_under(r, key)) == is_int(last_under(*of, key)),
     decreases json(*of),
 )]
 pub fn copy(of: &Json) -> Json {
@@ -190,7 +192,8 @@ pub fn copy(of: &Json) -> Json {
                     i <= members@.len(),
                     all@.len() == i,
                     forall|k: int| 0 <= k < i ==> (#[trigger] all@[k]).0@ == members@[k].0@
-                        && json(all@[k].1) == json(members@[k].1),
+                        && json(all@[k].1) == json(members@[k].1)
+                        && all@[k].1.kind is Int == members@[k].1.kind is Int,
                 decreases members@.len() - i,
             ))]
             while i < members.len() {
@@ -205,11 +208,41 @@ pub fn copy(of: &Json) -> Json {
     proof! {
         assert(json(r) is List ==> json(r)->List_0 =~= json(*of)->List_0);
         assert(json(r) is Object ==> json(r)->Object_0 =~= json(*of)->Object_0);
+        if let (Is::Object(ours), Is::Object(theirs)) = (&r.kind, &of.kind) {
+            lemma_last_copied(theirs@, ours@);
+        }
     }
     r
 }
 
 verus! {
+
+/// Whether a member is there and is a whole number.
+pub open spec fn is_int(of: Option<Json>) -> bool {
+    of matches Some(v) && v.kind is Int
+}
+
+/// Members that are copied are whole numbers under the same keys.
+proof fn lemma_last_copied(of: Seq<(String, Json)>, r: Seq<(String, Json)>)
+    requires
+        r.len() == of.len(),
+        forall|k: int|
+            0 <= k < r.len() ==> (#[trigger] r[k]).0@ == of[k].0@ && r[k].1.kind is Int
+                == of[k].1.kind is Int,
+    ensures
+        forall|key: Seq<char>| is_int(#[trigger] last_in(r, key)) == is_int(last_in(of, key)),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        lemma_last_copied(of.drop_last(), r.drop_last());
+        assert(r.last().0@ == of.last().0@);
+        assert forall|key: Seq<char>| is_int(#[trigger] last_in(r, key)) == is_int(
+            last_in(of, key),
+        ) by {
+            assert(is_int(last_in(r.drop_last(), key)) == is_int(last_in(of.drop_last(), key)));
+        }
+    }
+}
 
 /// The last of some members that has a key.
 pub open spec fn last_in(of: Seq<(String, Json)>, key: Seq<char>) -> Option<Json>
@@ -910,6 +943,7 @@ macro_rules! parts {
                 #[verus_spec(r =>
                     ensures
                         r.formal() == self.formal(),
+                        is_int(r.const_member()) == is_int(self.const_member()),
                 )]
                 pub fn again(&self) -> Self { Self(copy(&self.0)) }
 

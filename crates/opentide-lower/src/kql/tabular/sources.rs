@@ -7,10 +7,16 @@ use std::collections::BTreeSet;
 
 use vstd::prelude::*;
 
+use super::printed::print_names;
 use super::{Item, TABLE};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument as BoxArgument, Boxed, Constant, Plan, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::kql::calling_tables::{
+    is_own_table, lemma_called_source, lemma_full_inside, lemma_no_room, lemma_too_much,
+    lemma_unfit,
+};
 use crate::kql::convert::{converted, one_row, suffixed, text_of, unset, whole_of};
 #[cfg(verus_keep_ghost)]
 use crate::kql::datatable::{
@@ -18,7 +24,7 @@ use crate::kql::datatable::{
     lemma_one_more_apart, lemma_one_more_cell, lemma_place_next, lemma_written_any, place,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::frame::{goes_on, known};
+use crate::kql::frame::{goes_on, known, reads_alike};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
@@ -29,6 +35,13 @@ use crate::kql::meaning::tables::rows::has_column;
 use crate::kql::meaning::tables::{
     Kept, all_kept, clock_name, named_apart, part_columns, texts_kept, with_suffixed,
     workspace_columns,
+};
+#[cfg(verus_keep_ghost)]
+use crate::kql::printed::is_printed;
+#[cfg(verus_keep_ghost)]
+use crate::kql::ranged::{
+    are_points, is_points_table, is_values, lemma_a_point, lemma_one_more_point,
+    lemma_points_boxed, lemma_points_written,
 };
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
@@ -478,6 +491,13 @@ impl Kql<'_> {
             return r;
         }
         match &of.is {
+            Primary::Print(items) => {
+                if let Some(names) = print_names(items) {
+                    let r = self.one_printed(items, names);
+                    proof! { assert(is_printed(*of, items@)); }
+                    return r;
+                }
+            }
             Primary::Named(name) => {
                 if let Some(r) = self.table_of_let(name) {
                     proof! { lemma_begins(*old(self), *self, r, *of); }
@@ -498,10 +518,18 @@ impl Kql<'_> {
             Primary::Written(columns, values) if are_full(columns, values.len()) => {
                 return self.written(columns, values);
             }
+            Primary::Points(name, from, to, step) => {
+                return self.points(of, name, from, to, step);
+            }
             Primary::Union(union) => {
                 let r = self.union(union, None, of.at);
                 proof! { lemma_union_source(*old(self), *self, r, *of); }
                 return r;
+            }
+            Primary::Call(_) => {
+                if let Some(r) = self.called_source(of) {
+                    return r;
+                }
             }
             _ => {}
         }
@@ -576,6 +604,81 @@ impl Kql<'_> {
             assert(row@ =~= Seq::empty());
         }
         rows
+    }
+
+    /// A call of a function of the query's own whose body is a table, as a
+    /// pipeline begins with it; as [`Self::table_function`] has it, but that
+    /// what the parameters were given ends with the call.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(r) => walks_source(*old(self), *final(self), r, *of),
+                None => *final(self) == *old(self)
+                    && (of.is matches Primary::Call(e) ==> !is_own_table(*e)),
+            },
+        decreases *of, 2nat,
+    )]
+    fn called_source(&mut self, of: &Source) -> Option<Table> {
+        let Primary::Call(e) = &of.is else {
+            return None;
+        };
+        let Says::Call(call) = &e.says else {
+            return None;
+        };
+        let Stands::Let(one) = &call.stands else {
+            return None;
+        };
+        let Of::Function(function) = &one.of else {
+            return None;
+        };
+        let Body::Table(body) = &function.body else {
+            return None;
+        };
+        proof_decl! { let ghost k = *self; }
+        let name = call.name.as_str();
+        if self.is_too_much() {
+            let r = self.too_many(name, call.at, Vec::new());
+            proof! { lemma_too_much(k, *self, r, *of); }
+            return Some(r);
+        }
+        let held = self.given.len();
+        let marked = self.s.marks();
+        let row = Row::nothing();
+        let fits = self.entered(one.at, function, call, None, &row);
+        if !fits {
+            let r = self.too_many(name, call.at, Vec::new());
+            proof! { lemma_unfit(k, row, *self, *self, r, *of, **e, *call); }
+            return Some(r);
+        }
+        proof_decl! { let ghost inner = *self; }
+        if !self.may_expand() {
+            self.s.too_large(call.at);
+            let r = self.too_many(name, call.at, Vec::new());
+            proof! { lemma_no_room(k, row, inner, *self, r, *of, **e, *call); }
+            return Some(r);
+        }
+        if self.is_too_much() || self.s.marks() != marked {
+            // A part of an argument had no room: nothing is known of the parameters.
+            self.given.truncate(held);
+            let r = self.too_many(name, call.at, Vec::new());
+            proof! { lemma_full_inside(k, row, inner, *self, r, *of, **e, *call); }
+            return Some(r);
+        }
+        self.enter(name, call.at);
+        proof_decl! { let ghost begun = *self; }
+        let mut table = self.tabular(body);
+        proof_decl! { let ghost (done, bare) = (*self, table); }
+        if function.is_view {
+            // To Kusto, a view's `union` is not one with the `union` around it.
+            table.split.clear();
+        }
+        self.s.leave();
+        self.takes_all_of(table.plan.draft());
+        self.given.truncate(held);
+        proof! {
+            lemma_called_source(k, row, inner, begun, done, *self, bare, table, *of, **e, *call, *body);
+        }
+        Some(table)
     }
 
     /// The table that a name stands for, where it is a `let` of one.
@@ -916,7 +1019,7 @@ impl Kql<'_> {
             }
             Primary::Written(..) => self.no_table("datatable", at),
             Primary::External(columns, files) => self.external(columns, files, at),
-            Primary::Points(name, from, to, step) => self.points(name, [from, to, step], at),
+            Primary::Points(name, from, to, step) => self.points(of, name, from, to, step),
             Primary::Call(of) | Primary::Qualified(of) => match of.call() {
                 Some(call) => self.table_call(call),
                 None => self.no_table("a call", of.at),
@@ -932,6 +1035,7 @@ impl Kql<'_> {
         ensures
             final(self).s == old(self).s,
             final(self).work >= old(self).work,
+            reads_alike(*old(self), *final(self)),
     )]
     fn too_many(&mut self, name: &str, at: ByteSpan, inputs: Vec<Plan>) -> Table {
         // It is a function or a `let` of the query, or no name of one.
@@ -1138,7 +1242,10 @@ impl Kql<'_> {
                     self.s.leave();
                     table
                 }
-                Of::Function(_) => self.table_function(name, at, &[], None, stands),
+                Of::Function(_) => {
+                    let call = Call::bare(name, at, stands);
+                    self.table_function(name, at, &call, None)
+                }
                 Of::Unset(_) => Self::not_a_table(name, unset(&one.name)),
             },
             Stands::Nothing => self.of_workspace(name),
@@ -1201,7 +1308,7 @@ impl Kql<'_> {
         let at = of.at;
         let name = of.name.as_str();
         if of.stands.function().is_some() {
-            return self.table_function(name, at, &of.args, None, &of.stands);
+            return self.table_function(name, at, of, None);
         }
         let mut given = Vec::new();
         for arg in &of.args {
@@ -1270,19 +1377,16 @@ impl Kql<'_> {
         &mut self,
         name: &str,
         at: ByteSpan,
-        args: &[Argument],
+        call: &Call,
         piped: Option<Table>,
-        stands: &Stands,
     ) -> Table {
         let before: Vec<Plan> = piped.iter().map(|t| t.plan.again()).collect();
-        let entered = if self.is_too_much() {
-            None
-        } else {
-            self.entered(args, piped, stands, &Row::nothing())
-        };
-        let Some(function) = entered else {
+        let Some((one, function)) = call.stands.function() else {
             return self.too_many(name, at, before);
         };
+        if self.is_too_much() || !self.entered(one.at, function, call, piped, &Row::nothing()) {
+            return self.too_many(name, at, before);
+        }
         if !self.may_expand() {
             self.s.too_large(at);
             return self.too_many(name, at, before);
@@ -1304,36 +1408,126 @@ impl Kql<'_> {
         self.takes_all_of(table.plan.draft());
         table
     }
+}
 
-    /// `range x from a to b step c`, its points written out where they are few.
-    pub(super) fn points(&mut self, name: &str, of: [&Expr; 3], at: ByteSpan) -> Table {
-        let mut row = Row::nothing();
-        let [from, to, step] = of.map(|e| self.term(e, &mut row));
-        let ty = from.1;
-        if let (Some(a), Some(b), Some(by)) =
-            (whole_of(&from.0), whole_of(&to.0), whole_of(&step.0))
-            && by > 0
-            && (b.saturating_sub(a)) / by < 10_000
-        {
-            let mut rows = Vec::new();
-            let mut at = a;
-            while at <= b {
-                rows.push(vec![Term::constant(Constant::Int(at))]);
-                match at.checked_add(by) {
-                    Some(next) => at = next,
-                    None => break,
-                }
-            }
-            return Table::new(
-                Plan::values(vec![name.to_owned()], rows),
-                vec![(name.to_owned(), ty)],
-                false,
-            );
+/// Whether the points from `a` to `b` by `by` are few enough to write out.
+#[verus_spec(r =>
+    requires
+        by > 0,
+    ensures
+        b - a < 10_000 * by ==> r,
+)]
+fn are_few(a: i64, b: i64, by: i64) -> bool {
+    if b < a {
+        return true;
+    }
+    let far = b.checked_sub(a).unwrap_or(i64::MAX);
+    #[expect(clippy::cast_sign_loss, reason = "both are above 0")]
+    let (d, c) = (far as u64, by as u64);
+    proof! {
+        if b - a < 10_000 * by {
+            assert(d / c < 10_000) by (nonlinear_arith)
+                requires d < 10_000 * c, c > 0;
         }
-        let args = [from, to, step]
-            .into_iter()
-            .map(|(t, _)| BoxArgument::Of(t))
-            .collect();
+    }
+    d / c < 10_000
+}
+
+/// The table of the points from `a` to `b` by `by`, each a constant.
+#[verus_spec(r =>
+    requires
+        by > 0,
+    ensures
+        is_points_table(r, name@, ty, a as int, b as int, by as int),
+)]
+fn written_points(name: &str, ty: Type, a: i64, b: i64, by: i64) -> Table {
+    let mut rows: Vec<Vec<Term>> = Vec::new();
+    let mut at = a;
+    proof! { assert(0 * by == 0) by (nonlinear_arith); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            by > 0,
+            are_points(rows@, a as int, by as int),
+            rows@.len() > 0 ==> a + (rows@.len() - 1) * by <= b,
+        invariant_except_break
+            at == a + rows@.len() * by,
+        ensures
+            b + by <= i64::MAX ==> a + rows@.len() * by > b,
+        decreases i64::MAX - at,
+    ))]
+    while at <= b {
+        proof_decl! { let ghost (was, n) = (rows@, rows@.len() as int); }
+        let point = Term::constant(Constant::Int(at));
+        proof! { lemma_a_point(point, at); }
+        rows.push(vec![point]);
+        proof! {
+            assert(rows@.drop_last() =~= was);
+            lemma_one_more_point(was, rows@, a as int, by as int);
+            assert((n + 1) * by == n * by + by) by (nonlinear_arith);
+        }
+        match at.checked_add(by) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    let names = vec![name.to_owned()];
+    let columns = vec![(name.to_owned(), ty)];
+    proof! { assert(known(columns@) =~= seq![(name@, ty)]); }
+    proof_decl! { let ghost (named, made) = (names@, rows@); }
+    let r = Table::new(Plan::values(names, rows), columns, false);
+    proof! {
+        assert(named[0]@ == name@);
+        assert(is_values(r.plan.formal(), named, made));
+    }
+    r
+}
+
+#[verus_verify]
+impl Kql<'_> {
+    /// `range x from a to b step c`, its points written out where they are few.
+    #[verus_spec(r =>
+        requires
+            of.is matches Primary::Points(n, x, y, z) && n@ == name@ && *x == *from && *y == *to
+                && *z == *step,
+        ensures
+            walks_source(*old(self), *final(self), r, *of),
+        decreases *of, 1nat,
+    )]
+    fn points(&mut self, of: &Source, name: &str, from: &Expr, to: &Expr, step: &Expr) -> Table {
+        let mut row = Row::nothing();
+        proof_decl! { let ghost (k0, r0) = (*self, row); }
+        let first = self.term(from, &mut row);
+        proof_decl! { let ghost (k1, r1) = (*self, row); }
+        let last = self.term(to, &mut row);
+        proof_decl! { let ghost (k2, r2) = (*self, row); }
+        let by = self.term(step, &mut row);
+        proof_decl! {
+            let ghost (k3, r3) = (*self, row);
+            let ghost made = (first, last, by);
+        }
+        let ty = first.1;
+        let ends = (whole_of(&first.0), whole_of(&last.0), whole_of(&by.0));
+        match ends {
+            (Some(a), Some(b), Some(c)) if c > 0 && are_few(a, b, c) => {
+                let r = written_points(name, ty, a, b, c);
+                proof! {
+                    lemma_points_written(k0, k1, k2, k3, r0, r1, r2, r3, r, *of, made, a, b, c);
+                }
+                return r;
+            }
+            _ => {}
+        }
+        let table = self.boxed_points(name, [first, last, by], ty, of.at);
+        proof! { lemma_points_boxed(k0, k1, k2, k3, r0, r1, r2, r3, table, *of, made); }
+        table
+    }
+
+    /// A `range` that is not written out.
+    // unproved(pending #5243): claims nothing, and `lemma_points_boxed` proves that no
+    // `range` that is covered comes here while there is room
+    #[verus_verify(external_body)]
+    fn boxed_points(&self, name: &str, of: [(Term, Type); 3], ty: Type, at: ByteSpan) -> Table {
+        let args = of.into_iter().map(|(t, _)| BoxArgument::Of(t)).collect();
         let plan = Plan::boxed(
             Boxed::new("range", Why::Unsupported, args),
             Vec::new(),
