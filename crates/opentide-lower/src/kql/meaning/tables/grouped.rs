@@ -32,19 +32,21 @@ use super::named::{
 use super::on_row;
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    boxed, has_column, in_any_order, names_of, number_text, refused_table, set_column, set_value,
-    then, with_rows,
+    any_order, boxed, has_column, in_any_order, in_order_of, names_of, number_text, refused_table,
+    set_column, set_value, then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{deviation, mean, percentile, total, variance};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Fate, Reply, Site, Stop};
+use opentide_semantics::env::{Ask, Fate, Reply, Site, Stop, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{different, extreme, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::reply;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{fraction, is_finite, nearest};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -81,6 +83,7 @@ pub(in crate::kql) open spec fn several_valued(name: Text) -> bool {
 }
 
 /// The aggregates whose value the profile leaves to a box.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn boxed_aggregate(name: Text) -> bool {
     name == "hll_merge"@ || name == "binary_all_and"@ || name == "binary_all_or"@ || name
         == "binary_all_xor"@ || name == "buildschema"@ || name == "make_bag"@ || name
@@ -99,6 +102,7 @@ pub(in crate::kql) open spec fn member(q: Asked, row: Record) -> Asked {
 
 /// Whether `fates` are the outcomes of the argument with this number at each
 /// row of the group.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn values_at(
     q: Asked,
     e: Expr,
@@ -122,6 +126,7 @@ pub(in crate::kql) open spec fn values_at(
 }
 
 /// The same of an argument that is a test.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn tests_at(q: Asked, e: Expr, k: int, fates: Seq<Fate<Truth>>) -> bool
     decreases e, 0nat, 0nat,
 {
@@ -140,7 +145,10 @@ pub(in crate::kql) open spec fn tests_at(q: Asked, e: Expr, k: int, fates: Seq<F
 }
 
 /// The type of an aggregate's first argument, at no row in particular.
-pub(in crate::kql) open spec fn first_type(q: Asked, e: Expr) -> Type {
+#[verifier::opaque]
+pub(in crate::kql) open spec fn first_type(q: Asked, e: Expr) -> Type
+    decreases e, 0nat, 0nat,
+{
     match e.says {
         Says::Call(c) => if c.args@.len() > 0 {
             match c.args@[0] {
@@ -216,6 +224,39 @@ pub(in crate::kql) open spec fn whole_sum(values: Seq<Value>) -> Option<int> {
     }
 }
 
+/// The sum of reals as Kusto makes it, one after another in the order that it reads them: each
+/// time the nearest double, and an infinity once the sum is past the greatest, where it stays.
+pub(in crate::kql) open spec fn added(values: Seq<Value>) -> Value
+    decreases values.len(),
+{
+    if values.len() == 0 {
+        Value::Real(0)
+    } else {
+        let before = added(values.drop_last());
+        match before {
+            Value::Real(bits) if is_finite(bits) => {
+                let ((n, d), (m, e)) = (fraction(before), fraction(values.last()));
+                match nearest(n * e + m * d, d * e) {
+                    Some(bits) => Value::Real(bits),
+                    None => infinity(n * e + m * d < 0),
+                }
+            },
+            _ => before,
+        }
+    }
+}
+
+/// An infinity: the one below every number, or the one above.
+pub(in crate::kql) open spec fn infinity(below: bool) -> Value {
+    Value::Real(
+        if below {
+            0xFFF0_0000_0000_0000u64
+        } else {
+            0x7FF0_0000_0000_0000u64
+        },
+    )
+}
+
 /// Whether an argument is `*`, with no parentheses around it.
 pub(in crate::kql) open spec fn arg_star(a: Argument) -> bool {
     match a {
@@ -252,6 +293,7 @@ pub(in crate::kql) open spec fn nan() -> Value {
 
 /// What an aggregate that gives one value comes to, of outcomes `xs` of its
 /// first argument and `ps` of its test, at each row of a group of `n` rows.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn one_value(
     q: Asked,
     name: Text,
@@ -279,16 +321,28 @@ pub(in crate::kql) open spec fn one_value(
         just(Value::Int(rows.len() as int))
     } else if name == "sum"@ || name == "sumif"@ {
         let t = total(values);
-        match (t, whole_sum(values)) {
-            (Value::Missing, Some(whole)) => either(just(t), just(Value::Int(wrapped(whole)))),
-            _ => just(t),
+        if values.len() == 0 && ty == Type::Span {
+            // A sum of no timespan is no time at all, as measured.
+            just(Value::Duration(0))
+        } else if ty == Type::Real {
+            // Known difference (#5624): a module rounds the exact sum once, and gives null past
+            // the greatest double.
+            either(just(t), just(added(values)))
+        } else {
+            // Known difference (#5624): a module gives null past 64 bits, where KQL wraps round.
+            match (t, whole_sum(values)) {
+                (Value::Missing, Some(whole)) => either(just(t), just(Value::Int(wrapped(whole)))),
+                _ => just(t),
+            }
         }
     } else if name == "avg"@ || name == "avgif"@ {
         just(
-            if values.len() == 0 {
-                nan()
-            } else {
+            if values.len() > 0 {
                 mean(values)
+            } else if ty == Type::Span || ty == Type::Time {
+                Value::Missing
+            } else {
+                nan()
             },
         )
     } else if name == "min"@ || name == "minif"@ || name == "max"@ || name == "maxif"@ {
@@ -397,9 +451,49 @@ pub(in crate::kql) open spec fn test_place(name: Text, args: nat) -> Option<int>
     }
 }
 
+/// Which argument says how many values a list or a set holds at most, where one does.
+pub(in crate::kql) open spec fn limit_place(name: Text, args: nat) -> Option<int> {
+    if (name == "make_list"@ || name == "makelist"@ || name == "make_set"@ || name == "makeset"@)
+        && args == 2 {
+        Some(1)
+    } else if (name == "make_list_if"@ || name == "make_set_if"@) && args == 3 {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// How many values a list or a set holds where no argument says so: "the default and max value
+/// is 1048576", and "the deprecated version has a default limit of 128", as measured.
+pub(in crate::kql) open spec fn most_values(name: Text) -> Option<int> {
+    if name == "make_list"@ || name == "make_set"@ || name == "make_list_if"@ || name
+        == "make_set_if"@ {
+        Some(1048576)
+    } else if name == "makelist"@ || name == "makeset"@ {
+        Some(128)
+    } else {
+        None
+    }
+}
+
+/// How many values a call of an aggregate holds at most, where it holds any.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn limit_of(q: Asked, c: Call) -> Option<int> {
+    match limit_place(c.name@, c.args@.len()) {
+        Some(k) => match c.args@[k] {
+            Argument::Of(a) => match constant(member(q, Seq::empty()), a) {
+                Some(Value::Int(k)) => Some(k),
+                _ => None,
+            },
+            _ => None,
+        },
+        None => most_values(c.name@),
+    }
+}
+
 /// What an aggregate call that gives one value comes to, asked of its group.
 pub(in crate::kql) open spec fn aggregate(q: Asked, e: Expr) -> Comes
-    decreases e, 0nat, 2nat,
+    decreases e, 0nat, 2nat, 1nat,
 {
     match (q.group, e.says) {
         (Some(rows), Says::Call(c)) => {
@@ -412,29 +506,7 @@ pub(in crate::kql) open spec fn aggregate(q: Asked, e: Expr) -> Comes
                 just(Value::Int(n as int))
             } else {
                 let tested = test_place(name, args);
-                let limit = if (name == "make_list"@ || name == "makelist"@ || name == "make_set"@
-                    || name == "makeset"@) && args == 2 {
-                    match constant(
-                        member(q, Seq::empty()),
-                        match c.args@[1] {
-                            Argument::Of(a) => a,
-                            _ => e,
-                        },
-                    ) {
-                        Some(Value::Int(k)) => Some(k),
-                        _ => None,
-                    }
-                } else if (name == "make_list_if"@ || name == "make_set_if"@) && args == 3 {
-                    match c.args@[2] {
-                        Argument::Of(a) => match constant(member(q, Seq::empty()), a) {
-                            Some(Value::Int(k)) => Some(k),
-                            _ => None,
-                        },
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
+                let limit = limit_of(q, c);
                 let p = if name == "percentile"@ && args == 2 {
                     match c.args@[1] {
                         Argument::Of(a) => constant(member(q, Seq::empty()), a),
@@ -476,6 +548,7 @@ pub(in crate::kql) open spec fn of_each_row(
 
 /// Whether `f` is what an aggregate gives of outcomes `xs` of its value and
 /// `ps` of its test at each row; the first stop stops it.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn aggregated_of(
     q: Asked,
     e: Expr,
@@ -488,12 +561,8 @@ pub(in crate::kql) open spec fn aggregated_of(
     ps: Seq<Fate<Truth>>,
     f: Fate<Value>,
 ) -> bool
-    decreases e, 0nat, 1nat,
+    decreases e, 0nat, 2nat, 0nat,
 {
-    let name = match e.says {
-        Says::Call(c) => c.name@,
-        _ => Seq::empty(),
-    };
     &&& if reads {
         values_at(q, e, 0, xs)
     } else {
@@ -506,11 +575,10 @@ pub(in crate::kql) open spec fn aggregated_of(
     &&& match (stop_of(xs), stop_of(ps)) {
         (Some(stop), _) => f == Err::<Value, Stop>(stop),
         (None, Some(stop)) => f == Err::<Value, Stop>(stop),
-        (None, None) => one_value(
+        (None, None) => of_outcomes(
             q,
-            name,
+            e,
             n,
-            first_type(q, e),
             xs,
             if tested is Some {
                 Some(ps)
@@ -521,6 +589,26 @@ pub(in crate::kql) open spec fn aggregated_of(
             p,
         )(f),
     }
+}
+
+/// What an aggregate gives of outcomes none of which is a stop.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn of_outcomes(
+    q: Asked,
+    e: Expr,
+    n: nat,
+    xs: Seq<Fate<Value>>,
+    ps: Option<Seq<Fate<Truth>>>,
+    limit: Option<int>,
+    p: Option<Value>,
+) -> Comes
+    decreases e, 0nat, 1nat,
+{
+    let name = match e.says {
+        Says::Call(c) => c.name@,
+        _ => Seq::empty(),
+    };
+    one_value(q, name, n, first_type(q, e), xs, ps, limit, p)
 }
 
 // ------------------------------------------------------------------ several columns
@@ -1102,6 +1190,26 @@ pub(in crate::kql) open spec fn one_of(may: Comes, vs: Fate<Seq<Value>>) -> bool
         }
 }
 
+/// What an aggregate of one value may give a group. "If the input to the `summarize` operator
+/// isn't sorted, the order of elements in the resulting array is undefined": each aggregate
+/// reads the rows in an order that the engine picks then, else as they come. Nothing says that two
+/// lists of one `summarize` have the same order, so two that differ are allowed.
+pub(in crate::kql) open spec fn in_some_order(
+    q: Asked,
+    t: Tabled,
+    rows: Seq<Record>,
+    e: Expr,
+) -> Comes
+    decreases e, 3nat, 0nat,
+{
+    |f: Fate<Value>|
+        exists|order: Seq<int>| #[trigger]
+            is_order(order, rows.len()) && (any_order(t) || order == places(rows.len())) && value(
+                of_group(q, t, in_order_of(rows, order)),
+                e,
+            )(f)
+}
+
 /// Whether `vs` are what the aggregate with this number gives a group: the
 /// values of the columns it gives.
 pub(in crate::kql) open spec fn aggregate_at(
@@ -1120,12 +1228,12 @@ pub(in crate::kql) open spec fn aggregate_at(
             Gives::Named(_, Some(e)) => if gives_several(e) {
                 several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs)
             } else {
-                one_of(value(of_group(q, t, rows), e), vs)
+                one_of(in_some_order(q, t, rows, e), vs)
             },
             Gives::Unnamed(e) => if gives_several(e) {
                 several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs)
             } else {
-                one_of(value(of_group(q, t, rows), e), vs)
+                one_of(in_some_order(q, t, rows, e), vs)
             },
             Gives::Several(_, Some(e)) => several_of(
                 of_group(q, t, rows),
@@ -1251,7 +1359,9 @@ pub(in crate::kql) open spec fn key_types(q: Asked, t: Tabled, s: Stage, n: nat)
 }
 
 /// The type of an aggregate that gives one value, where its page says one.
-pub(in crate::kql) open spec fn aggregate_type(name: Text) -> Type {
+/// `ty` is that of its first argument: "`sum` … of `int`" is a `long`, the least and the greatest
+/// of a type are of that type.
+pub(in crate::kql) open spec fn aggregate_type(name: Text, ty: Type) -> Type {
     if name == "count"@ || name == "countif"@ || name == "dcount"@ || name == "dcountif"@ || name
         == "count_distinct"@ || name == "count_distinctif"@ {
         Type::Long
@@ -1262,6 +1372,14 @@ pub(in crate::kql) open spec fn aggregate_type(name: Text) -> Type {
     } else if name == "make_list"@ || name == "makelist"@ || name == "make_list_if"@ || name
         == "make_set"@ || name == "makeset"@ || name == "make_set_if"@ {
         Type::Dyn
+    } else if name == "sum"@ || name == "sumif"@ {
+        if ty == Type::Int {
+            Type::Long
+        } else {
+            ty
+        }
+    } else if name == "min"@ || name == "minif"@ || name == "max"@ || name == "maxif"@ {
+        ty
     } else {
         Type::Unknown
     }
@@ -1294,34 +1412,40 @@ pub(in crate::kql) open spec fn several_types(t: Tabled, keys: Seq<Item>, c: Cal
 
 /// The types of the columns of the first `n` aggregates: of a column an
 /// aggregate takes, its own.
-pub(in crate::kql) open spec fn aggregate_types(
-    t: Tabled,
-    keys: Seq<Item>,
-    aggs: Seq<Item>,
-    n: nat,
-) -> Seq<Type>
-    decreases n,
+#[verifier::opaque]
+pub(in crate::kql) open spec fn aggregate_types(q: Asked, t: Tabled, s: Stage, n: nat) -> Seq<Type>
+    decreases s, 0nat, n,
 {
-    if 0 < n <= aggs.len() {
-        let done = aggregate_types(t, keys, aggs, (n - 1) as nat);
-        let e = match aggs[n - 1].gives {
-            Gives::Named(_, e) => e,
-            Gives::Unnamed(e) => Some(e),
-            Gives::Several(_, e) => e,
-        };
-        done + match e {
-            Some(e) => match e.says {
-                Says::Call(c) => if gives_several(e) {
-                    several_types(t, keys, c)
-                } else {
-                    seq![aggregate_type(c.name@)]
-                },
+    match s.is {
+        Does::Summarize(aggs, keys) => if 0 < n <= aggs@.len() {
+            let done = aggregate_types(q, t, s, (n - 1) as nat);
+            done + match aggs@[n - 1].gives {
+                Gives::Named(_, Some(e)) => types_given(q, t, keys@, e),
+                Gives::Unnamed(e) => types_given(q, t, keys@, e),
+                Gives::Several(_, Some(e)) => types_given(q, t, keys@, e),
                 _ => seq![Type::Unknown],
-            },
-            None => seq![Type::Unknown],
-        }
-    } else {
-        Seq::empty()
+            }
+        } else {
+            Seq::empty()
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// The types of the columns of one aggregate.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn types_given(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr) -> Seq<
+    Type,
+>
+    decreases e, 3nat, 0nat,
+{
+    match e.says {
+        Says::Call(c) => if gives_several(e) {
+            several_types(t, keys, c)
+        } else {
+            seq![aggregate_type(c.name@, first_type(of_group(q, t, Seq::empty()), e))]
+        },
+        _ => seq![Type::Unknown],
     }
 }
 
@@ -1346,19 +1470,10 @@ pub(in crate::kql) open spec fn keyed_plainly(s: Stage) -> bool {
     forall|j: int| 0 <= j < keys_of(s).len() ==> !((#[trigger] keys_of(s)[j]).gives is Several)
 }
 
-/// The columns of a `summarize`, with their types.
-pub(in crate::kql) open spec fn summary_columns(q: Asked, before: Tabled, s: Stage) -> Seq<
+/// Names with their types, in turn.
+pub(in crate::kql) open spec fn with_types(names: Seq<Text>, types: Seq<Type>) -> Seq<
     (Text, Type),
->
-    decreases s, 1nat, 1nat,
-{
-    let names = summary_names(before, s);
-    let types = key_types(q, before, s, keys_of(s).len()) + aggregate_types(
-        before,
-        keys_of(s),
-        aggregates_of(s),
-        aggregates_of(s).len(),
-    );
+> {
     Seq::new(
         names.len(),
         |i: int|
@@ -1371,6 +1486,22 @@ pub(in crate::kql) open spec fn summary_columns(q: Asked, before: Tabled, s: Sta
                 },
             ),
     )
+}
+
+/// The columns of a `summarize`, with their types.
+pub(in crate::kql) open spec fn summary_columns(q: Asked, before: Tabled, s: Stage) -> Seq<
+    (Text, Type),
+>
+    decreases s, 1nat, 1nat,
+{
+    let names = summary_names(before, s);
+    let types = key_types(q, before, s, keys_of(s).len()) + aggregate_types(
+        q,
+        before,
+        s,
+        aggregates_of(s).len(),
+    );
+    with_types(names, types)
 }
 
 /// Whether there are keys for each row, and aggregates for each group.

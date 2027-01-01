@@ -5,9 +5,12 @@
 
 use vstd::prelude::*;
 
-use crate::form::{Agg, Aggregate, Keys, Term};
+use super::asks::{
+    Asks, More, Which, asks_of, completed, gives_type, last_hidden, plainly_made, suits,
+};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Predicate, Value as _};
+use crate::form::Value as _;
+use crate::form::{Aggregate, Keys, Term};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::extended::{item_value, values_in};
@@ -15,14 +18,15 @@ use crate::kql::extended::{item_value, values_in};
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    aggregate_name, all_differ, all_names, count_json, counts, group_members, key_name,
-    lemma_groups, lemma_one_more_call, names_first, own_name, tells_groups, tested, walks_calls,
+    Made, aggregate_name, all_differ, all_names, all_suit, columns_so, counts, group_members,
+    is_agg, is_base, key_name, lemma_groups, lemma_is_agg, lemma_one_more_call, made_type,
+    makes_groups, names_first, own_name, said, suits_made, tells_groups, walks_calls, which_of,
 };
 use crate::kql::scalar::Row;
-use crate::kql::tree::{Argument, Call, Expr, Gives, Item, Of, Says, Stage, Stands};
+use crate::kql::tree::{Argument, Expr, Gives, Item, Of, Says, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
 #[cfg(verus_keep_ghost)]
-use crate::made::each;
+use crate::made::{dressed, each, put_in};
 use crate::words::{MissingKey, OnEmpty};
 
 /// Whether a call that no name is given has the name of its first argument.
@@ -87,76 +91,46 @@ fn key_of(of: &Item) -> Option<(&String, &Expr)> {
     }
 }
 
-/// The call, where an expression is `count()`, the aggregate.
+/// Whether an expression is `count()`, the aggregate.
 #[verus_spec(r =>
     ensures
-        r is Some == counts(*of),
+        r == counts(*of),
 )]
-fn count_of(of: &Expr) -> Option<&Call> {
+fn is_count(of: &Expr) -> bool {
     let Says::Call(call) = &of.says else {
-        return None;
+        return false;
     };
     if call.name.as_str() != "count" || !call.args.is_empty() {
-        return None;
+        return false;
     }
     match &call.stands {
-        Stands::Let(one) => match &one.of {
-            Of::Function(_) => None,
-            _ => Some(call),
-        },
-        _ => Some(call),
+        Stands::Let(one) => !matches!(&one.of, Of::Function(_)),
+        _ => true,
     }
 }
 
-/// The test, where an expression is `countif(p)`, the aggregate.
-#[verus_spec(r =>
-    ensures
-        r is Some == tested(*of) is Some,
-        r matches Some((test, _)) ==> tested(*of) == Some(*test),
-)]
-fn test_of(of: &Expr) -> Option<(&Expr, &Call)> {
-    let Says::Call(call) = &of.says else {
-        return None;
-    };
-    if call.name.as_str() != "countif" || call.args.len() != 1 {
-        return None;
-    }
-    let Argument::Of(test) = &call.args[0] else {
-        return None;
-    };
-    match &call.stands {
-        Stands::Let(one) => match &one.of {
-            Of::Function(_) => None,
-            _ => Some((test, call)),
-        },
-        _ => Some((test, call)),
-    }
-}
-
-/// An aggregate that is covered: its column, its call and its test, where it has one.
-type Counted<'a> = (&'a str, &'a Call, Option<&'a Expr>);
-
-/// The column of an aggregate that is covered, with its call.
+/// The column of an aggregate that is covered, with what it asks.
 #[verus_spec(r =>
     ensures
         r is Some == aggregate_name(*of) is Some,
-        r matches Some((name, _, test)) ==> aggregate_name(*of) == Some(name@) && match test {
-            Some(p) => tested(item_value(*of)) == Some(*p),
-            None => tested(item_value(*of)) is None,
-        },
+        r matches Some((name, asks)) ==> aggregate_name(*of) == Some(name@) && said(item_value(*of)) == Some(asks.said()),
 )]
-fn aggregate_of(of: &Item) -> Option<Counted<'_>> {
+fn aggregate_of(of: &Item) -> Option<(&str, Asks<'_>)> {
     match &of.gives {
         Gives::Named(name, Some(value)) => {
-            if let Some(call) = count_of(value) {
-                return Some((name.as_str(), call, None));
-            }
-            let (test, call) = test_of(value)?;
-            Some((name.as_str(), call, Some(test)))
+            let asks = asks_of(value)?;
+            Some((name.as_str(), asks))
         }
         Gives::Unnamed(value) => {
-            let call = count_of(value)?;
-            Some(("count_", call, None))
+            if !is_count(value) {
+                return None;
+            }
+            proof! {
+                reveal_strlit("count");
+                reveal(which_of);
+            }
+            let asks = asks_of(value)?;
+            Some(("count_", asks))
         }
         _ => None,
     }
@@ -241,7 +215,7 @@ pub(super) fn are_told(keys: &[Item], aggs: &[Item]) -> bool {
         decreases aggs@.len() - n,
     ))]
     while n < aggs.len() {
-        let Some((name, _, _)) = aggregate_of(&aggs[n]) else {
+        let Some((name, _)) = aggregate_of(&aggs[n]) else {
             proof! { assert(aggregate_name(aggs@[n as int]) is None); }
             return false;
         };
@@ -286,6 +260,10 @@ impl Kql<'_> {
     #[expect(
         clippy::too_many_lines,
         reason = "one stage: its keys, its tests, its aggregates and what it leaves"
+    )]
+    #[expect(
+        clippy::manual_map,
+        reason = "a proof reads no closure that changes what it takes"
     )]
     pub(super) fn grouped(
         &mut self,
@@ -343,12 +321,15 @@ impl Kql<'_> {
         proof_decl! {
             let ghost mid = *self;
             let ghost rowb = row;
-            let ghost mut meets: Seq<Option<Predicate>> = Seq::empty();
+            let ghost mut calls: Seq<Made> = Seq::empty();
+            // Of a table with an order, a list has more to say, and nothing is claimed.
+            let ghost plain = was.order@.len() == 0;
         }
         proof! {
-            assert(walks_calls(mid, rowb, *self, row, values_in(aggs@).take(0), meets));
+            assert(walks_calls(mid, rowb, *self, row, values_in(aggs@).take(0), calls));
         }
         let mut each_of: Vec<Aggregate> = Vec::new();
+        let mut more = More::none();
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -356,40 +337,102 @@ impl Kql<'_> {
                 every == all_names(keys@, aggs@),
                 tells_groups(keys@, aggs@),
                 made.len() == keys@.len(),
+                plain == (was.order@.len() == 0),
+                table == was,
                 each_of@.len() == n,
-                meets.len() == n,
-                walks_calls(mid, rowb, *self, row, values_in(aggs@).take(n as int), meets),
+                calls.len() == n,
+                walks_calls(mid, rowb, *self, row, values_in(aggs@).take(n as int), calls),
                 columns@.len() == keys@.len() + n,
-                forall|j: int| 0 <= j < n ==> count_json((#[trigger] each_of@[j]).formal(), every[keys@.len() + j], meets[j]),
-                forall|j: int| 0 <= j < columns@.len() ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == if j < keys@.len() { made[j].1 } else { Type::Long },
+                plain && (forall|j: int| 0 <= j < n ==> suits_made(#[trigger] calls[j], aggs@[j])) ==> more.is_none(),
+                forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], aggs@[j]) ==> is_agg(each_of@[j].formal(), every[keys@.len() + j], item_value(aggs@[j]), calls[j]),
+                forall|j: int| 0 <= j < keys@.len() ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == made[j].1,
+                forall|j: int| 0 <= j < n ==> (#[trigger] columns@[keys@.len() + j]).0@ == every[keys@.len() + j],
+                forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], aggs@[j]) ==> columns@[keys@.len() + j].1 == made_type(calls[j], aggs@[j]),
             decreases aggs@.len() - n,
         ))]
         while n < aggs.len() {
             proof! { assert(aggregate_name(aggs@[n as int]) is Some); }
-            if let Some((name, call, test)) = aggregate_of(&aggs[n]) {
+            if let Some((name, asks)) = aggregate_of(&aggs[n]) {
                 proof_decl! {
-                    let ghost (k1, row1b, sofar) = (*self, row, meets);
-                    let ghost mut one: Option<Predicate> = None;
+                    let ghost (k1, row1b, sofar) = (*self, row, calls);
+                    let ghost mut one = Made { meets: None, value: None };
                 }
                 proof! {
                     assert(every[keys@.len() + n] == name@);
                     assert(values_in(aggs@)[n as int] == item_value(aggs@[n as int]));
                 }
-                let agg = Aggregate::new(name, Agg::Rows);
-                let agg = match test {
-                    Some(test) => {
-                        let meets = self.test(test, &mut row);
-                        proof! { one = Some(meets); }
-                        agg.only(meets)
-                    }
-                    None => agg,
+                let meets = match asks.test {
+                    Some(test) => Some(self.test(test, &mut row)),
+                    None => None,
+                };
+                proof_decl! { let ghost (km, rowm) = (*self, row); }
+                let value = match asks.value {
+                    Some(value) => Some(self.term(value, &mut row)),
+                    None => None,
                 };
                 proof! {
-                    lemma_one_more_call(mid, rowb, k1, row1b, *self, row, values_in(aggs@), n as int, sofar, one);
-                    meets = sofar.push(one);
+                    one = Made { meets, value };
+                    lemma_one_more_call(mid, rowb, k1, row1b, km, rowm, *self, row, values_in(aggs@), n as int, sofar, one);
+                    calls = sofar.push(one);
                 }
-                each_of.push(agg.at(self.s.place(call.at), self.s.via()));
-                columns.push((name.to_owned(), Type::Long));
+                let ty = match &value {
+                    Some((_, ty)) => *ty,
+                    None => Type::Unknown,
+                };
+                let gathers = matches!(asks.which, Which::List | Which::Set);
+                let (agg, ty) = if suits(asks.which, ty) && (table.order.is_empty() || !gathers) {
+                    let of = match value {
+                        Some((of, _)) => Some(of),
+                        None => None,
+                    };
+                    let agg = plainly_made(asks.which, name, of, asks.most, asks.stated);
+                    if gathers {
+                        more.lists.push(name.to_owned());
+                    }
+                    (agg, gives_type(asks.which, ty))
+                } else {
+                    let bare = meets.is_some() || keys.is_empty();
+                    more.shaped(
+                        (self.s.followed(), self.s.place(asks.call.at), self.s.via()),
+                        &asks,
+                        (name, n),
+                        value,
+                        &table.order,
+                        bare,
+                    )
+                };
+                proof_decl! { let ghost base = agg.formal(); }
+                let agg = match meets {
+                    Some(meets) => agg.only(meets),
+                    None => agg,
+                };
+                proof_decl! { let ghost dressed_of = agg.formal(); }
+                let agg = agg.at(self.s.place(asks.call.at), self.s.via());
+                proof! {
+                    let e = item_value(aggs@[n as int]);
+                    assert(said(e) == Some(asks.said()));
+                    assert forall|j: int| 0 <= j < n implies calls[j] == #[trigger] sofar[j] by {}
+                    assert(calls[n as int] == one);
+                    if plain && suits_made(one, aggs@[n as int]) {
+                        let of = match one.value { Some(of) => Some(of.0), None => None };
+                        assert(is_base(base, name@, asks.which, of, asks.said().most));
+                        assert(dressed(agg.formal(), dressed_of));
+                        if let Some(p) = one.meets {
+                            assert(put_in(base, "where"@, p.formal(), dressed_of));
+                        } else {
+                            assert(base == dressed_of);
+                        }
+                        lemma_is_agg(base, dressed_of, agg.formal(), name@, e, one);
+                    }
+                    if forall|j: int| 0 <= j < n + 1 ==> suits_made(#[trigger] calls[j], aggs@[j]) {
+                        assert forall|j: int| 0 <= j < n implies suits_made(#[trigger] sofar[j], aggs@[j]) by {
+                            assert(calls[j] == sofar[j]);
+                        }
+                        assert(suits_made(calls[n as int], aggs@[n as int]));
+                    }
+                }
+                each_of.push(agg);
+                columns.push((name.to_owned(), ty));
             }
             n += 1;
         }
@@ -397,33 +440,68 @@ impl Kql<'_> {
             let ghost (given, typed) = (by@, columns@);
             let ghost told = each_of@.map_values(|a: Aggregate| a.formal());
         }
+        let More { set, hidden, lists } = more;
+        let each_of = last_hidden(each_of, &hidden);
         let plan = table
             .plan
             .group(Keys::by(by, MissingKey::Same), each_of, OnEmpty::Row);
-        let r = Table::new(plan, columns, false);
+        let plan = completed(plan, set, &hidden);
+        let mut r = Table::new(plan, columns, false);
+        proof_decl! { let ghost bare = r; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                r.plan == bare.plan,
+                r.columns == bare.columns,
+                r.open == bare.open,
+                r.order == bare.order,
+                r.copies.keeps_none(),
+            decreases lists@.len() - i,
+        ))]
+        while i < lists.len() {
+            r.copies.says(&lists[i], true);
+            i += 1;
+        }
         proof! {
-            let j = was.plan.formal();
-            let none = Seq::<(Seq<char>, opentide_semantics::json::Json)>::empty();
-            let head = seq![("input"@, j), ("keys"@, crate::made::each_pair(given))];
-            let missing = ("missing_key"@, MissingKey::Same.formal());
-            let last = ("aggs"@, opentide_semantics::json::Json::List(told));
-            let on = ("on_empty"@, OnEmpty::Row.formal());
-            assert(each(each_of@)->List_0 =~= told);
-            if keys@.len() > 0 {
-                assert(head + seq![missing] + seq![last] + none =~= group_members(j, given, told));
-            } else {
-                assert(crate::made::each_pair(given)->List_0 =~= Seq::empty());
-                assert(head + none + seq![last] + seq![on] =~= group_members(j, given, told));
-            }
+            assert(values_in(aggs@).take(n as int) =~= values_in(aggs@));
             assert forall|i: int| 0 <= i < keys@.len() implies Some((#[trigger] given[i]).0@) == key_name(keys@[i]) by {
                 assert(key_name(keys@[i]) is Some);
             }
-            assert(known(typed) =~= Seq::new(
-                every.len(),
-                |i: int| (every[i], if i < keys@.len() { made[i].1 } else { Type::Long }),
-            ));
-            assert(values_in(aggs@).take(n as int) =~= values_in(aggs@));
-            lemma_groups(*old(self), was, row0, mid, row1, rowb, *self, row, *s, given, made, meets, told, r);
+            if plain && all_suit(calls, aggs@) {
+                let j = was.plan.formal();
+                let none = Seq::<(Seq<char>, opentide_semantics::json::Json)>::empty();
+                let head = seq![("input"@, j), ("keys"@, crate::made::each_pair(given))];
+                let missing = ("missing_key"@, MissingKey::Same.formal());
+                let last = ("aggs"@, opentide_semantics::json::Json::List(told));
+                let on = ("on_empty"@, OnEmpty::Row.formal());
+                assert(each(each_of@)->List_0 =~= told);
+                if keys@.len() > 0 {
+                    assert(head + seq![missing] + seq![last] + none =~= group_members(j, given, told));
+                } else {
+                    assert(crate::made::each_pair(given)->List_0 =~= Seq::empty());
+                    assert(head + none + seq![last] + seq![on] =~= group_members(j, given, told));
+                }
+                let rest = every.skip(made.len() as int);
+                assert forall|k: int| 0 <= k < told.len() implies is_agg(#[trigger] told[k], rest[k], values_in(aggs@)[k], calls[k]) by {
+                    assert(suits_made(calls[k], aggs@[k]));
+                    assert(rest[k] == every[keys@.len() + k]);
+                }
+                assert(columns_so(typed, keys@, aggs@, made, calls)) by {
+                    assert forall|i: int| 0 <= i < every.len() implies (#[trigger] known(typed)[i]) == (every[i], if i < keys@.len() { made[i].1 } else { made_type(calls[i - keys@.len()], aggs@[i - keys@.len()]) }) by {
+                        if i >= keys@.len() {
+                            let k = i - keys@.len();
+                            assert(suits_made(calls[k], aggs@[k]));
+                            assert(typed[keys@.len() + k].0@ == every[keys@.len() + k]);
+                        }
+                    }
+                    assert(known(typed) =~= Seq::new(
+                        every.len(),
+                        |i: int| (every[i], if i < keys@.len() { made[i].1 } else { made_type(calls[i - keys@.len()], aggs@[i - keys@.len()]) }),
+                    ));
+                }
+                assert(makes_groups(was, r, *s, given, made, calls, told));
+            }
+            lemma_groups(*old(self), was, row0, mid, row1, rowb, *self, row, *s, given, made, calls, told, r);
         }
         r
     }

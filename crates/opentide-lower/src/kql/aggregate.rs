@@ -6,14 +6,16 @@ use opentide_mir::Kind;
 use vstd::prelude::*;
 
 use super::Kql;
-use super::convert::whole_of;
+use super::convert::{converted, whole_of};
 use super::scalar::{Expressed, Row};
+use super::tabular::asks::{Which, most_of};
 use super::tree::{Argument, Call, Expr, Says};
 use super::types::{Type, order_of};
 use crate::form::{
-    Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, From, Json, Limit, Op, Order,
-    Predicate, Term, Why, boolean, int,
+    Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, Duration, From, Json, Limit,
+    Op, Order, Predicate, Term, Why, boolean, int,
 };
+use crate::profile::Profile;
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
 /// The aggregates found in the expressions of a `summarize`.
@@ -26,9 +28,6 @@ pub(super) struct Found {
     /// The order `make_list` reads the rows in.
     pub(super) order: Vec<(String, Dir, Place)>,
 }
-
-/// The most values `make_list` and `make_set` hold when the query does not say.
-const MOST_VALUES: u32 = 1_048_576;
 
 /// The name Kusto gives the column of an aggregate, from its argument's.
 pub(super) fn aggregate_title(name: &str, first: Option<String>) -> Option<String> {
@@ -159,35 +158,30 @@ impl Kql<'_> {
                 };
                 (agg, read(&column), Type::Long)
             }
-            ("sum", first @ Some(_)) => {
-                let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
-                let agg = Aggregate::new(&column, Agg::Sum(term));
-                let ty = if ty == Type::Int { Type::Long } else { ty };
-                if ty == Type::Span {
-                    (agg, read(&column), ty)
-                } else {
-                    (agg.with("empty", int(0)), read(&column), ty)
-                }
+            ("sum" | "min" | "max", Some(first)) => {
+                let what = match which {
+                    "sum" => Which::Sum,
+                    "min" => Which::Min,
+                    _ => Which::Max,
+                };
+                made_of(self.s.followed(), what, &column, first, None, &[])
             }
             ("avg", first @ Some(_)) => {
                 let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
                 let agg = Aggregate::new(&column, Agg::Avg(term));
                 // The mean of nothing is NaN, which no constant writes.
                 let nothing = Boxed::new("the mean of no value", Why::Unsupported, vec![]);
-                let value = Term::choose(
-                    vec![(Predicate::present(read(&column)), read(&column))],
-                    Some(Term::boxed(nothing)),
-                );
+                let value = if matches!(ty, Type::Span | Type::Time) {
+                    // That of no time is null.
+                    read(&column)
+                } else {
+                    Term::choose(
+                        vec![(Predicate::present(read(&column)), read(&column))],
+                        Some(Term::boxed(nothing)),
+                    )
+                };
                 let ty = if ty.is_number() { Type::Real } else { ty };
                 (agg, value, ty)
-            }
-            ("min" | "max", Some((term, ty))) => {
-                let agg = if which == "min" {
-                    Agg::Min(not_empty(term, ty))
-                } else {
-                    Agg::Max(term)
-                };
-                (Aggregate::new(&column, agg), never_null(&column, ty), ty)
             }
             ("stdev" | "stdevp" | "variance" | "variancep", first @ Some(_)) => {
                 let (term, _) = number(self, first).unwrap_or((zero(), Type::Long));
@@ -207,34 +201,24 @@ impl Kql<'_> {
                     Type::Real,
                 )
             }
-            ("make_list" | "make_set", Some((term, ty))) => {
-                let agg = if which == "make_list" {
-                    Aggregate::new(&column, Agg::List(term))
-                } else {
-                    Aggregate::new(&column, Agg::Set(term))
-                };
-                let agg = if ty.is_loose() {
-                    agg.with("elements", "each")
-                } else {
-                    agg
-                };
+            ("make_list" | "make_set", Some(first)) => {
                 let most = match args.get(1) {
-                    None => Some(Limit::by(From::Default, MOST_VALUES)),
+                    None => Some(Limit::by(From::Default, most_of(name))),
                     Some(of) => whole_of(&self.term(of, row).0)
                         .and_then(|n| u32::try_from(n).ok())
                         .map(Limit::stated),
                 };
-                let Some(most) = most else {
+                if most.is_none() {
                     let made = self.unread_aggregate(call, row);
                     return (made, found);
-                };
-                let agg = agg.with("max", most);
-                let agg = if found.order.is_empty() {
-                    agg
+                }
+                let what = if which == "make_list" {
+                    Which::List
                 } else {
-                    agg.with("order", order_of(&found.order))
+                    Which::Set
                 };
-                (agg, read(&column), Type::Dyn)
+                let of = self.s.followed();
+                made_of(of, what, &column, first, most, &found.order)
             }
             ("take_any", Some((term, ty))) => {
                 let agg = Agg::Any(not_empty(term, ty));
@@ -272,12 +256,7 @@ impl Kql<'_> {
         found
             .aggregates
             .push(agg.at(self.s.place(call.at), self.s.via()));
-        // A string is "" where no row gave one.
-        let value = if ty == Type::Str && (has_only || !found.keyed) {
-            Term::call("coalesce", vec![value, Term::text("")])
-        } else {
-            value
-        };
+        let value = always_text(value, ty, has_only || !found.keyed);
         (Expressed::Value(value, ty), found)
     }
 
@@ -470,6 +449,83 @@ impl Kql<'_> {
         }
         row.aggregates = Some(found);
         Some(out)
+    }
+}
+
+/// A sum, a list, a set, the least or the greatest of a value, as an aggregate under this name,
+/// and what it is read as.
+// unproved(pending #5243)
+pub(super) fn made_of(
+    profile: &Profile,
+    which: Which,
+    column: &str,
+    (term, ty): (Term, Type),
+    most: Option<Limit<u32>>,
+    order: &[(String, Dir, Place)],
+) -> (Aggregate, Term, Type) {
+    let read = Term::field(column, None);
+    match which {
+        Which::Sum => {
+            let (term, ty) = if ty.is_loose() {
+                (converted(profile, term, ty, Type::Real), Type::Real)
+            } else {
+                (term, ty)
+            };
+            let agg = Aggregate::new(column, Agg::Sum(term));
+            if ty == Type::Span {
+                // A sum of no timespan is no time at all, not null.
+                let none = Term::constant(Constant::Duration(Duration(0)));
+                return (agg, Term::call("coalesce", vec![read, none]), ty);
+            }
+            let ty = if ty == Type::Int { Type::Long } else { ty };
+            (agg.with("empty", int(0)), read, ty)
+        }
+        Which::Min => {
+            let agg = Aggregate::new(column, Agg::Min(not_empty(term, ty)));
+            (agg, never_null(column, ty), ty)
+        }
+        Which::Max => {
+            let agg = Aggregate::new(column, Agg::Max(term));
+            (agg, never_null(column, ty), ty)
+        }
+        Which::List | Which::Set => {
+            let agg = if which == Which::List {
+                Agg::List(term)
+            } else {
+                Agg::Set(term)
+            };
+            let agg = Aggregate::new(column, agg);
+            let agg = if ty.is_loose() {
+                agg.with("elements", "each")
+            } else {
+                agg
+            };
+            let agg = match most {
+                Some(most) => agg.with("max", most),
+                None => agg,
+            };
+            let agg = if order.is_empty() {
+                agg
+            } else {
+                agg.with("order", order_of(order))
+            };
+            (agg, read, Type::Dyn)
+        }
+        // These read no type, and the callers make them.
+        Which::Rows | Which::Distinct | Which::Near => (
+            Aggregate::new(column, Agg::Distinct(term)),
+            read,
+            Type::Long,
+        ),
+    }
+}
+
+/// A string is "" where no row gave one: `bare` says that there may be none.
+pub(super) fn always_text(value: Term, ty: Type, bare: bool) -> Term {
+    if ty == Type::Str && bare {
+        Term::call("coalesce", vec![value, Term::text("")])
+    } else {
+        value
     }
 }
 

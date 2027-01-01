@@ -10,8 +10,8 @@ use vstd::prelude::*;
 
 use super::super::extended::item_value;
 use super::super::meaning::tables::grouped::{
-    aggregate_at, aggregates_of, gives_several, in_a_group, is_grouping, keys_at, keys_of,
-    of_as_many, of_group, one_of, rows_at, rows_of, same_keys, stop_of, summaries, summary_of,
+    aggregate_at, aggregates_of, gives_several, in_a_group, in_some_order, is_grouping, keys_at,
+    keys_of, of_as_many, one_of, rows_at, rows_of, same_keys, stop_of, summaries, summary_of,
     summary_row,
 };
 use super::super::meaning::tables::on_row;
@@ -44,7 +44,7 @@ pub(super) open spec fn may_say(
 ) -> bool {
     &&& aggregate_name(it) is Some
     &&& !gives_several(item_value(it))
-    &&& value(of_group(q, t, rows), item_value(it))(Ok(v))
+    &&& in_some_order(q, t, rows, item_value(it))(Ok(v))
 }
 
 /// The values of a group's row: its key's, which its first row has, and its aggregates'.
@@ -167,7 +167,7 @@ pub(super) proof fn lemma_aggregate_at(
         aggregate_at(q, t, s, rows, k, xs, Ok::<Seq<Value>, Stop>(seq![v])),
 {
     let it = aggregates_of(s)[k];
-    let may = value(of_group(q, t, rows), item_value(it));
+    let may = in_some_order(q, t, rows, item_value(it));
     assert(may(Ok::<Value, Stop>(v)));
     assert(one_of(may, Ok::<Seq<Value>, Stop>(seq![v])));
     match it.gives {
@@ -233,7 +233,6 @@ pub(super) proof fn lemma_sums_up(
         ) by {
             let v = Ok::<Value, Stop>(said[g][k]);
             assert(may_say(q, t, aggs[k], members, said[g][k]));
-            assert(value(of_group(q, t, members), item_value(aggs[k]))(v));
             assert(vs[g][k] == Ok::<Seq<Value>, Stop>(seq![said[g][k]]));
             lemma_aggregate_at(q, t, s, members, k, xs[g][k], said[g][k]);
         }

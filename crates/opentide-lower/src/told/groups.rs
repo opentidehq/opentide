@@ -130,6 +130,23 @@ pub open spec fn is_said(
     }
 }
 
+/// Whether an aggregate gives this of some rows: what it says of them, or what the engine
+/// estimates of that where the aggregate is an estimate.
+pub open spec fn is_given(
+    e: Env,
+    a: means::Aggregate,
+    rows: Table,
+    members: Seq<int>,
+    value: Option<spec_fn(Record) -> Value>,
+    v: Value,
+) -> bool {
+    exists|exact: Value| #[trigger]
+        is_said(e, a, rows, members, value, exact) && (v == exact || (a.estimate is Some && exists|
+            site: Site,
+        | #[trigger]
+            (e.estimates)(site, exact) == v))
+}
+
 /// What the aggregates of a `group` read of a row: the `k`th, where it reads a term.
 pub open spec fn read_by(
     w: World,
@@ -183,9 +200,9 @@ pub open spec fn is_row_of(
 }
 
 /// Whether an aggregate reads each row once and as it is, but that it may have a
-/// condition of its own: no order, no estimate, and a list as one value.
+/// condition of its own, and be an estimate: no order, and a list as one value.
 pub open spec fn is_plain(a: means::Aggregate) -> bool {
-    !a.each && a.order is None && a.estimate is None
+    !a.each && a.order is None
 }
 
 /// [`read_by`] on rows of which `good` holds, for aggregates that may have a
@@ -245,7 +262,7 @@ pub open spec fn is_row_where(
     &&& exists|said: Seq<Value>|
         #![trigger said.len()]
         said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_said(
+            0 <= k < aggs.len() ==> is_given(
                 e,
                 aggs[k],
                 rows,
@@ -1478,7 +1495,7 @@ proof fn lemma_aggregate(
             members,
             turn,
             here,
-        ) matches Ok(v) && is_said(w.env, a, table, counted(table, members, only), value, v),
+        ) matches Ok(v) && is_given(w.env, a, table, counted(table, members, only), value, v),
 {
     reveal(opentide_semantics::meaning::agg);
     reveal(opentide_semantics::meaning::says);
@@ -1572,6 +1589,16 @@ proof fn lemma_aggregate(
             ));
         }
     }
+    let got = opentide_semantics::aggregate::exact(w.env, made, table, members, turn, own);
+    assert(got is Ok);
+    let exact = got->Ok_0.0;
+    assert(is_said(w.env, a, table, read_rows, value, exact));
+    if a.estimate is Some {
+        let v = aggregate(w.env, made, table, members, turn, here)->Ok_0;
+        if v != exact {
+            assert((w.env.estimates)(own.site, exact) == v);
+        }
+    }
 }
 
 /// What each aggregate of a `group` says of some of its rows.
@@ -1603,7 +1630,7 @@ proof fn lemma_aggregates(
         ) matches Ok(more) && exists|said: Seq<Value>|
             #![trigger said.len()]
             said.len() == aggs.len() && (forall|k: int|
-                0 <= k < aggs.len() ==> is_said(
+                0 <= k < aggs.len() ==> is_given(
                     w.env,
                     aggs[k],
                     table,
@@ -1618,7 +1645,7 @@ proof fn lemma_aggregates(
     let n = aggs.len();
     let f = |i: int| aggregate(w.env, made[i], table, members, turn, here);
     assert(made.len() == n);
-    assert forall|k: int| 0 <= k < n implies (#[trigger] f(k)) is Ok && is_said(
+    assert forall|k: int| 0 <= k < n implies (#[trigger] f(k)) is Ok && is_given(
         w.env,
         aggs[k],
         table,
@@ -1663,7 +1690,7 @@ proof fn lemma_aggregates(
     }
     lemma_each(n, f);
     let said = each(n, f)->Ok_0;
-    assert forall|k: int| 0 <= k < n implies is_said(
+    assert forall|k: int| 0 <= k < n implies is_given(
         w.env,
         aggs[k],
         table,
@@ -2114,6 +2141,7 @@ proof fn lemma_row_where_all(
     requires
         only.len() == aggs.len(),
         forall|k: int| 0 <= k < aggs.len() ==> (#[trigger] only[k]) is None,
+        forall|k: int| 0 <= k < aggs.len() ==> is_simple(#[trigger] aggs[k]),
         is_row_where(e, rows, names, aggs, values, only, of, t),
     ensures
         is_row_of(e, rows, names, aggs, values, of, t),
@@ -2121,7 +2149,7 @@ proof fn lemma_row_where_all(
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
         said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_said(
+            0 <= k < aggs.len() ==> is_given(
                 e,
                 aggs[k],
                 rows,
@@ -2141,6 +2169,7 @@ proof fn lemma_row_where_all(
         #[trigger] said[k],
     ) by {
         assert(only[k] is None);
+        assert(is_simple(aggs[k]));
     }
     assert(said.len() == aggs.len());
 }
