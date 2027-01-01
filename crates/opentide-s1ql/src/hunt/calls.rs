@@ -11,8 +11,8 @@ use super::context::{Cx, Kind, Lists, copy_of, parts_of};
 use super::kinds::{
     absent_says, aggregate_holds, choose_part, column_added, either_part, equals_part,
     is_text_part, kind_in, kind_of_part, kind_shape, listing, lists_in, nan_part, no_number_part,
-    null_part, number_part, numbers_of, of_nothing, parts_in, percent_part, sorted_first,
-    text_flag, texts_out, whole_named, window_put, windows_of, windows_ordered,
+    null_part, number_part, numbers_of, of_nothing, one_order, parts_in, percent_part, sorted_first,
+    text_flag, texts_out, whole_named, why_ordered, window_put, windows_of, windows_ordered,
 };
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;
@@ -442,24 +442,33 @@ impl Cx {
 
     /// The keys that order a table by a value: where it may be a number on one row and a text
     /// on another, first which of them come first. The reference calls comparing the two
-    /// undefined.
+    /// undefined, and says nothing of the `NaN` that stands for no number.
     #[verus_spec(r =>
         ensures
             r@.len() == 1 || r@.len() == 2,
             r@.last() == (value, descends),
             r@[0].1 == descends,
-            windows_ordered(windows_of(*self)) ==> (r@.len() == 1 <==> (kind_in(*self, value)
-                matches Some(kind) && kind != Kind::Mixed)),
+            windows_ordered(windows_of(*self)) ==> (r@.len() == 1 <==>
+                one_order(kind_in(*self, value))),
             r@.len() == 2 ==> if parts_in(value) > 100 {
                 r@[0].0 == (Part { at: value.at, says: Says::Other(Form::Deep) })
             } else {
-                sorted_first(value, r@[0].0)
+                sorted_first(value, "order-of-nan"@, r@[0].0)
+                    || sorted_first(value, "order-of-texts"@, r@[0].0)
             },
+            r@.len() == 2 && parts_in(value) <= 100 && windows_ordered(windows_of(*self)) ==>
+                sorted_first(value, why_ordered(kind_in(*self, value)), r@[0].0),
     )]
     pub(super) fn sort_keys(&self, value: Part, descends: bool) -> Vec<(Part, bool)> {
-        if !matches!(self.kind(&value), None | Some(Kind::Mixed)) {
+        let kind = self.kind(&value);
+        if !matches!(kind, None | Some(Kind::Mixed | Kind::Number)) {
             return vec![(value, descends)];
         }
+        let why = if matches!(kind, Some(Kind::Number)) {
+            "order-of-nan"
+        } else {
+            "order-of-texts"
+        };
         let at = value.at;
         if parts_of(&value) > MOST_COPIED {
             let deep = put(at, Says::Other(Form::Deep));
@@ -473,12 +482,12 @@ impl Cx {
         let absent = put(at, Self::absent(at, left, null));
         let other = choose(absent, no_number(at), number(at, "1"));
         let texts = choose(is_text(at, tested), number(at, "0"), other);
-        let first = either("order-of-texts", number(at, "0"), texts);
+        let first = either(why, number(at, "0"), texts);
         proof! {
             assert(cloned(value, asked));
             assert(cloned(value, shown));
             assert(absent_says(at, asked, nothing, absent.says));
-            assert(sorted_first(value, first));
+            assert(sorted_first(value, why@, first));
         }
         vec![(first, descends), (value, descends)]
     }

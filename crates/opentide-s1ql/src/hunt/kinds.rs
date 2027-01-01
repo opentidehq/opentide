@@ -1076,12 +1076,27 @@ pub(super) open spec fn of_nothing(made: Part, at: ByteSpan, held: Part) -> bool
         == "window-of-nothing"@ && no_number_part(*nothing, at) && nan_part(*nan, at))
 }
 
-/// The key that a sort takes first for a value that may be a number or a text: two readings,
-/// 0 for all, or 0 for a text, 1 for another value and the null of `abs` for none.
+/// Whether the values of a kind are of one order, which the reference gives: numbers that are never
+/// `NaN`, texts, or none of them.
+pub(super) open spec fn one_order(kind: Option<Kind>) -> bool {
+    kind matches Some(kind) && kind != Kind::Mixed && kind != Kind::Number
+}
+
+/// What is open of the order of a value: where `NaN` stands among numbers, or where texts do.
+pub(super) open spec fn why_ordered(kind: Option<Kind>) -> Seq<char> {
+    if kind == Some(Kind::Number) {
+        "order-of-nan"@
+    } else {
+        "order-of-texts"@
+    }
+}
+
+/// The key that a sort takes first for a value that may be a number or a text, `NaN` being one: two
+/// readings, 0 for all, or 0 for a text, 1 for another value and the null of `abs` for none.
 #[verifier::prophetic]
-pub(super) open spec fn sorted_first(value: Part, first: Part) -> bool {
+pub(super) open spec fn sorted_first(value: Part, asks: Seq<char>, first: Part) -> bool {
     let at = value.at;
-    first.at == at && (first.says matches Says::Either(why, all, texts) && why@ == "order-of-texts"@
+    first.at == at && (first.says matches Says::Either(why, all, texts) && why@ == asks
         && number_part(*all, at, "0"@) && texts.at == at && (texts.says matches Says::Choose(
         text,
         zero,
