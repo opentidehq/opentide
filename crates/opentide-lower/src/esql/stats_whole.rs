@@ -54,6 +54,8 @@ use super::stats_made::{
     written_call, written_list,
 };
 #[cfg(verus_keep_ghost)]
+use super::stats_proof::ends::{ends, gives_one, lemma_ends_apart};
+#[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, has_keys,
     is_stats_node, key_ready, lemma_stats_table, name_of, reads_one, rows_cols, stats_cols,
@@ -372,6 +374,17 @@ proof fn lemma_wide_more(
     assert(wide_so(l, made, more, gives, places, owners));
 }
 
+/// Whether the column that an aggregate reads has the same type beside the keys, and that of
+/// a `FIRST` holds lists where it did.
+pub(super) open spec fn kept_beside(
+    cols: meaning::Columns,
+    beside: meaning::Columns,
+    c: Call,
+) -> bool {
+    &&& type_of(beside, c.args@[0]) == type_of(cols, c.args@[0])
+    &&& ends(c) ==> meaning::single(beside, c.args@[0]) == meaning::single(cols, c.args@[0])
+}
+
 /// Whether the columns that the aggregates read have the same types beside the keys.
 pub(super) open spec fn types_kept(
     cols: meaning::Columns,
@@ -379,10 +392,11 @@ pub(super) open spec fn types_kept(
     gives: Seq<Field>,
 ) -> bool {
     forall|i: int|
-        0 <= i < gives.len() && reads_one(call_in((#[trigger] gives[i]).value)) ==> type_of(
+        0 <= i < gives.len() && reads_one(call_in((#[trigger] gives[i]).value)) ==> kept_beside(
+            cols,
             beside,
-            call_in(gives[i].value).args@[0],
-        ) == type_of(cols, call_in(gives[i].value).args@[0])
+            call_in(gives[i].value),
+        )
 }
 
 /// The rows of a lowering are those of another with the same columns.
@@ -425,6 +439,9 @@ proof fn lemma_same_rows(a: Lower<'_>, b: Lower<'_>)
                     Some(v.term.formal()),
                 ) && #[trigger] gives_expr(rows, v, c.args@[0], stands);
             assert(of_rows(a, rows) == of_rows(b, rows));
+        }
+        if ends(c) {
+            super::stats_made::lemma_end_rows(a, b, of, c, stands);
         }
     }
 }
@@ -488,7 +505,7 @@ proof fn lemma_one_more(
             &&& at_place(start, made[n].formal(), r.term.formal(), f)
             &&& open ==> list_made(start, made[n + 1].formal(), f)
         }),
-        r.one == !super::stats_proof::gathers(c),
+        r.one == gives_one(cols_of(start.aggs->Some_0.env), c),
         r.ty == given_type(cols_of(start.aggs->Some_0.env), c),
 {
     lemma_same_rows(l2, start);
@@ -553,18 +570,19 @@ proof fn lemma_takes_dressed(l: Lower<'_>, of: Written, term: Written, placed: W
 proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: Field)
     requires
         agg_proved(f.value),
-        reads_one(call_in(f.value)) ==> type_of(beside, call_in(f.value).args@[0]) == type_of(
-            cols,
-            call_in(f.value).args@[0],
-        ),
+        reads_one(call_in(f.value)) ==> kept_beside(cols, beside, call_in(f.value)),
     ensures
-        super::stages::over_single(beside, f.value) == !super::stats_proof::gathers(
-            call_in(f.value),
-        ),
+        super::stages::over_single(beside, f.value) == gives_one(cols, call_in(f.value)),
         super::stages::over_type(beside, f.value) == given_type(cols, call_in(f.value)),
 {
+    hide(meaning::single);
+    lemma_ends_apart(call_in(f.value));
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
-        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values"];
+        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values" "first" "last"];
+    assert("first"@[0] == 'f' && "last"@[0] == 'l' && "median"@[0] == 'm' && "percentile"@[0] == 'p'
+        && "std_dev"@[0] == 's' && "variance"@[0] == 'v' && "weighted_avg"@[0] == 'w'
+        && "median_absolute_deviation"@[0] == 'm' && "count_distinct"@[0] == 'c' && "count"@[0]
+        == 'c' && "present"@[0] == 'p' && "absent"@[0] == 'a');
     assert("values"@[0] == 'v' && "values"@[2] == 'l' && "variance"@[2] == 'r');
     assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "sum"@[0] == 's'
         && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "median"@.len() == 6
@@ -1048,10 +1066,11 @@ proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>
         0 <= i < of.gives@.len(),
     ensures
         made_ready(l, of.gives@[i]),
-        reads_one(call_in(of.gives@[i].value)) ==> type_of(
+        reads_one(call_in(of.gives@[i].value)) ==> kept_beside(
+            cols,
             rows_cols(t, cols, of),
-            call_in(of.gives@[i].value).args@[0],
-        ) == type_of(cols, call_in(of.gives@[i].value).args@[0]),
+            call_in(of.gives@[i].value),
+        ),
 {
     assert(field_ready(t, cols, of, of.gives@[i]));
     let c = call_in(of.gives@[i].value);
@@ -1307,10 +1326,11 @@ proof fn lemma_after(start: Lower<'_>, beside: Lower<'_>, of: Stats, keys: Env, 
     assert forall|i: int| 0 <= i < of.gives@.len() implies made_ready(
         beside,
         #[trigger] of.gives@[i],
-    ) && (reads_one(call_in(of.gives@[i].value)) ==> type_of(
+    ) && (reads_one(call_in(of.gives@[i].value)) ==> kept_beside(
+        cols,
         kc,
-        call_in(of.gives@[i].value).args@[0],
-    ) == type_of(cols, call_in(of.gives@[i].value).args@[0])) by {
+        call_in(of.gives@[i].value),
+    )) by {
         lemma_ready_of(t, cols, of, beside, i);
     }
     assert(types_kept(cols, kc, of.gives@));
@@ -1502,7 +1522,10 @@ fn is_one_aggregate(of: &Expr) -> bool {
         Says::Call(call) => {
             matches!(call.kind, Kind::Aggregate)
                 && (call.args.len() <= 1
-                    || call.args.len() == 2 && call.name.as_str() == "count_distinct")
+                    || call.args.len() == 2
+                        && (call.name.as_str() == "count_distinct"
+                            || call.name.as_str() == "first"
+                            || call.name.as_str() == "last"))
         }
         _ => false,
     }

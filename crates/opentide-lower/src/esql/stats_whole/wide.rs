@@ -30,8 +30,9 @@ use super::super::stats_made::{
     is_open, lemma_call_reads, lemma_list_reads, lemma_written_reads, name_in, names_apart,
     open_id, takes_name, written_call, written_list,
 };
+use super::super::stats_proof::ends::gives_one;
 use super::super::stats_proof::{
-    agg_is, among, bared, call_in, estimates_ok, gathers, has_keys, key_values, keys_written,
+    agg_is, among, bared, call_in, estimates_ok, has_keys, key_values, keys_written,
     lemma_field_is, lemma_group_row, lemma_groups, lemma_key_no_list, lemma_ready_titled,
     lemma_table_said, only_of, order_name, orders_ok, row_said, rows_cols, stats_cols, stats_ready,
     stats_row_ok, stats_step, value_of,
@@ -152,7 +153,7 @@ pub(in crate::esql) open spec fn wide_said(
             g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
             put_all(Seq::empty(), titles(t, of.by@), g.values),
             one(said[place[i]]),
-        ) && (said[place[i]] is List ==> gathers(call_in(of.gives@[i].value)))
+        ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value)))
 }
 
 /// The groups of such a node, and what it gives for each.
@@ -371,7 +372,7 @@ proof fn lemma_wide_row(
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         key_row,
         one(said[place[i]]),
-    ) && (said[place[i]] is List ==> gathers(call_in(of.gives@[i].value))) by {
+    ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) by {
         let n = place[i];
         assert(is_of_field(t, cols, of, aggs, reads, onlys, i, n));
         assert(is_told(e, aggs[n], rows, counted(rows, g.rows, onlys[n]), reads[n], said[n]));
@@ -609,7 +610,7 @@ proof fn lemma_wide_mapped(
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         put_all(Seq::empty(), titles(t, of.by@), g.values),
         one(#[trigger] values[i]),
-    ) && (values[i] is List ==> gathers(call_in(of.gives@[i].value))) by {
+    ) && (values[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) by {
         lemma_one_twice(said[place[i]]);
         reveal_with_fuel(one, 1);
     }
