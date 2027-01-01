@@ -125,6 +125,14 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
             Err(what) => {
                 lacked.insert(lacks(&what));
             }
+            Ok(alerts) if case.known_difference.is_some() => {
+                // A run that fails is none: the difference is in the rows.
+                if alerts.is_empty() || differs(case, &alerts).is_ok() {
+                    wrong.push(format!(
+                        "{said}it is no known difference any more: take `known_difference` out"
+                    ));
+                }
+            }
             Ok(alerts) => match differs(case, &alerts) {
                 Ok(by_allowance) => needed |= by_allowance,
                 Err(what) => wrong.push(format!("{said}{what}")),
@@ -362,6 +370,21 @@ fn without_order(rows: &[Json], names: &[String]) -> Vec<Json> {
     rows
 }
 
+/// The rows with the fractions of these columns as they are shown, six digits after the
+/// point.
+fn as_shown(rows: &[Json], names: &[String]) -> Vec<Json> {
+    let mut rows = rows.to_vec();
+    for row in &mut rows {
+        for name in names {
+            if let Some(cell) = row.get_mut(name).filter(|cell| cell.is_f64()) {
+                let shown = format!("{:.6}", cell.as_f64().unwrap());
+                *cell = json!(shown.parse::<f64>().unwrap());
+            }
+        }
+    }
+    rows
+}
+
 /// How the alerts of a case's run differ from what it says, or else whether they
 /// are alike only by what the case is allowed: `last_digits`.
 fn differs(case: &Case, alerts: &[RaisedAlert]) -> Result<bool, String> {
@@ -401,6 +424,11 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Result<bool, String> {
     } else {
         let gives: Vec<Json> = rows.map(|row| columns(&row.row)).collect();
         let says = case.rows.as_deref().unwrap_or_default();
+        let shown = as_shown(&gives, &case.six_digits);
+        if !case.six_digits.is_empty() && shown == gives {
+            return Err("it needs no `six_digits` any more".to_owned());
+        }
+        let gives = shown;
         (
             without_order(&gives, &case.any_order),
             without_order(says, &case.any_order),

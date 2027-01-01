@@ -11,6 +11,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use std::collections::BTreeSet;
 
 use opentide_kql::CatalogRef;
@@ -119,7 +120,7 @@ pub(in crate::kql) open spec fn is_kept_so(
     &&& t.open == made.open
     &&& t.stored == Map::<Text, Text>::empty()
     &&& made.order@.len() == 0
-    &&& made.split@.len() == 0
+    &&& typed_split(made.split@)
     &&& made.copies.keeps_none()
     &&& forall|j: formal::Json| #[trigger] refers(j, made.plan@) ==> gives(j, named, q, t)
 }
@@ -1635,7 +1636,7 @@ pub(in crate::kql) proof fn lemma_table_named(
             && name != "main"@,
         refers(r.plan.formal(), name),
         r == (Table { plan: r.plan, split: r.split, ..was }),
-        was.split@.len() == 0 ==> r.split@.len() == 0,
+        typed_split(was.split@) ==> typed_split(r.split@),
         reads_alike(before, after),
     ensures
         walks_tabular(k, after, r, of),
@@ -1697,6 +1698,8 @@ pub(in crate::kql) proof fn lemma_let_table(
     ensures
         walks_let_table(k, after, r, one, of),
 {
+    // The names kept for a `union` are carried as they are.
+    hide(typed_split);
     assert forall|q: Asked, w: World|
         #![trigger knows(k, q), sees(q, w)]
         knows(k, q) && sees(q, w) && all_apart(k.s.named()) && q.lets.contains_key(
@@ -1741,7 +1744,7 @@ pub(in crate::kql) open spec fn is_made_of(made: Made, name: Text, of: Table) ->
     &&& known(made.columns@) == known(of.columns@)
     &&& made.open == of.open
     &&& of.order@.len() == 0 ==> made.order@.len() == 0
-    &&& of.split@.len() == 0 ==> made.split@.len() == 0
+    &&& typed_split(of.split@) ==> typed_split(made.split@)
     &&& of.copies.keeps_none() ==> made.copies.keeps_none()
 }
 
@@ -1797,7 +1800,7 @@ pub(in crate::kql) proof fn lemma_read_again(k: Kql, after: Kql, r: Table, one: 
 /// Whether a table has nothing that what is kept of it lacks.
 pub(in crate::kql) open spec fn reads_made(made: Made, r: Table) -> bool {
     &&& made.order@.len() == 0 ==> r.order@.len() == 0
-    &&& made.split@.len() == 0 ==> r.split@.len() == 0
+    &&& typed_split(made.split@) ==> typed_split(r.split@)
     &&& made.copies.keeps_none() ==> r.copies.keeps_none()
 }
 
@@ -1902,7 +1905,13 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
         },
-        Does::Summarize(..) => super::grouped::lemma_same_groups(q, was, before, stage),
+        Does::Summarize(aggs, keys) => {
+            if super::grouped::tells_groups(keys@, aggs@) {
+                super::grouped::lemma_same_groups(q, was, before, stage);
+            } else {
+                super::picked::lemma_same_picked(q, was, before, stage);
+            }
+        },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
         _ => lemma_same_others(q, was, before, stage),
     }

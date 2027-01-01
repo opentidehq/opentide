@@ -10,19 +10,23 @@
 //!
 //! Verus: pending #5245
 
+mod added;
 mod aggregate;
 mod among;
 mod array;
 mod arrays;
+mod asked_row;
 mod asks;
 mod branch;
 mod buckets;
 mod call;
 mod captures;
+mod chooses;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
 mod correlate;
+mod counted;
 mod edits;
 mod elements;
 mod expr;
@@ -36,6 +40,7 @@ mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
 mod holding;
+mod included;
 mod join;
 mod json;
 mod keyed_test;

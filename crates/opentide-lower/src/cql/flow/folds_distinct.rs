@@ -105,7 +105,7 @@ pub proof fn lemma_none_counted(q: Stated, of: Option<Text>)
 }
 
 /// Of texts, the ones "without repeats" are each text once.
-proof fn lemma_different_texts(items: Seq<Value>)
+pub proof fn lemma_different_texts(items: Seq<Value>)
     requires
         forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] is Str,
     ensures
@@ -213,9 +213,9 @@ proof fn lemma_distinct_listing(items: Seq<Value>, read: Events, f: Text)
     assert(listing(d, held_in(read, f)));
 }
 
-/// The text of a field of each row that the aggregate reads, and the events that the said
+/// The texts of a field of each row that the aggregate reads, and the events that the said
 /// value is of: the same rows, each in an order of its own.
-proof fn lemma_distinct_of_rows(
+pub proof fn lemma_texts_of_rows(
     g: Ground,
     s: Shape,
     rows: Table,
@@ -232,10 +232,14 @@ proof fn lemma_distinct_of_rows(
         forall|row: Record| #[trigger]
             value(row) == text_said(name)(asked(g, s.query, s.cols, row)),
     ensures
-        exists|d: Seq<Text>| #[trigger]
-            listing(d, held_in(arranged(events(g, s, rows), told), name)) && d.len() == different(
-                present(read_in(rows, value, taken)),
-            ).len(),
+        forall|i: int|
+            0 <= i < present(read_in(rows, value, taken)).len() ==> #[trigger] present(
+                read_in(rows, value, taken),
+            )[i] is Str,
+        forall|t: Text| #[trigger]
+            held(arranged(events(g, s, rows), told), name, t) <==> present(
+                read_in(rows, value, taken),
+            ).contains(Value::Str(t)),
 {
     let n = rows.len();
     let read = arranged(events(g, s, rows), told);
@@ -291,7 +295,37 @@ proof fn lemma_distinct_of_rows(
             assert(there(read[j](name)) && text_of(read[j](name)) == t);
         }
     }
-    lemma_distinct_listing(items, read, name);
+}
+
+/// So many texts are "different" among them as some listing of the field's texts is long.
+proof fn lemma_distinct_of_rows(
+    g: Ground,
+    s: Shape,
+    rows: Table,
+    name: Text,
+    value: spec_fn(Record) -> Value,
+    taken: Seq<int>,
+    told: Seq<int>,
+)
+    requires
+        name.len() > 0,
+        is_order(taken, rows.len()),
+        is_order(told, rows.len()),
+        forall|i: int| 0 <= i < rows.len() ==> fit(g, s, (#[trigger] rows[i]).row),
+        forall|row: Record| #[trigger]
+            value(row) == text_said(name)(asked(g, s.query, s.cols, row)),
+    ensures
+        exists|d: Seq<Text>| #[trigger]
+            listing(d, held_in(arranged(events(g, s, rows), told), name)) && d.len() == different(
+                present(read_in(rows, value, taken)),
+            ).len(),
+{
+    lemma_texts_of_rows(g, s, rows, name, value, taken, told);
+    lemma_distinct_listing(
+        present(read_in(rows, value, taken)),
+        arranged(events(g, s, rows), told),
+        name,
+    );
 }
 
 /// What the aggregate of `count(f, distinct=true)` is read as.
