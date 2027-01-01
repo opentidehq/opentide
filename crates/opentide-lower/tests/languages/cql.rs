@@ -430,6 +430,17 @@ fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
     );
 }
 
+/// Where `match()` takes several rows of a key, the events it makes hold the same
+/// keys, so the box that gives them their rows may answer each differently.
+#[test]
+fn the_rows_match_takes_of_a_repeated_key_may_differ() {
+    let one = module("match(file=\"a.csv\", field=u, include=r)");
+    assert!(one.contains(r#""same_answer":"always""#), "{one}");
+    let several = module("match(file=\"a.csv\", field=u, include=r, nrows=2)");
+    assert!(several.contains(r#""box":"match row""#), "{several}");
+    assert!(!several.contains("same_answer"), "{several}");
+}
+
 /// A filter or a value that no page gives a meaning is a box of the event and of its
 /// own text, so it has one answer for an event and no value where it fails.
 #[test]
