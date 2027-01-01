@@ -2562,16 +2562,11 @@ proof fn lemma_stats(
         stage_said(was, from, me, to, of, first),
 {
     hide(reached);
-    hide(super::beside_rows::beside_cols);
-    hide(super::laid::stats_layout);
-    hide(grouped_cols);
-    hide(super::table::runs_by);
     hide(given);
     hide(told_stage);
     hide(super::staged::runs_for);
     hide(super::laid::laid);
     hide(turns_known);
-    hide(is_grouped);
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
