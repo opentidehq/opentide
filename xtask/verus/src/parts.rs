@@ -58,19 +58,31 @@ pub fn count(pin: &Pin, krate: &str) -> usize {
 }
 
 /// The top-level modules `lib_rs` declares, in its order: `mod x;` and `mod x { .. }` that are not
-/// for tests only.
+/// for tests only, in a `verus!` block or not.
 pub fn declared(lib_rs: &str) -> Result<Vec<String>> {
+    use verus_syn::Item;
     let file = verus_syn::parse_file(lib_rs).map_err(|error| anyhow::anyhow!("{error}"))?;
-    Ok(file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            verus_syn::Item::Mod(module) if !crate::functions::test_only(&module.attrs) => {
-                Some(module.ident.to_string())
+    let mut names = Vec::new();
+    for item in &file.items {
+        let block = match item {
+            Item::Macro(item) if item.mac.path.is_ident("verus") => block_of(item)?.items,
+            _ => Vec::new(),
+        };
+        for item in std::iter::once(item).chain(&block) {
+            if let Item::Mod(module) = item
+                && !crate::functions::test_only(&module.attrs)
+            {
+                names.push(module.ident.to_string());
             }
-            _ => None,
-        })
-        .collect())
+        }
+    }
+    Ok(names)
+}
+
+/// What a `verus!` block holds.
+fn block_of(item: &verus_syn::ItemMacro) -> Result<verus_syn::File> {
+    verus_syn::parse2(item.mac.tokens.clone())
+        .map_err(|error| anyhow::anyhow!("a `verus!` block: {error}"))
 }
 
 /// The modules of a crate that hold a proof.
@@ -153,7 +165,7 @@ fn inline_of(
     verus: bool,
     found: &mut Vec<String>,
 ) -> Result<bool> {
-    use verus_syn::{Item, parse2};
+    use verus_syn::Item;
     let mut holds = false;
     for item in items {
         match item {
@@ -171,9 +183,7 @@ fn inline_of(
                 }
             }
             Item::Macro(item) if item.mac.path.is_ident("verus") => {
-                let block: verus_syn::File = parse2(item.mac.tokens.clone())
-                    .map_err(|error| anyhow::anyhow!("a `verus!` block: {error}"))?;
-                inline_of(&block.items, above, true, found)?;
+                inline_of(&block_of(item)?.items, above, true, found)?;
                 holds = true;
             }
             Item::Use(_) => {}
@@ -403,6 +413,9 @@ mod tests {
                    #[cfg(verus_keep_ghost)]\npub mod c;\npub mod d { pub fn f() {} }\n\
                    use std::fmt;\nfn g() {}\n";
         assert_eq!(declared(lib).unwrap(), ["a", "b", "c", "d"]);
+        let block =
+            "verus! {\nmod sane { proof fn a() {} }\n#[cfg(test)]\nmod tests { }\n}\nmod a;\n";
+        assert_eq!(declared(block).unwrap(), ["sane", "a"]);
         assert!(declared("pub mod {").is_err());
     }
 
