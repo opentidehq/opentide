@@ -1042,6 +1042,30 @@ fn has_a_glob(of: &str) -> bool {
     false
 }
 
+/// Whether every character of a component is a `*`.
+#[verus_spec(r =>
+    ensures
+        r == globbed::all_stars(of@),
+)]
+fn is_stars(of: &str) -> bool {
+    let all = letters(of);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == of@,
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] all@[k] == '*',
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if all[i] != '*' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// The paths under `prefix` as `pmatch` has them: its components are the first
 /// of the path's, and empty ones do not count. `None` for a prefix that is not
 /// rewritten.
@@ -1084,7 +1108,11 @@ pub(super) fn under(prefix: &str) -> Option<String> {
             made.append("/+");
         }
         proof_decl! { let ghost slashed = made@; }
-        let written = if has_a_glob(&all[i]) {
+        let written = if is_stars(&all[i]) {
+            // A component that is there has a byte.
+            made.append("[^/]+");
+            Some(())
+        } else if has_a_glob(&all[i]) {
             glob(&all[i], false, true, &mut made)
         } else {
             escaped(&all[i], &mut made);
@@ -1740,6 +1768,12 @@ mod tests {
             assert_eq!(of_glob(written, true), of_glob(written, false), "{written}");
             assert!(of_glob(written, true).is_some(), "{written}");
         }
+    }
+
+    #[test]
+    fn a_component_of_stars_takes_a_component_that_is_there() {
+        assert_eq!(under("/tmp/*").as_deref(), Some("/*tmp/+[^/]+(/.*)?"));
+        assert_eq!(under("/**/x").as_deref(), Some("/*[^/]+/+x(/.*)?"));
     }
 
     #[test]

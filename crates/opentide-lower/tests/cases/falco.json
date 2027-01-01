@@ -4867,6 +4867,38 @@
   ]
  },
  {
+  "name": "pmatch of a star asks for a component that is there",
+  "query": "fd.name pmatch (\"/tmp/*\")",
+  "covers": [
+   "operator::pmatch"
+  ],
+  "says": "hand",
+  "source": "pmatch compares the components of the two paths, of which none is empty: /tmp/ has one, and /tmp/* asks for two",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/tmp/a"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/tmp/"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "fd.name": "/tmp"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "pmatch ? is a byte",
   "query": "fd.name pmatch (\"/e/?\")",
   "covers": [

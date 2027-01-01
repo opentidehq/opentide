@@ -404,9 +404,17 @@ pub open spec fn glob_regex(pattern: Text, folds: bool) -> Option<Text> {
     glob_text(pattern, folds, false)
 }
 
-/// A component of a path as it is written.
+/// Whether every character is a `*`.
+pub open spec fn all_stars(of: Text) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] == '*'
+}
+
+/// A component of a path as it is written. No component of a path is empty, so
+/// one of stars alone takes a byte at the least.
 pub open spec fn component_text(of: Text) -> Option<Text> {
-    if is_globbed(of) {
+    if all_stars(of) {
+        Some("[^/]+"@)
+    } else if is_globbed(of) {
         glob_text(of, false, true)
     } else {
         Some(escaped(of))
