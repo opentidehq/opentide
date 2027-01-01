@@ -414,17 +414,25 @@ pub open spec fn read_as_texts(s: Hunted, text: bool) -> bool {
     !text && second(s, "lookup-key-type"@)
 }
 
+/// Whether a value is a list that has nothing in it. Nothing is equal to one: no page says what
+/// a field of no values matches, and it is not the null that matches a null.
+pub open spec fn is_empty(v: Value) -> bool {
+    v == Value::List(Seq::empty())
+}
+
 /// Whether a value of the row equals one of the table: "a null matching a null".
 pub open spec fn same_key(s: Hunted, text: bool, event: Value, table: Value) -> bool {
     if read_as_texts(s, text) {
         key(printed(s, event)) == key(printed(s, table))
     } else {
-        key(event) == key(table)
+        key(event) == key(table) && !is_empty(event)
     }
 }
 
 /// Whether a text has a pattern: "`%` = zero or more characters, `_` = exactly one" (the
-/// reference). "A `%` or `_` in the event value is matched literally."
+/// reference). "A `%` or `_` in the event value is matched literally." The page names no
+/// character that takes their meaning from them: a `\` of the pattern is the character, as in
+/// `C:\Users\%`.
 pub open spec fn like(pattern: Text, text: Text) -> bool
     decreases pattern.len() + text.len(),
 {
@@ -440,13 +448,9 @@ pub open spec fn like(pattern: Text, text: Text) -> bool
     }
 }
 
-/// `=:wildcard`: "patterns are read only from the data-table value". A null matches a null.
+/// `=:wildcard`: "patterns are read only from the data-table value".
 pub open spec fn has_pattern(event: Value, table: Value) -> bool {
-    if event is Missing && table is Missing {
-        true
-    } else {
-        event matches Value::Str(text) && (table matches Value::Str(pattern) && like(pattern, text))
-    }
+    event matches Value::Str(text) && (table matches Value::Str(pattern) && like(pattern, text))
 }
 
 /// Whether a row of the table matches one key, whose value on the row at hand is `event`, and is
@@ -455,7 +459,8 @@ pub open spec fn has_pattern(event: Value, table: Value) -> bool {
 /// `=:anycase` is "exact case-insensitive" (the reference), by the folding that comparisons
 /// ignore case with. "No page says whether a =:wildcard key of a lookup ignores letter case":
 /// the second of the two is that it does, of the letters of ASCII. `=:cidr` is "subnet
-/// membership", and "an event value that is not an IP gives a null match".
+/// membership", and "an event value that is not an IP gives a null match": so does one of several
+/// values. What has no text at all, as a list has none, matches no text, not even a null.
 pub open spec fn key_matches(
     s: Hunted,
     how: How,
@@ -472,8 +477,10 @@ pub open spec fn key_matches(
     };
     match how {
         How::Exact => same_key(s, text, a, b),
-        How::Anycase => key(folded(case, x)) == key(folded(case, y)),
-        How::Wildcard => if second(s, "wildcard-key-case"@) {
+        How::Anycase => (a is Missing && b is Missing) || (!(x is Missing) && !is_empty(x) && key(
+            folded(case, x),
+        ) == key(folded(case, y))),
+        How::Wildcard => (a is Missing && b is Missing) || if second(s, "wildcard-key-case"@) {
             has_pattern(folded(Case::Ascii, x), folded(Case::Ascii, y))
         } else {
             has_pattern(x, y)
@@ -543,7 +550,7 @@ pub open spec fn takes(
 
 /// Whether the row of this number of the table is the one that a row of the query takes.
 pub open spec fn taken_row(s: Hunted, of: Lookup, row: Record, found: Seq<Value>, j: int) -> bool {
-    let table = (s.env.references)(of.table@);
+    let table = (s.env.references)(of.table@).map_values(|row: Record| stored(row));
     let last = choose|i: int| #[trigger] last_range(of.by@, i);
     takes(
         |m: int| row_matches(s, of.by@, row, found, table[m]),
@@ -593,7 +600,7 @@ pub open spec fn enriched(
     before: Record,
     after: Record,
 ) -> bool {
-    let table = (s.env.references)(of.table@);
+    let table = (s.env.references)(of.table@).map_values(|row: Record| stored(row));
     ||| exists|j: int| #[trigger]
         taken_row(s, of, before, found, j) && taken_from(of.taken@, Some(table[j]), before, after)
     ||| (forall|j: int|
