@@ -37,7 +37,7 @@ use super::lines::assigned;
 #[cfg(verus_keep_ghost)]
 use super::marked::{definitions_told, names_in};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::conditions::{forces, stands_for};
+use super::meaning::stages::conditions::{forces, holds_without, stands_for};
 use super::named::Named;
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
@@ -1545,12 +1545,15 @@ pub(super) open spec fn plain_leaf(part: Part) -> bool {
 
 /// A plain leaf forces a variable, as the meaning says it (`conditions::forces`), just where
 /// [`part_of`] gives a name that stands for the variable and says that the part does not hold
-/// without an event.
+/// without an event; it holds without one (`conditions::holds_without`), as `not` of it asks,
+/// just where `part_of` says that it does.
 pub(super) proof fn lemma_leaf_forces(query: Query, part: Part, var: Text)
     requires
         plain_leaf(part),
     ensures
         forces(query, part, var) <==> (of_part(part) matches Some((name, of_none)) && !of_none
+            && stands_for(query, name, var)),
+        holds_without(query, part, var) <==> (of_part(part) matches Some((name, of_none)) && of_none
             && stands_for(query, name, var)),
 {
 }
