@@ -58,6 +58,7 @@ mod lists;
 mod narrowed;
 mod parse;
 pub(in crate::kql) mod picked;
+mod printed;
 mod renamed;
 mod sources;
 mod summarize;

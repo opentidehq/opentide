@@ -168,6 +168,7 @@ pub(in crate::kql) open spec fn shape_bound(q: Asked, c: Call, n: nat, shift: na
                                 Some(ty) => ty,
                                 None => from,
                             },
+                            None,
                         )
                     },
                 )
@@ -244,7 +245,7 @@ pub(in crate::kql) open spec fn shape_prints(q: Asked, s: Source, n: nat) -> Tab
                     columns: set_column(
                         before.columns,
                         name@,
-                        type_of(on_row(q, before, Seq::empty()), e),
+                        type_of(super::super::outside(q), e),
                     ),
                     ..before
                 },
@@ -252,7 +253,7 @@ pub(in crate::kql) open spec fn shape_prints(q: Asked, s: Source, n: nat) -> Tab
                     columns: set_column(
                         before.columns,
                         "print_"@ + super::rows::number_text((n - 1) as nat),
-                        type_of(on_row(q, before, Seq::empty()), e),
+                        type_of(super::super::outside(q), e),
                     ),
                     ..before
                 },

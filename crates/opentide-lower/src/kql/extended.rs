@@ -18,7 +18,7 @@ use opentide_semantics::value::{Record, Text, Value, one, over, with};
 use vstd::prelude::*;
 
 use super::Kql;
-use super::frame::{covered, goes_on, had_room, known, means_term, walks_terms};
+use super::frame::{covered, goes_on, had_room, known, means_term, ready, walks_terms};
 use super::meaning::tables::named::{
     first_names, gives_many, item_row, items_at, items_of, made_at, made_names, made_rows,
     put_items, refuses_items,
@@ -844,13 +844,13 @@ pub(in crate::kql) proof fn lemma_all_mean(
     ensures
         goes_on(k, after),
         row1 == row0,
-        had_room(k, after) ==> all_mean(made, one, w, here, items),
+        ready(one, k, after) ==> all_mean(made, one, w, here, items),
 {
     let of = values_in(items);
     assert forall|m: int| 0 <= m < of.len() implies covered(one, #[trigger] of[m]) by {
         assert(of[m] == item_value(items[m]));
     }
-    if had_room(k, after) {
+    if ready(one, k, after) {
         assert forall|n: int| 0 <= n < made.len() implies means_term(
             #[trigger] made[n],
             one,

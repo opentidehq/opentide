@@ -317,6 +317,7 @@ proof fn lemma_values_mean(
     let one = on_row(q, t, row);
     let of = computed_values(x);
     lemma_fits(q, t, row);
+    super::frame::lemma_given_here(k.given@, t.given, q, one.row);
     assert(asked(k, row0, one));
     assert forall|m: int| 0 <= m < of.len() implies covered(one, #[trigger] of[m]) by {
         assert(x.lists@[m] == x.lists@[m]);
