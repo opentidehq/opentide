@@ -8,9 +8,9 @@ use super::super::super::tree::{Does, Expand, Gives, Item, Stage};
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::super::values::{by_box, converted, either, real_of};
+use super::super::values::{by_row, converted, type_name};
 #[cfg(verus_keep_ghost)]
-use super::super::{Asked, Tabled, kept_as, value};
+use super::super::{Asked, Tabled, kept_as, loose, value};
 #[cfg(verus_keep_ghost)]
 use super::named::{fresh, name_by};
 #[cfg(verus_keep_ghost)]
@@ -23,9 +23,9 @@ use super::shapes::set_columns;
 #[cfg(verus_keep_ghost)]
 use super::{after, count_of, on_row, step};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, just};
+use crate::told::outcomes::{Comes, in_order};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Stop};
+use opentide_semantics::env::{Fate, Stop, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, one, over};
 use vstd::prelude::*;
@@ -88,39 +88,23 @@ pub(in crate::kql) open spec fn as_it_is(el: Value) -> Comes {
     |f: Fate<Value>| f == Ok::<Value, Stop>(el) || f == Ok::<Value, Stop>(one(el))
 }
 
-/// What an element is as `to typeof(T)` asks: as it is where it is of the
-/// type, as measured null where it is a text, a `bool`, a list or a bag
-/// beside a number or a `timespan`, a whole number as a `real` or a `bool`;
-/// else KQL's, of which a module may also say a box ("`typeof(long)`").
-pub(in crate::kql) open spec fn typed_element(q: Asked, to: Type, el: Value) -> Comes {
-    let boxed = by_box(q, "typeof("@ + super::super::values::type_name(to) + ")"@, seq![just(el)]);
-    let numeric = to == Type::Long || to == Type::Int || to == Type::Real || to == Type::Bool || to
-        == Type::Span;
-    if to == Type::Dyn {
+/// What an element is as `to typeof(T)` asks, in a row that it stands in: with `dynamic` as it
+/// is, as a text what `tostring` makes of it, and as any other type what the profile's row of
+/// the type says, `typeof::long` and its like, which hold the measured answers: no conversion,
+/// for a text is no number, whatever it says.
+pub(in crate::kql) open spec fn typed_element(here: Asked, to: Type, el: Value) -> Comes {
+    if loose(to) {
         as_it_is(el)
-    } else if el is Missing {
-        just(el)
-    } else if match (to, el) {
-        (Type::Long, Value::Int(_)) => true,
-        (Type::Int, Value::Int(n)) => -0x8000_0000 <= n < 0x8000_0000,
-        (Type::Real, Value::Real(_)) => true,
-        (Type::Str, Value::Str(_)) => true,
-        (Type::Bool, Value::Bool(_)) => true,
-        (Type::Time, Value::Time(_)) => true,
-        (Type::Span, Value::Duration(_)) => true,
-        _ => false,
-    } {
-        just(el)
-    } else if numeric && (el is Str || el is List || el is Map || (el is Bool && to
-        != Type::Bool)) {
-        just(Value::Missing)
-    } else if to == Type::Real && el is Int {
-        just(real_of(el))
-    } else if to == Type::Bool && el is Int {
-        just(Value::Bool(el->Int_0 != 0))
+    } else if to == Type::Str {
+        converted(here, as_it_is(el), Type::Dyn, to)
     } else {
-        either(converted(q, just(el), Type::Dyn, to), boxed)
+        by_row(here, "conversion"@, "typeof::"@ + type_name(to), seq![as_it_is(el)])
     }
+}
+
+/// The same in some row of the table.
+pub(in crate::kql) open spec fn typed_somewhere(q: Asked, t: Tabled, to: Type, el: Value) -> Comes {
+    |f: Fate<Value>| exists|row: Record| #[trigger] typed_element(on_row(q, t, row), to, el)(f)
 }
 
 /// The most rows one row expands to: the longest list, cut at the limit.
@@ -205,48 +189,34 @@ pub(in crate::kql) open spec fn expansion(
                         Value::Missing
                     };
                     match x.lists@[k].1 {
-                        Some(to) => typed_element(q, to, el)(#[trigger] cs[k][j]),
+                        Some(to) => typed_somewhere(q, t, to, el)(#[trigger] cs[k][j]),
                         None => as_it_is(el)(cs[k][j]),
                     }
                 }
-        &&& match first_stop_of(cs, n) {
-            Some(stop) => g == Err::<Seq<Record>, Stop>(stop),
-            None => g == Ok::<Seq<Record>, Stop>(
-                Seq::new(many, |j: int| expanded_row(t, x, row, cs, j, n)),
-            ),
-        }
+        &&& g == each_row(many, rows_expanded(t, x, row, cs, n))
     }
 }
 
-/// The element with this number of the list before the `n`th.
-pub(in crate::kql) open spec fn at_of(cs: Seq<Seq<Fate<Value>>>, n: nat, j: int) -> Fate<Value> {
-    cs[n - 1][j]
+/// The elements at one place of the first `n` lists.
+pub(in crate::kql) open spec fn cells_at(cs: Seq<Seq<Fate<Value>>>, j: int, n: nat) -> Seq<
+    Fate<Value>,
+> {
+    Seq::new(n, |k: int| cs[k][j])
 }
 
-/// The first stop of some lists' elements.
-pub(in crate::kql) open spec fn first_stop_of(cs: Seq<Seq<Fate<Value>>>, n: nat) -> Option<Stop>
-    decreases n,
-{
-    if n == 0 || n > cs.len() {
-        None
-    } else {
-        match first_stop_of(cs, (n - 1) as nat) {
-            Some(stop) => Some(stop),
-            None => if exists|j: int|
-                0 <= j < cs[n - 1].len() && (#[trigger] at_of(cs, n, j)) is Err {
-                Some(
-                    at_of(
-                        cs,
-                        n,
-                        choose|j: int|
-                            0 <= j < cs[n - 1].len() && (#[trigger] at_of(cs, n, j)) is Err,
-                    )->Err_0,
-                )
-            } else {
-                None
-            },
+/// The row at each place, or the first stop among its elements.
+pub(in crate::kql) open spec fn rows_expanded(
+    t: Tabled,
+    x: Expand,
+    row: Record,
+    cs: Seq<Seq<Fate<Value>>>,
+    n: nat,
+) -> spec_fn(int) -> Fate<Seq<Record>> {
+    |j: int|
+        match in_order(cells_at(cs, j, n)) {
+            Err(stop) => Err(stop),
+            Ok(_) => Ok(seq![expanded_row(t, x, row, cs, j, n)]),
         }
-    }
 }
 
 /// The row with this number that a row expands to: its first `k` lists set, and its number.

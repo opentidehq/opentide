@@ -429,6 +429,7 @@ fn the_least_text_is_made_after_the_group() {
         "\"drop\":[\"agg::1\"]",
     ] {
         assert!(made.contains(part), "{part}: {made}");
+    }
 }
 
 /// `mv-expand` makes a row of each element of its lists, side by side, under the names that the
@@ -460,4 +461,21 @@ fn an_expand_of_a_copy_reads_what_it_is_a_copy_of() {
             "{made}"
         );
     }
+}
+
+/// An element that is asked as a type is made that after its row is there, by the profile's row
+/// of the type, and as any type it stays what it is.
+#[test]
+fn an_expand_makes_its_elements_the_types_that_are_asked() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(long), DeviceDetail to typeof(dynamic)",
+    );
+    let (_, after) = made
+        .split_once("\"maps\":\"entries\"")
+        .expect("an `expand`");
+    assert!(
+        after.contains("\"set\":[[\"ConditionalAccessPolicies\",{"),
+        "{made}"
+    );
+    assert!(!after.contains("[\"DeviceDetail\""), "{made}");
 }

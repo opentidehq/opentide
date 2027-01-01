@@ -384,7 +384,8 @@ impl Kql<'_> {
                     proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
                     return r;
                 };
-                let r = lists::spread(table, expand, pairs);
+                let then = lists::casts_of(self.s.followed(), expand, &pairs);
+                let r = lists::spread(table, expand, pairs, then);
                 proof! {
                     lemma_spread(*self, was, r, *expand, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);

@@ -27,6 +27,8 @@ mod arithmetic;
 mod beside;
 mod calling;
 mod calls;
+#[cfg(verus_keep_ghost)]
+mod cast;
 mod choosing;
 #[cfg(verus_keep_ghost)]
 mod chosen_values;
