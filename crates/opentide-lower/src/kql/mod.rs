@@ -37,6 +37,8 @@ mod applied_term;
 mod applied_where;
 mod arithmetic;
 #[cfg(verus_keep_ghost)]
+mod around;
+#[cfg(verus_keep_ghost)]
 mod beside;
 #[cfg(verus_keep_ghost)]
 mod called;

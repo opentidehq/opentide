@@ -29,9 +29,9 @@ use super::extended::{item_value, values_in};
 use super::frame::{asked, covered, goes_on, had_room, holds, known, walks_terms, walks_test};
 use super::meaning::tables::grouped::{
     aggregate_names, aggregate_type, aggregate_types, aggregates_of, boxed_aggregate, first_name,
-    first_type, gives_several, is_aggregate, key_types, keyed_plainly, keys_of, member, of_group,
-    one_name, percent_name, result_prefix, stop_of, summaries, summarized, summary_columns,
-    summary_names, types_given, with_types,
+    first_type, gives_several, is_aggregate, is_bare, key_types, keyed_plainly, keys_of, member,
+    of_group, one_name, percent_name, result_prefix, stop_of, summaries, summarized,
+    summary_columns, summary_names, types_given, with_types,
 };
 use super::meaning::tables::named::{argument_name, first_names, name_by};
 use super::meaning::tables::on_row;
@@ -534,11 +534,25 @@ pub(in crate::kql) open spec fn item_type(shape: Asked, it: Item) -> Type {
     result_type(said(item_value(it))->0.which, read_type(shape, item_value(it)))
 }
 
+/// A call that is covered is an aggregate's, with nothing around it.
+pub(in crate::kql) proof fn lemma_said_is_bare(e: Expr)
+    requires
+        said(e) is Some,
+    ensures
+        is_bare(e),
+{
+    if let Says::Call(c) = e.says {
+        let (which, tests) = which_of(c.name@)->0;
+        lemma_by_name(c, which, tests);
+    }
+}
+
 /// The types of an aggregate that gives one column.
 proof fn lemma_one_type(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr, c: Call)
     requires
         e.says == Says::Call(c),
         !gives_several(e),
+        is_bare(e),
     ensures
         types_given(q, t, keys, e) == seq![
             aggregate_type(c.name@, first_type(of_group(q, t, Seq::empty()), e)),
@@ -611,6 +625,7 @@ pub(in crate::kql) proof fn lemma_types_given(q: Asked, t: Tabled, keys: Seq<Ite
         let (which, tests) = which_of(c.name@)->0;
         let at = of_group(q, t, Seq::empty());
         lemma_by_name(c, which, tests);
+        lemma_said_is_bare(e);
         lemma_one_type(q, t, keys, e, c);
         assert(aggregate_type(c.name@, first_type(at, e)) == result_type(which, first_type(at, e)));
         lemma_first_type(q, t, e, Seq::empty());
