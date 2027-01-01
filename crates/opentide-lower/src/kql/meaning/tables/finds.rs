@@ -214,7 +214,7 @@ pub(in crate::kql) open spec fn called_rows(may: Rows, tag: Text, called: Option
 
 /// Whether the query, or who reads its rows, writes "`$table`".
 pub(in crate::kql) open spec fn tags(q: Asked) -> bool {
-    q.names.contains("$table"@)
+    q.names.contains("$$table"@)
 }
 
 /// The text of an expression that is a literal text and no more: what a
@@ -272,7 +272,7 @@ pub(in crate::kql) open spec fn alone_rows(
     |rows: Seq<Record>| row_by_row(rows.len(), alone_at(q, before, exact, s, rows))
 }
 
-/// Each row with something in the module's own column of this name.
+/// Each row with something in the column of this name.
 pub(in crate::kql) open spec fn each_noted(
     rows: Seq<Record>,
     own: Text,
@@ -284,8 +284,7 @@ pub(in crate::kql) open spec fn each_noted(
     )
 }
 
-/// The rows with something there: a column of one `$` is no part of a result, so nothing is
-/// claimed of it.
+/// The rows with something there: what it is, is not said.
 pub(in crate::kql) open spec fn noted_rows(own: Text) -> spec_fn(Seq<Record>) -> Rows {
     |rows: Seq<Record>|
         |f: Fate<Seq<Record>>| exists|vs: Seq<Value>| #[trigger] each_noted(rows, own, vs, f)
@@ -312,15 +311,15 @@ pub(in crate::kql) open spec fn searched(
                 },
                 None => before.may,
             };
-            let tagged = Tabled { columns: tag_first(before.columns, "$table"@), ..before };
-            if has_column(before.columns, "$table"@) {
+            let tagged = Tabled { columns: tag_first(before.columns, "$$table"@), ..before };
+            if has_column(before.columns, "$$table"@) {
                 with_rows(before, as_read(before.stored, found))
             } else if tags(q) {
-                with_rows(tagged, as_read(tagged.stored, called_rows(found, "$table"@, called)))
+                with_rows(tagged, as_read(tagged.stored, called_rows(found, "$$table"@, called)))
             } else {
                 Tabled {
                     untold: true,
-                    ..with_rows(tagged, as_read(tagged.stored, then(found, noted_rows("$table"@))))
+                    ..with_rows(tagged, as_read(tagged.stored, then(found, noted_rows("$$table"@))))
                 }
             }
         },
@@ -562,6 +561,13 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
             let leg = named_table(q, name);
             let tag = search_tag(sr);
             let called = search_name(sr.finds, name, (n - 1) as nat);
+            // As measured, a table that has a `$table` keeps it in a `search` (#6120).
+            let keeps = !sr.finds && found(leg.columns, tag) == Some(Type::Str);
+            let named = if keeps {
+                None
+            } else {
+                Some((tag, called))
+            };
             let all = shapes::shape_searched(q, s, sr.tables@.len());
             let asked = Tabled { columns: all.columns, open: all.open, stored: all.stored, ..leg };
             let kept = match sr.asks {
@@ -574,7 +580,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 stored: before.stored.union_prefer_right(leg.stored),
                 may: |f: Fate<Seq<Record>>|
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                        joined::both_rows(before.may, kept, a, b, f, Some((tag, called))),
+                        joined::both_rows(before.may, kept, a, b, f, named),
                 given: q.given,
                 untold: before.untold || leg.untold,
             }

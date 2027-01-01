@@ -508,6 +508,11 @@ proof fn lemma_own_word(what: Text, n: nat)
         == 'k'));
     assert(name[0] == what[0] && name[1] == what[1]);
     assert("$time"@[1] == 't' && "$table"@[1] == 't' && "$agg"@[1] == 'a' && "$value"@[1] == 'v');
+    reveal_strlit("$lookup");
+    assert("$lookup"@[1] == 'l');
+    if starts(name, "$lookup"@) {
+        assert(name.take("$lookup"@.len() as int)[1] == name[1]);
+    }
     if starts(name, "$table"@) {
         assert(name.take("$table"@.len() as int)[1] == name[1]);
     }

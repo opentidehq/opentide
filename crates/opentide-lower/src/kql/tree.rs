@@ -4,7 +4,9 @@
 //! It holds no answer about KQL: what is here is what the text says, with the
 //! parentheses gone, the chains of one connective in one list, and each name with
 //! the definition that `read` found for it. A name may still be a column: only the
-//! rows it is read in say so, and a column comes first.
+//! rows it is read in say so, and a column comes first. So each that may be one is written as a
+//! module has a column of it: one that begins with `$` has a second one before it. The name of
+//! a function, a member, a table of the workspace or an `as` is as the query writes it.
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -27,6 +29,9 @@ pub(super) struct Query {
     /// Every name the query writes, and `take`, `limit` and `scan` where it
     /// has those words.
     pub(super) names: BTreeSet<String>,
+    /// Those that an `mv-expand` or an `mv-apply` makes and that nothing reads before: they say
+    /// of no table that it has such a column.
+    pub(super) made: BTreeSet<String>,
     /// The queries before the last.
     pub(super) before: Vec<ByteSpan>,
     /// Every `let` and query parameter, those in functions too, each after the
@@ -591,8 +596,8 @@ pub(super) enum Does {
     Project(Vec<Item>),
     /// `project-away` and, where it says so, `project-keep`.
     Fewer(bool, Vec<Column>),
-    /// `project-reorder`.
-    Reorder,
+    /// `project-reorder`: the columns that come first, and the order that is written after each.
+    Reorder(Vec<Column>, Vec<Option<Ranks>>),
     /// `project-rename`: each new name with the old.
     Rename(Vec<(String, String)>),
     /// `count`, with the name of its column.
@@ -684,6 +689,16 @@ pub(super) enum Column {
     Named(String),
     /// By a pattern, whose `*` is any text.
     Like(String),
+}
+
+/// The order that `project-reorder` has the columns of a pattern in.
+#[derive(Clone, Copy)]
+#[verus_verify]
+pub(super) struct Ranks {
+    /// `desc`, and not `asc`.
+    pub(super) down: bool,
+    /// `granny-asc` and `granny-desc`: a run of digits is a number.
+    pub(super) numbers: bool,
 }
 
 /// What rows are sorted by.
