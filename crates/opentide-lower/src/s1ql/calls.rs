@@ -1258,39 +1258,19 @@ impl Lower<'_, '_> {
             return None;
         }
         proof! {
-            spelled!["abs" "ceil" "floor" "sqrt" "exp" "log" "pow" "least" "greatest" "length" "lower" "upper"];
+            spelled!["length" "lower" "upper"];
         }
         match f {
-            Function::Abs => of_count("abs", 1, args, terms),
-            Function::Ceiling => of_count("ceil", 1, args, terms),
-            Function::Floor => of_count("floor", 1, args, terms),
-            Function::Sqrt => of_count("sqrt", 1, args, terms),
-            Function::Exp => of_count("exp", 1, args, terms),
-            Function::Ln => of_count("log", 1, args, terms),
-            Function::Pow => of_count("pow", 2, args, terms),
-            Function::Log => logarithm(args, terms),
-            Function::Min if args.len() == 2 => {
-                let r = self.extreme("least", &terms[0], &terms[1], at);
-                proof! {
-                    assert forall|w: World, here: Scope, vs: Seq<Value>| #[trigger] all_worth(w, terms@, here, vs)
-                        implies worth(w, terms@[0], here, vs[0]) && worth(w, terms@[1], here, vs[1]) && vs =~= seq![vs[0], vs[1]] by {
-                        assert(worth(w, terms@[0], here, vs[0]));
-                        assert(worth(w, terms@[1], here, vs[1]));
-                    }
-                }
-                Some(r)
-            }
-            Function::Max if args.len() == 2 => {
-                let r = self.extreme("greatest", &terms[0], &terms[1], at);
-                proof! {
-                    assert forall|w: World, here: Scope, vs: Seq<Value>| #[trigger] all_worth(w, terms@, here, vs)
-                        implies worth(w, terms@[0], here, vs[0]) && worth(w, terms@[1], here, vs[1]) && vs =~= seq![vs[0], vs[1]] by {
-                        assert(worth(w, terms@[0], here, vs[0]));
-                        assert(worth(w, terms@[1], here, vs[1]));
-                    }
-                }
-                Some(r)
-            }
+            Function::Abs
+            | Function::Ceiling
+            | Function::Floor
+            | Function::Sqrt
+            | Function::Exp
+            | Function::Ln
+            | Function::Pow
+            | Function::Log => self.of_numbers(f, args, terms, at),
+            Function::Min if args.len() == 2 => self.of_numbers(f, args, terms, at),
+            Function::Max if args.len() == 2 => self.of_numbers(f, args, terms, at),
             Function::Len if args.len() == 1 => Some(self.counted("length", terms)),
             Function::Lower if args.len() == 1 => Some(self.mapped("lower", terms)),
             Function::Upper if args.len() == 1 => Some(self.mapped("upper", terms)),
@@ -1311,6 +1291,61 @@ impl Lower<'_, '_> {
                 Some(bin(time, width))
             }
             _ => self.of_array(f, args, terms, at),
+        }
+    }
+
+    /// A function that counts with its values, or takes the least or the greatest of two.
+    #[verus_spec(r =>
+        requires
+            terms.len() == args.len(),
+            f is Abs || f is Ceiling || f is Floor || f is Sqrt || f is Exp || f is Ln || f is Pow || f is Log
+                || ((f is Min || f is Max) && args.len() == 2),
+        ensures
+            forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
+                #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs), meaning::given(q, f, args@, vs, t)]
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                    ==> match (r, meaning::given(q, f, args@, vs, t)) {
+                        (Some(made), Some(v)) => worth(w, made, here, v),
+                        (None, None) => true,
+                        _ => false,
+                    },
+    )]
+    fn of_numbers(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
+        proof! {
+            spelled!["abs" "ceil" "floor" "sqrt" "exp" "log" "pow" "least" "greatest"];
+        }
+        match f {
+            Function::Abs => of_count("abs", 1, args, terms),
+            Function::Ceiling => of_count("ceil", 1, args, terms),
+            Function::Floor => of_count("floor", 1, args, terms),
+            Function::Sqrt => of_count("sqrt", 1, args, terms),
+            Function::Exp => of_count("exp", 1, args, terms),
+            Function::Ln => of_count("log", 1, args, terms),
+            Function::Pow => of_count("pow", 2, args, terms),
+            Function::Log => logarithm(args, terms),
+            Function::Min => {
+                let r = self.extreme("least", &terms[0], &terms[1], at);
+                proof! {
+                    assert forall|w: World, here: Scope, vs: Seq<Value>| #[trigger] all_worth(w, terms@, here, vs)
+                        implies worth(w, terms@[0], here, vs[0]) && worth(w, terms@[1], here, vs[1]) && vs =~= seq![vs[0], vs[1]] by {
+                        assert(worth(w, terms@[0], here, vs[0]));
+                        assert(worth(w, terms@[1], here, vs[1]));
+                    }
+                }
+                Some(r)
+            }
+            Function::Max => {
+                let r = self.extreme("greatest", &terms[0], &terms[1], at);
+                proof! {
+                    assert forall|w: World, here: Scope, vs: Seq<Value>| #[trigger] all_worth(w, terms@, here, vs)
+                        implies worth(w, terms@[0], here, vs[0]) && worth(w, terms@[1], here, vs[1]) && vs =~= seq![vs[0], vs[1]] by {
+                        assert(worth(w, terms@[0], here, vs[0]));
+                        assert(worth(w, terms@[1], here, vs[1]));
+                    }
+                }
+                Some(r)
+            }
+            _ => None,
         }
     }
 
