@@ -726,9 +726,9 @@ pub(super) open spec fn letterless(v: Value) -> bool {
 }
 
 /// What an equality, a pattern or `in` needs where `nocase` is written or it is in a
-/// search, whose setting may ignore case: no side is so deep that it is a box; and a side that has no letters is no text in the events either,
-/// nor in what the vendor answers for a duration, for a number that no page has or for
-/// arithmetic past our limits.
+/// search, whose setting may ignore case: no side is so deep that it is a box; and a side
+/// that has no letters is no text in the events either, nor in what the vendor answers for a
+/// duration, for a number that no page has or for arithmetic past our limits.
 pub(super) open spec fn letters_ready(
     l: Lowering,
     q: Asked,
