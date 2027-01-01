@@ -22,7 +22,11 @@ use super::conditions::{
 use super::expr::{lemma_still, only_told};
 use super::fields;
 #[cfg(verus_keep_ghost)]
+use super::fields::Source;
+#[cfg(verus_keep_ghost)]
 use super::fits::{grows, has_own, placeholder_input, proved_in, read_term};
+#[cfg(verus_keep_ghost)]
+use super::joins::events_at;
 #[cfg(verus_keep_ghost)]
 use super::keyed::{are_ids, keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
@@ -37,7 +41,8 @@ use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
 #[cfg(verus_keep_ghost)]
 use super::parts::values_of;
 use super::query::{
-    Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable, placeholder_names,
+    Blocks, Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
+    placeholder_names,
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::terms_of;
@@ -51,6 +56,27 @@ use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
+
+verus! {
+
+/// Whether `match` of a query says a tumbling or hopping window of some seconds.
+pub(super) open spec fn lowers_window(query: Query) -> bool {
+    query.matched@.len() > 0 && (query.matched@[0].window matches Some(asked) && (
+    asked.kind is Tumbling || asked.kind is Hop) && (asked.seconds matches Some(n) && n > 0))
+}
+
+/// Whether no input is the rows of a stage.
+pub(super) open spec fn no_stage(l: Lowering) -> bool {
+    forall|i: int| 0 <= i < l.inputs@.len() ==> !((#[trigger] l.inputs@[i]).source is Stage)
+}
+
+/// Whether some input is of events or detections, and none the rows of a stage.
+pub(super) open spec fn timed_unsplit(l: Lowering) -> bool {
+    &&& exists|i: int| #[trigger] events_at(l, i)
+    &&& no_stage(l)
+}
+
+} // verus!
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -195,6 +221,7 @@ impl Lowering<'_, '_> {
                 *old(self),
                 *final(self),
             ),
+            lowers_window(*parts) && timed_unsplit(*final(self)) ==> final(rest).window is Some,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -262,24 +289,54 @@ impl Lowering<'_, '_> {
     ///
     /// A window over rows that hold for an interval puts them in several blocks, which is not
     /// lowered: the entity graph's, and a stage's own windows unless each is inside one block.
+    #[verus_spec(r =>
+        ensures
+            timed_unsplit(*self) ==> r,
+    )]
+    fn keeps_windows(&self, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
+        let mut timed = false;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.inputs@.len(),
+                forall|k: int| 0 <= k < n && #[trigger] events_at(*self, k) ==> timed,
+            decreases self.inputs@.len() - n,
+        ))]
+        while n < self.inputs.len() {
+            if self.has_time(n) {
+                timed = true;
+            }
+            n += 1;
+        }
+        let mut split = false;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.inputs@.len(),
+                no_stage(*self) ==> !split,
+            decreases self.inputs@.len() - n,
+        ))]
+        while n < self.inputs.len() {
+            if let Some(blocks) = self.stage_window(&self.inputs[n]) {
+                proof! { assert(self.inputs@[n as int].source is Stage); }
+                if Self::splits(blocks, number, kind) {
+                    split = true;
+                }
+            }
+            n += 1;
+        }
+        timed && !split
+    }
+
+    /// Whether a window puts the rows of a stage with these blocks in several of its own.
     // unproved(pending #5246): it claims nothing
     #[verus_verify(external_body)]
-    fn keeps_windows(&self, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
-        let timed = (0..self.inputs.len()).any(|i| self.has_time(i));
-        let split = self
-            .inputs
-            .iter()
-            .any(|input| match self.stage_window(input) {
-                None => false,
-                Some(blocks) => {
-                    let inside = blocks
-                        .seconds()
-                        .zip(number)
-                        .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
-                    !(inside && kind == Some(&WindowKind::Tumbling))
-                }
-            });
-        timed && !split
+    fn splits(blocks: Blocks, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
+        let inside = blocks
+            .seconds()
+            .zip(number)
+            .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
+        !(inside && kind == Some(&WindowKind::Tumbling))
     }
 
     /// The box that a window is which is not lowered.

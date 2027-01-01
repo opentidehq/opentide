@@ -18,16 +18,19 @@
 //! are ones that `after::gives` allows (`yaral::allowed`), where no count (`#e`) stands in
 //! `condition`. That is asked of what the lowering made (`of.counted`), not of the query.
 //!
-//! What stays a premise is of two kinds. Of the code: that the window of `match` is lowered and is
-//! no box (`made.window`, by `Lowering::keeps_windows`; its kind and length are proved to be the
-//! query's), that a query without `match` does not group (`!made.grouped`, by
-//! `Lowering::aggregates`), neither of which is proved, that the lowering is a new one ([`is_new`]),
-//! that no thing of `match` is one for which the joined rows are tested (`whole::says_values`), that
-//! it takes no event for one that may be absent (`joins::all_there`) and keeps its set of those as
-//! the standard library does (`btree_set_inv`), that the filters of the zero values are the right
-//! ones (`ordinary::zeros_right`), and that the columns of the placeholders have a value on each
-//! row (`handing::is_put`). Of the world ([`is_fed`],
-//! `entire::group_reads`): what the source gives, how large it is, and the types of the fields.
+//! That the window of `match` is lowered and is no box is proved (`Lowering::keeps_windows`), for a
+//! tumbling or hopping window of some seconds.
+//!
+//! What stays a premise is of two kinds. Of the code: that the lowering's inputs have a time and
+//! none is a stage's rows (`clauses::timed_unsplit`: a query of one stage that reads events), that
+//! a query without `match` does not group (`!made.grouped`, by `Lowering::aggregates`), neither of
+//! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
+//! for which the joined rows are tested (`whole::says_values`), that it takes no event for one that
+//! may be absent (`joins::all_there`) and keeps its set of those as the standard library does
+//! (`btree_set_inv`), that the filters of the zero values are the right ones
+//! (`ordinary::zeros_right`), and that the columns of the placeholders have a value on each row
+//! (`handing::is_put`). Of the world ([`is_fed`], `entire::group_reads`): what the source gives,
+//! how large it is, and the types of the fields.
 //!
 //! What was one and is proved: no box for windows without events stands beside the groups of a
 //! rule that asks for an event (`exists::denies_none`, asked of tumbling windows alone), the columns of an input are of the
@@ -52,6 +55,7 @@ use super::allowed::{
 };
 use super::by_window::all_panes;
 use super::chosen::all_picks;
+use super::clauses::{lowers_window, timed_unsplit};
 use super::conditions::lines_covered;
 use super::entire::{
     all_alone, are_groups_of, are_rows_of, events_read, group_reads, joins_all_right, joins_right,
@@ -409,7 +413,6 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
 ) -> bool {
@@ -437,8 +440,13 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     )
     // The lowering, where its code is not proved.
     &&& all_there(made.last)
-    &&& btree_set_inv(&made.first.optional)
-    &&& made.window == Some(window)
+    &&& btree_set_inv(
+        &made.first.optional,
+    )
+    // A window of `match` that is tumbling or hopping, and inputs with a time and no stage.
+    &&& asked.kind is Tumbling || asked.kind is Hop
+    &&& asked.seconds matches Some(n) && n > 0
+    &&& timed_unsplit(made.first)
     &&& is_new(before)
     &&& !says_values(of.l, ctx.query)
     // The world.
@@ -457,7 +465,7 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
                 ctx,
                 w,
                 asked,
-                window,
+                made.window->0,
                 lines,
                 join,
             ) && within(at, f.s)
@@ -474,13 +482,12 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
     p: means::Plan,
 ) -> (r: (means::Plan, Scope, int))
     requires
-        is_asked(before, of, made, j, ctx, read, asked, window, w, at),
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
         says_plan(of.mid, p),
     ensures
         are_behind(j, of.mid, of.steps),
@@ -540,7 +547,8 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     assert(super::stood::plain_lines(ctx.query)) by {
         reveal(plain_query);
     }
-    lemma_asked_groups(before, of, made, j, ctx, read, asked, window, w, at);
+    lemma_asked_groups(before, of, made, j, ctx, read, asked, w, at);
+    let window = made.window->0;
     let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, ctx.query, read);
     let (f, g) = choose|f: Given, g: Grouped| #[trigger]
         is_grouped(g, f, ctx, w, at, of, made, steps, lines, join) && is_fed(
@@ -615,14 +623,14 @@ proof fn lemma_asked_groups<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
 )
     requires
-        is_asked(before, of, made, j, ctx, read, asked, window, w, at),
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
     ensures
         made.grouped,
+        made.window is Some,
         of.tail.len() == 0,
         made.window matches Some(w) && w.kind is Tumbling ==> asked.kind is Tumbling,
         super::whole::is_whole(of, j, Some(made.keys), made.window, made.outcomes, made.filters),
@@ -636,6 +644,7 @@ proof fn lemma_asked_groups<'a, 's, 'p>(
     hide(plain_lines);
     hide(joins_plainly);
     hide(super::whole::is_whole);
+    assert(lowers_window(ctx.query));
     lemma_groups(before, ctx.query, made.first, read);
     let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, ctx.query, read);
     assert(are_tied(of, made, ctx.query, steps, parts, lines, join));
@@ -653,13 +662,12 @@ pub(super) proof fn lemma_rule_gives<'a, 's, 'p>(
     ctx: Pages,
     read: Read<'p>,
     asked: Matched,
-    window: Window,
     w: World,
     at: Scope,
     p: means::Plan,
 ) -> (r: (means::Plan, Scope))
     requires
-        is_asked(before, of, made, j, ctx, read, asked, window, w, at),
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
         of.counted.len() == 0,
         plain_rule(ctx),
         aggregates_alone(ctx.query),
@@ -685,14 +693,14 @@ pub(super) proof fn lemma_rule_gives<'a, 's, 'p>(
     hide(in_turn);
     hide(are_steps);
     hide(are_behind);
-    lemma_asked_groups(before, of, made, j, ctx, read, asked, window, w, at);
+    lemma_asked_groups(before, of, made, j, ctx, read, asked, w, at);
     assert(are_steps(of.then, of.steps, false, of.tail, of.counted) && are_behind(
         j,
         of.mid,
         of.steps,
     ));
     lemma_no_steps(of, j, of.mid, of.steps);
-    let r = lemma_rule_rows(before, of, made, j, ctx, read, asked, window, w, at, p);
+    let r = lemma_rule_rows(before, of, made, j, ctx, read, asked, w, at, p);
     if table(w, r.0, r.1) is Ok {
         lemma_rows_allowed(made.last, ctx, r.2, w, at, table(w, p, at)->Ok_0);
     }

@@ -11,6 +11,7 @@ use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, WindowKind as
 use vstd::prelude::*;
 
 use super::Lowering;
+use super::clauses::{lowers_window, timed_unsplit};
 use super::expr::covered;
 use super::fields::{Input, Source};
 use super::fits::{grows, input_from, input_of, proved_in, widens};
@@ -546,6 +547,7 @@ pub(super) open spec fn groups_first(
     &&& rest.window matches Some(w) ==> query.matched@.len() > 0 && (
     query.matched@[0].window matches Some(asked) && asked.seconds == Some(w.seconds) && w.seconds
         > 0 && same_kind(w.kind, asked.kind))
+    &&& lowers_window(query) && timed_unsplit(after) ==> rest.window is Some
     &&& proved_in(before) && !before.rows && keys_covered(before, names) ==> grows(
         before,
         Lowering { rows: before.rows, ..after },
@@ -788,6 +790,7 @@ pub(super) proof fn lemma_groups(before: Lowering, query: Query, after: Lowering
             w.kind,
             asked.kind,
         )),
+        lowers_window(query) && timed_unsplit(after) ==> read.rest.window is Some,
 {
     hide(grows);
     hide(are_sorted);
