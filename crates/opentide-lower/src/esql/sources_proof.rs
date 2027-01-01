@@ -872,7 +872,7 @@ proof fn lemma_empty_tidy()
 }
 
 /// The columns of nothing are stored apart.
-proof fn lemma_empty_apart()
+pub(super) proof fn lemma_empty_apart()
     ensures
         apart(closed(Map::empty())),
 {

@@ -607,6 +607,40 @@ pub(super) open spec fn is_serial(series: bool, from: nat, steps: Seq<Step>, n: 
     &&& forall|k: int| from <= k < n ==> !((#[trigger] steps[k]).does is Stats)
 }
 
+/// Those tables of `may` that have the columns, and are of a `TS`, as the lowering `l` says. What
+/// comes before a command is said with it, so the columns between two commands are the
+/// lowering's own and not only some that stand for them.
+pub(super) open spec fn as_known(may: spec_fn(Flow) -> bool, l: Lower<'_>) -> spec_fn(
+    Flow,
+) -> bool {
+    |f: Flow| may(f) && f.cols == cols_of(l.env) && f.series == l.env.series
+}
+
+/// What a plan gives has the columns that it is said to have.
+proof fn lemma_as_known(
+    j: Json,
+    h: How,
+    l: Lower<'_>,
+    series: bool,
+    turns: Turns,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        l.env.series == series,
+        gives(j, h, cols_of(l.env), series, turned(turns, may)),
+    ensures
+        gives(j, h, cols_of(l.env), series, turned(turns, as_known(may, l))),
+{
+    super::sorted_proof::lemma_gives_weaker(
+        j,
+        h,
+        cols_of(l.env),
+        series,
+        turned(turns, may),
+        turned(turns, as_known(may, l)),
+    );
+}
+
 /// What comes of the first `n` commands, where `start` is what comes before command `from`.
 pub(super) open spec fn led_by(
     start: spec_fn(Flow) -> bool,
@@ -622,7 +656,7 @@ pub(super) open spec fn led_by(
         start
     } else {
         let (had, now) = (led_by(start, from, t, steps, been, (n - 1) as nat), been[n - 1]);
-        led(had, t, steps[n - 1], now.way)
+        led(as_known(had, now.l), t, steps[n - 1], now.way)
     }
 }
 
@@ -1386,7 +1420,8 @@ proof fn lemma_leads_on(
         let had = is_serial(start.series, from, steps, n as int);
         assert(serial == (had && !(step.does is Stats)));
         assert(gives(input, h, cols_of(before.env), had, turned(pipe.turns(), may)));
-        let led_to = led(may, t, step, way);
+        lemma_as_known(input, h, before, had, pipe.turns(), may);
+        let led_to = led(as_known(may, before), t, step, way);
         assert(led_to == led_by(begins(t, start, more), from, t, steps, more, (n + 1) as nat));
         let whole = turned(next.turns(), led_to);
         assert(gives(made, mid, cols_of(after.env), serial, whole));

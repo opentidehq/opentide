@@ -80,6 +80,8 @@ mod matched_proof;
 #[cfg(verus_keep_ghost)]
 mod meaning;
 #[cfg(verus_keep_ghost)]
+mod meant_proof;
+#[cfg(verus_keep_ghost)]
 mod metadata_proof;
 #[cfg(verus_keep_ghost)]
 mod named_proof;
