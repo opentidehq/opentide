@@ -1,7 +1,6 @@
 //! `join()`, `selfJoinFilter()`, `match()` and `defineTable()`.
 //!
 //! Verus: pending #5245
-
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
@@ -11,19 +10,11 @@ use crate::form::{
 };
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
-use crate::esql::value::stored;
-
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
-
-/// The rows of a subquery `join()` reads unless told.
-const SUBQUERY_ROWS: u32 = 100_000;
-
-/// The most that it may be told to read: "Minimum 1", "Maximum 200000".
-const MOST_SUBQUERY_ROWS: u32 = 200_000;
 
 /// The keys `selfJoin()` keeps unless told.
 const KEYS: u32 = 20_000;
@@ -119,120 +110,6 @@ impl Lowerer<'_> {
         flow
     }
 
-    /// `join()`, or `!join()`.
-    pub(super) fn join(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.joined(call, flow, at, None) {
-            self.box_call(call, flow, at);
-        }
-    }
-
-    /// Whether the join is one that is lowered.
-    pub(super) fn joined(
-        &mut self,
-        call: &Call,
-        flow: &mut Flow,
-        at: ByteSpan,
-        negated: Option<ByteSpan>,
-    ) -> bool {
-        if self.depth >= DEPTH / 4
-            || !call.only(&[
-                "query", "field", "key", "include", "mode", "max", "limit", "start", "end",
-            ])
-        {
-            return false;
-        }
-        let Some(source) = self.subquery_source(call) else {
-            return false;
-        };
-        let number = |parameter: &str, default: u32, most: u32| match call.get(parameter) {
-            None => Some(Limit::by(From::Default, default)),
-            Some(a) => count_up_to(&a.literal()?, most).map(Limit::stated),
-        };
-        let (Some(pipeline), Some(fields), Some(keys), Some(include), Some(max), Some(rows)) = (
-            call.get("query").and_then(subquery),
-            self.listed(call, "field"),
-            self.listed(call, "key"),
-            self.included(call),
-            number("max", 1, u32::MAX),
-            number("limit", SUBQUERY_ROWS, MOST_SUBQUERY_ROWS),
-        ) else {
-            return false;
-        };
-        let keys = if keys.is_empty() {
-            fields.clone()
-        } else {
-            keys
-        };
-        // A negated join keeps the events that find nothing, so the columns of
-        // `include` have no row to come from: the page's own example writes it,
-        // and what it asks is disregarded.
-        let include = if negated.is_some() {
-            Vec::new()
-        } else {
-            include
-        };
-        if fields.is_empty() || fields.len() != keys.len() {
-            return false;
-        }
-        let left = match call.literal("mode").as_deref() {
-            None if call.get("mode").is_none() => false,
-            Some("inner") => false,
-            Some("left") if negated.is_none() => true,
-            _ => return false,
-        };
-
-        let mut sub = self.inner(pipeline, source);
-        self.node(&mut sub, at, |plan| {
-            plan.keep(rows, Keys::None, Order::default())
-        });
-        let mut set = Vec::new();
-        let mut on = Vec::new();
-        let mut per = Vec::new();
-        for (i, (field, key)) in fields.iter().zip(&keys).enumerate() {
-            let column = format!("$k{i}");
-            set.push((column.clone(), self.text_key(key, &sub.cols, at)));
-            let main = self.text_key(field, &flow.cols, at);
-            on.push((main, self.at(Term::field(&column, None), at)));
-            per.push(self.at(Term::field(&column, None), at));
-        }
-        let mut columns = Vec::new();
-        for name in &include {
-            let (read, numeric) = self.read(name, &sub.cols, at);
-            let empty = self.at(Term::text(""), at);
-            let value = self.at(Term::call("coalesce", vec![read, empty]), at);
-            set.push((stored(name), value));
-            columns.push((name.clone(), numeric));
-        }
-        // A negated join is a `not` of the query: it is kept as one, over
-        // whether the left join found a row.
-        if negated.is_some() {
-            let hit = self.at(Term::constant(Constant::Bool(true)), at);
-            set.push(("$hit".to_owned(), hit));
-        }
-        self.closes(&sub.cols);
-        self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
-        let max = if negated.is_some() {
-            Limit::stated(1)
-        } else {
-            max
-        };
-        self.node(&mut sub, at, |plan| {
-            plan.keep(max, Keys::by(per, MissingKey::Drop), Order::default())
-        });
-        let left = left || negated.is_some();
-        self.join_to(flow, at, sub.plan, left, on, !columns.is_empty());
-        if let Some(written) = negated {
-            self.none_found(flow, at, call.at, written);
-        }
-        if left {
-            self.may_keep(&include, &flow.cols);
-        }
-        for (name, numeric) in columns {
-            flow.cols.set(&name, numeric);
-        }
-        true
-    }
-
     /// The join of the rows with a subquery's, on its keys.
     fn join_to(
         &mut self,
@@ -260,7 +137,7 @@ impl Lowerer<'_> {
         });
     }
 
-    /// `not` over whether a row was found: what `!join()` and `!match()` keep.
+    /// `not` over whether a row was found: what `!match()` keeps.
     fn none_found(&mut self, flow: &mut Flow, at: ByteSpan, call: ByteSpan, written: ByteSpan) {
         let not = self.no_hit(call, written);
         self.node(flow, at, |plan| plan.filter(not));

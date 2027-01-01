@@ -107,7 +107,7 @@ proof fn lemma_kept_on(may: May, g: Ground, after: Events)
 }
 
 /// Whether some of the names is this one.
-spec fn has_name(of: Seq<String>, name: Text) -> bool {
+pub(super) open spec fn has_name(of: Seq<String>, name: Text) -> bool {
     exists|k: int| 0 <= k < of.len() && (#[trigger] of[k])@ == name
 }
 
@@ -133,7 +133,6 @@ proof fn lemma_has_one_more(of: Seq<String>, k: int, name: Text)
 }
 
 } // verus!
-
 /// The pipeline that an argument writes in braces.
 #[verus_spec(r =>
     ensures
@@ -155,7 +154,7 @@ pub(super) fn in_braces(arg: &Arg) -> Option<&Pipeline> {
         forall|name: Text| #[trigger] has_name(r@, name) == has_name(names@, name),
         forall|a: int, b: int| 0 <= a < b < r@.len() ==> (#[trigger] r@[a])@ != (#[trigger] r@[b])@,
 )]
-fn each_name_once(names: Vec<String>) -> Vec<String> {
+pub(super) fn each_name_once(names: Vec<String>) -> Vec<String> {
     let mut once: Vec<String> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

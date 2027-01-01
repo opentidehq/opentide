@@ -503,7 +503,7 @@ pub(super) fn flat(written: &str) -> Option<String> {
         final(out)@ == old(out)@ + decimal(n as nat),
     decreases n,
 )]
-fn push_decimal(out: &mut String, n: u32) {
+pub(super) fn push_decimal(out: &mut String, n: u32) {
     proof! { reveal_with_fuel(decimal, 2); }
     if n >= 10 {
         push_decimal(out, n / 10);

@@ -135,6 +135,38 @@ fn a_subquery_reads_the_window_its_start_and_end_say() {
     assert_eq!(window(table), says(&ago("1d"), &end));
 }
 
+/// functions-join: "For events in the subquery that do not have one or more of the named
+/// include fields, the output will be the empty string", so an included column holds a
+/// text: a later stage reads it as one.
+#[test]
+fn an_included_column_is_not_taken_for_a_number() {
+    let query = "t=a | join(query={t=b | groupBy(u, function=count(as=n))}, field=u, include=[n]) \
+                 | groupBy(n)";
+    let module = placeless(query).unwrap_or_default().to_string();
+    assert!(
+        module.contains(r#""args":[{"field":"n"}],"call":"cast""#),
+        "{module}"
+    );
+}
+
+/// A negated join reads the rows of its subquery up to `limit`, as every join does.
+#[test]
+fn a_negated_join_reads_no_more_rows_than_its_limit() {
+    let module = placeless("t=a | !join(query={t=b}, field=u, limit=7)")
+        .unwrap_or_default()
+        .to_string();
+    assert!(module.contains(r#""n":7,"#), "{module}");
+}
+
+/// A `!join()` drops a mark that an earlier stage may have left before it looks for its own.
+#[test]
+fn a_negated_join_drops_an_earlier_mark() {
+    let module = placeless("t=a | !join(query={t=b}, field=u)")
+        .unwrap_or_default()
+        .to_string();
+    assert!(module.contains(r#""drop":["$hit"]"#), "{module}");
+}
+
 /// The stack of the browser's WASM module. A Windows or coverage build has
 /// larger frames, as `opentide-cql`'s depth tests say.
 #[cfg(not(any(coverage, windows)))]

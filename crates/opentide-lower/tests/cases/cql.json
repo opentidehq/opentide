@@ -25414,5 +25414,177 @@
   "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
   "events": [{"fields": {"k": "a", "x": true}}, {"fields": {"k": "b", "x": "true"}}, {"fields": {"k": "c", "x": 5}}, {"fields": {"k": "d", "x": false}}, {"fields": {"k": "e", "x": 1}}, {"fields": {"k": "f", "x": "0"}}],
   "rows": [{"k": "a"}, {"k": "b"}, {"k": "c", "y": "1970"}, {"k": "d"}, {"k": "e", "y": "1970"}, {"k": "f", "y": "1970"}]
+ },
+ {
+  "name": "join matches every one of two keys",
+  "query": "t=main | join(query={t=side}, field=[u, h], key=[user, host])",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "An event matches where each field holds the text of its key (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob",
+     "h": "a"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob",
+     "h": "b"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "eve",
+     "h": "a"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "user": "bob",
+     "host": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob",
+    "h": "a"
+   }
+  ]
+ },
+ {
+  "name": "join with max=2 gives an event once for each of two rows",
+  "query": "t=main | join(query={t=side}, field=u, include=[dept], max=2)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "max is how many rows of one key are taken (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob",
+    "dept": "it"
+   },
+   {
+    "t": "main",
+    "u": "bob",
+    "dept": "it"
+   }
+  ]
+ },
+ {
+  "name": "a left join keeps the @id of an event that finds no row",
+  "query": "t=main | join(query={t=side}, field=u, include=[@id], mode=left) | select([u, @id])",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "A left join keeps every event of the primary query as it is where nothing matches (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "eve"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "bob",
+    "@id": "c"
+   },
+   {
+    "u": "eve",
+    "@id": "b"
+   }
+  ]
+ },
+ {
+  "name": "one negated join after another takes no mark of the first",
+  "query": "t=main | !join(query={t=side}, field=u) | !join(query={t=other}, field=u)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "Each negated join keeps the events that its own subquery does not match (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "eve"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "ann"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "other",
+     "u": "eve"
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
  }
 ]

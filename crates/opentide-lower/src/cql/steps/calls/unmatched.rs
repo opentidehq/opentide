@@ -6,7 +6,6 @@
 //! matching", and the negated function "acts as a filter and does not perform any
 //! transformation" (functions-match). Every other form, a name that the query gives a table
 //! of its own, and rows in an order of their own, are left to `negated_entry`.
-
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
@@ -171,11 +170,21 @@ proof fn lemma_no_mark(row: Record)
 
 /// The node that takes the mark away leaves the events, and the rows without one.
 #[verifier::spinoff_prover]
-proof fn lemma_without_mark(j: formal::Json, input: formal::Json, names: Names, s: Shape, may: May)
+pub(super) proof fn lemma_without_mark(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+    keys: Seq<Text>,
+)
     requires
         flows(input, names, s, may),
         closed(may),
-        s.by == super::super::super::flow::ways::by_keys(Seq::empty(), false),
+        // The order heeds columns of the module's own, and not the mark.
+        heeds(s.by, keys),
+        forall|i: int| 0 <= i < keys.len() ==> own(#[trigger] keys[i]),
+        !keys.contains(hit()),
         forall|g: Ground, a: Record, b: Record|
             #![trigger (s.also)(g, a), (s.also)(g, b)]
             (s.also)(g, a) && (forall|c: Text|
@@ -193,7 +202,6 @@ proof fn lemma_without_mark(j: formal::Json, input: formal::Json, names: Names, 
 {
     let mine = seq![hit()];
     let fields = Seq::<Text>::empty();
-    let keys = Seq::<Text>::empty();
     let gone = mine;
     let does = unchanged();
     let t = unmarked(s);
@@ -209,7 +217,6 @@ proof fn lemma_without_mark(j: formal::Json, input: formal::Json, names: Names, 
             assert(super::super::super::flow::alike(was, without(was, fields)));
         }
     }
-    assert(heeds(s.by, keys));
     reveal_strlit("$hit");
     reveal_strlit("$time");
     reveal_strlit("$arrived");
@@ -480,7 +487,7 @@ pub(super) proof fn lemma_as_stage(
 }
 
 /// The fields that every row has are there in a row that differs in the mark alone.
-proof fn lemma_still_present(present: Set<Text>, a: Record, b: Record)
+pub(super) proof fn lemma_still_present(present: Set<Text>, a: Record, b: Record)
     requires
         super::super::super::all_there(present, a),
         forall|c: Text| c != hit() ==> value_at(b, c) == #[trigger] value_at(a, c),
@@ -676,7 +683,11 @@ proof fn lemma_lookup(
     assert(an_order(mid.by)) by {
         assert forall|g: Ground, a: Record, b: Record| #[trigger] (mid.by)(g, a, b) by {}
     }
-    lemma_without_mark(input, main, names, s, may);
+    assert(heeds(s.by, Seq::empty())) by {
+        super::super::super::flow::ways::lemma_by_keys(Seq::empty(), false);
+        assert(super::super::super::flow::ways::columns(Seq::empty()) =~= Seq::empty());
+    }
+    lemma_without_mark(input, main, names, s, may, Seq::empty());
     assert forall|g: Ground, events: super::super::super::stages::Events|
         (names.given)(g) implies #[trigger] gives_filtered(
         stage,
@@ -992,7 +1003,6 @@ pub(super) proof fn lemma_first_row(
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lowerer<'_> {
     /// The rows without a column under the name of the mark.
@@ -1007,7 +1017,7 @@ impl Lowerer<'_> {
             ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn without_mark(&self, of: Plan, at: ByteSpan) -> Plan {
+    pub(super) fn without_mark(&self, of: Plan, at: ByteSpan) -> Plan {
         proof_decl! { let ghost from = of.formal(); }
         let gone: Vec<String> = vec!["$hit".to_owned()];
         proof_decl! { let ghost dropped = gone@; }
