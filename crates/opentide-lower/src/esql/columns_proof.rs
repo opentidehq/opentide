@@ -28,7 +28,7 @@ use super::chained_proof::lemma_with_at;
 use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, read, stored};
 use super::sorted_proof::{
-    Turns, allowed, in_turn, sort_column, turn_values, turned, unsorted, ways,
+    Turns, allowed, in_turn, is_own, sort_column, turn_values, turned, unsorted, ways,
 };
 use super::staged::{How, gives, gives_so, is_read, singles, then};
 use super::stages::{
@@ -118,7 +118,7 @@ pub(super) open spec fn flat_row(row: Record) -> bool {
 pub(super) open spec fn apart(cols: Columns) -> bool {
     &&& forall|name: Text|
         cols.known.contains_key(name) ==> (#[trigger] cols.known[name]).stored == doubled(name)
-            || own(cols.known[name].stored) && !sort_column(cols.known[name].stored)
+            || own(cols.known[name].stored) && !is_own(cols.known[name].stored)
     &&& forall|a: Text, b: Text| #[trigger] stored(cols, a) == #[trigger] stored(cols, b) ==> a == b
 }
 
@@ -246,13 +246,17 @@ pub(super) open spec fn named_turns(by: Turns) -> bool {
     forall|k: int| 0 <= k < by.len() ==> sort_column((#[trigger] by[k]).0)
 }
 
-/// A column of a sort is the module's own.
+/// A column of a sort or of an aggregate is the module's own.
 pub(super) proof fn lemma_sort_own(s: Text)
     ensures
         sort_column(s) ==> own(s),
+        is_own(s) ==> own(s),
         forall|name: Text| #[trigger] doubled(name) == s ==> !own(s) && !sort_column(s),
 {
-    letters!["$sort."];
+    letters!["$sort." "$agg."];
+    if "$agg."@.is_prefix_of(s) {
+        assert(s[0] == "$agg."@[0] && s[1] == "$agg."@[1]);
+    }
     if sort_column(s) {
         assert(s[0] == "$sort."@[0] && s[1] == "$sort."@[1]);
     }
@@ -1406,15 +1410,15 @@ pub(super) proof fn lemma_stored_kinds(cols: Columns, name: Text)
         apart(cols),
     ensures
         stored(cols, name) == doubled(name) || own(stored(cols, name)),
-        !sort_column(stored(cols, name)),
-        !sort_column(doubled(name)),
+        !is_own(stored(cols, name)),
+        !is_own(doubled(name)),
         !own(doubled(name)),
 {
-    letters!["$time" "$sort."];
+    letters!["$time" "$sort." "$agg."];
     lemma_sort_own(stored(cols, name));
     lemma_sort_own(doubled(name));
-    if sort_column("$time"@) {
-        assert("$time"@[1] == "$sort."@[1]);
+    if is_own("$time"@) {
+        assert("$time"@[1] == "$sort."@[1] || "$time"@[1] == "$agg."@[1]);
     }
 }
 
