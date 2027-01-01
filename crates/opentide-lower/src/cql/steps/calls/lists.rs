@@ -55,7 +55,7 @@ use super::super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none};
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::folds_collect::says_texts;
+use super::super::super::flow::folds_collect::{put_together, says_texts};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::folds_count::says_all;
 #[cfg(verus_keep_ghost)]
@@ -512,7 +512,7 @@ pub(super) fn columns_of_item(item: &Arg) -> Option<Vec<Column>> {
             Worth::Sum(asked.1@),
         )),
 )]
-fn sum_asked(call: &Call) -> Option<(String, String)> {
+pub(super) fn sum_asked(call: &Call) -> Option<(String, String)> {
     proof! {
         reveal_strlit("field");
         reveal_strlit("as");
@@ -1774,8 +1774,8 @@ impl Lowerer<'_> {
                         c,
                         scratch@,
                         field,
-                        separator,
-                        COLLECTED_MOST as nat,
+                        |e: Env, v: Value| put_together(v, separator),
+                        |v: Value| true,
                     );
                     assert forall|j: int| 0 <= j < names.len() && (#[trigger] worths[j]) is Count implies counted_at.contains(j) by {
                         assert(columns@[j].of is Count);

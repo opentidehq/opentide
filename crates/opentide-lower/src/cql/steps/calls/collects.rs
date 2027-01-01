@@ -946,8 +946,8 @@ impl Lowerer<'_> {
                 0,
                 scratch@,
                 field@,
-                separator@,
-                COLLECTED_MOST as nat,
+                |e: Env, v: Value| put_together(v, separator@),
+                |v: Value| true,
             );
             let t = flow.shape(query);
             assert(t.cols == set_in(gathered(), field@, false));

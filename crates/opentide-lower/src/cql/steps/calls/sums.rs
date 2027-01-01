@@ -1,10 +1,20 @@
-//! `sum()` of one field in `groupBy()`: the aggregate that adds the casts of the values to
+//! `sum()` of one field, as a stage and in `groupBy()`: the aggregate that adds the casts of the values to
 //! reals under a scratch column, and the `map` that puts there what a sum of no number is.
 use opentide_core::ByteSpan;
+use opentide_cql::reading::Call;
 use vstd::prelude::*;
 
 use super::super::super::Columns;
+use super::super::super::Flow;
 use super::super::super::Lowerer;
+#[cfg(verus_keep_ghost)]
+use super::super::chain::staged;
+use super::super::folds::grouped_columns;
+#[cfg(verus_keep_ghost)]
+use super::super::folds::lemma_group_node;
+#[cfg(verus_keep_ghost)]
+use super::collects_all::{lemma_collected_folded, lemma_of_from_in, row_has, said_hold};
+use super::lists::{Column, Function, sum_asked};
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow;
 #[cfg(verus_keep_ghost)]
@@ -22,29 +32,72 @@ use crate::cql::flow::aggregates::members::says_in;
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::bridge::lemma_worth_there;
 #[cfg(verus_keep_ghost)]
+use crate::cql::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
 use crate::cql::flow::columns::lemma_columns_apart;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::columns::set_in;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::fit;
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds::Said;
 #[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds::{Holds, folded, lemma_folds_flows, read_from, row_event};
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds::{grouped_row, lemma_group_folds, on_none, row_of};
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_count::a_row_of_none;
+#[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds_extreme::lemma_settled_field;
 #[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_list::reads_as_column;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_list::{Worth, columns_named, gives_by, said_by};
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_list::{
+    headed, lemma_column_gives, lemma_list_row, none_rows, numeric, only_field, own_names, part,
+    stands, typed,
+};
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_noughts::lemma_grouped_columns;
+#[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds_noughts::set_names;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::folds_sum::nothing_sum;
 #[cfg(verus_keep_ghost)]
 use crate::cql::flow::folds_sum::{
     cast_real, lemma_in_sum, lemma_sum_shown, says_sum, says_summed, summed_shown,
 };
 #[cfg(verus_keep_ghost)]
+use crate::cql::flow::layouts::sets_in;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::sets::lemma_as_flows;
+#[cfg(verus_keep_ghost)]
 use crate::cql::flow::sort_reads::lemma_number_term;
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::sort_terms::{either_json, lemma_picks_open, picks, taken_of};
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow::ways::by_keys;
 #[cfg(verus_keep_ghost)]
 use crate::cql::lemma_plans_vendors;
 #[cfg(verus_keep_ghost)]
+use crate::cql::meaning::args_of;
+#[cfg(verus_keep_ghost)]
 use crate::cql::meaning::{Asked as Read, column_of, field};
 #[cfg(verus_keep_ghost)]
+use crate::cql::read::known_number;
+#[cfg(verus_keep_ghost)]
 use crate::cql::stages::Asked;
+#[cfg(verus_keep_ghost)]
+use crate::cql::stages::Event;
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::Events;
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::aggregates;
+#[cfg(verus_keep_ghost)]
+use crate::cql::stages::aggregates::numbers_of;
+#[cfg(verus_keep_ghost)]
+use crate::cql::stages::read::aggregates::{OneField, gathered, one_field_read};
 #[cfg(verus_keep_ghost)]
 use crate::cql::stages::read::aggregates::{Reading, alone, as_function};
 #[cfg(verus_keep_ghost)]
@@ -52,7 +105,9 @@ use crate::cql::stages::read::columns::rows_asked;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Constant, Op, Term};
+use crate::form::{Agg, Aggregate, Choice, Constant, Keys, Op, Plan, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
@@ -63,6 +118,7 @@ use crate::told::plans::{Ground, Names};
 #[cfg(verus_keep_ghost)]
 use crate::told::{second, worth};
 use crate::words::Kind as Cast;
+use crate::words::OnEmpty;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
@@ -352,6 +408,209 @@ proof fn lemma_summed_remade(
 
 #[verus_verify]
 impl Lowerer<'_> {
+    /// `sum()` of one field as a stage: a `group` of all rows that adds the casts of the
+    /// values under a scratch column, a `map` that puts there what a sum of no number is and
+    /// one that drops the column. Where the call is another, or the field holds a number, the
+    /// flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans()) && staged(*final(flow))
+                && (one_field_read(OneField::Sum, aggregates::sum_as(), args_of(*call), call.stray) matches Some(reading)
+                && final(flow).may() == flow::behind(old(flow).may(), alone(reading))
+                && final(flow).cols.layout() == sets_in(gathered(), reading.columns)),
+            !r ==> *final(flow) == *old(flow),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    pub(in crate::cql) fn sum_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        let Some((name, of)) = sum_asked(call) else {
+            return false;
+        };
+        let column = Column {
+            name: name.clone(),
+            of: Function::Sum(of.clone()),
+            at: call.at,
+        };
+        proof_decl! { let ghost one = column; }
+        let columns = vec![column];
+        proof! { assert(columns@[0] == one); }
+        if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
+            return false;
+        }
+        proof! {
+            assert(columns@[0].of matches Function::Sum(f) && f@ == of@);
+            assert(!known_number(flow.cols.layout(), of@));
+        }
+        let scratch = self.name("sum");
+        if scratch.is_empty() || scratch.as_str() == name.as_str() {
+            return false;
+        }
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (query, plans) = (self.query@, self.plans());
+            let ghost s = was.shape(query);
+            let ghost names = seq![name@];
+            let ghost under_names = seq![scratch@];
+            let ghost w = Worth::Sum(of@);
+            let ghost said: Seq<Said> = seq![says_summed(of@)];
+        }
+        proof_with! { Ghost(s) }
+        let aggregate = self.sum_aggregate(scratch.as_str(), of.as_str(), &flow.cols, call.at);
+        proof_decl! {
+            let ghost counted = aggregate.formal();
+        }
+        let why = self.open_value("empty_aggregate");
+        let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
+        let aggs = vec![aggregate];
+        proof_decl! {
+            let ghost listed = aggs@.map_values(|one: Aggregate| crate::form::Value::formal(one));
+            let ghost on = empty.formal();
+        }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        proof_decl! { let ghost under = input.formal(); }
+        let group = input.group(Keys::None, aggs, empty);
+        proof_decl! { let ghost node = group.formal(); }
+        proof! {
+            assert(Keys::<(String, Term)>::None.of() =~= Seq::empty());
+            assert(crate::made::each_pair(Seq::<(String, Term)>::empty())->List_0 =~= Seq::empty());
+            assert(listed =~= seq![counted]);
+            lemma_group_node(node, under, counted, on);
+        }
+        flow.plan = placed::plan(&self.s, group, at);
+        proof_decl! { let ghost placed_g = flow.plan.formal(); }
+        let term = self.sum_shown(scratch.as_str(), call.at);
+        let made = vec![(stored(name.as_str()), term)];
+        proof_decl! { let ghost set_g = made@; }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let mapped = input.map(made);
+        proof_decl! { let ghost mapped_g = mapped.formal(); }
+        let again = placed::plan(&self.s, mapped, at);
+        proof_decl! { let ghost again_g = again.formal(); }
+        let gone = vec![stored(scratch.as_str())];
+        proof_decl! { let ghost gone_g = gone@; }
+        let dropped = again.without(gone);
+        proof_decl! { let ghost dropped_g = dropped.formal(); }
+        flow.plan = placed::plan(&self.s, dropped, at);
+        self.closes(&flow.cols);
+        let mut cols = grouped_columns();
+        cols.set(name.as_str(), true);
+        flow.cols = cols;
+        flow.aggregated = true;
+        proof! {
+            let of_call = one_field_read(OneField::Sum, aggregates::sum_as(), args_of(*call), call.stray);
+            assert(of_call is Some);
+            let reading = of_call->Some_0;
+            assert(reads_as_column(reading, name@, w));
+            assert forall|q: Asked, before: Events, after: Events| #[trigger]
+                (reading.gives)(q, before, after) == gives_by(w, q, before, name@, after) by {}
+            reveal_strlit("cql:");
+            reveal_strlit("empty_aggregate");
+            reveal_strlit("cql:empty_aggregate");
+            assert("cql:"@ + "empty_aggregate"@ =~= "cql:empty_aggregate"@);
+            OnEmpty::Row.lemma_reads();
+            OnEmpty::None.lemma_reads();
+            lemma_picks_open::<OnEmpty>(why, OnEmpty::Row, OnEmpty::None);
+            assert forall|e: Env| #[trigger]
+                picks::<OnEmpty>(on, e, on_none(a_row_of_none()(e))) by {
+                assert(picks::<OnEmpty>(
+                    either_json(why, OnEmpty::Row.formal(), OnEmpty::None.formal()),
+                    e,
+                    taken_of(e, why.name(), OnEmpty::Row, OnEmpty::None),
+                ));
+            }
+            lemma_of_from_in(plans, s, counted, column_of(scratch@), said[0]);
+            let under_cols = columns_named(under_names);
+            assert(under_cols =~= seq![column_of(scratch@)]);
+            lemma_group_folds(
+                node,
+                under,
+                plans,
+                s,
+                was.said@,
+                seq![counted],
+                on,
+                a_row_of_none(),
+                under_cols,
+                said,
+            );
+            assert(under_names =~= names.update(0, scratch@));
+            assert(!names.contains(scratch@));
+            assert(column_of(scratch@) != column_of(name@)) by {
+                lemma_columns_apart(scratch@, name@);
+            }
+            assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+            let after = summed_row(name@, w);
+            assert(under_names.update(0, name@) =~= names);
+                        assert forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+                #![trigger said_hold(said, g.env, read, values), after(g, read, row)]
+                said_hold(said, g.env, read, values) && row_has(
+                    under_names.update(0, name@),
+                    values.update(0, summed_shown(g.env, values[0])),
+                    row,
+                ) implies after(g, read, row) by {
+                assert(said[0](g.env, read, values[0]));
+                lemma_sum_shown(of@, g.env, read, values[0]);
+                let v = summed_shown(g.env, values[0]);
+                assert(row_has(seq![name@], seq![v], row)) by {
+                    assert(under_names.update(0, name@) =~= seq![name@]);
+                    assert(values.update(0, v) =~= seq![v] || values.len() == 1);
+                    assert(values.len() == 1);
+                    assert(values.update(0, v) =~= seq![v]);
+                }
+                assert(said_by(w)(g.env, read, v));
+            }
+            lemma_collected_folded(
+                node,
+                placed_g,
+                mapped_g,
+                again_g,
+                dropped_g,
+                set_g,
+                gone_g,
+                plans,
+                s,
+                was.said@,
+                a_row_of_none(),
+                after,
+                under_names,
+                said,
+                0,
+                scratch@,
+                name@,
+                |e: Env, v: Value| summed_shown(e, v),
+                |v: Value| fine(v),
+            );
+            let t = flow.shape(query);
+            assert(t.cols == set_in(gathered(), name@, true));
+            assert(reading.columns =~= seq![(name@, true)]);
+            assert(typed(names, seq![w]) =~= reading.columns) by {
+                assert(numeric(w));
+                assert(names[0] == name@);
+            }
+            assert(sets_in(gathered(), reading.columns) == t.cols) by {
+                assert(reading.columns.drop_last() =~= Seq::empty());
+                reveal_with_fuel(sets_in, 2);
+            }
+            assert(flow.cols.kept().1 =~= Seq::empty());
+            assert(flow.cols.kept().0 =~= Set::empty());
+            assert forall|g: Ground, row: Record| #[trigger] (t.also)(g, row) by {
+                assert(flow.cols.kept().0.contains(name@) == false);
+            }
+            let behind = flow::behind(was.said@, alone(reading));
+            lemma_summed_alone_flows(dropped_g, plans, s, was.said@, t, reading, name@, w);
+            lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
+            flow.said@ = behind;
+            lemma_behind_closed(was.said@, alone(reading));
+            assert(flow.told(query, plans));
+            assert(staged(*flow));
+        }
+        true
+    }
+
     /// The aggregate of `sum()` of a field under `scratch`: it adds the real that each value
     /// casts to, and writes [`NOTHING`] where it read none. A value that is no number casts
     /// to nothing. A field that is known to hold a number is not asked this way: its whole
@@ -648,6 +907,97 @@ proof fn lemma_meets_nothing(
     if v == texts[0] {
         assert(crate::told::one_meets(e, own, op, case, v, texts));
     }
+}
+
+/// The one row of `sum()` of one field: its column holds what the function says.
+spec fn summed_row(name: Text, w: Worth) -> Holds {
+    |g: Ground, read: Events, row: Record|
+        exists|v: Value| #[trigger] said_by(w)(g.env, read, v) && row_has(seq![name], seq![v], row)
+}
+
+/// A flow whose one row has what `sum()` says is a flow of the function's stage.
+proof fn lemma_summed_alone_flows(
+    j: formal::Json,
+    plans: Names,
+    s: flow::Shape,
+    may: flow::May,
+    t: flow::Shape,
+    reading: Reading,
+    name: Text,
+    w: Worth,
+)
+    requires
+        folded(j, plans, s, may, a_row_of_none(), summed_row(name, w)),
+        name.len() > 0,
+        w is Sum,
+        reads_as_column(reading, name, w),
+        t.cols == sets_in(gathered(), typed(seq![name], seq![w])),
+        t.by == by_keys(Seq::empty(), false),
+        forall|g: Ground, row: Record| #[trigger] (t.also)(g, row),
+    ensures
+        flow::flows(j, plans, t, flow::behind(may, alone(reading))),
+{
+    let of_none = a_row_of_none();
+    let names = seq![name];
+    let worths = seq![w];
+    let holds = summed_row(name, w);
+    let to = typed(names, worths);
+    assert(names[0] == name && worths[0] == w);
+    assert forall|g: Ground, read: Events, row: Record|
+        #![trigger read_from(g, s, read), holds(g, read, row)]
+        (read.len() > 0 || of_none(g.env)) && read_from(g, s, read) && holds(
+            g,
+            read,
+            row,
+        ) implies fit(g, t, row) && (reading.gives)(
+        rows_asked(g),
+        read,
+        seq![row_event(g, t, row)],
+    ) by {
+        let v = choose|v: Value| #[trigger]
+            said_by(w)(g.env, read, v) && row_has(seq![name], seq![v], row);
+        let values = seq![v];
+        let q = rows_asked(g);
+        assert(values[0] == v);
+        lemma_column_gives(w, name, q, read, v);
+        assert(!none_rows(g.env, read));
+        let made = values;
+        assert(stands(names, made, row)) by {
+            assert forall|i: int| 0 <= i < names.len() implies value_at(
+                row,
+                column_of(#[trigger] names[i]),
+            ) == made[i] by {
+                assert(seq![name][i] == name);
+            }
+        }
+        assert(headed(to, names));
+        assert(own_names(names));
+        lemma_list_row(g, t, names, to, made, row);
+        let event = row_event(g, t, row);
+        assert(event(names[0]) == v);
+        assert(event =~= only_field(name, v)) by {
+            assert forall|n: Text| #[trigger] event(n) == only_field(name, v)(n) by {
+                if n != name {
+                    assert(!names.contains(n));
+                }
+            }
+        }
+        assert(part(q.env, read, name, v) =~= seq![event]);
+        assert((t.also)(g, row));
+    }
+    assert forall|g: Ground| !of_none(g.env) implies #[trigger] (reading.gives)(
+        rows_asked(g),
+        Seq::empty(),
+        Seq::empty(),
+    ) by {
+        let q = rows_asked(g);
+        let none = Seq::<Event>::empty();
+        let v = nothing_sum(g.env);
+        assert(numbers_of(none, w->Sum_0) =~= Seq::<Value>::empty());
+        assert(said_by(w)(g.env, none, v));
+        lemma_column_gives(w, name, q, none, v);
+    }
+    lemma_folds_flows(j, plans, s, may, of_none, holds, t, reading);
 }
 
 } // verus!
