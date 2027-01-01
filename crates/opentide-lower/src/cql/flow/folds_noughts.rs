@@ -287,10 +287,18 @@ spec fn listed_row(names: Seq<Text>, worths: Seq<Worth>) -> Holds {
         exists|values: Seq<Value>| #[trigger] listed_with(names, worths, g, read, row, values)
 }
 
+/// Whether no function is `sum()`: of no event its column is 0 or no value, where the rows
+/// of no events need no value.
+#[verifier::opaque]
+pub open spec fn no_sum(worths: Seq<Worth>) -> bool {
+    forall|i: int| 0 <= i < worths.len() ==> !((#[trigger] worths[i]) is Sum)
+}
+
 /// Of no events, what an aggregate of a list may say is shown as it is, or nothing.
 pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, v: Value)
     requires
         !(w is Count),
+        !(w is Sum),
         read.len() == 0,
         said_by(w)(e, read, v),
     ensures
@@ -321,6 +329,7 @@ pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, 
             }
         },
         Worth::Count(..) => {},
+        Worth::Sum(_) => {},
     }
 }
 
@@ -445,6 +454,7 @@ proof fn lemma_noughted(
     requires
         of_grouped(names, rows, worths, g, read, row, mine),
         names.push(rows).no_duplicates(),
+        no_sum(worths),
         worths.len() == names.len(),
         targets.len() == at.len(),
         forall|k: int|
@@ -463,6 +473,7 @@ proof fn lemma_noughted(
     ensures
         mapped_row(names, rows, worths)(g, read, after),
 {
+    reveal(no_sum);
     let n = names.len();
     let all = names.push(rows);
     assert forall|a: int, b: int| 0 <= a < n && 0 <= b < n && a != b implies names[a]
@@ -579,6 +590,7 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
     first: Holds,
 )
     requires
+        no_sum(worths),
         folded(node, plans, s, may, |e: Env| true, first),
         forall|g: Ground, read: Events, row: Record|
             #![trigger first(g, read, row)]

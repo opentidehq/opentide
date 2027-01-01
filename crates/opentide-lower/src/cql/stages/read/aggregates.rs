@@ -198,6 +198,11 @@ pub open spec fn plain_in(before: Events, field: Text) -> bool {
     forall|i: int| 0 <= i < before.len() ==> plain((#[trigger] before[i])(field))
 }
 
+/// Whether no event sends the field as true or false.
+pub open spec fn no_truths(before: Events, field: Text) -> bool {
+    forall|i: int| 0 <= i < before.len() ==> !((#[trigger] before[i])(field) is Bool)
+}
+
 /// What a function of one field gives, of events whose field is `plain_in`.
 pub open spec fn one_field_gives(
     kind: OneField,
@@ -208,7 +213,15 @@ pub open spec fn one_field_gives(
     after: Events,
 ) -> bool {
     plain_in(before, field) ==> match kind {
-        OneField::Sum => aggregates::sum(q, before, field, name, after),
+        // `sum()` is said of logs where no event sends the field as true or false: the
+        // module adds 1 for a true, which is a logged bug (#6055).
+        OneField::Sum => no_truths(before, field) ==> aggregates::sum(
+            q,
+            before,
+            field,
+            name,
+            after,
+        ),
         OneField::Avg => aggregates::avg(q, before, field, name, after),
         OneField::Min => aggregates::min(q, before, field, name, after),
         OneField::Max => aggregates::max(q, before, field, name, after),

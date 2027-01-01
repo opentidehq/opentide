@@ -101,6 +101,8 @@ use super::collects_all::{
     listed_said,
 };
 #[cfg(verus_keep_ghost)]
+use super::lists::scratched;
+#[cfg(verus_keep_ghost)]
 use super::lists::written_as;
 use super::lists::{COLLECTED_MOST, Column, Function};
 #[cfg(verus_keep_ghost)]
@@ -592,13 +594,13 @@ pub(super) fn collect_columns(_item: &Arg, call: &Call) -> Option<Vec<Column>> {
     Some(columns)
 }
 
-/// The place of a column of `collect()`, where there is one.
+/// The place of a column of `collect()` or `sum()`, which have a scratch one, where there is one.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        r matches Some(c) ==> c < columns@.len() && columns@[c as int].of is Collected,
+        r matches Some(c) ==> c < columns@.len() && scratched(columns@[c as int].of),
         r is None ==> forall|k: int|
-            0 <= k < columns@.len() ==> !((#[trigger] columns@[k]).of is Collected),
+            0 <= k < columns@.len() ==> !(scratched((#[trigger] columns@[k]).of)),
 )]
 pub(super) fn collected_at(columns: &[Column]) -> Option<usize> {
     let mut i = 0;
@@ -606,13 +608,14 @@ pub(super) fn collected_at(columns: &[Column]) -> Option<usize> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= columns@.len(),
-            found matches Some(c) ==> c < i && columns@[c as int].of is Collected,
-            found is None ==> forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Collected),
+            found matches Some(c) ==> c < i && scratched(columns@[c as int].of),
+            found is None ==> forall|k: int| 0 <= k < i ==> !(scratched((#[trigger] columns@[k]).of)),
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if matches!(&columns[i].of, Function::Collected(..)) && found.is_none() {
-            proof! { assert(columns@[i as int].of is Collected); }
+        if matches!(&columns[i].of, Function::Collected(..) | Function::Sum(..)) && found.is_none()
+        {
+            proof! { assert(scratched(columns@[i as int].of)); }
             found = Some(i);
         }
         i += 1;
@@ -625,8 +628,8 @@ pub(super) fn collected_at(columns: &[Column]) -> Option<usize> {
 #[verus_spec(r =>
     ensures
         r ==> forall|a: int, b: int|
-            0 <= a < columns@.len() && 0 <= b < columns@.len() && (#[trigger] columns@[a]).of is Collected
-                && (#[trigger] columns@[b]).of is Collected ==> a == b,
+            0 <= a < columns@.len() && 0 <= b < columns@.len() && scratched((#[trigger] columns@[a]).of)
+                && scratched((#[trigger] columns@[b]).of) ==> a == b,
 )]
 pub(super) fn one_collected(columns: &[Column]) -> bool {
     let mut i = 0;
@@ -634,13 +637,13 @@ pub(super) fn one_collected(columns: &[Column]) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= columns@.len(),
-            seen matches Some(c) ==> c < i && columns@[c as int].of is Collected && forall|k: int|
-                0 <= k < i && (#[trigger] columns@[k]).of is Collected ==> k == c,
-            seen is None ==> forall|k: int| 0 <= k < i ==> !((#[trigger] columns@[k]).of is Collected),
+            seen matches Some(c) ==> c < i && scratched(columns@[c as int].of) && forall|k: int|
+                0 <= k < i && scratched((#[trigger] columns@[k]).of) ==> k == c,
+            seen is None ==> forall|k: int| 0 <= k < i ==> !(scratched((#[trigger] columns@[k]).of)),
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        if let Function::Collected(..) = &columns[i].of {
+        if let Function::Collected(..) | Function::Sum(..) = &columns[i].of {
             if seen.is_some() {
                 return false;
             }

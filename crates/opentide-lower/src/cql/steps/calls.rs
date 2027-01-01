@@ -22,6 +22,7 @@ mod matched;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod sums;
 mod tables;
 mod ungrouped;
 mod unmatched;
