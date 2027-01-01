@@ -281,14 +281,94 @@ pub(in crate::kql) open spec fn as_kql_has(kept: Seq<Kept>, row: Record) -> Reco
     over(row, Seq::new(kept.len(), |k: int| (kept[k].name, kept_value(kept[k], row))))
 }
 
-/// A table of the workspace: the events whose source has its name, in every
-/// order. The catalogue says its columns, and of a table it does not know none
-/// is known.
-pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
+/// The type that the name of a custom table's column says: "the service adds a
+/// suffix to the name": `_s` a string, `_d` a double, `_b` a Boolean, `_t` a
+/// date and time, `_g` a GUID.
+pub(in crate::kql) open spec fn suffix_type(name: Text) -> Type {
+    if name.len() < 2 || name[name.len() - 2] != '_' {
+        Type::Unknown
+    } else if name.last() == 's' {
+        Type::Str
+    } else if name.last() == 'd' {
+        Type::Real
+    } else if name.last() == 'b' {
+        Type::Bool
+    } else if name.last() == 't' {
+        Type::Time
+    } else if name.last() == 'g' {
+        Type::Guid
+    } else {
+        Type::Unknown
+    }
+}
+
+/// Columns with one that each table has, where the query names it.
+pub(in crate::kql) open spec fn with_own(
+    q: Asked,
+    columns: Seq<(Text, Type)>,
+    name: Text,
+    ty: Type,
+) -> Seq<(Text, Type)> {
+    if q.names.contains(name) && !has_column(columns, name) {
+        columns.push((name, ty))
+    } else {
+        columns
+    }
+}
+
+/// The same with each of the first `n` names of the query that says its type
+/// and is none of them.
+pub(in crate::kql) open spec fn with_suffixed(
+    spelled: Seq<Text>,
+    columns: Seq<(Text, Type)>,
+    n: nat,
+) -> Seq<(Text, Type)>
+    decreases n,
+{
+    if 0 < n <= spelled.len() {
+        let before = with_suffixed(spelled, columns, (n - 1) as nat);
+        let name = spelled[n - 1];
+        if suffix_type(name) != Type::Unknown && !has_column(columns, name) {
+            before.push((name, suffix_type(name)))
+        } else {
+            before
+        }
+    } else {
+        columns
+    }
+}
+
+/// What is known of the columns of a table that the catalogue does not know in
+/// full, `listed` being those it has.
+pub(in crate::kql) open spec fn part_columns(q: Asked, listed: Seq<(Text, Type)>) -> Seq<
+    (Text, Type),
+> {
+    let timed = with_own(q, listed, clock_name(q, listed), Type::Time);
+    let own = with_own(q, timed, "Type"@, Type::Str);
+    with_suffixed(q.spelled, own, q.spelled.len())
+}
+
+/// The columns that are known of a table of the workspace.
+pub(in crate::kql) open spec fn workspace_columns(q: Asked, name: Text) -> Option<
+    Seq<(Text, Type)>,
+> {
     match (q.catalog)(name) {
+        Some(columns) => Some(columns),
+        None => match (q.listed)(name) {
+            Some(listed) => Some(part_columns(q, listed)),
+            None => None,
+        },
+    }
+}
+
+/// A table of the workspace: the events whose source has its name, in every
+/// order. The catalogue says its columns; a table that it does not know in full
+/// may have others. Of a name that is no one table none is known.
+pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
+    match workspace_columns(q, name) {
         Some(columns) => Tabled {
             columns,
-            open: false,
+            open: (q.catalog)(name) is None,
             stored: Map::empty(),
             may: in_any_order(
                 exactly(

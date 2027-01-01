@@ -34,7 +34,7 @@ use super::rows::{
 #[cfg(verus_keep_ghost)]
 use super::{
     all_kept, as_kql_has, at_row, comes_before, counted, kept_row, query, range_count, source,
-    staged, step, tabled, taken, where_at, where_rows,
+    staged, step, tabled, taken, where_at, where_rows, workspace_columns,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::only;
@@ -70,7 +70,7 @@ proof fn lemma_some_fate(q: Asked, of: Query)
         exists|f: Fate<Seq<Record>>| #[trigger] query(q, of)(f),
 {
     if let Primary::Named(n) = of.body.source.is {
-        let rows = match (q.catalog)(n.text@) {
+        let rows = match workspace_columns(q, n.text@) {
             Some(columns) => events_of(q.events, n.text@).map_values(
                 |row: Record| as_kql_has(all_kept(q, columns), row),
             ),

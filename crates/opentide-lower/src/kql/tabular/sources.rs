@@ -11,22 +11,25 @@ use super::{Item, TABLE};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument as BoxArgument, Boxed, Constant, Plan, Term, Why};
-use crate::kql::convert::{custom, one_row, text_of, unset, whole_of};
+use crate::kql::convert::{one_row, suffixed, text_of, unset, whole_of};
 #[cfg(verus_keep_ghost)]
-use crate::kql::frame::known;
+use crate::kql::frame::{goes_on, known};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::rows::has_column;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::{Kept, all_kept, texts_kept};
+use crate::kql::meaning::tables::{
+    Kept, all_kept, clock_name, part_columns, texts_kept, with_suffixed, workspace_columns,
+};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::{
-    catalog_says, first_kept, hunts, knows, lemma_begins, lemma_let_table, lemma_not_covered,
-    lemma_one_text, lemma_own_column, lemma_own_first, lemma_reads_events, lemma_source_placed,
-    lemma_table_named, lemma_text_or_empty, lemma_workspace, names_of_query, reads_events,
-    reads_kept, sets_kept, walks_let_table, walks_source, walks_tabular,
+    catalog_lists, catalog_says, first_kept, hunts, knows, lemma_begins, lemma_let_table,
+    lemma_not_covered, lemma_one_text, lemma_own_column, lemma_own_first, lemma_own_named,
+    lemma_reads_events, lemma_source_placed, lemma_table_named, lemma_text_or_empty,
+    lemma_workspace, names_of_query, reads_events, reads_kept, sets_kept, spelled_of,
+    walks_let_table, walks_source, walks_tabular,
 };
 use crate::kql::tree::{
     Argument, Body, Call, Expr, Gives, Name, Of, Primary, Says, Search, Source, Stands, Tabular,
@@ -80,26 +83,49 @@ fn own_column(of: &str) -> Term {
         r == has_column(known(columns@), name@),
 )]
 fn has(columns: &[(String, Type)], name: &str) -> bool {
+    proof! { assert(known(columns@).take(columns@.len() as int) =~= known(columns@)); }
+    has_among(columns, columns.len(), name)
+}
+
+/// Whether one of the first `n` columns has this name.
+#[verus_spec(r =>
+    requires
+        n <= columns@.len(),
+    ensures
+        r == has_column(known(columns@).take(n as int), name@),
+)]
+fn has_among(columns: &[(String, Type)], n: usize, name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= columns@.len(),
+            i <= n <= columns@.len(),
             forall|k: int| 0 <= k < i ==> (#[trigger] columns@[k]).0@ != name@,
-        decreases columns@.len() - i,
+        decreases n - i,
     ))]
-    while i < columns.len() {
+    while i < n {
         if columns[i].0.as_str() == name {
-            proof! { assert(known(columns@)[i as int].0 == name@); }
+            proof! { assert(known(columns@).take(n as int)[i as int].0 == name@); }
             return true;
         }
         i += 1;
     }
     proof! {
-        assert forall|k: int| 0 <= k < known(columns@).len() implies (#[trigger] known(columns@)[k]).0 != name@ by {
+        let first = known(columns@).take(n as int);
+        assert forall|k: int| 0 <= k < first.len() implies (#[trigger] first[k]).0 != name@ by {
             assert(columns@[k].0@ != name@);
         }
     }
     false
+}
+
+/// Puts a column at the end.
+#[verus_spec(
+    ensures
+        known(final(columns)@) == known(old(columns)@).push((name@, ty)),
+)]
+fn push_column(columns: &mut Columns, name: &str, ty: Type) {
+    columns.push((name.to_owned(), ty));
+    proof! { assert(known(columns@) =~= known(old(columns)@).push((name@, ty))); }
 }
 
 /// The columns of a table that the catalogue knows all of, the first of each name. None of a
@@ -167,6 +193,59 @@ fn known_table<'t>(catalog: &CatalogRef, of: &'t Source) -> Option<(&'t Name, Co
     }
 }
 
+/// The columns that the catalogue has for one table that it does not know all of.
+// unproved(library): the catalogue's data
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(columns) => catalog_lists(*catalog, table@) == Some(known(columns@)),
+            None => catalog_lists(*catalog, table@) is None,
+        },
+)]
+pub(in crate::kql) fn columns_partly(catalog: &CatalogRef, table: &str) -> Option<Columns> {
+    if table.contains('*')
+        || catalog.asim_parser(table).is_some()
+        || all_columns(catalog, table).is_some()
+    {
+        return None;
+    }
+    Some(columns_listed(catalog, table))
+}
+
+/// The same of a source: its name, where it stands for nothing of the query, and the columns
+/// that the catalogue has for it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((name, columns)) => of.is == Primary::Named(*name) && name.stands is Nothing
+                && catalog_lists(*catalog, name.text@) == Some(known(columns@)),
+            None => match of.is {
+                Primary::Named(n) => n.stands is Nothing ==> catalog_lists(*catalog, n.text@) is None,
+                _ => true,
+            },
+        },
+)]
+fn part_table<'t>(catalog: &CatalogRef, of: &'t Source) -> Option<(&'t Name, Columns)> {
+    match &of.is {
+        Primary::Named(name) => match name.stands {
+            Stands::Nothing => match columns_partly(catalog, &name.text) {
+                Some(columns) => Some((name, columns)),
+                None => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a module says it read of the context: the columns of a table.
+// unproved(no-promise): it is for a person
+#[verus_verify(external_body)]
+fn columns_read(table: &str) -> String {
+    format!("columns::{table}")
+}
+
 /// Whether the tables are those of advanced hunting, where some have their time as
 /// `Timestamp`.
 // unproved(library): the catalogue's data
@@ -218,6 +297,17 @@ fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
 }
 
+/// The names that the query writes, one after the other.
+// unproved(library): a set of the standard library
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@.map_values(|n: &String| n@) == spelled_of(*names),
+)]
+fn spelled(names: &BTreeSet<String>) -> Vec<&String> {
+    names.iter().collect()
+}
+
 #[verus_verify]
 impl Kql<'_> {
     /// A table, or what stands for one, in its place.
@@ -254,7 +344,24 @@ impl Kql<'_> {
         if let Some((name, columns)) = known_table(&self.catalog, of) {
             proof_decl! { let ghost given = columns@; }
             let r = self.events_known(&name.text, columns);
-            proof! { lemma_workspace(*self, r, *of, name.text@, given); }
+            proof! {
+                assert forall|q: Asked| #[trigger] knows(*self, q) implies workspace_columns(q, name.text@) == Some(known(given)) by {
+                    assert((q.catalog)(name.text@) == catalog_says(self.catalog, name.text@));
+                }
+            }
+            proof! { lemma_workspace(*old(self), *self, r, *of, name.text@, given); }
+            return r;
+        }
+        if let Some((name, listed)) = part_table(&self.catalog, of) {
+            proof_decl! { let ghost given = known(listed@); }
+            let r = self.events_partly(&name.text, &name.text, listed);
+            proof! {
+                assert forall|q: Asked| #[trigger] knows(*old(self), q) implies workspace_columns(q, name.text@) == Some(known(r.columns@)) by {
+                    assert((q.catalog)(name.text@) == catalog_says(old(self).catalog, name.text@));
+                    assert((q.listed)(name.text@) == catalog_lists(old(self).catalog, name.text@));
+                }
+                lemma_workspace(*old(self), *self, r, *of, name.text@, r.columns@);
+            }
             return r;
         }
         match &of.is {
@@ -446,6 +553,73 @@ impl Kql<'_> {
         let plan = if set.is_empty() { plan } else { plan.map(set) };
         proof! { lemma_reads_events(*self, plan, source, name@, known(columns@), all); }
         Table::new(plan, columns, false).sourced()
+    }
+
+    /// The events of a table of which the catalogue knows some columns, or none.
+    #[verus_spec(r =>
+        ensures
+            goes_on(*old(self), *final(self)),
+            r.open,
+            r.order@.len() == 0,
+            r.copies.keeps_none(),
+            forall|q: Asked| #[trigger] knows(*old(self), q) ==> {
+                &&& known(r.columns@) == part_columns(q, known(listed@))
+                &&& reads_events(r.plan.formal(), name@, all_kept(q, known(r.columns@)))
+            },
+    )]
+    fn events_partly(&mut self, name: &str, table: &str, listed: Columns) -> Table {
+        let columns = self.columns_named(listed);
+        let r = self.events_known(name, columns);
+        self.s.used(columns_read(table));
+        Table { open: true, ..r }
+    }
+
+    /// The columns of such a table: those that the catalogue has, those that every table has,
+    /// and each that the query names with its type at its end.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked| #[trigger] knows(*self, q) ==> known(r@) == part_columns(q, known(listed@)),
+    )]
+    fn columns_named(&self, listed: Columns) -> Columns {
+        let clock = if is_hunting(&self.catalog) && has(&listed, "Timestamp") {
+            "Timestamp"
+        } else {
+            "TimeGenerated"
+        };
+        let mut columns = listed;
+        if writes(&self.names, clock) && !has(&columns, clock) {
+            push_column(&mut columns, clock, Type::Time);
+        }
+        if writes(&self.names, "Type") && !has(&columns, "Type") {
+            push_column(&mut columns, "Type", Type::Str);
+        }
+        proof! { lemma_own_named(*self, known(listed@), clock@, known(columns@)); }
+        // The names differ from each other, so each is looked for only among the
+        // columns from before them, not among all that they add.
+        let (names, before) = (spelled(&self.names), columns.len());
+        proof_decl! { let ghost (all, own) = (names@.map_values(|n: &String| n@), known(columns@)); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                before == own.len() <= columns@.len(),
+                all == names@.map_values(|n: &String| n@),
+                known(columns@).take(before as int) == own,
+                known(columns@) == with_suffixed(all, own, i as nat),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            let name = names[i].as_str();
+            proof! { assert(all[i as int] == name@); }
+            let ty = suffixed(name);
+            if !matches!(ty, Type::Unknown) && !has_among(&columns, before, name) {
+                proof_decl! { let ghost was = known(columns@); }
+                push_column(&mut columns, name, ty);
+                proof! { assert(was.push((name@, ty)).take(before as int) =~= was.take(before as int)); }
+            }
+            i += 1;
+        }
+        columns
     }
 }
 
@@ -717,46 +891,14 @@ impl Kql<'_> {
         if let Some(columns) = all_columns(&self.catalog, table) {
             return self.events_known(name, columns);
         }
-        let mut columns = if table.contains('*') {
-            Vec::new()
-        } else {
-            columns_listed(&self.catalog, table)
-        };
-        // The columns every table has are the module's own.
-        let clock = if is_hunting(&self.catalog) && has(&columns, "Timestamp") {
-            "Timestamp"
-        } else {
-            "TimeGenerated"
-        };
-        let mut set = Vec::new();
-        for (own, of, ty) in [(clock, "$time", Type::Time), ("Type", "$source", Type::Str)] {
-            if self.names.contains(own) {
-                set.push((own.to_owned(), Term::field(of, None)));
-                if !has(&columns, own) {
-                    columns.push((own.to_owned(), ty));
-                }
-            }
+        if table.contains('*') {
+            return Table {
+                open: true,
+                ..self.events_known(name, self.columns_named(Vec::new()))
+            };
         }
-        // The names differ from each other, so each is looked for only among the
-        // columns from before them, not among all that they add.
-        let before = columns.len();
-        for name in &self.names {
-            let ty = custom(name);
-            if ty != Type::Unknown && !has(&columns[..before], name) && name.contains('_') {
-                columns.push((name.clone(), ty));
-            }
-        }
-        if !table.contains('*') {
-            self.s.used(format!("columns::{table}"));
-        }
-        for (column, ty) in &columns {
-            if *ty == Type::Str && self.names.contains(column) && column != "Type" {
-                set.push((column.clone(), text_or_empty(column)));
-            }
-        }
-        let plan = Plan::source(&[name.to_owned()]);
-        let plan = if set.is_empty() { plan } else { plan.map(set) };
-        Table::new(plan, columns, true).sourced()
+        let listed = columns_listed(&self.catalog, table);
+        self.events_partly(name, table, listed)
     }
 
     /// The same table, each text the query names being `""` where there is none.
@@ -983,7 +1125,7 @@ impl Kql<'_> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{columns_known, is_hunting, writes};
+    use super::{columns_known, columns_partly, columns_read, is_hunting, spelled, writes};
     use crate::kql::types::Type;
     use crate::kql::{Catalog, Dialect};
 
@@ -1000,6 +1142,29 @@ mod tests {
         for table in ["*", "Signin*", "Mine_CL", "Nowhere", "", "_Im_Dns", "imDns"] {
             assert!(columns_known(&sentinel, table).is_none(), "{table}");
         }
+    }
+
+    #[test]
+    fn of_a_table_it_does_not_know_in_full_the_catalogue_says_what_it_has() {
+        let sentinel = Catalog::for_workspace(Dialect::Sentinel, "");
+        for table in ["Mine_CL", "Nowhere", ""] {
+            assert_eq!(
+                columns_partly(&sentinel, table),
+                Some(Vec::new()),
+                "{table}"
+            );
+        }
+        // One it knows all of, several, and a parser.
+        for table in ["SigninLogs", "*", "Signin*", "_Im_Dns", "imDns"] {
+            assert!(columns_partly(&sentinel, table).is_none(), "{table}");
+        }
+    }
+
+    #[test]
+    fn the_names_of_a_query_come_each_once() {
+        let names = BTreeSet::from(["b_s".to_owned(), "a".to_owned(), "b_s".to_owned()]);
+        assert_eq!(spelled(&names), ["a", "b_s"]);
+        assert_eq!(columns_read("Mine_CL"), "columns::Mine_CL");
     }
 
     #[test]
