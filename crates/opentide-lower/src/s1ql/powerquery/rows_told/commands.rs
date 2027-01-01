@@ -17,14 +17,14 @@ use super::super::super::kind::Kind;
 use super::super::super::meaning;
 use super::super::flows::{
     Hunting, Knows, Ordering, after_knows, beside, carried, carries, commands, does_so, found_at,
-    hunted, hunting, is_ours, is_plain, keeps_order, lemma_commands, lemma_itself,
+    hunted, hunting, is_ours, is_plain, keeps_order, lemma_commands,
     lemma_made_less, lemma_placed, lemma_then, lemma_widened_beside, makes, mapped, mapped_by,
     names_of, neat, neat_key, nth_name, one_command, plain, puts_beside, rank_of, read_name,
         reads_written,
     row_of, flow_of, starts, widens, windows_read, ways_of,
 };
 use super::super::order_told::{
-    copies_key, holds_key, keeps_key, key_seen, lemma_rank_settled, reads_column, stays,
+    copies_key, holds_key, keeps_key, key_seen, lemma_rank_settled, stays,
 };
 use super::super::meaning::rows::{
     assigned, assigned_rows, assigned_row, assigned_value, column_names, columns,
@@ -33,14 +33,13 @@ use super::super::meaning::rows::{
     sorted, sorted_row, sorted_rows, rank_value, captured_at, takes, unusable, widened,
 };
 use super::super::meaning::{Flow, Hunted, Row, a_table, alike, cell, is_box, on, second, seen};
+use super::super::windows_told::lemma_beside_itself;
 use super::super::{Keys, Known, Making};
 use super::{
     capture_of, carried_into, column_places, format_with, key_copied, key_count, key_name,
-    lemma_alike_over, lemma_column_places, lemma_dotless, lemma_expand_makes, lemma_format,
-    lemma_kept_alike, lemma_made_nothing, lemma_made_set, lemma_made_unset, lemma_mapped_same,
-    lemma_nth, lemma_nth_key, lemma_nth_value, lemma_origins, lemma_rows_map, lemma_same_cell,
-    lemma_same_rank, made_of, names_set, opening, piece_name, set_record, spread_by, terms_worth,
-    texts_of,
+    lemma_column_places, lemma_dotless, lemma_expand_makes, lemma_format, lemma_made_set,
+    lemma_made_unset, lemma_nth, lemma_nth_key, lemma_origins, lemma_rows_map, lemma_same_cell,
+    lemma_same_rank, made_of, names_set, opening, piece_name, spread_by, terms_worth, texts_of,
 };
 use crate::form::{Term, Unknown, Value as _};
 use crate::made::nodes::{each_two, is_node};
@@ -1678,33 +1677,16 @@ proof fn lemma_windows_theirs(windows: Seq<opentide_s1ql::hunt::Window>)
 
 // ---- `sort`
 /// What the term of a key is worth on a row.
-pub open spec fn sort_value(
-    s: Hunted,
-    part: Part,
-    n: nat,
-    large: bool,
-    found: Seq<Value>,
-    row: Record,
-) -> Value {
-    rank_value(
-        s,
-        meaning::kind_of(part),
-        if large {
-            one(cell(row, nth_name("$value"@, n)))
-        } else {
-            meaning::kept(on(s, row, found), part)
-        },
-    )
+pub open spec fn sort_value(s: Hunted, part: Part, found: Seq<Value>, row: Record) -> Value {
+    rank_value(s, meaning::kind_of(part), meaning::kept(on(s, row, found), part))
 }
 
-/// Whether the term of the key at `n` is worth that.
+/// Whether a term is worth that.
 pub(in crate::s1ql) open spec fn sort_made(
     me: Making<'_, '_>,
     terms: Seq<Term>,
     r: Term,
     part: Part,
-    n: nat,
-    large: bool,
 ) -> bool {
     forall|w: World, here: Scope, found: Seq<Value>|
         carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found)
@@ -1712,73 +1694,29 @@ pub(in crate::s1ql) open spec fn sort_made(
             w,
             r,
             here,
-            sort_value(hunted(ground(w), hunting(me)), part, n, large, found, here.row),
+            sort_value(hunted(ground(w), hunting(me)), part, found, here.row),
         )
 }
 
-/// Whether the columns that are set beside a table are `$value`s of large keys, each worth what
-/// its key is.
-pub(in crate::s1ql) open spec fn values_made(
-    me: Making<'_, '_>,
-    terms: Seq<Term>,
-    values: Seq<(String, Term)>,
-    places: Seq<int>,
-    keys: Seq<(Part, bool)>,
-    n: int,
-) -> bool {
-    &&& places.len() == values.len()
-    &&& forall|j: int|
-        0 <= j < values.len() ==> 0 <= #[trigger] places[j] < n && values[j].0@ == nth_name(
-            "$value"@,
-            places[j] as nat,
-        )
-    &&& forall|j: int, w: World, here: Scope, found: Seq<Value>|
-        0 <= j < values.len() && carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
-            w,
-            terms,
-            found,
-        ) ==> #[trigger] worth(
-            w,
-            values[j].1,
-            here,
-            meaning::kept(on(hunted(ground(w), hunting(me)), here.row, found), keys[places[j]].0),
-        )
-    &&& forall|i: int, j: int|
-        0 <= i < j < places.len() ==> #[trigger] places[i] < #[trigger] places[j]
-}
-
-/// One key more.
+/// A key is what its part gives, ranked.
 pub(in crate::s1ql) proof fn lemma_sort_step(
     me: Making<'_, '_>,
     terms: Seq<Term>,
-    given: Term,
     read: Term,
     term: Term,
     kind: Option<Kind>,
-    keys: Seq<(Part, bool)>,
-    i: int,
-    before: Seq<(String, Term)>,
-    after: Seq<(String, Term)>,
-    was: Seq<int>,
-    places: Seq<int>,
+    part: Part,
 )
     requires
-        0 <= i < keys.len(),
-        kind == meaning::kind_of(keys[i].0),
+        kind == meaning::kind_of(part),
         forall|w: World, here: Scope, found: Seq<Value>|
             carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found)
                 ==> #[trigger] worth(
                 w,
-                given,
+                read,
                 here,
-                meaning::kept(on(hunted(ground(w), hunting(me)), here.row, found), keys[i].0),
+                meaning::kept(on(hunted(ground(w), hunting(me)), here.row, found), part),
             ),
-        read == given && after == before || {
-            let column = nth_name("$value"@, i as nat);
-            &&& after == before.push((after.last().0, given))
-            &&& after.last().0@ == column
-            &&& reads_column(read, column)
-        },
         forall|w: World, here: Scope, v: Value|
             carries(w, names_of(me)) && #[trigger] worth(w, read, here, v) ==> #[trigger] worth(
                 w,
@@ -1786,178 +1724,34 @@ pub(in crate::s1ql) proof fn lemma_sort_step(
                 here,
                 rank_value(hunted(ground(w), hunting(me)), kind, v),
             ),
-        values_made(me, terms, before, was, keys, i),
-        places == if after.len() != before.len() {
-            was.push(i)
-        } else {
-            was
-        },
     ensures
-        sort_made(me, terms, term, keys[i].0, i as nat, after.len() != before.len()),
-        values_made(me, terms, after, places, keys, i + 1),
+        sort_made(me, terms, term, part),
 {
-    let big = after.len() != before.len();
     assert forall|w: World, here: Scope, found: Seq<Value>|
         carries(w, names_of(me)) && plain(here) && #[trigger] found_at(w, terms, found) implies
             #[trigger] worth(
         w,
         term,
         here,
-        sort_value(hunted(ground(w), hunting(me)), keys[i].0, i as nat, big, found, here.row),
+        sort_value(hunted(ground(w), hunting(me)), part, found, here.row),
     ) by {
         let s = hunted(ground(w), hunting(me));
-        let v = if big {
-            one(cell(here.row, nth_name("$value"@, i as nat)))
-        } else {
-            meaning::kept(on(s, here.row, found), keys[i].0)
-        };
-        assert(worth(w, read, here, v));
+        assert(worth(w, read, here, meaning::kept(on(s, here.row, found), part)));
     }
-    if big {
-        assert forall|j: int| 0 <= j < after.len() implies 0 <= #[trigger] places[j] < i + 1
-            && after[j].0@ == nth_name("$value"@, places[j] as nat) by {
-            if j < before.len() {
-                assert(places[j] == was[j]);
-            }
-        }
-        assert forall|j: int, w: World, here: Scope, found: Seq<Value>|
-            0 <= j < after.len() && carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
-                w,
-                terms,
-                found,
-            ) implies #[trigger] worth(
-            w,
-            after[j].1,
-            here,
-            meaning::kept(on(hunted(ground(w), hunting(me)), here.row, found), keys[places[j]].0),
-        ) by {
-            if j < before.len() {
-                assert(places[j] == was[j]);
-            }
-        }
-        assert forall|a: int, b: int| 0 <= a < b < places.len() implies #[trigger] places[a]
-            < #[trigger] places[b] by {
-            if b < was.len() {
-                assert(was[a] < was[b]);
-            } else {
-                assert(0 <= was[a] < i);
-            }
-        }
-    } else {
-        assert(after == before);
-    }
-}
-
-/// The values that the `$value`s are worth.
-pub open spec fn value_values(
-    of: Hunting,
-    keys: Seq<(Part, bool)>,
-    places: Seq<int>,
-) -> spec_fn(World, Seq<Value>, Record) -> Seq<Value> {
-    |w: World, found: Seq<Value>, row: Record|
-        Seq::new(
-            places.len(),
-            |j: int| meaning::kept(on(hunted(ground(w), of), row, found), keys[places[j]].0),
-        )
 }
 
 /// The values that the `$sort`s are worth.
-pub open spec fn sort_values(
-    of: Hunting,
-    keys: Seq<(Part, bool)>,
-    large: Seq<bool>,
-) -> spec_fn(World, Seq<Value>, Record) -> Seq<Value> {
+pub open spec fn sort_values(of: Hunting, keys: Seq<(Part, bool)>) -> spec_fn(
+    World,
+    Seq<Value>,
+    Record,
+) -> Seq<Value> {
     |w: World, found: Seq<Value>, row: Record|
-        Seq::new(
-            keys.len(),
-            |i: int|
-                sort_value(hunted(ground(w), of), keys[i].0, i as nat, large[i], found, row),
-        )
+        Seq::new(keys.len(), |i: int| sort_value(hunted(ground(w), of), keys[i].0, found, row))
 }
 
-/// The `$value`s beside a row do not change what it stands by.
+/// A row that `sort` makes.
 #[verifier::spinoff_prover]
-proof fn lemma_sorted_rank(
-    s: Hunted,
-    l: Knows,
-    named: Seq<Text>,
-    row: Record,
-    first: Seq<Value>,
-)
-    requires
-        neat(l),
-        forall|j: int|
-            0 <= j < named.len() ==> is_ours(#[trigger] named[j]) && starts(named[j], "$value"@),
-    ensures
-        rank_of(s, l, made_of(named, None, row, first)) == rank_of(s, l, row),
-{
-    let beside = made_of(named, None, row, first);
-    match l.keys {
-        Ordering::By(had) => {
-            assert forall|i: int| 0 <= i < had.len() implies cell(beside, (#[trigger] had[i]).0)
-                == cell(row, had[i].0) by {
-                assert(neat_key(had[i].0, i));
-                lemma_sorted_key(named, row, first, had[i].0, i);
-            }
-        },
-        Ordering::Grouped(had) => {
-            assert forall|i: int| 0 <= i < had.len() implies cell(beside, (#[trigger] had[i]).0)
-                == cell(row, had[i].0) by {
-                assert(is_plain(had[i].0));
-                lemma_sorted_key(named, row, first, had[i].0, i);
-            }
-        },
-    }
-    lemma_same_rank(s, l, beside, row);
-}
-
-/// The same of one key.
-#[verifier::spinoff_prover]
-proof fn lemma_sorted_key(named: Seq<Text>, row: Record, first: Seq<Value>, key: Text, i: int)
-    requires
-        neat_key(key, i) || is_plain(key),
-        forall|j: int|
-            0 <= j < named.len() ==> is_ours(#[trigger] named[j]) && starts(named[j], "$value"@),
-    ensures
-        cell(made_of(named, None, row, first), key) == cell(row, key),
-{
-    let beside = made_of(named, None, row, first);
-    if is_ours(key) {
-        assert(!named.contains(key)) by {
-            if named.contains(key) {
-                let j = choose|j: int| 0 <= j < named.len() && named[j] == key;
-                assert(starts(named[j], "$value"@));
-            }
-        }
-        lemma_made_unset(named, None, row, first, key);
-        lemma_dotless(beside, key);
-        lemma_dotless(row, key);
-    } else {
-        assert forall|c: Text| #[trigger] opentide_semantics::demand::read_from(
-            key,
-            c,
-        ) implies opentide_semantics::value::holds(beside, c)
-            == opentide_semantics::value::holds(row, c) && value_at(beside, c)
-                == value_at(row, c) by {
-            assert(!named.contains(c)) by {
-                if named.contains(c) {
-                    let j = choose|j: int| 0 <= j < named.len() && named[j] == c;
-                    assert(is_ours(named[j]));
-                    assert(c[0] == '$');
-                    if c != key {
-                        assert(key.take(c.len() as int)[0] == key[0]);
-                    }
-                }
-            }
-            lemma_made_unset(named, None, row, first, c);
-        }
-        lemma_same_cell(beside, row, key);
-    }
-}
-
-/// A row that `sort` makes, of one that has the `$value`s beside it.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 proof fn lemma_sorted_row(
     s: Hunted,
     of: Hunting,
@@ -1965,9 +1759,6 @@ proof fn lemma_sorted_row(
     found: Seq<Value>,
     keys: Seq<(Part, bool)>,
     mine: Seq<(String, Term)>,
-    some: Seq<(String, Term)>,
-    places: Seq<int>,
-    large: Seq<bool>,
     l: Knows,
     after: Knows,
     row: Record,
@@ -1975,89 +1766,37 @@ proof fn lemma_sorted_row(
     requires
         s == hunted(ground(w), of),
         mine.len() == keys.len(),
-        large.len() == keys.len(),
-        places.len() == some.len(),
         forall|k: int| 0 <= k < keys.len()
             ==> (#[trigger] mine[k]).0@ == nth_name("$sort"@, k as nat),
-        forall|j: int|
-            0 <= j < some.len() ==> 0 <= #[trigger] places[j] < keys.len() && some[j].0@
-                == nth_name("$value"@, places[j] as nat),
-        forall|i: int, j: int|
-            0 <= i < j < places.len() ==> #[trigger] places[i] < #[trigger] places[j],
-        forall|k: int| 0 <= k < keys.len() && #[trigger] large[k] ==> places.contains(k),
-        forall|i: int| 0 <= i < keys.len() ==> reads_written((#[trigger] keys[i]).0),
-        large_alike(of, keys, large),
-        neat(l),
         after.keys == after_knows_sort(keys),
         after.sorted,
     ensures
-        ({
-            let beside = made_of(names_set(some), None, row, value_values(of, keys, places)(w,
-                found, row));
-            let new = made_of(names_set(mine), None, beside, sort_values(of, keys, large)(w,
-                found, beside));
-            &&& sorted_row(s, keys, found, row_of(s, l, beside), row_of(s, after, new))
-            &&& rank_of(s, l, beside) == rank_of(s, l, row)
-            &&& forall|name: Text| !is_ours(name)
-                ==> #[trigger] value_at(beside, name) == value_at(row, name)
-        }),
+        sorted_row(
+            s,
+            keys,
+            found,
+            row_of(s, l, row),
+            row_of(s, after, made_of(names_set(mine), None, row, sort_values(of, keys)(w, found,
+                row))),
+        ),
 {
-    let first = value_values(of, keys, places)(w, found, row);
-    let named = names_set(some);
-    let beside = made_of(named, None, row, first);
-    let second_values = sort_values(of, keys, large)(w, found, beside);
+    let values = sort_values(of, keys)(w, found, row);
     let sorts = names_set(mine);
-    let new = made_of(sorts, None, beside, second_values);
-    assert forall|j: int| 0 <= j < some.len() implies is_ours(#[trigger] named[j]) && starts(
-        named[j],
-        "$value"@,
-    ) by {
-        lemma_nth_value(places[j] as nat);
-    }
-    // The row beside has what the row had.
-    assert forall|name: Text| !is_ours(name) implies #[trigger] value_at(beside, name) == value_at(
-        row,
-        name,
-    ) by {
-        assert(!named.contains(name));
-        lemma_made_unset(named, None, row, first, name);
-    }
-    assert(staying_all(row) == row) by {
-        lemma_made_nothing(row, Seq::empty());
-    }
-    assert(beside == opentide_semantics::value::over(row, set_record(named, first))) by {
-        lemma_made_is_over(named, row, first);
-    }
-    assert(meaning_same(s, keys, found, row, beside)) by {
-        let set = set_record(named, first);
-        assert forall|j: int| 0 <= j < set.len() implies is_ours((#[trigger] set[j]).0) by {
-            assert(set[j].0 == named[j]);
-        }
-        lemma_alike_over(row, set);
-        assert forall|i: int| 0 <= i < keys.len() implies meaning::kept(
-            on(s, beside, found),
-            (#[trigger] keys[i]).0,
-        ) == meaning::kept(on(s, row, found), keys[i].0) by {
-            lemma_kept_alike(on(s, row, found), beside, keys[i].0);
-            assert(on(s, beside, found) == super::of_row(on(s, row, found), beside));
-        }
-    }
-    lemma_sorted_rank(s, l, named, row, first);
-    // The new row is the one beside, with the `$sort`s.
+    let new = made_of(sorts, None, row, values);
     assert forall|k: int| 0 <= k < keys.len() implies value_at(new, #[trigger] sorts[k])
-        == second_values[k] by {
+        == values[k] by {
         assert(sorts[k] == nth_name("$sort"@, k as nat));
         assert forall|j: int| 0 <= j < sorts.len() && #[trigger] sorts[j] == sorts[k] implies
-            second_values[j]
-            == second_values[k] by {
+            values[j]
+            == values[k] by {
             lemma_nth("$sort"@, k as nat);
             assert(sorts[j] == nth_name("$sort"@, j as nat));
         }
-        lemma_made_set(sorts, None, beside, second_values, sorts[k], second_values[k]);
+        lemma_made_set(sorts, None, row, values, sorts[k], values[k]);
     }
-    assert(alike(new, beside)) by {
+    assert(alike(new, row)) by {
         assert forall|name: Text| seen(name) implies #[trigger] value_at(new, name) == value_at(
-            beside,
+            row,
             name,
         ) by {
             assert(!sorts.contains(name)) by {
@@ -2067,73 +1806,18 @@ proof fn lemma_sorted_row(
                     lemma_nth_key(k as nat);
                 }
             }
-            lemma_made_unset(sorts, None, beside, second_values, name);
+            lemma_made_unset(sorts, None, row, values, name);
         }
     }
-    assert(rank_of(s, after, new) =~= sort_rank(s, keys, found, beside)) by {
+    assert(rank_of(s, after, new) =~= sort_rank(s, keys, found, row)) by {
         assert forall|k: int| 0 <= k < keys.len() implies #[trigger] rank_of(s, after, new)[k]
-            == sort_rank(s, keys, found, beside)[k] by {
+            == sort_rank(s, keys, found, row)[k] by {
             lemma_nth_key(k as nat);
             lemma_dotless(new, nth_name("$sort"@, k as nat));
             assert(sorts[k] == nth_name("$sort"@, k as nat));
-            assert(value_at(new, sorts[k]) == second_values[k]);
-            if large[k] {
-                let j = choose|j: int| 0 <= j < places.len() && places[j] == k;
-                let column = nth_name("$value"@, k as nat);
-                assert(named[j] == column);
-                assert forall|o: int| 0 <= o < named.len() && #[trigger] named[o]
-                    == column implies first[o]
-                    == first[j] by {
-                    lemma_nth("$value"@, k as nat);
-                    assert(named[o] == nth_name("$value"@, places[o] as nat));
-                    assert(places[o] == k);
-                }
-                lemma_made_set(named, None, row, first, column, first[j]);
-                lemma_nth("$value"@, k as nat);
-                reveal_strlit("$value");
-                lemma_dotless(beside, column);
-                assert(ranks_alike(
-                    hunted(ground(w), of),
-                    meaning::kind_of(keys[k].0),
-                    meaning::kept(on(s, row, found), keys[k].0),
-                ));
-                assert(meaning::kept(on(s, beside, found), keys[k].0) == meaning::kept(
-                    on(s, row, found),
-                    keys[k].0,
-                ));
-            }
+            assert(value_at(new, sorts[k]) == values[k]);
         }
     }
-}
-
-/// A row with nothing dropped.
-pub open spec fn staying_all(row: Record) -> Record {
-    made_of(Seq::empty(), None, row, Seq::empty())
-}
-
-/// A `map` that keeps all sets its columns over the row.
-proof fn lemma_made_is_over(names: Seq<Text>, row: Record, values: Seq<Value>)
-    ensures
-        made_of(names, None, row, values) == opentide_semantics::value::over(
-            row,
-            set_record(names, values),
-        ),
-{
-    lemma_made_nothing(row, Seq::empty());
-    assert(set_record(Seq::empty(), Seq::empty()) =~= Seq::empty());
-}
-
-/// Whether two rows give each key's value alike.
-pub open spec fn meaning_same(
-    s: Hunted,
-    keys: Seq<(Part, bool)>,
-    found: Seq<Value>,
-    a: Record,
-    b: Record,
-) -> bool {
-    forall|i: int|
-        0 <= i < keys.len() ==> meaning::kept(on(s, b, found), (#[trigger] keys[i]).0)
-            == meaning::kept(on(s, a, found), keys[i].0)
 }
 
 /// Whether two rows read the same under a key.
@@ -2159,30 +1843,11 @@ pub open spec fn after_knows_sort(keys: Seq<(Part, bool)>) -> Ordering {
     )
 }
 
-/// Whether the keys that are columns of their own rank a list of one value as that value does.
-/// A large key is read back from its column, where a list of one value is that value, and the
-/// meaning ranks what the key gives: the two differ where a key of no known kind gives a list of
-/// one text, which the plan lower-cases.
-pub open spec fn large_alike(of: Hunting, keys: Seq<(Part, bool)>, large: Seq<bool>) -> bool {
-    forall|i: int, w: World, v: Value|
-        0 <= i < keys.len() && large[i] ==> #[trigger] ranks_alike(
-            hunted(ground(w), of),
-            meaning::kind_of(keys[i].0),
-            v,
-        )
-}
-
-/// Whether a value and the one that a read of it gives rank alike.
-pub open spec fn ranks_alike(s: Hunted, kind: Option<Kind>, v: Value) -> bool {
-    one(rank_value(s, kind, one(v))) == one(rank_value(s, kind, v))
-}
-
 /// The plan of `sort` makes what the meaning says.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sort(
     to: formal::Json,
     bare: formal::Json,
-    beside_plan: formal::Json,
     wide: formal::Json,
     from: formal::Json,
     names: Names,
@@ -2191,21 +1856,13 @@ pub proof fn lemma_sort(
     stage: Stage,
     keys: Seq<(Part, bool)>,
     mine: Seq<(String, Term)>,
-    some: Seq<(String, Term)>,
-    places: Seq<int>,
-    large: Seq<bool>,
     k: Knows,
     l: Knows,
 )
     requires
         dressed(to, bare),
-        is_node(bare, "map"@, seq![("input"@, beside_plan), ("set"@, each_pair(mine))]),
-        some.len() == 0 ==> beside_plan == wide,
-        some.len() > 0 ==> exists|inner: formal::Json| #[trigger] dressed(beside_plan, inner)
-            && is_node(inner, "map"@, seq![("input"@, wide), ("set"@, each_pair(some))]),
+        is_node(bare, "map"@, seq![("input"@, wide), ("set"@, each_pair(mine))]),
         mine.len() == keys.len(),
-        large.len() == keys.len(),
-        places.len() == some.len(),
         forall|i: int| 0 <= i < keys.len()
             ==> (#[trigger] mine[i]).0@ == nth_name("$sort"@, i as nat),
         forall|i: int, w: World, here: Scope, found: Seq<Value>|
@@ -2217,27 +1874,8 @@ pub proof fn lemma_sort(
                 w,
                 mine[i].1,
                 here,
-                sort_value(hunted(ground(w), of), keys[i].0, i as nat, large[i], found, here.row),
+                sort_value(hunted(ground(w), of), keys[i].0, found, here.row),
             ),
-        forall|j: int|
-            0 <= j < some.len() ==> 0 <= #[trigger] places[j] < keys.len() && some[j].0@
-                == nth_name("$value"@, places[j] as nat),
-        forall|j: int, w: World, here: Scope, found: Seq<Value>|
-            0 <= j < some.len() && carries(w, names) && plain(here) && #[trigger] found_at(
-                w,
-                terms,
-                found,
-            ) ==> #[trigger] worth(
-                w,
-                some[j].1,
-                here,
-                meaning::kept(on(hunted(ground(w), of), here.row, found), keys[places[j]].0),
-            ),
-        forall|i: int, j: int|
-            0 <= i < j < places.len() ==> #[trigger] places[i] < #[trigger] places[j],
-        forall|i: int| 0 <= i < keys.len() && #[trigger] large[i] ==> places.contains(i),
-        forall|i: int| 0 <= i < keys.len() ==> reads_written((#[trigger] keys[i]).0),
-        large_alike(of, keys, large),
         neat(l),
         windows_read(stage.windows@),
         stage.does matches Does::Sort(v) && v@ == keys,
@@ -2257,121 +1895,54 @@ pub proof fn lemma_sort(
             lemma_nth_key(i as nat);
         }
     }
-    // The `$value`s.
-    let values1 = value_values(of, keys, places);
-    let made1 = |w: World, found: Seq<Value>, row: Record|
-        made_of(names_set(some), None, row, values1(w, found, row));
-    if some.len() == 0 {
-        assert forall|w: World, found: Seq<Value>, rows: Tuples| #[trigger] mapped_by(made1)(
-            w,
-            found,
-            rows,
-            rows,
-        ) by {
-            assert forall|row: Record| #[trigger] made1(w, found, row) == row by {
-                assert(names_set(some) =~= Seq::empty());
-                lemma_made_nothing(row, values1(w, found, row));
-            }
-            lemma_mapped_same(rows, |row: Record| made1(w, found, row));
-        }
-        lemma_itself(wide, names, terms, mapped_by(made1));
-    } else {
-        let inner = choose|inner: formal::Json| #[trigger] dressed(beside_plan, inner) && is_node(
-            inner,
-            "map"@,
-            seq![("input"@, wide), ("set"@, each_pair(some))],
-        );
-        assert(terms_worth(names, terms, some, values1)) by {
-            assert forall|w: World, here: Scope, found: Seq<Value>, j: int|
-                carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= j
-                    < some.len() implies
-                        #[trigger] worth(w, some[j].1, here, values1(w, found, here.row)[j]) by {
-                assert(values1(w, found, here.row)[j] == meaning::kept(
-                    on(hunted(ground(w), of), here.row, found),
-                    keys[places[j]].0,
-                ));
-            }
-        }
-        lemma_rows_map(inner, wide, names, terms, some, None, values1, made1);
-        lemma_placed(beside_plan, inner, wide, names, terms, mapped_by(made1));
-    }
     // The `$sort`s.
-    let values2 = sort_values(of, keys, large);
-    let made2 = |w: World, found: Seq<Value>, row: Record|
-        made_of(names_set(mine), None, row, values2(w, found, row));
-    assert(terms_worth(names, terms, mine, values2)) by {
+    let values = sort_values(of, keys);
+    let made = |w: World, found: Seq<Value>, row: Record|
+        made_of(names_set(mine), None, row, values(w, found, row));
+    assert(terms_worth(names, terms, mine, values)) by {
         assert forall|w: World, here: Scope, found: Seq<Value>, i: int|
             carries(w, names) && plain(here) && #[trigger] found_at(w, terms, found) && 0 <= i
                 < mine.len() implies
-                    #[trigger] worth(w, mine[i].1, here, values2(w, found, here.row)[i]) by {
-            assert(values2(w, found, here.row)[i] == sort_value(
+                    #[trigger] worth(w, mine[i].1, here, values(w, found, here.row)[i]) by {
+            assert(values(w, found, here.row)[i] == sort_value(
                 hunted(ground(w), of),
                 keys[i].0,
-                i as nat,
-                large[i],
                 found,
                 here.row,
             ));
         }
     }
-    lemma_rows_map(bare, beside_plan, names, terms, mine, None, values2, made2);
-    lemma_placed(to, bare, beside_plan, names, terms, mapped_by(made2));
-    let both = |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
-        out == mapped(
-            mapped(rows, |row: Record| made1(w, found, row)),
-            |row: Record| made2(w, found, row),
-        );
-    lemma_then(to, beside_plan, wide, names, terms, mapped_by(made1), mapped_by(made2), both);
+    lemma_rows_map(bare, wide, names, terms, mine, None, values, made);
+    lemma_placed(to, bare, wide, names, terms, mapped_by(made));
     let windows = stage.windows@;
     let first = widens(of, windows, k, l);
     let whole = commands(of, stage, k, after);
     lemma_windows_theirs(windows);
     assert forall|w: World, found: Seq<Value>, rows: Tuples, table: Tuples, out: Tuples|
-        carries(w, names) && #[trigger] first(w, found, rows, table) && #[trigger] both(
+        carries(w, names) && #[trigger] first(w, found, rows, table) && #[trigger] mapped_by(made)(
             w,
             found,
             table,
             out,
         ) implies whole(w, found, rows, out) by {
         let s = hunted(ground(w), of);
-        let mid = mapped(table, |row: Record| made1(w, found, row));
-        let (a, b) = (flow_of(s, l, mid), flow_of(s, after, out));
-        assert forall|i: int| 0 <= i < mid.len() implies {
-            &&& sorted_row(s, keys, found, #[trigger] a.rows[i], b.rows[i])
-            &&& rank_of(s, l, mid[i].row) == rank_of(s, l, table[i].row)
-            &&& forall|name: Text|
-                !is_ours(name) ==> #[trigger] value_at(mid[i].row, name) == value_at(
-                    table[i].row,
-                    name,
-                )
-        } by {
-            lemma_sorted_row(
-                s, of, w, found, keys, mine, some, places, large, l, after, table[i].row,
-            );
-            assert(mid[i].row == made1(w, found, table[i].row));
-            assert(out[i].row == made2(w, found, mid[i].row));
+        let (a, b) = (flow_of(s, l, table), flow_of(s, after, out));
+        assert forall|i: int| 0 <= i < table.len() implies sorted_row(
+            s,
+            keys,
+            found,
+            #[trigger] a.rows[i],
+            b.rows[i],
+        ) by {
+            lemma_sorted_row(s, of, w, found, keys, mine, l, after, table[i].row);
+            assert(out[i].row == made(w, found, table[i].row));
         }
-        assert(beside(s, l, l, table, mid)) by {
-            assert forall|i: int| 0 <= i < mid.len() implies (#[trigger] a.rows[i]).rank == flow_of(
-                s,
-                l,
-                table,
-            ).rows[i].rank by {
-                assert(sorted_row(s, keys, found, a.rows[i], b.rows[i]));
-            }
-            assert forall|i: int, name: Text| 0 <= i < mid.len() && !is_ours(name) implies
-                #[trigger] value_at(
-                mid[i].row,
-                name,
-            ) == value_at(table[i].row, name) by {
-                assert(sorted_row(s, keys, found, a.rows[i], b.rows[i]));
-            }
-        }
-        lemma_widened_beside(s, windows, found, k, l, l, rows, table, mid);
+        lemma_beside_itself(s, l, table);
+        lemma_widened_beside(s, windows, found, k, l, l, rows, table, table);
         assert(ways_of(s, after) =~= sort_ways(s, keys));
         assert(b == (Flow { rows: b.rows, ways: sort_ways(s, keys), sorted: true, events: false,
             ..a }));
-        let which = Seq::new(mid.len(), |i: int| i);
+        let which = Seq::new(table.len(), |i: int| i);
         assert(is_order(which, a.rows.len()));
         assert forall|i: int| 0 <= i < b.rows.len() implies sorted_row(
             s,
@@ -2386,7 +1957,7 @@ pub proof fn lemma_sort(
         assert(sorted(s, keys, found, a, b));
         assert(a_table(a));
     }
-    lemma_then(to, wide, from, names, terms, first, both, whole);
+    lemma_then(to, wide, from, names, terms, first, mapped_by(made), whole);
 }
 
 // ---- `parse`

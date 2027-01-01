@@ -59,7 +59,7 @@ use super::rows_told::{
 use super::rows_told::commands::{
     assigned_term, fields_of, lemma_assign, lemma_columns, lemma_parse, lemma_parsed_one,
     lemma_parsed_open, lemma_parsed_placed, lemma_sort, lemma_sort_step, lemma_usable, open_as,
-    parsed_term, picked, sort_made, values_made,
+    parsed_term, picked, sort_made,
 };
 use super::super::{aside, inside};
 #[cfg(verus_keep_ghost)]
@@ -1289,9 +1289,6 @@ impl Making<'_, '_> {
     }
 
     /// `sort a, -b`: each key is a column of its own.
-    // unproved(pending #5731): a key over MOST_COPIED, of no known kind, that gives a list of
-    // one text is lower-cased, which the meaning does not (`rows_told::commands::large_alike`)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -1316,76 +1313,40 @@ impl Making<'_, '_> {
         found: &[Term],
     ) -> Plan {
         let at = stage.at;
-        let mut values = Vec::new();
         let mut set: Vec<(String, Term)> = Vec::with_capacity(keys.len());
         let mut i = 0;
-        proof_decl! {
-            let ghost mut places: Seq<int> = Seq::empty();
-            let ghost mut large: Seq<bool> = Seq::empty();
-        }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= keys@.len(),
                 set@.len() == i,
-                large.len() == i,
                 goes_on(*self, *old(self)),
                 *known == *old(known),
                 forall|k: int| 0 <= k < i
                     ==> (#[trigger] set@[k]).0@ == nth_name("$sort"@, k as nat),
                 forall|k: int|
-                    0 <= k < i ==> sort_made(*self, found@, (#[trigger] set@[k]).1, keys@[k].0,
-                        k as nat, large[k]),
-                values_made(*self, found@, values@, places, keys@, i as int),
-                forall|k: int| 0 <= k < i && #[trigger] large[k] ==> places.contains(k),
+                    0 <= k < i ==> sort_made(*self, found@, (#[trigger] set@[k]).1, keys@[k].0),
             decreases keys@.len() - i,
         ))]
         while i < keys.len() {
             let part = &keys[i].0;
             let kind = kind_of(part);
             let value = self.kept(part, found);
-            proof_decl! { let ghost (given, before, was) = (value, values@, places); }
-            let value = self.once(value, kind.is_none(), i, at, &mut values);
             proof_decl! { let ghost read = value; }
             let term = self.sort_term(value, kind, at);
-            proof! {
-                let big = values@.len() != before.len();
-                if big {
-                    places = was.push(i as int);
-                }
-                lemma_sort_step(
-                    *self, found@, given, read, term, kind, keys@, i as int, before, values@, was,
-                    places,
-                );
-                let old_large = large;
-                large = large.push(big);
-                assert forall|k: int| 0 <= k < i + 1 && #[trigger] large[k] implies places.contains(
-                    k,
-                ) by {
-                    if k < i {
-                        assert(old_large[k]);
-                        let j = choose|j: int| 0 <= j < was.len() && was[j] == k;
-                        assert(places[j] == k);
-                    } else {
-                        assert(places[was.len() as int] == k);
-                    }
-                }
-            }
+            proof! { lemma_sort_step(*self, found@, read, term, kind, keys@[i as int].0); }
             set.push((numbered("$sort", i), term));
             i += 1;
         }
-        proof_decl! { let ghost (from, k, mine, some) = (plan.formal(), knows(*known), set@,
-            values@); }
+        proof_decl! { let ghost (from, k, mine) = (plan.formal(), knows(*known), set@); }
         let plan = self.windowed(plan, known, stage, found);
         proof_decl! { let ghost (wide, l) = (plan.formal(), knows(*known)); }
-        let plan = self.with(plan, values, at);
-        proof_decl! { let ghost beside = plan.formal(); }
         let made = plan.map(set);
         proof_decl! { let ghost bare = made.formal(); }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
             lemma_sort(
-                r.formal(), bare, beside, wide, from, names_of(*self), found@, hunting(*self),
-                *stage, keys@, mine, some, places, large, k, l,
+                r.formal(), bare, wide, from, names_of(*self), found@, hunting(*self), *stage,
+                keys@, mine, k, l,
             );
         }
         r
