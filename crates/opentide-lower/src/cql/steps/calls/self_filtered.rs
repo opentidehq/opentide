@@ -1599,7 +1599,7 @@ proof fn lemma_one_more(s: Shape, says: Seq<Test>, i: int)
 }
 
 /// A pipeline of filters means one of the stages that its tests say.
-proof fn lemma_inner(
+pub(super) proof fn lemma_inner(
     query: Text,
     cols: Layout,
     pipeline: opentide_cql::reading::Pipeline,

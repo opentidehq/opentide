@@ -637,7 +637,7 @@ pub open spec fn self_join_says(
             &&& clauses.len() > 0
             &&& kept.len() > 0
             &&& exists|stages: Seq<Stage>, again: Seq<Stage>|
-                #![trigger inners(query, before, clauses, depth, stages), inners(query, after, clauses, depth, again)]
+                #![trigger self_joined(stages, again, fields, pre, post, limit, kept, collect)]
                 inners(query, before, clauses, depth, stages) && (post ==> inners(
                     query,
                     after,
@@ -648,6 +648,81 @@ pub open spec fn self_join_says(
         },
         _ => false,
     }
+}
+
+/// [`self_join_says`] of the parts that it reads.
+pub proof fn lemma_self_join_of(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    fields: Seq<Text>,
+    clauses: Seq<Pipeline>,
+    pre: bool,
+    post: bool,
+    limit: nat,
+    kept: Seq<Text>,
+    stages: Seq<Stage>,
+    again: Seq<Stage>,
+    stage: Stage,
+    after: Layout,
+)
+    requires
+        names_given(args_of(call), "field"@) == Some(fields),
+        braced_given(args_of(call), "where"@) == Some(clauses),
+        switch(args_of(call), "prefilter"@, false) == Some(pre),
+        switch(args_of(call), "postfilter"@, false) == Some(post),
+        number_given(args_of(call), "limit"@, self_join_keys(), 1, Some(1000000)) == Some(limit),
+        names_given(args_of(call), kept_by(argument(args_of(call), "collect"@) is Some)) == Some(
+            kept,
+        ),
+        !call.stray,
+        once_each(args_of(call)),
+        of_parameters(
+            args_of(call),
+            seq![
+                "collect"@,
+                "field"@,
+                "limit"@,
+                "postfilter"@,
+                "prefilter"@,
+                "select"@,
+                "where"@,
+            ],
+        ),
+        (argument(args_of(call), "collect"@) is Some) != (argument(args_of(call), "select"@) is Some),
+        fields.len() > 0,
+        clauses.len() > 0,
+        kept.len() > 0,
+        inners(query, before, clauses, depth, stages),
+        post ==> inners(query, after, clauses, depth, again),
+        stage == self_joined(
+            stages,
+            again,
+            fields,
+            pre,
+            post,
+            limit,
+            kept,
+            argument(args_of(call), "collect"@) is Some,
+        ),
+    ensures
+        self_join_says(query, before, call, depth, stage, after),
+{
+    let args = args_of(call);
+    let collect = argument(args, "collect"@) is Some;
+    // The terms that the match of the meaning reads, and the witness of its quantifier.
+    assert(names_given(args, "field"@)->0 == fields);
+    assert(braced_given(args, "where"@)->0 == clauses);
+    assert(switch(args, "prefilter"@, false)->0 == pre);
+    assert(switch(args, "postfilter"@, false)->0 == post);
+    assert(number_given(args, "limit"@, self_join_keys(), 1, Some(1000000))->0 == limit);
+    assert(names_given(args, kept_by(collect))->0 == kept);
+    assert(exists|a: Seq<Stage>, b: Seq<Stage>|
+        #![trigger self_joined(a, b, fields, pre, post, limit, kept, collect)]
+        inners(query, before, clauses, depth, a) && (post ==> inners(query, after, clauses, depth, b))
+            && stage == self_joined(a, b, fields, pre, post, limit, kept, collect));
+    reveal(self_join_says);
 }
 
 /// The one row the embedded `groupBy()` gives for the events of a key.
