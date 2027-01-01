@@ -1199,6 +1199,11 @@ pub(in crate::spl) proof fn lemma_kept(
         stage_said(me, from, me, to, of, first),
 {
     lemma_goes_on_itself(me);
+    assert("table"@ != "fields"@) by {
+        reveal_strlit("table");
+        reveal_strlit("fields");
+        assert("table"@.len() == 5 && "fields"@.len() == 6);
+    }
     let (pin, keep, drop, term) = choose|
         pin: Table,
         keep: Option<means::Naming>,
@@ -1529,6 +1534,11 @@ pub(in crate::spl) proof fn lemma_all_kept(
         stage_said(me, table, me, table, of, first),
 {
     lemma_goes_on_itself(me);
+    assert("table"@ != "fields"@) by {
+        reveal_strlit("table");
+        reveal_strlit("fields");
+        assert("table"@.len() == 5 && "fields"@.len() == 6);
+    }
     let (whole, cols) = (me.whole(), cols_of(table));
     let i = choose|i: int| 0 <= i < names.len() && names[i] == "*"@;
     assert forall|name: Text| #[trigger] listed_name(names, name) by {

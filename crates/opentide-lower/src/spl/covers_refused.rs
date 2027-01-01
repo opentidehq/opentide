@@ -19,7 +19,7 @@ use vstd::prelude::*;
 use super::begun::refuses;
 #[cfg(verus_keep_ghost)]
 use super::covers_whole::{
-    check_told_any, has_its_terms, is_it_within, its_env, its_now, its_run, lemma_its_splunk,
+    check_told, has_its_terms, is_it_within, its_env, its_now, its_run, lemma_its_splunk,
     lemma_its_terms, lemma_some_env,
 };
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use super::plain::{Does, Pipeline, Search};
 #[cfg(verus_keep_ghost)]
 use super::times::reachable;
 #[cfg(verus_keep_ghost)]
-use super::whole::{first_of, stages_stop, told_any};
+use super::whole::{first_of, stages_stop, told_whole};
 #[cfg(verus_keep_ghost)]
 use super::windowed::answers_bound;
 #[cfg(verus_keep_ghost)]
@@ -62,10 +62,10 @@ proof fn check_refused_told(of: Pipeline)
     requires
         is_refused(of),
     ensures
-        told_any(of),
+        told_whole(of),
         stages_stop(of, of.stages@.len()),
 {
-    check_told_any(of);
+    check_told(of);
 }
 
 // ---- The window

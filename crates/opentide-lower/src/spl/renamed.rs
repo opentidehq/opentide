@@ -54,6 +54,8 @@ use super::held::{is_flat, laid_out};
 #[cfg(verus_keep_ghost)]
 use super::kept::{goes_with, holds_after, lemma_row_after};
 #[cfg(verus_keep_ghost)]
+use super::laid::runs_like;
+#[cfg(verus_keep_ghost)]
 use super::mapped::{
     lemma_made_row, lemma_maps, lemma_maps_dropping, lemma_maps_made, made_row, maps, no_names,
     sets,
@@ -859,6 +861,7 @@ spec fn renamed_so_far(
 ) -> bool {
     &&& goes_on(me, was)
     &&& carries(was, from, me, table)
+    &&& runs_like(from.order, table.order)
     &&& cols_of(table) == rename_layout(cols_of(from), items, n)
     &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
         flows(was, from, may) ==> flows(me, table, so_far(items, n, only_with(cols_of(from), may)))
@@ -969,7 +972,10 @@ proof fn lemma_renamed_more(
     lemma_goes_on_after(after, me, was);
     let (old, new) = items[n as int];
     let cols = cols_of(from);
-    assert(cols_of(bare) == renamed_layout(cols_of(table), old, new)) by {
+    assert(cols_of(bare) == renamed_layout(cols_of(table), old, new) && runs_like(
+        table.order,
+        bare.order,
+    )) by {
         reveal(moved_from);
     }
     assert(carries(was, from, after, to)) by {

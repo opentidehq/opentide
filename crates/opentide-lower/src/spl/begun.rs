@@ -169,7 +169,7 @@ pub(in crate::spl) open spec fn begun(was: Lowering, me: Lowering, to: Table, of
         &&& goes_on(me, was)
         &&& cut_free(me, was)
         &&& cols_of(to) == of_events()
-        &&& to.order is By
+        &&& to.order is By && super::laid::order_kind(to.order) == 2
         &&& was.speaks_spl() ==> refused(was.whole(), to, of)
         &&& (forall|g: Ground| #[trigger] (was.whole().runs)(g) ==> first_ready(g, was.whole(), of))
             ==> flows(me, to, searches(was.whole(), of))

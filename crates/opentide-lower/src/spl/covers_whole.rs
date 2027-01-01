@@ -22,8 +22,6 @@ use opentide_semantics::words::Edges;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::Lowering;
-#[cfg(verus_keep_ghost)]
 use super::asked::{heard_asked, no_rows};
 #[cfg(verus_keep_ghost)]
 use super::begun::{first_ready, terms_ready, told_first, window_ready};
@@ -52,9 +50,7 @@ use super::plain::{Asked, Asks, Compare, Does, Expr, Given, Pipeline, Says, Sear
 #[cfg(verus_keep_ghost)]
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
-use super::whole::{
-    first_within, follows, fresh, later_within, ready, told_any, told_at, told_walk, told_whole,
-};
+use super::whole::{first_within, later_within, ready, told_at, told_whole};
 #[cfg(verus_keep_ghost)]
 use super::windowed::reader_marks;
 #[cfg(verus_keep_ghost)]
@@ -496,47 +492,24 @@ proof fn lemma_second_reached(of: Expr)
     reveal_with_fuel(super::expression::reach::in_reach, 2);
 }
 
-/// Something is said of each stage, whatever the lowering and its tables are.
-proof fn check_told(was: Lowering, of: Pipeline)
+/// Something is said of each stage.
+pub(in crate::spl) proof fn check_told(of: Pipeline)
     requires
         is_it_within(of),
     ensures
-        told_whole(was, of),
+        told_whole(of),
 {
-    assert forall|walk: Seq<(Lowering, super::table::Table)>|
-        walk.len() == of.stages@.len() && #[trigger] follows(was, of, walk) implies told_walk(
-        of,
-        walk,
-    ) by {
-        assert forall|i: int| 0 <= i < walk.len() implies told_at(
-            (#[trigger] walk[i]).0,
-            walk[i].1,
-            of.stages@[i],
-            i == 0,
-        ) by {
-            if i == 0 {
-                if let Does::Search(Some(search)) = of.stages@[0].does {
-                    lemma_its_terms(search);
-                }
-            } else {
-                assert(i == 1);
-                if let Does::Where(Some(c)) = of.stages@[1].does {
-                    lemma_second_told(super::flows::cols_of(walk[i].1), c);
-                }
+    assert forall|i: int| 0 <= i < of.stages@.len() implies #[trigger] told_at(of, i) by {
+        if i == 0 {
+            if let Does::Search(Some(search)) = of.stages@[0].does {
+                lemma_its_terms(search);
+            }
+        } else {
+            assert(i == 1);
+            if let Does::Where(Some(c)) = of.stages@[1].does {
+                lemma_second_told(super::laid::cols_at(of, 1), c);
             }
         }
-    }
-}
-
-/// So it is whatever it begins with.
-pub(in crate::spl) proof fn check_told_any(of: Pipeline)
-    requires
-        is_it_within(of),
-    ensures
-        told_any(of),
-{
-    assert forall|was: Lowering| #[trigger] fresh(was, of) implies told_whole(was, of) by {
-        check_told(was, of);
     }
 }
 

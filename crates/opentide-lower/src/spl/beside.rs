@@ -812,6 +812,9 @@ proof fn lemma_beside(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
+    assert("stats"@ != "eventstats"@) by {
+        letters!["stats" "eventstats"];
+    }
     if told_stage(cols, of) && cut_free(me, was) {
         assert(told_eventstats(cols, of, counts)) by {
             reveal(told_stats);

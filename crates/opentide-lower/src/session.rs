@@ -520,6 +520,15 @@ impl<'q> Session<'q> {
         self.profile
     }
 
+    /// Whether it made a box of something for its size so far.
+    #[verus_spec(r =>
+        ensures
+            r == (self.large().len() > 0),
+    )]
+    pub(crate) const fn made_large(&self) -> bool {
+        !self.large.is_empty()
+    }
+
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.

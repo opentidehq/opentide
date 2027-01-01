@@ -37,8 +37,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 #[cfg(verus_keep_ghost)]
-use super::converted::writes_the_zone;
-#[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
@@ -49,6 +47,10 @@ use super::flows::{
 };
 #[cfg(verus_keep_ghost)]
 use super::held::Whole;
+#[cfg(verus_keep_ghost)]
+use super::laid::{
+    cols_at, laid_to, lemma_order_more, lemma_runs_for, order_at, order_kind, runs_at,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
@@ -61,7 +63,7 @@ use super::plain::Search;
 use super::plain::{Does, Pipeline, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    given, in_reach, lemma_at, reached, runs_for, stage_said, stands, table_in_reach, told_stage,
+    given, in_reach, lemma_at, reached, stage_said, stands, table_in_reach, told_stage,
 };
 #[cfg(verus_keep_ghost)]
 use super::stopped::{
@@ -86,28 +88,48 @@ use opentide_core::ByteSpan;
 verus! {
 
 // ---- What is said
-/// Whether something is said of a stage, for the lowering and the table that it begins with. The
-/// first is a `search` that reads the index.
-pub(in crate::spl) open spec fn told_at(
-    was: Lowering,
-    from: Table,
-    of: Stage,
-    first: bool,
-) -> bool {
-    if first {
-        of.does matches Does::Search(Some(search)) && told_first(search)
+/// Whether something is said of the stage at a place, by the columns and the order that the search
+/// itself says it begins with ([`cols_at`], [`order_at`]). The first is a `search` that reads the
+/// index.
+pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
+    let stage = of.stages@[i];
+    if i == 0 {
+        stage.does matches Does::Search(Some(search)) && told_first(search)
     } else {
-        &&& told_stage(cols_of(from), of)
-        &&& runs_for(from.order, of)
-        &&& stands(of, false)
-        &&& writes_the_zone(was, of)
+        &&& told_stage(cols_at(of, i as nat), stage)
+        &&& runs_at(order_at(of, i as nat), stage)
+        &&& stands(stage, false)
     }
 }
 
-/// Whether something is said of each stage of a walk.
-pub(in crate::spl) open spec fn told_walk(of: Pipeline, walk: Seq<(Lowering, Table)>) -> bool {
-    forall|i: int|
-        0 <= i < walk.len() ==> told_at((#[trigger] walk[i]).0, walk[i].1, of.stages@[i], i == 0)
+/// Whether something is said of each of the first `n` stages, and the columns are of each but the
+/// last.
+pub(in crate::spl) open spec fn told_to(of: Pipeline, n: nat) -> bool {
+    &&& forall|i: int| 0 <= i < n ==> #[trigger] told_at(of, i)
+    &&& laid_to(of, (n - 1) as nat)
+}
+
+/// Whether something is said of a whole search. The search alone decides it: nothing of the
+/// lowering, of its tables or of a run is asked.
+pub(in crate::spl) open spec fn told_whole(of: Pipeline) -> bool {
+    0 < of.stages@.len() && told_to(of, of.stages@.len())
+}
+
+/// Whether nothing was cut or guessed so far.
+pub(in crate::spl) open spec fn clean(me: Lowering) -> bool {
+    me.cut_parts().len() == 0 && me.guesses().len() == 0
+}
+
+/// Of two such the one cut and guessed nothing after the other.
+proof fn lemma_clean(me: Lowering, was: Lowering)
+    requires
+        clean(me),
+        clean(was),
+    ensures
+        cut_free(me, was),
+{
+    assert(me.cut_parts() =~= was.cut_parts());
+    assert(me.guesses() =~= was.guesses());
 }
 
 /// Whether a run is within what its first stage is proved for.
@@ -151,24 +173,24 @@ pub(in crate::spl) open spec fn after(whole: Whole, of: Pipeline, n: nat) -> spe
     |g: Ground, f: Flow| (whole.runs)(g) && rows_in(g, whole, f) && run(asks_of(g, whole), of, n, f)
 }
 
-/// What a lowering that has walked over some stages says of its table.
+/// What a lowering that has walked over the first `n` stages says of its table, where it cut and
+/// guessed nothing.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn walked(
     was: Lowering,
     of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
+    n: nat,
     me: Lowering,
     table: Table,
 ) -> bool {
-    starts(was) && sees(was, of) && told_walk(of, walk) && 0 < walk.len() ==> {
+    starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, n) && 0 < n
+        && clean(me) ==> {
         &&& goes_on(me, was)
-        &&& walk.len() == 1 ==> cols_of(table) == of_events() && table.order is By
-        &&& cut_free(me, was) ==> flows(me, table, after(was.whole(), of, walk.len()))
-        &&& cut_free(me, was) && was.speaks_spl() && stages_stop(of, walk.len()) ==> stops(
-            me,
-            table,
-            refusals(was.whole(), first_of(of)),
+        &&& laid_to(of, n) ==> cols_of(table) == cols_at(of, n) && order_at(of, n) <= order_kind(
+            table.order,
         )
+        &&& flows(me, table, after(was.whole(), of, n))
+        &&& stages_stop(of, n) ==> stops(me, table, refusals(was.whole(), first_of(of)))
     }
 }
 
@@ -183,25 +205,6 @@ pub(in crate::spl) open spec fn first_of(of: Pipeline) -> Search {
 /// Whether the first `n` stages are of kinds whose plan stops where the one before it does.
 pub(in crate::spl) open spec fn stages_stop(of: Pipeline, n: nat) -> bool {
     forall|i: int| 0 < i < n ==> stops_on(#[trigger] of.stages@[i])
-}
-
-/// Whether each stage of a walk begins with what the ones before it left: a table of which
-/// [`walked`] is so, as far as something is said of those.
-pub(in crate::spl) open spec fn follows(
-    was: Lowering,
-    of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
-) -> bool {
-    forall|i: int|
-        0 < i < walk.len() ==> walked(was, of, walk.take(i), (#[trigger] walk[i]).0, walk[i].1)
-}
-
-/// Whether something is said of each stage of a search, whatever the lowering's tables between
-/// them are, as long as they say what the meaning allows there.
-pub(in crate::spl) open spec fn told_whole(was: Lowering, of: Pipeline) -> bool {
-    &&& of.stages@.len() > 0
-    &&& forall|walk: Seq<(Lowering, Table)>|
-        walk.len() == of.stages@.len() && #[trigger] follows(was, of, walk) ==> told_walk(of, walk)
 }
 
 /// Whether a lowering is one that has read nothing yet, of SPL's profile.
@@ -226,11 +229,6 @@ pub(in crate::spl) open spec fn zone_in(of: Option<String>) -> Option<Text> {
 pub(in crate::spl) open spec fn whole_of(zone: Option<Text>, read: Text, of: Pipeline) -> Whole {
     let bare = Whole { zone, read, runs: |g: Ground| false };
     Whole { runs: |g: Ground| ready(g, bare, of), ..bare }
-}
-
-/// Whether something is said of each stage of a search, whatever lowering it begins with.
-pub(in crate::spl) open spec fn told_any(of: Pipeline) -> bool {
-    forall|was: Lowering| #[trigger] fresh(was, of) ==> told_whole(was, of)
 }
 
 /// Whether the rows of a module's plan are, in some order, those of a table that the meaning
@@ -337,18 +335,24 @@ proof fn lemma_known_runs(
 }
 
 /// After the first stage.
-proof fn lemma_first(was: Lowering, of: Pipeline, from: Table, me: Lowering, table: Table)
+proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     requires
         of.stages@.len() > 0,
-        of.stages@[0].does matches Does::Search(Some(search)) ==> begun(was, me, table, search),
+        clean(me) ==> (of.stages@[0].does matches Does::Search(Some(search)) ==> begun(
+            was,
+            me,
+            table,
+            search,
+        )),
     ensures
-        walked(was, of, seq![(was, from)], me, table),
+        walked(was, of, 1, me, table),
 {
     reveal(walked);
-    let walk = seq![(was, from)];
     let whole = was.whole();
-    if starts(was) && sees(was, of) && told_walk(of, walk) {
-        assert(told_at(walk[0].0, walk[0].1, of.stages@[0], true));
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        assert(told_at(of, 0));
         let stage = of.stages@[0];
         let search = match stage.does {
             Does::Search(Some(search)) => search,
@@ -392,47 +396,46 @@ proof fn lemma_first(was: Lowering, of: Pipeline, from: Table, me: Lowering, tab
 proof fn lemma_next(
     was: Lowering,
     of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
+    n: nat,
     mid: Lowering,
     from: Table,
     me: Lowering,
     to: Table,
 )
     requires
-        walked(was, of, walk, mid, from),
-        0 < walk.len() < of.stages@.len(),
-        stage_said(mid, from, me, to, of.stages@[walk.len() as int], false) || !told_stage(
+        walked(was, of, n, mid, from),
+        0 < n < of.stages@.len(),
+        clean(me) ==> clean(mid),
+        clean(me) ==> stage_said(mid, from, me, to, of.stages@[n as int], false) || !told_stage(
             cols_of(from),
-            of.stages@[walk.len() as int],
+            of.stages@[n as int],
         ),
-        told_stage(cols_of(from), of.stages@[walk.len() as int]) && stops_on(
-            of.stages@[walk.len() as int],
-        ) && has_no_element(mid) && cut_free(me, mid) ==> carries(mid, from, me, to),
+        told_stage(cols_of(from), of.stages@[n as int]) && stops_on(of.stages@[n as int])
+            && has_no_element(mid) && clean(me) && cut_free(me, mid) ==> carries(mid, from, me, to),
     ensures
-        walked(was, of, walk.push((mid, from)), me, to),
+        walked(was, of, n + 1, me, to),
 {
     reveal(walked);
-    let n = walk.len();
-    let more = walk.push((mid, from));
     let whole = was.whole();
     let stage = of.stages@[n as int];
-    if starts(was) && sees(was, of) && told_walk(of, more) {
-        assert(told_walk(of, walk)) by {
-            assert forall|i: int| 0 <= i < walk.len() implies told_at(
-                (#[trigger] walk[i]).0,
-                walk[i].1,
-                of.stages@[i],
-                i == 0,
-            ) by {
-                assert(more[i] == walk[i]);
-            }
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, n + 1)
+        && clean(me) {
+        assert(told_to(of, n)) by {
+            assert forall|i: int| 0 <= i < n implies #[trigger] told_at(of, i) by {}
         }
-        assert(told_at(more[n as int].0, more[n as int].1, stage, false));
+        assert(told_at(of, n as int));
+        assert(laid_to(of, n));
+        lemma_runs_for(order_at(of, n), from.order, stage);
+        lemma_order_more(order_at(of, n), order_kind(from.order), stage);
+        lemma_clean(mid, was);
+        lemma_clean(me, was);
+        lemma_clean(me, mid);
+        lemma_goes_on_same(mid, was);
         super::begun::lemma_starts_alone(was);
         lemma_goes_on_after(me, mid, was);
         lemma_goes_on_same(mid, was);
         lemma_goes_on_same(me, was);
-        if cut_free(me, was) {
+        {
             let may = after(whole, of, n);
             assert(flows(mid, from, may));
             let cols = cols_of(from);
@@ -473,7 +476,7 @@ proof fn lemma_next(
 proof fn lemma_settled(
     was: Lowering,
     of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
+    n: nat,
     mid: Lowering,
     from: Table,
     left: Lowering,
@@ -482,7 +485,7 @@ proof fn lemma_settled(
     to: Table,
 )
     requires
-        walked(was, of, walk, mid, from),
+        walked(was, of, n, mid, from),
         left.stays_but_aside(mid),
         cut_free(left, mid),
         placed == (Table { plan: placed.plan, ..from }),
@@ -498,7 +501,7 @@ proof fn lemma_settled(
         me.session.large() == left.session.large(),
         me.session.cuts() == left.session.cuts(),
     ensures
-        walked(was, of, walk, me, to),
+        walked(was, of, n, me, to),
 {
     reveal(walked);
     lemma_aside_goes_on(left, mid);
@@ -506,11 +509,12 @@ proof fn lemma_settled(
     lemma_carries_on(mid, left, from);
     lemma_carries_placed(left, from, placed);
     lemma_carries_eased(left, placed, me, to);
-    if starts(was) && sees(was, of) && told_walk(of, walk) && 0 < walk.len() {
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, n) && 0 < n
+        && clean(me) {
         lemma_goes_on_after(left, mid, was);
         lemma_goes_on_after(me, left, was);
-        if cut_free(me, was) {
-            let may = after(was.whole(), of, walk.len());
+        {
+            let may = after(was.whole(), of, n);
             lemma_flows_on(left, mid, from, may);
             if placed.plan != from.plan {
                 lemma_at(left, from, placed, may);
@@ -520,82 +524,27 @@ proof fn lemma_settled(
     }
 }
 
-/// A walk with one stage more follows itself.
-proof fn lemma_follows(
-    was: Lowering,
-    of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
-    mid: Lowering,
-    from: Table,
-)
-    requires
-        follows(was, of, walk),
-        walked(was, of, walk, mid, from),
-    ensures
-        follows(was, of, walk.push((mid, from))),
-{
-    let more = walk.push((mid, from));
-    assert forall|i: int| 0 < i < more.len() implies walked(
-        was,
-        of,
-        more.take(i),
-        (#[trigger] more[i]).0,
-        more[i].1,
-    ) by {
-        if i < walk.len() {
-            assert(more[i] == walk[i]);
-            assert(more.take(i) =~= walk.take(i));
-        } else {
-            assert(more.take(i) =~= walk);
-        }
-    }
-}
-
-/// A walk may as well begin before the flags are put aside.
-proof fn lemma_begins(
-    was: Lowering,
-    begin: Lowering,
-    of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
-    me: Lowering,
-    table: Table,
-)
-    requires
-        walked(begin, of, walk, me, table),
-        begin == (Lowering { negated: false, loose: false, timed: begin.timed, ..was }),
-        begin.timed@.len() == 0,
-    ensures
-        walked(was, of, walk, me, table),
-{
-    reveal(walked);
-    if starts(was) && sees(was, of) && told_walk(of, walk) && 0 < walk.len() {
-        super::begun::lemma_starts(was, begin);
-        lemma_grown_flags(begin, was);
-        lemma_grown_goes_on(begin, was);
-        lemma_goes_on_after(me, begin, was);
-    }
-}
-
 /// The flags that a pipeline puts aside change nothing of what it says.
 proof fn lemma_around(
     was: Lowering,
     begin: Lowering,
     of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
+    n: nat,
     end: Lowering,
     me: Lowering,
     table: Table,
 )
     requires
-        walked(begin, of, walk, end, table),
+        walked(begin, of, n, end, table),
         begin == (Lowering { negated: false, loose: false, timed: begin.timed, ..was }),
         begin.timed@.len() == 0,
         me == (Lowering { negated: was.negated, loose: was.loose, timed: was.timed, ..end }),
     ensures
-        walked(was, of, walk, me, table),
+        walked(was, of, n, me, table),
 {
     reveal(walked);
-    if starts(was) && sees(was, of) && told_walk(of, walk) && 0 < walk.len() {
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, n) && 0 < n
+        && clean(me) {
         super::begun::lemma_starts(was, begin);
         lemma_goes_on_same(end, begin);
         lemma_grown_flags(begin, was);
@@ -604,8 +553,8 @@ proof fn lemma_around(
         lemma_grown_goes_on(me, end);
         lemma_goes_on_after(end, begin, was);
         lemma_goes_on_after(me, end, was);
-        if cut_free(me, was) {
-            lemma_flows_on(me, end, table, after(was.whole(), of, walk.len()));
+        {
+            lemma_flows_on(me, end, table, after(was.whole(), of, n));
         }
         lemma_carries_on(end, me, table);
     }
@@ -679,19 +628,15 @@ proof fn lemma_written(named: Seq<(Text, formal::Json)>, main: formal::Json, m: 
 proof fn lemma_search_said(
     was: Lowering,
     of: Pipeline,
-    walk: Seq<(Lowering, Table)>,
     me: Lowering,
     table: Table,
     m: means::Module,
 )
     requires
         fresh(was, of),
-        told_whole(was, of),
-        walk.len() == of.stages@.len(),
-        follows(was, of, walk),
-        walked(was, of, walk, me, table),
-        me.cut_parts().len() == 0,
-        me.guesses().len() == 0,
+        told_whole(of),
+        walked(was, of, of.stages@.len(), me, table),
+        clean(me),
         module_says(m, me.session.named().push(("main"@, table.plan.formal()))),
         m.tokenizers == me.session.cuts(),
     ensures
@@ -699,13 +644,9 @@ proof fn lemma_search_said(
         stages_stop(of, of.stages@.len()) ==> refusal_said(m, was.whole(), of),
 {
     reveal(walked);
-    assert(told_walk(of, walk));
     let (whole, named) = (was.whole(), me.session.named());
     lemma_goes_on_same(me, was);
-    assert(cut_free(me, was)) by {
-        assert(me.cut_parts() =~= was.cut_parts());
-        assert(me.guesses() =~= was.guesses());
-    }
+    lemma_clean(me, was);
     assert(apart(was.session.named()));
     lemma_written(named, table.plan.formal(), m);
     if stages_stop(of, of.stages@.len()) {
@@ -745,7 +686,7 @@ proof fn lemma_search_said(
                 );
             let f = flow_in(cols_of(table), rows, found);
             lemma_pipeline_as_it_is(asks_of(g, whole), of, f);
-            assert(told_at(walk[0].0, walk[0].1, of.stages@[0], true));
+            assert(told_at(of, 0));
             assert(!fails(asks_of(g, whole), of));
             assert(whole_search(asks_of(g, whole), of, f));
         }
@@ -832,7 +773,7 @@ pub(super) struct Query<'q> {
 #[verus_spec(r =>
     ensures
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && it.large@.len() == 0
-            && it.guessed@.len() == 0 && profile.says().language == "spl"@ && told_any(*of)
+            && it.guessed@.len() == 0 && profile.says().language == "spl"@ && told_whole(*of)
             ==> search_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of)
                 && (stages_stop(*of, of.stages@.len()) ==> refusal_said(it.module@, whole_of(zone_in(query.zone), query.read@, *of), *of)),
 )]
@@ -907,7 +848,7 @@ fn started<'q>(profile: &'static Profile, query: Query<'q>, of: &Pipeline) -> Lo
 #[verus_spec(r =>
     ensures
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && it.large@.len() == 0
-            && it.guessed@.len() == 0 && fresh(lowering, *of) && told_whole(lowering, *of)
+            && it.guessed@.len() == 0 && fresh(lowering, *of) && told_whole(*of)
             ==> search_said(it.module@, lowering.whole(), *of)
                 && (stages_stop(*of, of.stages@.len()) ==> refusal_said(it.module@, lowering.whole(), *of)),
 )]
@@ -928,12 +869,8 @@ pub(super) fn module_of(lowering: Lowering<'_>, of: &Pipeline) -> Result<Lowered
     let r = Lowered { guessed, ..lowered };
     proof! {
         if r.as_drafted && r.unread@.len() == 0 && r.large@.len() == 0 && r.guessed@.len() == 0
-            && fresh(was, *of) && told_whole(was, *of) {
-            let walk = choose|walk: Seq<(Lowering, Table)>|
-                walk.len() == of.stages@.len() && follows(was, *of, walk) && #[trigger] walked(
-                    was, *of, walk, me, last,
-                );
-            lemma_search_said(was, *of, walk, me, last, r.module@);
+            && fresh(was, *of) && told_whole(*of) {
+            lemma_search_said(was, *of, me, last, r.module@);
         }
     }
     Ok(r)
@@ -944,14 +881,7 @@ impl Lowering<'_> {
     /// Every stage, one after the other.
     #[verus_spec(r =>
         ensures
-            exists|walk: Seq<(Lowering, Table)>|
-                walk.len() == of.stages@.len() && follows(*old(self), *of, walk) && #[trigger] walked(
-                    *old(self),
-                    *of,
-                    walk,
-                    *final(self),
-                    r,
-                ),
+            walked(*old(self), *of, of.stages@.len(), *final(self), r),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -969,7 +899,6 @@ impl Lowering<'_> {
         self.loose = false;
         proof_decl! {
             let ghost begin = *self;
-            let ghost mut walk: Seq<(Lowering, Table)> = Seq::empty();
         }
         let mut table = Table::nothing();
         let mut i = 0;
@@ -977,26 +906,26 @@ impl Lowering<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= of.stages@.len(),
-                walk.len() == i,
                 i == 0 ==> *self == begin,
-                walked(begin, *of, walk, *self, table),
-                follows(begin, *of, walk),
+                walked(begin, *of, i as nat, *self, table),
             decreases of.stages@.len() - i,
         ))]
         while i < of.stages.len() {
             let stage = &of.stages[i];
             proof_decl! { let ghost (mid, from) = (*self, table); }
+            let lost = self.session.made_large() || !self.guessed.is_empty();
             let made = self.one_stage(of, i, stage, table);
+            // A stage of which nothing is proved could drop what an earlier one cut.
+            if lost && !self.session.made_large() && self.guessed.is_empty() {
+                self.guessed.push(stage.at.span);
+            }
             proof_decl! { let ghost (done, gave) = (*self, made.table); }
             proof! {
                 if i == 0 {
-                    lemma_first(begin, *of, from, done, gave);
-                    assert(walk.push((mid, from)) =~= seq![(begin, from)]);
+                    lemma_first(begin, *of, done, gave);
                 } else {
-                    lemma_next(begin, *of, walk, mid, from, done, gave);
+                    lemma_next(begin, *of, i as nat, mid, from, done, gave);
                 }
-                lemma_follows(begin, *of, walk, mid, from);
-                walk = walk.push((mid, from));
             }
             let Made {
                 table: given,
@@ -1023,7 +952,7 @@ impl Lowering<'_> {
                 listed: given.listed,
             };
             proof! {
-                lemma_settled(begin, *of, walk, done, gave, left, placed, *self, table);
+                lemma_settled(begin, *of, (i + 1) as nat, done, gave, left, placed, *self, table);
             }
             i += 1;
         }
@@ -1032,16 +961,7 @@ impl Lowering<'_> {
         self.loose = loose;
         self.timed = timed;
         proof! {
-            lemma_around(was, begin, *of, walk, end, *self, table);
-            assert forall|k: int| 0 < k < walk.len() implies walked(
-                was,
-                *of,
-                walk.take(k),
-                (#[trigger] walk[k]).0,
-                walk[k].1,
-            ) by {
-                lemma_begins(was, begin, *of, walk.take(k), walk[k].0, walk[k].1);
-            }
+            lemma_around(was, begin, *of, of.stages@.len(), end, *self, table);
         }
         table
     }

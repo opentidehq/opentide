@@ -87,6 +87,8 @@ mod headed;
 mod held;
 mod joined;
 mod kept;
+#[cfg(verus_keep_ghost)]
+mod laid;
 mod listed;
 mod looked;
 #[cfg(verus_keep_ghost)]

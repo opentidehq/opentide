@@ -2366,6 +2366,18 @@ proof fn lemma_stats(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
+    if told_stats(cols, of, counts) && cut_free(me, was) && was.elements() == Map::<
+        Text,
+        Text,
+    >::empty() {
+        reveal(is_grouped);
+        super::laid::lemma_stats_layout(
+            cols,
+            texts_of(counts.by->0@),
+            all_asked(counts.items@),
+            cols_of(to),
+        );
+    }
     if told_stage(cols, of) && cut_free(me, was) {
         assert(told_stats(cols, of, counts)) by {
             reveal(super::beside_rows::told_eventstats);
