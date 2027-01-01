@@ -14,6 +14,8 @@ use opentide_semantics::words::ListKey;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::seen::estimates_counts;
+#[cfg(verus_keep_ghost)]
 use crate::told::windows::{is_over, is_parted, lemma_window_on};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
@@ -231,7 +233,12 @@ pub open spec fn counted_row(count: Text, estimate: Text, total: Text) -> spec_f
             &&& holds(r, estimate)
             &&& holds(r, total)
             &&& value_at(r, count) is Int
-            &&& value_at(r, total) is Int
+            &&& value_at(
+                r,
+                total,
+            ) is Int
+            // What an engine estimates for a count is a number.
+            &&& value_at(r, estimate) is Int || value_at(r, estimate) is Real
         }
 }
 
@@ -503,6 +510,7 @@ proof fn lemma_top_numbered(
 ) -> (r: (Seq<Seq<int>>, Table))
     requires
         g.env == w.env,
+        estimates_counts(w.env),
         can_group(fields),
         read_texts(g, s, fields, rows),
         forall|i: int| 0 <= i < rows.len() ==> fit(g, s, (#[trigger] rows[i]).row),
@@ -765,6 +773,7 @@ pub proof fn lemma_top_plan(
 ) -> (r: (Seq<Seq<int>>, Table, Seq<int>, Seq<int>))
     requires
         g.env == w.env,
+        estimates_counts(w.env),
         can_group(fields),
         read_texts(g, s, fields, rows),
         forall|i: int| 0 <= i < rows.len() ==> fit(g, s, (#[trigger] rows[i]).row),
@@ -892,8 +901,11 @@ proof fn lemma_counted_row(
     total: Text,
 )
     requires
+        estimates_counts(w.env),
         aggs.len() == 2,
+        aggs[0].agg is Count && aggs[0].of is None && !aggs[0].each,
         aggs[0].estimate is None,
+        aggs[1].agg is Count && aggs[1].of is None && !aggs[1].each,
         aggs[0].name != aggs[1].name,
         aggs[0].name != total,
         aggs[1].name != total,
@@ -934,6 +946,17 @@ proof fn lemma_counted_row(
         said[0],
     ));
     assert(said[0] is Int);
+    assert(crate::told::groups::is_given(
+        w.env,
+        aggs[1],
+        rows,
+        crate::told::groups::counted(rows, group.rows, only[1]),
+        read[1],
+        said[1],
+    ));
+    assert(said[1] is Int || said[1] is Real) by {
+        reveal(estimates_counts);
+    }
     let under = over(
         Seq::empty(),
         Seq::new(
@@ -956,6 +979,7 @@ proof fn lemma_counted_row(
         &&& holds(row, c)
         &&& c == a ==> value_at(row, c) == said[0]
         &&& c == total ==> value_at(row, c) == Value::Int(many)
+        &&& c == b ==> value_at(row, c) == said[1]
     } by {
         lemma_over(t.row, more, c);
         lemma_over(under, two, c);
