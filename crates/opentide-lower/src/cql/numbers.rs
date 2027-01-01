@@ -53,8 +53,10 @@ use opentide_cql::reading::{Arg, Call};
 
 pub(super) mod based;
 pub(super) mod digit_texts;
+pub(super) mod flag_text;
 pub(super) mod format_numbers;
 pub(super) mod formats;
+pub(super) mod held;
 pub(super) mod lasting;
 pub(super) mod made;
 mod parsed;
@@ -574,7 +576,6 @@ impl Lowerer<'_> {
             "shannonEntropy" => self.shannon_entropy(call, cols).map(|term| (term, Ty::Num)),
             "geohash" => self.geohash(call, cols),
             "geography:distance" => self.distance(call, cols),
-            "bitfield:extractFlagsAsString" => self.flags_text(call, cols),
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
@@ -836,24 +837,6 @@ impl Lowerer<'_> {
             })
             .collect();
         self.at(Term::call("list", names), at)
-    }
-
-    fn flags_text(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "flagNames", "separator", "as"]) {
-            return None;
-        }
-        let at = call.at;
-        let flags = self.flags(call, "flagNames")?;
-        let separator = match call.get("separator") {
-            Some(s) => s.literal()?,
-            None => " ".to_owned(),
-        };
-        let bits = self.bit_field(call, cols)?;
-        let names = self.set_flags(&bits.number, &flags, at);
-        let separator = self.at(Term::text(&separator), at);
-        let text = self.two("join", names, separator, at);
-        let term = self.where_known(call, cols, bits.known, text, vec![bits.read], None);
-        Some((term, Ty::Str))
     }
 
     /// The value where the input is one that the expression is right for, and

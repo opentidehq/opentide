@@ -501,7 +501,10 @@ impl Lowerer<'_> {
                     let proved = if !call.stray && !call.negated && as_is_a_name(call) {
                         match self.epoch_stamp(call, cols) {
                             Some(made) => Some(made),
-                            None => self.date_stamp(call, cols),
+                            None => match self.date_stamp(call, cols) {
+                                Some(made) => Some(made),
+                                None => self.flag_text(call, cols),
+                            },
                         }
                     } else {
                         None

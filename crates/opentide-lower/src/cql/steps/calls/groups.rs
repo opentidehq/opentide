@@ -6,10 +6,10 @@
 //! lack a field are a group; a count of rows; and the limit of groups, the query's or the
 //! page's 20,000, past which a group may count fewer events than it has.
 //!
-//! `groupBy([])` that counts is `ungrouped`. Every other form goes to `aggregate_rest`, which
-//! is not proved yet: another function, a field that holds a number (its key stays a number,
-//! and that two numbers have two texts is not proved), and a field named twice or named
-//! `_count`.
+//! `groupBy([])` that counts is `ungrouped`, and `groupBy()` with other functions is
+//! `group_functions`. Every other form goes to `aggregate_rest`, which is not proved yet: a
+//! field that holds a number (its key stays a number, and that two numbers have two texts is
+//! not proved), and a field named twice or named `_count`.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
@@ -224,7 +224,7 @@ impl Lowerer<'_> {
                 0 <= k < names@.len() ==> (#[trigger] names@[k])@.len() > 0 && names@[k]@
                     != aggregates::count_as() && !known_number(cols.layout(), names@[k]@)),
     )]
-    fn grouped_texts(
+    pub(super) fn grouped_texts(
         &self,
         names: &[String],
         cols: &super::super::super::Columns,
@@ -320,7 +320,7 @@ impl Lowerer<'_> {
             forall|k: int| 0 <= k < names@.len() ==> (#[trigger] r@[k]).0@ == column_of(names@[k]@)
                 && flow::worth_there(self.plans(), self.query@, cols.layout(), r@[k].1, text_said(names@[k]@)),
     )]
-    fn named_keys(
+    pub(super) fn named_keys(
         &self,
         names: &[String],
         cols: &super::super::super::Columns,
