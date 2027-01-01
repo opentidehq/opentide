@@ -35,9 +35,13 @@ use super::lines::{
     lemma_value_told, line_makes, steps_through,
 };
 #[cfg(verus_keep_ghost)]
+use super::marked::names_in;
+#[cfg(verus_keep_ghost)]
 use super::needs::{lemma_every_grows, reads_every};
 #[cfg(verus_keep_ghost)]
 use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
+#[cfg(verus_keep_ghost)]
+use super::parts::preorder;
 #[cfg(verus_keep_ghost)]
 use super::parts::values_of;
 use super::query::{
@@ -329,19 +333,41 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a window puts the rows of a stage with these blocks in several of its own.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            (blocks matches Blocks::Apart(block) ==> block > 0) && (number matches Some(n) ==> n >= 0)
+                ==> r == !(inside_blocks(blocks, number) && (kind matches Some(k) && *k is Tumbling)),
+    )]
     fn splits(blocks: Blocks, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
-        let inside = blocks
-            .seconds()
-            .zip(number)
-            .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
-        !(inside && kind == Some(&WindowKind::Tumbling))
+        // A block has a number of seconds above 0, so `checked_rem` always has an answer.
+        let inside = match (blocks.seconds(), number) {
+            (Some(block), Some(n)) => {
+                proof! {
+                    if block > 0 && n >= 0 {
+                        vstd::arithmetic::div_mod::lemma_mod_bound(n as int, block as int);
+                        vstd::arithmetic::div_mod::lemma_mod_bound(86_400, block as int);
+                        vstd::arithmetic::div_mod::lemma_small_mod(0, block as nat);
+                        assert(vstd::arithmetic::div_mod::rust_rem(n as int, block as int) == (n as int) % (block as int));
+                        assert(vstd::arithmetic::div_mod::rust_rem(86_400, block as int) == 86_400int % (block as int));
+                    }
+                }
+                matches!(n.checked_rem(block), Some(0))
+                    && matches!(86_400_i64.checked_rem(block), Some(0))
+            }
+            _ => false,
+        };
+        let tumbles = match kind {
+            Some(asked) => matches!(*asked, WindowKind::Tumbling),
+            None => false,
+        };
+        !(inside && tumbles)
     }
 
     /// The box that a window is which is not lowered.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+    )]
     fn boxed_window(&self, at: ByteSpan) -> Term {
         let of = Boxed::new(
             "yaral.window",
@@ -353,7 +379,7 @@ impl Lowering<'_, '_> {
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): `aggregates_in` has no contract of what aggregates
     #[verus_verify(external_body)]
     pub(super) fn aggregates(&self, parts: &Query) -> bool {
         let aggregates = parts
@@ -414,8 +440,29 @@ impl Lowering<'_, '_> {
     }
 }
 
+verus! {
+
+/// Whether a block of a stage lies inside one window of so many seconds that a day has whole.
+pub(super) open spec fn inside_blocks(blocks: Blocks, number: Option<i64>) -> bool {
+    match (blocks, number) {
+        (Blocks::Apart(block), Some(n)) => block != 0 && n % block == 0 && 86_400int % (
+        block as int) == 0,
+        _ => false,
+    }
+}
+
+/// Whether an expression names a variable of `outcome`.
+pub(super) open spec fn reads_an_outcome(l: Lowering, expr: Part) -> bool {
+    exists|k: int|
+        0 <= k < names_in(preorder(expr)).len() && l.outcomes.has(
+            #[trigger] names_in(preorder(expr))[k],
+        )
+}
+
+} // verus!
+
 /// The name of the column of an input's id.
-// unproved(pending #5246): it claims nothing
+// unproved(pending #5246): Verus does not read the text that `format!` writes
 #[verus_verify(external_body)]
 fn id_column(input: usize) -> String {
     format!("$id.{input}")
@@ -604,12 +651,30 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an expression reads a variable of `outcome`.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == reads_an_outcome(*self, *expr),
+    )]
     pub(super) fn reads_outcome(&self, expr: &Part) -> bool {
-        placeholder_names(expr)
-            .iter()
-            .any(|n| self.outcomes.contains(n))
+        let names = placeholder_names(expr);
+        proof_decl! { let ghost texts = names@.map_values(|name: String| name@); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                texts == names_in(preorder(*expr)),
+                texts == names@.map_values(|name: String| name@),
+                forall|k: int| 0 <= k < i ==> !self.outcomes.has(#[trigger] texts[k]),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            proof! { assert(texts[i as int] == names@[i as int]@); }
+            if self.outcomes.contains(names[i].as_str()) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Says that a line of `outcome` is left out.
