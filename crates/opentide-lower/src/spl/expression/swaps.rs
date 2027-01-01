@@ -31,6 +31,8 @@ use crate::told::{lemma_text_worth, there, true_when, worth};
 use crate::words::Case;
 use crate::words::Dialect;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::alike::lemma_word;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
@@ -68,12 +70,26 @@ pub(in crate::spl) open spec fn found_in(pattern: Text, s: Text) -> Option<Seq<M
 }
 
 /// What the module's `replace` gives of a value.
-pub(super) open spec fn swapped_in(v: Value, pattern: Text, new: Text) -> Value {
+pub(in crate::spl) open spec fn swapped_in(v: Value, pattern: Text, new: Text) -> Value {
     match v {
         Value::Missing | Value::List(_) => Value::Missing,
         _ => match as_text(v) {
             Some(s) => match found_in(pattern, s) {
                 Some(found) => Value::Str(rewritten(s, found, new, 0, false)),
+                None => Value::Missing,
+            },
+            None => Value::Missing,
+        },
+    }
+}
+
+/// The same for the first match alone.
+pub(in crate::spl) open spec fn first_swapped_in(v: Value, pattern: Text, new: Text) -> Value {
+    match v {
+        Value::Missing | Value::List(_) => Value::Missing,
+        _ => match as_text(v) {
+            Some(s) => match found_in(pattern, s) {
+                Some(found) => Value::Str(rewritten(s, found, new, 0, true)),
                 None => Value::Missing,
             },
             None => Value::Missing,
@@ -104,11 +120,11 @@ proof fn lemma_found_by(pattern: Text, bare: Text, case: Case, asks: Asks, s: Te
 
 // ---- `replace`
 /// The function that `replace` is.
-spec fn swaps(case: Case) -> means::Function {
+spec fn swaps(case: Case, first: bool) -> means::Function {
     means::Function::Replace {
         dialect: Some((means::Choice::Set(Dialect::Pcre), Seq::empty())),
         case: means::Choice::Set(case),
-        first: means::Choice::Set(false),
+        first: means::Choice::Set(first),
     }
 }
 
@@ -120,7 +136,7 @@ proof fn lemma_made_swap(first: Term, m0: Term, r: Term, args: Seq<Term>, case: 
         put_in(first.formal(), "dialect"@, Dialect::Pcre.formal(), m0.formal()),
         put_in(m0.formal(), "case"@, case.formal(), r.formal()),
     ensures
-        made_call(r, swaps(case), args),
+        made_call(r, swaps(case, false), args),
 {
     letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "dialect" "case" "flags" "first" "call" "args" "lists" "field" "const" "open"];
     Dialect::Pcre.lemma_reads();
@@ -130,7 +146,42 @@ proof fn lemma_made_swap(first: Term, m0: Term, r: Term, args: Seq<Term>, case: 
     lemma_option(first.formal(), "replace"@, of, "dialect"@, Dialect::Pcre.formal(), m0.formal());
     lemma_option(m0.formal(), "replace"@, of, "case"@, case.formal(), r.formal());
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == swaps(case) && terms_say(of, xs)) by {
+    x matches means::Term::Call(g, xs, false) && g == swaps(case, false) && terms_say(of, xs)) by {
+        let deep = lemma_called(r.formal(), "replace"@, of, x);
+        reveal(form::function_form);
+        reveal(form::replace_form);
+    }
+}
+
+/// The same with `first`.
+#[verifier::spinoff_prover]
+proof fn lemma_made_swap_first(
+    first: Term,
+    m0: Term,
+    m1: Term,
+    r: Term,
+    args: Seq<Term>,
+    case: Case,
+)
+    requires
+        first.formal() == call_json("replace"@, each(args)),
+        put_in(first.formal(), "dialect"@, Dialect::Pcre.formal(), m0.formal()),
+        put_in(m0.formal(), "case"@, case.formal(), m1.formal()),
+        put_in(m1.formal(), "first"@, formal::Json::Bool(true), r.formal()),
+    ensures
+        made_call(r, swaps(case, true), args),
+{
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "dialect" "case" "flags" "first" "call" "args" "lists" "field" "const" "open"];
+    Dialect::Pcre.lemma_reads();
+    case.lemma_reads();
+    lemma_word(true, formal::Json::Bool(true));
+    let of = each(args);
+    lemma_calls("replace"@, of);
+    lemma_option(first.formal(), "replace"@, of, "dialect"@, Dialect::Pcre.formal(), m0.formal());
+    lemma_option(m0.formal(), "replace"@, of, "case"@, case.formal(), m1.formal());
+    lemma_option(m1.formal(), "replace"@, of, "first"@, formal::Json::Bool(true), r.formal());
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == swaps(case, true) && terms_say(of, xs)) by {
         let deep = lemma_called(r.formal(), "replace"@, of, x);
         reveal(form::function_form);
         reveal(form::replace_form);
@@ -143,6 +194,7 @@ proof fn lemma_function_swaps(
     e: Env,
     case: Case,
     args: Seq<Value>,
+    first: bool,
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
     requires
@@ -151,18 +203,22 @@ proof fn lemma_function_swaps(
         args[1] is Str,
         args[2] is Str,
     ensures
-        function(e, swaps(case), args, inner) == Ok::<Value, Stop>(
+        function(e, swaps(case, first), args, inner) == Ok::<Value, Stop>(
             match regex_matches(
                 Dialect::Pcre,
                 args[1]->Str_0,
                 Seq::empty(),
                 case,
-                Asks::Groups,
+                if first {
+                    Asks::First
+                } else {
+                    Asks::Groups
+                },
                 as_text(args[0])->0,
             ) {
                 None => Value::Missing,
                 Some(found) => Value::Str(
-                    rewritten(as_text(args[0])->0, found, args[2]->Str_0, 0, false),
+                    rewritten(as_text(args[0])->0, found, args[2]->Str_0, 0, first),
                 ),
             },
         ),
@@ -181,16 +237,21 @@ proof fn lemma_swaps(
     bare: Text,
     case: Case,
     new: Text,
+    first: bool,
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
     requires
         one(v) == v,
         is_case_of(pattern, bare, case),
     ensures
-        call(e, swaps(case), seq![v, Value::Str(bare), Value::Str(new)], false, inner) == Ok::<
-            Value,
-            Stop,
-        >(swapped_in(v, pattern, new)),
+        call(e, swaps(case, first), seq![v, Value::Str(bare), Value::Str(new)], false, inner)
+            == Ok::<Value, Stop>(
+            if first {
+                first_swapped_in(v, pattern, new)
+            } else {
+                swapped_in(v, pattern, new)
+            },
+        ),
 {
     let args = seq![v, Value::Str(bare), Value::Str(new)];
     let own = args.map_values(|v: Value| one(v));
@@ -207,8 +268,18 @@ proof fn lemma_swaps(
     } else {
         assert(!some_missing(own));
         assert(!some_list(own, 0));
-        lemma_function_swaps(e, case, own, inner);
-        lemma_found_by(pattern, bare, case, Asks::Groups, as_text(v)->0);
+        lemma_function_swaps(e, case, own, first, inner);
+        lemma_found_by(
+            pattern,
+            bare,
+            case,
+            if first {
+                Asks::First
+            } else {
+                Asks::Groups
+            },
+            as_text(v)->0,
+        );
     }
 }
 
@@ -381,7 +452,6 @@ proof fn lemma_first(
 }
 
 } // verus!
-
 /// A value with another text for each match of a pattern.
 #[verus_spec(r =>
     ensures
@@ -414,11 +484,55 @@ pub(super) fn swap(of: Term, regex: &str, new: &str) -> Term {
             }
             let out = swapped_in(v, regex@, new@);
             assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-                call(w.env, swaps(case), own, false, inner) == Ok::<Value, Stop>(out) by {
-                lemma_swaps(w.env, v, regex@, bare@, case, new@, inner);
+                call(w.env, swaps(case, false), own, false, inner) == Ok::<Value, Stop>(out) by {
+                lemma_swaps(w.env, v, regex@, bare@, case, new@, false, inner);
             }
-            assert(comes_out(w.env, swaps(case), own, out));
-            lemma_call_worth(w, r, swaps(case), given, at, own, out);
+            assert(comes_out(w.env, swaps(case, false), own, out));
+            lemma_call_worth(w, r, swaps(case, false), given, at, own, out);
+        }
+    }
+    r
+}
+
+/// [`swap`], for the first match alone.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && one(v) == v
+            ==> worth(w, r, at, first_swapped_in(v, regex@, new@)),
+)]
+pub(super) fn swap_first(of: Term, regex: &str, new: &str) -> Term {
+    let (bare, case) = pattern(regex);
+    let what = Term::text(bare);
+    let by = Term::text(new);
+    let args = vec![of, what, by];
+    proof_decl! { let ghost given = args@; }
+    let made = Term::call("replace", args);
+    proof_decl! { let ghost first = made; }
+    let made = made.with("dialect", Dialect::Pcre);
+    proof_decl! { let ghost m0 = made; }
+    let made = made.with("case", case);
+    proof_decl! { let ghost m1 = made; }
+    let r = made.with("first", true);
+    proof! {
+        assert(given =~= seq![of, what, by]);
+        letters!["replace" "dialect" "case" "first" "call" "args"];
+        lemma_made_swap_first(first, m0, m1, r, given, case);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && one(v) == v
+            implies worth(w, r, at, first_swapped_in(v, regex@, new@)) by {
+            lemma_text_worth(w, what, at, bare@);
+            lemma_text_worth(w, by, at, new@);
+            let own = seq![v, Value::Str(bare@), Value::Str(new@)];
+            assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], at, own[i]) by {
+                assert(i == 0 || i == 1 || i == 2);
+            }
+            let out = first_swapped_in(v, regex@, new@);
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+                call(w.env, swaps(case, true), own, false, inner) == Ok::<Value, Stop>(out) by {
+                lemma_swaps(w.env, v, regex@, bare@, case, new@, true, inner);
+            }
+            assert(comes_out(w.env, swaps(case, true), own, out));
+            lemma_call_worth(w, r, swaps(case, true), given, at, own, out);
         }
     }
     r
@@ -502,7 +616,7 @@ pub(super) open spec fn named(new: Text, groups: nat) -> Text {
 }
 
 /// A character that is itself.
-pub(super) open spec fn itself(c: char) -> Text {
+pub(in crate::spl) open spec fn itself(c: char) -> Text {
     if c == '$' {
         seq!['$', '$']
     } else {
@@ -625,6 +739,65 @@ pub(super) proof fn lemma_template(new: Text, groups: nat, m: Match)
     }
 }
 
+/// A replacement of `sed` as the module writes it: `\` and one digit is `${d}`, and `$` is `$$`.
+pub(in crate::spl) open spec fn grouped(of: Text) -> Text
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        of
+    } else if of.len() >= 2 && of[0] == '\\' && '0' <= of[1] && of[1] <= '9' {
+        seq!['$', '{'] + seq![of[1]] + seq!['}'] + grouped(of.skip(2))
+    } else {
+        itself(of[0]) + grouped(of.skip(1))
+    }
+}
+
+/// What `sed` puts for a match: the group of a backslash and one digit, and every other character
+/// itself.
+pub(in crate::spl) open spec fn put_groups(of: Text, m: Match) -> Text
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        of
+    } else if of.len() >= 2 && of[0] == '\\' && '0' <= of[1] && of[1] <= '9' {
+        group_text(numbered_group(m, (of[1] as nat - 48) as nat)) + put_groups(of.skip(2), m)
+    } else {
+        seq![of[0]] + put_groups(of.skip(1), m)
+    }
+}
+
+/// What the module puts for a match of the one is the other.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_grouped(of: Text, m: Match)
+    ensures
+        filled(grouped(of), m) == put_groups(of, m),
+    decreases of.len(),
+{
+    if of.len() == 0 {
+    } else if of.len() >= 2 && of[0] == '\\' && '0' <= of[1] && of[1] <= '9' {
+        let digits = seq![of[1]];
+        lemma_grouped(of.skip(2), m);
+        reveal_with_fuel(leading, 2);
+        assert(digits.skip(1) =~= Seq::empty());
+        assert(digits.drop_last() =~= Seq::empty());
+        assert(digits_value(digits) == (of[1] as nat - 48) as nat) by {
+            reveal_with_fuel(digits_value, 2);
+        }
+        lemma_group_filled(digits, grouped(of.skip(2)), m);
+    } else {
+        let rest = grouped(of.skip(1));
+        lemma_grouped(of.skip(1), m);
+        if of[0] == '$' {
+            let all = seq!['$', '$'] + rest;
+            assert(all.skip(2) =~= rest);
+            assert(all[0] == '$' && all[1] == '$');
+        } else {
+            assert(!seq![of[0]].contains('$'));
+            lemma_plain_filled(seq![of[0]], rest, m);
+        }
+    }
+}
+
 /// One digit more.
 proof fn lemma_digit(s: Text, from: int, to: int)
     requires
@@ -639,7 +812,6 @@ proof fn lemma_digit(s: Text, from: int, to: int)
 }
 
 } // verus!
-
 /// How many digits stand from a place on, and whether they write a number of a group.
 #[verus_spec(r =>
     requires
