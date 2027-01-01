@@ -1604,6 +1604,8 @@ proof fn lemma_places(query: Query, n: int)
             0 <= k < places_of(query, n).len() ==> is_line(query, #[trigger] places_of(query, n)[k])
                 && line_at(query, places_of(query, n)[k]) == all_conjuncts(query.events@, n)[k],
         forall|e: int| #[trigger] is_line(query, e) && e < n ==> places_of(query, n).contains(e),
+        forall|k: int| 0 <= k < places_of(query, n).len() ==> #[trigger] places_of(query, n)[k] < n,
+        places_of(query, n).no_duplicates(),
     decreases n,
 {
     if n > 0 {
@@ -1683,6 +1685,7 @@ pub(super) proof fn lemma_sorted_query(
         one_each(l, query),
     ensures
         sorts_query(query, lines, at, used),
+        at.no_duplicates(),
 {
     let n = query.events@.len() as int;
     let at = places_of(query, n);

@@ -2,8 +2,8 @@
 //!
 //! What is proved ([`lemma_ordinary_rows`], and [`lemma_ordinary_windows`] with a tumbling or
 //! hopping window in `match`): where each line of `events` assigns a placeholder from one field
-//! (`$e.principal.ip = $ip`) or compares one field with a literal by `=` or `!=`
-//! ([`ordinary_lines`]), the rows of the joins are the members of the section. Nothing is asked any
+//! (`$e.principal.ip = $ip`) or compares one field with a text, a number or a boolean by `=` or
+//! `!=` ([`ordinary_lines`]), the rows of the joins are the members of the section. Nothing is asked any
 //! more of what the lines were handed on as (`stood::handed`): what the columns and the filters
 //! that the lowering wrote are worth is proved here ([`lemma_columns_told`],
 //! [`lemma_filters_told`]), and that they say what the lines do of the whole choice of events
@@ -14,14 +14,24 @@
 //! and the placeholders hold, so what a line says there is what it says of the choice
 //! ([`lemma_compared_own`]).
 //!
+//! A filter of a zero value of `match` is asked for by its own premise ([`zeros_right`]): it is
+//! true where the placeholder is no zero value, and there is one for each that is asked for.
+//! Nothing is asked where none is ([`lemma_no_zeros`]), as in a query without `match`
+//! ([`lemma_no_match`]) or one with `allow_zero_values = true`.
+//!
 //! Premises, besides those of the theorems of `stood`: each row of an input fits what is asked of
 //! its event ([`rows_fit`]), as `chained` asks of the rows of a join; the lowering reads each line
-//! ([`lines_ready`]); what the joins are given is what the lowering wrote ([`fed_of`]); and no zero
-//! value is asked for ([`no_zeros`]), as in a query without `match` or one with
-//! `allow_zero_values = true`.
+//! ([`lines_ready`]), which [`lemma_lines_ready`] gives where no variable assigns a placeholder
+//! twice ([`assigned_once`]) and the paths are plain ones ([`paths_read`]); what the joins are
+//! given is what the lowering wrote ([`fed_of`]); and [`zeros_right`], for `zero_tests` claims nothing where there is a
+//! `match`.
+//!
+//! What `Lowering::events` gives of an ordinary query is what the theorems ask of it
+//! ([`lemma_events_made`]), as for a rule of two events that share an address
+//! ([`lemma_login_rule`]).
 //!
 //! Left out: a line that compares the fields of two events, or orders them; one that names a
-//! placeholder and is no definition; functions; and the zero values of `match`.
+//! placeholder and is no definition; regular expressions; and functions.
 //!
 //! Ghost only.
 
@@ -37,23 +47,30 @@ use super::boxes::lemma_grows_on;
 use super::by_window::{all_panes, all_start, one_pane, paned_right};
 use super::carried::above;
 use super::chosen::{all_picks, lemma_picks_named};
+use super::columns::reads_column;
+use super::compare::single;
 use super::expr::{
     covered, covered_plain, covered_truth, lemma_same_ready, lemma_same_test_ready, plain_literal,
     ready, test_ready,
 };
 use super::fed::{Fed, fed_right, feeds, input_right, names_right, own_of_feds, source_right};
-use super::fits::{fits, grows, input_of, lemma_fits_fewer, lemma_input_named, proved_in};
+use super::fields::keyed;
+use super::fits::{
+    fits, grows, input_of, lemma_fits_fewer, lemma_input_named, located, proved_in, unstripped,
+};
 use super::given::{Side, Step, says_side, side_right, step_right};
 use super::handing::{
     columns_own, gives_of, lemma_columns_own, lemma_given_lines, lemma_given_own, lemma_has_lines,
     lemma_held_own, lemma_lands_all, lines_written, own_value,
 };
 use super::joins::{events_at, in_blocks, joined_as, pivot_of};
+use super::kinds::of_stage;
 use super::linked::{Chained, Said, all_told, given_to, held_of, mark, placed};
 use super::marked::{
     Writing, column_on, condition_of, defined_by, names_in, steps_covered, test_on, writes_told,
 };
 use super::matched::matched;
+use super::meaning::asked::Asked;
 use super::meaning::fields::{field_value, path_type, seen};
 use super::meaning::holds;
 use super::meaning::stages::conditions::may_lack;
@@ -67,6 +84,7 @@ use super::meaning::stages::reads::variables;
 use super::members::{member_of, options_of, row_of_member};
 use super::paired::{Link, spine, vars_of};
 use super::parts::preorder;
+use super::plans::only_filters;
 use super::query::{Events, Window, are_sorted, defined_from, is_bare, sorted_from};
 use super::read_rows::{Reads, bare_row, bound_told, row_is, sifting_told};
 use super::sifted::{pairs_with, turned_told};
@@ -79,24 +97,24 @@ use super::stood::{
     Lines, Sifts, again_so, all_given, asks_zero, assigns, defined, defines, given_by, handed,
     handed_all, has_lines, is_joined, is_line, is_test, lemma_again, lemma_aside,
     lemma_field_worth, lemma_linked_lines, lemma_sorted_query, lemma_window_lines, line_at,
-    line_holds, lines_of, of_event, one_each, plain_lines, plain_query, says_line, sifts_so,
-    sorts_query, type_by,
+    line_holds, lines_of, of_event, one_each, one_value, plain_lines, plain_query, says_line,
+    sifts_so, sorts_query, type_by, zero_held,
 };
 use super::windowed::{any_row, clocked, feeds_paned, starts_some};
 use super::{Ctx as Level, Lowering};
 use crate::made::says_plan;
 use crate::told::rows::within;
-use crate::told::worth;
+use crate::told::{true_when, worth};
 
 verus! {
 
 // ---- The lines of an ordinary query
-/// The field that a line compares with a literal by `=` or `!=`.
+/// The field that a line compares with a literal, which is no regular expression, by `=` or `!=`.
 pub(super) open spec fn compared(part: Part) -> Option<Path> {
     match part.is {
         Kind::Compare(a, sign, b, _) => match a.is {
-            Kind::Field(path) if of_event(path) && plain_literal(*b) && (sign is Eq
-                || sign is Ne) => Some(path),
+            Kind::Field(path) if of_event(path) && plain_literal(*b) && !(b.is is Regex) && (
+            sign is Eq || sign is Ne) => Some(path),
             _ => None,
         },
         _ => None,
@@ -229,7 +247,8 @@ proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
 // ---- What the lowering made of the lines
 /// What `Lowering::definitions` and `Lowering::sort_lines` made of the lines: `was` is the
 /// lowering before them, `mid` has the placeholders, `is` the columns and filters of
-/// `definitions`, `l` those of the other lines; `none`, `had` and `now` are the lines there.
+/// `definitions`, `l` those of the other lines; `none`, `had` and `now` are the lines there, and `last` has
+/// the filters of the zero values of `match` too.
 pub(super) ghost struct Made<'a, 's, 'p> {
     pub was: Lowering<'a, 's>,
     pub mid: Lowering<'a, 's>,
@@ -241,6 +260,7 @@ pub(super) ghost struct Made<'a, 's, 'p> {
     pub none: Events<'p>,
     pub had: Events<'p>,
     pub now: Events<'p>,
+    pub last: Events<'p>,
     pub sides: Seq<Side<'p>>,
     pub steps: Seq<Step>,
     pub by: Writing,
@@ -254,6 +274,7 @@ pub(super) open spec fn made_right(m: Made, query: Query) -> bool {
     &&& m.was.inputs@.len() > 0
     &&& one_each(m.was, query)
     &&& sorts_query(query, m.lines, m.at, m.used)
+    &&& m.at.no_duplicates()
     &&& is_bare(m.was, m.none)
     &&& defined_by(m.was, m.mid, m.is, m.lines, m.none, m.had, m.sides, m.steps, m.by)
     &&& proved_in(m.mid)
@@ -264,6 +285,7 @@ pub(super) open spec fn made_right(m: Made, query: Query) -> bool {
     &&& forall|n: int|
         0 <= n < m.lines.len() ==> (#[trigger] m.sorting.places[n]) is Used
             || m.sorting.places[n] is Below
+    &&& only_filters(m.now, m.last)
 }
 
 /// The lines of the columns of an input.
@@ -295,15 +317,84 @@ pub(super) open spec fn fed_of(m: Made, ctx: Ctx, i: int, f: Fed) -> bool {
             m.now.bound@[i]@[k].0,
             m.now.bound@[i]@[k].1,
         )
-    &&& f.tests == m.now.filters@[i]@
+    &&& f.tests == m.last.filters@[i]@
     &&& forall|b: Bound| #[trigger]
         (f.reads.values)(b) == cols.map_values(|e: int| own_value(ctx, v, b, e))
     &&& forall|g: int, b: Bound|
-        0 <= g < f.tests.len() ==> #[trigger] (f.hold)(g, b) == holds(
+        0 <= g < m.now.filters@[i]@.len() ==> #[trigger] (f.hold)(g, b) == holds(
             own_ask(ctx, v, b, cols, cols.len() as int),
             line_at(ctx.query, filter_line(m, i, g)),
             0,
         )
+}
+
+/// Whether the filters of the zero values of `match` say what they should: `zeros` is the
+/// placeholder of each. Each is true on a row of its input where it holds of the event, which is
+/// where what the placeholder holds for a choice of events is no zero value; and there is one for
+/// each that `match` asks for.
+pub(super) open spec fn zeros_right(
+    m: Made,
+    ctx: Ctx,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+) -> bool {
+    &&& forall|a: int, g: int|
+        #![trigger zeros(a, g)]
+        0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g < feds[a].tests.len()
+            ==> asks_zero(ctx, zeros(a, g)) && assigns(ctx.query, zeros(a, g)) && zero_told(
+            ctx,
+            vars[a],
+            feds[a],
+            g,
+            zeros(a, g),
+        )
+    &&& forall|y: Text| #[trigger]
+        asks_zero(ctx, y) && assigns(ctx.query, y) ==> exists|a: int, g: int|
+            0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g
+                < feds[a].tests.len() && #[trigger] zeros(a, g) == y
+}
+
+/// The same of one of them.
+pub(super) open spec fn zero_told(ctx: Ctx, v: Text, f: Fed, g: int, y: Text) -> bool {
+    &&& forall|t: Tuple, b: Bound| #[trigger]
+        row_is(f.reads, t, b) ==> true_when(
+            f.reads.world,
+            f.tests[g],
+            Scope { row: t.row, ..f.reads.at },
+            (f.hold)(g, b),
+        )
+    &&& forall|p: Picks| #[trigger]
+        all_given(ctx, p) && p.contains_key(v) && one_value(ctx, p, y) ==> (f.hold)(g, p[v])
+            == !zero_held(member_of(ctx, p).held, y)
+}
+
+/// Where no zero value is asked for, nothing is to be said of them.
+pub(super) proof fn lemma_no_zeros(
+    m: Made,
+    ctx: Ctx,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+)
+    requires
+        no_zeros(ctx),
+        m.last == m.now,
+        feds.len() == chain.len(),
+        forall|a: int|
+            0 <= a < chain.len() ==> (#[trigger] feds[a]).tests
+                == m.last.filters@[chain[a].0 as int]@,
+    ensures
+        zeros_right(m, ctx, chain, vars, feds, zeros),
+{
+    assert forall|a: int, g: int|
+        #![trigger zeros(a, g)]
+        0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g
+            < feds[a].tests.len() implies false by {
+        assert(feds[a].tests == m.last.filters@[chain[a].0 as int]@);
+    }
 }
 
 /// Where the rows of an input are read.
@@ -324,15 +415,19 @@ pub(super) open spec fn rows_fit(m: Made, ctx: Ctx, i: int, r: Reads) -> bool {
         )
 }
 
-/// Whether the lowering can read the lines of the columns and filters of an input.
-pub(super) open spec fn lines_ready(m: Made, ctx: Ctx, i: int) -> bool {
+/// Whether the lowering can read the lines of the columns and filters of an input, asked of each
+/// event and copy that it has a row of.
+pub(super) open spec fn lines_ready(m: Made, ctx: Ctx, i: int, r: Reads) -> bool {
     let (cols, v) = (cols_of(m, i), var_of(m, i));
-    &&& forall|b: Bound, k: int, n: int, x: Text, other: Part|
-        #![trigger own_ask(ctx, v, b, cols, n), says_side(line_at(ctx.query, cols[k]), x, other)]
-        0 <= k < cols.len() && 0 <= n <= k && says_side(line_at(ctx.query, cols[k]), x, other)
-            ==> ready(m.l, Level::Below(i as usize), own_ask(ctx, v, b, cols, n), other, 0)
-    &&& forall|b: Bound, g: int|
-        0 <= g < m.now.filters@[i]@.len() ==> #[trigger] test_ready(
+    &&& forall|t: Tuple, b: Bound, k: int, n: int, x: Text, other: Part|
+        #![trigger bare_row(r, t, b), own_ask(ctx, v, b, cols, n), says_side(line_at(ctx.query, cols[k]), x, other)]
+        bare_row(r, t, b) && 0 <= k < cols.len() && 0 <= n <= k && says_side(
+            line_at(ctx.query, cols[k]),
+            x,
+            other,
+        ) ==> ready(m.l, Level::Below(i as usize), own_ask(ctx, v, b, cols, n), other, 0)
+    &&& forall|t: Tuple, b: Bound, g: int| #[trigger]
+        bare_row(r, t, b) && 0 <= g < m.now.filters@[i]@.len() ==> #[trigger] test_ready(
             m.l,
             Level::Below(i as usize),
             own_ask(ctx, v, b, cols, cols.len() as int),
@@ -388,7 +483,7 @@ pub(super) proof fn lemma_columns_told(m: Made, ctx: Ctx, i: int, f: Fed)
         0 <= i < m.was.inputs@.len(),
         fed_of(m, ctx, i, f),
         rows_fit(m, ctx, i, f.reads),
-        lines_ready(m, ctx, i),
+        lines_ready(m, ctx, i, f.reads),
     ensures
         bound_told(f.reads),
 {
@@ -454,7 +549,15 @@ pub(super) proof fn lemma_filters_told(m: Made, ctx: Ctx, i: int, f: Fed)
         0 <= i < m.was.inputs@.len(),
         fed_of(m, ctx, i, f),
         rows_fit(m, ctx, i, f.reads),
-        lines_ready(m, ctx, i),
+        lines_ready(m, ctx, i, f.reads),
+        forall|t: Tuple, b: Bound, g: int|
+            #![trigger row_is(f.reads, t, b), f.tests[g]]
+            row_is(f.reads, t, b) && m.now.filters@[i]@.len() <= g < f.tests.len() ==> true_when(
+                f.reads.world,
+                f.tests[g],
+                Scope { row: t.row, ..f.reads.at },
+                (f.hold)(g, b),
+            ),
     ensures
         sifting_told(f.reads, f.tests, f.hold),
 {
@@ -470,43 +573,46 @@ pub(super) proof fn lemma_filters_told(m: Made, ctx: Ctx, i: int, f: Fed)
     lemma_grows_on(m.mid, m.is, m.l);
     assert forall|t: Tuple, b: Bound, g: int|
         #![trigger row_is(r, t, b), f.tests[g]]
-        row_is(r, t, b) && 0 <= g < f.tests.len() implies crate::told::true_when(
+        row_is(r, t, b) && 0 <= g < f.tests.len() implies true_when(
         r.world,
         f.tests[g],
         Scope { row: t.row, ..r.at },
         (f.hold)(g, b),
     ) by {
-        let bare = choose|bare: Tuple| #[trigger]
-            bare_row(r, bare, b) && t == (Tuple {
-                row: over(bare.row, pairs_with(r.bound, (r.values)(b))),
-                ..bare
-            });
-        let all = pairs_with(r.bound, (r.values)(b));
-        assert(all.take(len) =~= all);
-        let q = own_ask(ctx, v, b, cols, len);
-        let s = row_at(r, bare, b, len);
-        assert(s == Scope { row: t.row, ..r.at });
-        assert(fits(m.l, ctx_at, q, r.world, s));
-        let e = filter_line(m, i, g);
-        assert(test_ready(m.l, ctx_at, q, line_at(ctx.query, e), 0));
-        let wrote = m.by.filters[i];
-        if g < wrote.len() {
-            lemma_fits_fewer(m.is, m.l, ctx_at, q, r.world, s);
-            lemma_same_test_ready(m.mid, m.l, ctx_at, q, line_at(ctx.query, e), 0);
-            assert(just_those(wrote, m.steps.len() as int, test_on(m.steps, i)));
-            assert(test_on(m.steps, i)(wrote[g]));
-            lemma_step_line(m, ctx.query, wrote[g]);
-            assert(m.none.filters@[i]@.len() == 0);
-            assert(m.had.filters@[i]@[m.none.filters@[i]@.len() + g] == f.tests[g]);
-        } else {
-            let h = g - wrote.len();
-            let sorted = m.sorting.filters[i];
-            assert(just_those(sorted, m.lines.len() as int, filters_on(m.sorting.places, i)));
-            let c = sorted[h];
-            assert(filters_on(m.sorting.places, i)(c));
-            lemma_below(m, ctx.query, i, c);
-            lemma_same_test_ready(m.is, m.l, ctx_at, q, line_at(ctx.query, e), 0);
-            assert(m.now.filters@[i]@[m.had.filters@[i]@.len() + h] == f.tests[g]);
+        if g < m.now.filters@[i]@.len() {
+            assert(m.last.filters@[i]@[g] == m.now.filters@[i]@[g]);
+            let bare = choose|bare: Tuple| #[trigger]
+                bare_row(r, bare, b) && t == (Tuple {
+                    row: over(bare.row, pairs_with(r.bound, (r.values)(b))),
+                    ..bare
+                });
+            let all = pairs_with(r.bound, (r.values)(b));
+            assert(all.take(len) =~= all);
+            let q = own_ask(ctx, v, b, cols, len);
+            let s = row_at(r, bare, b, len);
+            assert(s == Scope { row: t.row, ..r.at });
+            assert(fits(m.l, ctx_at, q, r.world, s));
+            let e = filter_line(m, i, g);
+            assert(test_ready(m.l, ctx_at, q, line_at(ctx.query, e), 0));
+            let wrote = m.by.filters[i];
+            if g < wrote.len() {
+                lemma_fits_fewer(m.is, m.l, ctx_at, q, r.world, s);
+                lemma_same_test_ready(m.mid, m.l, ctx_at, q, line_at(ctx.query, e), 0);
+                assert(just_those(wrote, m.steps.len() as int, test_on(m.steps, i)));
+                assert(test_on(m.steps, i)(wrote[g]));
+                lemma_step_line(m, ctx.query, wrote[g]);
+                assert(m.none.filters@[i]@.len() == 0);
+                assert(m.had.filters@[i]@[m.none.filters@[i]@.len() + g] == f.tests[g]);
+            } else {
+                let h = g - wrote.len();
+                let sorted = m.sorting.filters[i];
+                assert(just_those(sorted, m.lines.len() as int, filters_on(m.sorting.places, i)));
+                let c = sorted[h];
+                assert(filters_on(m.sorting.places, i)(c));
+                lemma_below(m, ctx.query, i, c);
+                lemma_same_test_ready(m.is, m.l, ctx_at, q, line_at(ctx.query, e), 0);
+                assert(m.now.filters@[i]@[m.had.filters@[i]@.len() + h] == f.tests[g]);
+            }
         }
     }
 }
@@ -599,13 +705,20 @@ proof fn lemma_same_variable(m: Made, variable: Text)
 
 // ---- What the lines were handed on as
 /// Which line each filter of the joins is of, and which gave each input a placeholder.
-pub(super) open spec fn lines_from(m: Made, l: Lowering, chain: Chained) -> Lines {
+pub(super) open spec fn lines_from(
+    m: Made,
+    l: Lowering,
+    chain: Chained,
+    zeros: spec_fn(int, int) -> Text,
+) -> Lines {
     Lines {
         filters: |a: int, g: int|
             if g < m.by.filters[chain[a].0 as int].len() {
                 Sifts::Again(filter_line(m, chain[a].0 as int, g))
-            } else {
+            } else if g < m.now.filters@[chain[a].0 as int]@.len() {
                 Sifts::Line(filter_line(m, chain[a].0 as int, g))
+            } else {
+                Sifts::Zero(zeros(a, g))
             },
         pairs: |n: int| 0,
         wheres: |a: int, g: int| 0,
@@ -670,6 +783,7 @@ proof fn lemma_again_says(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     p: Picks,
     a: int,
     g: int,
@@ -682,12 +796,19 @@ proof fn lemma_again_says(
         0 <= a < chain.len(),
         p.contains_key(vars[a]),
         0 <= g < m.by.filters[chain[a].0 as int].len(),
-        super::handing::given_lines(l, ctx.query, chain, feds, lines_from(m, l, chain), m.by),
+        super::handing::given_lines(
+            l,
+            ctx.query,
+            chain,
+            feds,
+            lines_from(m, l, chain, zeros),
+            m.by,
+        ),
         columns_own(
             l,
             ctx,
             chain,
-            lines_from(m, l, chain),
+            lines_from(m, l, chain, zeros),
             a,
             vars[a],
             feds[a],
@@ -699,10 +820,10 @@ proof fn lemma_again_says(
             l,
             ctx,
             chain,
-            lines_from(m, l, chain),
+            lines_from(m, l, chain, zeros),
             p,
             a,
-            (lines_from(m, l, chain).filters)(a, g),
+            (lines_from(m, l, chain, zeros).filters)(a, g),
             (feds[a].hold)(g, p[vars[a]]),
         ),
 {
@@ -713,7 +834,7 @@ proof fn lemma_again_says(
     hide(sorted_told);
     hide(reads_right);
     hide(sorts);
-    let of = lines_from(m, l, chain);
+    let of = lines_from(m, l, chain, zeros);
     let i = chain[a].0 as int;
     let (v, f, cols) = (vars[a], feds[a], cols_of(m, i));
     let b = p[v];
@@ -764,6 +885,14 @@ proof fn lemma_again_says(
     lemma_again(ctx, only(v, b), held, j, x);
     lemma_given_own(ctx, p, v, j);
     assert(own_value(ctx, v, b, j) == given_by(ctx, only(v, b), j));
+    assert(g < m.now.filters@[i]@.len()) by {
+        reveal(defined_by);
+        reveal(sorts);
+        lemma_same_sizes(m);
+        lemma_sorted_sizes(m);
+        assert(m.had.filters@[i]@.len() == wrote.len());
+        assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + m.sorting.filters[i].len());
+    }
     assert(again_so(l, ctx, chain, of, p, a, j, (f.hold)(g, b), n));
 }
 
@@ -776,6 +905,7 @@ proof fn lemma_line_says(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     p: Picks,
     a: int,
     g: int,
@@ -787,16 +917,16 @@ proof fn lemma_line_says(
         joins_all(m, ctx, l, chain, vars, feds),
         0 <= a < chain.len(),
         p.contains_key(vars[a]),
-        m.by.filters[chain[a].0 as int].len() <= g < feds[a].tests.len(),
+        m.by.filters[chain[a].0 as int].len() <= g < m.now.filters@[chain[a].0 as int]@.len(),
     ensures
         sifts_so(
             l,
             ctx,
             chain,
-            lines_from(m, l, chain),
+            lines_from(m, l, chain, zeros),
             p,
             a,
-            (lines_from(m, l, chain).filters)(a, g),
+            (lines_from(m, l, chain, zeros).filters)(a, g),
             (feds[a].hold)(g, p[vars[a]]),
         ),
 {
@@ -841,17 +971,25 @@ proof fn lemma_handed_has(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
 )
     requires
         made_right(m, ctx.query),
         plain_query(ctx),
         ordinary_lines(ctx.query),
         finds_inputs(m.was, ctx.query),
-        no_zeros(ctx),
         joins_all(m, ctx, l, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
     ensures
-        super::handing::given_lines(l, ctx.query, chain, feds, lines_from(m, l, chain), m.by),
-        has_lines(l, m.now, ctx, chain, feds, lines_from(m, l, chain)),
+        super::handing::given_lines(
+            l,
+            ctx.query,
+            chain,
+            feds,
+            lines_from(m, l, chain, zeros),
+            m.by,
+        ),
+        has_lines(l, m.last, ctx, chain, feds, lines_from(m, l, chain, zeros)),
 {
     hide(holds);
     hide(defined);
@@ -870,11 +1008,11 @@ proof fn lemma_handed_has(
     hide(sorts_query);
     hide(proved_in);
     hide(super::sorting::lands_all);
-    let of = lines_from(m, l, chain);
+    let of = lines_from(m, l, chain, zeros);
     let query = ctx.query;
     lemma_same_sizes(m);
     lemma_sorted_sizes(m);
-    lemma_gives(m, ctx, l, chain, vars, feds);
+    lemma_gives(m, ctx, l, chain, vars, feds, zeros);
     lemma_given_lines(
         m.was,
         m.mid,
@@ -904,9 +1042,24 @@ proof fn lemma_handed_has(
         ) == Sifts::Line(m.at[#[trigger] m.sorting.filters[chain[a].0 as int][g]]) by {
             let i = chain[a].0 as int;
             assert(fed_of(m, ctx, i, feds[a]));
+            assert(m.now.filters@[i]@.is_prefix_of(m.last.filters@[i]@));
             assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len()
                 + m.sorting.filters[i].len());
         }
+    }
+    assert forall|y: Text| #[trigger]
+        asks_zero(ctx, y) && assigns(ctx.query, y) implies super::stood::sifted_by(
+        feds,
+        of,
+        Sifts::Zero(y),
+    ) by {
+        let (a, g) = choose|a: int, g: int|
+            0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g
+                < feds[a].tests.len() && #[trigger] zeros(a, g) == y;
+        let i = chain[a].0 as int;
+        assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + m.sorting.filters[i].len());
+        assert(m.had.filters@[i]@.len() == m.by.filters[i].len());
+        assert((of.filters)(a, g) == Sifts::Zero(y));
     }
     lemma_has_lines(
         m.is,
@@ -923,6 +1076,10 @@ proof fn lemma_handed_has(
         feds,
         of,
     );
+    assert(has_lines(l, m.last, ctx, chain, feds, of)) by {
+        reveal(has_lines);
+        assert(m.last.pairs == m.now.pairs);
+    }
 }
 
 /// The filters of an input are those of `definitions` and then the sorted lines.
@@ -939,6 +1096,7 @@ proof fn lemma_sorted_sizes(m: Made)
     ensures
         m.now.bound == m.had.bound,
         m.sorting.filters.len() == m.was.inputs@.len(),
+        m.now.filters@.len() == m.was.inputs@.len(),
         forall|i: int|
             #![trigger m.sorting.filters[i]]
             0 <= i < m.was.inputs@.len() ==> m.now.filters@[i]@.len() == m.had.filters@[i]@.len()
@@ -961,6 +1119,7 @@ proof fn lemma_handed_columns(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     a: int,
 )
     requires
@@ -968,15 +1127,15 @@ proof fn lemma_handed_columns(
         plain_query(ctx),
         ordinary_lines(ctx.query),
         finds_inputs(m.was, ctx.query),
-        no_zeros(ctx),
         joins_all(m, ctx, l, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
         0 <= a < chain.len(),
     ensures
         columns_own(
             l,
             ctx,
             chain,
-            lines_from(m, l, chain),
+            lines_from(m, l, chain, zeros),
             a,
             vars[a],
             feds[a],
@@ -998,14 +1157,14 @@ proof fn lemma_handed_columns(
     hide(sorts_query);
     hide(proved_in);
     hide(columns_own);
-    let of = lines_from(m, l, chain);
+    let of = lines_from(m, l, chain, zeros);
     lemma_same_sizes(m);
     lemma_sorted_sizes(m);
     let i = chain[a].0 as int;
     assert(m.none.bound@[i]@.len() == 0);
     assert(fed_of(m, ctx, i, feds[a]));
     assert(gives_of(of, l, chain, feds, m.sides, m.steps, m.by, m.at)) by {
-        lemma_gives(m, ctx, l, chain, vars, feds);
+        lemma_gives(m, ctx, l, chain, vars, feds, zeros);
     }
     let cols = cols_of(m, i);
     assert forall|b: Bound, k: int| 0 <= k < cols.len() implies #[trigger] (feds[a].reads.values)(
@@ -1040,6 +1199,7 @@ proof fn lemma_gives(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
 )
     requires
         joins_all(m, ctx, l, chain, vars, feds),
@@ -1052,12 +1212,14 @@ proof fn lemma_gives(
             #![trigger m.sorting.filters[i]]
             0 <= i < m.was.inputs@.len() ==> m.now.filters@[i]@.len() == m.had.filters@[i]@.len()
                 + m.sorting.filters[i].len(),
+        m.now.filters@.len() == m.was.inputs@.len(),
+        only_filters(m.now, m.last),
     ensures
-        gives_of(lines_from(m, l, chain), l, chain, feds, m.sides, m.steps, m.by, m.at),
+        gives_of(lines_from(m, l, chain, zeros), l, chain, feds, m.sides, m.steps, m.by, m.at),
 {
     hide(placed);
     hide(holds);
-    let of = lines_from(m, l, chain);
+    let of = lines_from(m, l, chain, zeros);
     assert forall|a: int, g: int|
         0 <= a < chain.len() && 0 <= g < m.by.filters[chain[a].0 as int].len() implies g
         < feds[a].tests.len() && #[trigger] (of.filters)(a, g) == Sifts::Again(
@@ -1067,7 +1229,50 @@ proof fn lemma_gives(
         assert(fed_of(m, ctx, i, feds[a]));
         assert(m.had.filters@[i]@.len() == m.by.filters[i].len());
         assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + m.sorting.filters[i].len());
+        assert(m.now.filters@[i]@.is_prefix_of(m.last.filters@[i]@));
     }
+}
+
+/// A filter of a zero value says so of the choice.
+proof fn lemma_zero_says(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    p: Picks,
+    a: int,
+    g: int,
+)
+    requires
+        zeros_right(m, ctx, chain, vars, feds, zeros),
+        all_given(ctx, p),
+        0 <= a < chain.len(),
+        p.contains_key(vars[a]),
+        m.by.filters[chain[a].0 as int].len() <= m.now.filters@[chain[a].0 as int]@.len() <= g
+            < feds[a].tests.len(),
+    ensures
+        sifts_so(
+            l,
+            ctx,
+            chain,
+            lines_from(m, l, chain, zeros),
+            p,
+            a,
+            (lines_from(m, l, chain, zeros).filters)(a, g),
+            (feds[a].hold)(g, p[vars[a]]),
+        ),
+{
+    hide(asks_zero);
+    hide(assigns);
+    hide(all_given);
+    hide(one_value);
+    hide(zero_held);
+    hide(member_of);
+    let y = zeros(a, g);
+    assert(zero_told(ctx, vars[a], feds[a], g, y));
 }
 
 /// The lines were handed on to the joins for a choice of events: the premise `stood::handed`, from
@@ -1081,6 +1286,7 @@ pub(super) proof fn lemma_handed(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     x: Said,
     p: Picks,
 )
@@ -1089,13 +1295,13 @@ pub(super) proof fn lemma_handed(
         plain_query(ctx),
         ordinary_lines(ctx.query),
         finds_inputs(m.was, ctx.query),
-        no_zeros(ctx),
         joins_all(m, ctx, l, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
         x.held == held_of(l, feds),
         all_given(ctx, p),
         forall|a: int| 0 <= a < vars.len() ==> p.contains_key(#[trigger] vars[a]),
     ensures
-        handed(l, m.now, ctx, chain, vars, feds, x, lines_from(m, l, chain), p),
+        handed(l, m.last, ctx, chain, vars, feds, x, lines_from(m, l, chain, zeros), p),
 {
     hide(holds);
     hide(defined);
@@ -1106,19 +1312,28 @@ pub(super) proof fn lemma_handed(
     hide(all_given);
     hide(made_right);
     hide(placed);
-    hide(fed_of);
     hide(columns_own);
     hide(defines);
+    hide(zeros_right);
     hide(plain_query);
     hide(ordinary_lines);
     hide(finds_inputs);
-    let of = lines_from(m, l, chain);
+    let of = lines_from(m, l, chain, zeros);
     let query = ctx.query;
     let names = l.placeholders.entries();
-    lemma_handed_has(m, ctx, l, chain, vars, feds);
-    assert(m.now.pairs@.len() == 0) by {
+    lemma_handed_has(m, ctx, l, chain, vars, feds, zeros);
+    assert(m.last.pairs@.len() == 0) by {
         reveal(made_right);
         lemma_no_others(m);
+    }
+    assert forall|a: int| 0 <= a < chain.len() implies m.by.filters[(
+    #[trigger] chain[a]).0 as int].len() <= m.now.filters@[chain[a].0 as int]@.len() by {
+        reveal(made_right);
+        lemma_same_sizes(m);
+        lemma_sorted_sizes(m);
+        let i = chain[a].0 as int;
+        assert(m.had.filters@[i]@.len() == m.by.filters[i].len());
+        assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + m.sorting.filters[i].len());
     }
     assert forall|a: int, k: int|
         0 <= a < chain.len() && 0 <= k < feds[a].tests.len() implies sifts_so(
@@ -1131,11 +1346,13 @@ pub(super) proof fn lemma_handed(
         (of.filters)(a, k),
         #[trigger] (feds[a].hold)(k, p[vars[a]]),
     ) by {
-        lemma_handed_columns(m, ctx, l, chain, vars, feds, a);
+        lemma_handed_columns(m, ctx, l, chain, vars, feds, zeros, a);
         if k < m.by.filters[chain[a].0 as int].len() {
-            lemma_again_says(m, ctx, l, chain, vars, feds, p, a, k);
+            lemma_again_says(m, ctx, l, chain, vars, feds, zeros, p, a, k);
+        } else if k < m.now.filters@[chain[a].0 as int]@.len() {
+            lemma_line_says(m, ctx, l, chain, vars, feds, zeros, p, a, k);
         } else {
-            lemma_line_says(m, ctx, l, chain, vars, feds, p, a, k);
+            lemma_zero_says(m, ctx, l, chain, vars, feds, zeros, p, a, k);
         }
     }
     assert forall|n: int, a: int|
@@ -1147,7 +1364,7 @@ pub(super) proof fn lemma_handed(
         ) implies defines(query, (of.gives)(n, a), names[n].0@) && (x.held)(n, a, p[vars[a]])
         == given_by(ctx, p, (of.gives)(n, a)) by {
         assert(placed(l, chain, a, feds[a]));
-        lemma_handed_columns(m, ctx, l, chain, vars, feds, a);
+        lemma_handed_columns(m, ctx, l, chain, vars, feds, zeros, a);
         lemma_held_own(l, ctx, chain, vars, feds, of, p, cols_of(m, chain[a].0 as int), n, a);
     }
 }
@@ -1225,7 +1442,7 @@ pub(super) open spec fn inputs_right(
             &&& input_right(ctx, vars[a], f.reads)
             &&& names_right(f)
             &&& rows_fit(m, ctx, i, f.reads)
-            &&& lines_ready(m, ctx, i)
+            &&& lines_ready(m, ctx, i, f.reads)
         }
 }
 
@@ -1241,6 +1458,7 @@ pub(super) proof fn lemma_ordinary_rows(
     keep: spec_fn(Text, Source) -> bool,
     links: Seq<Link>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     j: formal::Json,
     p: means::Plan,
     at: Scope,
@@ -1250,7 +1468,7 @@ pub(super) proof fn lemma_ordinary_rows(
         groups_read(ctx.query).len() == 0,
         plain_query(ctx),
         ordinary_lines(ctx.query),
-        no_zeros(ctx),
+        zeros_right(m, ctx, chain, vars_of(links), feds, zeros),
         made_right(m, ctx.query),
         finds_inputs(m.was, ctx.query),
         joins_all(m, ctx, l, chain, vars_of(links), feds),
@@ -1263,12 +1481,12 @@ pub(super) proof fn lemma_ordinary_rows(
         forall|i: int|
             0 <= i < links.len() ==> feeds(#[trigger] feds[i], links[i].plan) && feds[i].reads.world
                 == w && feds[i].reads.at == s,
-        joined_as(l, m.now, None, chain, links),
+        joined_as(l, m.last, None, chain, links),
         spine(j, links, links.len() as int),
         says_plan(j, p),
         within(at, s),
         x.held == held_of(l, feds),
-        all_told(l, m.now, None, chain, vars_of(links), w, s, own_of_feds(feds), x),
+        all_told(l, m.last, None, chain, vars_of(links), w, s, own_of_feds(feds), x),
     ensures
         table(w, p, at) matches Ok(rows) ==> matched(
             rows,
@@ -1277,10 +1495,10 @@ pub(super) proof fn lemma_ordinary_rows(
         ),
 {
     let vars = vars_of(links);
-    let of = lines_from(m, l, chain);
-    lemma_all_fed(m, ctx, keep, l, chain, vars, feds);
-    lemma_all_handed(m, ctx, keep, l, chain, vars, feds, x);
-    lemma_linked_lines(l, m.now, chain, w, s, x, of, ctx, keep, links, feds, j, p, at);
+    let of = lines_from(m, l, chain, zeros);
+    lemma_all_fed(m, ctx, keep, l, chain, vars, feds, zeros);
+    lemma_all_handed(m, ctx, keep, l, chain, vars, feds, zeros, x);
+    lemma_linked_lines(l, m.last, chain, w, s, x, of, ctx, keep, links, feds, j, p, at);
 }
 
 /// Each input is as the joins ask.
@@ -1292,6 +1510,7 @@ pub(super) proof fn lemma_all_fed(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
 )
     requires
         plain_lines(ctx.query),
@@ -1300,6 +1519,7 @@ pub(super) proof fn lemma_all_fed(
         finds_inputs(m.was, ctx.query),
         joins_all(m, ctx, l, chain, vars, feds),
         inputs_right(m, ctx, keep, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
     ensures
         forall|a: int| 0 <= a < feds.len() ==> fed_right(ctx, keep, vars[a], #[trigger] feds[a]),
 {
@@ -1316,7 +1536,7 @@ pub(super) proof fn lemma_all_fed(
         vars[a],
         #[trigger] feds[a],
     ) by {
-        lemma_one_fed(m, ctx, keep, l, chain, vars, feds, a);
+        lemma_one_fed(m, ctx, keep, l, chain, vars, feds, zeros, a);
     }
 }
 
@@ -1331,6 +1551,7 @@ proof fn lemma_one_fed(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     a: int,
 )
     requires
@@ -1340,11 +1561,13 @@ proof fn lemma_one_fed(
         finds_inputs(m.was, ctx.query),
         joins_all(m, ctx, l, chain, vars, feds),
         inputs_right(m, ctx, keep, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
         0 <= a < feds.len(),
     ensures
         fed_right(ctx, keep, vars[a], feds[a]),
 {
     hide(made_right);
+    hide(row_is);
     hide(rows_fit);
     hide(lines_ready);
     hide(source_right);
@@ -1362,6 +1585,16 @@ proof fn lemma_one_fed(
     let f = feds[a];
     assert(fed_of(m, ctx, i, f));
     lemma_columns_told(m, ctx, i, f);
+    assert forall|t: Tuple, b: Bound, g: int|
+        #![trigger row_is(f.reads, t, b), f.tests[g]]
+        row_is(f.reads, t, b) && m.now.filters@[i]@.len() <= g < f.tests.len() implies true_when(
+        f.reads.world,
+        f.tests[g],
+        Scope { row: t.row, ..f.reads.at },
+        (f.hold)(g, b),
+    ) by {
+        assert(zero_told(ctx, vars[a], f, g, zeros(a, g)));
+    }
     lemma_filters_told(m, ctx, i, f);
 }
 
@@ -1375,6 +1608,7 @@ proof fn lemma_all_handed(
     chain: Chained,
     vars: Seq<Text>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     x: Said,
 )
     requires
@@ -1382,13 +1616,13 @@ proof fn lemma_all_handed(
         plain_query(ctx),
         ordinary_lines(ctx.query),
         finds_inputs(m.was, ctx.query),
-        no_zeros(ctx),
         joins_all(m, ctx, l, chain, vars, feds),
+        zeros_right(m, ctx, chain, vars, feds, zeros),
         x.held == held_of(l, feds),
         forall|q: Picks| #[trigger]
             all_picks(vars, options_of(ctx, keep)).contains(q) ==> all_given(ctx, q),
     ensures
-        handed_all(l, m.now, ctx, keep, chain, vars, feds, x, lines_from(m, l, chain)),
+        handed_all(l, m.last, ctx, keep, chain, vars, feds, x, lines_from(m, l, chain, zeros)),
 {
     hide(made_right);
     hide(joins_all);
@@ -1397,15 +1631,15 @@ proof fn lemma_all_handed(
     hide(plain_query);
     hide(ordinary_lines);
     hide(finds_inputs);
-    hide(no_zeros);
+    hide(zeros_right);
     hide(held_of);
     hide(all_picks);
     hide(lines_from);
     let every = all_picks(vars, options_of(ctx, keep));
-    let of = lines_from(m, l, chain);
+    let of = lines_from(m, l, chain, zeros);
     assert forall|q: Picks| #[trigger] every.contains(q) implies all_given(ctx, q) && handed(
         l,
-        m.now,
+        m.last,
         ctx,
         chain,
         vars,
@@ -1420,7 +1654,7 @@ proof fn lemma_all_handed(
             assert(vars.to_set().contains(vars[a]));
             assert(q.dom().contains(vars[a]));
         }
-        lemma_handed(m, ctx, l, chain, vars, feds, x, q);
+        lemma_handed(m, ctx, l, chain, vars, feds, zeros, x, q);
     }
 }
 
@@ -1477,6 +1711,7 @@ pub(super) proof fn lemma_ordinary_windows(
     sp: Span,
     links: Seq<Link>,
     feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
     panes: Seq<Option<Lie>>,
     j: formal::Json,
     p: means::Plan,
@@ -1487,7 +1722,7 @@ pub(super) proof fn lemma_ordinary_windows(
         groups_read(ctx.query).len() == 0,
         plain_query(ctx),
         ordinary_lines(ctx.query),
-        no_zeros(ctx),
+        zeros_right(m, ctx, chain, vars_of(links), feds, zeros),
         made_right(m, ctx.query),
         finds_inputs(m.was, ctx.query),
         joins_all(m, ctx, l, chain, vars_of(links), feds),
@@ -1501,12 +1736,12 @@ pub(super) proof fn lemma_ordinary_windows(
         inputs_right(m, ctx, any_row(), chain, vars_of(links), feds),
         paned_else(l, chain, window, w, s, ctx, asked, lie, links, feds, panes),
         spans_of(ctx, asked).contains(sp),
-        joined_as(l, m.now, Some(window), chain, links),
+        joined_as(l, m.last, Some(window), chain, links),
         spine(j, links, links.len() as int),
         says_plan(j, p),
         within(at, s),
         x.held == held_of(l, feds),
-        all_told(l, m.now, Some(window), chain, vars_of(links), w, s, all_panes(feds, panes), x),
+        all_told(l, m.last, Some(window), chain, vars_of(links), w, s, all_panes(feds, panes), x),
     ensures
         table(w, p, at) matches Ok(rows) ==> matched(
             rows.filter(|t: Tuple| all_start(feds, panes, sp.start)(links.len() as int, t)),
@@ -1524,9 +1759,9 @@ pub(super) proof fn lemma_ordinary_windows(
 {
     let keep = keeps(ctx, Some(sp));
     let vars = vars_of(links);
-    let of = lines_from(m, l, chain);
-    lemma_all_fed(m, ctx, any_row(), l, chain, vars, feds);
-    lemma_all_handed(m, ctx, keep, l, chain, vars, feds, x);
+    let of = lines_from(m, l, chain, zeros);
+    lemma_all_fed(m, ctx, any_row(), l, chain, vars, feds, zeros);
+    lemma_all_handed(m, ctx, keep, l, chain, vars, feds, zeros, x);
     assert(paned_right(l, chain, window, w, s, ctx, asked, lie, links, feds, panes)) by {
         assert forall|i: int| 0 <= i < links.len() implies fed_right(
             ctx,
@@ -1539,7 +1774,7 @@ pub(super) proof fn lemma_ordinary_windows(
     }
     lemma_window_lines(
         l,
-        m.now,
+        m.last,
         window,
         chain,
         w,
@@ -1557,6 +1792,395 @@ pub(super) proof fn lemma_ordinary_windows(
         p,
         at,
     );
+}
+
+// ---- What the lowering reads
+/// Whether the lowering reads a path of an input's event: the path is known, of a column that the
+/// input has, no stage's, with no key in it, and it has one value and no record.
+pub(super) open spec fn path_read(l: Lowering, i: int, q: Asked, path: Path) -> bool {
+    &&& of_event(path)
+    &&& reads_column(l, path, false, Level::Below(i as usize), q)
+    &&& located(l, path) is Some
+    &&& !of_stage(l, path)
+    &&& unstripped(l, path)
+    &&& !keyed(path.steps@)
+    &&& single(field_value(q, path))
+}
+
+/// Whether the lines about an input are of such paths, and no line leaves the letters of a word
+/// open, as `nocase` and a search's setting do.
+pub(super) open spec fn paths_read(m: Made, ctx: Ctx, i: int, r: Reads) -> bool {
+    let (cols, v) = (cols_of(m, i), var_of(m, i));
+    &&& !m.l.search
+    &&& forall|t: Tuple, b: Bound, n: int, e: int|
+        #![trigger bare_row(r, t, b), own_ask(ctx, v, b, cols, n), line_at(ctx.query, e)]
+        bare_row(r, t, b) && 0 <= n <= cols.len() && is_line(ctx.query, e) ==> match defined(
+            line_at(ctx.query, e),
+        ) {
+            Some((_, path)) => path.of@ == v ==> path_read(
+                m.l,
+                i,
+                own_ask(ctx, v, b, cols, n),
+                path,
+            ),
+            None => compared(line_at(ctx.query, e)) matches Some(path) && (path.of@ == v
+                ==> path_read(m.l, i, own_ask(ctx, v, b, cols, n), path)) && (line_at(
+                ctx.query,
+                e,
+            ).is matches Kind::Compare(_, _, _, nocase) && !nocase),
+        }
+}
+
+/// A field that is read is ready.
+proof fn lemma_path_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path, depth: nat)
+    requires
+        part.is == Kind::Field(path),
+        path_read(l, i, q, path),
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+        !q.grouped,
+        depth <= 1,
+    ensures
+        ready(l, Level::Below(i as usize), q, part, depth),
+{
+}
+
+/// A literal is ready.
+proof fn lemma_literal_ready(l: Lowering, here: Level, q: Asked, part: Part)
+    requires
+        plain_literal(part),
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+    ensures
+        ready(l, here, q, part, 1),
+{
+    hide(super::boxes::readable);
+    hide(super::funcs::call_ready);
+    hide(super::listed::array_ready);
+    assert(super::parts::children(part) =~= Seq::empty());
+    assert(super::listed::array_ready(l, here, q, part, 1)) by {
+        reveal(super::listed::array_ready);
+    }
+    assert(super::funcs::call_ready(l, here, q, part, 1)) by {
+        reveal(super::funcs::call_ready);
+    }
+}
+
+/// A literal has one value.
+proof fn lemma_literal_single(q: Asked, part: Part)
+    requires
+        plain_literal(part),
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+    ensures
+        single(super::meaning::value_in(q, part, 1, None)),
+{
+    use super::meaning::{leaf, value_in};
+
+    assert(value_in(q, part, 1, None) == leaf(q, part, 1, None));
+    let v = leaf(q, part, 1, None);
+    assert(!(v is List) && !(v is Map));
+    assert(one(v) == v);
+}
+
+/// The lowering knows such a field as the meaning does, and the literal too.
+proof fn lemma_known(l: Lowering, i: int, q: Asked, a: Part, b: Part, path: Path)
+    requires
+        a.is == Kind::Field(path),
+        path_read(l, i, q, path),
+        plain_literal(b),
+        !(b.is is Regex),
+    ensures
+        super::compare::known_alike(l, q, a),
+        super::compare::known_alike(l, q, b),
+{
+    hide(super::meaning::typing);
+    hide(reads_column);
+    hide(field_value);
+    hide(located);
+    hide(unstripped);
+    hide(single);
+    reveal_with_fuel(super::kinds::source_of, 2);
+}
+
+/// The lowering knows both sides of such a comparison as the meaning does.
+#[verifier::spinoff_prover]
+proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path)
+    requires
+        compared(part) == Some(path),
+        path_read(l, i, q, path),
+        part.is matches Kind::Compare(_, _, _, nocase) && !nocase,
+        !l.search,
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+        q.fields == Map::<_, Value>::empty(),
+        !q.grouped,
+    ensures
+        super::compare::sides_ready(l, Level::Below(i as usize), q, part, 0),
+{
+    hide(super::boxes::readable);
+    hide(super::meaning::typing);
+    hide(super::meaning::value_in);
+    hide(super::compare::known_alike);
+    hide(super::compare::unlettered);
+    hide(super::patterns::pattern_ready);
+    hide(super::exists::counts_rows);
+    hide(plain_literal);
+    hide(single);
+    hide(path_read);
+    if let Kind::Compare(a, sign, b, nocase) = part.is {
+        assert(of_event(path) && single(field_value(q, path))) by {
+            reveal(path_read);
+        }
+        lemma_field_worth(q, *a, path, 1);
+        lemma_literal_single(q, *b);
+        lemma_known(l, i, q, *a, *b, path);
+    }
+}
+
+/// A comparison of such a field with a literal is ready.
+#[verifier::spinoff_prover]
+proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path)
+    requires
+        compared(part) == Some(path),
+        path_read(l, i, q, path),
+        part.is matches Kind::Compare(_, _, _, nocase) && !nocase,
+        !l.search,
+        q.totals == Map::<opentide_core::ByteSpan, Value>::empty(),
+        q.fields == Map::<_, Value>::empty(),
+        !q.grouped,
+    ensures
+        test_ready(l, Level::Below(i as usize), q, part, 0),
+{
+    use super::parts::children;
+
+    hide(super::boxes::readable);
+    hide(super::compare::sides_ready);
+    hide(super::funcs::call_ready);
+    hide(super::listed::array_ready);
+    hide(path_read);
+    let here = Level::Below(i as usize);
+    if let Kind::Compare(a, sign, b, nocase) = part.is {
+        lemma_path_ready(l, i, q, *a, path, 1);
+        lemma_literal_ready(l, here, q, *b);
+        lemma_sides_known(l, i, q, part, path);
+        let under = children(part);
+        assert(under =~= seq![*a, *b]);
+        assert(super::listed::array_ready(l, here, q, part, 0)) by {
+            reveal(super::listed::array_ready);
+        }
+        assert(super::funcs::call_ready(l, here, q, part, 0)) by {
+            reveal(super::funcs::call_ready);
+        }
+        assert forall|k: int| 0 <= k < under.len() implies test_ready(l, here, q, under[k], 1)
+            && ready(l, here, q, #[trigger] under[k], 1) by {
+            if k == 0 {
+                assert(under[k] == *a);
+            } else {
+                assert(under[k] == *b);
+            }
+        }
+        reveal_with_fuel(ready, 1);
+    }
+}
+
+/// Whether no two lines assign one placeholder from fields of one variable.
+pub(super) open spec fn assigned_once(query: Query) -> bool {
+    forall|e: int, f: int, x: Text| #[trigger]
+        defines(query, e, x) && #[trigger] defines(query, f, x) && defined(
+            line_at(query, e),
+        )->Some_0.1.of@ == defined(line_at(query, f))->Some_0.1.of@ ==> e == f
+}
+
+/// Then `definitions` writes no filter, only columns.
+proof fn lemma_once(m: Made, query: Query, i: int)
+    requires
+        made_right(m, query),
+        plain_lines(query),
+        assigned_once(query),
+        0 <= i < m.was.inputs@.len(),
+    ensures
+        m.by.filters[i].len() == 0,
+{
+    hide(writes_told);
+    hide(sorted_told);
+    hide(reads_right);
+    hide(sorts);
+    let wrote = m.by.filters[i];
+    if wrote.len() > 0 {
+        assert(just_those(wrote, m.steps.len() as int, test_on(m.steps, i)));
+        let s = wrote[0];
+        assert(test_on(m.steps, i)(s));
+        let before = m.steps.take(s);
+        assert(step_right(m.sides, before, m.steps[s]));
+        let name = m.sides[m.steps[s].side as int].name@;
+        let k = choose|k: int|
+            0 <= k < before.len() && (#[trigger] before[k]).input == m.steps[s].input
+                && m.sides[before[k].side as int].name@ == name;
+        assert(before[k] == m.steps[k]);
+        lemma_step_line(m, query, s);
+        lemma_step_line(m, query, k);
+        let c = condition_of(m.sides, m.steps, k) as int;
+        let d = condition_of(m.sides, m.steps, s) as int;
+        assert(defines(query, m.at[c], name) && defines(query, m.at[d], name));
+        assert(m.at[c] == m.at[d]);
+        assert(c == d);
+        assert(super::given::is_said(m.sides, before, d as usize, m.steps[s].input));
+    }
+}
+
+/// The line of a column is read.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_column_read(
+    m: Made,
+    ctx: Ctx,
+    i: int,
+    r: Reads,
+    t: Tuple,
+    b: Bound,
+    k: int,
+    n: int,
+    x: Text,
+    other: Part,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        0 <= i < m.was.inputs@.len(),
+        paths_read(m, ctx, i, r),
+        bare_row(r, t, b),
+        0 <= k < cols_of(m, i).len(),
+        0 <= n <= k,
+        says_side(line_at(ctx.query, cols_of(m, i)[k]), x, other),
+    ensures
+        ready(
+            m.l,
+            Level::Below(i as usize),
+            own_ask(ctx, var_of(m, i), b, cols_of(m, i), n),
+            other,
+            0,
+        ),
+{
+    hide(ready);
+    hide(path_read);
+    hide(own_held);
+    hide(bare_row);
+    hide(sorts);
+    hide(sorted_told);
+    hide(reads_right);
+    hide(writes_told);
+    let (cols, v) = (cols_of(m, i), var_of(m, i));
+    let wrote = m.by.bound[i];
+    assert(just_those(wrote, m.steps.len() as int, column_on(m.steps, i)));
+    assert(column_on(m.steps, i)(wrote[k]));
+    lemma_step_line(m, ctx.query, wrote[k]);
+    let path = defined(line_at(ctx.query, cols[k]))->Some_0.1;
+    assert(is_line(ctx.query, cols[k]));
+    assert(other.is == Kind::Field(path));
+    let q = own_ask(ctx, v, b, cols, n);
+    assert(path_read(m.l, i, q, path));
+    lemma_path_ready(m.l, i, q, other, path, 0);
+}
+
+/// The line of a filter is read.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+proof fn lemma_filter_read(m: Made, ctx: Ctx, i: int, r: Reads, t: Tuple, b: Bound, g: int)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        ordinary_lines(ctx.query),
+        finds_inputs(m.was, ctx.query),
+        assigned_once(ctx.query),
+        0 <= i < m.was.inputs@.len(),
+        paths_read(m, ctx, i, r),
+        bare_row(r, t, b),
+        0 <= g < m.now.filters@[i]@.len(),
+    ensures
+        test_ready(
+            m.l,
+            Level::Below(i as usize),
+            own_ask(ctx, var_of(m, i), b, cols_of(m, i), cols_of(m, i).len() as int),
+            line_at(ctx.query, filter_line(m, i, g)),
+            0,
+        ),
+{
+    hide(test_ready);
+    hide(path_read);
+    hide(own_held);
+    hide(bare_row);
+    hide(sorted_told);
+    hide(reads_right);
+    hide(writes_told);
+    let (cols, v) = (cols_of(m, i), var_of(m, i));
+    lemma_same_sizes(m);
+    lemma_sorted_sizes(m);
+    lemma_once(m, ctx.query, i);
+    let sorted = m.sorting.filters[i];
+    assert(m.now.filters@[i]@.len() == m.had.filters@[i]@.len() + sorted.len());
+    assert(just_those(sorted, m.lines.len() as int, filters_on(m.sorting.places, i)));
+    let c = sorted[g];
+    assert(filters_on(m.sorting.places, i)(c));
+    lemma_below(m, ctx.query, i, c);
+    let e = m.at[c];
+    assert(e == filter_line(m, i, g));
+    assert(is_line(ctx.query, e));
+    assert(defined(line_at(ctx.query, e)) is None);
+    let q = own_ask(ctx, v, b, cols, cols.len() as int);
+    let path = compared(line_at(ctx.query, e))->Some_0;
+    assert(path_read(m.l, i, q, path));
+    lemma_compared_ready(m.l, i, q, line_at(ctx.query, e), path);
+}
+
+/// What the theorems ask of the lowering's reading of the lines ([`lines_ready`]), from what is
+/// plain of the paths, where no variable assigns a placeholder twice.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(80)]
+pub(super) proof fn lemma_lines_ready(m: Made, ctx: Ctx, i: int, r: Reads)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        ordinary_lines(ctx.query),
+        finds_inputs(m.was, ctx.query),
+        0 <= i < m.was.inputs@.len(),
+        assigned_once(ctx.query),
+        paths_read(m, ctx, i, r),
+    ensures
+        lines_ready(m, ctx, i, r),
+{
+    hide(made_right);
+    hide(plain_lines);
+    hide(ordinary_lines);
+    hide(finds_inputs);
+    hide(assigned_once);
+    hide(paths_read);
+    hide(ready);
+    hide(test_ready);
+    hide(own_ask);
+    hide(bare_row);
+    hide(filter_line);
+    hide(cols_of);
+    hide(var_of);
+    hide(says_side);
+    hide(line_at);
+    let (cols, v) = (cols_of(m, i), var_of(m, i));
+    let here = Level::Below(i as usize);
+    assert forall|t: Tuple, b: Bound, k: int, n: int, x: Text, other: Part|
+        #![trigger bare_row(r, t, b), own_ask(ctx, v, b, cols, n), says_side(line_at(ctx.query, cols[k]), x, other)]
+        bare_row(r, t, b) && 0 <= k < cols.len() && 0 <= n <= k && says_side(
+            line_at(ctx.query, cols[k]),
+            x,
+            other,
+        ) implies ready(m.l, here, own_ask(ctx, v, b, cols, n), other, 0) by {
+        lemma_column_read(m, ctx, i, r, t, b, k, n, x, other);
+    }
+    assert forall|t: Tuple, b: Bound, g: int| #[trigger]
+        bare_row(r, t, b) && 0 <= g < m.now.filters@[i]@.len() implies #[trigger] test_ready(
+        m.l,
+        here,
+        own_ask(ctx, v, b, cols, cols.len() as int),
+        line_at(ctx.query, filter_line(m, i, g)),
+        0,
+    ) by {
+        lemma_filter_read(m, ctx, i, r, t, b, g);
+    }
 }
 
 // ---- What `Lowering::events` gives
@@ -1626,8 +2250,15 @@ proof fn lemma_reads_one(l: Lowering, part: Part)
 /// ([`made_right`]): the columns and filters that the joins get are those that the lines were made
 /// into, and no line is a key or a condition.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_events_made(l: Lowering, is: Lowering, query: Query, r: Events)
+pub(super) proof fn lemma_events_made(
+    l: Lowering,
+    is: Lowering,
+    query: Query,
+    r: Events,
+    last: Events,
+)
     requires
+        only_filters(r, last),
         are_sorted(l, is, query.events@, r),
         proved_in(l),
         l.inputs@.len() > 0,
@@ -1638,8 +2269,8 @@ pub(super) proof fn lemma_events_made(l: Lowering, is: Lowering, query: Query, r
         finds_inputs(l, query),
     ensures
         exists|m: Made| #[trigger]
-            made_right(m, query) && m.l == is && m.now == r && m.was.inputs == l.inputs
-                && finds_inputs(m.was, query),
+            made_right(m, query) && m.l == is && m.now == r && m.last == last && m.was.inputs
+                == l.inputs && finds_inputs(m.was, query),
 {
     hide(covered_truth);
     hide(line_covered);
@@ -1718,6 +2349,7 @@ pub(super) proof fn lemma_events_made(l: Lowering, is: Lowering, query: Query, r
         none,
         had,
         now: r,
+        last,
         sides,
         steps,
         by,
@@ -1768,6 +2400,7 @@ pub(super) proof fn lemma_login_rule(
     c: Path,
     ip: Text,
     r: Events,
+    last: Events,
 )
     requires
         query.events@.len() == 3,
@@ -1777,6 +2410,7 @@ pub(super) proof fn lemma_login_rule(
         line_at(query, 2).is matches Kind::Compare(left, Sign::Eq, right, false) && left.is
             == Kind::Field(c) && plain_literal(*right) && right.is is Text,
         of_event(c),
+        a.of@ != b.of@,
         input_of(l, a.of@) matches Some(n) && 0 <= n <= usize::MAX,
         input_of(l, b.of@) matches Some(n) && 0 <= n <= usize::MAX,
         input_of(l, c.of@) matches Some(n) && 0 <= n <= usize::MAX,
@@ -1786,11 +2420,16 @@ pub(super) proof fn lemma_login_rule(
         l.inputs@.len() > 0,
         l.placeholders.entries().len() == 0,
         are_sorted(l, is, query.events@, r),
+        only_filters(r, last),
     ensures
         plain_lines(query),
         ordinary_lines(query),
+        assigned_once(query),
         exists|m: Made| #[trigger]
-            made_right(m, query) && m.l == is && m.now == r && finds_inputs(m.was, query),
+            made_right(m, query) && m.l == is && m.now == r && m.last == last && finds_inputs(
+                m.was,
+                query,
+            ),
 {
     super::stood::lemma_ordinary(l, query, a, b, line_at(query, 2), ip);
     assert(compared(line_at(query, 2)) == Some(c));
@@ -1800,7 +2439,7 @@ pub(super) proof fn lemma_login_rule(
         assert(i == 2);
     }
     assert(finds_inputs(l, query));
-    lemma_events_made(l, is, query, r);
+    lemma_events_made(l, is, query, r, last);
 }
 
 } // verus!
