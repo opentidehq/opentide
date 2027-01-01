@@ -206,6 +206,16 @@ pub(in crate::spl) proof fn lemma_grown_goes_on(me: Lowering, of: Lowering)
     lemma_grown_names(me, of);
 }
 
+/// A lowering that has noted something of the whole module goes on.
+pub(in crate::spl) proof fn lemma_noted_goes_on(me: Lowering, of: Lowering)
+    requires
+        me.stays(of),
+    ensures
+        goes_on(me, of),
+        cut_free(me, of),
+{
+}
+
 /// A lowering goes on from itself.
 pub(in crate::spl) proof fn lemma_goes_on_itself(me: Lowering)
     ensures

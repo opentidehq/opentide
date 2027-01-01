@@ -5,13 +5,17 @@
 #[cfg(verus_keep_ghost)]
 use super::appended::{can_mix, mix_of};
 #[cfg(verus_keep_ghost)]
+use super::cells::{cell, is_plain_row, lemma_reads_itself};
+#[cfg(verus_keep_ghost)]
 use super::flattened::flat_cols;
 #[cfg(verus_keep_ghost)]
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::Flow;
+use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::joined::{Joining, is_file, joining, pair, woven as is_woven};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::{Flow, Searched};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, On};
 #[cfg(verus_keep_ghost)]
@@ -25,9 +29,11 @@ use super::paired_said::can_join;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Asks, Does, Given, Inputlookup, Lookup, Stage};
 #[cfg(verus_keep_ghost)]
-use super::staged::{stands, told_stage};
+use super::spread_told::{spread_in_reach, told_spread};
 #[cfg(verus_keep_ghost)]
-use super::table::{Column, Kind, any_text, one_of};
+use super::staged::{in_reach, runs_for, stands, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::table::{Column, Kind, Running, any_text, one_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
@@ -231,6 +237,42 @@ proof fn check_settled(g: Ground, whole: Whole, cols: Layout, of: On)
             false,
         ),
 {
+}
+
+/// `mvexpand user` of a row with two values, and of one without the field.
+proof fn check_mvexpand(
+    s: Searched,
+    cols: Layout,
+    of: Stage,
+    order: Running,
+    row: Record,
+    bare: Record,
+)
+    requires
+        of.does matches Does::Mvexpand(Some(name)) && name@ == "user"@,
+        of.options@.len() == 0,
+        order is By,
+        !cols.closed,
+        !cols.known.contains_key("user"@),
+        is_plain_row(row) && is_plain_row(bare),
+        cell(row, column_of("user"@)) == Value::List(seq![Value::Str("a"@), Value::Str("b"@)]),
+        cell(bare, column_of("user"@)) is Missing,
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        stands(of, false),
+        in_reach(s, cols, of, row),
+        in_reach(s, cols, of, bare),
+{
+    reveal(told_spread);
+    reveal(spread_in_reach);
+    reveal_strlit("user");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("user"@.len() == 4 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    lemma_reads_itself(row, column_of("user"@));
+    lemma_reads_itself(bare, column_of("user"@));
+    assert(listed(Value::Missing) =~= seq![Value::Missing]);
 }
 
 } // verus!
