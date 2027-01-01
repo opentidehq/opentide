@@ -278,7 +278,7 @@ pub(super) open spec fn own_ask(
 }
 
 /// Each placeholder there holds what one of the lines gives, and that of each line is there.
-proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
+pub(super) proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
     requires
         0 <= n <= cols.len(),
         forall|k: int|
@@ -291,7 +291,14 @@ proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
         forall|x: Text| #[trigger]
             own_held(ctx, v, b, cols, n).values.contains_key(x) ==> exists|k: int|
                 0 <= k < n && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                    && own_held(ctx, v, b, cols, n).values[x] == own_value(ctx, v, b, cols[k]),
+                    && own_held(ctx, v, b, cols, n).values[x] == own_value(ctx, v, b, cols[k])
+                    && own_held(ctx, v, b, cols, n).typed.contains_key(x) && own_held(
+                    ctx,
+                    v,
+                    b,
+                    cols,
+                    n,
+                ).typed[x] == type_by(ctx, only(v, b), cols[k]),
     decreases n,
 {
     if n > 0 {
@@ -301,14 +308,16 @@ proof fn lemma_own_held(ctx: Ctx, v: Text, b: Bound, cols: Seq<int>, n: int)
         let y = defined(line_at(ctx.query, cols[n - 1]))->Some_0.0;
         assert forall|x: Text| #[trigger] all.values.contains_key(x) implies exists|k: int|
             0 <= k < n && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                && all.values[x] == own_value(ctx, v, b, cols[k]) by {
+                && all.values[x] == own_value(ctx, v, b, cols[k]) && all.typed.contains_key(x)
+                && all.typed[x] == type_by(ctx, only(v, b), cols[k]) by {
             if x == y {
                 assert(all.values[x] == own_value(ctx, v, b, cols[n - 1]));
             } else {
                 assert(less.values.contains_key(x));
                 let k = choose|k: int|
                     0 <= k < n - 1 && defined(line_at(ctx.query, #[trigger] cols[k]))->Some_0.0 == x
-                        && less.values[x] == own_value(ctx, v, b, cols[k]);
+                        && less.values[x] == own_value(ctx, v, b, cols[k]) && less.typed.contains_key(x)
+                        && less.typed[x] == type_by(ctx, only(v, b), cols[k]);
                 assert(all.values[x] == own_value(ctx, v, b, cols[k]));
             }
         }
@@ -510,7 +519,7 @@ pub(super) open spec fn lines_ready(m: Made, ctx: Ctx, i: int, r: Reads) -> bool
 
 /// A line that gives an input a placeholder, or is a filter of one: of a field of its variable.
 #[verifier::spinoff_prover]
-proof fn lemma_step_line(m: Made, query: Query, k: int)
+pub(super) proof fn lemma_step_line(m: Made, query: Query, k: int)
     requires
         made_right(m, query),
         plain_lines(query),
@@ -800,7 +809,7 @@ pub(super) open spec fn joins_all(
 }
 
 /// The column of each line is named by its placeholder.
-proof fn lemma_col_named(m: Made, ctx: Ctx, i: int, f: Fed, k: int)
+pub(super) proof fn lemma_col_named(m: Made, ctx: Ctx, i: int, f: Fed, k: int)
     requires
         made_right(m, ctx.query),
         plain_lines(ctx.query),
