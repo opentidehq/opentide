@@ -540,7 +540,7 @@ pub(super) proof fn lemma_extreme_aggregate(
 
 /// What the meaning reads of the events, the numbers of a field, is what is present of the number
 /// that each is.
-proof fn lemma_numbers_of_present(m: Seq<Value>)
+pub(super) proof fn lemma_numbers_of_present(m: Seq<Value>)
     ensures
         m.filter(|v: Value| there(v)) == present(m),
     decreases m.len(),

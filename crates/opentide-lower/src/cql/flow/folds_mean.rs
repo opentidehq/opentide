@@ -5,31 +5,82 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::is_order;
+use opentide_semantics::aggregate::{aggregated, mean, own_scope, sum, summed};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope, Site, Stop, Table, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::those;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    doublings, fraction, nearest, nearest_size, real_value, rounded,
+    doublings, fraction, nearest, nearest_size, operand, real_value, rounded,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{scaled, two_to};
+use opentide_semantics::value::{Record, Text, Value, key, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Half;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{mean, sum};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::folds_extreme::through;
+use super::super::meaning::{Asked, field};
 #[cfg(verus_keep_ghost)]
-use super::sort_page::lemma_two_to_positive;
+use super::super::stages::aggregates::numbers_of;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::aggregates::plain_in;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::orders::plain;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::{Event, Events, number_of};
+#[cfg(verus_keep_ghost)]
+use super::aggregates::members::{places_in, said_in, says_in};
+#[cfg(verus_keep_ghost)]
+use super::folds::{Said, says_at, says_of};
+#[cfg(verus_keep_ghost)]
+use super::folds_extreme::{
+    a_number, extreme_base, lemma_numbers_of_present, lemma_order_covers, lemma_present_keys,
+    lemma_reads_gives, number_base, through,
+};
+#[cfg(verus_keep_ghost)]
+use super::sort_page::{lemma_numbers, lemma_two_to_positive};
+#[cfg(verus_keep_ghost)]
+use super::sort_reads::reads_as;
+#[cfg(verus_keep_ghost)]
+use super::ways::number_key;
+#[cfg(verus_keep_ghost)]
+use super::{Shape, arranged, asked, events, fit};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Agg, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{aggregate_json, lemma_aggregate_says, says_aggregate};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_absent, lemma_there, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::folded::members::lemma_values_of_members;
+#[cfg(verus_keep_ghost)]
+use crate::told::folded::{
+    every, group_at, group_own, lemma_exact_of_values, lemma_read_order, read_in, read_order,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_is_order;
 #[cfg(verus_keep_ghost)]
 use crate::told::pending::order::lemma_map_multiset;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, Names, ground, has_plans};
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::within;
+#[cfg(verus_keep_ghost)]
+use crate::told::gives;
 
 verus! {
 
@@ -365,6 +416,466 @@ proof fn lemma_one_mean(xs: Seq<Value>, total: int)
     assert forall|i: int| 0 <= i < xs.len() implies !opentide_semantics::number::clocked(
         #[trigger] xs[i],
     ) by {}
+}
+
+/// What an aggregate that is `avg()` is read as: its name, its word, the term it reads, and
+/// nothing else is written.
+proof fn lemma_mean_aggregate(
+    j: formal::Json,
+    column: Text,
+    of: Term,
+    a: means::Aggregate,
+)
+    requires
+        says_aggregate(j, a),
+        dressed(j, aggregate_json(column, Agg::Avg(of))),
+    ensures
+        a.name == column,
+        a.agg is Avg,
+        !a.each,
+        a.order is None,
+        a.condition is None,
+        a.estimate is None,
+        a.empty == Some(Value::Missing),
+        a.of matches Some(x) && says_term(of.formal(), x),
+{
+    reveal_strlit("name");
+    reveal_strlit("agg");
+    reveal_strlit("of");
+    reveal_strlit("where");
+    reveal_strlit("elements");
+    reveal_strlit("order");
+    reveal_strlit("max");
+    reveal_strlit("avg");
+    reveal_strlit("estimate");
+    reveal_strlit("empty");
+    reveal_strlit("skip_missing");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    let agg = Agg::Avg(of);
+    let base = aggregate_json(column, agg);
+    let word = "avg"@;
+    let head = seq![("name"@, formal::Json::Str(column)), ("agg"@, formal::Json::Str(word))];
+    let all = head.push(("of"@, of.formal()));
+    assert(agg.says().1 =~= Seq::<(Seq<char>, formal::Json)>::empty());
+    assert(agg.reads() == Some(of));
+    assert(base->Object_0 =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    assert(get(base, "where"@) is None);
+    assert(get(base, "elements"@) is None);
+    assert(get(base, "order"@) is None);
+    assert(get(base, "max"@) is None);
+    assert(get(base, "estimate"@) is None);
+    assert(get(base, "empty"@) is None);
+    assert(get(base, "skip_missing"@) is None);
+    lemma_aggregate_says(j, a);
+    assert(get(j, "name"@) == get(base, "name"@));
+    assert(get(j, "agg"@) == get(base, "agg"@));
+    assert(get(j, "of"@) == get(base, "of"@));
+    assert(get(j, "where"@) == get(base, "where"@));
+    assert(get(j, "elements"@) == get(base, "elements"@));
+    assert(get(j, "order"@) == get(base, "order"@));
+    assert(get(j, "max"@) == get(base, "max"@));
+    assert(get(j, "estimate"@) == get(base, "estimate"@));
+    assert(get(j, "empty"@) == get(base, "empty"@));
+    reveal(form::agg);
+}
+
+/// The mean of some numbers, or nothing of none.
+pub open spec fn mean_or_none(xs: Seq<Value>) -> Value {
+    if xs.len() == 0 {
+        Value::Missing
+    } else {
+        mean(xs)
+    }
+}
+
+/// What `avg()` says of the events it reads: a number or none, and, where the values are
+/// plain, the mean of the numbers.
+pub open spec fn says_mean(f: Text) -> Said {
+    |e: Env, read: Events, v: Value|
+        a_number(v) && (plain_in(read, f) ==> v == mean_or_none(numbers_of(read, f)))
+}
+
+/// A sum is of the numbers as they stand.
+proof fn lemma_summed_numbers(xs: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> a_number(#[trigger] xs[i]),
+    ensures
+        summed(present(xs)) == present(xs),
+        plain_numbers(present(xs)),
+{
+    let p = present(xs);
+    assert forall|i: int| 0 <= i < p.len() implies (#[trigger] p[i]) is Int || p[i] is Real by {
+        xs.lemma_filter_pred(|v: Value| !(v is Missing), i);
+        assert(p.contains(p[i]));
+        xs.lemma_filter_contains_rev(|v: Value| !(v is Missing), p[i]);
+        let k = choose|k: int| 0 <= k < xs.len() && xs[k] == p[i];
+        assert(a_number(xs[k]));
+    }
+    let read = p.map_values(
+        |v: Value|
+            match operand(v) {
+                Some(v) => v,
+                None => Value::Missing,
+            },
+    );
+    assert(read =~= p) by {
+        assert forall|i: int| 0 <= i < p.len() implies #[trigger] read[i] == p[i] by {
+            assert(p[i] is Int || p[i] is Real);
+            reveal_with_fuel(one, 2);
+        }
+    }
+    lemma_all_present(p);
+}
+
+/// What has no missing value is all present.
+proof fn lemma_all_present(xs: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is Missing),
+    ensures
+        present(xs) == xs,
+    decreases xs.len(),
+{
+    reveal(Seq::filter);
+    if xs.len() > 0 {
+        let less = xs.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies !((#[trigger] less[i]) is Missing) by {
+            assert(less[i] == xs[i]);
+        }
+        lemma_all_present(less);
+        assert(xs.last() == xs[xs.len() - 1]);
+        assert(present(xs) =~= xs);
+    } else {
+        assert(present(xs) =~= xs);
+    }
+}
+
+/// The number that a value reads as is a whole number, a double or none.
+proof fn lemma_number_shape(v: Value)
+    ensures
+        a_number(number_of(v)),
+{
+    reveal_with_fuel(one, 2);
+}
+
+/// Numbers with the same keys have the same units.
+proof fn lemma_units_by_keys(xs: Seq<Value>, ys: Seq<Value>)
+    requires
+        plain_numbers(xs),
+        plain_numbers(ys),
+        xs.len() == ys.len(),
+        forall|k: int| 0 <= k < xs.len() ==> key(#[trigger] xs[k]) == key(ys[k]),
+    ensures
+        added(xs, |v: Value| units(v)) == added(ys, |v: Value| units(v)),
+    decreases xs.len(),
+{
+    let u = |v: Value| units(v);
+    if xs.len() > 0 {
+        let (a, b) = (xs.drop_last(), ys.drop_last());
+        assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) is Int || a[i] is Real)
+            && key(a[i]) == key(b[i]) by {
+            assert(a[i] == xs[i] && b[i] == ys[i]);
+        }
+        assert forall|i: int| 0 <= i < b.len() implies (#[trigger] b[i]) is Int || b[i] is Real by {
+            assert(b[i] == ys[i]);
+        }
+        lemma_units_by_keys(a, b);
+        lemma_added_last(xs, u);
+        lemma_added_last(ys, u);
+        let at = xs.len() - 1;
+        assert(key(xs[at]) == key(ys[at]));
+        assert(xs[at] is Int || xs[at] is Real);
+        assert(ys[at] is Int || ys[at] is Real);
+        reveal_with_fuel(key, 2);
+        assert(units(xs[at]) == units(ys[at]));
+    } else {
+        reveal_with_fuel(Seq::fold_left, 2);
+        assert(added(xs, u) == 0 && added(ys, u) == 0);
+    }
+}
+
+/// The mean that the module reads, in the order it picks, says what the meaning says of the
+/// events, in any order.
+proof fn lemma_mean_said(
+    g0: Ground,
+    s: Shape,
+    rows: Table,
+    f: Text,
+    turn: Seq<int>,
+    order: Seq<int>,
+    env: Env,
+    v: Value,
+)
+    requires
+        f.len() > 0,
+        is_order(turn, rows.len()),
+        is_order(order, rows.len()),
+        forall|i: int| 0 <= i < rows.len() ==> fit(g0, s, (#[trigger] rows[i]).row),
+        v == mean_or_none(present(through(order, extreme_base(g0, s, rows, f)))),
+    ensures
+        says_mean(f)(env, arranged(events(g0, s, rows), turn), v),
+{
+    let n = rows.len();
+    let base = extreme_base(g0, s, rows, f);
+    let other = number_base(g0, s, rows, f);
+    let read = arranged(events(g0, s, rows), turn);
+    let mine = through(order, base);
+    let xs = present(mine);
+    let u = |v: Value| units(v);
+    let c = |v: Value| one_of(v);
+    assert forall|i: int| 0 <= i < n implies a_number(#[trigger] base[i]) by {
+        let value = field(asked(g0, s.query, s.cols, rows[i].row), f);
+        assert(a_number(number_key(value)) && one(number_key(value)) == number_key(value));
+    }
+    assert forall|i: int| 0 <= i < mine.len() implies a_number(#[trigger] mine[i]) by {
+        assert(0 <= order[i] < base.len());
+    }
+    lemma_summed_numbers(mine);
+    assert(a_number(v)) by {
+        if xs.len() > 0 {
+            lemma_one_mean(xs, added(xs, u));
+        }
+    }
+    if plain_in(read, f) {
+        assert forall|i: int| 0 <= i < n implies plain(
+            field(asked(g0, s.query, s.cols, rows[i].row), f),
+        ) by {
+            lemma_order_covers(turn, n, i);
+            let j = choose|j: int| 0 <= j < turn.len() && turn[j] == i;
+            assert(read[j] == events(g0, s, rows)[turn[j]]);
+            assert(read[j](f) == field(asked(g0, s.query, s.cols, rows[i].row), f));
+        }
+        assert forall|i: int| 0 <= i < n implies (base[i] is Missing) == (
+        #[trigger] other[i] is Missing) && (!(base[i] is Missing) ==> key(base[i]) == key(
+            other[i],
+        )) by {
+            let value = field(asked(g0, s.query, s.cols, rows[i].row), f);
+            lemma_numbers(value);
+            assert(one(number_key(value)) == number_key(value));
+        }
+        assert forall|j: int| 0 <= j < turn.len() implies 0 <= #[trigger] turn[j] < base.len() by {}
+        let theirs = through(turn, base);
+        lemma_present_keys(turn, base, other);
+        let (ys, zs) = (present(theirs), present(through(turn, other)));
+        assert forall|i: int| 0 <= i < theirs.len() implies a_number(#[trigger] theirs[i]) by {
+            assert(0 <= turn[i] < base.len());
+        }
+        lemma_summed_numbers(theirs);
+        let meant = through(turn, other);
+        assert forall|i: int| 0 <= i < meant.len() implies a_number(#[trigger] meant[i]) by {
+            assert(0 <= turn[i] < base.len());
+            lemma_number_shape(field(asked(g0, s.query, s.cols, rows[turn[i]].row), f));
+        }
+        lemma_summed_numbers(meant);
+        let mapped = read.map_values(|e: Event| number_of(e(f)));
+        assert(mapped =~= meant) by {
+            assert forall|j: int| 0 <= j < mapped.len() implies mapped[j] == meant[j] by {
+                assert(read[j] == events(g0, s, rows)[turn[j]]);
+            }
+        }
+        lemma_numbers_of_present(mapped);
+        assert(numbers_of(read, f) == zs);
+        lemma_added_orders(base, order, turn, u);
+        lemma_added_orders(base, order, turn, c);
+        lemma_added_present(mine);
+        lemma_added_present(theirs);
+        assert(xs.len() == ys.len());
+        lemma_units_by_keys(ys, zs);
+        if xs.len() > 0 {
+            lemma_means_alike(xs, zs);
+        }
+    }
+}
+
+/// An aggregate that is `avg()` of the number of a field says what the meaning says.
+#[verifier::spinoff_prover]
+pub proof fn lemma_says_mean(
+    names: Names,
+    s: Shape,
+    j: formal::Json,
+    column: Text,
+    f: Text,
+    term: Term,
+)
+    requires
+        dressed(j, aggregate_json(column, Agg::Avg(term))),
+        f.len() > 0,
+        reads_as(
+            names,
+            s.query,
+            s.cols,
+            term,
+            |q: Asked| field(q, f),
+            |e: Env, v: Value| number_key(v),
+        ),
+    ensures
+        says_of(names, s, j, column, says_mean(f)),
+{
+    hide(crate::cql::flow::sound);
+    hide(crate::cql::meaning::field);
+    assert forall|w: World, a: means::Aggregate, rows: Table, at: Scope| #[trigger]
+        says_at(names, s, j, column, says_mean(f), w, a, rows, at) by {
+        if has_plans(w, names) && says_aggregate(j, a) && (forall|i: int|
+            0 <= i < rows.len() ==> fit(ground(w), s, (#[trigger] rows[i]).row)) {
+            let g0 = ground(w);
+            lemma_mean_aggregate(j, column, term, a);
+            reveal(opentide_semantics::meaning::agg);
+            let value = |row: Record| number_key(field(asked(g0, s.query, s.cols, row), f));
+            let good = |row: Record| fit(g0, s, row);
+            let x = a.of->Some_0;
+            assert forall|here: Scope|
+                #![trigger within(here, group_at(at))]
+                within(here, group_at(at)) && good(here.row) implies gives(
+                w,
+                x,
+                here,
+                value(here.row),
+            ) by {
+                lemma_reads_gives(names, s, term, f, w, x, here);
+            }
+            lemma_exact_of_values(w, a, rows, at, value, good);
+            lemma_read_order(w.env, rows, at);
+            let turn = read_order(w.env, rows, at);
+            let own = own_scope(a, group_own(at));
+            let made = opentide_semantics::meaning::agg(w, a);
+            let found = opentide_semantics::aggregate::exact(
+                w.env,
+                made,
+                rows,
+                every(rows.len()),
+                group_at(at).site,
+                own,
+            );
+            let v = found->Ok_0.0;
+            let order = choose|order: Seq<int>|
+                #![trigger read_in(rows, value, order)]
+                is_order(order, rows.len()) && v == aggregated(
+                    w.env,
+                    a,
+                    read_in(rows, value, order),
+                    present(read_in(rows, value, order)),
+                );
+            let base = extreme_base(g0, s, rows, f);
+            assert(read_in(rows, value, order) =~= through(order, base));
+            let xs = present(through(order, base));
+            assert(v == mean_or_none(xs)) by {
+                lemma_summed_numbers(through(order, base));
+                reveal_with_fuel(opentide_semantics::aggregate::aggregated, 1);
+            }
+            assert(is_order(turn, rows.len()));
+            lemma_mean_said(g0, s, rows, f, turn, order, w.env, v);
+            assert(opentide_semantics::aggregate::aggregate(
+                w.env,
+                made,
+                rows,
+                every(rows.len()),
+                group_at(at).site,
+                group_own(at),
+            ) == Ok::<Value, Stop>(v));
+        }
+    }
+}
+
+/// An aggregate that is `avg()` of the number of a field says what the meaning says
+/// of the events of a group.
+#[verifier::spinoff_prover]
+pub proof fn lemma_in_mean(
+    names: Names,
+    s: Shape,
+    j: formal::Json,
+    column: Text,
+    f: Text,
+    term: Term,
+)
+    requires
+        dressed(j, aggregate_json(column, Agg::Avg(term))),
+        f.len() > 0,
+        reads_as(
+            names,
+            s.query,
+            s.cols,
+            term,
+            |q: crate::cql::meaning::Asked| field(q, f),
+            |e: opentide_semantics::env::Env, v: Value| number_key(v),
+        ),
+    ensures
+        says_in(names, s, j, column, says_mean(f)),
+{
+    hide(crate::cql::flow::sound);
+    hide(crate::cql::meaning::field);
+    assert forall|
+        w: World,
+        a: means::Aggregate,
+        rows: Table,
+        members: Seq<int>,
+        turn: Site,
+        at: Scope,
+        order: Seq<int>,
+    | #[trigger]
+        said_in(names, s, j, column, says_mean(f), w, a, rows, members, turn, at, order) by {
+        if has_plans(w, names) && says_aggregate(j, a) && (forall|i: int|
+            0 <= i < rows.len() ==> fit(ground(w), s, (#[trigger] rows[i]).row)) && places_in(
+            members,
+            rows.len(),
+        ) && is_order(order, members.len()) {
+            let g0 = ground(w);
+            lemma_mean_aggregate(j, column, term, a);
+            reveal(opentide_semantics::meaning::agg);
+            let value = |row: Record| number_key(field(asked(g0, s.query, s.cols, row), f));
+            let good = |row: Record| fit(g0, s, row);
+            let own = own_scope(a, at);
+            let x = a.of->Some_0;
+            assert forall|here: Scope|
+                #![trigger within(here, own)]
+                within(here, own) && good(here.row) implies crate::told::gives(
+                w,
+                x,
+                here,
+                value(here.row),
+            ) by {
+                lemma_reads_gives(names, s, term, f, w, x, here);
+            }
+            lemma_values_of_members(w, a, rows, members, turn, own, value, good);
+            let sub = those(rows, members);
+            let made = opentide_semantics::meaning::agg(w, a);
+            let v = opentide_semantics::aggregate::exact(
+                w.env,
+                made,
+                rows,
+                members,
+                turn,
+                own,
+            )->Ok_0.0;
+            let picked = choose|o: Seq<int>|
+                #![trigger read_in(sub, value, o)]
+                is_order(o, members.len()) && v == aggregated(
+                    w.env,
+                    a,
+                    read_in(sub, value, o),
+                    present(read_in(sub, value, o)),
+                );
+            let base = extreme_base(g0, s, sub, f);
+            assert(read_in(sub, value, picked) =~= through(picked, base));
+            let xs = present(through(picked, base));
+            assert(v == mean_or_none(xs)) by {
+                lemma_summed_numbers(through(picked, base));
+                reveal_with_fuel(opentide_semantics::aggregate::aggregated, 1);
+            }
+            assert forall|i: int| 0 <= i < sub.len() implies fit(
+                g0,
+                s,
+                (#[trigger] sub[i]).row,
+            ) by {
+                assert(0 <= members[i] < rows.len());
+            }
+            lemma_mean_said(g0, s, sub, f, order, picked, w.env, v);
+        }
+    }
 }
 
 } // verus!
