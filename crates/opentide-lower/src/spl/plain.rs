@@ -330,9 +330,10 @@ pub(super) enum Does {
     Mvexpand(Option<String>),
     /// `append`: the pipeline of its subsearch, where it has one.
     Append(Option<Pipeline>),
-    /// `join`: the pipeline of its subsearch, where it has one, and the fields
-    /// it names; no field where a macro stands among them.
-    Join(Option<Pipeline>, Vec<String>),
+    /// `join`: the pipeline of its subsearch, where it has one; the fields it
+    /// names, no field where a macro stands among them; and every name of this
+    /// stage and of the 200 after it, the values aside.
+    Join(Option<Pipeline>, Vec<String>, Vec<String>),
     /// `multisearch`: the pipeline of each subsearch, where it has one; none
     /// where a part is no subsearch.
     Multisearch(Option<Vec<Option<Pipeline>>>),

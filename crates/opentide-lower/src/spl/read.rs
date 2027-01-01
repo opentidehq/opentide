@@ -107,7 +107,7 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
             Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) if *field == name => {
                 return false;
             }
-            Does::Append(Some(sub)) | Does::Join(Some(sub), _)
+            Does::Append(Some(sub)) | Does::Join(Some(sub), ..)
                 if joined_before(&sub.stages, &name) =>
             {
                 return true;
@@ -122,10 +122,11 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
             }
             // Of these only the words are read.
             Does::Unread if stage.name == "transaction" => return true,
-            Does::Unread if stage.name == "mvcombine" => {
-                if stage.given.iter().any(|(_, word)| *word == name) {
-                    return true;
-                }
+            Does::Unread
+                if stage.name == "mvcombine"
+                    && stage.given.iter().any(|(_, word)| *word == name) =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -263,7 +264,7 @@ fn does(name: &str, of: &Node, first: bool, places: &Places<'_>) -> Does {
                 .and_then(|w| field(w)),
         ),
         "append" => Does::Append(appended(of, places)),
-        "join" => Does::Join(appended(of, places), joined(of)),
+        "join" => Does::Join(appended(of, places), joined(of), join_names(of)),
         "multisearch" => Does::Multisearch(searches(of, places)),
         "lookup" => Does::Lookup(lookup(of)),
         "inputlookup" if first => Does::Inputlookup(inputlookup(of, places)),
@@ -1216,23 +1217,61 @@ fn lookup(of: &Node) -> Option<Lookup> {
     Some(found)
 }
 
+/// What `take` takes of each name and text of a stage and of the 200 after it.
 // unproved(library): it walks the parser's tree
-fn inputlookup(of: &Node, places: &Places<'_>) -> Option<Inputlookup> {
-    let table = first_name(of).filter(|n| !name(n).is_empty())?;
-    let mut columns = BTreeSet::new();
+fn names_from(of: &Node, take: impl Fn(&Node) -> Option<String>) -> Vec<String> {
+    let mut names = BTreeSet::new();
     let after = std::iter::once(of.clone())
         .chain(std::iter::successors(of.next_sibling(), Node::next_sibling).take(200));
     for stage in after {
         for node in stage.descendants() {
-            if matches!(node.kind(), K::IDENTIFIER | K::STR) && node != table {
-                columns.insert(name(&node));
+            if matches!(node.kind(), K::IDENTIFIER | K::STR) {
+                names.extend(take(&node));
             }
         }
     }
+    names.into_iter().collect()
+}
+
+// unproved(library): it walks the parser's tree
+fn inputlookup(of: &Node, places: &Places<'_>) -> Option<Inputlookup> {
+    let table = first_name(of).filter(|n| !name(n).is_empty())?;
     Some(Inputlookup {
         name: name(&table),
-        columns: columns.into_iter().collect(),
+        columns: names_from(of, |node| (*node != table).then(|| name(node))),
         terms: child(of, K::SEARCH_EXPRESSION).map(|e| terms(&e, false, places)),
+    })
+}
+
+/// The names that a `join` and the stages after it may read as fields: not a
+/// value that a term compares with, not a text in quotes of `where` and `eval`,
+/// not a function's name, and nothing of the `join`'s own options.
+// unproved(library): it walks the parser's tree
+fn join_names(of: &Node) -> Vec<String> {
+    names_from(of, |node| {
+        let parent = node.parent();
+        let option = parent
+            .as_ref()
+            .is_some_and(|p| p.kind() == K::COMMAND_OPTION && p.parent().as_ref() == Some(of));
+        let function = parent.is_some_and(|p| {
+            p.kind() == K::FUNCTION_CALL && p.children().next().as_ref() == Some(node)
+        });
+        let value = node
+            .ancestors()
+            .any(|a| matches!(a.kind(), K::FIELD_VALUE_RHS | K::VALUE_LIST));
+        let expression = node
+            .ancestors()
+            .any(|a| matches!(a.kind(), K::WHERE_COMMAND | K::EVAL_COMMAND));
+        let string = expression && node.kind() == K::STR && text(node).starts_with('"');
+        if option || function || value || string {
+            return None;
+        }
+        // In an expression single quotes are no part of a field's name.
+        let name = name(node);
+        Some(match quoted(&name) {
+            Some((inside, '\'')) if expression => inside.to_owned(),
+            _ => name,
+        })
     })
 }
 

@@ -677,7 +677,9 @@ impl Lowering<'_> {
                 let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
                 Ok(union(vec![table, inner], false))
             }
-            Does::Join(Some(pipeline), names) => self.join(of, pipeline, names, table),
+            Does::Join(Some(pipeline), names, later) => {
+                self.join(of, pipeline, names, later, table)
+            }
             _ => Err(table),
         }
     }
@@ -689,6 +691,7 @@ impl Lowering<'_> {
         of: &Stage,
         pipeline: &Pipeline,
         names: &[String],
+        later: &[String],
         table: Table,
     ) -> Result<Table, Table> {
         let Some(how) = super::joined::asked(of) else {
@@ -700,7 +703,7 @@ impl Lowering<'_> {
         }
         let inner = self.pipeline(pipeline);
         self.slow();
-        Ok(self.partnered(table, inner, names, how))
+        Ok(self.partnered(table, inner, names, later, how))
     }
 
     // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown

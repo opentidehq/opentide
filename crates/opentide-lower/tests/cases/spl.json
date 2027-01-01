@@ -10684,5 +10684,82 @@
     "rows": [
       {"c": 2, "d": 1, "count": 3}
     ]
+  },
+  {
+    "name": "join: a field of several values comes out of the subsearch as one text",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | eval n=mvcount('x{}') | table id x{} n",
+    "covers": ["command::search", "command::fields", "command::join", "command::eval", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"id": "1", "x{}": "a b\nc", "n": 1},
+      {"id": "2", "x{}": "a,b\nc", "n": 1},
+      {"id": "3", "x{}": "3\n3", "n": 1},
+      {"id": "4", "x{}": "3\n10", "n": 1},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "join: a value of the subsearch's list is not the field's",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | where 'x{}'=\"c\" | table id",
+    "covers": ["command::search", "command::fields", "command::join", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "join: stats groups by the one text",
+    "query": "index=main source=j2 | fields id | join id [search index=main source=j2] | stats count by x{}",
+    "covers": ["command::search", "command::fields", "command::join", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"x{}": "a b\nc", "count": 1},
+      {"x{}": "a,b\nc", "count": 1},
+      {"x{}": "3\n3", "count": 1},
+      {"x{}": "3\n10", "count": 1}
+    ]
+  },
+  {
+    "name": "join: a list of the subsearch beside type=left",
+    "query": "index=main source=j2 | fields id | join type=left id [search index=main source=j2 id=1 OR id=3] | eval n=mvcount('x{}') | table id x{} n",
+    "covers": ["command::search", "command::fields", "command::join", "command::eval", "eval::mvcount", "command::table", "option::join:type"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "j2", "id": "1", "x{}": ["a b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "2", "x{}": ["a,b", "c"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "3", "x{}": ["3", "3"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "4", "x{}": ["3", "10"]}},
+      {"fields": {"index": "main", "source": "j2", "id": "5"}}
+    ],
+    "rows": [
+      {"id": "1", "x{}": "a b\nc", "n": 1},
+      {"id": "3", "x{}": "3\n3", "n": 1},
+      {"id": "2"},
+      {"id": "4"},
+      {"id": "5"}
+    ]
   }
 ]

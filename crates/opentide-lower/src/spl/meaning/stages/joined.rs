@@ -1027,7 +1027,7 @@ pub(in crate::spl) open spec fn stops(
     ||| boxes(s, of, first, before)
     ||| match of.does {
         plain::Does::Append(Some(p)) => super::pipeline_stops(s, p),
-        plain::Does::Join(Some(p), _) => super::pipeline_stops(s, p),
+        plain::Does::Join(Some(p), ..) => super::pipeline_stops(s, p),
         plain::Does::Multisearch(Some(parts)) => exists|i: int|
             0 <= i < parts@.len() && part_stops(s, #[trigger] parts@[i]),
         plain::Does::Lookup(Some(asks)) => lookup_fails(s, asks),
