@@ -782,6 +782,7 @@ impl Lower<'_, '_> {
             Function::Bool => self.truthy_bool(of, at),
             Function::IsEmpty => self.empty(of, at),
             Function::IsBlank => self.blank(of, at),
+            Function::IsText => self.typed_text(of, at),
             Function::InSubnet => {
                 let network = terms[1].again();
                 proof! {

@@ -1,0 +1,192 @@
+{
+  "about": "KQL: search \"word*\" and its like ask of each column what they ask of one they name, a map or a list as one value, and never of the module's own",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "where": {
+          "some": {
+            "row": "columns"
+          },
+          "as": "c",
+          "where": {
+            "any": [
+              {
+                "all": [
+                  {
+                    "test": {
+                      "call": "type_of",
+                      "args": [
+                        {
+                          "element": "c"
+                        }
+                      ]
+                    },
+                    "op": "eq",
+                    "values": [
+                      {
+                        "const": "string"
+                      }
+                    ],
+                    "missing": false
+                  },
+                  {
+                    "test": {
+                      "element": "c"
+                    },
+                    "op": "prefix",
+                    "values": [
+                      {
+                        "const": "word"
+                      }
+                    ],
+                    "case": "simple",
+                    "missing": false
+                  }
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "test": {
+                      "call": "type_of",
+                      "args": [
+                        {
+                          "element": "c"
+                        }
+                      ]
+                    },
+                    "op": "eq",
+                    "values": [
+                      {
+                        "const": "map"
+                      },
+                      {
+                        "const": "list"
+                      }
+                    ],
+                    "missing": false
+                  },
+                  {
+                    "test": {
+                      "call": "to_json",
+                      "args": [
+                        {
+                          "element": "c"
+                        }
+                      ]
+                    },
+                    "op": "contains",
+                    "values": [
+                      {
+                        "const": "\"word"
+                      }
+                    ],
+                    "case": "simple",
+                    "missing": false
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "p": "Word one"
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "m": {
+            "Word": 1
+          }
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "m": {
+            "k": [
+              "x",
+              "a word"
+            ]
+          }
+        }
+      },
+      {
+        "id": "d",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "n": 5,
+          "q": "a word"
+        }
+      },
+      {
+        "id": "word",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "p": "x"
+        }
+      },
+      {
+        "id": "e",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "l": [
+            "x",
+            {
+              "k": "words"
+            }
+          ],
+          "n": null
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ]
+        },
+        {
+          "events": [
+            "b"
+          ]
+        },
+        {
+          "events": [
+            "e"
+          ]
+        }
+      ]
+    }
+  ]
+}

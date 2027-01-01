@@ -157,7 +157,7 @@ impl Query {
     fn untimed(&mut self, column: &str) {
         for (name, kind) in &mut self.kinds {
             if name == column && *kind == Some(Kind::Time) {
-                *kind = Some(Kind::Number);
+                *kind = Some(Kind::Sure);
                 for given in &mut self.columns {
                     given.counted |= given.name == column;
                 }
@@ -190,8 +190,7 @@ fn agreed(queries: &[Query]) -> Kinds {
     let mut found: Kinds = Vec::new();
     for (name, kind) in queries.iter().flat_map(|query| &query.kinds) {
         match found.iter_mut().find(|(have, _)| have == name) {
-            Some((_, have)) if have != kind => *have = None,
-            Some(_) => {}
+            Some((_, have)) => *have = have.zip(*kind).and_then(|(a, b)| a.agrees(b)),
             None => found.push((name.clone(), *kind)),
         }
     }

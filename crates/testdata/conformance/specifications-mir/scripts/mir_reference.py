@@ -878,7 +878,8 @@ class Run:
         if "element" in term:
             return scope.elements[term["element"]]
         if "row" in term:
-            return [v for name, value in scope.row.items() if not hidden(name) for v in leaves(value)]
+            columns = [value for name, value in scope.row.items() if not hidden(name) and value is not MISSING]
+            return columns if term["row"] == "columns" else [v for value in columns for v in leaves(value)]
         return self.answer(term, scope)
 
     def call(self, term: dict, scope: Scope) -> Any:

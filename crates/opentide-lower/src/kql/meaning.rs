@@ -42,6 +42,8 @@
 //!   (`values::either_revived`);
 //! - a `null` at `extract_json`'s path may read as absent, and a number, list
 //!   or bag there may be written as a module writes it (`calls::at_path`);
+//! - `extract` with `typeof(dynamic)` may give the group's text where KQL reads JSON in it, after
+//!   `summarize`, `join`, `sort` and the like (`calls::extracted_dynamic`);
 //! - a `decimal` is a `real`, so `tostring(todecimal(1))` may be "1.0"
 //!   (`of_a_decimal`), and any `real` as a text may be the box of `tostring`
 //!   (`values::converted`);

@@ -301,6 +301,11 @@ fn mv_value(of: &ast::MvOption) -> Option<String> {
     of.value().and_then(|v| v.value()).map(|t| name_of(&t))
 }
 
+/// The type that `typeof(…)` names, in any letter case.
+fn asked_type(of: &ast::Type) -> Type {
+    of.name().map_or(Type::Unknown, |t| Type::asked(t.text()))
+}
+
 /// The type a declaration writes.
 fn type_of(of: Option<&ast::Type>) -> Type {
     of.and_then(ast::Type::name)
@@ -1258,7 +1263,7 @@ impl Reader<'_> {
     ) -> Vec<(tree::Item, Option<Type>)> {
         of.filter_map(|one| {
             let item = self.item(&one.column_item()?);
-            Some((item, one.r#type().map(|t| type_of(Some(&t)))))
+            Some((item, one.r#type().map(|t| asked_type(&t))))
         })
         .collect()
     }

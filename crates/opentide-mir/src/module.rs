@@ -621,6 +621,8 @@ pub enum Term {
     Element(String),
     /// "A list of every value in the row's columns."
     Row,
+    /// "A list with the value of each of the row's columns as the row has it."
+    Columns,
     /// A box.
     Opaque(Opaque),
     /// An open value.
