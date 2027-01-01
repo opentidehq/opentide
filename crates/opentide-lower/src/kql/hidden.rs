@@ -18,9 +18,9 @@ use super::meaning::tables::expanded::{
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::{Asked, Tabled, found};
-use super::spread::name_of;
+use super::spread::{held_at, held_row, held_rows, held_table, name_of, values_held};
 use super::staged::{all_fit, fits_row};
-use super::tree::{Does, Expand, Stage};
+use super::tree::Expand;
 use super::types::Type;
 use crate::told::applied::lemma_keys;
 
@@ -189,8 +189,6 @@ proof fn lemma_listed_same(
 proof fn lemma_one_dropped(
     q: Asked,
     t: Tabled,
-    s: Stage,
-    z: Stage,
     x: Expand,
     y: Expand,
     h: Text,
@@ -198,24 +196,19 @@ proof fn lemma_one_dropped(
     g: Fate<Seq<Record>>,
 )
     requires
-        s.is == Does::Expand(x),
-        z.is == Does::Expand(y),
         numbered(x, y, h),
         names_apart(t, x),
         index_apart(y),
         crate::esql::value::doubled(h) == h,
         !holds(row, h),
-        expands(q, t, z, row, g),
+        held_row(q, t, y, row, g),
     ensures
-        expands(q, t, s, row, dropped(h, g)),
+        held_row(q, t, x, row, dropped(h, g)),
 {
-    assert(expand_of(s) == Some(x) && expand_of(z) == Some(y));
-    assert(exists|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
-        list_values(q, t, z, row, vs) && #[trigger] expansion(q, t, y, row, vs, cs, g));
-    let (vs, cs) = choose|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
-        list_values(q, t, z, row, vs) && #[trigger] expansion(q, t, y, row, vs, cs, g);
+    let vs = values_held(x, row);
+    assert(vs =~= values_held(y, row));
+    let cs = choose|cs: Seq<Seq<Fate<Value>>>| #[trigger] expansion(q, t, y, row, vs, cs, g);
     let n = x.lists@.len();
-    assert(list_values(q, t, s, row, vs));
     let (a, b) = (rows_expanded(t, y, row, cs, n), rows_expanded(t, x, row, cs, n));
     assert forall|j: int| #[trigger] b(j) == dropped(h, a(j)) by {
         lemma_listed_same(t, x, y, h, row, cs, j, n);
@@ -242,15 +235,6 @@ proof fn lemma_one_dropped(
         lemma_dropped_each(h, many, a, b);
     }
     assert(expansion(q, t, x, row, vs, cs, dropped(h, g)));
-    assert(list_values(q, t, s, row, vs) && expansion(
-        q,
-        t,
-        expand_of(s)->0,
-        row,
-        vs,
-        cs,
-        dropped(h, g),
-    ));
 }
 
 /// The rows that the stage with the number allows are those of the stage without, once the
@@ -258,16 +242,12 @@ proof fn lemma_one_dropped(
 pub(in crate::kql) proof fn lemma_dropped(
     q: Asked,
     t: Tabled,
-    s: Stage,
-    z: Stage,
     x: Expand,
     y: Expand,
     h: Text,
     f: Fate<Seq<Record>>,
 )
     requires
-        s.is == Does::Expand(x),
-        z.is == Does::Expand(y),
         numbered(x, y, h),
         !x.as_arrays,
         well_listed(t, x),
@@ -280,11 +260,11 @@ pub(in crate::kql) proof fn lemma_dropped(
                 #[trigger] rows[i],
                 h,
             ),
-        (expanded(q, t, z).may)(f),
-        f matches Ok(rows) ==> all_fit(q, expanded(q, t, z), rows),
+        (held_table(q, t, y).may)(f),
+        f matches Ok(rows) ==> all_fit(q, held_table(q, t, y), rows),
     ensures
-        (expanded(q, t, s).may)(dropped(h, f)),
-        dropped(h, f) matches Ok(rows) ==> all_fit(q, expanded(q, t, s), rows),
+        (held_table(q, t, x).may)(dropped(h, f)),
+        dropped(h, f) matches Ok(rows) ==> all_fit(q, held_table(q, t, x), rows),
 {
     assert(well_listed(t, y)) by {
         assert forall|k: int| 0 <= k < y.lists@.len() implies list_name(
@@ -294,31 +274,31 @@ pub(in crate::kql) proof fn lemma_dropped(
             assert(x.lists@[k] == y.lists@[k]);
         }
     }
-    let (u, v) = (expanded(q, t, s), expanded(q, t, z));
+    let (u, v) = (held_table(q, t, x), held_table(q, t, y));
     let g = choose|g: Fate<Seq<Record>>| #[trigger]
         (t.may)(g) && match g {
             Err(stop) => f == Err::<Seq<Record>, Stop>(stop),
-            Ok(rows) => expand_rows(q, t, z)(rows)(f),
+            Ok(rows) => held_rows(q, t, y)(rows)(f),
         };
     if let Ok(rows) = g {
-        let one = expand_at(q, t, z, rows);
+        let one = held_at(q, t, y, rows);
         assert(row_by_row(rows.len(), one)(f));
         let pick = choose|pick: spec_fn(int) -> Fate<Seq<Record>>| #[trigger]
             picks(rows.len(), one, pick, f);
         let less = |i: int| dropped(h, pick(i));
-        assert forall|i: int| 0 <= i < rows.len() implies expand_at(q, t, s, rows)(
+        assert forall|i: int| 0 <= i < rows.len() implies held_at(q, t, x, rows)(
             i,
             #[trigger] less(i),
         ) by {
             assert(one(i, pick(i)));
             assert(!holds(rows[i], h));
-            lemma_one_dropped(q, t, s, z, x, y, h, rows[i], pick(i));
+            lemma_one_dropped(q, t, x, y, h, rows[i], pick(i));
         }
         lemma_dropped_each(h, rows.len(), pick, less);
-        assert(picks(rows.len(), expand_at(q, t, s, rows), less, dropped(h, f)));
-        assert(expand_rows(q, t, s)(rows)(dropped(h, f)));
+        assert(picks(rows.len(), held_at(q, t, x, rows), less, dropped(h, f)));
+        assert(held_rows(q, t, x)(rows)(dropped(h, f)));
     }
-    assert(then(t.may, expand_rows(q, t, s))(dropped(h, f)));
+    assert(then(t.may, held_rows(q, t, x))(dropped(h, f)));
     if let Ok(made) = f {
         let n = x.lists@.len();
         let listed = listed_columns(t, x, n);
