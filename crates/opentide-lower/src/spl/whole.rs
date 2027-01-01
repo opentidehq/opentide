@@ -398,6 +398,34 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     }
 }
 
+/// What a stage is given is within what it is proved for.
+#[verifier::spinoff_prover]
+proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
+    requires
+        0 < n < of.stages@.len(),
+        forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
+    ensures
+        reached(whole, cols_at(of, n), of.stages@[n as int], after(whole, of, n)),
+{
+    hide(run);
+    hide(rows_in);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(cols_at);
+    hide(first_within);
+    hide(asks_of);
+    let (cols, stage, may) = (cols_at(of, n), of.stages@[n as int], after(whole, of, n));
+    assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies {
+        &&& table_in_reach(asks_of(g, whole), cols, stage, f.rows)
+        &&& forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(asks_of(g, whole), cols, stage, #[trigger] f.rows[i])
+    } by {
+        assert((whole.runs)(g));
+        assert(ready(g, whole, of));
+        assert(run(asks_of(g, whole), of, n, f));
+    }
+}
+
 /// After one stage more.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -427,6 +455,11 @@ proof fn lemma_next(
     hide(super::staged::runs_for);
     hide(super::staged::told_stage);
     hide(super::laid::order_next);
+    hide(reached);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(ready);
+    hide(run);
     reveal(walked);
     let whole = was.whole();
     let stage = of.stages@[n as int];
@@ -454,22 +487,7 @@ proof fn lemma_next(
             let may = after(whole, of, n);
             assert(flows(mid, from, may));
             let cols = cols_of(from);
-            assert(reached(whole, cols, stage, may)) by {
-                assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies {
-                    &&& table_in_reach(asks_of(g, whole), cols, stage, f.rows)
-                    &&& forall|i: int|
-                        0 <= i < f.rows.len() ==> in_reach(
-                            asks_of(g, whole),
-                            cols,
-                            stage,
-                            #[trigger] f.rows[i],
-                        )
-                } by {
-                    assert(ready(g, whole, of));
-                    assert(f.cols == cols_at(of, n));
-                    assert(run(asks_of(g, whole), of, n, f));
-                }
-            }
+            lemma_next_reached(whole, of, n);
             let next = given(whole, stage, false, may);
             assert(flows(me, to, next));
             let all = after(whole, of, n + 1);
