@@ -108,6 +108,19 @@ proof fn check_no_number(of: Stage, sort: Sort)
 {
 }
 
+/// The text of 5 starts with the number 5.
+proof fn check_digit()
+    ensures
+        super::sorted::counted(Value::Int(5)),
+{
+    let t = opentide_semantics::text::int_text(5);
+    assert(t =~= seq!['5']);
+    reveal_with_fuel(leading, 2);
+    reveal_with_fuel(digits_value, 2);
+    assert(t.drop_last().len() == 0);
+    assert(t.skip(1).len() == 0);
+}
+
 /// `sort - count` where `count` is a number, and a row with a 5 there is one that it is told of.
 proof fn check_sort(s: Searched, cols: Layout, of: Stage, sort: Sort, order: Running, row: Record)
     requires
@@ -129,12 +142,7 @@ proof fn check_sort(s: Searched, cols: Layout, of: Stage, sort: Sort, order: Run
     check_no_number(of, sort);
     let keys = sort.keys@;
     assert(told_key(cols, keys[0]));
-    let t = opentide_semantics::text::int_text(5);
-    assert(t =~= seq!['5']);
-    reveal_with_fuel(leading, 2);
-    reveal_with_fuel(digits_value, 2);
-    assert(t.drop_last().len() == 0);
-    assert(t.skip(1).len() == 0);
+    check_digit();
 }
 
 /// `makemv delim="," user`, whatever is known of the columns; and a row with a text without a comma
