@@ -410,6 +410,23 @@ pub(in crate::kql) open spec fn fitting(q: Asked, pattern: Text) -> Tabled {
     }
 }
 
+/// What the pipeline of a `let` of the query's top level is asked as: such a `let` reads no
+/// parameter of a function, so nothing is given to it, and it stands for the same in a
+/// function's body as outside one.
+pub(in crate::kql) open spec fn unbound(q: Asked) -> Asked {
+    Asked { given: Map::empty(), ..outside(q) }
+}
+
+/// The same of a `let` written at `at`: one of the top level (`Asked::lets`), or one of a
+/// function, which may read its parameters.
+pub(in crate::kql) open spec fn let_asks(q: Asked, at: int, t: Tabular) -> Asked {
+    if q.lets.contains_key(at) && q.lets[at] == t {
+        unbound(q)
+    } else {
+        outside(q)
+    }
+}
+
 /// What a name of rows stands for. A `let` of a table gives its pipeline's rows,
 /// and what an `as` in it names stays in it, as measured ("`let Y = … | as X |
 /// union X; union Y, X`" reads the `let`'s `X` last).
@@ -419,7 +436,10 @@ pub(in crate::kql) open spec fn named_table(q: Asked, n: Name) -> Tabled
     match n.stands {
         Stands::Nothing => workspace(q, n.text@),
         Stands::Let(l) => match l.of {
-            Of::Table(t) => Tabled { given: q.given, ..tabled(outside(q), t) },
+            Of::Table(t) => Tabled {
+                given: q.given,
+                ..tabled(let_asks(q, l.at.start as int, t), t)
+            },
             // "A function without parameters is called by its name alone."
             Of::Function(f) => if f.takes@.len() == 0 {
                 match f.body {

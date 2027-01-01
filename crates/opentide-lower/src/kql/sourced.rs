@@ -30,19 +30,23 @@ use vstd::prelude::*;
 use super::calling_tables::{covers_table_call, is_own_table, lemma_call_shape};
 use super::datatable::covers_written;
 use super::extended::all_own;
-use super::frame::{given_everywhere, goes_on, had_room, known, reads_alike};
+use super::frame::{
+    given_always, given_everywhere, given_holds, goes_on, had_room, known, reads_alike,
+};
 use super::matched::lemma_join_step;
+use super::meaning::tables::finds::{searched, searched_name, tags};
+#[cfg(verus_keep_ghost)]
 use super::meaning::tables::named::items_of;
 use super::meaning::tables::rows::{
     Rows, events_of, exactly, has_column, in_any_order, in_order_of, reorders,
 };
 use super::meaning::tables::shapes::{item_types, shape_step};
 use super::meaning::tables::{
-    self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_apart, named_table, on_row,
-    own_kept, part_columns, source, staged, step, tabled, texts_kept, with_suffixed, workspace,
-    workspace_columns,
+    self, Kept, all_kept, as_kql_has, clock_name, kept_value, let_asks, named_apart, named_table,
+    on_row, own_kept, part_columns, source, staged, step, tabled, texts_kept, unbound,
+    with_suffixed, workspace, workspace_columns,
 };
-use super::meaning::{Asked, Tabled, found, kept_as, outside};
+use super::meaning::{Asked, Bound, Tabled, found, kept_as, outside};
 #[cfg(verus_keep_ghost)]
 use super::printed::{covers_print, lemma_print_shape, printable};
 use super::projected::lemma_made_columns;
@@ -61,7 +65,7 @@ use super::tree::{
 };
 use super::types::{Table, Type};
 use super::united::{covers_union, lemma_union_begins, lemma_union_step};
-use super::{Kql, Made};
+use super::{Held, Kql, Made};
 use crate::esql::value::doubled;
 use crate::form::{Plan, Term, Value as _};
 use crate::made::nodes::{lemma_map_says, lemma_ref_says, map_says, pairs_say};
@@ -187,49 +191,73 @@ pub(in crate::kql) proof fn lemma_knows_on(before: Kql, after: Kql, q: Asked)
     }
 }
 
-/// The tables that are made are the same to what is asked outside of every row.
-pub(in crate::kql) proof fn lemma_remembers_outside(
+/// The tables that are made are the same to whatever asks their `let`s the same: what a
+/// function's body is asked as differs in its parameters, which no `let` of the top level reads.
+pub(in crate::kql) proof fn lemma_remembers_alike(
     named: Seq<(Text, formal::Json)>,
     made: Seq<(usize, Made)>,
     q: Asked,
+    p: Asked,
 )
+    requires
+        unbound(p) == unbound(q),
     ensures
-        remembers(named, made, q) == remembers(named, made, outside(q)),
+        remembers(named, made, q) == remembers(named, made, p),
 {
     reveal(remembers);
-    let o = outside(q);
-    assert(outside(o) == o);
+    assert(p.lets == unbound(p).lets && q.lets == unbound(q).lets);
     assert forall|i: int| 0 <= i < made.len() implies is_kept_so(named, q, #[trigger] made[i])
-        == is_kept_so(named, o, made[i]) by {
+        == is_kept_so(named, p, made[i]) by {
         let t = let_table(q, q.lets[made[i].0 as int]);
-        assert(let_table(o, o.lets[made[i].0 as int]) == t);
+        let u = let_table(p, p.lets[made[i].0 as int]);
+        assert(u == (Tabled { given: u.given, ..t }));
+        assert(t == (Tabled { given: t.given, ..u }));
         assert forall|j: formal::Json| #[trigger] refers(j, made[i].1.plan@) implies gives(
             j,
             named,
             q,
             t,
-        ) == gives(j, named, o, t) by {
-            lemma_gives_outside(j, named, q, t, t);
+        ) == gives(j, named, p, u) by {
+            assert(alike(q, p)) by {
+                assert(alike(q, unbound(q)) && alike(p, unbound(p)));
+            }
+            if gives(j, named, q, t) {
+                lemma_gives_alike(j, named, q, p, t, u);
+            }
+            if gives(j, named, p, u) {
+                lemma_gives_alike(j, named, p, q, u, t);
+            }
         }
     }
     if remembers(named, made, q) {
         assert forall|i: int| 0 <= i < made.len() implies is_kept_so(
             named,
-            o,
+            p,
             #[trigger] made[i],
         ) by {
             assert(is_kept_so(named, q, made[i]));
         }
     }
-    if remembers(named, made, o) {
+    if remembers(named, made, p) {
         assert forall|i: int| 0 <= i < made.len() implies is_kept_so(
             named,
             q,
             #[trigger] made[i],
         ) by {
-            assert(is_kept_so(named, o, made[i]));
+            assert(is_kept_so(named, p, made[i]));
         }
     }
+}
+
+/// Where nothing is given, whatever a walk holds will do.
+proof fn lemma_nothing_given(given: Seq<(usize, Held)>, q: Asked)
+    requires
+        q.given == Map::<nat, Bound>::empty(),
+    ensures
+        given_everywhere(given, q.given, q),
+{
+    reveal(given_always);
+    reveal(given_holds);
 }
 
 // ------------------------------------------------------------------ what is covered
@@ -283,7 +311,7 @@ pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
             Stands::Let(one) => match one.of {
                 Of::Table(value) => q.lets.contains_key(one.at.start as int)
                     && q.lets[one.at.start as int] == value && !sorts(value.stages@)
-                    && covers_tabular(outside(q), value),
+                    && covers_tabular(unbound(q), value),
                 _ => false,
             },
             _ => false,
@@ -350,7 +378,7 @@ pub(in crate::kql) open spec fn walks_source(
 
 /// What a `let` of a table stands for, where a pipeline begins with its name.
 pub(in crate::kql) open spec fn let_table(q: Asked, value: Tabular) -> Tabled {
-    Tabled { given: q.given, ..tabled(outside(q), value) }
+    Tabled { given: q.given, ..tabled(unbound(q), value) }
 }
 
 /// What the walk of such a table promises.
@@ -366,7 +394,7 @@ pub(in crate::kql) open spec fn walks_let_table(
         knows(before, q) && sees(q, w) && all_apart(before.s.named()) && q.lets.contains_key(
             one.at.start as int,
         ) && q.lets[one.at.start as int] == value && !sorts(value.stages@) && covers_tabular(
-            outside(q),
+            unbound(q),
             value,
         ) ==> makes(before, after, r, q, let_table(q, value))
 }
@@ -1401,7 +1429,7 @@ proof fn lemma_source_let(q: Asked, of: Source, n: Name, one: Let, value: Tabula
         q.lets.contains_key(one.at.start as int),
         q.lets[one.at.start as int] == value,
         !sorts(value.stages@),
-        covers_tabular(outside(q), value),
+        covers_tabular(unbound(q), value),
         source(q, of) == let_table(q, value),
 {
     assert(source(q, of) == named_table(q, n));
@@ -1528,7 +1556,6 @@ proof fn lemma_name_gives(
     }
 }
 
-/// What is asked outside of every row allows a plan the same.
 pub(in crate::kql) proof fn lemma_gives_outside(
     j: formal::Json,
     named: Seq<(Text, formal::Json)>,
@@ -1541,64 +1568,56 @@ pub(in crate::kql) proof fn lemma_gives_outside(
     ensures
         gives(j, named, outside(q), t) == gives(j, named, q, u),
 {
+    assert(alike(outside(q), q));
+    assert(t == (Tabled { given: t.given, ..u }));
     if gives(j, named, outside(q), t) {
-        lemma_gives_inside(j, named, q, t, u);
+        lemma_gives_alike(j, named, outside(q), q, t, u);
     }
     if gives(j, named, q, u) {
-        reveal(gives);
-        assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(j, p) && runs(outside(q), w, named) && bare(at) implies #[trigger] gives_so(
-            outside(q),
-            t,
-            w,
-            p,
-            at,
-        ) by {
-            assert(runs(q, w, named));
-            assert(gives_so(q, u, w, p, at));
-            if let Ok(rows) = table(w, p, at) {
-                let all = bare_rows(rows);
-                assert forall|i: int| 0 <= i < all.len() implies fits_row(
-                    outside(q),
-                    t,
-                    #[trigger] all[i],
-                ) by {
-                    assert(fits_row(q, u, all[i]));
-                }
-            }
-        }
+        lemma_gives_alike(j, named, q, outside(q), u, t);
     }
 }
 
-/// The first of the two ways.
-proof fn lemma_gives_inside(
+/// Whether two are asked alike of all that a plan's rows are held to.
+pub(in crate::kql) open spec fn alike(q: Asked, p: Asked) -> bool {
+    &&& p.env == q.env
+    &&& p.own == q.own
+    &&& p.now == q.now
+    &&& p.events == q.events
+    &&& p.names == q.names
+}
+
+/// What a plan gives to one it gives to the other.
+proof fn lemma_gives_alike(
     j: formal::Json,
     named: Seq<(Text, formal::Json)>,
     q: Asked,
+    p: Asked,
     t: Tabled,
     u: Tabled,
 )
     requires
-        gives(j, named, outside(q), t),
+        alike(q, p),
+        gives(j, named, q, t),
         u == (Tabled { given: u.given, ..t }),
     ensures
-        gives(j, named, q, u),
+        gives(j, named, p, u),
 {
     reveal(gives);
-    assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
-        q,
+    assert forall|w: World, plan: means_as::Plan, at: Scope|
+        says_plan(j, plan) && runs(p, w, named) && bare(at) implies #[trigger] gives_so(
+        p,
         u,
         w,
-        p,
+        plan,
         at,
     ) by {
-        assert(runs(outside(q), w, named));
-        assert(gives_so(outside(q), t, w, p, at));
-        if let Ok(rows) = table(w, p, at) {
+        assert(runs(q, w, named));
+        assert(gives_so(q, t, w, plan, at));
+        if let Ok(rows) = table(w, plan, at) {
             let all = bare_rows(rows);
-            assert forall|i: int| 0 <= i < all.len() implies fits_row(q, u, #[trigger] all[i]) by {
-                assert(fits_row(outside(q), t, all[i]));
+            assert forall|i: int| 0 <= i < all.len() implies fits_row(p, u, #[trigger] all[i]) by {
+                assert(fits_row(q, t, all[i]));
             }
         }
     }
@@ -1717,12 +1736,15 @@ pub(in crate::kql) proof fn lemma_let_table(
         knows(k, q) && sees(q, w) && all_apart(k.s.named()) && q.lets.contains_key(
             one.at.start as int,
         ) && q.lets[one.at.start as int] == of && !sorts(of.stages@) && covers_tabular(
-            outside(q),
+            unbound(q),
             of,
         ) implies makes(k, after, r, q, let_table(q, of)) by {
-        let (o, t, u) = (outside(q), tabled(outside(q), of), let_table(q, of));
+        let (o, t, u) = (unbound(q), tabled(unbound(q), of), let_table(q, of));
         lemma_knows_on(k, begun, q);
-        lemma_remembers_outside(begun.s.named(), begun.made@, q);
+        lemma_remembers_alike(begun.s.named(), begun.made@, q, o);
+        assert(given_everywhere(begun.given@, o.given, o)) by {
+            lemma_nothing_given(begun.given@, o);
+        }
         assert(knows(begun, o));
         assert(sees(o, w));
         lemma_staged(o, of, of.stages@.len());
@@ -1739,13 +1761,13 @@ pub(in crate::kql) proof fn lemma_let_table(
                 u,
             ) by {
                 lemma_name_gives(first.plan.formal(), j, name, mid.s.named(), o, t);
-                lemma_gives_outside(j, named, q, t, u);
+                lemma_gives_alike(j, named, o, q, t, u);
             }
-            lemma_remembers_outside(named, done.made@, q);
+            lemma_remembers_alike(named, done.made@, q, o);
             assert(is_kept_so(named, q, kept));
             lemma_remembers_one(named, done.made@, q, kept);
             assert(knows(after, q));
-            lemma_gives_outside(r.plan.formal(), named, q, t, u);
+            lemma_gives_alike(r.plan.formal(), named, o, q, t, u);
         }
     }
 }
@@ -1795,7 +1817,7 @@ pub(in crate::kql) proof fn lemma_read_again(k: Kql, after: Kql, r: Table, one: 
         knows(k, q) && sees(q, w) && all_apart(k.s.named()) && q.lets.contains_key(
             one.at.start as int,
         ) && q.lets[one.at.start as int] == of && !sorts(of.stages@) && covers_tabular(
-            outside(q),
+            unbound(q),
             of,
         ) implies makes(k, after, r, q, let_table(q, of)) by {
         lemma_knows_on(k, after, q);
@@ -1925,8 +1947,38 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
             }
         },
         Does::Expand(x) => super::spread::lemma_same_expand(q, was, before, stage, x),
+        Does::Search(..) => lemma_same_searched(q, was, before, stage),
         _ => lemma_same_others(q, was, before, stage),
     }
+}
+
+/// The same of a `search` where nobody reads `$table`.
+#[verifier::spinoff_prover]
+proof fn lemma_same_searched(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Search,
+        !tags(q),
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+}
+
+/// Such a `search` does not say which table its rows are of.
+proof fn lemma_untagged(q: Asked, before: Tabled, stage: Stage, one: Text, other: Text)
+    requires
+        stage.is is Search,
+        !tags(q),
+    ensures
+        searched(q, before, stage, one) == searched(q, before, stage, other),
+{
 }
 
 /// The same of the stages that change no column.
@@ -2057,10 +2109,10 @@ proof fn check_a_let_is_covered(q: Asked, of: Source, value: Tabular)
             == Of::Table(value) && q.lets.contains_key(one.at.start as int)
             && q.lets[one.at.start as int] == value,
         !sorts(value.stages@),
-        covers_tabular(outside(q), value),
+        covers_tabular(unbound(q), value),
     ensures
         covers_source(q, of),
-        source(q, of).may == tabled(outside(q), value).may,
+        source(q, of).may == tabled(unbound(q), value).may,
 {
     reveal_with_fuel(covers_source, 2);
 }
@@ -2132,8 +2184,8 @@ proof fn lemma_name_shape(q: Asked, name: Name)
         match name.stands {
             Stands::Nothing => true,
             Stands::Let(one) => one.of matches Of::Table(value) && same_columns(
-                tables::shapes::shape(outside(q), value),
-                tabled(outside(q), value),
+                tables::shapes::shape(let_asks(q, one.at.start as int, value), value),
+                tabled(let_asks(q, one.at.start as int, value), value),
             ),
             _ => false,
         },
@@ -2154,7 +2206,8 @@ proof fn lemma_source_shape(q: Asked, of: Source)
         Primary::Named(name) => {
             if let Stands::Let(one) = name.stands {
                 if let Of::Table(value) = one.of {
-                    lemma_pipeline_shape(outside(q), value);
+                    lemma_pipeline_shape(unbound(q), value);
+                    assert(let_asks(q, one.at.start as int, value) == unbound(q));
                 }
             }
             lemma_name_shape(q, name);
@@ -2281,7 +2334,7 @@ proof fn lemma_stage_more(
             &&& !sorted && !(stage.is is Sort) ==> next == made
             &&& is.given == next.given
         }),
-        !(stage.is is Search),
+        stage.is is Search ==> !tags(q),
     decreases stage, 2nat,
 {
     reveal(keeps_to);
@@ -2319,7 +2372,7 @@ proof fn lemma_none_staged(q: Asked, of: Tabular)
 proof fn lemma_may_next(q: Asked, of: Tabular, n: nat)
     requires
         0 < n <= of.stages@.len(),
-        !(of.stages@[n - 1].is is Search),
+        of.stages@[n - 1].is is Search ==> !tags(q),
     ensures
         may_at(q, of, n) == of_shape(
             shape_at(q, of, n),
@@ -2329,6 +2382,16 @@ proof fn lemma_may_next(q: Asked, of: Tabular, n: nat)
     reveal(may_at);
     reveal(may_step);
     reveal(shape_at);
+    let stage = of.stages@[n - 1];
+    if stage.is is Search {
+        lemma_untagged(
+            q,
+            may_at(q, of, (n - 1) as nat),
+            stage,
+            searched_name(of, (n - 1) as nat),
+            "search_arg0"@,
+        );
+    }
 }
 
 /// The same of its shape.

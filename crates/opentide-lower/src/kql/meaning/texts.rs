@@ -15,7 +15,7 @@ use crate::told::outcomes::{Comes, just, told_truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, both};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::cast;
+use opentide_semantics::number::{cast, is_finite};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
@@ -740,7 +740,12 @@ pub(in crate::kql) open spec fn star_column(
                 |x: Value|
                     match wanted {
                         Some(n) => only(said(!(x is Missing) && key(x) == key(n))),
-                        None => only(Truth::False),
+                        // KQL finds `real(+inf)` by `inf`.
+                        None => if x matches Value::Real(r) && !is_finite(r) {
+                            anything_said()
+                        } else {
+                            only(Truth::False)
+                        },
                     },
             );
             match written {
@@ -754,6 +759,10 @@ pub(in crate::kql) open spec fn star_column(
                 None => found,
             }
         }
+    } else if (ty == Type::Bool || ty == Type::Time || ty == Type::Span || ty == Type::Guid) && (
+    needle matches Some(Value::Str(s)) && number_searched(s) is None) {
+        // As measured, such a column has no word.
+        only(Truth::False)
     } else {
         anything_said()
     }

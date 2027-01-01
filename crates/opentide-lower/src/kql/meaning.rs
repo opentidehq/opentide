@@ -1128,7 +1128,9 @@ pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled>
                     None
                 },
                 Stands::Let(l) => match l.of {
-                    Of::Table(t) => Some(tables::tabled(outside(q), t)),
+                    Of::Table(t) => Some(
+                        tables::tabled(tables::let_asks(q, l.at.start as int, t), t),
+                    ),
                     _ => None,
                 },
                 Stands::Nothing => None,

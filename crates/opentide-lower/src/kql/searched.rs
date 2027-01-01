@@ -42,12 +42,18 @@ use super::found::{
     lemma_plain_told, lemma_plain_written, writes_plain,
 };
 #[cfg(verus_keep_ghost)]
+use super::found_alone::{lone_word, word_says};
+#[cfg(verus_keep_ghost)]
 use super::listed::{are_texts, is_list};
 use super::literal;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::finds::alone_by;
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::{
     Looked, ascii_text, cased, of_texts, on_text as on_text_may, text_of as text_in, text_operator,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::texts::{number_searched, star};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, read_constant};
 #[cfg(verus_keep_ghost)]
@@ -55,10 +61,13 @@ use super::meaning::{Asked, loose};
 #[cfg(verus_keep_ghost)]
 use super::own::{constant_in, constant_text};
 use super::rows::{given, made};
+#[cfg(verus_keep_ghost)]
+use super::starred::{is_row, is_word, lemma_star, of_plain, row_shaped};
 use super::types::Type;
 use crate::called::in_simple_lower_case;
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_has_text, lemma_simple, lowered_comes, simple_lower};
+use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
@@ -72,9 +81,13 @@ use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, may_be, not_of};
 #[cfg(verus_keep_ghost)]
+use crate::told::outcomes::comes;
+#[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{lemma_test_may_be, lemma_wider_may_be};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, nothing_own, tried, worth_any};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_constant_read, lemma_constant_worth};
 use crate::words::{As, Case, Dialect, Elements, Quantor, Span as Whole, Truth, WordPart};
 
 /// A string operator, without the `!` or `not` that negates it.
@@ -479,6 +492,144 @@ pub(super) fn on_text(
                     on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s))),
                 );
             }
+        }
+    }
+    r
+}
+
+/// [`on_text`] of the row and one value: the same test, said of the row.
+#[verus_spec(r =>
+    requires
+        plainly(tested.0.formal()),
+        get(tested.0.formal(), "row"@) is Some,
+        values@.len() == 1,
+        plainly(values@[0].0.formal()),
+    ensures
+        text_says(profile.says().rows, op, written@, tested, values@[0], r),
+        is_row(tested.0) ==> row_says(
+            profile.says().rows,
+            op,
+            written@,
+            tested.0,
+            values@[0],
+            r,
+        ),
+)]
+pub(super) fn row_text(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    tested: (Term, Type),
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    proof_decl! {
+        let ghost x = tested.0;
+        let ghost tl = tested.1;
+        let ghost input = values@;
+        let ghost rows = profile.says().rows;
+    }
+    let negated = negates(written);
+    let listed = matches!(op, TextOp::Listed) || ends(written, "in~");
+    let values = as_texts(profile, values, listed);
+    proof_decl! { let ghost texts = values@; }
+    let Some((operator, searched)) = operator(profile, op, &values) else {
+        let r = pattern(profile, tested, values, written);
+        proof! {
+            lemma_text_unsaid(rows, op, written@, (x, tl), input, Quantor::Any, r);
+            lemma_row_said(rows, op, written@, x, input[0], r);
+        }
+        return r;
+    };
+    // Every row has the empty text in it.
+    if searched && has_empty_one(&values) {
+        let r = settled(profile, tested, values, !negated).written(written);
+        proof! {
+            lemma_row_unsaid(rows, op, written@, (x, tl), input, Quantor::Any, r);
+            assert forall|s: Text| is_word(written@, s) && looks_as(op, written@) && input[0].1 == Type::Str
+                && #[trigger] constant_in(input[0].0) == Some(Value::Str(s)) implies row_finds(
+                rows,
+                written@,
+                input[0].0,
+                r,
+            ) by {
+                assert(texts[0] == input[0].0);
+                assert(one_text(texts, s));
+            }
+            lemma_row_said(rows, op, written@, x, input[0], r);
+        }
+        return r;
+    }
+    proof_decl! { let ghost needles = values@; }
+    let r = searched_row(tested.0, op, operator, searched, values, written, negated);
+    proof! {
+        lemma_row_unsaid(rows, op, written@, (x, tl), input, Quantor::Any, r);
+        if is_row(x) && input[0].1 == Type::Str {
+            assert(needles =~= seq![input[0].0]);
+            assert(row_says(rows, op, written@, x, input[0], r));
+        } else if is_row(x) {
+            lemma_row_said(rows, op, written@, x, input[0], r);
+        }
+    }
+    r
+}
+
+/// The test of the row by a string operator.
+#[verus_spec(r =>
+    requires
+        plainly(row.formal()),
+        negated == negated_as(written@),
+        operator_as(op, values@, how, searched),
+    ensures
+        forall|rows: RowsSay, value: (Term, Type)|
+            values@ == seq![value.0] && is_row(row) ==> #[trigger] row_says(
+                rows,
+                op,
+                written@,
+                row,
+                value,
+                r,
+            ),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "only the proof reads the operator")
+)]
+fn searched_row(
+    row: Term,
+    op: TextOp,
+    how: Op,
+    searched: bool,
+    values: Vec<Term>,
+    written: &str,
+    negated: bool,
+) -> Predicate {
+    proof_decl! { let ghost (x, needles) = (row, values@); }
+    let test = in_row(row, how, values, negated);
+    proof_decl! { let ghost shaped = test.formal(); }
+    let r = test.written(written);
+    proof! {
+        assert forall|rows: RowsSay, value: (Term, Type)| needles == seq![value.0] && is_row(x) implies #[trigger] row_says(
+            rows,
+            op,
+            written@,
+            x,
+            value,
+            r,
+        ) by {
+            assert forall|s: Text| is_word(written@, s) && looks_as(op, written@) && value.1 == Type::Str
+                && #[trigger] constant_in(value.0) == Some(Value::Str(s)) implies row_finds(
+                rows,
+                written@,
+                value.0,
+                r,
+            ) by {
+                assert(needles[0] == value.0);
+                assert(one_text(needles, s));
+                lemma_text_constant(value.0, s);
+                assert(row_shaped(x, how, needles, negated, shaped));
+                lemma_row_finds(rows, op, written@, x, value.0, s, how, searched, shaped, r);
+            }
+            lemma_row_said(rows, op, written@, x, value, r);
         }
     }
     r
@@ -1009,12 +1160,23 @@ fn with_present(present: Option<Predicate>, negated: bool, test: Predicate) -> P
 /// is found by the text that reads as it, never by a part of its digits (measured:
 /// `* contains "462"` does not find the number 4625). A number inside a dynamic
 /// value is taken as any other, though Kusto searches the text of that one.
-// unproved(pending #5243): a search of the row is said of nothing yet.
-#[verus_spec(
+#[verus_spec(r =>
     requires
         plainly(row.formal()),
+    ensures
+        forall|s: Text|
+            values@.len() == 1 && s.len() > 0 && #[trigger] constant_in(values@[0]) == Some(
+                Value::Str(s),
+            ) && number_searched(s) is None ==> row_shaped(row, op, values@, negated, r.formal()),
 )]
 fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
+    proof! {
+        assert forall|s: Text| values@.len() == 1 && #[trigger] constant_in(values@[0]) == Some(
+            Value::Str(s),
+        ) implies constant_text(values@[0]) == Some(s) by {
+            lemma_text_constant(values@[0], s);
+        }
+    }
     let Some(numbers) = numbers_in(&values) else {
         // A text that the query computes: nobody knows yet if it reads as a number.
         return row_test(row, op, values, negated).converted(As::Str);
@@ -1036,6 +1198,9 @@ fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
     ensures
         r is None ==> exists|i: int| 0 <= i < values@.len() && constant_text((#[trigger] values@[i])) is None,
         (forall|i: int| 0 <= i < values@.len() ==> constant_text((#[trigger] values@[i])) is Some) ==> r is Some,
+        forall|s: Text|
+            values@.len() == 1 && #[trigger] constant_text(values@[0]) == Some(s) && number_searched(s)
+                is None ==> (r matches Some(of) && of@.len() == 0),
 )]
 fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
     let mut numbers = Vec::new();
@@ -1044,6 +1209,9 @@ fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
         invariant
             i <= values@.len(),
             forall|k: int| 0 <= k < i ==> constant_text((#[trigger] values@[k])) is Some,
+            forall|s: Text|
+                values@.len() == 1 && #[trigger] constant_text(values@[0]) == Some(s) && number_searched(s)
+                    is None ==> numbers@.len() == 0,
         decreases values@.len() - i,
     ))]
     while i < values.len() {
@@ -1058,10 +1226,24 @@ fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
 /// A test of any column of the row.
 // unproved(pending #5243): part of a search of the row.
 #[verus_verify]
+#[verus_spec(r =>
+    ensures
+        row_shaped(row, op, values@, negated, r.formal()),
+)]
 fn row_test(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
+    proof_decl! { let ghost (x, how, needles) = (row, op, values@); }
     let missing = if negated { Truth::True } else { Truth::False };
-    let test = Predicate::test(row, op, values, missing).elements(Elements::Any);
-    if negated { test.negated() } else { test }
+    let first = Predicate::test(row, op, values, missing);
+    proof_decl! { let ghost a1 = first.formal(); }
+    let test = first.elements(Elements::Any);
+    proof_decl! { let ghost a2 = test.formal(); }
+    let r = if negated { test.negated() } else { test };
+    proof! {
+        assert(compares(a1, x.formal(), how, each(needles), missing.formal()));
+        assert(put_in(a1, "elements"@, Elements::Any.formal(), a2));
+        assert(row_shaped(x, how, needles, negated, r.formal()));
+    }
+    r
 }
 
 /// A text without the `*` at its ends.
@@ -1094,10 +1276,73 @@ pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate 
     on_text(profile, op, written, row, values, Quantor::Any)
 }
 
+/// Whether a text that a `search` looks for is a word alone: [`anywhere`] then tests just what
+/// [`word_anywhere`] does. One beyond ASCII is compared in another way.
+// unproved(library): what `str` says of its bytes
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == lone_word(text@),
+)]
+pub(super) fn is_lone_word(text: &str) -> bool {
+    !text.is_empty() && text.is_ascii() && !has_star(text)
+}
+
+/// A word alone, looked for in every column.
+#[verus_spec(r =>
+    ensures
+        word_says(profile.says().rows, exact, word@, r),
+)]
+pub(super) fn word_anywhere(profile: &Profile, word: &str, exact: bool) -> Predicate {
+    let (op, written) = searched_as(false, false, exact);
+    let constant = Constant::Text(word.to_owned());
+    proof_decl! { let ghost of = constant; }
+    let value = Term::constant(constant);
+    proof_decl! { let ghost needle_term = value; }
+    let row = Term::row();
+    proof_decl! { let ghost x = row; }
+    let r = row_text(
+        profile,
+        op,
+        written,
+        (row, Type::Dyn),
+        vec![(value, Type::Str)],
+    );
+    proof! {
+        lemma_constant_read(of, needle_term.formal());
+        assert forall|q: Asked, w: World, at: Scope|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && of_plain(q) && is_word(
+                alone_by(exact),
+                word@,
+            ) implies may_be(
+            w,
+            r,
+            at,
+            star(q, alone_by(exact), just(Value::Str(word@)), Type::Str, Some(Value::Str(word@))),
+        ) by {
+            lemma_constant_worth(w, of, needle_term, at);
+            assert forall|x: means::Term| #[trigger] says_term(needle_term.formal(), x) implies comes(
+                w,
+                x,
+                at,
+                just(Value::Str(word@)),
+            ) by {
+                reveal(gives);
+                reveal(comes);
+                assert(gives(w, x, at, Value::Str(word@)));
+            }
+            assert(needle(w, needle_term, at, word@));
+            lemma_row_says(profile.says().rows, op, written@, x, (needle_term, Type::Str), r, q, w, at, word@);
+        }
+    }
+    r
+}
+
 /// The operator that a `search` is, by where its `*` stand, and its name.
 #[verus_spec(r =>
     ensures
         op_named(r.1@) == Some(r.0),
+        !from && !to ==> r.1@ == alone_by(exact) && looks_as(r.0, r.1@),
 )]
 fn searched_as(from: bool, to: bool, exact: bool) -> (TextOp, &'static str) {
     proof! {
@@ -1123,6 +1368,9 @@ fn searched_as(from: bool, to: bool, exact: bool) -> (TextOp, &'static str) {
         reveal_strlit("hasprefix_cs");
         reveal_strlit("hassuffix");
         reveal_strlit("hassuffix_cs");
+    }
+    proof! {
+        lemma_alone_looks(exact);
     }
     match (from, to, exact) {
         (true, true, false) => (TextOp::Contains(false), "contains"),
@@ -1338,6 +1586,182 @@ spec fn values_len_one(values: Seq<(Term, Type)>, matching: Quantor) -> bool {
     values.len() == 1 && matching is Any
 }
 
+/// Whether the operator and its name are those of one way to look.
+pub(super) open spec fn looks_as(op: TextOp, written: Text) -> bool {
+    text_operator(written) matches Some((looked, cs, negated)) && looks(op, looked, cs) && negated
+        == negated_as(written)
+}
+
+/// What a test of the row for a word comes to ([`super::starred`]).
+spec fn row_finds(rows: RowsSay, written: Text, value: Term, r: Predicate) -> bool {
+    forall|q: Asked, w: World, at: Scope, s: Text|
+        #![trigger asks(q, w, at), needle(w, value, at, s)]
+        q.rows == rows && asks(q, w, at) && needle(w, value, at, s) && of_plain(q) && constant_in(
+            value,
+        ) == Some(Value::Str(s)) && is_word(written, s) ==> may_be(
+            w,
+            r,
+            at,
+            star(q, written, just(Value::Str(s)), Type::Str, Some(Value::Str(s))),
+        )
+}
+
+/// What [`on_text`] gives of the row and one value.
+#[verifier::opaque]
+pub(super) closed spec fn row_says(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    row: Term,
+    value: (Term, Type),
+    r: Predicate,
+) -> bool {
+    looks_as(op, written) && value.1 == Type::Str ==> forall|s: Text|
+        is_word(written, s) && #[trigger] constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
+            rows,
+            written,
+            value.0,
+            r,
+        )
+}
+
+proof fn lemma_row_said(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    row: Term,
+    value: (Term, Type),
+    r: Predicate,
+)
+    requires
+        forall|s: Text|
+            is_word(written, s) && looks_as(op, written) && value.1 == Type::Str
+                && #[trigger] constant_in(value.0) == Some(Value::Str(s)) ==> row_finds(
+                rows,
+                written,
+                value.0,
+                r,
+            ),
+    ensures
+        row_says(rows, op, written, row, value, r),
+{
+    reveal(row_says);
+}
+
+/// The operator of a word alone reads as its name says.
+proof fn lemma_alone_looks(exact: bool)
+    ensures
+        looks_as(TextOp::Word(WordPart::Whole, exact), alone_by(exact)),
+{
+    reveal_strlit("=~");
+    reveal_strlit("!~");
+    reveal_strlit("contains");
+    reveal_strlit("like");
+    reveal_strlit("!contains");
+    reveal_strlit("notcontains");
+    reveal_strlit("notlike");
+    reveal_strlit("contains_cs");
+    reveal_strlit("containscs");
+    reveal_strlit("likecs");
+    reveal_strlit("!contains_cs");
+    reveal_strlit("notcontainscs");
+    reveal_strlit("notlikecs");
+    reveal_strlit("startswith");
+    reveal_strlit("!startswith");
+    reveal_strlit("startswith_cs");
+    reveal_strlit("!startswith_cs");
+    reveal_strlit("endswith");
+    reveal_strlit("!endswith");
+    reveal_strlit("endswith_cs");
+    reveal_strlit("!endswith_cs");
+    reveal_strlit("has");
+    reveal_strlit(":");
+    reveal_strlit("!has");
+    reveal_strlit("has_cs");
+    reveal_strlit("!has_cs");
+    reveal_strlit("!");
+    reveal_strlit("not");
+    assert("has"@.take(1)[0] != "!"@[0]);
+    assert("has_cs"@.take(1)[0] != "!"@[0]);
+    assert("has"@.take(3)[0] != "not"@[0]);
+    assert("has_cs"@.take(3)[0] != "not"@[0]);
+}
+
+/// [`row_says`] where it is asked.
+pub(super) proof fn lemma_row_says(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    row: Term,
+    value: (Term, Type),
+    r: Predicate,
+    q: Asked,
+    w: World,
+    at: Scope,
+    s: Text,
+)
+    requires
+        row_says(rows, op, written, row, value, r),
+        looks_as(op, written),
+        value.1 == Type::Str,
+        is_word(written, s),
+        constant_in(value.0) == Some(Value::Str(s)),
+        q.rows == rows,
+        asks(q, w, at),
+        needle(w, value.0, at, s),
+        of_plain(q),
+    ensures
+        may_be(w, r, at, star(q, written, just(Value::Str(s)), Type::Str, Some(Value::Str(s)))),
+{
+    reveal(row_says);
+    assert(row_finds(rows, written, value.0, r));
+}
+
+proof fn lemma_row_finds(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    row: Term,
+    value: Term,
+    s: Text,
+    how: Op,
+    searched: bool,
+    shaped: formal::Json,
+    r: Predicate,
+)
+    requires
+        looks_as(op, written),
+        is_word(written, s),
+        is_row(row),
+        constant_in(value) == Some(Value::Str(s)),
+        operator_as(op, seq![value], how, searched),
+        one_text(seq![value], s),
+        row_shaped(row, how, seq![value], negated_as(written), shaped),
+        crate::made::dressed(r.formal(), shaped),
+    ensures
+        row_finds(rows, written, value, r),
+{
+    assert forall|q: Asked, w: World, at: Scope, t: Text|
+        #![trigger asks(q, w, at), needle(w, value, at, t)]
+        q.rows == rows && asks(q, w, at) && needle(w, value, at, t) && of_plain(q) && constant_in(
+            value,
+        ) == Some(Value::Str(t)) && is_word(written, t) implies may_be(
+        w,
+        r,
+        at,
+        star(q, written, just(Value::Str(t)), Type::Str, Some(Value::Str(t))),
+    ) by {
+        let (looked, cs, neg) = text_operator(written)->0;
+        assert(t == s);
+        let case = if cs {
+            MeansCase::Exact
+        } else {
+            MeansCase::Ascii
+        };
+        lemma_star(w, q, at, r, row, value, shaped, how, written, s, looked, cs, neg, case);
+    }
+}
+
 /// What [`on_text`] gives of one value: where [`said_of_text`] holds, the test
 /// comes to what KQL's operator does.
 #[verifier::opaque]
@@ -1543,7 +1967,7 @@ proof fn lemma_settled_unsaid(
 }
 
 /// What a module's operator is read as.
-spec fn means_of(op: Op) -> means::Op {
+pub(super) open spec fn means_of(op: Op) -> means::Op {
     match op {
         Op::Eq(_) => means::Op::Eq,
         Op::Contains(_) => means::Op::Contains,
@@ -1801,7 +2225,7 @@ pub(super) proof fn lemma_text_close(
     }
 }
 
-proof fn lemma_drawn_one(fates: Seq<Fate<Value>>)
+pub(super) proof fn lemma_drawn_one(fates: Seq<Fate<Value>>)
     requires
         fates.len() == 1,
         fates[0] is Ok,
@@ -2279,7 +2703,15 @@ proof fn lemma_op_looks(plain: Text)
 
 #[cfg(test)]
 mod tests {
-    use super::is_plain;
+    use super::{is_lone_word, is_plain};
+
+    #[test]
+    fn a_word_alone_is_ascii_and_has_no_star() {
+        assert!(is_lone_word("word"));
+        for other in ["", "wor*", "*ord", "a*b", "wörd"] {
+            assert!(!is_lone_word(other), "{other}");
+        }
+    }
 
     #[test]
     fn a_plain_text_is_no_part_of_a_word_of_json() {

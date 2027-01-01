@@ -44,6 +44,7 @@ use crate::words::BoxRows;
 
 mod added;
 pub(in crate::kql) mod after;
+mod alone;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
@@ -449,6 +450,9 @@ impl Kql<'_> {
                     lemma_walked(ordered, *old(self), was, *self, was, *of);
                 }
                 table
+            }
+            Does::Search(exact, asks) => {
+                self.search_stage(of, table, *exact, asks.as_ref(), ordered)
             }
             Does::As(name, number) => {
                 let r = self.named_as(at, name, *number, table);

@@ -20,7 +20,11 @@ use super::super::super::tree::{
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
+use super::super::texts::star;
+#[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, found};
+#[cfg(verus_keep_ghost)]
+use super::rows::row_by_row;
 #[cfg(verus_keep_ghost)]
 use super::rows::{
     Rows, as_read, boxed_table, exactly, has_column, in_any_order, names_of, only_columns,
@@ -30,6 +34,12 @@ use super::rows::{
 use super::shapes::named_shapes_of;
 #[cfg(verus_keep_ghost)]
 use super::{cell, columns_of, joined, named_table, search_name, search_tag, where_rows};
+#[cfg(verus_keep_ghost)]
+use super::{kept_row, on_row};
+#[cfg(verus_keep_ghost)]
+use crate::form::Constant;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::just;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Event, Fate, Stop};
 #[cfg(verus_keep_ghost)]
@@ -119,20 +129,90 @@ pub(in crate::kql) open spec fn tagged_rows(may: Rows, tag: Text, called: Text) 
     )
 }
 
+/// Whether the query, or who reads its rows, writes "`$table`". Where nobody
+/// does, a `search` is read without that column, as one at the beginning of a
+/// pipeline is ([`Search::tagged`]): Kusto gives it always, and the lowering not
+/// (#6075).
+pub(in crate::kql) open spec fn tags(q: Asked) -> bool {
+    q.names.contains("$table"@)
+}
+
+/// The text of an expression that is a literal text and no more: what a
+/// `search` looks for in every column.
+pub(in crate::kql) open spec fn text_alone(e: Expr) -> Option<Text> {
+    match e.says {
+        Says::Literal(literal) => match literal.value {
+            Some((Constant::Text(text), _)) => Some(text@),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The operator that a word alone is looked for by.
+pub(in crate::kql) open spec fn alone_by(exact: bool) -> Text {
+    if exact {
+        "has_cs"@
+    } else {
+        "has"@
+    }
+}
+
+/// Whether `g` is what a `search` for a text alone keeps of the row with this
+/// number: as `* has` of the columns the rows had before it, so that neither
+/// `$table` nor its value is searched (measured: Kusto emulator, 2027-01-01).
+pub(in crate::kql) open spec fn alone_at(
+    q: Asked,
+    before: Tabled,
+    exact: bool,
+    s: Text,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool {
+    |i: int, g: Fate<Seq<Record>>|
+        kept_row(
+            star(
+                on_row(q, before, rows[i]),
+                alone_by(exact),
+                just(Value::Str(s)),
+                Type::Str,
+                Some(Value::Str(s)),
+            ),
+            rows[i],
+            g,
+        )
+}
+
+/// What a `search` for a text alone makes of rows.
+pub(in crate::kql) open spec fn alone_rows(
+    q: Asked,
+    before: Tabled,
+    exact: bool,
+    s: Text,
+) -> spec_fn(Seq<Record>) -> Rows {
+    |rows: Seq<Record>| row_by_row(rows.len(), alone_at(q, before, exact, s, rows))
+}
+
 /// "`search`" as a stage: the rows that what it looks for is true of. "The
-/// output always includes a column called `$table`".
+/// output always includes a column called `$table`" (see [`tags`]).
 pub(in crate::kql) open spec fn searched(q: Asked, before: Tabled, s: Stage, called: Text) -> Tabled
     decreases s, 3nat, 0nat,
 {
     match s.is {
-        Does::Search(_, asks) => {
-            let tagged = Tabled {
-                columns: tag_first(before.columns, "$table"@),
-                may: tagged_rows(before.may, "$table"@, called),
-                ..before
+        Does::Search(exact, asks) => {
+            let tagged = if tags(q) {
+                Tabled {
+                    columns: tag_first(before.columns, "$table"@),
+                    may: tagged_rows(before.may, "$table"@, called),
+                    ..before
+                }
+            } else {
+                before
             };
             let found = match asks {
-                Some(e) => then(tagged.may, where_rows(q, tagged, e)),
+                Some(e) => match text_alone(e) {
+                    Some(s) => then(tagged.may, alone_rows(q, before, exact, s)),
+                    None => then(tagged.may, where_rows(q, tagged, e)),
+                },
                 None => tagged.may,
             };
             with_rows(tagged, as_read(tagged.stored, found))
