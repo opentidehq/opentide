@@ -147,7 +147,6 @@ pub(super) open spec fn are_tied(
     &&& made.grouped ==> of.counted.len() == of.counts.len()
     &&& grows(made.last, join.l)
     &&& of.l == (Lowering { counts: of.l.counts, ..join.l })
-    &&& of.then.session.large() == of.l.session.large()
 }
 
 /// A query whose joins are plain is made of its lines.

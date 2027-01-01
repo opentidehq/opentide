@@ -238,8 +238,6 @@ spec fn is_left_asked<'a, 's, 'p>(
         variables(ctx.query).contains(v) ==> !(source_of(ctx, v) is Graph)
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
-    // The lowering that is left.
-    &&& of.then.session.large().len() == 0
     &&& is_fed_so(of, made, ctx, asked, w, at)
 }
 

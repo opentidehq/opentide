@@ -485,7 +485,8 @@ pub(super) open spec fn one_fits(
 /// several inputs from what `aboved::rows_read` asks (`aboved::lemma_joined_matches`), of one it is
 /// asked as it is. And whether the
 /// argument of each aggregate can be asked of the events of a row, and what stands above the
-/// `group` of each group. That the aggregates and the keys then read what the pages read of the
+/// `group` of each group, and whether no number of the query is too
+/// large (`none_too_large`). That the aggregates and the keys then read what the pages read of the
 /// events is proved ([`lemma_grouped_totals`], [`lemma_by_keys`]).
 pub(super) open spec fn is_grouped(
     g: Grouped,
@@ -501,6 +502,7 @@ pub(super) open spec fn is_grouped(
 ) -> bool {
     &&& in_turn(ctx.query.outcome@, g.m)
     &&& made.by || g.m == ctx.query.outcome@.len()
+    &&& none_too_large(join.l)
     &&& join.links.len() == 1 ==> one_fits(f, ctx, w, at, made, lines, join)
     &&& 1 < join.links.len() ==> rows_read(f, ctx, w, at, made, lines, join)
     &&& ends_fit(ctx)
@@ -616,7 +618,7 @@ proof fn lemma_by_keys(
     }
 }
 
-/// Of what [`is_grouped`] says, the order of the lines.
+/// Of what [`is_grouped`] says, the order of the lines, and that nothing was too large.
 #[verifier::spinoff_prover]
 proof fn lemma_grouped_turn(
     g: Grouped,
@@ -634,6 +636,7 @@ proof fn lemma_grouped_turn(
         is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
     ensures
         in_turn(ctx.query.outcome@, g.m),
+        none_too_large(join.l),
 {
     hide(own_of);
     hide(rows_read);
@@ -728,6 +731,7 @@ proof fn lemma_grouped_rest(
         is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
     ensures
         in_turn(ctx.query.outcome@, g.m),
+        none_too_large(join.l),
         arguments_ready(steps, ctx, g.m, own_of(f, ctx, lines, join)),
         groups_all_asked(
             steps,
@@ -743,6 +747,7 @@ proof fn lemma_grouped_rest(
         ),
 {
     hide(is_grouped);
+    hide(none_too_large);
     hide(arguments_ready);
     hide(groups_all_asked);
     hide(in_turn);
@@ -1605,8 +1610,6 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& zeros_typed(ctx)
     &&& values_typed(ctx)
     &&& w.env == ctx.base.env
-    // The lowering that is left.
-    &&& none_too_large(of.then)
     &&& is_fed_so(of, made, ctx, asked, w, at)
 }
 
@@ -2138,38 +2141,6 @@ proof fn lemma_told_apart(
     );
 }
 
-/// Nothing was too large for the lowering that the joins of such a rule are of.
-#[verifier::spinoff_prover]
-proof fn lemma_asked_small<'a, 's, 'p>(
-    before: Lowering<'a, 's>,
-    of: Whole<'a, 's>,
-    made: Made<'a, 's>,
-    j: formal::Json,
-    ctx: Pages,
-    read: Read<'p>,
-    asked: Matched,
-    w: World,
-    at: Scope,
-    steps: Steps<'a, 's>,
-    parts: Seq<Part>,
-    lines: Lines<'a, 's, 'p>,
-    join: Joining<'a, 's, 'p>,
-)
-    requires
-        is_asked(before, of, made, j, ctx, read, asked, w, at),
-        are_tied(of, made, ctx.query, steps, parts, lines, join),
-    ensures
-        none_too_large(join.l),
-{
-    hide(plan_asked);
-    hide(query_asked);
-    hide(is_new);
-    hide(zeros_typed);
-    hide(values_typed);
-    hide(is_fed_so);
-    lemma_tied_small(of, made, ctx.query, steps, parts, lines, join);
-}
-
 /// The joined rows of such a rule read what `match` asks of their events.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -2247,7 +2218,6 @@ proof fn lemma_asked_grouped<'a, 's, 'p>(
         }
         lemma_joins_fed(of, made, steps, parts, f, ctx, w, asked, window, lines, join);
     }
-    lemma_asked_small(before, of, made, j, ctx, read, asked, w, at, steps, parts, lines, join);
     lemma_grouped_rows(asked, window, parts, g, f, ctx, w, at, of, made, steps, lines, join);
 }
 
@@ -2457,7 +2427,6 @@ proof fn lemma_grouped_asks(
 )
     requires
         is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
-        none_too_large(join.l),
     ensures
         join.links.len() == 1 ==> read_matches(
             Lowering { rows: false, ..made.first },
@@ -2468,6 +2437,7 @@ proof fn lemma_grouped_asks(
         ),
         1 < join.links.len() ==> rows_read(f, ctx, w, at, made, lines, join),
         ends_fit(ctx),
+        none_too_large(join.l),
         join.links.len() == 1 ==> rows_fitted(
             read_below(made, join),
             ctx,
@@ -2506,7 +2476,6 @@ proof fn lemma_grouped_rows(
     requires
         is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
         are_tied(of, made, ctx.query, steps, parts, lines, join),
-        none_too_large(join.l),
         1 < join.links.len() ==> {
             &&& is_fed_joined(f, ctx, w, asked, window, lines, join)
             &&& vars_of(join.links).no_duplicates()
@@ -2572,25 +2541,6 @@ proof fn lemma_grouped_rows(
     if join.links.len() > 1 {
         lemma_joined_matches(of, made, steps, parts, f, ctx, w, at, asked, window, lines, join);
     }
-}
-
-/// Nothing was too large for the lowering that the joins are of, as nothing was for the one that
-/// is left: what is too large only grows.
-proof fn lemma_tied_small(
-    of: Whole,
-    made: Made,
-    query: Query,
-    steps: Steps,
-    parts: Seq<Part>,
-    lines: Lines,
-    join: Joining,
-)
-    requires
-        are_tied(of, made, query, steps, parts, lines, join),
-        none_too_large(of.then),
-    ensures
-        none_too_large(join.l),
-{
 }
 
 /// Such a query has an input.
