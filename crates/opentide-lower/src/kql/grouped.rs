@@ -1077,6 +1077,7 @@ proof fn lemma_groups_node(
 pub(in crate::kql) open spec fn same_table(a: Row, b: Row) -> bool {
     a.columns@ == b.columns@ && a.open == b.open && a.side is None && b.side is None
         && a.search is None && b.search is None && a.aggregates is None && b.aggregates is None
+        && a.stands is None && b.stands is None
 }
 
 /// The plan of such a table gives what the stage allows.
@@ -1400,6 +1401,7 @@ proof fn lemma_groups_carry(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         same_table(row0, rowb),
         keys_so(by, keys_of(s), made),
         from.order@.len() == 0 && all_suit(calls, aggregates_of(s)) ==> makes_groups(
@@ -1491,6 +1493,7 @@ pub(in crate::kql) proof fn lemma_groups(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         same_table(row0, rowb),
         keys_so(by, keys_of(s), made),
         from.order@.len() == 0 && all_suit(calls, aggregates_of(s)) ==> makes_groups(

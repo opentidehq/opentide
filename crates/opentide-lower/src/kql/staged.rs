@@ -522,6 +522,7 @@ pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Table
     &&& row.side is None
     &&& row.search is None
     &&& row.aggregates is None
+    &&& row.stands is None
     &&& given_everywhere(k.given@, t.given, q)
 }
 
@@ -924,6 +925,7 @@ pub(in crate::kql) proof fn lemma_filtered(
         row0.side is None,
         row0.search is None,
         row0.aggregates is None,
+        row0.stands is None,
         row0.windows matches Some(none) && none@.len() == 0,
         row1 == row0 ==> to == (Table { plan: made, ..from }),
         row1 == row0 ==> forall|p: means_as::Plan| #[trigger]

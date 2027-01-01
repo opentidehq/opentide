@@ -133,6 +133,7 @@ mod sourced;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
+mod stands;
 #[cfg(verus_keep_ghost)]
 mod starred;
 #[cfg(verus_keep_ghost)]

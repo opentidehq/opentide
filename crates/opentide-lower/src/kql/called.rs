@@ -252,6 +252,7 @@ pub(in crate::kql) proof fn lemma_given_value(
         row0.side == row.side,
         row0.aggregates is None,
         row0.search is None,
+        row0.stands == row.stands,
         plainly_made(made),
         walks_term(k, row0, after, row1, of, made),
         r matches Held::Value(t, ty) && ty == to && (made.1 == to ==> t == made.0),
