@@ -1,0 +1,1 @@
+- **A text beside a sum of two fields in an SPL condition.** `where n>a+b` leaves out an event whose `n` is no number when `a` and `b` are numbers, as Splunk does. It compared the two as texts and could keep it ([#5244](https://github.com/opentidehq/opentide/issues/5244)).
