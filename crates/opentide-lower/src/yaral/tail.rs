@@ -222,6 +222,14 @@ fn written_beside(
 
 verus! {
 
+/// Whether one input, this one, is not a data table.
+pub(super) open spec fn only_own(l: Lowering, n: int) -> bool {
+    &&& 0 <= n < l.inputs@.len()
+    &&& !(l.inputs@[n].source is Table)
+    &&& forall|k: int|
+        0 <= k < l.inputs@.len() && k != n ==> (#[trigger] l.inputs@[k]).source is Table
+}
+
 /// The value of the last setting of an option that has one.
 pub(super) open spec fn option_said(options: Seq<Setting>, name: Text) -> Option<(ByteSpan, String)>
     decreases options.len(),
@@ -379,6 +387,11 @@ impl Lowering<'_, '_> {
             r.1@.len() > 0 ==> r.0 < self.inputs@.len() && (self.inputs@[r.0 as int].source is Events
                 || self.inputs@[r.0 as int].source is Graph) && (forall|k: int|
                 0 <= k < self.inputs@.len() && k != r.0 ==> (#[trigger] self.inputs@[k]).source is Table),
+            forall|n: int| #[trigger]
+                only_own(*self, n) ==> (self.inputs@[n].source is Events ==> r.0 == n && r.1@.len() == 1
+                    && r.1@[0]@ == "metadata.enrichment_state"@) && (self.inputs@[n].source is Graph
+                    ==> r.0 == n && r.1@.len() == 2 && r.1@[0]@ == "metadata.entity_type"@ && r.1@[1]@
+                    == "metadata.interval.start_time"@),
     )]
     fn mandatory(&self) -> (usize, &'static [&'static str]) {
         let mut only: Option<usize> = None;
