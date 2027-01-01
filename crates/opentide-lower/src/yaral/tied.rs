@@ -21,7 +21,7 @@ use vstd::std_specs::btree::btree_set_inv;
 
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::fed::Fed;
-use super::fits::{fits, grows, lemma_fits_fewer, proved_in, widens};
+use super::fits::{fits, grows, input_grows, lemma_fits_fewer, proved_in, widens};
 use super::group_row::{comes_before, lemma_before_on, lemma_steps_before};
 use super::handing::own_value;
 use super::joins::joined_as;
@@ -49,8 +49,9 @@ use opentide_semantics::meaning::World;
 verus! {
 
 /// What is asked of the lowering that `events` is read with, for the query's names: its inputs are
-/// found, and no name of the query is taken; and that what reads `match` leaves the inputs and
-/// the placeholders. (`btree_set_inv` is so of every set of numbers.)
+/// found, and no name of the query is taken; and that what reads `match` leaves
+/// the placeholders, and the inputs but for the paths that they are read by, as
+/// `match: $e1.target.ip over 5m` reads one more. (`btree_set_inv` is so of every set of numbers.)
 pub(super) open spec fn starts_right(
     first: Lowering,
     then: Lowering,
@@ -62,7 +63,9 @@ pub(super) open spec fn starts_right(
     &&& first.placeholders.entries().len() == 0
     &&& one_each(first, query)
     &&& finds_inputs(first, query)
-    &&& after.inputs == then.inputs
+    &&& after.inputs@.len() == then.inputs@.len()
+    &&& forall|i: int|
+        0 <= i < then.inputs@.len() ==> input_grows(then.inputs@[i], #[trigger] after.inputs@[i])
     &&& after.placeholders == then.placeholders
     &&& proved_in(after)
     &&& btree_set_inv(&after.optional)
@@ -196,6 +199,8 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
         let link = join.links[a];
         assert(link.var == join.l.inputs@[i].var@);
         assert(join.l.inputs@[i].var == made.last.inputs@[i].var);
+        assert(made.last.inputs@[i].var == made.first.inputs@[i].var);
+        assert(input_grows(then.inputs@[i], made.first.inputs@[i]));
     }
     (steps, parts, lines, join)
 }
