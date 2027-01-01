@@ -137,7 +137,8 @@ pub(super) open spec fn literal_compared(part: Part) -> Option<Path> {
 
 /// Whether a line is such a comparison without `nocase`, or `and`, `or` or `not` of such about one
 /// field, none deeper than the lowering reads: the tests that [`lemma_lines_ready`] knows it to
-/// read.
+/// read. The field is one value of `Path` in all of them: that a field which is written twice gives
+/// equal ones is not shown (pending #5246).
 pub(super) open spec fn literal_tree(part: Part, path: Path, depth: nat) -> bool
     decreases part,
 {
