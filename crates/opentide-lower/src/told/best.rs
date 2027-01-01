@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6015
 use opentide_semantics::env::Table;
 use opentide_semantics::env::{Env, taken};
 use opentide_semantics::json as formal;

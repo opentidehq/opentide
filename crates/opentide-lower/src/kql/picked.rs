@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6015
 use opentide_semantics::env::Fate;
 use opentide_semantics::keys::with_ints;
 use opentide_semantics::number::is_finite;

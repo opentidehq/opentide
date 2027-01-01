@@ -1,7 +1,7 @@
 //! `summarize arg_max(x, *) by a, b`, and `arg_min`: one row of each group, as it is (#5243).
 //! What the proof is said of is in `kql::picked`.
 //!
-//! Verus: pending #5243
+//! Verus: proved in #6015
 
 use vstd::prelude::*;
 
