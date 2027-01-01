@@ -253,10 +253,7 @@ impl Lowerer<'_> {
 
     /// `not` over whether a row was found: what `!join()` and `!match()` keep.
     fn none_found(&mut self, flow: &mut Flow, at: ByteSpan, call: ByteSpan, written: ByteSpan) {
-        let hit = self.at(Term::field("$hit", None), call);
-        let there = self.at(Predicate::present(hit), call);
-        let settled = self.at(Predicate::settle(there), call);
-        let not = self.at(Predicate::not(settled), written);
+        let not = self.no_hit(call, written);
         self.node(flow, at, |plan| plan.filter(not));
     }
 
