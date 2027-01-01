@@ -36,6 +36,8 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
+use super::beside_rows::told_eventstats;
+use super::beside_table::beside_in_reach;
 use super::binned::{bin_in_reach, told_bin};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
@@ -94,7 +96,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Convert(words) => told_convert(cols, of, words@),
         Does::Mvexpand(Some(name)) => told_spread(cols, of, name@),
         Does::Unread => tells_unread(of),
-        Does::Counts(counts) => told_stats(cols, of, counts),
+        Does::Counts(counts) => told_stats(cols, of, counts) || told_eventstats(cols, of, counts),
         Does::Bin(words) => told_bin(cols, of, words@),
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
         Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
@@ -145,7 +147,11 @@ pub(in crate::spl) open spec fn table_in_reach(
     of: Stage,
     rows: Seq<Record>,
 ) -> bool {
-    of.does matches Does::Counts(counts) ==> stats_in_reach(s, cols, counts, rows)
+    of.does matches Does::Counts(counts) ==> if of.name@ == "eventstats"@ {
+        beside_in_reach(s, cols, counts, rows)
+    } else {
+        stats_in_reach(s, cols, counts, rows)
+    }
 }
 
 /// The same of each table that is allowed, of each of its rows, and of the rows that the stage

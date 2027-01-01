@@ -105,6 +105,13 @@ pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: S
         0 <= j < asks.len() && counts_always((#[trigger] asks[j]).function)
 }
 
+/// Whether the aggregates are proved beside these keys, each under a name of its own.
+pub(in crate::spl) open spec fn told_asks(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
+    &&& names_of(asks).no_duplicates()
+    &&& forall|j: int|
+        0 <= j < asks.len() ==> is_told(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
+}
+
 /// Whether a function gives a number of no value too.
 pub(in crate::spl) open spec fn counts_always(f: Function) -> bool {
     f is Count || f is Distinct
@@ -674,7 +681,7 @@ pub(in crate::spl) proof fn lemma_ask_told(
 
 // ---- The row of a group
 /// A row with some columns set, each name once.
-proof fn lemma_over_cells(r: Record, other: Record)
+pub(in crate::spl) proof fn lemma_over_cells(r: Record, other: Record)
     requires
         is_plain_row(r),
         forall|i: int, j: int|
@@ -783,7 +790,7 @@ pub(in crate::spl) proof fn lemma_same_texts(a: Seq<Text>, b: Seq<Text>)
 }
 
 /// What an aggregate gives is no list in a list.
-proof fn lemma_well_flat(cols: Layout, a: Asked, v: Value, most: nat)
+pub(in crate::spl) proof fn lemma_well_flat(cols: Layout, a: Asked, v: Value, most: nat)
     requires
         well(cols, a, v, most),
     ensures

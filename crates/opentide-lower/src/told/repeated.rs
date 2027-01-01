@@ -335,7 +335,7 @@ proof fn lemma_joins_none(
 }
 
 /// One more row, of each of its keys.
-proof fn lemma_joins_all(
+pub(super) proof fn lemma_joins_all(
     before: Groups,
     of: spec_fn(Seq<Key>) -> Seq<int>,
     good: spec_fn(Seq<Value>) -> bool,

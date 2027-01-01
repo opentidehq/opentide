@@ -164,7 +164,7 @@ impl Lowering<'_> {
         Ok(after)
     }
 
-    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
+    // unproved(pending #5244): what `beside` leaves: options, and the aggregates that `counted` leaves
     pub(super) fn eventstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -182,7 +182,7 @@ impl Lowering<'_> {
     }
 
     /// Aggregates beside each row. A row without a key has none.
-    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
+    // unproved(pending #5244): `streamstats` has no proof, and `beside` has the one of `eventstats`
     fn windowed(
         &mut self,
         names: &[String],
@@ -195,24 +195,23 @@ impl Lowering<'_> {
             .iter()
             .map(|name| key(&self.field(name, &table)))
             .collect();
+        let mut made = made;
+        let written: Vec<String> = made.columns.iter().map(|(n, _)| n.clone()).collect();
+        let mut table = super::pins::pinned(table, &written);
         let order = match frame {
             Frame::All => super::search::any_order(),
             Frame::Rows(..) => table.running(self.session.profile),
         };
-        let mut made = made;
-        let mut table = table;
-        let written: Vec<String> = made.columns.iter().map(|(n, _)| n.clone()).collect();
         for name in &written {
             let was = table.column(name);
             // A row without a key, and an aggregate of nothing, leave the field as it was.
-            if was.kind == Kind::Time || names.is_empty() && made.always(name) {
+            if !table.may_have(name) || names.is_empty() && made.always(name) {
                 continue;
             }
-            if table.columns.contains_key(name) {
-                made.keep_old(name, Term::field(&own(name), None), was);
-            } else if !table.closed {
-                // An event may have a field of that name.
+            if was.kind == Kind::Time {
                 self.guess(at);
+            } else {
+                made.keep_old(name, Term::field(&own(name), None), was);
             }
         }
         for (name, column) in &made.columns {

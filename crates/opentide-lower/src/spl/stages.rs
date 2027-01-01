@@ -105,7 +105,10 @@ impl Lowering<'_> {
                     Err(table) => Err(table),
                 }
             }
-            Does::Counts(counts) => super::counted::counted(self, of, counts, table),
+            Does::Counts(counts) => match super::counted::counted(self, of, counts, table) {
+                Ok(table) => Ok(table),
+                Err(table) => super::beside::beside(self, of, counts, table),
+            },
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
