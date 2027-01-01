@@ -25191,5 +25191,15 @@
   "events": [{"fields": {"k": "1", "a[1].b": "y"}}, {"fields": {"k": "2", "a[17]": "y"}}],
   "environment": {"open": {"cql:split_empty": 0}, "boxes": {"split": {"else": "?"}}},
   "rows": []
+ },
+ {
+  "name": "match by two columns, one whose name begins with a dollar sign",
+  "query": "match(\"n.csv\", field=[k, j], column=[\"$k\", j], include=[x]) | table([k, j, x])",
+  "covers": ["function::match"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [{"fields": {"k": "1", "j": "a"}}, {"fields": {"k": "1", "j": "b"}}, {"fields": {"k": "2", "j": "a"}}],
+  "environment": {"references": {"n.csv": [{"$k": "1", "j": "a", "x": "one"}, {"$k": "3", "j": "b", "x": "three"}]}},
+  "rows": [{"k": "1", "j": "a", "x": "one"}]
  }
 ]

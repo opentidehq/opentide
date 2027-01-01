@@ -1,17 +1,49 @@
 //! What `sum()` of a field gives: the module casts each value to a real and adds them, the
 //! meaning adds the numbers that the values are.
-use opentide_semantics::aggregate::{sum, total};
+use opentide_semantics::aggregate::{aggregated, own_scope, sum, summed as read_numbers, total};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Env, Scope, Site, Table, is_order};
+use opentide_semantics::form;
+use opentide_semantics::function::present;
+use opentide_semantics::json as formal;
+use opentide_semantics::keys::those;
+use opentide_semantics::meaning::World;
+use opentide_semantics::module as means;
 use opentide_semantics::number::{
-    doublings, int_value, nearest, nearest_size, real_value, rounded,
+    cast, doublings, int_value, nearest, nearest_size, real_value, rounded,
 };
-use opentide_semantics::value::{Value, key, scaled, two_to};
-use opentide_semantics::words::Half;
+use opentide_semantics::value::{Record, Text, Value, key, one, scaled, two_to};
+use opentide_semantics::words::{Fraction, Half, Kind};
 use vstd::prelude::*;
 
+use super::super::meaning::{Asked, field};
 use super::super::stages::aggregates::{
-    above_zero, below_zero, exact_limit, exact_sums, magnitude, past_doubles, summed,
+    above_zero, below_zero, exact_limit, exact_sums, magnitude, numbers_of, past_doubles, summed,
 };
-use super::folds_mean::{added, lemma_size_scaled, lemma_sum_units, plain_numbers, units};
+use super::super::stages::read::aggregates::plain_in;
+use super::super::stages::read::orders::plain;
+use super::super::stages::{Event, Events, number_of};
+use super::aggregates::members::{places_in, said_in, says_in};
+use super::folds::Said;
+use super::folds_extreme::{
+    a_number, lemma_numbers_of_present, lemma_order_covers, number_base, through,
+};
+use super::folds_mean::{
+    added, lemma_added_orders, lemma_added_present, lemma_nearest_units, lemma_size_scaled,
+    lemma_sum_units, lemma_summed_numbers, one_of, plain_numbers, units,
+};
+use super::sort_reads::reads_as;
+#[cfg(verus_keep_ghost)]
+use super::ways::real_key;
+use super::{Shape, arranged, asked, events, fit};
+use crate::form::{Agg, Term, Value as _};
+use crate::made::nodes::{aggregate_json, lemma_aggregate_says, says_aggregate};
+use crate::made::{dressed, lemma_absent, lemma_there, put_in, says_term};
+use crate::told::folded::members::lemma_values_of_members;
+use crate::told::folded::read_in;
+use crate::told::plans::{Ground, Names, ground, has_plans};
+use crate::told::rows::within;
+use crate::told::{gives, second, worth};
 
 verus! {
 
@@ -231,6 +263,7 @@ proof fn lemma_scaled_parts(p: nat, r: int)
 
 /// What the nearest double of a whole number that a field holds is: a double, no more than
 /// twice as far from 0, and the number itself up to 2^53.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_nearest_whole(n: int)
     requires
         -two_to(63) <= n <= two_to(63),
@@ -558,6 +591,7 @@ proof fn lemma_added_end(xs: Seq<Value>, f: spec_fn(Value) -> int)
 
 /// Where all are whole and their sums are exact, the sum of the fractions is their sum,
 /// each is at most 2^53 and so is the sum.
+#[verifier::spinoff_prover]
 proof fn lemma_exact_parts(xs: Seq<Value>) -> (all: int)
     requires
         forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Int,
@@ -694,6 +728,473 @@ pub(super) proof fn lemma_cast_total(xs: Seq<Value>, ms: Seq<Value>)
         let x = total(ms);
         assert(summed(xs, x));
     }
+}
+
+// ---- What a column of a sum says
+/// What `sum()` of no number gives (the profile's `sum_empty`).
+pub open spec fn nothing_sum(e: Env) -> Value {
+    if second(e, "cql:sum_empty"@) {
+        Value::Missing
+    } else {
+        Value::Int(0)
+    }
+}
+
+/// Whether a value is the sum of some numbers that are there.
+pub open spec fn sum_of(xs: Seq<Value>, v: Value) -> bool {
+    exists|x: Value| #[trigger]
+        summed(xs, x) && key(x) == key(v) && (x is Missing <==> v is Missing)
+}
+
+/// What the column of `sum()` of a field says of the events it reads.
+pub open spec fn says_sum(f: Text) -> Said {
+    |e: Env, read: Events, v: Value|
+        a_number(v) && (plain_in(read, f) ==> if numbers_of(read, f).len() > 0 {
+            sum_of(numbers_of(read, f), v)
+        } else {
+            v == nothing_sum(e)
+        })
+}
+
+/// What the aggregate writes: a double, no value where the sum is past every double, or
+/// the text that says that it read no number.
+pub open spec fn says_summed(f: Text) -> Said {
+    |e: Env, read: Events, v: Value|
+        (v is Real || v is Missing || v == Value::Str("nothing"@)) && (plain_in(read, f)
+            ==> if numbers_of(read, f).len() > 0 {
+            !(v is Str) && sum_of(numbers_of(read, f), v)
+        } else {
+            v == Value::Str("nothing"@)
+        })
+}
+
+/// What the `map` makes of what the aggregate wrote.
+pub open spec fn summed_shown(e: Env, v: Value) -> Value {
+    if v == Value::Str("nothing"@) {
+        nothing_sum(e)
+    } else {
+        v
+    }
+}
+
+/// What the `map` makes of the column of the aggregate is what `sum()` says.
+pub(in crate::cql) proof fn lemma_sum_shown(f: Text, e: Env, read: Events, v: Value)
+    requires
+        says_summed(f)(e, read, v),
+    ensures
+        says_sum(f)(e, read, summed_shown(e, v)),
+{
+    assert(a_number(summed_shown(e, v)));
+}
+
+/// The double that is read of a value is that of the number that it is.
+proof fn lemma_cast_number(v: Value)
+    requires
+        plain(v),
+    ensures
+        real_key(v) == real_of(number_of(v)),
+        !(number_of(v) is Missing) ==> held_number(number_of(v)),
+        real_key(v) is Real || real_key(v) is Missing,
+        one(real_key(v)) == real_key(v),
+{
+    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
+    match number_of(v) {
+        Value::Int(n) => {
+            lemma_nearest_whole(n);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_present_cast(xs: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i] is Missing || held_number(xs[i])),
+    ensures
+        present(xs.map_values(|x: Value| real_of(x))) == present(xs).map_values(
+            |x: Value| real_of(x),
+        ),
+        forall|i: int| 0 <= i < present(xs).len() ==> held_number(#[trigger] present(xs)[i]),
+    decreases xs.len(),
+{
+    reveal(Seq::filter);
+    let r = |x: Value| real_of(x);
+    let ms = xs.map_values(r);
+    if xs.len() == 0 {
+        assert(present(ms) =~= present(xs).map_values(r));
+    } else {
+        let less = xs.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies (#[trigger] less[i] is Missing
+            || held_number(less[i])) by {
+            assert(less[i] == xs[i]);
+        }
+        lemma_present_cast(less);
+        assert(ms.drop_last() =~= less.map_values(r));
+        assert(ms.last() == real_of(xs.last()));
+        assert(xs.last() == xs[xs.len() - 1]);
+        if xs.last() is Missing {
+            assert(present(ms) =~= present(less.map_values(r)));
+            assert(present(xs) =~= present(less));
+        } else {
+            assert(present(xs) =~= present(less).push(xs.last()));
+            assert(present(ms) =~= present(less.map_values(r)).push(real_of(xs.last())));
+            assert(present(ms) =~= present(xs).map_values(r));
+        }
+    }
+}
+
+/// The total of some doubles is a double or none.
+proof fn lemma_doubles_total(ms: Seq<Value>)
+    requires
+        ms.len() > 0,
+        forall|i: int| 0 <= i < ms.len() ==> #[trigger] ms[i] is Real,
+    ensures
+        total(ms) is Real || total(ms) is Missing,
+        total(ms) == real_value(sum(ms).0, sum(ms).1),
+{
+    assert(ms[0] is Real);
+}
+
+/// The sum that the module reads, in the order it picks, says what the meaning says of the
+/// events in the order of `turn`.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_sum_said(
+    g0: Ground,
+    s: Shape,
+    rows: Table,
+    f: Text,
+    turn: Seq<int>,
+    order: Seq<int>,
+    env: Env,
+    v: Value,
+)
+    requires
+        f.len() > 0,
+        is_order(turn, rows.len()),
+        is_order(order, rows.len()),
+        forall|i: int| 0 <= i < rows.len() ==> fit(g0, s, (#[trigger] rows[i]).row),
+        v == (if present(through(order, cast_base(g0, s, rows, f))).len() == 0 {
+            Value::Str("nothing"@)
+        } else {
+            total(present(through(order, cast_base(g0, s, rows, f))))
+        }),
+    ensures
+        says_summed(f)(env, arranged(events(g0, s, rows), turn), v),
+{
+    hide(crate::cql::flow::sound);
+    hide(crate::cql::meaning::field);
+    let n = rows.len();
+    let base = cast_base(g0, s, rows, f);
+    let read = arranged(events(g0, s, rows), turn);
+    let ms = present(through(order, base));
+    let u = |v: Value| units(v);
+    let c = |v: Value| one_of(v);
+    assert forall|i: int| 0 <= i < n implies (#[trigger] base[i] is Real || base[i] is Missing) by {
+        lemma_cast_shape(field(asked(g0, s.query, s.cols, rows[i].row), f));
+    }
+    assert forall|i: int| 0 <= i < ms.len() implies #[trigger] ms[i] is Real by {
+        let mine = through(order, base);
+        mine.lemma_filter_pred(|v: Value| !(v is Missing), i);
+        assert(ms.contains(ms[i]));
+        mine.lemma_filter_contains_rev(|v: Value| !(v is Missing), ms[i]);
+        let k = choose|k: int| 0 <= k < mine.len() && mine[k] == ms[i];
+        assert(0 <= order[k] < base.len());
+    }
+    if ms.len() > 0 {
+        lemma_doubles_total(ms);
+    }
+    if plain_in(read, f) {
+        let other = number_base(g0, s, rows, f);
+        assert forall|i: int| 0 <= i < n implies #[trigger] base[i] == real_of(other[i]) && (
+        other[i] is Missing || held_number(other[i])) by {
+            let value = field(asked(g0, s.query, s.cols, rows[i].row), f);
+            lemma_order_covers(turn, n, i);
+            let j = choose|j: int| 0 <= j < turn.len() && turn[j] == i;
+            assert(read[j] == events(g0, s, rows)[turn[j]]);
+            assert(read[j](f) == value);
+            lemma_cast_number(value);
+        }
+        assert forall|j: int| 0 <= j < turn.len() implies 0 <= #[trigger] turn[j] < base.len() by {}
+        let meant = through(turn, other);
+        let mapped = read.map_values(|e: Event| number_of(e(f)));
+        assert(mapped =~= meant) by {
+            assert forall|j: int| 0 <= j < mapped.len() implies mapped[j] == meant[j] by {
+                assert(read[j] == events(g0, s, rows)[turn[j]]);
+            }
+        }
+        lemma_numbers_of_present(mapped);
+        let xs = numbers_of(read, f);
+        assert(xs == present(meant));
+        assert forall|i: int| 0 <= i < meant.len() implies (#[trigger] meant[i] is Missing
+            || held_number(meant[i])) by {
+            assert(0 <= turn[i] < base.len());
+            assert(base[turn[i]] == real_of(other[turn[i]]));
+        }
+        lemma_present_cast(meant);
+        let theirs = through(turn, base);
+        assert(theirs =~= meant.map_values(|x: Value| real_of(x))) by {
+            assert forall|j: int| 0 <= j < theirs.len() implies theirs[j] == real_of(meant[j]) by {
+                assert(0 <= turn[j] < base.len());
+                assert(base[turn[j]] == real_of(other[turn[j]]));
+            }
+        }
+        let ys = present(theirs);
+        assert(ys == xs.map_values(|x: Value| real_of(x)));
+        lemma_added_orders(base, order, turn, u);
+        lemma_added_orders(base, order, turn, c);
+        lemma_added_present(through(order, base));
+        lemma_added_present(theirs);
+        assert(ms.len() == xs.len());
+        if xs.len() > 0 {
+            lemma_cast_total(xs, ys);
+            assert forall|i: int| 0 <= i < ys.len() implies #[trigger] ys[i] is Real by {
+                assert(held_number(xs[i]));
+            }
+            lemma_doubles_total(ys);
+            assert(plain_numbers(ms));
+            assert(plain_numbers(ys));
+            lemma_sum_units(ms);
+            lemma_sum_units(ys);
+            lemma_same_total(sum(ms).0, sum(ms).1, sum(ys).0, sum(ys).1, added(ms, u));
+            assert(total(ms) == total(ys));
+            assert(sum_of(xs, total(ms)));
+        }
+    }
+}
+
+/// Two fractions of as many units are one double.
+proof fn lemma_same_total(n: int, d: int, m: int, e: int, many: int)
+    requires
+        d > 0,
+        e > 0,
+        n * (two_to(1074) as int) == many * d,
+        m * (two_to(1074) as int) == many * e,
+    ensures
+        real_value(n, d) == real_value(m, e),
+{
+    lemma_two_to_sum(1074, 0);
+    let unit = two_to(1074) as int;
+    lemma_nearest_units(n, d, many, 1);
+    lemma_nearest_units(m, e, many, 1);
+    assert(d * 1 == d && e * 1 == e);
+}
+
+proof fn lemma_cast_shape(v: Value)
+    ensures
+        real_key(v) is Real || real_key(v) is Missing,
+        one(real_key(v)) == real_key(v),
+{
+}
+
+/// What the module reads of each row.
+pub open spec fn cast_base(g0: Ground, s: Shape, rows: Table, f: Text) -> Seq<Value> {
+    Seq::new(rows.len(), |i: int| real_key(field(asked(g0, s.query, s.cols, rows[i].row), f)))
+}
+
+/// What an aggregate that is `sum()` is read as.
+proof fn lemma_sum_aggregate(
+    j: formal::Json,
+    column: Text,
+    of: Term,
+    m: formal::Json,
+    a: means::Aggregate,
+)
+    requires
+        says_aggregate(j, a),
+        dressed(j, m),
+        put_in(aggregate_json(column, Agg::Sum(of)), "empty"@, formal::Json::Str("nothing"@), m),
+    ensures
+        a.name == column,
+        a.agg is Sum,
+        !a.each,
+        a.order is None,
+        a.condition is None,
+        a.estimate is None,
+        a.empty == Some(Value::Str("nothing"@)),
+        a.of matches Some(x) && says_term(of.formal(), x),
+{
+    reveal_strlit("name");
+    reveal_strlit("agg");
+    reveal_strlit("of");
+    reveal_strlit("where");
+    reveal_strlit("elements");
+    reveal_strlit("order");
+    reveal_strlit("max");
+    reveal_strlit("sum");
+    reveal_strlit("estimate");
+    reveal_strlit("empty");
+    reveal_strlit("skip_missing");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    reveal_strlit("nothing");
+    let base = aggregate_json(column, Agg::Sum(of));
+    let all = seq![
+        ("name"@, formal::Json::Str(column)),
+        ("agg"@, formal::Json::Str("sum"@)),
+        ("of"@, of.formal()),
+    ];
+    assert(base->Object_0 =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    assert(get(base, "where"@) is None);
+    assert(get(base, "elements"@) is None);
+    assert(get(base, "order"@) is None);
+    assert(get(base, "max"@) is None);
+    assert(get(base, "estimate"@) is None);
+    assert(get(base, "skip_missing"@) is None);
+    lemma_aggregate_says(j, a);
+    assert(get(j, "name"@) == get(base, "name"@));
+    assert(get(j, "agg"@) == get(base, "agg"@));
+    assert(get(j, "of"@) == get(base, "of"@));
+    assert(get(j, "where"@) == get(base, "where"@));
+    assert(get(j, "elements"@) == get(base, "elements"@));
+    assert(get(j, "order"@) == get(base, "order"@));
+    assert(get(j, "max"@) == get(base, "max"@));
+    assert(get(j, "estimate"@) == get(base, "estimate"@));
+    assert(get(j, "empty"@) == Some(formal::Json::Str("nothing"@)));
+    reveal(form::agg);
+}
+
+/// An aggregate that is `sum()` of the cast of a field says what the module's column of
+/// it says of the events of a group.
+#[verifier::spinoff_prover]
+pub(in crate::cql) proof fn lemma_in_sum(
+    names: Names,
+    s: Shape,
+    j: formal::Json,
+    column: Text,
+    f: Text,
+    term: Term,
+    m: formal::Json,
+)
+    requires
+        dressed(j, m),
+        put_in(aggregate_json(column, Agg::Sum(term)), "empty"@, formal::Json::Str("nothing"@), m),
+        f.len() > 0,
+        reads_as(
+            names,
+            s.query,
+            s.cols,
+            term,
+            |q: Asked| field(q, f),
+            |e: Env, v: Value| real_key(v),
+        ),
+    ensures
+        says_in(names, s, j, column, says_summed(f)),
+{
+    hide(crate::cql::flow::sound);
+    hide(crate::cql::meaning::field);
+    assert forall|
+        w: World,
+        a: means::Aggregate,
+        rows: Table,
+        members: Seq<int>,
+        turn: Site,
+        at: Scope,
+        order: Seq<int>,
+    | #[trigger]
+        said_in(names, s, j, column, says_summed(f), w, a, rows, members, turn, at, order) by {
+        if has_plans(w, names) && says_aggregate(j, a) && (forall|i: int|
+            0 <= i < rows.len() ==> fit(ground(w), s, (#[trigger] rows[i]).row)) && places_in(
+            members,
+            rows.len(),
+        ) && is_order(order, members.len()) {
+            let g0 = ground(w);
+            lemma_sum_aggregate(j, column, term, m, a);
+            reveal(opentide_semantics::meaning::agg);
+            let value = |row: Record| real_key(field(asked(g0, s.query, s.cols, row), f));
+            let good = |row: Record| fit(g0, s, row);
+            let own = own_scope(a, at);
+            let x = a.of->Some_0;
+            assert forall|here: Scope|
+                #![trigger within(here, own)]
+                within(here, own) && good(here.row) implies crate::told::gives(
+                w,
+                x,
+                here,
+                value(here.row),
+            ) by {
+                lemma_cast_gives(names, s, term, f, w, x, here);
+            }
+            lemma_values_of_members(w, a, rows, members, turn, own, value, good);
+            let sub = those(rows, members);
+            let made = opentide_semantics::meaning::agg(w, a);
+            let v = opentide_semantics::aggregate::exact(
+                w.env,
+                made,
+                rows,
+                members,
+                turn,
+                own,
+            )->Ok_0.0;
+            let picked = choose|o: Seq<int>|
+                #![trigger read_in(sub, value, o)]
+                is_order(o, members.len()) && v == aggregated(
+                    w.env,
+                    a,
+                    read_in(sub, value, o),
+                    present(read_in(sub, value, o)),
+                );
+            let base = cast_base(g0, s, sub, f);
+            assert(read_in(sub, value, picked) =~= through(picked, base));
+            let ms = present(through(picked, base));
+            assert forall|i: int| 0 <= i < through(picked, base).len() implies a_number(
+                #[trigger] through(picked, base)[i],
+            ) by {
+                assert(0 <= picked[i] < base.len());
+                lemma_cast_shape(field(asked(g0, s.query, s.cols, sub[picked[i]].row), f));
+            }
+            assert(v == (if ms.len() == 0 {
+                Value::Str("nothing"@)
+            } else {
+                total(ms)
+            })) by {
+                lemma_summed_numbers(through(picked, base));
+                reveal_with_fuel(opentide_semantics::aggregate::aggregated, 1);
+            }
+            assert forall|i: int| 0 <= i < sub.len() implies fit(
+                g0,
+                s,
+                (#[trigger] sub[i]).row,
+            ) by {
+                assert(0 <= members[i] < rows.len());
+            }
+            lemma_sum_said(g0, s, sub, f, order, picked, w.env, v);
+        }
+    }
+}
+
+proof fn lemma_cast_gives(
+    names: Names,
+    s: Shape,
+    term: Term,
+    f: Text,
+    w: World,
+    x: means::Term,
+    here: Scope,
+)
+    requires
+        has_plans(w, names),
+        says_term(term.formal(), x),
+        reads_as(
+            names,
+            s.query,
+            s.cols,
+            term,
+            |q: Asked| field(q, f),
+            |e: Env, v: Value| real_key(v),
+        ),
+        fit(ground(w), s, here.row),
+    ensures
+        gives(w, x, here, real_key(field(asked(ground(w), s.query, s.cols, here.row), f))),
+{
+    hide(has_plans);
+    hide(crate::cql::flow::sound);
+    hide(crate::cql::flow::asked);
+    assert(crate::cql::flow::sound(ground(w), s.query, s.cols, here.row));
+    assert(worth(w, term, here, real_key(field(asked(ground(w), s.query, s.cols, here.row), f))));
 }
 
 } // verus!

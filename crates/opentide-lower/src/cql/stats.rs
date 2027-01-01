@@ -585,21 +585,9 @@ impl Lowerer<'_> {
         let number = if numeric {
             read
         } else {
-            self.real_of(&read, call.at)
+            self.real_of_key(&read, call.at)
         };
         Some((number, numeric))
-    }
-
-    /// The number that a field holds, as a double. A field that an event sends as `true` or
-    /// `false` holds that text ("values are basically strings", syntax-expressions), which
-    /// is no number.
-    pub(super) fn real_of(&self, read: &Term, at: ByteSpan) -> Term {
-        let kind = self.at(Term::call("type_of", vec![read.again()]), at);
-        let boolean = self.holds(kind, Op::Eq(None), self.at(Term::text("bool"), at), at);
-        let none = self.at(Term::constant(Constant::Missing), at);
-        let double = Term::call("cast", vec![read.again()]).with("to", "real");
-        let double = self.at(double, at);
-        self.at(Term::choose(vec![(boolean, none)], Some(double)), at)
     }
 
     /// The column `sum`, or `wide` where that is missing, or what a sum of nothing is
@@ -810,7 +798,7 @@ impl Lowerer<'_> {
             if numeric {
                 read
             } else {
-                self.real_of(&read, at)
+                self.real_of_key(&read, at)
             }
         } else {
             self.at(Term::field("$time", None), at)
@@ -860,7 +848,7 @@ impl Lowerer<'_> {
                     if numeric {
                         read
                     } else {
-                        of.real_of(&read, call.at)
+                        of.real_of_key(&read, call.at)
                     }
                 }
             };
@@ -1050,7 +1038,7 @@ impl Lowerer<'_> {
                     return self.box_call(call, flow, at);
                 };
                 let (read, _) = self.read(&field, &flow.cols, at);
-                let number = self.real_of(&read, at);
+                let number = self.real_of_key(&read, at);
                 let agg = if column == "_sum" {
                     Agg::Sum(number)
                 } else {

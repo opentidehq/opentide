@@ -322,7 +322,8 @@ fn what_would_be_ignored_is_a_box() {
             "match",
         ),
         (
-            r#"match(file="t.csv", field=[k, j], column=["$k", j], include=[x])"#.to_owned(),
+            r#"match(file="t.csv", field=[k, j], column=["$k", j], include=[x], nrows=2)"#
+                .to_owned(),
             "match",
         ),
         (

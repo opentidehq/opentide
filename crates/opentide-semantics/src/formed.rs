@@ -687,11 +687,13 @@ pub open spec fn same_rows(a: Seq<Table>, b: Seq<Table>) -> bool {
 /// reads too". Two calls of one name for which a profile vouches different
 /// things are two boxes. A term or a predicate that reads a group or a table has
 /// no inputs, so an asking does not hold those rows and nothing is said of two
-/// of them.
+/// of them. A box over rows and one in a term or a predicate, which has no inputs, are
+/// never alike: the one answers rows or the columns of a row, the other a value.
 pub open spec fn must_agree(a: Ask, b: Ask) -> bool {
     let alike = |x: Opaque, y: Opaque| x.name == y.name && x.holds == y.holds && x.reads == y.reads;
     &&& alike(a.call, b.call)
     &&& a.args == b.args
+    &&& a.inputs.len() == 0 <==> b.inputs.len() == 0
     &&& (a.call.reads is Group || a.call.reads is Table) ==> a.inputs.len() > 0 && same_rows(
         a.inputs,
         b.inputs,

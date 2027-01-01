@@ -329,7 +329,7 @@ impl Lowerer<'_> {
             Term::field("$time", None)
         } else {
             let read = self.read(&field, &flow.cols, at).0;
-            let number = self.real_of(&read, at);
+            let number = self.real_of_key(&read, at);
             Term::call("cast", vec![number])
                 .with("to", "time")
                 .with("unit", "1ms")

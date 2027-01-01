@@ -206,7 +206,7 @@ impl Lowerer<'_> {
         let lower = Term::call("lower", vec![string]).with("case", self.folds());
         let lower = self.at(lower, at);
         let by = if number {
-            let real = self.real_of(&each(self), at);
+            let real = self.real_of_key(&each(self), at);
             let present = self.at(Predicate::present(real.again()), at);
             let none = self.at(Predicate::not(present), at);
             let text = self.at(Term::choose(vec![(none, lower)], None), at);
