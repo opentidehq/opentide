@@ -2,7 +2,7 @@
 //! that the engine picks: what the proof of each aggregate of a query starts from.
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_semantics::aggregate::aggregated;
+use opentide_semantics::aggregate::{aggregate, aggregated};
 use opentide_semantics::env::{Env, Scope, Site, Table as Tuples, is_order};
 use opentide_semantics::function::present;
 use opentide_semantics::meaning::World;
@@ -11,10 +11,11 @@ use opentide_semantics::value::{Record, Value, one};
 use vstd::prelude::*;
 
 use super::flows::plain;
-use super::group_told::{always_gives, gave};
+use super::group_told::{always_gives, gave, gave_at};
 use super::meaning::groups::in_this_turn;
-use crate::told::groups::are_rows;
-use crate::told::{gives, tells};
+use crate::told::groups::{are_rows, counted, is_said, lemma_aggregate};
+use crate::told::rows::within;
+use crate::told::{gives as term_gives, tells};
 
 verus! {
 
@@ -31,7 +32,7 @@ pub open spec fn reads(
     &&& m.order is None
     &&& m.of is None ==> m.agg is Count
     &&& m.of matches Some(x) ==> forall|here: Scope|
-        plain(here) && good(here.row) ==> #[trigger] gives(w, x, here, value(here.row))
+        plain(here) && good(here.row) ==> #[trigger] term_gives(w, x, here, value(here.row))
     &&& match m.condition {
         Some(c) => forall|here: Scope|
             plain(here) && good(here.row) ==> #[trigger] tells(w, c, here, only(here.row)),
@@ -79,9 +80,28 @@ pub open spec fn says_of(e: Env, m: means::Aggregate, read: Seq<Value>, v: Value
             (e.estimates)(site, exact) == v))
 }
 
+/// A filter of which every number passes leaves them all.
+proof fn lemma_all_stay(of: Seq<int>, f: spec_fn(int) -> bool)
+    requires
+        forall|k: int| 0 <= k < of.len() ==> f(#[trigger] of[k]),
+    ensures
+        of.filter(f) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        assert forall|k: int| 0 <= k < rest.len() implies f(#[trigger] rest[k]) by {
+            assert(rest[k] == of[k]);
+        }
+        lemma_all_stay(rest, f);
+        assert(f(of[of.len() - 1]));
+        assert(rest.push(of.last()) =~= of);
+    }
+}
+
 /// An aggregate without an order gives a value of any rows, and it is what the aggregate says of the
 /// values of those that it reads.
-#[verifier::external_body]  // TEMP
 pub proof fn lemma_gave(
     w: World,
     m: means::Aggregate,
@@ -103,6 +123,110 @@ pub proof fn lemma_gave(
                 v,
             ),
 {
+    let read = if m.of is Some {
+        Some(value)
+    } else {
+        None::<spec_fn(Record) -> Value>
+    };
+    let says = if m.condition is Some {
+        Some(only)
+    } else {
+        None::<spec_fn(Record) -> bool>
+    };
+    assert forall|members: Seq<int>, turn: Site, at: Scope|
+        are_rows(members, rows.len()) && plain(at) implies ({
+        let got = #[trigger] aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, m),
+            rows,
+            members,
+            turn,
+            at,
+        );
+        got matches Ok(v) && says_of(
+            w.env,
+            m,
+            values_read(rows, rows_read(rows, members, only), value),
+            v,
+        )
+    }) by {
+        if m.of is Some {
+            let x = m.of->Some_0;
+            assert forall|there: Scope|
+                #![trigger within(there, at)]
+                within(there, at) && good(there.row) implies term_gives(
+                w,
+                x,
+                there,
+                value(there.row),
+            ) by {
+                assert(plain(there));
+            }
+        }
+        if m.condition is Some {
+            let c = m.condition->Some_0;
+            assert forall|there: Scope|
+                #![trigger within(there, at)]
+                within(there, at) && good(there.row) implies tells(w, c, there, only(there.row)) by {
+                assert(plain(there));
+            }
+        }
+        lemma_aggregate(w, m, rows, members, turn, at, read, says, good);
+        let kept = rows_read(rows, members, only);
+        assert(counted(rows, members, says) == kept) by {
+            if says is None {
+                assert forall|k: int| 0 <= k < members.len() implies only(
+                    rows[#[trigger] members[k]].row,
+                ) by {
+                    assert(good(rows[members[k]].row));
+                }
+                lemma_all_stay(members, |i: int| only(rows[i].row));
+            } else {
+                assert(counted(rows, members, says) =~= kept);
+            }
+        }
+        let v = aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, m),
+            rows,
+            members,
+            turn,
+            at,
+        )->Ok_0;
+        let values = values_read(rows, kept, value);
+        let exact = choose|exact: Value| #[trigger]
+            is_said(w.env, m, rows, kept, read, exact) && (v == exact || (m.estimate is Some
+                && exists|site: Site| #[trigger] (w.env.estimates)(site, exact) == v));
+        let order = if m.of is None {
+            Seq::new(values.len(), |i: int| i)
+        } else {
+            choose|order: Seq<int>| #[trigger]
+                is_order(order, kept.len()) && {
+                    let every = order.map_values(|i: int| one(value(rows[kept[i]].row)));
+                    exact == aggregated(w.env, m, every, present(every))
+                }
+        };
+        assert(is_order(order, values.len()));
+        if m.of is Some {
+            assert(order.map_values(|i: int| one(value(rows[kept[i]].row))) =~= in_this_turn(
+                values,
+                order,
+            ));
+        }
+        assert(said_in(w.env, m, values, order, exact));
+    }
+    assert forall|members: Seq<int>, v: Value|
+        are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies says_of(
+        w.env,
+        m,
+        values_read(rows, rows_read(rows, members, only), value),
+        v,
+    ) by {
+        let (turn, at) = choose|turn: Site, at: Scope| #[trigger]
+            gave_at(w, m, rows, members, turn, at, v);
+        assert(aggregate(w.env, opentide_semantics::meaning::agg(w, m), rows, members, turn, at)
+            == Ok::<Value, opentide_semantics::env::Stop>(v));
+    }
 }
 
 } // verus!
