@@ -273,6 +273,42 @@ pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
 
 } // verus!
 
+/// `write_row`, in any case of its letters.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (fold(Case::Ascii, function@) == "write_row"@),
+)]
+fn is_write_row(function: &str) -> bool {
+    proof! { reveal_strlit("write_row"); }
+    if function.unicode_len() != 9 {
+        proof! { assert(fold(Case::Ascii, function@).len() != "write_row"@.len()); }
+        return false;
+    }
+    let is = matches!(function.get_char(0), 'w' | 'W')
+        && matches!(function.get_char(1), 'r' | 'R')
+        && matches!(function.get_char(2), 'i' | 'I')
+        && matches!(function.get_char(3), 't' | 'T')
+        && matches!(function.get_char(4), 'e' | 'E')
+        && function.get_char(5) == '_'
+        && matches!(function.get_char(6), 'r' | 'R')
+        && matches!(function.get_char(7), 'o' | 'O')
+        && matches!(function.get_char(8), 'w' | 'W');
+    proof! {
+        let folded = fold(Case::Ascii, function@);
+        assert forall|k: int| 0 <= k < 9 implies #[trigger] folded[k] == ascii_lower(function@[k]) by {}
+        assert(folded[0] == ascii_lower(function@[0]));
+        assert(folded[5] == ascii_lower(function@[5]));
+        if is {
+            assert(folded =~= "write_row"@);
+        } else if folded == "write_row"@ {
+            assert(folded[1] == 'r' && folded[2] == 'i' && folded[3] == 't' && folded[4] == 'e');
+            assert(folded[6] == 'r' && folded[7] == 'o' && folded[8] == 'w');
+        }
+    }
+    is
+}
+
 /// A literal `true` of an option, in any case of its letters.
 #[verus_verify]
 #[verus_spec(r =>
@@ -718,17 +754,32 @@ impl Lowering<'_, '_> {
 
     /// `%table.write_row(column: value)`: the rows, with the values beside them
     /// under the table's names while they are sent.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r is Export || r is Write,
+            r is Write ==> (statement.says matches Says::Part(Part { at, is: Kind::Write(call) })
+                && fold(Case::Ascii, call.function@) == "write_row"@),
+            r matches After::Write(table, set, joined) ==> (statement.says matches Says::Part(
+                Part { at, is: Kind::Write(call) },
+            ) && at == statement.at && table@ == call.table@ && joined@.len() == 0
+                && set@.len() == valued(call.args@).len() && forall|k: int|
+                0 <= k < set@.len() && (#[trigger] valued(call.args@)[k]).name is Some ==> set@[k].0@
+                    == seq!['%'] + call.table@ + seq!['.'] + valued(call.args@)[k].name->0@),
+    )]
     fn exported(&mut self, statement: &Line, ctx: Ctx) -> After {
         // A call in parentheses is no write.
         let call = match &statement.says {
             Says::Part(Part {
                 at,
                 is: Kind::Write(call),
-            }) if *at == statement.at => Some(call),
+            }) if at.start == statement.at.start && at.end == statement.at.end => Some(call),
             _ => None,
         };
-        let writes = call.is_some_and(|c| c.function.eq_ignore_ascii_case("write_row"));
+        let writes = match call {
+            Some(call) => is_write_row(call.function.as_str()),
+            None => false,
+        };
         let (Some(call), true) = (call, writes) else {
             let at = self.session.place(statement.at);
             let text = self.session.written(statement.at);
@@ -736,15 +787,42 @@ impl Lowering<'_, '_> {
             return After::Export(Boxed::new("export", Why::Unsupported, args));
         };
         let table = &call.table;
-        let set: Vec<(String, Term)> = call
-            .args
-            .iter()
-            .filter_map(|argument| Some((argument.name.as_ref(), argument.value.as_ref()?)))
-            .map(|(name, value)| {
-                let name = name.cloned().unwrap_or_else(|| self.column_name(value));
-                (format!("%{table}.{name}"), self.value(value, ctx, 0))
-            })
-            .collect();
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        proof! { assert(call.args@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= call.args@.len(),
+                set@.len() == valued(call.args@.take(i as int)).len(),
+                forall|k: int|
+                    0 <= k < set@.len() && (#[trigger] valued(call.args@.take(i as int))[k]).name is Some
+                        ==> set@[k].0@ == seq!['%'] + table@ + seq!['.'] + valued(
+                        call.args@.take(i as int),
+                    )[k].name->0@,
+            decreases call.args@.len() - i,
+        ))]
+        while i < call.args.len() {
+            let argument = &call.args[i];
+            proof! {
+                assert(call.args@.take(i + 1).drop_last() =~= call.args@.take(i as int));
+                assert(call.args@.take(i + 1).last() == *argument);
+            }
+            i += 1;
+            let Some(value) = argument.value.as_ref() else {
+                continue;
+            };
+            let name = match &argument.name {
+                Some(name) => name.clone(),
+                None => self.column_name(value),
+            };
+            proof! { reveal_strlit("%"); reveal_strlit("."); }
+            let mut column = String::from_str("%");
+            column.push_str(table.as_str());
+            column.push_str(".");
+            column.push_str(name.as_str());
+            set.push((column, self.value(value, ctx, 0)));
+        }
+        proof! { assert(call.args@.take(i as int) =~= call.args@); }
         After::Write(table.clone(), set, Vec::new())
     }
 }
@@ -1423,6 +1501,19 @@ fn another_owns<'a>(
 }
 
 verus! {
+
+/// The arguments that have a value, in order.
+pub(super) open spec fn valued(of: Seq<opentide_yaral::reading::Argument>) -> Seq<opentide_yaral::reading::Argument>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else if of.last().value is Some {
+        valued(of.drop_last()).push(of.last())
+    } else {
+        valued(of.drop_last())
+    }
+}
 
 /// How many of the settings of `options` are neither of the two that the page has.
 pub(super) open spec fn unknown_options(of: Seq<Setting>) -> int
