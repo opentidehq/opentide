@@ -69,8 +69,8 @@ use super::spelled::{all_said, said};
 use super::spelled::{walked, written_as};
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    is_over, is_step, keep_members, listed_names, map_members, names_of, set_members, texts_of,
-    write_members,
+    back_set, beside_set, is_over, is_step, is_written_beside, keep_members, listed_names,
+    map_members, names_of, put_aside, set_members, texts_of, write_members,
 };
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
@@ -224,8 +224,10 @@ fn names_in(set: &[(String, Term)]) -> Vec<String> {
 
 /// The rows of `plan`, sent to a table that they were joined with: its columns that the
 /// join made are put aside while the rows are sent, and are there again after it.
-// unproved(pending #5246)
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        is_written_beside(r.formal(), plan.formal(), table@, set@, texts_of(joined@)),
+)]
 fn written_beside(
     plan: Plan,
     table: &str,
@@ -233,20 +235,129 @@ fn written_beside(
     joined: &[String],
     at: ByteSpan,
 ) -> Plan {
-    let field = |name: &str| Term::field(name, None).at(at, &[]);
-    let aside = |name: &str| format!("$joined.{name}");
-    let mut names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
-    names.retain(|name| !joined.contains(name));
-    names.extend(joined.iter().map(|name| aside(name)));
-    set.extend(joined.iter().map(|name| (aside(name), field(name))));
-    let plan = plan.map(set).at(at, &[]).write(table).at(at, &[]);
-    let back = joined
-        .iter()
-        .map(|name| (name.clone(), field(&aside(name))));
-    plan.map(back.collect())
-        .at(at, &[])
-        .without(names)
-        .at(at, &[])
+    proof_decl! { let ghost all = set@; }
+    proof_decl! { let ghost kept = |name: Text| !texts_of(joined@).contains(name); }
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(names_of(all).take(0).filter(kept) =~= Seq::<Text>::empty());
+        assert(texts_of(names@) =~= Seq::<Text>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            set@ == all,
+            kept == (|name: Text| !texts_of(joined@).contains(name)),
+            texts_of(names@) == names_of(all).take(i as int).filter(kept),
+        decreases set@.len() - i,
+    ))]
+    while i < set.len() {
+        let name = &set[i].0;
+        let there = has_name(joined, name.as_str());
+        proof_decl! { let ghost before = names@; }
+        proof! {
+            reveal(Seq::filter);
+            assert(there == texts_of(joined@).contains(name@)) by {
+                if there {
+                    let k = choose|k: int| 0 <= k < joined@.len() && (#[trigger] joined@[k])@ == name@;
+                    assert(texts_of(joined@)[k] == name@);
+                }
+                if texts_of(joined@).contains(name@) {
+                    let k = texts_of(joined@).index_of(name@);
+                    assert(joined@[k]@ == name@);
+                }
+            }
+            assert(names_of(all).take(i + 1).drop_last() =~= names_of(all).take(i as int));
+            assert(names_of(all).take(i + 1).last() == name@);
+        }
+        if !there {
+            names.push(name.clone());
+            proof! {
+                assert(texts_of(names@) =~= texts_of(before).push(name@));
+                assert(texts_of(names@) =~= names_of(all).take(i + 1).filter(kept));
+            }
+        } else {
+            proof! { assert(names_of(all).take(i + 1).filter(kept) == names_of(all).take(i as int).filter(kept)); }
+        }
+        i += 1;
+    }
+    proof! { assert(names_of(all).take(i as int) =~= names_of(all)); }
+    proof_decl! { let ghost stay = names_of(all).filter(kept); }
+    let mut back: Vec<(String, Term)> = Vec::new();
+    let mut k = 0;
+    proof! { assert(texts_of(joined@).take(0).map_values(|n: Text| put_aside(n)) =~= Seq::<Text>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= joined@.len(),
+            set@.len() == all.len() + k,
+            set@.take(all.len() as int) == all,
+            forall|m: int| 0 <= m < k ==> (#[trigger] set@[all.len() + m]).0@ == put_aside(joined@[m]@)
+                && reads(set@[all.len() + m].1, means::Term::Field(joined@[m]@, None)),
+            back@.len() == k,
+            forall|m: int| 0 <= m < k ==> (#[trigger] back@[m]).0@ == joined@[m]@ && reads(
+                back@[m].1,
+                means::Term::Field(put_aside(joined@[m]@), None),
+            ),
+            texts_of(names@) == stay + texts_of(joined@).take(k as int).map_values(|n: Text| put_aside(n)),
+        decreases joined@.len() - k,
+    ))]
+    while k < joined.len() {
+        let name = joined[k].as_str();
+        proof! { reveal_strlit("$joined."); }
+        let mut aside = String::from_str("$joined.");
+        aside.push_str(name);
+        proof_decl! { let ghost (before_set, before_names, before_back) = (set@, names@, back@); }
+        let made = Term::field(name, None);
+        let read = made.again().at(at, &[]);
+        proof! { lemma_placed(read, made, means::Term::Field(name@, None)); }
+        set.push((aside.clone(), read));
+        let made = Term::field(aside.as_str(), None);
+        let again = made.again().at(at, &[]);
+        proof! { lemma_placed(again, made, means::Term::Field(aside@, None)); }
+        back.push((joined[k].clone(), again));
+        names.push(aside);
+        proof! {
+            assert(set@.take(all.len() as int) =~= before_set.take(all.len() as int));
+            assert forall|m: int| 0 <= m < k + 1 implies (#[trigger] set@[all.len() + m]).0@ == put_aside(joined@[m]@)
+                && reads(set@[all.len() + m].1, means::Term::Field(joined@[m]@, None)) by {
+                if m < k {
+                    assert(set@[all.len() + m] == before_set[all.len() + m]);
+                }
+            }
+            assert forall|m: int| 0 <= m < k + 1 implies (#[trigger] back@[m]).0@ == joined@[m]@ && reads(
+                back@[m].1,
+                means::Term::Field(put_aside(joined@[m]@), None),
+            ) by {
+                if m < k {
+                    assert(back@[m] == before_back[m]);
+                }
+            }
+            assert(texts_of(names@) =~= texts_of(before_names).push(put_aside(joined@[k as int]@)));
+            assert(texts_of(joined@).take(k + 1).map_values(|n: Text| put_aside(n))
+                =~= texts_of(joined@).take(k as int).map_values(|n: Text| put_aside(n)).push(put_aside(joined@[k as int]@)));
+        }
+        k += 1;
+    }
+    proof! { assert(texts_of(joined@).take(k as int) =~= texts_of(joined@)); }
+    proof_decl! { let ghost (wide, returned) = (set@, back@); }
+    let sets = plan.map(set).at(at, &[]);
+    proof_decl! { let ghost sets_json = sets.formal(); }
+    let sent = sets.write(table).at(at, &[]);
+    proof_decl! { let ghost sent_json = sent.formal(); }
+    let held = sent.map(back).at(at, &[]);
+    proof_decl! { let ghost held_json = held.formal(); }
+    proof_decl! { let ghost gone = texts_of(names@); }
+    let r = without(held, names, at);
+    proof! {
+        assert(is_step(sets_json, "map"@, set_members(plan.formal(), wide)));
+        assert(is_step(sent_json, "write"@, write_members(sets_json, table@)));
+        assert(is_step(held_json, "map"@, set_members(sent_json, returned)));
+        assert(is_step(r.formal(), "map"@, map_members(held_json, Seq::empty(), "drop"@, gone)));
+        assert(beside_set(wide, all, texts_of(joined@)));
+        assert(back_set(returned, texts_of(joined@)));
+    }
+    r
 }
 
 verus! {
