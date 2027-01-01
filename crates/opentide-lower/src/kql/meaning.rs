@@ -475,7 +475,10 @@ pub(super) open spec fn call_type(q: Asked, e: Expr) -> Type
                 ),
                 _ => Type::Unknown,
             },
-            None => {
+            // Of a group, the type that the aggregate gives: `count() * 2` is a `long`.
+            None => if q.group is Some && tables::grouped::is_aggregate(c.name@) {
+                tables::grouped::aggregate_type(c.name@, tables::grouped::first_type(q, e))
+            } else {
                 calls::builtin_type(
                     q.rows,
                     c.name@,

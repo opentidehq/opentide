@@ -29,7 +29,7 @@ use crate::told::rows::{lemma_key_chain, lemma_key_turn, lemma_placed_slot, slot
 verus! {
 
 /// How two values stand.
-pub(super) open spec fn stand() -> spec_fn(Value, Value) -> Order {
+pub(crate) open spec fn stand() -> spec_fn(Value, Value) -> Order {
     |a: Value, b: Value| keys(key(a), key(b))
 }
 
@@ -131,8 +131,17 @@ proof fn lemma_sorted_values(items: Seq<Value>)
     }
 }
 
+/// Sorting keeps how many there are.
+pub(crate) proof fn lemma_sorted_len(items: Seq<Value>)
+    ensures
+        sorted(items, |a: Value, b: Value| keys(key(a), key(b))).len() == items.len(),
+{
+    lemma_sorted_values(items);
+    assert((|a: Value, b: Value| keys(key(a), key(b))) =~= stand());
+}
+
 /// Values that are one where they stand alike have one order, however they stood.
-proof fn lemma_sorted_turned(xs: Seq<Value>, ys: Seq<Value>)
+pub(crate) proof fn lemma_sorted_turned(xs: Seq<Value>, ys: Seq<Value>)
     requires
         xs.to_multiset() == ys.to_multiset(),
         are_apart(xs),

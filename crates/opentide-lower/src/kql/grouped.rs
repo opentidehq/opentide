@@ -30,7 +30,7 @@ use super::frame::{asked, covered, goes_on, had_room, holds, known, walks_terms,
 use super::meaning::tables::grouped::{
     aggregate_names, aggregate_type, aggregate_types, aggregates_of, boxed_aggregate, first_name,
     first_type, gives_several, is_aggregate, is_bare, key_types, keyed_plainly, keys_of, member,
-    of_group, one_name, percent_name, result_prefix, stop_of, summaries, summarized,
+    of_group, of_members, one_name, percent_name, result_prefix, stop_of, summaries, summarized,
     summary_columns, summary_names, types_given, with_types,
 };
 use super::meaning::tables::named::{argument_name, first_names, name_by};
@@ -76,8 +76,8 @@ use ended::*;
 pub(in crate::kql) use ended::{
     Tail, ends_one, ends_so, lemma_ends_with, lemma_ends_without, rest_made,
 };
-pub(in crate::kql) use given::lemma_said_of;
 use given::*;
+pub(in crate::kql) use given::{gives_of, lemma_said_of};
 pub(in crate::kql) use rows::{
     as_fates, keys_one, lemma_aggregate_at, lemma_grouping, lemma_members, may_say, members_of,
 };
@@ -551,6 +551,29 @@ pub(in crate::kql) proof fn lemma_said_is_bare(e: Expr)
     if let Says::Call(c) = e.says {
         let (which, tests) = which_of(c.name@)->0;
         lemma_by_name(c, which, tests);
+    }
+}
+
+/// What is said of a covered aggregate by what it asks, an expression around aggregates may
+/// read of it at any row.
+pub(in crate::kql) proof fn lemma_ask_within(
+    q: Asked,
+    t: Tabled,
+    rows: Seq<Record>,
+    e: Expr,
+    v: Value,
+)
+    requires
+        said(e) is Some,
+        summed::ask_says(q, t, rows, said(e)->0, v),
+    ensures
+        forall|r: Record| value(#[trigger] of_members(q, t, rows, r), e)(Ok::<Value, Stop>(v)),
+{
+    given::lemma_asked_gives(q, t, e, rows, v);
+    lemma_said_is_bare(e);
+    assert forall|r: Record|
+        value(#[trigger] of_members(q, t, rows, r), e)(Ok::<Value, Stop>(v)) by {
+        super::around::lemma_bare_within(q, t, rows, r, e, Ok::<Value, Stop>(v));
     }
 }
 

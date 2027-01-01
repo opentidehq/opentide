@@ -15,12 +15,134 @@ use super::meaning::tables::grouped::{
     stop_of, test_place, tests_at, values_at,
 };
 use super::meaning::tables::rows::{any_order, in_order_of};
-use super::meaning::{Asked, Members, Tabled, call, constant, plain, test, type_of, value};
-use super::tree::{Argument, Expr, Says};
+use super::meaning::{
+    Asked, Members, Tabled, argument_type, argument_types, call, call_type, chain_type, constant,
+    constant_argument, declared, outside, own_function, plain, test, type_of, value,
+};
+use super::tree::{Argument, Expr, Function, Says};
 use super::types::Type;
+
+mod percentiles;
 
 verus! {
 
+// ------------------------------------------------------------------ its type
+/// The type of an expression, and what the query settles of it, read neither the row nor the
+/// group.
+pub(in crate::kql) proof fn lemma_type_alike(a: Asked, b: Asked, e: Expr)
+    requires
+        a == (Asked { row: a.row, group: a.group, ..b }),
+    ensures
+        type_of(a, e) == type_of(b, e),
+    decreases e, 2nat, 0nat,
+{
+    assert(outside(a) == outside(b));
+    lemma_constant_alike(a, b, e);
+    match e.says {
+        Says::Chain(first, rest) => {
+            lemma_chain_alike(a, b, e, rest@.len());
+        },
+        Says::Minus(x) | Says::Plus(x) => {
+            lemma_type_alike(a, b, *x);
+            lemma_constant_alike(a, b, *x);
+        },
+        Says::Call(c) => {
+            assert(type_of(a, e) == call_type(a, e));
+            assert(type_of(b, e) == call_type(b, e));
+            match own_function(c) {
+                Some(f) => {
+                    lemma_declared_alike(a, b, f, f.takes@.len());
+                },
+                None => {
+                    assert forall|i: int| 0 <= i < c.args@.len() implies #[trigger] argument_type(
+                        a,
+                        e,
+                        i,
+                    ) == argument_type(b, e, i) by {
+                        if let Argument::Of(x) = c.args@[i] {
+                            lemma_type_alike(a, b, x);
+                        }
+                    }
+                    reveal_with_fuel(argument_types, 2);
+                    assert forall|i: int| 0 <= i < c.args@.len() implies #[trigger] argument_types(
+                        a,
+                        e,
+                    )[i] == argument_types(b, e)[i] by {
+                        assert(argument_types(a, e)[i] == argument_type(a, e, i));
+                        assert(argument_types(b, e)[i] == argument_type(b, e, i));
+                    }
+                    assert(argument_types(a, e) =~= argument_types(b, e));
+                    if c.args@.len() > 0 {
+                        if let Argument::Of(x) = c.args@[0] {
+                            lemma_constant_alike(a, b, x);
+                        }
+                    }
+                    assert(constant_argument(a, c, 0) == constant_argument(b, c, 0));
+                },
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_chain_alike(a: Asked, b: Asked, e: Expr, n: nat)
+    requires
+        a == (Asked { row: a.row, group: a.group, ..b }),
+    ensures
+        chain_type(a, e, n) == chain_type(b, e, n),
+    decreases e, 1nat, n,
+{
+    if let Says::Chain(first, rest) = e.says {
+        if 0 < n <= rest@.len() {
+            lemma_chain_alike(a, b, e, (n - 1) as nat);
+            lemma_type_alike(a, b, rest@[n - 1].1);
+        } else {
+            lemma_type_alike(a, b, *first);
+        }
+    }
+}
+
+proof fn lemma_constant_alike(a: Asked, b: Asked, e: Expr)
+    requires
+        a == (Asked { row: a.row, group: a.group, ..b }),
+    ensures
+        constant(a, e) == constant(b, e),
+    decreases e,
+{
+    assert(outside(a) == outside(b));
+    if let Says::Minus(x) = e.says {
+        lemma_constant_alike(a, b, *x);
+    }
+}
+
+proof fn lemma_declared_alike(a: Asked, b: Asked, f: Function, n: nat)
+    requires
+        a.given == b.given,
+    ensures
+        declared(a, f, n) == declared(b, f, n),
+    decreases n,
+{
+    if 0 < n <= f.takes@.len() {
+        lemma_declared_alike(a, b, f, (n - 1) as nat);
+    }
+}
+
+/// An expression around aggregates has, at every row of every group, the type that it has of no
+/// rows.
+pub(in crate::kql) proof fn lemma_around_type(
+    q: Asked,
+    t: Tabled,
+    rows: Seq<Record>,
+    r: Record,
+    e: Expr,
+)
+    ensures
+        type_of(of_members(q, t, rows, r), e) == type_of(of_group(q, t, Seq::empty()), e),
+{
+    lemma_type_alike(of_members(q, t, rows, r), of_group(q, t, Seq::empty()), e);
+}
+
+// ------------------------------------------------------------------ its values
 /// What a bare aggregate may give of its group, it may give within an expression at any row.
 pub(in crate::kql) proof fn lemma_bare_within(
     q: Asked,
@@ -86,9 +208,31 @@ proof fn lemma_aggregate_go(a: Asked, b: Asked, e: Expr, f: Fate<Value>)
             let limit = limit_of(a, c);
             reveal(aggregated_of);
             let (xs, ps) = choose|xs: Seq<Fate<Value>>, ps: Seq<Fate<Truth>>| #[trigger]
-                of_each_row(n, xs, ps) && aggregated_of(a, e, n, reads, tested, limit, p, xs, ps, f);
+                of_each_row(n, xs, ps) && aggregated_of(
+                    a,
+                    e,
+                    n,
+                    reads,
+                    tested,
+                    limit,
+                    p,
+                    xs,
+                    ps,
+                    f,
+                );
             lemma_same_outcomes(a, b, e, n, reads, tested, limit, p, xs, ps, f);
-            assert(of_each_row(n, xs, ps) && aggregated_of(b, e, n, reads, tested, limit, p, xs, ps, f));
+            assert(of_each_row(n, xs, ps) && aggregated_of(
+                b,
+                e,
+                n,
+                reads,
+                tested,
+                limit,
+                p,
+                xs,
+                ps,
+                f,
+            ));
         }
     }
 }
@@ -224,7 +368,8 @@ proof fn lemma_same_tests_go(a: Asked, b: Asked, e: Expr, k: int, ps: Seq<Fate<T
         assert(0 <= k < c.args@.len());
         assert(c.args@[k] is Of || rows.len() == 0);
         if let Argument::Of(x) = c.args@[k] {
-            assert(forall|i: int| 0 <= i < rows.len() ==> test(member(b, rows[i]), x)(#[trigger] ps[i]));
+            assert(forall|i: int|
+                0 <= i < rows.len() ==> test(member(b, rows[i]), x)(#[trigger] ps[i]));
             assert(tests_at(b, e, k, ps));
         } else {
             assert(tests_at(b, e, k, ps));
