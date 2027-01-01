@@ -55,6 +55,8 @@ mod entire;
 mod event_row;
 #[cfg(verus_keep_ghost)]
 mod event_rows;
+#[cfg(verus_keep_ghost)]
+mod example;
 mod exists;
 mod expr;
 #[cfg(verus_keep_ghost)]

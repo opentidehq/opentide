@@ -13,7 +13,8 @@
 //!
 //! What is proved ([`lemma_rule_asked`]): its events are required and its only ones, no call of
 //! `group` is in it, its lines of `events` are ordinary, `match` lists one thing, and the lines of
-//! `outcome` and `condition` are of the kinds that are proved; so what `tied::lemma_query_made`
+//! `outcome` and `condition` are of the kinds that are proved, its one aggregate is the whole of a
+//! line, and it asks for an event; so what `tied::lemma_query_made`
 //! and `entire::lemma_query_windows` ask of a query holds of it. What they ask of the events, and
 //! of the lowering where its code is not proved, is no part of it.
 //!
@@ -23,13 +24,17 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::aggs_read::has_function;
+use super::allowed::aggregates_alone;
 use super::conditions::lines_covered;
+use super::exists::{asks_an_event, denies_none, is_an_event, is_outcome};
 use super::expr::{covered, covered_truth, plain_literal};
 use super::fits::input_of;
-use super::lines::{are_lines, assigned};
+use super::group_row::in_turn;
+use super::lines::{are_lines, assigned, is_bare};
 use super::meaning::stages::conditions::{forces, may_lack, required};
 use super::meaning::stages::copies::{group_calls, groups_read};
 use super::meaning::stages::groups::window_of;
+use super::meaning::stages::outcomes::{aggregates, calls_of};
 use super::meaning::stages::reads::{
     Use, all_uses, crossed, match_by, once, parts_of, reading_parts, uses, uses_list, variables,
 };
@@ -504,6 +509,45 @@ proof fn lemma_rule_covered(
     assert(covered_truth(all, 0));
 }
 
+/// It holds of no window without events, and its one aggregate is the whole of a line.
+#[verifier::spinoff_prover]
+proof fn lemma_rule_denies(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        // `$e1` is not the name of the line of `outcome`.
+        a.of@ != "n"@,
+    ensures
+        denies_none(query),
+        aggregates_alone(query),
+        in_turn(query.outcome@, 1),
+{
+    let all = said(query.condition@[0]);
+    if let Kind::And(of) = all.is {
+        assert(!is_outcome(query, a.of@));
+        assert(is_an_event(query, of@[0]));
+        assert(asks_an_event(query, query.condition@[0]));
+    }
+    let line = query.outcome@[0];
+    let part = said(line);
+    let count = part_in(line);
+    if let (Kind::Compare(left, _, right, _), Kind::Call(call)) = (part.is, count.is) {
+        assert(is_bare(count));
+        assert(aggregates(*left) =~= Seq::empty());
+        assert(aggregates(*right) == seq![(count.at, call)]);
+        assert(aggregates(part) =~= seq![(count.at, call)]);
+        let parts = parts_of(query.outcome@);
+        assert(parts =~= seq![part]) by {
+            reveal_with_fuel(parts_of, 2);
+        }
+        let calls = parts.map_values(|p: Part| aggregates(p));
+        assert(calls.drop_first() =~= Seq::empty());
+        assert(calls.flatten() =~= aggregates(part)) by {
+            assert(calls.flatten() == calls[0] + calls.drop_first().flatten());
+        }
+        assert(calls_of(query) == calls.flatten());
+    }
+}
+
 /// The rule meets what the theorems ask of a query.
 pub(super) proof fn lemma_rule_asked(
     l: Lowering,
@@ -521,6 +565,7 @@ pub(super) proof fn lemma_rule_asked(
         input_of(l, b.of@) matches Some(n) && 0 <= n <= usize::MAX,
         input_of(l, ip) is None,
         !l.outcomes.has(ip),
+        a.of@ != "n"@,
         has_function(l, "count"@),
     ensures
         may_lack(query) == Set::<Text>::empty(),
@@ -533,7 +578,11 @@ pub(super) proof fn lemma_rule_asked(
         ends_there(query),
         are_lines(l, query.outcome@, true),
         lines_covered(query.condition@),
+        denies_none(query),
+        aggregates_alone(query),
+        in_turn(query.outcome@, 1),
 {
+    lemma_rule_denies(query, a, b, login, id, ip);
     super::stood::lemma_ordinary(l, query, a, b, line_at(query, 2), ip);
     assert(compared(line_at(query, 2)) == Some(login));
     assert forall|i: int| #[trigger] is_test(query, i) implies compared(line_at(query, i)) == Some(
