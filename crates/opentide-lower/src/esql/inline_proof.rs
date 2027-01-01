@@ -6,11 +6,12 @@
 //!
 //! Verus: pending #5242
 use opentide_esql::reading::Stats;
-use opentide_semantics::env::{Env, Site, Table, Tuple};
+use opentide_semantics::env::{Env, Site, Table, Tuple, is_order};
 use opentide_semantics::json::Json;
-use opentide_semantics::keys::Group;
+use opentide_semantics::keys::{Group, as_keys};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Value, one, over};
+use opentide_semantics::function::present;
+use opentide_semantics::value::{Record, Value, listed, one, over};
 use vstd::prelude::*;
 
 use super::expr::Lower;
@@ -19,7 +20,7 @@ use super::meaning::Columns;
 use super::staged::How;
 use super::stages::{
     Flow, Told, field_is, group_values, inline_command, key_columns, keyed_row, on, put_all,
-    stats_groups, titles,
+    stats_groups, titles, in_any_order, of_its_groups, read_values, reordered, shaped,
 };
 use super::stats_over_proof::reads_alike;
 use super::stats_proof::{
@@ -30,7 +31,8 @@ use super::stats_whole::wide::is_of_field;
 use super::stats_whole::{covers_stats, quiet_keys};
 use crate::told::groups::each::beside::{is_beside, is_of_groups};
 use crate::told::groups::each::is_told;
-use crate::told::groups::{counted, is_grouped, keys_by};
+use crate::told::groups::{counted, has_key, is_grouped, keys_by};
+use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
 
 verus! {
@@ -203,6 +205,132 @@ pub(super) proof fn lemma_window_row(
         lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
     }
     (g, said)
+}
+
+/// A value read as one is no list of one.
+proof fn lemma_one_no_single(v: Value)
+    ensures
+        one(v) matches Value::List(items) ==> items.len() != 1,
+    decreases v,
+{
+    if v is List && v->List_0.len() == 1 {
+        lemma_one_no_single(v->List_0[0]);
+    }
+}
+
+/// Of the numbers below `n`, those that only `g` is among.
+proof fn lemma_only(n: nat, has: spec_fn(int) -> bool, g: int)
+    requires
+        forall|h: int| 0 <= h < n ==> (#[trigger] has(h) <==> h == g),
+    ensures
+        Seq::new(n, |h: int| h).filter(has) == if 0 <= g < n {
+            seq![g]
+        } else {
+            Seq::<int>::empty()
+        },
+    decreases n,
+{
+    reveal_with_fuel(Seq::filter, 1);
+    let all = Seq::new(n, |h: int| h);
+    if n > 0 {
+        assert(all.drop_last() =~= Seq::new((n - 1) as nat, |h: int| h));
+        assert(has(n - 1) <==> n - 1 == g);
+        lemma_only((n - 1) as nat, has, g);
+        assert(all.filter(has) =~= if 0 <= g < n {
+            seq![g]
+        } else {
+            Seq::<int>::empty()
+        });
+    } else {
+        assert(all.filter(has) =~= Seq::<int>::empty());
+    }
+}
+
+/// Values of which none is missing are all present.
+proof fn lemma_all_present(of: Seq<Value>)
+    requires
+        forall|n: int| 0 <= n < of.len() ==> !(#[trigger] of[n] is Missing),
+    ensures
+        present(of) == of,
+    decreases of.len(),
+{
+    reveal_with_fuel(Seq::filter, 1);
+    if of.len() > 0 {
+        let less = of.drop_last();
+        assert forall|n: int| 0 <= n < less.len() implies !(#[trigger] less[n] is Missing) by {
+            assert(less[n] == of[n]);
+        }
+        lemma_all_present(less);
+        assert(present(of) =~= of);
+    } else {
+        assert(present(of) =~= of);
+    }
+}
+
+/// A row of the window is in one group only, so what its groups give under a field is what
+/// that group gives, read as one value.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_in_one_group(
+    rows: Table,
+    e: Env,
+    partition: means::Keyed,
+    values: spec_fn(Record) -> Seq<Value>,
+    groups: Seq<Group>,
+    said: Seq<Seq<Value>>,
+    i: int,
+    g: int,
+    k: int,
+)
+    requires
+        partition.list == means::Choice::Set(ListKey::Whole),
+        is_grouped(rows, keys_by(e, partition, values), groups),
+        0 <= i < rows.len(),
+        0 <= g < groups.len(),
+        groups[g].rows.contains(i),
+        one(said[g][k]) != Value::List(Seq::empty()),
+        one(said[g][k]) matches Value::List(items) ==> forall|n: int|
+            0 <= n < items.len() ==> !(#[trigger] items[n] is Missing),
+    ensures
+        forall|h: int| 0 <= h < groups.len() && (#[trigger] groups[h]).rows.contains(i) ==> h == g,
+        in_any_order(of_its_groups(groups, said, i, k), one(said[g][k])),
+{
+    let keys = keys_by(e, partition, values);
+    let row = rows[i].row;
+    lemma_whole_ways(ListKey::Whole, values(row));
+    lemma_one_key(ones(values(row)));
+    assert(keys(row).len() == 1);
+    assert forall|h: int| 0 <= h < groups.len() && (#[trigger] groups[h]).rows.contains(
+        i,
+    ) implies h == g by {
+        assert(has_key(keys(row), groups[h].values));
+        assert(has_key(keys(row), groups[g].values));
+        assert(as_keys(groups[h].values) == as_keys(groups[g].values));
+    }
+    let has = |h: int| groups[h].rows.contains(i);
+    lemma_only(groups.len(), has, g);
+    let mine = Seq::new(groups.len(), |h: int| h).filter(has).map_values(|h: int| said[h][k]);
+    assert(mine =~= seq![said[g][k]]);
+    let v = one(said[g][k]);
+    let read = read_values(mine);
+    assert(mine.drop_last() =~= Seq::<Value>::empty());
+    assert(read_values(Seq::<Value>::empty()) =~= Seq::<Value>::empty()) by {
+        reveal_with_fuel(read_values, 1);
+    }
+    assert(read =~= if v is Missing {
+        Seq::<Value>::empty()
+    } else {
+        listed(v)
+    }) by {
+        reveal_with_fuel(read_values, 2);
+    }
+    lemma_all_present(read);
+    assert(of_its_groups(groups, said, i, k) == read);
+    lemma_one_no_single(said[g][k]);
+    assert(shaped(read) == v);
+    let places = Seq::new(read.len(), |n: int| n);
+    assert(is_order(places, read.len()));
+    assert(read =~= places.map_values(|n: int| read[n]));
+    assert(reordered(read, read));
 }
 
 } // verus!
