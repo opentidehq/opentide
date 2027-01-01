@@ -163,6 +163,8 @@ pub mod puts;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
 #[cfg(verus_keep_ghost)]
+pub mod sieves;
+#[cfg(verus_keep_ghost)]
 pub mod sort_ends;
 #[cfg(verus_keep_ghost)]
 pub mod sort_keep;

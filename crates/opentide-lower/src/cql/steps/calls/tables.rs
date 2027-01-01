@@ -39,8 +39,8 @@ use super::super::super::stages::read::chain::{reads_chain, searched, step_means
 use super::super::super::stages::read::columns::{of_parameters, once_each};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::joins::{
-    braced, define_stage, defined_says, inner, inner_steps, piped, rows_tried, source_of, stage_tried,
-    table_include, table_rows,
+    braced, define_stage, defined_says, inner, inner_steps, piped, rows_tried, source_of,
+    stage_tried, table_include, table_rows,
 };
 use super::super::super::steps::written::{each_once, given, names_written, text_written};
 #[cfg(verus_keep_ghost)]

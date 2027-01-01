@@ -110,68 +110,6 @@ pub open spec fn outlives(s: Shape, after: Shape, a: Joining) -> bool {
                 ==> #[trigger] value_at(y, c) == value_at(x, c)) ==> (after.also)(g, y)
 }
 
-/// The join of the rows of the query with those of its subquery is the stage of `join()`.
-///
-/// Not proved: as stated it is false for a left join that includes `@timestamp`,
-/// `@ingesttimestamp` or `@id` before a stage has set the field. A row that no row was
-/// found for then has no column of that name, and the layout behind the join says that the
-/// field is one. [`lemma_joined_read`] is the same with that case left out.
-#[verifier::external_body]
-pub(in crate::cql) proof fn lemma_joined(
-    j: formal::Json,
-    j_main: formal::Json,
-    j_sub: formal::Json,
-    names: Names,
-    s: Shape,
-    after: Shape,
-    may: May,
-    t: Shape,
-    sub_may: May,
-    sub: Stage,
-    source_may: May,
-    fields: Seq<Text>,
-    include: Seq<Text>,
-    a: Joining,
-    of: Seq<(String, Term)>,
-    mains: Seq<Term>,
-    left: bool,
-)
-    requires
-        flows(j_main, names, s, may),
-        flows(j_sub, names, t, sub_may),
-        reads_sub(source_may, sub, sub_may),
-        joinable(a),
-        !a.hit,
-        forall|i: int| 0 <= i < a.inc.len() ==> can_set(s.cols, #[trigger] a.inc[i]),
-        forall|name: Text| #[trigger] include.contains(name) <==> a.inc.contains(name),
-        sets_right(names, t, a, of),
-        outlives(s, after, a),
-        fields.len() == a.by.len(),
-        forall|i: int| 0 <= i < fields.len() ==> (#[trigger] fields[i]).len() > 0,
-        mains.len() == fields.len(),
-        forall|i: int|
-            0 <= i < fields.len() ==> worth_there(
-                names,
-                s.query,
-                s.cols,
-                #[trigger] mains[i],
-                key_says(fields[i]),
-            ),
-        forall|p: means::Plan| #[trigger]
-            says_plan(j, p) ==> pair_plan(p, j_main, j_sub, a, of, mains, left),
-    ensures
-        flows(
-            j,
-            names,
-            after,
-            behind(
-                may,
-                joined(source_may, sub, fields, a.by, include, a.max, a.limit, left, false),
-            ),
-        ),
-{
-}
-
 // ---- The whole table
 /// The rows that the rows of the query give, all after one another in any order, are a
 /// flow of the events that the stage gives.
@@ -456,7 +394,7 @@ proof fn lemma_has_pair(
 /// The join of an inner or a left join, where every field that a left join includes is
 /// still read as it was from a row that no row was found for.
 #[verifier::spinoff_prover]
-pub(in crate::cql) proof fn lemma_joined_read(
+pub(in crate::cql) proof fn lemma_joined(
     j: formal::Json,
     j_main: formal::Json,
     j_sub: formal::Json,
