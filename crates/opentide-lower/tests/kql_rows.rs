@@ -523,3 +523,44 @@ fn the_mean_of_no_number_is_a_box_that_says_so() {
     let times = module("SigninLogs | summarize x = avg(TimeGenerated) by UserId");
     assert!(!times.contains("the mean of no value"), "{times}");
 }
+
+/// Each list of an `mv-expand` is read of the row as it came: a type is that of the elements,
+/// so the text of a list is not that of a text.
+#[test]
+fn an_expand_reads_every_list_before_it_types_one() {
+    let made = module(
+        "SigninLogs | mv-expand ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\")",
+    );
+    let applied = module(
+        "SigninLogs | mv-apply ConditionalAccessPolicies to typeof(string), b = split(strcat(ConditionalAccessPolicies, \"\"), \",\") on (project b)",
+    );
+    for made in [made, applied] {
+        let (_, before) = made.split_once("\"list::2\",").expect("the second list");
+        let (list, _) = before.split_once("]]").expect("the end of the list");
+        assert!(list.contains("\"box\":\"tostring\""), "{made}");
+    }
+}
+
+/// A list that the query computes has a column of its own until its elements are out. One that
+/// may be a column itself is read where it is, so that a list of one in it stays a list.
+#[test]
+fn a_computed_list_of_an_expand_leaves_no_column_behind() {
+    let split = module(r#"T | mv-expand p = split(s, ",") to typeof(string), n = split(s, " ")"#);
+    assert!(split.contains(r#""drop":["list::p","list::n"]"#), "{split}");
+    let own = module("T | mv-expand p = a");
+    assert!(!own.contains("list::"), "{own}");
+}
+
+/// Where only a limit asks for the number of each element, it is taken away again, and where the
+/// query names it, it stays.
+#[test]
+fn a_limit_of_an_expand_leaves_no_number_behind() {
+    let hidden = module("T | mv-expand a to typeof(long) limit 2");
+    assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
+    assert!(hidden.contains("\"drop\":[\"index::1\"]"), "{hidden}");
+    let named = module("T | mv-expand with_itemindex=i a limit 2");
+    assert!(named.contains("\"index\":\"i\""), "{named}");
+    assert!(!named.contains("index::1"), "{named}");
+    let all = module("T | mv-expand a");
+    assert!(!all.contains("index::1"), "{all}");
+}
