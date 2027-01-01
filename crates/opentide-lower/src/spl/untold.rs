@@ -201,7 +201,10 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
         }
     }
     let mut arrival_listed = false;
-    for stage in &of.stages[1..] {
+    for (i, stage) in of.stages.iter().enumerate().skip(1) {
+        if stage.name == "chart" && super::charted::is_order_read(&of, i) {
+            all.push("a `chart` whose order is read".to_owned());
+        }
         if !runs_at(kind, stage) {
             all.push(format!("an order that is not known: {}", stage.name));
         }
