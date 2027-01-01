@@ -666,9 +666,91 @@ proof fn lemma_group_best(
     }
 }
 
+/// The sets that the picked rows come from are the groups of the rows in, where the window's rows
+/// are those rows by another order and fall into the same groups.
+#[verifier::spinoff_prover]
+proof fn lemma_homes_group(
+    t: Tabled,
+    all: Seq<Record>,
+    mid: Seq<Record>,
+    few: Seq<Text>,
+    members: Seq<Seq<int>>,
+    which: Seq<int>,
+    heaps: Seq<Seq<int>>,
+    chosen: Seq<int>,
+    homes: Seq<int>,
+)
+    requires
+        groups_rows(t, all, few, members),
+        groups_rows(t, mid, few, heaps),
+        which.len() == all.len(),
+        mid.len() == all.len(),
+        forall|i: int| 0 <= i < all.len() ==> #[trigger] which.contains(i),
+        forall|k: int|
+            #![trigger which[k]]
+            #![trigger mid[k]]
+            0 <= k < mid.len() ==> 0 <= which[k] < all.len() && cells_of(t, mid[k], few)
+                == cells_of(t, all[which[k]], few),
+        chosen.len() == heaps.len(),
+        homes.len() == chosen.len(),
+        forall|g: int| 0 <= g < chosen.len() ==> 0 <= #[trigger] chosen[g] < mid.len(),
+        forall|g: int|
+            0 <= g < homes.len() ==> 0 <= #[trigger] homes[g] < members.len()
+                && members[homes[g]].contains(which[chosen[g]]) && heaps[g].contains(chosen[g]),
+    ensures
+        groups_rows(t, all, few, Seq::new(homes.len(), |g: int| members[homes[g]])),
+{
+    let picks = Seq::new(chosen.len(), |g: int| which[chosen[g]]);
+    let sets = Seq::new(homes.len(), |g: int| members[homes[g]]);
+    assert forall|g: int| 0 <= g < chosen.len() implies {
+        &&& (#[trigger] sets[g]).len() > 0
+        &&& sets[g].contains(picks[g])
+        &&& 0 <= picks[g] < all.len()
+    } by {
+        assert(0 <= homes[g] < members.len());
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+    }
+    assert forall|g: int, k: int| 0 <= g < sets.len() && 0 <= k < sets[g].len() implies 0
+        <= #[trigger] sets[g][k] < all.len() by {
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+    }
+    assert forall|g: int, k: int, m: int|
+        0 <= g < sets.len() && 0 <= k < m < sets[g].len() implies #[trigger] sets[g][k]
+        < #[trigger] sets[g][m] && is_one_group(t, all[sets[g][k]], all[sets[g][m]], few) by {
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+    }
+    assert forall|g: int, h: int| 0 <= g < h < sets.len() implies !is_one_group(
+        t,
+        all[(#[trigger] sets[g])[0]],
+        all[(#[trigger] sets[h])[0]],
+        few,
+    ) by {
+        assert(0 <= homes[g] < members.len() && 0 <= which[chosen[g]] < all.len());
+        assert(0 <= homes[h] < members.len() && 0 <= which[chosen[h]] < all.len());
+        lemma_in_one(t, all, few, members, homes[g], sets[g][0], picks[g]);
+        lemma_in_one(t, all, few, members, homes[h], sets[h][0], picks[h]);
+        if is_one_group(t, mid[chosen[g]], mid[chosen[h]], few) {
+            lemma_same_set(t, mid, few, heaps, g, h, chosen[g], chosen[h]);
+        }
+    }
+    assert forall|i: int| 0 <= i < all.len() implies #[trigger] in_a_group(sets, i) by {
+        assert(which.contains(i));
+        let k = choose|k: int| 0 <= k < which.len() && which[k] == i;
+        assert(in_a_group(heaps, k));
+        let g = choose|g: int| 0 <= g < heaps.len() && (#[trigger] heaps[g]).contains(k);
+        assert(0 <= homes[g] < members.len());
+        lemma_in_one(t, mid, few, heaps, g, k, chosen[g]);
+        assert(0 <= which[chosen[g]] < all.len());
+        assert(in_a_group(members, i));
+        let a = choose|a: int| 0 <= a < members.len() && (#[trigger] members[a]).contains(i);
+        assert(0 <= which[k] < all.len());
+        lemma_same_set(t, all, few, members, a, homes[g], i, picks[g]);
+        assert(sets[g].contains(i));
+    }
+}
+
 /// (K) The groups and picks over the window's rows are groups and picks over the rows in.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
 proof fn lemma_beside_groups(
     q: Asked,
     t: Tabled,
@@ -758,51 +840,22 @@ proof fn lemma_beside_groups(
     let picks = Seq::new(chosen.len(), |g: int| which[chosen[g]]);
     let sets = Seq::new(chosen.len(), |g: int| members[wit(chosen[g]).0]);
     let vals = Seq::new(chosen.len(), |g: int| wit(chosen[g]).1);
+    let homes = Seq::new(chosen.len(), |g: int| wit(chosen[g]).0);
     assert forall|g: int| 0 <= g < chosen.len() implies {
-        &&& (#[trigger] sets[g]).len() > 0
-        &&& sets[g].contains(picks[g])
-        &&& 0 <= picks[g] < all.len()
+        &&& 0 <= #[trigger] homes[g] < members.len()
+        &&& members[homes[g]].contains(which[chosen[g]])
         &&& heaps[g].contains(chosen[g])
     } by {
         assert(0 <= chosen[g] < mid.len());
         assert(0 <= which[chosen[g]] < all.len());
         assert(is_best(t, mid, heaps[g], chosen[g], greatest_of(pick), x_of(by, shown)));
     }
-    assert forall|g: int, k: int| 0 <= g < sets.len() && 0 <= k < sets[g].len() implies 0
-        <= #[trigger] sets[g][k] < all.len() by {
+    lemma_homes_group(t, all, mid, few, members, which, heaps, chosen, homes);
+    assert(sets =~= Seq::new(homes.len(), |g: int| members[homes[g]]));
+    assert forall|g: int| 0 <= g < chosen.len() implies (#[trigger] sets[g]).contains(picks[g]) && 0
+        <= picks[g] < all.len() by {
+        assert(0 <= homes[g] < members.len());
         assert(0 <= which[chosen[g]] < all.len());
-    }
-    assert forall|g: int, k: int, m: int|
-        0 <= g < sets.len() && 0 <= k < m < sets[g].len() implies #[trigger] sets[g][k]
-        < #[trigger] sets[g][m] && is_one_group(t, all[sets[g][k]], all[sets[g][m]], few) by {
-        assert(0 <= which[chosen[g]] < all.len());
-    }
-    assert forall|g: int, h: int| 0 <= g < h < sets.len() implies !is_one_group(
-        t,
-        all[(#[trigger] sets[g])[0]],
-        all[(#[trigger] sets[h])[0]],
-        few,
-    ) by {
-        assert(0 <= which[chosen[g]] < all.len());
-        assert(0 <= which[chosen[h]] < all.len());
-        lemma_in_one(t, all, few, members, wit(chosen[g]).0, sets[g][0], picks[g]);
-        lemma_in_one(t, all, few, members, wit(chosen[h]).0, sets[h][0], picks[h]);
-        if is_one_group(t, mid[chosen[g]], mid[chosen[h]], few) {
-            lemma_same_set(t, mid, few, heaps, g, h, chosen[g], chosen[h]);
-        }
-    }
-    assert forall|i: int| 0 <= i < all.len() implies #[trigger] in_a_group(sets, i) by {
-        assert(which.contains(i));
-        let k = choose|k: int| 0 <= k < which.len() && which[k] == i;
-        assert(in_a_group(heaps, k));
-        let g = choose|g: int| 0 <= g < heaps.len() && (#[trigger] heaps[g]).contains(k);
-        lemma_in_one(t, mid, few, heaps, g, k, chosen[g]);
-        assert(0 <= which[chosen[g]] < all.len());
-        assert(in_a_group(members, i));
-        let a = choose|a: int| 0 <= a < members.len() && (#[trigger] members[a]).contains(i);
-        assert(0 <= which[k] < all.len());
-        lemma_same_set(t, all, few, members, a, wit(chosen[g]).0, i, picks[g]);
-        assert(sets[g].contains(i));
     }
     assert(groups_rows(t, all, few, sets));
     assert forall|g: int| 0 <= g < sets.len() implies is_best(
