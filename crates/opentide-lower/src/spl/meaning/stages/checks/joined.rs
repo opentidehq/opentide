@@ -633,7 +633,7 @@ pub(in crate::spl) proof fn check_joined_stops(s: Searched, of: plain::Stage, be
             false,
             before,
         ),
-        (of.does matches plain::Does::Join(Some(p), _) && super::super::pipeline_stops(s, p))
+        (of.does matches plain::Does::Join(Some(p), ..) && super::super::pipeline_stops(s, p))
             ==> stops(s, of, false, before),
         of.does is Writes && of.name@ == "sendemail"@ ==> stops(s, of, false, before),
 {

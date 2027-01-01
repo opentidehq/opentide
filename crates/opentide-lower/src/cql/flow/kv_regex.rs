@@ -60,8 +60,7 @@ pub open spec fn fits(k: Classes) -> bool {
     &&& forall|c: char| #[trigger] taken(k.single, c) == (c == '\'')
     &&& forall|c: char| #[trigger] taken(k.not_double, c) == (c != '"')
     &&& forall|c: char| #[trigger] taken(k.not_single, c) == (c != '\'')
-    &&& forall|c: char|
-        kv_bare(c, '=') && !other_space(c) && c != '<' && c != '>' ==> #[trigger] taken(k.plain, c)
+    &&& forall|c: char| kv_bare(c, '=') && !other_space(c) ==> #[trigger] taken(k.plain, c)
     &&& !taken(k.plain, ' ') && !taken(k.plain, ',') && !taken(k.plain, '=')
     &&& !taken(k.plain, '"') && !taken(k.plain, '\'')
     &&& forall|c: char| #[trigger] taken(k.equals, c) == (c == '=')
@@ -131,13 +130,6 @@ pub open spec fn value(k: Classes, last: Place, once: bool) -> Tree {
         forms(k, once),
         Tree::Ahead(Box::new(Tree::Either(Box::new(one(k.ends)), Box::new(Tree::At(last)))), false),
     )
-}
-
-/// Whether a text has no `<` and no `>`. The meaning reads them in a value without
-/// quotes, and the lowering's class of such a value leaves them out, so that the module
-/// asks LogScale there.
-pub open spec fn angle_free(s: Text) -> bool {
-    forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != '<' && s[i] != '>'
 }
 
 /// Where the longest run that a class takes ends.
@@ -602,7 +594,6 @@ pub proof fn lemma_value(
     requires
         fits(k),
         kv_plain(s),
-        angle_free(s),
         st.at <= s.len(),
         st.groups.len() == 3,
         is_place(last, s, s.len() as int),
@@ -693,7 +684,6 @@ pub proof fn lemma_value(
             assert(s[i] == rest[i - p]);
             assert(bare(rest[i - p]));
             assert(!other_space(s[i]));
-            assert(s[i] != '<' && s[i] != '>');
         }
         if end < s.len() {
             assert(s[end as int] == rest[n as int]);

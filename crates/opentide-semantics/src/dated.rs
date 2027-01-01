@@ -1,5 +1,12 @@
 //! Dates in a format (specs/mir.md, "Dates in a format"): the letters,
 //! what `format_time` writes for each, and what `parse_time` reads.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 use vstd::prelude::*;
 
 use crate::text::*;

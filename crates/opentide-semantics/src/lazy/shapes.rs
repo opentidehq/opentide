@@ -1,7 +1,10 @@
 //! The shapes that say a captured value is certain, `^…$`: the texts that the lowering of
 //! KQL's `parse` tests a capture with, which values are plain, and that each plain value
-//! has its shape. Only that way round is claimed. The proof for `real` is in
+//! has its shape. The way back is in
+//! `shapes_plain`. The proof for `real` is in
 //! `shapes_real`.
+// The module above allows this for its own enums.
+#![cfg_attr(verus_keep_ghost, warn(missing_docs))]
 
 use vstd::prelude::*;
 
@@ -43,6 +46,7 @@ pub open spec fn bool_shape() -> Text {
 }
 
 // ------------------------------------------------------------------ the plain values
+/// A digit from `0` to `9`.
 pub open spec fn is_decimal_digit(c: char) -> bool {
     '0' <= c && c <= '9'
 }
@@ -52,6 +56,7 @@ pub open spec fn digit_run(t: Text) -> bool {
     t.len() > 0 && forall|k: int| 0 <= k < t.len() ==> is_decimal_digit(#[trigger] t[k])
 }
 
+/// The text after its leading `+` or `-`, if it has one.
 pub open spec fn without_sign(t: Text) -> Text {
     if t.len() > 0 && (t[0] == '+' || t[0] == '-') {
         t.skip(1)
@@ -84,20 +89,24 @@ pub open spec fn plain_exponent(t: Text) -> bool {
     }
 }
 
+/// Optional sign, a mantissa, then optionally an exponent.
 pub open spec fn plain_real(t: Text) -> bool {
     let u = without_sign(t);
     plain_mantissa(u) || exists|at: int|
         0 <= at <= u.len() && plain_mantissa(#[trigger] u.take(at)) && plain_exponent(u.skip(at))
 }
 
+/// `true` or `false` in any ASCII case, or an optional sign and 1 to 18 digits.
 pub open spec fn plain_bool(t: Text) -> bool {
     fold(Case::Ascii, t) == "true"@ || fold(Case::Ascii, t) == "false"@ || plain_whole(t, 18)
 }
 
+/// A digit, or a letter from `a` to `f` in either case.
 pub open spec fn is_hex_character(c: char) -> bool {
     is_decimal_digit(c) || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
+/// 32 hex characters, or those with a `-` after the 8th, 12th, 16th and 20th.
 pub open spec fn guid_bare(t: Text) -> bool {
     ||| t.len() == 32 && forall|k: int| 0 <= k < 32 ==> is_hex_character(#[trigger] t[k])
     ||| t.len() == 36 && forall|k: int|
@@ -543,7 +552,7 @@ pub(super) proof fn lemma_plain_text(t: Text)
 
 // ------------------------------------------------------------------ `long` and `int`
 /// `[-+]?[0-9]{1,most}$`.
-spec fn whole_shaped(most: nat) -> Tree {
+pub(super) open spec fn whole_shaped(most: nat) -> Tree {
     before(
         maybe_sign(),
         before(
@@ -560,7 +569,7 @@ spec fn whole_shaped(most: nat) -> Tree {
 }
 
 /// Engines agree on that tree, and no group of it goes.
-proof fn lemma_whole_kept(of: Kept, most: nat)
+pub(super) proof fn lemma_whole_kept(of: Kept, most: nat)
     requires
         1 <= most <= 1000,
     ensures
@@ -589,7 +598,7 @@ proof fn lemma_whole_kept(of: Kept, most: nat)
 }
 
 /// Such a pattern is read as that tree.
-proof fn lemma_whole_shape_read(pat: Text, high: Text, most: nat)
+pub(super) proof fn lemma_whole_shape_read(pat: Text, high: Text, most: nat)
     requires
         pat == seq!['^', '[', '-', '+', ']', '?', '[', '0', '-', '9', ']'] + (seq!['{'] + seq!['1']
             + seq![','] + high + seq!['}']) + seq!['$'],
@@ -784,7 +793,7 @@ pub proof fn lemma_whole_matches(most: nat, asks: Asks, s: Text)
 
 // ------------------------------------------------------------------ `guid`
 /// `-` and `n` hexadecimal digits, and what stands behind them.
-spec fn hyphen_then(n: nat, rest: Tree) -> Tree {
+pub(super) open spec fn hyphen_then(n: nat, rest: Tree) -> Tree {
     before(
         one('-', Case::Exact),
         before(
@@ -795,7 +804,7 @@ spec fn hyphen_then(n: nat, rest: Tree) -> Tree {
 }
 
 /// `(-[0-9a-fA-F]{4}){3}`.
-spec fn thrice(number: Option<nat>) -> Tree {
+pub(super) open spec fn thrice(number: Option<nat>) -> Tree {
     Tree::Repeat(
         Box::new(Tree::Group(number, Box::new(hyphen_then(4, Tree::Empty)))),
         3,
@@ -805,7 +814,7 @@ spec fn thrice(number: Option<nat>) -> Tree {
     )
 }
 
-spec fn guid_shaped(number: Option<nat>) -> Tree {
+pub(super) open spec fn guid_shaped(number: Option<nat>) -> Tree {
     before(
         Tree::Repeat(Box::new(Tree::One(hex_class(), false)), 8, Some(8), How::Greedy, true),
         before(thrice(number), hyphen_then(12, before(Tree::At(Place::End), Tree::Empty))),
@@ -1209,7 +1218,7 @@ proof fn lemma_guid_tail_read(p: Quoted)
 }
 
 /// The guid's shape is read as its tree, with its one group.
-proof fn lemma_guid_shape_read()
+pub(super) proof fn lemma_guid_shape_read()
     ensures
         unquoted(Dialect::Kusto, guid_shape(), false) == Some(entries(guid_shape())),
         alternatives(Dialect::Kusto, entries(guid_shape()), 0, flat(), no_met()) == Some(
@@ -1302,7 +1311,7 @@ proof fn lemma_guid_shape_read()
 }
 
 /// Engines agree on that tree, and its group stays where it is asked for.
-proof fn lemma_guid_kept(of: Kept, number: Option<nat>)
+pub(super) proof fn lemma_guid_kept(of: Kept, number: Option<nat>)
     requires
         number == kept(of, Seq::empty(), 1),
     ensures
@@ -1413,7 +1422,7 @@ pub(super) proof fn lemma_leads_either(a: Tree, b: Tree, s: Text, st: State, x: 
 }
 
 /// `[-+]?[0-9]{1,18}`.
-spec fn bool_number() -> Tree {
+pub(super) open spec fn bool_number() -> Tree {
     before(
         maybe_sign(),
         before(
@@ -1429,14 +1438,14 @@ spec fn bool_number() -> Tree {
     )
 }
 
-spec fn bool_either() -> Tree {
+pub(super) open spec fn bool_either() -> Tree {
     Tree::Either(
         Box::new(word_row(true_word())),
         Box::new(Tree::Either(Box::new(word_row(false_word())), Box::new(bool_number()))),
     )
 }
 
-spec fn bool_shaped() -> Tree {
+pub(super) open spec fn bool_shaped() -> Tree {
     before(bool_either(), before(Tree::At(Place::End), Tree::Empty))
 }
 
@@ -1583,7 +1592,7 @@ proof fn lemma_bool_number_read(p: Quoted)
 }
 
 /// The bool's shape is read as its tree.
-proof fn lemma_bool_shape_read()
+pub(super) proof fn lemma_bool_shape_read()
     ensures
         unquoted(Dialect::Kusto, bool_shape(), false) == Some(entries(bool_shape())),
         alternatives(Dialect::Kusto, entries(bool_shape()), 0, flat(), no_met()) == Some(
@@ -1688,7 +1697,7 @@ proof fn lemma_bool_group_read(p: Quoted)
 }
 
 /// Engines agree on that tree, and no group of it goes.
-proof fn lemma_bool_kept(of: Kept)
+pub(super) proof fn lemma_bool_kept(of: Kept)
     ensures
         agreed(Dialect::Kusto, after_start(bool_shaped())),
         keeping(of, Seq::empty(), after_start(bool_shaped())) == after_start(bool_shaped()),

@@ -26,14 +26,6 @@ use crate::still::{lemma_kept, lemma_not_kept, lemma_plain_parts, lemma_sorted_h
 use crate::value::Text;
 use crate::words::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
 verus! {
 
 /// What nodes hold besides: windows, frames, aggregates and steps.

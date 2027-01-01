@@ -6,9 +6,11 @@
 //! comes to one outcome at a row, as a column does: the module reads it once for the test
 //! and once for each column. Of a pattern with typed columns that is said of rows whose text
 //! is sure (`is_sure`), under the two premises of [`converts_alike`] and under `token_blind`.
-//! Nothing is said of a row that is not sure (that it gets a box is not proved), of
-//! `kind=relaxed`, of `datetime` and `timespan`, or of a text behind a typed column that
-//! starts with a letter. The module keeps the test in a column of its own for a while
+//! The rows of a table with a row that is not sure are not claimed. Of the test and the
+//! columns alone it is said that where the first match has a value that is not plain, they
+//! answer what a box does and nothing of their own (`sure::guesses_nothing`). Nothing is
+//! said of `kind=relaxed`, of `datetime` and `timespan`, or of a text behind a typed column
+//! that starts with a letter. The module keeps the test in a column of its own for a while
 //! ([`hidden`]), so the rows may have none of that name, and what is read may not change by it.
 //!
 //! Only ghost code: a normal build has none of it.

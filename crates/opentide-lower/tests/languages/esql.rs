@@ -75,6 +75,16 @@ fn a_blank_index_name_is_a_box() {
     }
 }
 
+/// Elasticsearch 9.5.6 finds a `date` of that day, which no module can write a time of.
+#[test]
+fn a_match_of_a_day_past_every_time_is_a_box() {
+    for (asked, is) in [("1600-01-01", true), ("1600", false), ("4625", false)] {
+        let query = format!("FROM t | WHERE MATCH(old, \"{asked}\")");
+        let of = lower(&query, Context::default()).unwrap().module.write();
+        assert_eq!(of.contains(r#""box":"MATCH""#), is, "{asked}: {of}");
+    }
+}
+
 /// A field of `EVAL` whose name is a parameter has no column to set: the engine is asked of the
 /// whole command (`eval_boxed`: a box of `EVAL` with the text of each field), and no column is
 /// written under an empty name. Fields that all have a name are maps, not that box.

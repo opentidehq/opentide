@@ -20,7 +20,9 @@ use super::frame::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{all_values, delimiting, extracted, split_text, swapped_all};
+use super::meaning::calls::{
+    all_values, delimiting, extracted, replaced_pattern, split_text, swapped_all,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, of_all};
 #[cfg(verus_keep_ghost)]
@@ -535,38 +537,10 @@ fn rewritten(profile: &Profile, of: (Term, Type), what: (Term, Type), new: (Term
         Some(x) => {
             let r = or_empty(x);
             proof! {
-                let first = seq![of, what, new];
-                assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
-                    #![trigger asks(q, w, at), all_worth(w, at, first, vs)]
-                    q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, at, first, vs)
-                        && fits_word(q, Wording::ReplaceRegex, vs, types_in(first), constants_in(first)) && are_settled(vs, constants_in(first))
-                        implies worth_any(w, r, at, word_value(q, Wording::ReplaceRegex, vs, types_in(first), constants_in(first))) by {
-                    let (types, consts) = (types_in(first), constants_in(first));
-                    assert(first[0] == of && first[1] == what && first[2] == new);
-                    assert(worth_any(w, first[0].0, at, vs[0]));
-                    assert(is_text_of(q.rows, of, text));
-                    let may = word_value(q, Wording::ReplaceRegex, vs, types, consts);
-                    assert(worth_any(w, x, at, may));
-                    lemma_gives_text(q, Wording::ReplaceRegex, vs, types, consts);
-                    lemma_text_stays(may);
-                    lemma_wider_worth_any(w, r, at, mapped_text(may), may);
-                }
-                let last = seq![what, new, of];
-                assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
-                    #![trigger asks(q, w, at), all_worth(w, at, last, vs)]
-                    q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, at, last, vs)
-                        && fits_word(q, Wording::Replace, vs, types_in(last), constants_in(last)) && are_settled(vs, constants_in(last))
-                        implies worth_any(w, r, at, word_value(q, Wording::Replace, vs, types_in(last), constants_in(last))) by {
-                    let (types, consts) = (types_in(last), constants_in(last));
-                    assert(last[0] == what && last[1] == new && last[2] == of);
-                    assert(worth_any(w, last[2].0, at, vs[2]));
-                    assert(is_text_of(q.rows, of, text));
-                    let may = word_value(q, Wording::Replace, vs, types, consts);
-                    assert(worth_any(w, x, at, may));
-                    lemma_gives_text(q, Wording::Replace, vs, types, consts);
-                    lemma_text_stays(may);
-                    lemma_wider_worth_any(w, r, at, mapped_text(may), may);
-                }
+                let (p, n) = (constant_text(pattern)->0, constant_text(by)->0);
+                let rows = profile.says().rows;
+                lemma_a_rewrite(rows, Wording::ReplaceRegex, seq![of, what, new], 0, 1, text, p, n, x, r);
+                lemma_a_rewrite(rows, Wording::Replace, seq![what, new, of], 2, 0, text, p, n, x, r);
             }
             Worded::Is(r)
         }
@@ -901,6 +875,65 @@ proof fn lemma_a_swap(rows: RowsSay, all: Seq<(Term, Type)>, made: Seq<Term>, x:
     ) by {
         let may = word_value(q, word, vs, types, consts);
         lemma_swapped_worth(q, w, at, all, made, vs, x);
+        lemma_gives_text(q, word, vs, types, consts);
+        lemma_text_stays(may);
+        lemma_wider_worth_any(w, r, at, mapped_text(may), may);
+    }
+}
+
+/// What `replace_regex` and `replace` make is the text with each match of the pattern rewritten:
+/// the text is at `i`, the pattern at `k` and what it is rewritten to after that.
+proof fn lemma_a_rewrite(
+    rows: RowsSay,
+    word: Wording,
+    all: Seq<(Term, Type)>,
+    i: int,
+    k: int,
+    text: Term,
+    pattern: Text,
+    new: Text,
+    x: Term,
+    r: Term,
+)
+    requires
+        (word is ReplaceRegex && i == 0 && k == 1) || (word is Replace && i == 2 && k == 0),
+        all.len() == 3,
+        is_text_of(rows, all[i], text),
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        the_text(all[k].1, constant_in(all[k].0)) matches Some(s) ==> s == pattern,
+        the_text(all[k + 1].1, constant_in(all[k + 1].0)) matches Some(s) ==> s == new,
+        forall|w: World, at: Scope, s: Comes|
+            all_texts(s) && #[trigger] worth_any(w, text, at, s) ==> worth_any(
+                w,
+                x,
+                at,
+                replaced_pattern(s, pattern, new),
+            ),
+        forall|w: World, at: Scope, may: Comes| #[trigger]
+            worth_any(w, x, at, may) ==> worth_any(w, r, at, mapped_text(may)),
+    ensures
+        is_the_word(rows, word, all, Worded::Is(r)),
+{
+    let (types, consts) = (types_in(all), constants_in(all));
+    assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+        #![trigger asks(q, w, at), all_worth(w, at, all, vs)]
+        q.rows == rows && asks(q, w, at) && all_worth(w, at, all, vs) && fits_word(
+            q,
+            word,
+            vs,
+            types,
+            consts,
+        ) && are_settled(vs, consts) && are_read(all) implies worth_any(
+        w,
+        r,
+        at,
+        word_value(q, word, vs, types, consts),
+    ) by {
+        let may = word_value(q, word, vs, types, consts);
+        assert(worth_any(w, all[i].0, at, vs[i]));
+        assert(worth_any(w, text, at, said_text(q, vs[i], types[i], consts[i])));
+        assert(worth_any(w, x, at, may));
         lemma_gives_text(q, word, vs, types, consts);
         lemma_text_stays(may);
         lemma_wider_worth_any(w, r, at, mapped_text(may), may);

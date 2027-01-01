@@ -213,8 +213,11 @@ The same cluster checks run before **every deploy** of a rule:
 | `suppression.group_by`, threshold and new terms fields | A field is missing or cannot be aggregated | The indices are empty |
 | Timestamp fields (`overrides.timestamp`, `eql.timestamp_field`) | The field is not a date | The field is not mapped yet |
 | Indicator match mapping fields | A field is not searchable | The field is not mapped yet |
+| [Exclusions](../concepts/exclusions.md), on every type but `esql` | Elasticsearch cannot run their filter on one of the rule's indices | The indices are empty or on a remote cluster, or the rule names none |
 
 For ES\|QL, `group_by` fields must be columns of the query. A rule with no index or data view skips the aggregation check, with a warning.
+
+An exclusion on a field an index maps as a date, number, IP address or boolean takes `is` with a value of that type: a number or boolean without quotes, an IPv4 address, or a date without a time. `contains`, `starts_with` and `ends_with` need a keyword field. A disabled rule searches nothing, so the exclusion check waits until a deploy enables it.
 
 A rule that fails is not created or updated, later rules are still checked, and the command exits `1`.
 
