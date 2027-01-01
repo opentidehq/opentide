@@ -1482,13 +1482,41 @@ pub open spec fn past_percent(p: Value) -> bool {
     }
 }
 
-/// `PERCENTILE` and `MEDIAN`: "usually" an estimate (a t-digest), so the engine
-/// is asked with the values and `p`; null of no value (`percentile.md`).
-pub open spec fn percentile_of(t: Told, values: Seq<Value>, p: Value) -> Value {
-    if values.len() == 0 || past_percent(p) {
+/// The value between the ranks around `p` of numbers in the order given: the exact
+/// one of them as fractions, rounded once.
+pub open spec fn between_ranks(values: Seq<Value>, p: Value) -> Value {
+    let numbers = opentide_semantics::aggregate::summed(values);
+    if numbers.len() == 0 {
         Value::Missing
     } else {
-        ask(t, "PERCENTILE"@, seq![Value::List(in_rank(values)), p])
+        opentide_semantics::aggregate::percentile(
+            opentide_semantics::function::sorted(
+                numbers,
+                |x: Value, y: Value|
+                    opentide_semantics::value::keys(
+                        opentide_semantics::value::key(x),
+                        opentide_semantics::value::key(y),
+                    ),
+            ),
+            p,
+            opentide_mir::Method::Linear,
+        )
+    }
+}
+
+/// `PERCENTILE` and `MEDIAN`: "usually" an estimate (a t-digest), null of no value
+/// (`percentile.md`). A relation: `v` is the exact value between ranks of the values,
+/// rounded once, or what the engine answers for them and `p`. The two differ for few
+/// values in the last bits, as Elasticsearch interpolates in doubles (`PERCENTILE(d,
+/// 90)` of -2.25 and 7.0 is 6.075000000000001 there, 6.075 exactly), and for many
+/// by the t-digest's estimate.
+pub open spec fn is_percentile(t: Told, values: Seq<Value>, p: Value, v: Value) -> bool {
+    if values.len() == 0 || past_percent(p) {
+        v == Value::Missing
+    } else {
+        ||| v == ask(t, "PERCENTILE"@, seq![Value::List(in_rank(values)), p])
+        ||| exists|taken: Seq<Value>|
+            taken.to_multiset() == values.to_multiset() && #[trigger] between_ranks(taken, p) == v
     }
 }
 
@@ -1829,9 +1857,9 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
         } else if name == "count_distinct"@ {
             is_distinct(t, values, precision_of(second_arg), v)
         } else if name == "median"@ {
-            v == percentile_of(t, values, Value::Int(50))
+            is_percentile(t, values, Value::Int(50), v)
         } else if name == "percentile"@ && n == 2 {
-            v == percentile_of(t, values, second_arg)
+            is_percentile(t, values, second_arg, v)
         } else if name == "median_absolute_deviation"@ {
             v == if values.len() == 0 {
                 Value::Missing
@@ -4265,8 +4293,9 @@ proof fn case_folds(t: Told, c: Call)
 /// `MEDIAN` of no value is null, and `PERCENTILE` past 100.
 proof fn case_percentile_nulls(t: Told, values: Seq<Value>)
     ensures
-        percentile_of(t, Seq::empty(), Value::Int(50)) is Missing,
-        percentile_of(t, values, Value::Int(101)) is Missing,
+        is_percentile(t, Seq::empty(), Value::Int(50), Value::Missing),
+        is_percentile(t, values, Value::Int(101), Value::Missing),
+        !is_percentile(t, values, Value::Int(101), Value::Int(0)),
 {
 }
 
