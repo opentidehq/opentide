@@ -510,9 +510,9 @@ fn told_apart(of: Term, kind: Unlisted) -> Term {
 
 /// Whether what a term gives that is a list in KQL is a list here too, so that it may be asked
 /// whether it is one. A column read by `field` has a list of one as its element; `held`, a
-/// constant, a box and what parses or cuts a text have what they have. What passes values on
-/// keeps its lists where each value that it passes on does. A member that a text names of a
-/// column is read of the bag that the column holds.
+/// constant, a box and what cuts a text have what they have. What passes values on keeps its
+/// lists where each value that it passes on does, and so does what is parsed from the text of
+/// values: the text of one that has lost a list has lost it too.
 // unproved(no-promise): which of two lowerings is written, each proved against what the meaning
 // allows of any value
 #[verus_verify(external_body)]
@@ -541,11 +541,12 @@ pub(super) fn keeps_its_lists(of: &Json) -> bool {
     };
     let first = args.first();
     let all = || args.iter().all(keeps_its_lists);
-    if calls(of, "split") || calls(of, "parse_json") || calls(of, "capture") {
+    if calls(of, "split") || calls(of, "capture") {
         true
+    } else if calls(of, "parse_json") {
+        first.is_none_or(writes_its_lists)
     } else if calls(of, "get") {
         // `member` reads a bag through `least`.
-        let named = args.get(1).and_then(|key| under(key, "const"));
         first.is_some_and(|bag| {
             let bag = match under(bag, "args") {
                 Some(Json {
@@ -554,9 +555,7 @@ pub(super) fn keeps_its_lists(of: &Json) -> bool {
                 }) if calls(bag, "least") => one.first().unwrap_or(bag),
                 _ => bag,
             };
-            (named.is_some_and(|key| matches!(key.kind, Is::Str(_)))
-                && under(bag, "field").is_some())
-                || keeps_its_lists(bag)
+            keeps_its_lists(bag)
         })
     } else if calls(of, "slice") || calls(of, "least") || calls(of, "list_map") {
         let made = under(of, "do").is_none_or(keeps_its_lists);
@@ -572,6 +571,40 @@ pub(super) fn keeps_its_lists(of: &Json) -> bool {
         all()
     } else {
         false
+    }
+}
+
+/// Whether the text that a term gives writes each list of what it was made of: a `to_json` of
+/// a value that keeps its lists, or texts put together of such.
+// unproved(no-promise): which of two lowerings is written, each proved against what the meaning
+// allows of any value
+#[verus_verify(external_body)]
+fn writes_its_lists(of: &Json) -> bool {
+    if under(of, "field").is_some() {
+        // A column that holds a text is read as it is.
+        return true;
+    }
+    if let Some(cases) = under(of, "choose") {
+        let Is::List(cases) = &cases.kind else {
+            return true;
+        };
+        let each = cases.iter().all(|case| match &case.kind {
+            Is::List(case) => case.last().is_some_and(writes_its_lists),
+            _ => true,
+        });
+        return each && under(of, "else").is_none_or(writes_its_lists);
+    }
+    let Some(Json {
+        kind: Is::List(args),
+        ..
+    }) = under(of, "args")
+    else {
+        return true;
+    };
+    if calls(of, "to_json") {
+        args.first().is_none_or(keeps_its_lists)
+    } else {
+        args.iter().all(writes_its_lists) && under(of, "do").is_none_or(writes_its_lists)
     }
 }
 
@@ -668,7 +701,8 @@ mod tests {
     #[test]
     fn what_a_term_made_is_asked_whether_it_is_a_list() {
         let parsed = || call("parse_json", column());
-        let member = || Term::call("get", vec![column(), Term::text("a")]);
+        let held = || Term::held("s", None);
+        let member = || Term::call("get", vec![held(), Term::text("a")]);
         let bag = || {
             let member = crate::form::text("b");
             Term::constant(Constant::Json(object(vec![("a", member)])))
@@ -677,6 +711,14 @@ mod tests {
             let within = format!("{:?}", of.draft());
             let all = made(of);
             assert!(all.contains("type_of") && all.contains(&within), "{all}");
+        }
+        // A member of a column that is read as a value may have lost a list of one, and so
+        // may what is parsed from its text.
+        let lost = || Term::call("get", vec![column(), Term::text("a")]);
+        let written = call("parse_json", call("to_json", column()));
+        for of in [lost(), written] {
+            let within = format!("{:?}", of.draft());
+            assert_eq!(made(of), within);
         }
         // Of no loose type it is no list that KQL has.
         let typed = || call("parse_json", column());

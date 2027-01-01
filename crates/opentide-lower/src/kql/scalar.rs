@@ -637,14 +637,15 @@ impl Kql<'_> {
     }
 
     /// An expression as a term whose lists are asked for: a column that has them, of a loose
-    /// type, is read as the row has it (`held`), for a list of one in it is a list.
+    /// type, is read as the row has it (`held`), for a list of one in it is a list. With
+    /// `within`, the lists in its elements are asked for too.
     #[verus_spec(r =>
         ensures
             plainly(r.0.formal()),
             walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
         decreases *of, 4nat,
     )]
-    pub(super) fn stored(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
+    pub(super) fn stored(&mut self, of: &Expr, row: &mut Row<'_>, within: bool) -> (Term, Type) {
         let Says::Name(name) = &of.says else {
             return self.term(of, row);
         };
@@ -657,7 +658,7 @@ impl Kql<'_> {
         };
         if self.is_too_much()
             || self.level >= super::MOST_LEVELS
-            || !holds_lists(row, &name.text, ty)
+            || !holds_lists(row, &name.text, ty, within)
         {
             return self.term(of, row);
         }
@@ -1047,7 +1048,7 @@ impl Kql<'_> {
         }
         proof_decl! { let ghost k1 = *self; let ghost row1 = *row; }
         let (term, ty) = if row.find_dyn(of) {
-            self.stored(of, row)
+            self.stored(of, row, true)
         } else {
             self.term(of, row)
         };
@@ -1099,7 +1100,7 @@ impl Kql<'_> {
             let one = match &of[i] {
                 Argument::Of(value) => {
                     if reads_stored(name, i) {
-                        self.stored(value, row)
+                        self.stored(value, row, !looks(name, i))
                     } else {
                         self.term(value, row)
                     }
@@ -1133,7 +1134,12 @@ impl Kql<'_> {
         let Says::Member(object, name) = &of.says else {
             return self.lost(of.at, "an expression");
         };
-        let (term, ty) = self.term(object, row);
+        // The member's own lists are asked for, which those of the object hold.
+        let (term, ty) = if row.find_dyn(object) {
+            self.stored(object, row, true)
+        } else {
+            self.term(object, row)
+        };
         proof_decl! { let ghost made = (term, ty); }
         let object_as_any = self.converted(term, ty, Type::Dyn);
         let text = Term::text(name);
@@ -1157,7 +1163,7 @@ impl Kql<'_> {
             return self.lost(of.at, "an expression");
         };
         proof_decl! { let ghost parts = seq![**object, **index]; }
-        let (term, ty) = self.stored(object, row);
+        let (term, ty) = self.stored(object, row, true);
         proof_decl! {
             let ghost (k1, row1) = (*self, *row);
             let ghost one = (term, ty);
@@ -1978,6 +1984,9 @@ pub(super) fn reads_stored(name: &str, i: usize) -> bool {
         name,
         "array_concat"
             | "set_union"
+            | "strcat"
+            | "strcat_delim"
+            | "tostring"
             | "bag_pack"
             | "pack"
             | "pack_dictionary"
@@ -1996,6 +2005,23 @@ pub(super) fn reads_stored(name: &str, i: usize) -> bool {
         ))
 }
 
+/// Whether a function only looks at the argument with this number: it gives on none of its
+/// elements, so the lists within them do not matter.
+// unproved(no-decision): what is asked of the copies, and each answer has the same contract
+#[verus_verify(external_body)]
+pub(super) fn looks(name: &str, i: usize) -> bool {
+    i == 0
+        && matches!(
+            name,
+            "array_length"
+                | "arraylength"
+                | "array_index_of"
+                | "set_has_element"
+                | "strcat_array"
+                | "bag_keys"
+        )
+}
+
 /// The type of a column that no table is known to have, by its name.
 // unproved(no-promise): nothing is asked of the type of such a column
 #[verus_verify(external_body)]
@@ -2008,13 +2034,19 @@ fn undeclared(name: &str) -> Type {
     ensures
         r ==> loose(ty),
 )]
-fn holds_lists(row: &Row<'_>, name: &str, ty: Type) -> bool {
-    ty.is_loose() && lists_known(row, name)
+fn holds_lists(row: &Row<'_>, name: &str, ty: Type, within: bool) -> bool {
+    ty.is_loose() && lists_known(row, name, within)
 }
 
-/// Whether the column of a name has its lists as they came.
+/// Whether the column of a name has its lists as they came: `within` its elements too.
 // unproved(no-decision): what is known of a column's lists, of which nothing is claimed
 #[verus_verify(external_body)]
-fn lists_known(row: &Row<'_>, name: &str) -> bool {
-    row.copies.is_some_and(|of| of.has_list(name))
+fn lists_known(row: &Row<'_>, name: &str, within: bool) -> bool {
+    row.copies.is_some_and(|of| {
+        if within {
+            of.has_lists_within(name)
+        } else {
+            of.has_list(name)
+        }
+    })
 }
