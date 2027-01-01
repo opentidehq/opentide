@@ -387,6 +387,8 @@ fn a_subquery_is_read_with_the_command_it_is_of() {
         "| limit | filter a in (| columns a = 1)",
         "| columns a | filter a in (| columns a = 1)",
         "| let a = 1 | columns a | filter a in (| columns a = 1)",
+        // SentinelOne refuses it, also of a field that `let` created.
+        "| let a = 1 | filter a in (| columns b = 1)",
     ] {
         assert!(last(query).contains("Other(Subquery)"), "{query}");
         assert!(hunt(query).stages.last().unwrap().within.is_empty());
@@ -396,6 +398,44 @@ fn a_subquery_is_read_with_the_command_it_is_of() {
         let query = format!("| let a = {value} | filter a in (| columns a = 1)");
         assert!(last(&query).ends_with(" [])"), "{query}: {}", last(&query));
         assert!(hunt(&query).stages.last().unwrap().within.is_empty());
+    }
+}
+
+/// On a field that a `let` overwrites, a subquery tests the stored value, which the table no
+/// longer has (#6135): it is not said. It matches nothing only where the `let` created it.
+#[test]
+fn a_subquery_on_a_field_that_let_overwrote_is_not_said() {
+    let overwritten = [
+        // The catalogue has the field.
+        "| let src.process.name = 'x' | filter src.process.name in (a = 1 | columns src.process.name = b)",
+        "| columns a | let src.process.name = 'x' | filter src.process.name in (| columns src.process.name = 1)",
+        "| let message = 'x' | filter !(message in (| columns message = 1))",
+        // The query reads it before the `let`, in it, or in the subquery.
+        "user = 'x' | let user = 'y' | filter user in (| columns user = 1)",
+        "| let user = lower(user) | filter user in (| columns user = 1)",
+        "| let user = lower(user) | let user = 'x' | filter user in (| columns user = 1)",
+        "| let user = 'x' | filter user in (a = 1 | columns user)",
+        // Another command made it, and no page says whether the events have it.
+        "| parse '$user$ x' from message | let user = 'x' | filter user in (| columns user = 1)",
+        "| columns user = 1 | let user = 'x' | filter user in (| columns user = 1)",
+    ];
+    for query in overwritten {
+        assert!(
+            last(query).contains("Other(Subquery)"),
+            "{query}: {}",
+            last(query)
+        );
+        assert!(hunt(query).stages.last().unwrap().within.is_empty());
+    }
+    let created = [
+        "| let user = 'x' | filter user in (| columns user = 1)",
+        "| let user = 'x' | let user = lower(user) | filter user in (| columns user = 1)",
+        // What the second assignment reads may be the first's.
+        "| let user = 'x', b = user | filter user in (| columns user = 1)",
+        "| let user = 'x' | filter b in (| columns b = 1) | filter user in (| columns user = 1)",
+    ];
+    for query in created {
+        assert!(last(query).ends_with(" [])"), "{query}: {}", last(query));
     }
 }
 

@@ -347,6 +347,11 @@ fn let_stage(
             value: value_read,
         });
     }
+    // What another command made is no field that this `let` creates.
+    let created = names
+        .into_iter()
+        .filter(|name| cx.scope.raw(name) || cx.scope.by_let.contains(name))
+        .collect::<Vec<String>>();
     for (name, kind) in kinds {
         if let Some(columns) = columns
             && !columns.contains(&name)
@@ -356,7 +361,7 @@ fn let_stage(
         cx.scope.defines(&name, kind);
     }
     cx.scope.copied.extend(copied);
-    cx.scope.by_let.extend(names);
+    cx.scope.by_let.extend(created);
     Ok(Does::Let(set, expanded))
 }
 
