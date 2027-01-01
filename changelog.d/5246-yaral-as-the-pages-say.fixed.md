@@ -1,6 +1,6 @@
 - **`opentide explain query` and backtests of Google SecOps rules follow Google's pages where they had guessed** ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
   - An entity without a start or an end in its interval applies at any time, where it matched no event before. The start is in the interval and the end is not.
-  - A count or another aggregate over fields of two events that may be absent leaves out a match only where both are absent. `sum` never left one out.
+  - A count or another aggregate leaves out a match without an event only where its argument has no value there. A default counts: `array_distinct(strings.coalesce(%t.team, "none"))` gives `none` for a match without a row of the data table, where it gave nothing. Whether a field of an absent event counts as its zero value is open (`yaral:absent_values`).
   - Two pivot events at one time in a window before or after a pivot give one detection, not two.
   - A match without a value for a `match` variable is no detection, where it gave one with an empty variable.
   - A rule with two event variables says that no page tells whether one event can be both (`yaral:same_event`), where it always let it.

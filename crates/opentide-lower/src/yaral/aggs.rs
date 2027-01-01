@@ -49,6 +49,7 @@ use super::fields::Source;
 use super::fits::{count_column, fits, grows, has_counted, lemma_fits_fewer, proved_in};
 use super::funcs::{ARGUMENTS, arguments, names_arguments};
 use super::kinds::aggregates;
+use super::kinds::without_fields;
 #[cfg(verus_keep_ghost)]
 use super::lines::{is_bare, lemma_value_aside};
 #[cfg(verus_keep_ghost)]
@@ -540,7 +541,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost later = *self; }
         let left = match skips {
             Some(zeros) => Some(zeros),
-            None => self.without_absent(name, &args, place),
+            None => self.without_absent(name, &args, &total, place),
         };
         let aggregate = match left {
             Some(meets) => total.only(meets),
@@ -597,43 +598,56 @@ impl Lowering<'_, '_> {
         &self,
         name: &str,
         args: &[(Option<&str>, &Part)],
+        total: &Aggregate,
         place: ByteSpan,
     ) -> Option<Predicate> {
         if name == "sum" || self.optional.is_empty() {
             return None;
         }
-        self.absent_left_out(args, place)
+        self.absent_left_out(args, total, place)
     }
 
-    /// The rows without any event that the first argument reads.
+    /// The rows that an aggregate reads, where some have no event that its first argument reads.
+    /// The module's aggregates leave a value out that is missing, as the value of a data table's
+    /// column is where no row matches.
     // unproved(pending #5246): it claims nothing: whether an absent event is counted is open, and
     // the proof of an aggregate is of a query that none is absent in
     #[verus_verify(external_body)]
     fn absent_left_out(
         &self,
         args: &[(Option<&str>, &Part)],
+        total: &Aggregate,
         place: ByteSpan,
     ) -> Option<Predicate> {
         let (_, of) = args.first()?;
         // A field of one that is absent is its zero value, so a row is left out only where all
         // of them are.
         let read: BTreeSet<usize> = self.needs_of(of).into_iter().flatten().collect();
-        if read.is_empty() {
+        let table = |i: &usize| {
+            matches!(
+                self.inputs.get(*i).map(|x| &x.source),
+                Some(Source::Table(_))
+            )
+        };
+        if read.iter().all(table) {
             return None;
         }
-        let inputs = &self.inputs;
-        let table = |i: &usize| matches!(inputs.get(*i).map(|x| &x.source), Some(Source::Table(_)));
-        let tables = read.iter().all(table);
         let there = self.all_there(&[read], place)?;
-        Some(if tables {
-            there
-        } else {
-            Predicate::open(
-                &self.profile.unknown("absent_values"),
-                Predicate::literal(Truth::True).at(place, &[]),
-                there,
-            )
-        })
+        // What the argument is where each field of these events is null.
+        let value =
+            crate::form::under(total.draft(), "of").map(|of| Term::from_json(without_fields(of)));
+        let there = match value {
+            Some(value) => {
+                let has = Predicate::present(value).at(place, &[]);
+                Predicate::some_of(vec![there, has]).at(place, &[])
+            }
+            None => there,
+        };
+        Some(Predicate::open(
+            &self.profile.unknown("absent_values"),
+            Predicate::literal(Truth::True).at(place, &[]),
+            there,
+        ))
     }
 
     /// The time in a column at the resolution of `earliest` and `latest`, which is a

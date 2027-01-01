@@ -12541,13 +12541,13 @@
  },
  {
   "name": "a value of two absent events counts when one is there",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $u = $c.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($b.principal.hostname, $c.principal.hostname))\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $u = $c.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count($b.target.port + $c.target.port)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
   "covers": [
    "operator::event absent",
    "operator::placeholder"
   ],
   "says": "hand",
-  "source": "By hand: where a count of the values of an event that is not there is 0, a value made of two events is one as long as one of them is there, and the `$c` that is not has its zero value.",
+  "source": "By hand: where a count of the values of an event that is not there is 0, a sum of two events is a value as long as one of them is there, and the `$c` that is not has its zero value. The pages conflict on null or zero there.",
   "events": [
    {
     "fields": {
@@ -12559,7 +12559,7 @@
     "fields": {
      "metadata.event_type": "B",
      "principal.user.userid": "u",
-     "principal.hostname": "h"
+     "target.port": 5
     }
    }
   ],
@@ -12580,7 +12580,7 @@
  },
  {
   "name": "a value of a variable of an absent event is not counted",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $c.principal.user.userid\n    $h = $c.principal.hostname\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($h, \"x\"))\n  condition:\n    $a and #c >= 0\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $c.principal.user.userid\n    $h = $c.principal.hostname\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count($h)\n  condition:\n    $a and #c >= 0\n}",
   "covers": [
    "operator::event absent",
    "operator::placeholder"
@@ -17028,12 +17028,12 @@
  },
  {
   "name": "a value of two events counts where one of them is there",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $h = $c.principal.hostname\n  match:\n    $h by 5m\n  outcome:\n    $n = count(strings.concat($b.target.hostname, $c.target.hostname))\n    $one = count($c.target.hostname)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $h = $c.principal.hostname\n  match:\n    $h by 5m\n  outcome:\n    $n = count($b.target.port + $c.target.port)\n    $one = count($c.target.port)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
   "covers": [
    "operator::event absent"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; whether a row without any event of the argument counts is open (absent_values)",
+  "says": "hand",
+  "source": "By hand: whether a row without any event of the argument counts is open (absent_values), as the pages conflict on null or zero there; a row with one of the two events has a value.",
   "events": [
    {
     "fields": {
@@ -17045,7 +17045,7 @@
     "fields": {
      "metadata.event_type": "B",
      "principal.hostname": "x",
-     "target.hostname": "t"
+     "target.port": 5
     }
    },
    {
@@ -17961,6 +17961,109 @@
   "rows": [
    {
     "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a data table without a match is replaced by the defaults of an outcome",
+  "query": "rule r {\n  events:\n    $e.principal.hostname != \"\"\n    $hostname = $e.principal.hostname\n    $hostname = %corporate_asset_directory.hostname\n  match:\n    $hostname by 1h\n  outcome:\n    $country = array_distinct(strings.coalesce(%corporate_asset_directory.country_code, \"UNKNOWN\"))\n    $asset_tier = array_distinct(strings.coalesce(%corporate_asset_directory.asset_tier, \"UNMANAGED\"))\n    $risk_score = max(if(%corporate_asset_directory.risk_score > 0, %corporate_asset_directory.risk_score, 0))\n  condition:\n    $e and #corporate_asset_directory >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/outer-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "CH02-SRV"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "ES01-W10"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "unmanaged-byod-09"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "corporate_asset_directory": [
+     {
+      "hostname": "CH02-SRV",
+      "country_code": "CH",
+      "asset_tier": "TIER_1_CRITICAL",
+      "risk_score": 80
+     },
+     {
+      "hostname": "ES01-W10",
+      "country_code": "ES",
+      "asset_tier": "TIER_3_WORKSTATION",
+      "risk_score": 20
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "hostname": "CH02-SRV",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "country": "CH",
+    "asset_tier": "TIER_1_CRITICAL",
+    "risk_score": 80
+   },
+   {
+    "hostname": "ES01-W10",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "country": "ES",
+    "asset_tier": "TIER_3_WORKSTATION",
+    "risk_score": 20
+   },
+   {
+    "hostname": "unmanaged-byod-09",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "country": "UNKNOWN",
+    "asset_tier": "UNMANAGED",
+    "risk_score": 0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a default of an absent event's field counts",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $b.metadata.event_type = \"B\"\n  match:\n    $u by 1h\n  outcome:\n    $n = count(strings.coalesce($b.principal.hostname, \"none\"))\n    $m = count($b.principal.hostname)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/outer-joins",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "n": 1,
+    "m": 0
    }
   ],
   "quiet": true

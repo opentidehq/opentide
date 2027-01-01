@@ -1,7 +1,7 @@
 #### `opentide-lower`
 - **A YARA-L query is lowered as Google's pages say in these cases** ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
   - An entity of the graph is bounded only by the ends of `metadata.interval` that it has, from its start and before its end. `yaral:interval_edges` is no open value any more.
-  - An aggregate of an argument that reads several events that may be absent leaves out a row only where all of them are.
+  - An aggregate leaves out a row whose events are all absent only where its argument has no value with their fields missing, under the open value `yaral:absent_values`. One that reads data tables alone has no such test: a missing argument is left out as it is, and the default of a `coalesce` counts.
   - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
   - The `group` of a query with `match` has `missing_key` of `drop`. That of a rule without `match`, by the ids of its events, keeps `same`.
   - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.
