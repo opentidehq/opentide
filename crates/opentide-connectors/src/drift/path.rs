@@ -1745,7 +1745,7 @@ pub proof fn theorem_round_trip(segs: Seq<SegSpec>)
         }
     }
     assert(segs_of(ps) =~= segs) by {
-        assert forall|i: int| 0 <= i < segs.len() implies segs_of(ps)[i] == segs[i] by {
+        assert forall|i: int| 0 <= i < segs.len() implies segs_of(ps)[i] == #[trigger] segs[i] by {
             assert(ps[i] == pat_of(segs[i]));
         }
     }
@@ -2051,7 +2051,8 @@ pub proof fn lemma_star()
 /// `q` or one of its prefixes.
 pub proof fn theorem_covers_prefix(p: Seq<PatSpec>, q: Seq<SegSpec>)
     ensures
-        covers_spec(p, q) <==> exists|n: int| 0 <= n <= q.len() && matches_spec(p, q.take(n)),
+        covers_spec(p, q) <==> exists|n: int|
+            0 <= n <= q.len() && matches_spec(p, #[trigger] q.take(n)),
 {
     if covers_spec(p, q) {
         let n = p.len() as int;
@@ -2064,8 +2065,8 @@ pub proof fn theorem_covers_prefix(p: Seq<PatSpec>, q: Seq<SegSpec>)
             }
         }
     }
-    if exists|n: int| 0 <= n <= q.len() && matches_spec(p, q.take(n)) {
-        let n = choose|n: int| 0 <= n <= q.len() && matches_spec(p, q.take(n));
+    if exists|n: int| 0 <= n <= q.len() && matches_spec(p, #[trigger] q.take(n)) {
+        let n = choose|n: int| 0 <= n <= q.len() && matches_spec(p, #[trigger] q.take(n));
         assert forall|i: int| 0 <= i < p.len() implies #[trigger] seg_match(p[i], q[i]) by {
             assert(q.take(n)[i] == q[i]);
         }

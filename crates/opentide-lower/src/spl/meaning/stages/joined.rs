@@ -781,7 +781,9 @@ pub(in crate::spl) open spec fn terms_said(of: plain::Asked) -> bool
     decreases of,
 {
     match of.asks {
-        plain::Asks::All(items) | plain::Asks::Any(items) => forall|i: int|
+        plain::Asks::All(items) => forall|i: int|
+            0 <= i < items@.len() ==> terms_said(#[trigger] items@[i]),
+        plain::Asks::Any(items) => forall|i: int|
             0 <= i < items@.len() ==> terms_said(#[trigger] items@[i]),
         plain::Asks::Not(inner) => terms_said(*inner),
         plain::Asks::Compare(c) => !c.is_time && c.field is Some && c.sign is Some
@@ -805,7 +807,10 @@ pub(in crate::spl) open spec fn where_said(of: Option<plain::Search>) -> bool {
 
 /// Whether `inputlookup` keeps a row of its file: its terms hold of it as those of a
 /// later `search` do (Splunk: `where k=web1` keeps WEB1 too, `where v=4.0` keeps 4, and
-/// `where NOT v<3` a row without v).
+/// `where NOT v<3` drops a row without v, as it drops every row of a file without the
+/// column). An empty cell of a reference is one written without quotes, which is no value.
+/// Splunk reads a quoted one (`""`) as an empty text, which is there (`v<3` holds of it):
+/// a reference does not tell the two apart.
 pub(in crate::spl) open spec fn file_keeps(
     s: Searched,
     of: plain::Inputlookup,
@@ -1022,7 +1027,7 @@ pub(in crate::spl) open spec fn stops(
     ||| boxes(s, of, first, before)
     ||| match of.does {
         plain::Does::Append(Some(p)) => super::pipeline_stops(s, p),
-        plain::Does::Join(Some(p), _) => super::pipeline_stops(s, p),
+        plain::Does::Join(Some(p), ..) => super::pipeline_stops(s, p),
         plain::Does::Multisearch(Some(parts)) => exists|i: int|
             0 <= i < parts@.len() && part_stops(s, #[trigger] parts@[i]),
         plain::Does::Lookup(Some(asks)) => lookup_fails(s, asks),

@@ -45,6 +45,8 @@ mod join;
 mod json;
 mod keyed_all;
 mod keyed_test;
+mod kv_build;
+mod kv_value;
 mod matched;
 mod matches;
 #[cfg(verus_keep_ghost)]
@@ -73,6 +75,7 @@ pub(crate) mod terms;
 mod text;
 mod texts;
 mod times;
+mod tops;
 mod transform;
 mod unmatched;
 mod unmatched_said;

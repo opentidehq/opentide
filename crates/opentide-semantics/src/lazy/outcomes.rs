@@ -93,9 +93,8 @@ pub(super) proof fn lemma_letters(t: Text, rest: Tree, s: Text, st: State)
             if st.at + t.len() <= s.len() {
                 if here == t {
                     assert(next =~= t.skip(1)) by {
-                        assert forall|i: int| 0 <= i < next.len() implies next[i] == t.skip(
-                            1,
-                        )[i] by {
+                        assert forall|i: int| 0 <= i < next.len() implies #[trigger] next[i]
+                            == t.skip(1)[i] by {
                             assert(next[i] == here[i + 1]);
                         }
                     }

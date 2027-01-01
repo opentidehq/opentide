@@ -20,6 +20,7 @@ fn a_query_as_text() {
     for query in [
         "T | where a > 1 | project a, b = a + 1",
         "T | where s startswith 'svc-' and s !startswith_cs 'x' or not(s has 'y' and n != 2)",
+        "T | where d has 'word' or d has_cs 'word' or d contains '4624'",
         "T | where s in~ ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
          'cccccccccccccccccccccccccccccc')",
         "T | where s !in ('a', 'b') and s matches regex 'x.*'",
