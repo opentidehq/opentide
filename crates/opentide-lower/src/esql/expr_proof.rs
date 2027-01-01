@@ -24,7 +24,7 @@ use super::fits::{
     agrees_read, bare, calendar, chain_step, cols_of, column_in, const_agrees, const_of,
     constant_truth, covered, digits_only, everywhere, fits, gives_chain, gives_constant,
     gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, steady, steady_under,
-    takes_row, truth_of, typed, whole_literal, worth_of, written_only,
+    takes_row, truth_of, typed, unwraps, whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -130,6 +130,8 @@ pub(super) proof fn lemma_placed(l: Lower<'_>, before: Val, after: Val, of: Expr
             let held = stays_worth(w, before.term, at, meaning::value(q, of));
             assert(const_agrees(before.term.formal(), meaning::value(q, of)));
         }
+        assert(unwraps(l, before, of, stands));
+        assert(unwraps(l, after, of, stands));
     }
     assert(const_of(after.term) == const_of(before.term));
     assert(column_in(after.term) == column_in(before.term));

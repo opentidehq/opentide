@@ -499,9 +499,29 @@ impl Lowerer<'_> {
                 ),
     )]
     pub(super) fn remainder(&self, a: Term, b: i64, at: ByteSpan) -> Term {
-        let b_term = self.whole(b, at);
-        proof_decl! { let ghost (x, y) = (a, b_term); }
-        let args = vec![a, b_term];
+        let whole = self.whole(b, at);
+        proof_decl! { let ghost (x, y) = (a, whole); }
+        let r = self.remainder_of(a, whole, at);
+        proof! {
+            assert forall|w: World, s: Scope, u: Value|
+                #![trigger worth(w, x, s, u)]
+                worth(w, x, s, u) implies worth(w, r, s, modulo(u, Value::Int(b as int), Whole::Floor)) by {
+                assert(worth(w, y, s, Value::Int(b as int)));
+            }
+        }
+        r
+    }
+
+    /// `a` modulo `b`, with the quotient rounded down.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, u: Value, v: Value|
+                #![trigger worth(w, a, s, u), worth(w, b, s, v)]
+                worth(w, a, s, u) && worth(w, b, s, v) ==> worth(w, r, s, modulo(u, v, Whole::Floor)),
+    )]
+    pub(super) fn remainder_of(&self, a: Term, b: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (x, y) = (a, b); }
+        let args = vec![a, b];
         proof_decl! { let ghost asked = args@; }
         let call = Term::call("modulo", args);
         let made = call.with("result", "floor");
@@ -522,11 +542,11 @@ impl Lowerer<'_> {
                 lemma_word(Whole::Floor, formal::Json::Str("floor"@));
             }
             assert(made_call(r, f, asked));
-            assert forall|w: World, s: Scope, u: Value|
-                #![trigger worth(w, x, s, u)]
-                worth(w, x, s, u) implies worth(w, r, s, modulo(u, Value::Int(b as int), Whole::Floor)) by {
-                lemma_division(w.env, f, u, Value::Int(b as int));
-                lemma_call_worth(w, r, f, asked, s, seq![u, Value::Int(b as int)], modulo(u, Value::Int(b as int), Whole::Floor));
+            assert forall|w: World, s: Scope, u: Value, v: Value|
+                #![trigger worth(w, x, s, u), worth(w, y, s, v)]
+                worth(w, x, s, u) && worth(w, y, s, v) implies worth(w, r, s, modulo(u, v, Whole::Floor)) by {
+                lemma_division(w.env, f, u, v);
+                lemma_call_worth(w, r, f, asked, s, seq![u, v], modulo(u, v, Whole::Floor));
             }
         }
         r

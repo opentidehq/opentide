@@ -25,6 +25,11 @@
 //!   (`Analyzer.java`, `keepResolver`): a row is a record.
 //! - `FORK` gives every branch one and the same input table: after a `SORT` with
 //!   ties or a `LIMIT` the engine may pick other rows for each branch.
+//! - Two keys of a `STATS` that are one column under two names (`EVAL z = k | STATS … BY
+//!   k, z`, `BY k, z = k`): the engine reads it once, so a row with a list is in one group
+//!   for each value, and here in one for each pair of them.
+//! - A list of a `keyword` column with a value twice: the engine stores it once, so
+//!   `COUNT(k)` counts it once.
 //! - A column that an `EVAL` set to a literal is not folded into an aggregate
 //!   (`SubstituteSurrogateAggregations.java`): `AVG`, `SUM`, `MIN` and others
 //!   of it over no rows.
@@ -620,7 +625,10 @@ pub open spec fn asks_order(t: Told, cols: Columns, of: Expr) -> bool {
 }
 
 /// What a row is ordered by: of a list "the lowest value when sorting in
-/// ascending order and the highest when descending" (`sort.md`).
+/// ascending order and the highest when descending" (`sort.md`). Where only the engine
+/// knows the order of the type, it is what the engine answers of the whole value and of
+/// the direction, the question that `Lower::sort` asks: which of a list's values counts
+/// is then the engine's too.
 pub open spec fn sort_value(
     t: Told,
     cols: Columns,
@@ -631,7 +639,20 @@ pub open spec fn sort_value(
     let v = one(on(t, cols, row, by));
     let found = extreme(listed(v).map_values(|x: Value| as_sorted(x)), greatest);
     if asks_order(t, cols, by) && !(found is Missing) {
-        ask(t, "SORT_KEY"@, seq![found])
+        ask(
+            t,
+            "order of the field's type"@,
+            seq![
+                v,
+                Value::Str(
+                    if greatest {
+                        "DESC"@
+                    } else {
+                        "ASC"@
+                    },
+                ),
+            ],
+        )
     } else {
         found
     }

@@ -10,6 +10,7 @@ use super::chain;
 use super::connected::{
     answers, every, lemma_every_of, lemma_is, lemma_negated, lemma_settled, lemma_three,
 };
+use super::known::is_unknown_side;
 #[cfg(verus_keep_ghost)]
 use super::renamed;
 #[cfg(verus_keep_ghost)]
@@ -32,8 +33,8 @@ use crate::eql::meaning::conditions::{
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
     of_condition, of_values, only_places, plain_numbers, planned, planned_null, scaled_beside,
-    settled, sure_field, text_of_sign, twice_box, unknown_under_string, unordered, unsure_order,
-    unsure_sum, unsure_text_order, whole,
+    settled, sure_field, text_of_sign, twice_box, unknown_side, unknown_under_string, unordered,
+    unsure_order, unsure_sum, unsure_text_order, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -209,15 +210,16 @@ impl Lower<'_> {
         if !matches!(sign, Sign::Eq | Sign::Ne) {
             return self.before_null(of, sign, null);
         }
-        // A script stops where a long run comes to null on the way.
-        if has_named_run(of) {
+        // A script stops where a long run comes to null on the way. And a constant that is
+        // not known here may be a value for Elasticsearch.
+        if has_named_run(of) || is_unknown_side(of) {
             let r = self.not_followed(of, null, sign);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, whole: Expr|
                     #![trigger answers(w, r, at, of_values(q, whole, old(self).asking, *of, sign, *null))]
                     old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                         implies answers(w, r, at, of_values(q, whole, old(self).asking, *of, sign, *null)) by {
-                    lemma_named_beside(*of, sign, *null);
+                    lemma_named_beside(q, *of, sign, *null);
                 }
             }
             return r;
@@ -882,38 +884,158 @@ proof fn lemma_constants_answer(
         constant_answer(q, of, null, hold),
     ) by {
         lemma_settled(w, settled, was, at, hold);
-        let each = Seq::new(values.len(), |j: int| there(constant(q, *of[has_of[j]])));
-        lemma_every_gathered(q, old, values, of, has_of, each);
-        let hold_of = if null {
-            each.push(hold)
+        lemma_constants_have(q, w, at, old, r, settled, values, all, of, has_of, null, hold);
+    }
+}
+
+/// The same for one event: where each of them has a value, and what is beside `null` holds.
+proof fn lemma_constants_have(
+    q: Asked,
+    w: World,
+    at: Scope,
+    old: Lower,
+    r: Cond,
+    settled: Predicate,
+    values: Seq<Predicate>,
+    all: Seq<Predicate>,
+    of: Seq<&Expr>,
+    has_of: Seq<int>,
+    null: bool,
+    hold: bool,
+)
+    requires
+        old.fits(q, w, at),
+        gathered(old, values, of, has_of, of.len() as int),
+        true_when(w, settled, at, hold),
+        r.holds == settled,
+        r.safe == (values.len() == 0),
+        null ==> all.len() == values.len() + 1 && all.drop_last() == values && all.last().formal()
+            == settled.formal(),
+        !null ==> all == values,
+        r.has is Some <==> all.len() > 0,
+        r.has matches Some(has) ==> forall|p: means::Predicate| #[trigger]
+            says(has.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(all, ps)),
+    ensures
+        answers(w, r, at, constant_answer(q, of, null, hold)),
+{
+    // What a constant comes to says nothing here.
+    hide(constant);
+    let each = Seq::new(values.len(), |j: int| there(constant(q, *of[has_of[j]])));
+    lemma_every_gathered(q, old, values, of, has_of, each);
+    lemma_each_gathered(q, w, at, old, values, of, has_of, each);
+    let hold_of = if null {
+        each.push(hold)
+    } else {
+        each
+    };
+    lemma_every_last(each, hold);
+    lemma_all_hold(w, at, settled, values, all, each, null, hold);
+    if let Some(has) = r.has {
+        lemma_every_of(w, has, all, at, hold_of);
+    }
+    lemma_has_answer(w, r, at, every(hold_of), hold);
+}
+
+/// Each of them has a value just where the module asks it, and so holds what is beside `null`.
+proof fn lemma_all_hold(
+    w: World,
+    at: Scope,
+    settled: Predicate,
+    values: Seq<Predicate>,
+    all: Seq<Predicate>,
+    each: Seq<bool>,
+    null: bool,
+    hold: bool,
+)
+    requires
+        true_when(w, settled, at, hold),
+        each.len() == values.len(),
+        forall|j: int| 0 <= j < values.len() ==> true_when(w, #[trigger] values[j], at, each[j]),
+        null ==> all.len() == values.len() + 1 && all.drop_last() == values && all.last().formal()
+            == settled.formal(),
+        !null ==> all == values,
+    ensures
+        forall|j: int|
+            0 <= j < all.len() ==> true_when(
+                w,
+                #[trigger] all[j],
+                at,
+                if null {
+                    each.push(hold)
+                } else {
+                    each
+                }[j],
+            ),
+{
+    let hold_of = if null {
+        each.push(hold)
+    } else {
+        each
+    };
+    assert forall|j: int| 0 <= j < all.len() implies true_when(
+        w,
+        #[trigger] all[j],
+        at,
+        hold_of[j],
+    ) by {
+        if j < values.len() {
+            assert(null ==> all[j] == all.drop_last()[j]);
+            assert(all[j] == values[j]);
         } else {
-            each
-        };
-        assert forall|j: int| 0 <= j < all.len() implies true_when(
-            w,
-            #[trigger] all[j],
-            at,
-            hold_of[j],
-        ) by {
-            if j < values.len() {
-                reveal(gathered);
-                assert(null ==> all[j] == all.drop_last()[j]);
-                assert(all[j] == values[j]);
-                assert(old.fits(q, w, at));
-            } else {
-                assert(all[j] == all.last());
-            }
-        }
-        assert(every(hold_of) == (every(each) && (null ==> hold))) by {
-            if null {
-                lemma_three(each, Seq::empty(), hold);
-                assert(hold_of =~= each + Seq::empty() + seq![hold]);
-            }
-        }
-        if let Some(has) = r.has {
-            lemma_every_of(w, has, all, at, hold_of);
+            assert(all[j] == all.last());
         }
     }
+}
+
+/// A condition that says when it has an answer has that answer.
+proof fn lemma_has_answer(w: World, r: Cond, at: Scope, given: bool, hold: bool)
+    requires
+        true_when(w, r.holds, at, hold),
+        r.has is None ==> given,
+        r.has matches Some(p) ==> true_when(w, p, at, given),
+        r.safe && !given ==> !hold,
+    ensures
+        answers(
+            w,
+            r,
+            at,
+            if given {
+                Some(hold)
+            } else {
+                None
+            },
+        ),
+{
+}
+
+/// Each of the values gathered is there just where the module asks it.
+proof fn lemma_each_gathered(
+    q: Asked,
+    w: World,
+    at: Scope,
+    old: Lower,
+    values: Seq<Predicate>,
+    of: Seq<&Expr>,
+    has_of: Seq<int>,
+    each: Seq<bool>,
+)
+    requires
+        old.fits(q, w, at),
+        gathered(old, values, of, has_of, of.len() as int),
+        each == Seq::new(values.len(), |j: int| there(constant(q, *of[has_of[j]]))),
+    ensures
+        forall|j: int| 0 <= j < values.len() ==> true_when(w, #[trigger] values[j], at, each[j]),
+{
+    reveal(gathered);
+}
+
+/// One more of them.
+proof fn lemma_every_last(each: Seq<bool>, hold: bool)
+    ensures
+        every(each.push(hold)) == (every(each) && hold),
+{
+    lemma_three(each, Seq::empty(), hold);
+    assert(each.push(hold) =~= each + Seq::empty() + seq![hold]);
 }
 
 /// Whether one of some fields has no value.
@@ -1694,14 +1816,14 @@ proof fn lemma_absent_scripted(q: Asked, of: Expr)
 }
 
 /// A long run beside `null` is a box.
-proof fn lemma_named_beside(of: Expr, sign: Sign, null: Expr)
+proof fn lemma_named_beside(q: Asked, of: Expr, sign: Sign, null: Expr)
     requires
         !is_order(sign),
         null_before(null),
         !names_a_field(null),
-        names_on_the_way(of),
+        names_on_the_way(of) || unknown_side(q, of),
     ensures
-        named_beside_null(of, sign, null),
+        named_beside_null(q, of, sign, null),
 {
     lemma_planned_as_null(null);
 }
@@ -1714,6 +1836,7 @@ proof fn lemma_null_answers(old: Lower, r: Cond, of: Expr, sign: Sign, null: Exp
         !is_truth(of),
         !is_order(sign),
         !names_on_the_way(of),
+        forall|q: Asked| !#[trigger] unknown_side(q, of),
         followable(old, of, sign, null),
         r.has is None,
         forall|q: Asked, w: World, at: Scope|
@@ -1745,6 +1868,7 @@ proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: 
         !names_a_field(null),
         !is_order(sign),
         !names_on_the_way(of),
+        !unknown_side(q, of),
         !boxed_run(q, of, sign, null),
         !twice_box(q, whole, of, sign, null),
     ensures
@@ -1783,8 +1907,9 @@ proof fn lemma_null_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: E
         null_before(null),
         !names_a_field(null),
         !names_on_the_way(of),
+        !unknown_side(q, of),
     ensures
-        !named_beside_null(of, sign, null),
+        !named_beside_null(q, of, sign, null),
         !computed_beside(q, of, null),
         !minus_zero_unknown(q, of, null),
         !twice_box(q, whole, null, sign, of),

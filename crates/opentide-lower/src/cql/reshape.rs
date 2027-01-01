@@ -70,7 +70,7 @@ impl Lowerer<'_> {
             }
             tests.push(cond.test);
         }
-        let mut values = self.elements(name, cols, (0, None), at);
+        let mut values = self.all_elements(name, cols, at);
         if !tests.is_empty() {
             let test = match tests.len() {
                 1 => tests.remove(0),
@@ -112,7 +112,7 @@ impl Lowerer<'_> {
         let Some((name, out, order, number)) = self.sorting(call) else {
             return self.box_call(call, flow, at);
         };
-        let values = self.elements(&name, &flow.cols, (0, None), at);
+        let values = self.all_elements(&name, &flow.cols, at);
         let sorted = self.sorted(values, order, number, at);
         if out == name {
             flow.cols.set_list(&out);
@@ -139,7 +139,7 @@ impl Lowerer<'_> {
         let count = self.at(Term::call("size", vec![written.again()]), at);
         // What the array written to holds past them, up to its first gap.
         let old = if flow.cols.lists.contains(out) {
-            self.elements(out, &flow.cols, (0, None), at)
+            self.all_elements(out, &flow.cols, at)
         } else {
             let mut held = Vec::new();
             for index in 0..ELEMENTS {
@@ -259,7 +259,7 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         }
         let column = folds.columns[0].0.clone();
-        let values = self.elements(&name, &flow.cols, (0, None), at);
+        let values = self.all_elements(&name, &flow.cols, at);
         let each = var.clone();
         self.node(flow, at, |plan| plan.map(vec![(each, values)]));
         let pair = vec![(var.clone(), var)];

@@ -122,7 +122,7 @@ proof fn lemma_bytes(s: Text)
 }
 
 /// What lies between two characters.
-proof fn lemma_between(s: Text, start: int, stop: int)
+pub(in crate::cql) proof fn lemma_between(s: Text, start: int, stop: int)
     requires
         0 <= start <= stop,
     ensures
@@ -258,8 +258,49 @@ proof fn lemma_counted_alike(v: Value)
 }
 
 // ---- What the calls give
+/// What the function `substring` gives for a string that is there and two whole numbers.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_substring_there(
+    e: Env,
+    v: Value,
+    start: int,
+    count: int,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        one_string(v),
+        !(v is Missing),
+        fits(start),
+        fits(count),
+    ensures
+        call(
+            e,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            seq![v, Value::Int(start), Value::Int(count)],
+            false,
+            inner,
+        ) == Ok::<Value, Stop>(cut(v, start, count)),
+{
+    let args = seq![v, Value::Int(start), Value::Int(count)];
+    reveal(call);
+    let own = args.map_values(|v: Value| one(v));
+    assert(own =~= args);
+    assert(!some_missing(own));
+    assert(!some_list(own, 0));
+    reveal(function);
+    assert(taken(e, means::Choice::Set(Unit::Char)) == Unit::Char);
+    assert(group_text(as_text(args[0])) == as_text(v)->0);
+    assert(whole(args[1]) == Some(start)) by {
+        assert(fraction(Value::Int(start)) == (start, 1int));
+    }
+    assert(whole(args[2]) == Some(count)) by {
+        assert(fraction(Value::Int(count)) == (count, 1int));
+    }
+}
+
 /// `substring` of a string between two whole numbers.
-proof fn lemma_substring_out(e: Env, v: Value, start: int, count: int)
+pub(in crate::cql) proof fn lemma_substring_out(e: Env, v: Value, start: int, count: int)
     requires
         one_string(v),
         fits(start),
@@ -276,30 +317,20 @@ proof fn lemma_substring_out(e: Env, v: Value, start: int, count: int)
     let args = seq![v, Value::Int(start), Value::Int(count)];
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(e, f, args, false, inner) == Ok::<Value, Stop>(cut(v, start, count)) by {
-        reveal(call);
-        let own = args.map_values(|v: Value| one(v));
-        assert(own =~= args);
         if v is Missing {
+            reveal(call);
+            let own = args.map_values(|v: Value| one(v));
+            assert(own =~= args);
             assert(own[0] is Missing);
             assert(some_missing(own));
         } else {
-            assert(!some_missing(own));
-            assert(!some_list(own, 0));
-            reveal(function);
-            assert(taken(e, means::Choice::Set(Unit::Char)) == Unit::Char);
-            assert(group_text(as_text(args[0])) == as_text(v)->0);
-            assert(whole(args[1]) == Some(start)) by {
-                assert(fraction(Value::Int(start)) == (start, 1int));
-            }
-            assert(whole(args[2]) == Some(count)) by {
-                assert(fraction(Value::Int(count)) == (count, 1int));
-            }
+            lemma_substring_there(e, v, start, count, inner);
         }
     }
 }
 
 /// The part of a value's text from one character on, so many of them.
-spec fn cut(v: Value, start: int, count: int) -> Value {
+pub(in crate::cql) open spec fn cut(v: Value, start: int, count: int) -> Value {
     if v is Missing {
         Value::Missing
     } else {
@@ -308,7 +339,7 @@ spec fn cut(v: Value, start: int, count: int) -> Value {
 }
 
 /// A `substring` call with its unit is that function of its arguments.
-proof fn lemma_substring_node(first: formal::Json, r: Term, args: Seq<Term>)
+pub(in crate::cql) proof fn lemma_substring_node(first: formal::Json, r: Term, args: Seq<Term>)
     requires
         first == call_json("substring"@, each(args)),
         put_in(first, "unit"@, TextUnit::Char.formal(), r.formal()),

@@ -1747,7 +1747,7 @@ proof fn lemma_compare_missing(e: Env, own: Map<Text, Text>, p: means::Test, b: 
 
 /// A test of a list of several under `single` is undecided.
 #[verifier::spinoff_prover]
-proof fn lemma_single(
+pub(super) proof fn lemma_single(
     e: Env,
     own: Map<Text, Text>,
     p: means::Test,
@@ -2524,7 +2524,7 @@ proof fn lemma_run_takes(s: Text, shape: Seq<opentide_semantics::text::Piece>)
 }
 
 /// An address beside a network.
-proof fn lemma_compare_cidr(e: Env, own: Map<Text, Text>, x: Held, b: Held)
+pub(super) proof fn lemma_compare_cidr(e: Env, own: Map<Text, Text>, x: Held, b: Held)
     requires
         b is Str,
     ensures

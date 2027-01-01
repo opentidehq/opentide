@@ -58,7 +58,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-array-e
 [[row]]
 of = "function"
 names = ["array:exists"]
-code = "whether an element, by the name `var`, passes the pipeline of filters; without `var` a box"
+code = "whether an element, by the name `var` (without it, the name of the array), passes the pipeline of filters"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html"
 

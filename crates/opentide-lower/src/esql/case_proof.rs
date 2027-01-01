@@ -665,6 +665,8 @@ proof fn lemma_chooses(
         f == Ok::<Value, opentide_semantics::env::Stop>(meaning::case_from(q, of, 2 * k)),
     decreases may.len() - k,
 {
+    hide(meaning::type_of);
+    hide(meaning::case_value);
     meaning::lemma_case_step(q, of, args, 2 * k);
     if k == may.len() {
         assert(may.skip(k as int).len() == 0);

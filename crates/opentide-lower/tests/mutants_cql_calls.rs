@@ -115,20 +115,17 @@ fn text_trim_takes_the_side_that_the_mode_names() {
 
 #[test]
 fn parse_int_reverses_bytes_in_base_16_only() {
-    none_boxed(
-        &[
-            "parseInt(f, radix=16, endian=little)",
-            "parseInt(f, radix=10)",
-        ],
-        "parseInt",
-    );
-    all_boxed(
-        &[
-            "parseInt(f, radix=10, endian=little)",
-            "parseInt(f, radix=10, foo=1)",
-        ],
-        "parseInt",
-    );
+    // A computed one leaves a text such as `0X1f` to the vendor, so it holds a box too:
+    // what tells it from a box alone is the open value of a sign.
+    for (query, computed) in [
+        ("parseInt(f, radix=16, endian=little)", true),
+        ("parseInt(f, radix=10)", true),
+        ("parseInt(f, radix=10, endian=little)", false),
+        ("parseInt(f, radix=10, foo=1)", false),
+    ] {
+        assert_eq!(module(query).contains("parse_int_"), computed, "{query}");
+        assert!(boxed(query, "parseInt"), "{query}");
+    }
 }
 
 #[test]
@@ -155,24 +152,25 @@ fn each_flag_has_a_bit_and_a_name_of_its_own() {
 fn format_takes_a_percent_or_a_new_line_only_as_it_is_written_bare() {
     none_boxed(
         &[
-            "x := format(\"%%\", field=[])",
-            "x := format(\"%n\", field=[])",
+            "x := format(\"%%\", field=[a])",
+            "x := format(\"%n\", field=[a])",
         ],
         "format",
     );
     all_boxed(
         &[
-            "x := format(\"%5%\", field=[])",
-            "x := format(\"%-%\", field=[])",
-            "x := format(\"%.1%\", field=[])",
-            "x := format(\"%l%\", field=[])",
-            "x := format(\"%5n\", field=[])",
+            "x := format(\"%5%\", field=[a])",
+            "x := format(\"%-%\", field=[a])",
+            "x := format(\"%.1%\", field=[a])",
+            "x := format(\"%l%\", field=[a])",
+            "x := format(\"%5n\", field=[a])",
         ],
         "format",
     );
     // One part is that part, with nothing joined.
     assert!(
-        told("x := format(\"%%%n\", field=[])").contains("\"set\":[[\"x\",{\"const\":\"%\\n\",}]]")
+        told("x := format(\"%%%n\", field=[a])")
+            .contains("\"set\":[[\"x\",{\"const\":\"%\\n\",}]]")
     );
     let two = told("x := format(\"%s-%s\", field=[a,b])");
     assert!(two.contains(
@@ -183,15 +181,16 @@ fn format_takes_a_percent_or_a_new_line_only_as_it_is_written_bare() {
 #[test]
 fn format_takes_the_flags_and_widths_that_a_module_can_say() {
     let query = |spec: &str| format!("x := format(\"{spec}\", field=[a])");
-    for spec in [
-        "%s", "%,s", "%.3s", "%d", "%,d", "%05d", "%x", "%05x", "%05X",
-    ] {
-        assert!(!boxed(&query(spec), "format"), "{spec}");
+    for spec in ["%s", "%.3s", "%d", "%,d", "%05d", "%x", "%05x", "%05X"] {
+        // What a missing field writes is open only in a text that is computed. A number
+        // has a box beside it, for a fraction or one beyond 64 bits.
+        assert!(told(&query(spec)).contains("format_missing"), "{spec}");
     }
     for spec in [
-        "%5s", "%-s", "%5d", "%-d", "%.2d", "%,5d", "%5x", "%-x", "%.2x",
+        "%,s", "%5s", "%-s", "%5d", "%-d", "%.2d", "%,5d", "%5x", "%-x", "%.2x",
     ] {
         assert!(boxed(&query(spec), "format"), "{spec}");
+        assert!(!told(&query(spec)).contains("format_missing"), "{spec}");
     }
     // The sign counts in the width, so a number below 0 has one digit less.
     let padded = told(&query("%05d"));

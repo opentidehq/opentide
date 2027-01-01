@@ -22,8 +22,12 @@ mod case_proof;
 mod cased;
 #[cfg(verus_keep_ghost)]
 mod cased_proof;
+#[cfg(verus_keep_ghost)]
+mod chained_proof;
 mod coded;
 mod columns;
+#[cfg(verus_keep_ghost)]
+mod columns_proof;
 mod compared;
 #[cfg(verus_keep_ghost)]
 mod compared_proof;
@@ -65,24 +69,37 @@ mod once_proof;
 mod ordered_proof;
 mod others;
 mod outline;
+#[cfg(verus_keep_ghost)]
+mod renamed_proof;
 mod rounded;
 mod same;
 mod sorted;
+#[cfg(verus_keep_ghost)]
+mod sorted_proof;
 mod sources;
 #[cfg(verus_keep_ghost)]
 mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;
 mod stats;
+mod stats_made;
+#[cfg(verus_keep_ghost)]
+mod stats_proof;
+#[cfg(verus_keep_ghost)]
+mod stats_values;
+mod stats_whole;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
+#[cfg(verus_keep_ghost)]
+mod turned_proof;
 pub(crate) mod value;
 mod widened;
 
 use std::sync::LazyLock;
 
 use opentide_esql::reading::{self, Does, Pipeline, Says, Step};
+use vstd::prelude::*;
 
 use self::expr::{Env, Lower, Stands};
 use self::sorted::Pipe;
@@ -93,8 +110,10 @@ use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, DropKeep, Maps, MissingKey};
 
 /// How many rows a query gives that states no `LIMIT`.
+#[verus_verify]
 const DEFAULT_ROWS: u32 = 1_000;
 /// How many one gives at most.
+#[verus_verify]
 const MOST_ROWS: u32 = 10_000;
 
 /// What ES|QL means.
@@ -113,6 +132,8 @@ pub fn profile() -> &'static Profile {
 }
 
 /// What is known of a query beside its text.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Context {
     /// The `LIMIT` the rule's platform puts after every query, one with a
@@ -317,6 +338,9 @@ impl Lower<'_> {
     }
 }
 
+// unproved(no-promise): what it says of the place decides only which of two plans that
+// mean the same is made, and both are proved.
+#[verus_verify(external_body)]
 fn plan_is_at(plan: &Plan) -> bool {
     under(plan.draft(), "at").is_some()
 }

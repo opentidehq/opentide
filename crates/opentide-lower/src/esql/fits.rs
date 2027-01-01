@@ -1613,8 +1613,10 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
 ///   aggregates are not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
+/// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
+///   test of. As any other value the two are proved.
 /// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of
-///   a casing has a call in it that does, though `one_of` proves it by itself
+///   a casing does, though `one_of` proves it by itself
 ///   (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
 ///   refuses it.
 /// - A list that holds more than numbers, truth values and texts that the query
@@ -1630,6 +1632,9 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
+        Says::Compare(_, left, right) => meaning::is_casing(*left) || meaning::is_casing(*right),
+        Says::In(x, _, values) => meaning::is_casing(*x) || exists|i: int|
+            0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i]),
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
@@ -1680,13 +1685,30 @@ pub(super) open spec fn const_agrees(of: formal::Json, v: Value) -> bool {
     get(of, "const"@) matches Some(c) ==> constant_truth(c) == meaning::as_truth(v)
 }
 
+/// Whether the predicate that a term is, where it is one, comes to what the value of the
+/// expression says as a condition.
+pub(super) open spec fn unwraps(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    forall|p: Predicate, q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))]
+        get(r.term.formal(), "bool"@) == Some(p.formal()) && fits(l, q, w, at) && covered(
+            q,
+            stands.choosing,
+            of,
+        ) && steady(q, stands, of) ==> stays_truth(
+            w,
+            p,
+            at,
+            meaning::as_truth(meaning::value(q, of)),
+        )
+}
+
 /// What [`Lower::condition`] takes of the value of an expression that is no
-/// condition itself, where it reads the term and does not wrap it: the term is no
-/// predicate as a value, and a constant says what the value does.
+/// condition itself, where it reads the term and does not wrap it: a term that is a
+/// predicate as a value, and a constant, say what the value does.
 #[verifier::opaque]
 pub(super) open spec fn bare(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
     !super::expr_proof::is_condition(of) ==> {
-        &&& get(r.term.formal(), "bool"@) is None
+        &&& unwraps(l, r, of, stands)
         &&& forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of)

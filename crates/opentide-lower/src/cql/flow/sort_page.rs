@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::orders::{plain, sortable};
+use super::super::stages::read::orders::{compared_by, plain};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, is_order};
 #[cfg(verus_keep_ghost)]
@@ -76,7 +76,6 @@ pub(in crate::cql) open spec fn keyed_by_time(
     &&& by.read == ReadAs::Number
     &&& a_time(has)
     &&& x == millis(has)
-    &&& there(x)
 }
 
 /// What is asked where only the profile counts.
@@ -105,7 +104,7 @@ pub(in crate::cql) open spec fn texts_first(e: Env, ways: Seq<Way>) -> Seq<bool>
 /// them, between events that have what it compares.
 pub(in crate::cql) open spec fn page_order(by: Seq<rows::By>, ways: Seq<Way>) -> Before {
     |g: Ground, a: Event, b: Event|
-        sortable(by, a) && sortable(by, b) ==> sorted_before(
+        compared_by(by, a) && compared_by(by, b) ==> sorted_before(
             profiled(g.env),
             by,
             missing_first(g.env, ways),
@@ -403,7 +402,95 @@ pub(in crate::cql) proof fn lemma_one_field(e: Env, by: rows::By, way: Way, x: V
     }
 }
 
+/// The milliseconds of a time are a number, and of no time nothing.
+pub(in crate::cql) proof fn lemma_millis(time: Value)
+    requires
+        a_time(time),
+    ensures
+        millis(time) is Missing <==> time is Missing,
+        numeral(millis(time)) || millis(time) is Missing,
+{
+    lemma_two_to_positive(1074);
+    if time is Missing {
+        assert(millis(time) == Value::Missing);
+    } else {
+        let m = time->Time_0;
+        assert(time == Value::Time(m));
+        assert(millis(time) == Value::Int(m / 1_000_000));
+    }
+}
+
+/// A row without the time stands where the key puts a missing value, whatever the other row
+/// holds: the time itself and its milliseconds stand the two rows the same way.
+#[verifier::spinoff_prover]
+proof fn lemma_time_missing(e: Env, by: rows::By, way: Way, s: Value, t: Value, x: Value, y: Value)
+    requires
+        keyed_by_time(by, way, s, x),
+        keyed_by_time(by, way, t, y),
+        s is Missing || t is Missing,
+    ensures
+        coded(e, way, s, t) == paged(e, by, way, x, y),
+{
+    hide(paged);
+    hide(coded);
+    hide(millis);
+    hide(keys);
+    lemma_millis(s);
+    lemma_millis(t);
+    assert(keyed(by, way, x, x));
+    assert(keyed(by, way, y, y));
+    lemma_one_field(e, by, way, x, y);
+    assert(coded(e, way, s, t) == coded(e, way, x, y)) by {
+        reveal(coded);
+        reveal_with_fuel(stands, 2);
+        assert(parts(e, way, false).len() == 1);
+        assert(values_of(e, way, s) =~= seq![s]);
+        assert(values_of(e, way, t) =~= seq![t]);
+        assert(values_of(e, way, x) =~= seq![x]);
+        assert(values_of(e, way, y) =~= seq![y]);
+        assert(as_keys(seq![s])[0] == key(s) && as_keys(seq![t])[0] == key(t));
+        assert(as_keys(seq![x])[0] == key(x) && as_keys(seq![y])[0] == key(y));
+        assert(key(s) is Missing <==> s is Missing);
+        assert(key(t) is Missing <==> t is Missing);
+        assert(key(x) is Missing <==> x is Missing);
+        assert(key(y) is Missing <==> y is Missing);
+    }
+}
+
+/// The same of two rows that have their time.
+#[verifier::spinoff_prover]
+proof fn lemma_time_present(e: Env, by: rows::By, way: Way, s: Value, t: Value, x: Value, y: Value)
+    requires
+        keyed_by_time(by, way, s, x),
+        keyed_by_time(by, way, t, y),
+        !(s is Missing),
+        !(t is Missing),
+    ensures
+        !(coded(e, way, s, t) is After) ==> !(paged(e, by, way, x, y) is After),
+{
+    if s is Missing || t is Missing {
+        lemma_time_missing(e, by, way, s, t, x, y);
+        return;
+    }
+    reveal_with_fuel(stands, 2);
+    lemma_two_to_positive(1074);
+    let (m, n) = (s->Time_0, t->Time_0);
+    let (p, q) = (m / 1_000_000, n / 1_000_000);
+    let unit = two_to(1074) as int;
+    assert(x == Value::Int(p));
+    assert(y == Value::Int(q));
+    if m <= n {
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(m, n, 1_000_000);
+        vstd::arithmetic::mul::lemma_mul_inequality(p, q, unit);
+    }
+    if n <= m {
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(n, m, 1_000_000);
+        vstd::arithmetic::mul::lemma_mul_inequality(q, p, unit);
+    }
+}
+
 /// The time itself puts no event behind one that the milliseconds put behind it.
+#[verifier::spinoff_prover]
 pub(in crate::cql) proof fn lemma_time_field(
     e: Env,
     by: rows::By,
@@ -419,20 +506,13 @@ pub(in crate::cql) proof fn lemma_time_field(
     ensures
         !(coded(e, way, s, t) is After) ==> !(paged(e, by, way, x, y) is After),
 {
-    reveal_with_fuel(stands, 2);
-    lemma_two_to_positive(1074);
-    let (m, n) = (s->Time_0, t->Time_0);
-    let (p, q) = (m / 1_000_000, n / 1_000_000);
-    let unit = two_to(1074) as int;
-    assert(x == Value::Int(p));
-    assert(y == Value::Int(q));
-    if m <= n {
-        vstd::arithmetic::div_mod::lemma_div_is_ordered(m, n, 1_000_000);
-        vstd::arithmetic::mul::lemma_mul_inequality(p, q, unit);
-    }
-    if n <= m {
-        vstd::arithmetic::div_mod::lemma_div_is_ordered(n, m, 1_000_000);
-        vstd::arithmetic::mul::lemma_mul_inequality(q, p, unit);
+    hide(millis);
+    hide(paged);
+    hide(coded);
+    if s is Missing || t is Missing {
+        lemma_time_missing(e, by, way, s, t, x, y);
+    } else {
+        lemma_time_present(e, by, way, s, t, x, y);
     }
 }
 

@@ -97,6 +97,9 @@ pub(super) struct Folds {
     a_row: bool,
     /// How many functions are in it, as the page counts them.
     functions: usize,
+    /// The columns of counts and sums, which hold a number where there is no event: what a
+    /// function of no event gives no row for, has no such column.
+    noughts: Vec<String>,
 }
 
 impl Folds {
@@ -253,6 +256,50 @@ impl Lowerer<'_> {
         }
     }
 
+    /// The row that several functions make of no event. A count or a sum of no event may
+    /// give no row (`empty_aggregate`, which no page states), and the row then has no column
+    /// of it: "If any of the subaggregators outputs zero rows, it is taken as it is
+    /// outputting a single empty row" (functions-stats). Gives the values that say so, over
+    /// a count of the rows that it adds to the aggregates.
+    // unproved(pending #5245): the lists of functions are not proved yet
+    fn without_noughts(
+        &mut self,
+        keyed: bool,
+        folds: &mut Folds,
+        at: ByteSpan,
+    ) -> Vec<(String, Term)> {
+        // A group of a key has events, and a row that a page always gives keeps its columns.
+        if keyed || folds.a_row || folds.functions < 2 || folds.noughts.is_empty() {
+            return Vec::new();
+        }
+        let seen = self.name("rows");
+        let rows = self.at(Aggregate::new(&seen, Agg::Rows), at);
+        folds.aggs.push(rows);
+        let mut values = Vec::new();
+        for name in &folds.noughts {
+            let column = stored(name);
+            let read = |of: &Self| of.at(Term::field(&column, None), at);
+            let none = self.at(Term::field(&seen, None), at);
+            let none = self.holds(none, Op::Eq(None), self.whole(0, at), at);
+            let missing = self.at(Term::constant(Constant::Missing), at);
+            let unknown = self.profile.unknown("empty_aggregate");
+            let open = self.at(Term::open(&unknown, read(self), missing), at);
+            let value = self.at(Term::choose(vec![(none, open)], Some(read(self))), at);
+            values.push((column.clone(), value));
+        }
+        folds.scratch.push(seen);
+        folds.always.retain(|one| !folds.noughts.contains(one));
+        values
+    }
+
+    /// A node that sets these columns, where there is one to set.
+    // unproved(pending #5245): the lists of functions are not proved yet
+    fn set_columns(&mut self, flow: &mut Flow, at: ByteSpan, set: Vec<(String, Term)>) {
+        if !set.is_empty() {
+            self.node(flow, at, |plan| plan.map(set));
+        }
+    }
+
     /// How many groups a `groupBy()` keeps.
     pub(super) fn group_limit(&self, call: &Call) -> Option<Limit<u32>> {
         Some(match call.get("limit") {
@@ -295,7 +342,10 @@ impl Lowerer<'_> {
             if name.is_empty() {
                 return None;
             }
-            keys.push(name);
+            // A field named twice groups as it does once.
+            if !keys.contains(&name) {
+                keys.push(name);
+            }
         }
         let limit = self.group_limit(call)?;
         let from = Source { cols, only: None };
@@ -518,6 +568,7 @@ impl Lowerer<'_> {
         };
         self.push(folds, aggregate, from.only, call.at);
         folds.column(&name, true);
+        folds.noughts.push(name.clone());
         folds.always.push(name);
         folds.counts = true;
         Some(())
@@ -611,6 +662,9 @@ impl Lowerer<'_> {
             }
         }
         folds.column(&name, true);
+        if call.name == "sum" {
+            folds.noughts.push(name.clone());
+        }
         folds.counts |= !matches!(call.name.as_str(), "min" | "max" | "range");
         Some(())
     }
@@ -782,7 +836,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
         keys: Vec<String>,
         limit: Option<Limit<u32>>,
-        folds: Folds,
+        mut folds: Folds,
     ) {
         // Two keys, or two aggregates, of one name: what the search does with
         // them is not known here.
@@ -793,6 +847,11 @@ impl Lowerer<'_> {
         if twice(keys.iter().collect())
             || twice(folds.columns.iter().map(|c| &c.0).collect())
             || twice(folds.lists.iter().collect())
+            // A number or an array under the name of a key would take the key's place:
+            // `groupBy(_count)` asks for two columns named `_count`, and no page says what
+            // the engine then gives.
+            || folds.columns.iter().any(|(name, number)| *number && keys.contains(name))
+            || folds.lists.iter().any(|name| keys.contains(name))
         {
             return self.opaque(flow, at, "groupBy", crate::form::Why::Unsupported);
         }
@@ -820,8 +879,8 @@ impl Lowerer<'_> {
             .collect();
         // "If any of the subaggregators outputs zero rows, it is taken as it is outputting a
         // single empty row" (functions-stats): of two functions at least, one row of no
-        // event too, whatever each of them gives alone.
-        let empty = if folds.a_row || folds.functions >= 2 {
+        // event too, whatever each of them gives alone. So is the product of no function.
+        let empty = if folds.a_row || folds.functions >= 2 || folds.aggs.is_empty() {
             OnEmpty::Row.into()
         } else if folds.counts {
             Choice::open(
@@ -833,6 +892,7 @@ impl Lowerer<'_> {
             OnEmpty::None.into()
         };
         let grouped = !pairs.is_empty();
+        let dropped = self.without_noughts(grouped, &mut folds, at);
         let aggs = folds.aggs;
         self.node(flow, at, |plan| {
             let node = plan.group(Keys::by(pairs, MissingKey::Same), aggs, empty);
@@ -844,10 +904,8 @@ impl Lowerer<'_> {
         if let Some(spans) = &folds.spans {
             self.spanned(flow, at, spans, &keys, &folds.always, &folds.nothings);
         }
-        let after = folds.after;
-        if !after.is_empty() {
-            self.node(flow, at, |plan| plan.map(after));
-        }
+        self.set_columns(flow, at, folds.after);
+        self.set_columns(flow, at, dropped);
         let scratch = folds.scratch;
         if !scratch.is_empty() {
             self.node(flow, at, |plan| plan.without(scratch));
