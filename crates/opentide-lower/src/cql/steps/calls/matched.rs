@@ -547,7 +547,7 @@ impl Lowerer<'_> {
                 }),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn kept_matched(&self, main: Plan, key: Term, inner: Plan, at: ByteSpan) -> Plan {
+    pub(super) fn kept_matched(&self, main: Plan, key: Term, inner: Plan, at: ByteSpan) -> Plan {
         proof_decl! { let ghost (from, taken, key_term) = (main.formal(), inner.formal(), key); }
         let params: Vec<(String, Term)> = vec![("key0".to_owned(), key)];
         proof_decl! { let ghost params_said = params@; }
