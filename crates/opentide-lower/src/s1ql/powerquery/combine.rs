@@ -48,7 +48,7 @@ use super::lookup_told::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::combine::{
-    given_names, join_is_box, prefix_length, printed, read_as_texts,
+    given_names, has_keys, join_is_box, prefix_length, printed, read_as_texts,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, cell, is_box, on, second};
@@ -1713,8 +1713,6 @@ fn add(columns: &mut Vec<String>, name: &str) {
 
 /// Whether each query of a `join` gives its keys, as many as the first has, and has a name for
 /// every column. The reader of a hunt makes no other.
-// unproved(pending #5731): a hunt's stages come next
-#[verus_verify(external_body)] // TEMP
 #[verus_spec(r =>
     requires
         of.queries@.len() >= 2,
@@ -1724,39 +1722,99 @@ fn add(columns: &mut Vec<String>, name: &str) {
 )]
 fn keyed(of: &Join) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.on@.len(),
+            of.queries@.len() >= 2,
+            of.on@.len() == of.queries@.len(),
+            forall|n: int| 0 <= n < i ==> #[trigger] has_keys(*of, n),
+        decreases of.on@.len() - i,
+    ))]
     while i < of.on.len() {
         let (keys, columns) = (&of.on[i], &of.queries[i].columns);
         if keys.len() != of.on[0].len() {
+            proof! { assert(!has_keys(*of, i as int)); }
             return false;
         }
         let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < of.on@.len(),
+                of.queries@.len() >= 2,
+                of.on@.len() == of.queries@.len(),
+                k <= keys@.len(),
+                keys@ == of.on@[i as int]@,
+                columns@ == of.queries@[i as int].columns@,
+                forall|n: int| 0 <= n < k ==> given_names(of.queries@[i as int]).contains(
+                    (#[trigger] keys@[n])@),
+            decreases keys@.len() - k,
+        ))]
         while k < keys.len() {
+            proof_decl! { let ghost names = given_names(of.queries@[i as int]); }
             if !gives(columns, &keys[k]) {
+                proof! {
+                    assert(!names.contains(keys@[k as int]@)) by {
+                        if names.contains(keys@[k as int]@) {
+                            let j = choose|j: int| 0 <= j < names.len()
+                                && names[j] == keys@[k as int]@;
+                            assert(columns@[j].name@ == keys@[k as int]@);
+                        }
+                    }
+                    assert(!has_keys(*of, i as int));
+                }
                 return false;
+            }
+            proof! {
+                let j = choose|j: int| 0 <= j < columns@.len()
+                    && (#[trigger] columns@[j]).name@ == keys@[k as int]@;
+                assert(names[j] == keys@[k as int]@);
             }
             k += 1;
         }
         let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < of.on@.len(),
+                of.queries@.len() >= 2,
+                of.on@.len() == of.queries@.len(),
+                j <= columns@.len(),
+                columns@ == of.queries@[i as int].columns@,
+                forall|n: int| 0 <= n < j ==> {
+                    let name = #[trigger] given_names(of.queries@[i as int])[n];
+                    name.len() > 0 && name[0] != '$'
+                },
+            decreases columns@.len() - j,
+        ))]
         while j < columns.len() {
             if columns[j].name.is_empty() || columns[j].name.as_str().get_char(0) == '$' {
+                proof! {
+                    let name = given_names(of.queries@[i as int])[j as int];
+                    assert(name == columns@[j as int].name@);
+                    assert(!has_keys(*of, i as int));
+                }
                 return false;
             }
             j += 1;
         }
+        proof! { assert(has_keys(*of, i as int)); }
         i += 1;
     }
     true
 }
 
 /// Whether one of the columns has the name.
-// unproved(pending #5731): a hunt's stages come next
-#[verus_verify(external_body)] // TEMP
 #[verus_spec(r =>
     ensures
         r == exists|j: int| 0 <= j < columns@.len() && (#[trigger] columns@[j]).name@ == name@,
 )]
 fn gives(columns: &[Given], name: &str) -> bool {
     let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= columns@.len(),
+            forall|n: int| 0 <= n < j ==> (#[trigger] columns@[n]).name@ != name@,
+        decreases columns@.len() - j,
+    ))]
     while j < columns.len() {
         if columns[j].name.as_str() == name {
             return true;
