@@ -27,8 +27,6 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::Typing;
-#[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::fields::unspecified;
 
 verus! {
 
@@ -103,19 +101,16 @@ pub open spec fn data_of(env: Env, run: Run) -> Data {
 }
 
 /// Whether a value is the zero value of its type: "\"\" for string, 0 for numbers, false for
-/// booleans, the value in position 0 for enumerated types" (match syntax). That is the
-/// value with the number 0, which a list has first where it has it (`fields::unspecified`): the
-/// list of an entity's type starts with `ASSET`, whose number is 1 (UDM field list), so none of its
-/// values is zero. A value that is missing, as an entity's type may be, is none of the listed ones
-/// and counts as zero here.
+/// booleans, the value in position 0 for enumerated types" (match syntax). A value that is
+/// missing, as an entity's type may be, is none of the listed ones and counts as zero here.
 pub open spec fn is_zero(v: Value, of: Typing) -> bool {
     match v {
         Value::Missing => true,
         Value::Bool(b) => !b,
         Value::Int(n) => n == 0,
         Value::Real(bits) => bits == 0 || bits == 0x8000_0000_0000_0000u64,
-        Value::Str(s) => s.len() == 0 || (of matches Typing::Enum(names) && names.len() > 0
-            && unspecified(names[0]) && s == names[0]),
+        Value::Str(s) => s.len() == 0 || (of matches Typing::Enum(names) && names.len() > 0 && s
+            == names[0]),
         _ => false,
     }
 }

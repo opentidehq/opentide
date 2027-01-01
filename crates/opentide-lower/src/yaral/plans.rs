@@ -164,15 +164,11 @@ pub(super) open spec fn is_filter_of(
 ) -> bool {
     &&& get(bare.formal(), "field"@) == Some(formal::Json::Str("$ph."@ + name))
     &&& dressed(column.formal(), bare.formal())
+    &&& exists|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, test)
     &&& if zero is EnumOpen {
-        unmarked.formal() == one("present"@, column.formal()) && dressed(
-            test.formal(),
-            unmarked.formal(),
-        )
+        unmarked.formal() == one("present"@, column.formal())
     } else {
-        &&& exists|marked: Predicate| #[trigger] is_by_engine(unmarked, marked, test)
-        &&& exists|compared: Predicate| #[trigger]
-            is_other_than(l, zero, column, compared, unmarked)
+        exists|compared: Predicate| #[trigger] is_other_than(l, zero, column, compared, unmarked)
     }
 }
 
@@ -416,7 +412,6 @@ impl Lowering<'_, '_> {
             proof_decl! { let ghost bare = column; }
             let column = column.at(place, &[]);
             proof_decl! { let ghost said = column; }
-            proof_decl! { let ghost mut unmarked: Predicate = arbitrary(); }
             let test = match (zero, zero.term(self.profile)) {
                 (_, Some(value)) => {
                     proof_decl! { let ghost made = value; }
@@ -428,27 +423,23 @@ impl Lowering<'_, '_> {
                     proof_decl! { let ghost compared = same; }
                     let test = same.negated();
                     proof! {
-                        unmarked = test;
                         assert(dressed(held.formal(), made.formal()));
                         assert(is_other_than(*self, *zero, said, compared, test));
                     }
-                    test.from(From::Engine)
-                }
-                // Only a comparison says who wrote it.
-                (fields::Zero::EnumOpen(_), None) => {
-                    let test = Predicate::present(column);
-                    proof! { unmarked = test; }
                     test
                 }
+                (fields::Zero::EnumOpen(_), None) => Predicate::present(column),
                 _ => {
                     proof! { lemma_none_filtered(*self, keys@, by, tests@, k); }
                     continue;
                 }
             };
+            proof_decl! { let ghost unmarked = test; }
+            let test = test.from(From::Engine);
             proof_decl! { let ghost marked = test; }
             let test = test.at(place, &[]);
             proof! {
-                assert(!(zero is EnumOpen) ==> is_by_engine(unmarked, marked, test));
+                assert(is_by_engine(unmarked, marked, test));
                 assert(is_filter_of(*self, name@, *zero, bare, said, unmarked, test));
                 lemma_is_zero_filter(*self, name@, *found, (on, test), bare, said, unmarked);
                 lemma_one_filtered(*self, keys@, by, tests@, k, (on, test));
