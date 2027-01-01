@@ -1,1 +1,0 @@
-- **`opentide explain query` reads a `span` that is a unit alone in SPL** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). `bin _time span=h` is one hour, as `span=1h` is. Before, it said nothing of what the stage gives.
