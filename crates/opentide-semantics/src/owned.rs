@@ -302,6 +302,7 @@ pub proof fn lemma_parts_heed(w: World, of: Parts)
     hide(asks);
 }
 
+/// `parts_heed` holds of two lots of parts together exactly when it holds of each.
 pub broadcast proof fn heed_and(w: World, a: Parts, b: Parts, columns: Columns)
     ensures
         #[trigger] parts_heed(w, a + b, columns) <==> parts_heed(w, a, columns) && parts_heed(
@@ -328,6 +329,7 @@ pub broadcast proof fn heed_and(w: World, a: Parts, b: Parts, columns: Columns)
     }
 }
 
+/// Where `parts_heed` holds of the parts of all the lists, it holds of those of each list.
 pub proof fn heed_flat(w: World, of: Seq<Parts>, columns: Columns)
     requires
         parts_heed(w, of.flatten(), columns),

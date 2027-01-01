@@ -333,7 +333,7 @@ proof fn lemma_renamed_selected(
         );
         assert(rows_of(s.env, by, left) =~= others) by {
             assert forall|g: int| 0 <= g < others.len() implies rows_of(s.env, by, left)[g]
-                == others[g] by {
+                == #[trigger] others[g] by {
                 assert(others[g].place == place_of(s.env, by, others[g].row));
             }
         }

@@ -23,7 +23,7 @@ slack = 100.0
 # About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
 # the others: the median of the ten push runs of `development` of 28 December 2026 (aa2a68ba7d back
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
-# in thirteen parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
+# in fourteen parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
 # `opentide-lower:1`, from the merge trains of 31 December 2026.
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
@@ -59,7 +59,8 @@ opentide-kuery = 64.7
 "opentide-lower:10" = 600.0
 "opentide-lower:11" = 700.0
 "opentide-lower:12" = 600.0
-"opentide-lower:13" = 830.0
+"opentide-lower:13" = 600.0
+"opentide-lower:14" = 830.0
 opentide-lsp = 6.5
 opentide-lucene = 28.2
 opentide-mir = 615.0
@@ -95,26 +96,27 @@ opentide-falco = 96.3
 opentide-highlight = 1.9
 opentide-kql = 458.3
 opentide-kuery = 188.8
-"opentide-lower:1" = 1418.0
-"opentide-lower:2" = 1405.0
-"opentide-lower:3" = 1928.0
-"opentide-lower:4" = 1200.0
-"opentide-lower:5" = 1717.0
-"opentide-lower:6" = 1936.0
+"opentide-lower:1" = 1417.0
+"opentide-lower:2" = 1413.0
+"opentide-lower:3" = 1947.0
+"opentide-lower:4" = 1284.0
+"opentide-lower:5" = 1741.0
+"opentide-lower:6" = 1914.0
 "opentide-lower:7" = 2338.0
 "opentide-lower:8" = 857.0
-"opentide-lower:9" = 2268.0
-"opentide-lower:10" = 2197.0
-"opentide-lower:11" = 1580.0
-"opentide-lower:12" = 900.0
-"opentide-lower:13" = 2033.0
+"opentide-lower:9" = 2266.0
+"opentide-lower:10" = 2234.0
+"opentide-lower:11" = 1575.0
+"opentide-lower:12" = 835.0
+"opentide-lower:13" = 813.0
+"opentide-lower:14" = 1825.0
 opentide-lsp = 23.1
 opentide-lucene = 82.0
-opentide-mir = 1826.6
+opentide-mir = 1830.6
 opentide-parse = 441.5
 opentide-s1ql = 146.1
 opentide-schema = 57.1
-opentide-semantics = 1049.8
+opentide-semantics = 1130.0
 opentide-sigma = 15.8
 opentide-spec = 5.7
 opentide-spl = 406.3

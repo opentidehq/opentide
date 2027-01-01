@@ -1,6 +1,13 @@
 //! `lineage`, `decides` and `reads` (specs/mir.md, "Three readings" and
 //! "Verification"): what of the events a module reads, as a set, and the
 //! theorem M6 about them.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

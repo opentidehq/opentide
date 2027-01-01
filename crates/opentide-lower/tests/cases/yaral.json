@@ -3633,6 +3633,84 @@
   ]
  },
  {
+  "name": "an entity that is an asset is no zero value of match",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $ip = $e.principal.ip\n    $g.graph.entity.ip = $ip\n    $g.graph.metadata.entity_type = $t\n  match:\n    $t by 1h\n  outcome:\n    $n = count($e.metadata.id)\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax: the zero value of an enum is the value in position 0. The UDM field list numbers ASSET 1 and has no 0 for an entity's type. The value of window_end is assumed to be the end of the window (open: window_end)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.3"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.ip": [
+       "10.0.0.1"
+      ]
+     },
+     {
+      "metadata.entity_type": "USER",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.ip": [
+       "10.0.0.2"
+      ]
+     },
+     {
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.ip": [
+       "10.0.0.3"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "t": "ASSET",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "t": "USER",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
   "name": "allow_zero_values keeps it",
   "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = $e.principal.hostname\n  match:\n    $host by 1h\n  outcome:\n    $n = count($e.metadata.id)\n  condition:\n    $e\n  options:\n    allow_zero_values = true\n}",
   "covers": [
@@ -18455,6 +18533,357 @@
   "quiet": true
  },
  {
+  "name": "unselect beside a data table shows the other fields of the event",
+  "query": "$e.principal.hostname = %t.host\nunselect:\n  $e.principal.port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h",
+    "metadata.product_name": "P"
+   }
+  ]
+ },
+ {
+  "name": "unselect keeps the enrichment state of an event beside a data table",
+  "query": "$e.principal.hostname = %t.host\nunselect:\n  $e.metadata.enrichment_state, $e.principal.port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.enrichment_state": "ENRICHED"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h",
+    "metadata.enrichment_state": "ENRICHED"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search beside a data table shows every field of the event and the table's columns that it reads",
+  "query": "$e.principal.hostname = %t.host",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a map's key beside a data table leaves out the whole map",
+  "query": "$e.principal.hostname = %t.host\nunselect:\n  $e.additional.fields[\"k\"]",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1",
+      "j": "2"
+     }
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a repeated field beside a data table leaves out the element that was tested",
+  "query": "$e.principal.hostname = %t.host\n$e.principal.ip = \"1\"\nunselect:\n  $e.principal.ip",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of an outcome beside a data table",
+  "query": "$e.principal.hostname = %t.host\noutcome:\n  $port = $e.principal.port\n  $name = $e.metadata.product_name\nunselect:\n  $port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P",
+    "name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search beside two data tables shows the event's fields under their own names",
+  "query": "$e.principal.hostname = %t.host\n$e.principal.hostname = %u.name",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ],
+    "u": [
+     {
+      "name": "h",
+      "site": "y"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "%u.name": "h",
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event that two rows of a data table match is two rows",
+  "query": "$e.principal.hostname = %t.host",
+  "covers": [
+   "operator::="
+  ],
+  "says": "hand",
+  "source": "\"The results reference the data table rows that are linked to the matching events\" (UDM search); that each such row of the table gives a row of the result is by hand.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.product_name": "P"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     },
+     {
+      "host": "h",
+      "team": "z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   },
+   {
+    "%t.host": "h",
+    "principal.hostname": "h",
+    "principal.port": 1,
+    "metadata.product_name": "P"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search of entities beside a data table shows the entity's fields",
+  "query": "$g.graph.entity.hostname = %t.host",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ],
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.user.userid": "u",
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "%t.host": "h",
+    "entity.hostname": "h",
+    "entity.user.userid": "u",
+    "metadata.entity_type": "ASSET",
+    "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+    "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
   "name": "select keeps the type of an entity and the start of its interval",
   "query": "graph.entity.hostname = \"h\"\nselect:\n  graph.entity.ip",
   "covers": [
@@ -19198,6 +19627,135 @@
     "nc": 2,
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a missing value may sort first in an ascending order",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $r = max(100 / network.sent_bytes)\norder:\n  $r asc\nlimit:\n  1\n",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "No page says where a missing value stands in an ascending order; here before the others, as GoogleSQL has it.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 4
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:missing_order": 0
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "y"
+   }
+  ]
+ },
+ {
+  "name": "a missing value may sort last in an ascending order",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $r = max(100 / network.sent_bytes)\norder:\n  $r asc\nlimit:\n  1\n",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "No page says where a missing value stands in an ascending order; here behind the others.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "network.sent_bytes": 4
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:missing_order": 1
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "x",
+    "r": 25.0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an option given twice makes the query a box",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n  condition:\n    $e\n  options:\n    allow_zero_values = true\n    allow_zero_values = false\n}",
+  "covers": [
+   "section::options",
+   "option::allow_zero_values"
+  ],
+  "says": "hand",
+  "source": "The page does not say which of two settings of one option counts.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral.options": {
+     "else": []
+    }
+   }
+  },
+  "ids": [],
+  "quiet": true
+ },
+ {
+  "name": "a search that groups may ignore letter case in its condition",
+  "query": "$h = principal.hostname\nmatch:\n  $h\noutcome:\n  $n = count(metadata.id)\ncondition:\n  $h = \"ABC\"\n",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "abc"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  },
+  "rows": [
+   {
+    "h": "abc",
+    "n": 1
    }
   ],
   "quiet": true

@@ -47,6 +47,7 @@ pub type Aggregator = spec_fn(Asked, Events, Events) -> bool;
 
 /// What a call of an aggregate function is read as.
 pub ghost struct Reading {
+    /// Which rows the call may give for the events of a group.
     pub gives: Aggregator,
     /// The fields its rows may have, and whether each holds a number. An array is here
     /// by its name, for the fields of its elements. A field of the events that a
@@ -163,11 +164,17 @@ pub open spec fn array_given(args: Seq<(Text, Arg)>) -> Option<Text> {
 // ---- One function
 /// The functions of one field and one result.
 pub ghost enum OneField {
+    /// `sum()`, the total of the field's numbers.
     Sum,
+    /// `avg()`, the average of the field's numbers.
     Avg,
+    /// `min()`, the smallest number of the field.
     Min,
+    /// `max()`, the largest number of the field.
     Max,
+    /// `range()`, the difference between the largest and the smallest number of the field.
     Range,
+    /// `stdDev()`, the standard deviation of the field's numbers.
     StdDev,
 }
 

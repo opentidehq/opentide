@@ -79,14 +79,9 @@ use crate::called::{comes_out, lemma_call_worth, lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names, ground, has_plans};
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names of all functions.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     () => {
         letters![

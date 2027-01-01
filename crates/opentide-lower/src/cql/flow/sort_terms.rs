@@ -44,7 +44,7 @@ verus! {
 
 /// Whether the option that a value writes is this word in an environment.
 pub open spec fn picks<T: Word>(j: formal::Json, e: Env, v: T) -> bool {
-    forall|c: means::Choice<T>| #[trigger] form::option::<T>(j) == Some(c) ==> taken(e, c) == v
+    forall|c: means::Choice<T>| form::option::<T>(j) == Some(c) ==> #[trigger] taken(e, c) == v
 }
 
 /// A word is read as itself.
@@ -80,7 +80,7 @@ pub proof fn lemma_picks_open<T: Reads>(why: Unknown, a: T, b: T)
 {
     let j = either_json(why, a.formal(), b.formal());
     assert forall|e: Env| #[trigger] picks::<T>(j, e, taken_of(e, why.name(), a, b)) by {
-        assert forall|c: means::Choice<T>| #[trigger] form::option::<T>(j) == Some(c) implies taken(
+        assert forall|c: means::Choice<T>| form::option::<T>(j) == Some(c) implies #[trigger] taken(
             e,
             c,
         ) == taken_of(e, why.name(), a, b) by {

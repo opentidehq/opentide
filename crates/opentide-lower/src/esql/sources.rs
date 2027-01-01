@@ -133,7 +133,7 @@ fn set_metadata(of: &[String], columns: &mut Columns) -> Vec<(String, Term)> {
                 assert(seq![asked[i as int]][0] == asked[i as int]);
                 assert(seq![asked[i as int]].to_set().contains(asked[i as int]));
                 assert(known_of(columns.0@) =~= columns_upto(asked, i + 1));
-                assert forall|k: int| 0 <= k < had.len() implies set@[k] == had[k] by {}
+                assert forall|k: int| 0 <= k < had.len() implies set@[k] == #[trigger] had[k] by {}
             }
         }
         i += 1;

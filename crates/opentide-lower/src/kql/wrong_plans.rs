@@ -41,10 +41,6 @@ use crate::told::outcomes::just;
 use crate::words::Truth;
 use opentide_semantics::module::Op;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ------------------------------------------------------------------ the table and the queries

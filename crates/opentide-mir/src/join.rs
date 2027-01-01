@@ -118,21 +118,6 @@ spec fn unreached(of: Both, found: Seq<Seq<int>>) -> spec_fn(int) -> bool {
     |j: int| of.right_keys[j].len() > 0 && !reached(found, of.left.len() as int, j)
 }
 
-/// Takes the steps of the pairs, where the join makes them.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-fn hold_found(budget: &Budget, kind: JoinKind, of: &Pairing<'_>, found: &Vec<Vec<usize>>) -> Result<
-    (),
-    Ended,
-> {
-    if matches!(kind, JoinKind::Semi | JoinKind::Anti) {
-        return Ok(());
-    }
-    hold_pairs(budget, of.left, of.right, found)
-}
-
 /// The rows of a join, from its matches.
 spec fn put_together(
     kind: JoinKind,
@@ -514,6 +499,23 @@ proof fn lemma_put(of: Both, names: Map<Text, Text>, clash: Clash, found: Seq<Se
 }
 
 } // verus!
+
+/// Takes the steps of the pairs, where the join makes them.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+fn hold_found(
+    budget: &Budget,
+    kind: JoinKind,
+    of: &Pairing<'_>,
+    found: &Vec<Vec<usize>>,
+) -> Result<(), Ended> {
+    if matches!(kind, JoinKind::Semi | JoinKind::Anti) {
+        return Ok(());
+    }
+    hold_pairs(budget, of.left, of.right, found)
+}
 
 /// The right rows with their columns' new names.
 #[verus_spec(r =>

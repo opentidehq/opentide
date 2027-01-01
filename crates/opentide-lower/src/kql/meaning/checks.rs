@@ -21,8 +21,8 @@ use super::calls::{
 use super::texts::{
     Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, invariant_lower,
     lowered, lowered_invariant, made_small, needle_of, number_searched, of_members, of_needle,
-    on_text, read_loose, set_box, spread_all, star_column, tabled_null, text_of, text_operator,
-    text_test,
+    on_text, read_loose, real_searched, set_box, spread_all, star_column, tabled_null, text_of,
+    text_operator, text_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::times::{run_moved, starts_a_bin};
@@ -103,7 +103,8 @@ spec fn chains(e: Expr, x: Expr, sign: Sign, y: Expr) -> bool {
 /// `name(of…)`, a function of KQL.
 spec fn calls_of(e: Expr, name: Text, of: Seq<Expr>) -> bool {
     e.says matches Says::Call(c) && c.name@ == name && c.stands is Nothing && c.args@.len()
-        == of.len() && forall|i: int| 0 <= i < of.len() ==> c.args@[i] == Argument::Of(of[i])
+        == of.len() && forall|i: int|
+        0 <= i < of.len() ==> #[trigger] c.args@[i] == Argument::Of(of[i])
 }
 
 /// The operator of a comparison or a `between`.
@@ -1992,12 +1993,12 @@ proof fn lemma_builtin(
             }
         }
         assert(consts =~= Seq::new(of.len(), |i: int| constant(q, of[i]))) by {
-            assert forall|i: int| 0 <= i < n implies consts[i] == constant(q, of[i]) by {
+            assert forall|i: int| 0 <= i < n implies #[trigger] consts[i] == constant(q, of[i]) by {
                 assert(c.args@[i] == Argument::Of(of[i]));
             }
         }
         assert(written =~= Seq::new(of.len(), |i: int| super::written_here(q, of[i]))) by {
-            assert forall|i: int| 0 <= i < n implies written[i] == super::written_here(
+            assert forall|i: int| 0 <= i < n implies #[trigger] written[i] == super::written_here(
                 q,
                 of[i],
             ) by {
@@ -3058,7 +3059,7 @@ proof fn lemma_run_moved(now: int, hour: int)
 proof fn lemma_number_with_a_point(q: Asked, name: Text, text: Text, n: Value, x: Value)
     requires
         number_searched(text) is None,
-        read_number(text) == Some(n),
+        real_searched(text) == Some(n),
         read(q, name, Type::Real) == just(x),
         read(q, name, Type::Long) == just(x),
         !(x is Missing),

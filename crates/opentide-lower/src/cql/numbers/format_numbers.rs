@@ -93,14 +93,9 @@ use super::digit_texts::{
 #[cfg(verus_keep_ghost)]
 use super::parsed::stripped;
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The names of all functions and of the options that are written here.
 #[cfg(verus_keep_ghost)]
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! names {
     () => {
         letters![
@@ -1566,7 +1561,7 @@ proof fn lemma_int_order(a: int, b: int)
     ));
 }
 
-proof fn lemma_positive(n: nat)
+pub(in crate::cql) proof fn lemma_positive(n: nat)
     ensures
         two_to(n) > 0,
     decreases n,
