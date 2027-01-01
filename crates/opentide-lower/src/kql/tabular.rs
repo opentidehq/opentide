@@ -34,15 +34,16 @@ use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use super::sourced::{lemma_pipeline, walks_tabular};
+use super::sourced::{lemma_pipeline, names_of_query, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::spread::spread_columns;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
-    lemma_same_rows, lemma_walked, lemma_where_stage, so_far, walks_stage_by, walks_stages,
+    hides_told, lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more,
+    lemma_open, lemma_open_number, lemma_same_rows, lemma_walked, lemma_where_stage, so_far,
+    walks_stage_by, walks_stages,
 };
-use super::tree::{Does, Keeps, Stage, Tabular};
+use super::tree::{Does, Expand, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
 #[cfg(verus_keep_ghost)]
 use super::united::lemma_union_stage;
@@ -59,7 +60,7 @@ mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
-mod columns;
+pub(super) mod columns;
 mod computed;
 pub(super) mod cut;
 mod distinct;
@@ -517,6 +518,11 @@ impl Kql<'_> {
                 r
             }
             Does::Expand(expand) => {
+                if self.hides_told(&table, expand) {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open_number(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                }
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
                     if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
@@ -602,6 +608,18 @@ impl Kql<'_> {
                 proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
                 r
             }
+        }
+    }
+
+    /// Whether the number of an `mv-expand` may meet a column that nobody lists.
+    #[verus_spec(r =>
+        ensures
+            r == hides_told(names_of_query(self.told), table.open, *of),
+    )]
+    fn hides_told(&self, table: &Table, of: &Expand) -> bool {
+        match &of.index {
+            Some(index) => table.open && sources::any_numbers_on(&self.told, index),
+            None => false,
         }
     }
 

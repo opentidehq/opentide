@@ -131,6 +131,7 @@ mod scanned;
 mod searched;
 #[cfg(verus_keep_ghost)]
 mod shared_columns;
+mod shown;
 #[cfg(verus_keep_ghost)]
 mod sorted;
 #[cfg(verus_keep_ghost)]

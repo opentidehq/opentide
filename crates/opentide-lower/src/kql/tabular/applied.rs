@@ -17,6 +17,7 @@ use crate::kql::sourced::names_of_query;
 
 use super::computed::{as_hidden, column_as, whole_value};
 use super::lists::{casts_of, lists_by_name, spread};
+use super::sources::same_names;
 use crate::esql::value::stored;
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -110,6 +111,7 @@ pub(super) fn applied_column(
         lists,
         limit: None,
         copied: of.copied,
+        shown: same_names(&of.shown),
     };
     let set = vec![(as_hidden(new), listed_column(read, name))];
     let pairs = vec![(as_hidden(new), new.to_owned())];
@@ -594,6 +596,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            shown: BTreeSet::new(),
         }
     }
 

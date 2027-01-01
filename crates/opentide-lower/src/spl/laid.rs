@@ -15,12 +15,15 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::beside_cols;
+use super::beside_seen::is_beside_stage;
 #[cfg(verus_keep_ghost)]
 use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
+use super::charted::chart_by;
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
-use super::counted_said::{ask_column, grouped_cols, key_column};
+use super::counted_said::{ask_column, clock_column, clocked_cols, grouped_cols, has_clock};
 #[cfg(verus_keep_ghost)]
 use super::counted_turns::by_order;
 #[cfg(verus_keep_ghost)]
@@ -72,7 +75,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
         Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) => true,
-        Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "eventstats"@,
+        Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "chart"@ || is_beside_stage(of),
         _ => false,
     }
 }
@@ -87,7 +90,7 @@ pub(in crate::spl) open spec fn stats_layout(
         by.to_set().union(names_of(asks).to_set()),
         |n: Text|
             if by.contains(n) {
-                key_column(known_of(cols, n))
+                clock_column(known_of(cols, n))
             } else {
                 let j = choose|j: int| 0 <= j < asks.len() && (#[trigger] asks[j]).name == n;
                 ask_column(cols, asks[j])
@@ -150,11 +153,13 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             }
         },
         Does::Counts(counts) => {
-            let (by, all) = (texts_of(counts.by->0@), all_asked(counts.items@));
-            if of.name@ == "eventstats"@ {
-                beside_cols(cols, by, all, all.len())
+            let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
+            if of.name@ == "stats"@ {
+                stats_layout(cols, by, asks)
+            } else if of.name@ == "chart"@ {
+                stats_layout(cols, chart_by(counts), asks)
             } else {
-                stats_layout(cols, by, all)
+                beside_cols(cols, by, asks, asks.len())
             }
         },
         _ => cols,
@@ -201,10 +206,12 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             1
         },
-        Does::Counts(_) => if of.name@ == "eventstats"@ {
-            before
-        } else {
+        Does::Counts(_) => if of.name@ == "stats"@ {
             1
+        } else if of.name@ == "chart"@ {
+            0
+        } else {
+            before
         },
         Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) | Does::Top(_) => 0,
@@ -219,7 +226,7 @@ pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || kind >= 2,
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
-        Does::Counts(counts) => kind >= 1 || forall|j: int|
+        Does::Counts(counts) => kind >= 1 || of.name@ != "streamstats"@ && forall|j: int|
             0 <= j < counts.items@.len() ==> !by_order(
                 (#[trigger] all_asked(counts.items@)[j]).function,
             ),
@@ -272,7 +279,7 @@ pub(in crate::spl) proof fn lemma_stats_layout(
     after: Layout,
 )
     requires
-        grouped_cols(cols, by, asks, after),
+        clocked_cols(cols, by, asks, after),
     ensures
         after == stats_layout(cols, by, asks),
 {
@@ -281,7 +288,7 @@ pub(in crate::spl) proof fn lemma_stats_layout(
         == said.known[n] by {
         if by.contains(n) {
             let i = choose|i: int| 0 <= i < by.len() && by[i] == n;
-            assert(after.known[by[i]] == key_column(known_of(cols, by[i])));
+            assert(after.known[by[i]] == clock_column(known_of(cols, by[i])));
         } else {
             assert(names_of(asks).contains(n));
             let k = choose|k: int| 0 <= k < names_of(asks).len() && names_of(asks)[k] == n;
@@ -293,11 +300,37 @@ pub(in crate::spl) proof fn lemma_stats_layout(
     assert(after.known =~= said.known);
 }
 
+/// The same where no key is a time.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_grouped_layout(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    after: Layout,
+)
+    requires
+        grouped_cols(cols, by, asks, after),
+        !has_clock(cols, by),
+    ensures
+        after == stats_layout(cols, by, asks),
+{
+    hide(known_of);
+    hide(ask_column);
+    hide(stats_layout);
+    assert forall|i: int| 0 <= i < by.len() implies after.known[#[trigger] by[i]] == clock_column(
+        known_of(cols, by[i]),
+    ) by {
+        assert(!(known_of(cols, by[i]).kind is Time));
+    }
+    lemma_stats_layout(cols, by, asks, after);
+}
+
 /// The same of a `top` or a `rare`, whose count is written in no text.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: Text, after: Layout)
     requires
         grouped_cols(cols, asks.by + asks.fields, seq![counts_all(asks, text)], after),
+        !has_clock(cols, asks.by + asks.fields),
     ensures
         after == stats_layout(cols, asks.by + asks.fields, seq![counts_all(asks, Seq::empty())]),
 {
@@ -308,7 +341,7 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
         assert(a[0].name == b[0].name);
         assert(after.known[a[0].name] == ask_column(cols, a[0]));
     }
-    lemma_stats_layout(cols, asks.by + asks.fields, b, after);
+    lemma_grouped_layout(cols, asks.by + asks.fields, b, after);
 }
 
 // ---- A whole search
