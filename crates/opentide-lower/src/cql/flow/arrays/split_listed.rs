@@ -8,7 +8,8 @@
 //! pieces of their events are the stage of the meaning ([`lemma_listed_behind`]), and the
 //! row that the module's nodes make of an element has in every field but those inside the
 //! array what the piece has ([`lemma_piece_row`]), or, for an empty list that is kept,
-//! what the event had ([`lemma_kept_row`]). No node is shown to make these rows yet.
+//! what the event had ([`lemma_kept_row`]). Such a row is sound in the layout behind the
+//! split ([`lemma_remade_sound`]). No node is shown to make these rows yet.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -30,9 +31,13 @@ use opentide_cql::reading::Call;
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::held::{laid_out, numeral};
+#[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     Layout, column_of, field, index_of, last_open, list_column, list_of, numbered, read,
 };
+#[cfg(verus_keep_ghost)]
+use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::arrays::{
     in_any_order, listed_run, reordered, split_args, split_lists, split_means, values_end,
@@ -54,7 +59,7 @@ use super::super::layouts::of_the_event;
 #[cfg(verus_keep_ghost)]
 use super::super::sort_nodes::any_order;
 #[cfg(verus_keep_ghost)]
-use super::super::{Shape, Stage, asked, behind, event_of, flat, flows};
+use super::super::{Shape, Stage, asked, behind, event_of, flat, flows, sound};
 #[cfg(verus_keep_ghost)]
 use super::expands::{expands_by, lemma_expand_behind, runs_of, said_of};
 #[cfg(verus_keep_ghost)]
@@ -740,6 +745,100 @@ proof fn lemma_plain_field(g: Ground, query: Text, cols: Layout, row: Record, na
     assert(list_of(q, name) is None);
     assert(field(q, name) == read(q, column_of(name)));
     lemma_reads(g, query, cols, row, column_of(name));
+}
+
+/// So does the time that it came in.
+proof fn lemma_arrival_stays(array: Text)
+    requires
+        array.len() > 0,
+        array[0] != '$',
+    ensures
+        "$arrived"@ != column_of(array),
+        !goes(array, "$arrived"@),
+        "$arrived"@ != "_index"@,
+        "$arrived"@ != "@id"@,
+{
+    reveal_strlit("_index");
+    reveal_strlit("@id");
+    reveal_strlit("$arrived");
+    let came = "$arrived"@;
+    assert(column_of(array) == array);
+    assert(came[0] == '$');
+    let head = column_of(array) + seq!['['];
+    assert(head[0] == array[0]);
+    if head.len() <= came.len() && came.take(head.len() as int) == head {
+        assert(came.take(head.len() as int)[0] == came[0]);
+    }
+    assert(list_column(array)[0] == array[0]);
+}
+
+/// The row that the nodes make of a sound row is sound behind them, where the values that
+/// they set are ones that a field holds.
+pub(in crate::cql) proof fn lemma_remade_sound(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    array: Text,
+    value: Value,
+    place: Value,
+    id: Value,
+)
+    requires
+        splittable(cols, array),
+        sound(g, query, cols, row),
+        remade(row, new, array, value, place, id),
+        flat(value) && one_string(value),
+        flat(place) && one_string(place),
+        flat(id) && one_string(id),
+        cols.numbers.contains("_index"@) ==> numeral(one(place)) || one(place) is Missing,
+        cols.numbers.contains("@id"@) ==> numeral(one(id)) || one(id) is Missing,
+    ensures
+        sound(g, query, split_cols(cols, array), new),
+{
+    hide(goes);
+    let after = split_cols(cols, array);
+    lemma_set_names();
+    lemma_columns_apart(array, array);
+    assert(column_of(array) == array);
+    lemma_remade_flat(row, new, array, value, place, id);
+    lemma_time_stays(array);
+    lemma_arrival_stays(array);
+    assert(value_at(new, "$time"@) == value_at(row, "$time"@));
+    assert(value_at(new, "$arrived"@) == value_at(row, "$arrived"@));
+    let (q, r) = (asked(g, query, cols, row), asked(g, query, after, new));
+    assert(laid_out(q));
+    assert forall|n: Text| #[trigger] after.numbers.contains(n) implies (numeral(read(r, n))
+        || read(r, n) is Missing) && after.made.contains(n) && !after.lists.contains(n) by {
+        assert(cols.numbers.contains(n) && n != column_of(array));
+        assert(!own(n));
+        assert(cols.made.contains(n) && !cols.lists.contains(n));
+        lemma_column_at(new, n);
+        lemma_column_at(row, n);
+        assert(read(r, n) == one(value_at(new, n)));
+        assert(read(q, n) == one(value_at(row, n)));
+        assert(numeral(read(q, n)) || read(q, n) is Missing);
+        if n != "_index"@ && n != "@id"@ && !goes(array, n) {
+            assert(value_at(new, n) == value_at(row, n));
+        }
+    }
+    assert(laid_out(r));
+    assert forall|c: Text| !own(c) && !after.lists.contains(c) implies one_string(
+        #[trigger] value_at(new, c),
+    ) by {
+        if c != column_of(array) && c != "_index"@ && c != "@id"@ {
+            if goes(array, c) {
+                assert(value_at(new, c) == Value::Missing);
+            } else {
+                assert(c != list_column(array)) by {
+                    reveal(goes);
+                }
+                assert(!cols.lists.contains(c));
+                assert(value_at(new, c) == value_at(row, c));
+            }
+        }
+    }
 }
 
 /// What the piece of an event has in the fields that are not inside the array.
