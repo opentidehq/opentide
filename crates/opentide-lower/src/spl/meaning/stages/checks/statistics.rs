@@ -606,15 +606,26 @@ pub proof fn check_place(p: Value, percent: nat, n: nat, place: nat)
 }
 
 /// `median` takes `1.0e1` and `1e1` for whole numbers, and `2.0`, `20e-1` and `1.0e+1` for none
-/// (Splunk): what counts is the digits after the point and the power, which has none with a plus.
+/// (Splunk): what counts is the digits after the point and the power, which has none with a plus. A
+/// blank behind a point counts as a digit.
 pub proof fn check_powers()
     ensures
+        decimals("1. "@) == 1 && decimals("1 "@) == 0 && decimals(" 1.5"@) == 1,
         decimals("1.0e1"@) == 1 && power_read("1.0e1"@) == 1,
         decimals("1e1"@) == 0 && power_read("1e1"@) == 1,
         decimals("2.0"@) == 1 && power_read("2.0"@) == 0,
         decimals("20e-1"@) == 0 && power_read("20e-1"@) == -1,
         decimals("1.0e+1"@) == 1 && power_read("1.0e+1"@) == 0,
 {
+    reveal_strlit("1. ");
+    reveal_strlit("1 ");
+    reveal_strlit(" 1.5");
+    assert("1. "@ =~= seq!['1', '.', ' ']);
+    assert("1 "@ =~= seq!['1', ' ']);
+    assert(" 1.5"@ =~= seq![' ', '1', '.', '5']);
+    assert(decimals(seq!['1', '.', ' ']) == 1) by (compute);
+    assert(decimals(seq!['1', ' ']) == 0) by (compute);
+    assert(decimals(seq![' ', '1', '.', '5']) == 1) by (compute);
     reveal_strlit("1.0e1");
     reveal_strlit("1e1");
     reveal_strlit("2.0");
@@ -718,6 +729,34 @@ pub proof fn check_median(x: Value, y: Value, sorted: Seq<Value>, half: Value, u
         assert(seq![x].drop_last() =~= Seq::<Value>::empty());
     }
     assert(items[1] == y);
+}
+
+/// A number with a blank beside it is not among those that `median` is of, and a fraction of it
+/// counts all the same: of 1, 2 and ` 1.5` it is the middle of 1 and 2 as it is (Splunk: 1.5).
+pub proof fn check_median_blank(items: Seq<Value>, i: int, t: Text, sorted: Seq<Value>, up: Value)
+    requires
+        0 <= i < items.len(),
+        items[i] == Value::Str(t),
+        amount(items[i]) is Some,
+        decimals(t) > power_read(tidy(t)),
+        tidy(t) != t,
+        !same_number(up, percentile_at(sorted, (50, 1), Method::Linear)),
+    ensures
+        !items.filter(unblanked()).contains(items[i]),
+        !middle(items, false, sorted, up),
+{
+    hide(amount);
+    hide(percentile_at);
+    hide(tidy);
+    hide(same_number);
+    let keep = |x: Value| amount(x) is Some;
+    let x = items[i];
+    items.lemma_filter_contains(keep, i);
+    if items.filter(unblanked()).contains(x) {
+        items.lemma_filter_contains_rev(unblanked(), x);
+    }
+    let j = choose|j: int| 0 <= j < items.filter(keep).len() && items.filter(keep)[j] == x;
+    assert(counts_whole(items.filter(keep)[j]) == Some(false));
 }
 
 /// `stats avg(n) as b, mean(n) as c`: "The same function of the same text written twice …

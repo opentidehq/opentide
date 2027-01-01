@@ -75,12 +75,6 @@ const SPELLED: [&str; 5] = ["inf", "INF", "Inf", "Infinity", "INFINITY"];
 pub(in crate::spl) const MISSPELLED: &str =
     r"^(?!(?:inf|INF|Inf|Infinity|INFINITY)\z)[iI][nN][fF](?:[iI][nN][iI][tT][yY])?\z";
 
-/// A start that puts a text before the same number in [`PLAIN`] digits: a blank, a sign, a point or
-/// a 0. `0.0.1` starts with the number 0, so it has none.
-#[verus_verify]
-pub(in crate::spl) const EARLY: &str =
-    r"^(?:[\t-\r +.]|-[0.]|0(?:0*(?:\.0*)?[1-9]|[xX]0*[1-9a-fA-F]))";
-
 /// The start of a number that a text without one may stand beside: a blank, a plus or a point, and a
 /// zero with a minus.
 #[verus_verify]
@@ -188,15 +182,26 @@ fn kind(of: &Term) -> Term {
     )
 }
 
+/// Whether a column has one of these [`kind`]s.
+// unproved(pending #5244)
+fn has_kind(kinds: &Term, words: &[&str]) -> Predicate {
+    let words = words.iter().map(|word| Term::text(word)).collect();
+    let is = Predicate::test(Term::element("kind"), Op::Eq(None), words, Truth::False)
+        .with("case", Case::Exact);
+    Predicate::some(kinds.again(), "kind", is)
+}
+
+/// Whether a column has a text that starts with a number and goes on behind it, of the [`kind`]s it
+/// has.
+// unproved(pending #5244)
+fn goes_on(kinds: &Term) -> Predicate {
+    has_kind(kinds, &["started", "signed started"])
+}
+
 /// Whether a column has two kinds whose order goes in a circle, of the [`kind`]s it has.
 // unproved(pending #5244)
 fn mixes(kinds: &Term) -> Predicate {
-    let has = |words: &[&str]| {
-        let words = words.iter().map(|word| Term::text(word)).collect();
-        let is = Predicate::test(Term::element("kind"), Op::Eq(None), words, Truth::False)
-            .with("case", Case::Exact);
-        Predicate::some(kinds.again(), "kind", is)
-    };
+    let has = |words: &[&str]| has_kind(kinds, words);
     let both = |one: &str, others: &[&str]| Predicate::all(vec![has(&[one]), has(others)]);
     let besides = ["number", "huge", "started", "signed", "signed started"];
     // A text may stand between `1e400` and `inf`, or between `INF` and `inf`, which are tied.
@@ -244,10 +249,12 @@ fn address(of: &Term) -> Term {
 ///
 /// Two numbers stand by their size, and tie where both are numbers and nothing else (`10`, `010`,
 /// `10.0`, `1e1`, `0xA`). Else, where the numbers are the same, and where a text starts with none, they
-/// stand as texts. Two addresses stand by their four numbers, and an address beside anything else by
-/// the number it starts with, `10.2`.
+/// stand as texts: `1.0e1 x` is before `10`, and `10 a` after it. So numbers of one size stand as texts
+/// where `more` holds, that a text of the column goes on behind one; two ways to write a number are
+/// then not both in the column, or it is `mixed`. Two addresses stand by their four numbers, and an
+/// address beside anything else by the number it starts with, `10.2`.
 // unproved(pending #5244)
-fn natural(of: &Term, mixed: Predicate) -> [Term; 4] {
+fn natural(of: &Term, mixed: Predicate, more: Predicate) -> [Term; 4] {
     let before = |text: &str| is(of.again(), Op::Lt, Term::text(text)).with("case", Case::Exact);
     let counts = || Predicate::present(numbered(of.again(), 1));
     let mut places = vec![
@@ -269,19 +276,8 @@ fn natural(of: &Term, mixed: Predicate) -> [Term; 4] {
     let first = Term::call("add", vec![number(part(of, ADDRESS, 1)), half]);
     let size = Term::choose(vec![(has(ADDRESS), first)], Some(sorting_number(of)));
     let address = address(of);
-    // A number alone ties with the same one, and is between the texts that start with it.
-    let after = |mark: &str| Term::call("concat", vec![Term::text(mark), of.again()]);
-    let text = Term::choose(
-        vec![
-            (
-                Predicate::some_of(vec![has(ALONE), has(ADDRESS)]),
-                Term::text("1"),
-            ),
-            (Predicate::not(counts()), of.again()),
-            (has(EARLY), after("0")),
-        ],
-        Some(after("2")),
-    );
+    let alone = Predicate::all(vec![counts(), Predicate::not(more)]);
+    let text = Term::choose(vec![(alone, Term::text("1"))], Some(of.again()));
     [place, size, address, text]
 }
 
@@ -327,17 +323,17 @@ struct Look {
 }
 
 impl Look {
-    /// A look at a text, by its number among those of a stage, and the keys that go by it.
+    /// A look at a value as a text, by its number among those of a stage, and the keys that go by it.
     // unproved(pending #5244)
     fn of(at: usize, of: Term) -> (Self, [Term; 4]) {
         let (name, kinds) = (format!("$text{at}"), format!("$kinds{at}"));
         let (text, had) = (Term::field(&name, None), Term::field(&kinds, None));
         let look = Self {
             agg: Aggregate::new(&kinds, Agg::Set(kind(&text))),
-            text: (name, of),
+            text: (name, Term::call("cast", vec![of]).with("to", "string")),
             kinds,
         };
-        (look, natural(&text, mixes(&had)))
+        (look, natural(&text, mixes(&had), goes_on(&had)))
     }
 }
 

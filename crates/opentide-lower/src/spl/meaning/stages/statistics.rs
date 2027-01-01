@@ -429,9 +429,11 @@ pub(in crate::spl) open spec fn held_in(
     }
 }
 
-/// Whether a character is a blank to an aggregate.
+/// Whether a character is a blank to an aggregate. Splunk 10.6.1: `sum` counts a 5 with a
+/// vertical tab or a form feed on either side, and none with a 0x1C, a 0x85 or a no-break
+/// space.
 pub open spec fn is_blank(c: char) -> bool {
-    c == ' ' || c == '\t' || c == '\n' || c == '\r'
+    c == ' ' || '\t' <= c <= '\r'
 }
 
 /// A text without the blanks around it.
@@ -555,11 +557,13 @@ pub open spec fn first_of(t: Text, of: spec_fn(char) -> bool) -> nat
     }
 }
 
-/// How many digits a written number has after its point.
+/// How many places a written number has after its point, as `median` counts them: to its power
+/// or its end, with the blanks behind it. Splunk: with `1. ` among them, 1 and 2 are not whole,
+/// with `1 ` and `1.` they are.
 pub open spec fn decimals(t: Text) -> nat {
     let point = first_of(t, |c: char| c == '.');
     if point < t.len() {
-        leading(t.skip(point as int + 1))
+        first_of(t.skip(point as int + 1), |c: char| c == 'e' || c == 'E')
     } else {
         0
     }
@@ -586,7 +590,7 @@ pub open spec fn counts_whole(x: Value) -> Option<bool> {
     match amount(x) {
         Some(n) => {
             let (top, under) = fraction(n);
-            if top % under != 0 || (x matches Value::Str(t) && decimals(t) > power_read(t)) {
+            if top % under != 0 || (x matches Value::Str(t) && decimals(t) > power_read(tidy(t))) {
                 Some(false)
             } else if x is Int || x is Str {
                 Some(true)
@@ -600,7 +604,9 @@ pub open spec fn counts_whole(x: Value) -> Option<bool> {
 
 /// `median`: "as `perc50`; of whole numbers it is a whole number, a half upwards"
 /// (`aggregates.toml`). Splunk: of 1, 2 it is 2, of -1, -2 it is -1, of 1, `1e1` it is 6,
-/// of 1, 4, 5, `100.0` it is 4.5.
+/// of 1, 4, 5, `100.0` it is 4.5. A number with a blank beside it has no place among them
+/// ([`unblanked`]), and is asked all the same whether it is whole: of 1, 2, ` 1.5` it is 1.5,
+/// of 1, 2, ` 1` it is 2. One that no double holds is none: of 1, 2, `1.5e+400` it is 2.
 pub open spec fn middle(items: Seq<Value>, all: bool, sorted: Seq<Value>, v: Value) -> bool {
     let among = items.filter(|x: Value| amount(x) is Some);
     let half = percentile_at(sorted, (50, 1), Method::Linear);
@@ -921,15 +927,14 @@ pub(in crate::spl) open spec fn gives(
             }
         },
         Function::Median => {
-            let read = items.filter(unblanked());
-            let numbers = numbers_in(read, all);
+            let numbers = numbers_in(items.filter(unblanked()), all);
             if numbers.len() == 0 {
                 v is Missing
             } else if numbers.len() > exact_until() {
                 v is Int || v is Real
             } else {
                 exists|sorted: Seq<Value>| #[trigger]
-                    in_size(numbers, sorted) && middle(read, all, sorted, v)
+                    in_size(numbers, sorted) && middle(items, all, sorted, v)
             }
         },
         Function::Values => is_set(items, v),

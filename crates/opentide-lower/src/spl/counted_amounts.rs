@@ -247,14 +247,15 @@ proof fn lemma_tidy(t: Text, of: spec_fn(char) -> bool)
 /// So does the module.
 proof fn lemma_cuts(s: Text)
     ensures
-        cut_at(true, true, " \t\n\r"@)(s) == Value::Str(tidy(s)),
+        cut_at(true, true, " \t\n\u{b}\u{c}\r"@)(s) == Value::Str(tidy(s)),
 {
     reveal(cut_at);
-    reveal_strlit(" \t\n\r");
-    let chars = " \t\n\r"@;
+    reveal_strlit(" \t\n\u{b}\u{c}\r");
+    let chars = " \t\n\u{b}\u{c}\r"@;
     let of = |c: char| chars.contains(c);
     assert forall|c: char| #[trigger] of(c) == is_blank(c) by {
-        assert(chars[0] == ' ' && chars[1] == '\t' && chars[2] == '\n' && chars[3] == '\r');
+        assert(chars[0] == ' ' && chars[1] == '\t' && chars[2] == '\n');
+        assert(chars[3] == '\u{b}' && chars[4] == '\u{c}' && chars[5] == '\r');
     }
     lemma_tidy(s, of);
     assert(cut_ends(true, true, chars, s) == trimmed_end(trimmed_start(s, of), of));
@@ -342,16 +343,16 @@ fn is_text(of: &Term) -> Predicate {
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && !(v is List) ==> worth(w, r, at, tidied()(v)),
 )]
-fn one_amount(of: Term) -> Term {
+pub(super) fn one_amount(of: Term) -> Term {
     let (when, text) = (is_text(&of), of.again());
     proof_decl! { let ghost again = text; }
-    let cut = without(text, " \t\n\r", true, true);
+    let cut = without(text, " \t\n\u{b}\u{c}\r", true, true);
     let short = only_where(when, cut);
     let r = first_there(short, of);
     proof! {
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && !(v is List) implies worth(w, r, at, tidied()(v)) by {
             assert(worth(w, again, at, v));
-            let u = per_each(true, v, cut_at(true, true, " \t\n\r"@));
+            let u = per_each(true, v, cut_at(true, true, " \t\n\u{b}\u{c}\r"@));
             assert(worth(w, cut, at, u));
             assert(one_case(w, when, cut, at, v is Str, u));
             if let Value::Str(t) = v {
@@ -663,13 +664,13 @@ pub(super) fn amounts(of: Term, kind: Kind) -> Term {
     match kind {
         Kind::Num | Kind::Time => of,
         Kind::Str => {
-            let r = without(of, " \t\n\r", true, true);
+            let r = without(of, " \t\n\u{b}\u{c}\r", true, true);
             proof! {
                 assert forall|known: Column, w: World, at: Scope, v: Value|
                     #![trigger worth(w, of, at, v), is_held(known, v)]
                     worth(w, of, at, v) && known.kind == kind && is_held(known, v) implies worth(w, r, at, amounts_of(kind, v)) by {
                     lemma_held_text(known, v);
-                    assert(worth(w, r, at, per_each(true, v, cut_at(true, true, " \t\n\r"@))));
+                    assert(worth(w, r, at, per_each(true, v, cut_at(true, true, " \t\n\u{b}\u{c}\r"@))));
                 }
             }
             r
@@ -711,9 +712,9 @@ proof fn lemma_held_text(known: Column, v: Value)
         is_held(known, v),
     ensures
         super::expression::texted::in_order(v),
-        per_each(true, v, cut_at(true, true, " \t\n\r"@)) == amounts_of(Kind::Str, v),
+        per_each(true, v, cut_at(true, true, " \t\n\u{b}\u{c}\r"@)) == amounts_of(Kind::Str, v),
 {
-    let f = cut_at(true, true, " \t\n\r"@);
+    let f = cut_at(true, true, " \t\n\u{b}\u{c}\r"@);
     assert forall|i: int| 0 <= i < listed(v).len() && !(v is Missing) implies {
         let x = #[trigger] listed(v)[i];
         x is Str && f(text_at(x)) == tidied()(x)
