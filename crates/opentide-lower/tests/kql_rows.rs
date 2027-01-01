@@ -705,6 +705,9 @@ fn an_apply_over_one_column_names_its_hidden_list_for_the_column() {
     assert!(computed.contains(r#""drop":["list::n"]"#), "{computed}");
     // A computed column is its value, so nothing of it is read as it stands.
     assert!(!computed.contains(r#""held""#), "{computed}");
+    let named = "SigninLogs | extend n = 1 + 1 | mv-apply x=n on (where isnotempty(x))";
+    let named = module(named);
+    assert!(!named.contains(r#""held""#), "{named}");
     let stages =
         "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
     let source = module(&format!("SigninLogs | {stages}"));
