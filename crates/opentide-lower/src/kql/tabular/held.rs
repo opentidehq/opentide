@@ -1,0 +1,458 @@
+//! What a query sets in a column whose list a later stage makes rows of. A term
+//! that reads a column gives a list of one as its element, so there the stage
+//! reads the column as it stands ([`crate::form::Term::held`]). A query with no
+//! such stage is lowered as it was.
+//!
+//! Verus: pending #5243
+
+use std::collections::BTreeSet;
+
+use vstd::prelude::*;
+
+use crate::form::{Json, Op, Plan, Predicate, Term, boolean, copy, int, list, object, text, under};
+use crate::kql::convert::as_text;
+use crate::kql::copies::{Copies, Wanted, named};
+use crate::kql::tree::{Does, Expand, Gives};
+use crate::kql::types::{Table, Type};
+use crate::words::Truth;
+use opentide_mir::Kind as Is;
+
+/// A table after a stage: as it was, where no later stage makes rows of a list.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        wanted is None ==> r == table,
+)]
+pub(super) fn where_wanted(table: Table, stage: &Does, wanted: &Wanted) -> Table {
+    match wanted {
+        Some(wanted) => {
+            let mut table = held(table, wanted);
+            if let Does::Expand(of) | Does::Apply(of, ..) = stage {
+                elements_stand(&mut table, of);
+            }
+            table
+        }
+        None => table,
+    }
+}
+
+/// An element stands in its column as it is, a list of one as a list: what a later
+/// stage makes rows of is read of that column.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn elements_stand(table: &mut Table, of: &Expand) {
+    for name in &of.later {
+        let is_element = of.lists.iter().any(|(item, _)| match &item.gives {
+            Gives::Named(one, _) => one == name,
+            Gives::Unnamed(of) => named(of) == Some(name.as_str()),
+            Gives::Several(..) => false,
+        });
+        if is_element && table.copies.source(name) == name {
+            table.copies.says(name, true);
+        }
+    }
+}
+
+/// The table with each wanted column that may hold a list read as it stands,
+/// wherever its plan sets it.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn held(mut table: Table, wanted: &BTreeSet<String>) -> Table {
+    // A wanted name that is no column here may be one of a table of a `join`.
+    let names: BTreeSet<String> = wanted
+        .iter()
+        .filter(|name| matches!(table.find(name), None | Some(Type::Dyn | Type::Unknown)))
+        .cloned()
+        .collect();
+    if names.is_empty() {
+        return table;
+    }
+    let mut made = BTreeSet::new();
+    let mut plan = copy(table.plan.draft());
+    hold(&mut plan, &names, &mut made);
+    table.plan = Plan::from_json(plan);
+    // A column that is a copy of another stays one while that other is there:
+    // what reads it reads the other, which is wanted too and so stands as it
+    // is. A copy of a column that went stands as it is on its own.
+    made.retain(|name| table.find(name).is_some());
+    for name in &made {
+        let source = table.copies.source(name).to_owned();
+        if table.find(&source).is_some() {
+            table.copies.says(&source, true);
+            // And for itself, should the other go.
+            table.copies.says(name, true);
+        } else {
+            table.copies.forget(name);
+            table.copies.says(name, true);
+        }
+    }
+    table
+}
+
+/// Every place of a plan that sets one of these columns, and the names of those
+/// that are read otherwise now.
+// unproved(pending #5243): the walk of a plan, which only `held` calls
+#[verus_verify(external_body)]
+fn hold(plan: &mut Json, names: &BTreeSet<String>, made: &mut BTreeSet<String>) {
+    match &mut plan.kind {
+        Is::List(all) => all.iter_mut().for_each(|one| hold(one, names, made)),
+        Is::Object(members) => {
+            let groups = members
+                .iter()
+                .any(|(key, value)| key == "node" && as_text(value) == Some("group"));
+            let mut values = Vec::new();
+            for (key, value) in members.iter_mut() {
+                match (key.as_str(), &mut value.kind) {
+                    ("set", Is::List(pairs)) => hold_pairs(pairs, names, made),
+                    // A key of a group gives a list of one as its element too.
+                    ("keys", Is::List(pairs)) if groups => {
+                        values.extend(pairs.iter_mut().filter_map(|of| hold_key(of, names, made)));
+                    }
+                    ("aggs", Is::List(aggs)) => {
+                        values.extend(aggs.iter_mut().filter_map(|of| hold_agg(of, names, made)));
+                    }
+                    _ => {}
+                }
+                hold(value, names, made);
+            }
+            if !values.is_empty() {
+                take_out(plan, values);
+            }
+        }
+        _ => {}
+    }
+}
+
+// unproved(pending #5243): the walk of a plan, which only `held` calls
+#[verus_verify(external_body)]
+fn hold_pairs(pairs: &mut [Json], names: &BTreeSet<String>, made: &mut BTreeSet<String>) {
+    for pair in pairs {
+        let Is::List(pair) = &mut pair.kind else {
+            continue;
+        };
+        let [name, term] = pair.as_mut_slice() else {
+            continue;
+        };
+        let Some(name) = as_text(name) else {
+            continue;
+        };
+        if names.contains(name) && !as_held(term).is_empty() {
+            made.insert(name.to_owned());
+        }
+    }
+}
+
+/// A key of a group of these names, as a list of two, and the name of its column
+/// for [`take_out`].
+// unproved(pending #5243): the walk of a plan, which only `held` calls
+#[verus_verify(external_body)]
+fn hold_key(
+    pair: &mut Json,
+    names: &BTreeSet<String>,
+    made: &mut BTreeSet<String>,
+) -> Option<String> {
+    let Is::List(pair) = &mut pair.kind else {
+        return None;
+    };
+    let [name, term] = pair.as_mut_slice() else {
+        return None;
+    };
+    let name = as_text(name).filter(|name| names.contains(*name))?;
+    if is_two(term) {
+        return None;
+    }
+    as_held(term);
+    let value = std::mem::replace(term, boolean(false));
+    *term = two(value, false);
+    made.insert(name.to_owned());
+    Some(name.to_owned())
+}
+
+/// An aggregate of these names that gives a value it reads. `first` and `any`
+/// give a list of one as its element, so they are given a list of two with the
+/// value second, and the name of the column is given back for [`take_out`].
+/// `list` and `set` read the value as it stands.
+// unproved(pending #5243): the walk of a plan, which only `held` calls
+#[verus_verify(external_body)]
+fn hold_agg(
+    agg: &mut Json,
+    names: &BTreeSet<String>,
+    made: &mut BTreeSet<String>,
+) -> Option<String> {
+    let name = under(agg, "name").and_then(as_text)?.to_owned();
+    if !names.contains(&name) {
+        return None;
+    }
+    let word = under(agg, "agg").and_then(as_text)?.to_owned();
+    let Is::Object(members) = &mut agg.kind else {
+        return None;
+    };
+    let of = &mut members.iter_mut().find(|(key, _)| key == "of")?.1;
+    match word.as_str() {
+        "list" | "set" => {
+            if !as_held(of).is_empty() {
+                made.insert(name);
+            }
+            None
+        }
+        "first" | "any" if !is_two(of) => {
+            as_held(of);
+            let value = std::mem::replace(of, boolean(false));
+            *of = two(value, word == "any");
+            made.insert(name.clone());
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
+/// The list of two that [`hold_agg`] gives `first` and `any`, and [`hold_key`] a
+/// key. `any` passes over
+/// a value that is missing, so there the list is missing too.
+// unproved(no-decision): it builds one term
+#[verus_verify(external_body)]
+fn two(value: Json, only_present: bool) -> Json {
+    // An empty list is a value.
+    let there = only_present.then(|| {
+        object(vec![
+            ("present", copy(&value)),
+            ("empty_list", boolean(true)),
+        ])
+    });
+    let one = object(vec![("const", int(1))]);
+    let made = object(vec![
+        ("call", text("list")),
+        ("args", list(vec![one, value])),
+    ]);
+    match there {
+        Some(there) => object(vec![("choose", list(vec![list(vec![there, made])]))]),
+        None => made,
+    }
+}
+
+/// Whether a term is what [`two`] made, so that no list is put in a list twice.
+// unproved(pending #5243): the walk of a plan, which only `held` calls
+#[verus_verify(external_body)]
+fn is_two(of: &Json) -> bool {
+    if let Some(Is::List(cases)) = under(of, "choose").map(|cases| &cases.kind) {
+        let then = cases.first().and_then(|case| match &case.kind {
+            Is::List(case) => case.last(),
+            _ => None,
+        });
+        return then.is_some_and(is_two);
+    }
+    let is_list = under(of, "call").and_then(as_text) == Some("list");
+    let first = under(of, "args").and_then(|args| match &args.kind {
+        Is::List(args) => args.first(),
+        _ => None,
+    });
+    is_list
+        && first
+            .and_then(|one| under(one, "const"))
+            .is_some_and(|one| matches!(one.kind, Is::Int(1)))
+}
+
+/// A `map` over the node that takes each value out of its list of two.
+// unproved(no-decision): it builds one node
+#[verus_verify(external_body)]
+fn take_out(node: &mut Json, names: Vec<String>) {
+    let set = names.into_iter().map(|name| {
+        let column = object(vec![("field", text(&name))]);
+        let one = object(vec![("const", int(1))]);
+        let get = object(vec![
+            ("call", text("get")),
+            ("args", list(vec![column, one])),
+        ]);
+        list(vec![text(&name), get])
+    });
+    let set = list(set.collect());
+    let input = std::mem::replace(node, boolean(false));
+    *node = object(vec![("node", text("map")), ("input", input), ("set", set)]);
+}
+
+/// [`as_held`] of a term.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+pub(super) fn read(term: &Term) -> Term {
+    let mut json = copy(term.draft());
+    as_held(&mut json);
+    Term::from_json(json)
+}
+
+/// A term that an `mv-apply` makes rows of, or gives its pipeline: with the
+/// columns it gives read as they stand where each of them has its list, and
+/// whether it is so. A list of one bag is then one element, and a bag one for
+/// each of its keys.
+// unproved(pending #5243): what `mv-apply` reads, and no stage that is covered
+#[verus_verify(external_body)]
+pub(super) fn with_lists(term: Term, copies: &Copies) -> (Term, bool) {
+    let mut json = copy(term.draft());
+    let names = as_held(&mut json);
+    // A copy that is wanted was read as it stands too, and one that is not has
+    // its value in the column it was read from.
+    let has_list = |name: &String| {
+        copies.has_list(name) && (copies.source(name) == name || copies.wants(name))
+    };
+    if names.is_empty() || !names.iter().all(has_list) {
+        return (term, false);
+    }
+    (Term::from_json(json), true)
+}
+
+/// A hidden column that was set to the elements of a term which tells a list of
+/// one from its element, read back: a list as it stands, and any other value as
+/// a column gives it.
+// unproved(no-decision): it builds one term
+#[verus_verify(external_body)]
+pub(super) fn elements_back(column: &str) -> Term {
+    let list = Term::held(column);
+    let is_list = Predicate::test(
+        Term::call("type_of", vec![list.again()]),
+        Op::Eq(None),
+        vec![Term::text("list")],
+        Truth::False,
+    );
+    Term::choose(vec![(is_list, list)], Some(Term::field(column, None)))
+}
+
+/// The element of a list that a later stage makes rows of, set after the
+/// expansion: by its number out of the list, which is kept beside it in `kept`,
+/// so a list of one stays one. What is no list gave the element itself, a key of
+/// a bag or the value.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+pub(super) fn element(name: &str, kept: &str, index: &str) -> (String, Term) {
+    let list = Term::held(kept);
+    let is_list = Predicate::test(
+        Term::call("type_of", vec![list.again()]),
+        Op::Eq(None),
+        vec![Term::text("list")],
+        Truth::False,
+    );
+    let get = Term::call("get", vec![list, Term::field(index, None)]);
+    let made = Term::choose(vec![(is_list, get)], Some(Term::held(name)));
+    (name.to_owned(), made)
+}
+
+/// A term with the columns whose value it gives read as they stand: at the top,
+/// in what each case of a `choose` gives, and in what `coalesce`, `slice`, `list`
+/// and `entries` are given. The predicates of a `choose` ask about those columns
+/// as they stand too. Gives the names of the columns.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+pub(super) fn as_held(term: &mut Json) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let call = under(term, "call").and_then(as_text).map(str::to_owned);
+    let Is::Object(members) = &mut term.kind else {
+        return found;
+    };
+    if let Some((key, value)) = column_of(members)
+        && let Some(name) = as_text(value)
+    {
+        found.insert(name.to_owned());
+        "held".clone_into(key);
+        return found;
+    }
+    let keeps = matches!(
+        call.as_deref(),
+        Some("coalesce" | "slice" | "list" | "entries")
+    );
+    let mut asks = Vec::new();
+    for (key, value) in members.iter_mut() {
+        if key == "else" {
+            found.append(&mut as_held(value));
+        }
+        match (key.as_str(), &mut value.kind) {
+            ("choose", Is::List(cases)) => {
+                for case in cases {
+                    let Is::List(case) = &mut case.kind else {
+                        continue;
+                    };
+                    if let [when, then] = case.as_mut_slice() {
+                        found.append(&mut as_held(then));
+                        asks.push(when);
+                    }
+                }
+            }
+            ("args", Is::List(args)) if keeps => {
+                for one in args {
+                    found.append(&mut as_held(one));
+                }
+            }
+            _ => {}
+        }
+    }
+    for when in asks {
+        ask_held(when, &found);
+    }
+    found
+}
+
+/// The member that names a column of the row, where a term reads one: not one of
+/// another side of a `join`.
+// unproved(pending #5243): the walk of a plan, which only `held` calls
+#[verus_verify(external_body)]
+fn column_of(members: &mut [(String, Json)]) -> Option<(&mut String, &mut Json)> {
+    if members.iter().any(|(key, _)| key == "of") {
+        return None;
+    }
+    let found = members.iter_mut().find(|(key, _)| key == "field")?;
+    Some((&mut found.0, &mut found.1))
+}
+
+/// A predicate with these columns read as they stand.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn ask_held(of: &mut Json, names: &BTreeSet<String>) {
+    match &mut of.kind {
+        Is::List(all) => all.iter_mut().for_each(|one| ask_held(one, names)),
+        Is::Object(members) => {
+            if let Some((key, value)) = column_of(members)
+                && as_text(value).is_some_and(|name| names.contains(name))
+            {
+                "held".clone_into(key);
+                return;
+            }
+            for (_, one) in members {
+                ask_held(one, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(of: &[&str]) -> BTreeSet<String> {
+        of.iter().map(|&one| one.to_owned()).collect()
+    }
+
+    /// A column is read as it stands where its value is what the term gives, and
+    /// not where something is made of it.
+    #[test]
+    fn a_column_that_is_given_is_read_as_it_stands() {
+        let field = || Term::field("d", None);
+        let mut term = crate::form::copy(field().draft());
+        assert_eq!(as_held(&mut term), names(&["d"]));
+        assert_eq!(under(&term, "held").and_then(as_text), Some("d"));
+        let lower = Term::call("lower", vec![field()]);
+        let mut term = crate::form::copy(lower.draft());
+        assert!(as_held(&mut term).is_empty());
+        let either = Term::call("coalesce", vec![field(), Term::field("e", None)]);
+        let mut term = crate::form::copy(either.draft());
+        assert_eq!(as_held(&mut term), names(&["d", "e"]));
+        assert!(as_held(&mut term).is_empty());
+    }
+
+    /// `first` is given a list of two once, whatever the walks over the plan.
+    #[test]
+    fn a_value_is_put_in_a_list_of_two_once() {
+        let value = || crate::form::copy(Term::field("d", None).draft());
+        for only_present in [false, true] {
+            assert!(is_two(&two(value(), only_present)));
+        }
+        assert!(!is_two(&value()));
+    }
+}

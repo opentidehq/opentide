@@ -5,8 +5,8 @@
 use super::applied::{applied_column, reads_around};
 use super::columns::{list_of, reads_all};
 use super::computed::as_hidden;
-use super::field_of;
 use super::lists::element_as;
+use super::{field_of, held};
 use crate::esql::value::stored;
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::kql::applied_term::listed_column;
@@ -77,6 +77,7 @@ fn lone_column<'a>(
     }
     plain_list(of).filter(|&name| {
         table.find(name).is_some()
+            && !of.later.iter().any(|later| later == made)
             // Its list is set in a column of this name, which the table must not have.
             && table.find(&as_hidden(name)).is_none()
             && !copies.has_list(name)
@@ -84,6 +85,69 @@ fn lone_column<'a>(
             && made == name
             && field_of(term) == Some(name)
     })
+}
+
+/// What an expansion sets is no copy of anything, and an element whose own list
+/// is kept has that list.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn said(copies: &mut Copies, names: &[String], kept: &[(String, String)]) {
+    for name in names {
+        copies.forget(name);
+    }
+    for (_, name) in kept {
+        copies.says(name, true);
+    }
+}
+
+/// The list of a column or of a value, as it stands where it can be read so.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn own_list(stage: &str, column: Option<String>, term: Term, copies: &Copies) -> Term {
+    let list = match column {
+        Some(column) => Term::field(copies.source(&column), None),
+        None => list_term(stage, held::with_lists(term, copies).0),
+    };
+    held::read(&list)
+}
+
+/// The rows of an expansion with the elements read as their types, and without
+/// the columns that only held the lists.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn finished(plan: Plan, then: Vec<(String, Term)>, gone: &[String]) -> Plan {
+    match (then.is_empty(), gone.is_empty()) {
+        (true, true) => plan,
+        (true, false) => plan.without(gone.to_vec()),
+        (false, true) => plan.map(then),
+        (false, false) => plan.map(then).with("drop", list_of(gone)),
+    }
+}
+
+/// The rows of an expansion with the number of each element in `place`: with no
+/// more of them than `most`, and each element whose own list is `kept` as it
+/// stands in that list.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn numbered(plan: Plan, place: &str, most: Option<i64>, kept: &[(String, String)]) -> Plan {
+    let plan = plan.with("index", place);
+    let plan = match most {
+        Some(most) => plan.filter(Predicate::test(
+            Term::field(place, None),
+            crate::form::Op::Lt,
+            vec![Term::constant(Constant::Int(most))],
+            // What no list gave an element is one row, with the number 0.
+            crate::words::Truth::True,
+        )),
+        None => plan,
+    };
+    if kept.is_empty() {
+        return plan;
+    }
+    let made = kept
+        .iter()
+        .map(|(list, name)| held::element(name, list, place));
+    plan.map(made.collect())
 }
 
 impl Kql<'_> {
@@ -118,6 +182,8 @@ impl Kql<'_> {
         let mut then = Vec::new();
         let mut table = table;
         let mut names: Vec<String> = Vec::new();
+        // The elements whose own lists a later stage makes rows of, each with its list.
+        let mut kept = Vec::new();
         // Every list is read before any of them is replaced.
         let mut copies = std::mem::take(&mut table.copies);
         // And each is read of the row as it came: the type that one is given is that
@@ -152,7 +218,15 @@ impl Kql<'_> {
             // To `mv-apply` an element that was a list of one is one row, whatever it is.
             let column = field_of(&made.term);
             let column = column.filter(|name| stage == "mv-expand" || copies.has_list(name));
-            let from = if let Some(column) = column {
+            let from = if of.later.contains(&made.name) {
+                let hidden = free_hidden(&table, &set, &made.name);
+                let column = column.map(str::to_owned);
+                let list = own_list(stage, column, made.term, &copies);
+                set.push((hidden.clone(), list));
+                gone.push(hidden.clone());
+                kept.push((hidden.clone(), made.name.clone()));
+                hidden
+            } else if let Some(column) = column {
                 copies.source(column).to_owned()
             } else {
                 // `mv-apply` names it after its column, as the computed lists do: two lists
@@ -162,7 +236,12 @@ impl Kql<'_> {
                 } else {
                     format!("list::{}", n + 1)
                 };
-                let list = list_term(stage, made.term);
+                let term = if stage == "mv-apply" {
+                    held::with_lists(made.term, &copies).0
+                } else {
+                    made.term
+                };
+                let list = list_term(stage, term);
                 set.push((hidden.clone(), list));
                 gone.push(hidden.clone());
                 hidden
@@ -177,13 +256,11 @@ impl Kql<'_> {
                 table.set(&made.name, to);
             }
         }
-        for name in &names {
-            copies.forget(name);
-        }
+        said(&mut copies, &names, &kept);
         table.copies = copies;
         let place = index
             .clone()
-            .or_else(|| most.map(|_| "index::1".to_owned()));
+            .or_else(|| (most.is_some() || !kept.is_empty()).then(|| "index::1".to_owned()));
         if let Some(index) = &index {
             table.set(index, Type::Long);
         } else if let Some(hidden) = &place {
@@ -193,25 +270,10 @@ impl Kql<'_> {
             let plan = if set.is_empty() { plan } else { plan.map(set) };
             let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
             let plan = match &place {
-                Some(name) => plan.with("index", name.as_str()),
+                Some(name) => numbered(plan, name, most, &kept),
                 None => plan,
             };
-            let plan = match (most, &place) {
-                (Some(most), Some(name)) => plan.filter(Predicate::test(
-                    Term::field(name, None),
-                    crate::form::Op::Lt,
-                    vec![Term::constant(Constant::Int(most))],
-                    // What no list gave an element is one row, with the number 0.
-                    crate::words::Truth::True,
-                )),
-                _ => plan,
-            };
-            match (then.is_empty(), gone.is_empty()) {
-                (true, true) => plan,
-                (true, false) => plan.without(gone),
-                (false, true) => plan.map(then),
-                (false, false) => plan.map(then).with("drop", list_of(&gone)),
-            }
+            finished(plan, then, &gone)
         });
         (table, Some(names))
     }
@@ -337,6 +399,10 @@ impl Kql<'_> {
         let mut cells = Vec::new();
         let mut lists = Vec::new();
         let mut gone = Vec::new();
+        // The parameters that are set to a column read as it stands, and those set to
+        // elements that tell a list of one.
+        let mut read = Vec::new();
+        let mut exact = Vec::new();
         for (item, to) in &of.lists {
             let mut made = self.items([item], &mut Row::of(&table));
             let Some(made) = made.pop() else { continue };
@@ -349,7 +415,11 @@ impl Kql<'_> {
             }
             let param = format!("row::{}", made.name);
             cells.push(whole_list(Term::param(&param)));
-            params.push((param, elements_of(made.term)));
+            let (term, _) = held::with_lists(made.term, &table.copies);
+            if is_exact(term.draft()) {
+                exact.push(param.clone());
+            }
+            params.push((param, elements_of(term)));
             columns.push((made.name.clone(), Type::Dyn));
             lists.push((made.name, *to));
         }
@@ -368,7 +438,17 @@ impl Kql<'_> {
             let ty = table.find(name).unwrap_or(Type::Unknown);
             let param = format!("row::{name}");
             cells.push(Term::param(&param));
-            params.push((param, Term::field(name, None)));
+            let field = Term::field(name, None);
+            // Only a column whose list some stage makes rows of is read otherwise.
+            let (term, held) = if table.copies.wants(name) {
+                held::with_lists(field, &table.copies)
+            } else {
+                (field, false)
+            };
+            if held {
+                read.push(param.clone());
+            }
+            params.push((param, term));
             columns.push((name.to_owned(), ty));
         }
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
@@ -425,7 +505,17 @@ impl Kql<'_> {
         let after: Vec<String> = hidden.iter().map(|(p, _)| format!("param::{p}")).collect();
         let params = hidden
             .iter()
-            .map(|(param, _)| (param.clone(), Term::field(&format!("param::{param}"), None)))
+            .map(|(param, _)| {
+                let column = format!("param::{param}");
+                let term = if exact.contains(param) {
+                    held::elements_back(&column)
+                } else if read.contains(param) {
+                    Term::held(&column)
+                } else {
+                    Term::field(&column, None)
+                };
+                (param.clone(), term)
+            })
             .collect();
         let mut columns = table.columns;
         for (name, ty) in made.columns {

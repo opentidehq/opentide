@@ -61,6 +61,7 @@ mod cut;
 mod distinct;
 mod expand;
 pub(super) mod grouped;
+mod held;
 mod join;
 mod lists;
 mod narrowed;
@@ -215,7 +216,7 @@ impl Kql<'_> {
         let placed = made.plan.at(at, self.s.via());
         proof_decl! { let ghost set = placed; }
         let plan = self.s.eased(placed);
-        let r = Table { plan, ..made };
+        let r = held::where_wanted(Table { plan, ..made }, &of.is, wanted);
         self.takes_plans();
         proof! {
             if wanted is None {
