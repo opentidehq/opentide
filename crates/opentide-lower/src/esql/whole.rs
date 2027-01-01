@@ -143,9 +143,9 @@ use super::stats_over_proof::told_of;
 use super::stats_proof::stats_step;
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    Been, Way, all_ready, begins, first_most, has_been, has_grown, is_begun, is_for, is_sayable,
-    is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, pinned, starts,
-    stirred,
+    Been, Way, all_ready, as_known, begins, first_most, has_been, has_grown, is_begun, is_for,
+    is_sayable, is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, pinned,
+    starts, stirred,
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{
@@ -531,7 +531,7 @@ proof fn lemma_most(
         let had = led_by(begins(t, start, been), from, t, steps, been, i);
         lemma_most_led(
             now.l,
-            had,
+            as_known(had, now.l),
             t,
             steps[i as int],
             now.way,
@@ -1328,6 +1328,28 @@ proof fn lemma_has_place(found: Seq<int>, n: nat, k: int) -> (m: int)
     found.index_of(k)
 }
 
+/// What two steps make of the tables with known columns they make of them all.
+proof fn lemma_known_less(
+    may: spec_fn(Flow) -> bool,
+    l: Lower<'_>,
+    one: spec_fn(Flow, Flow) -> bool,
+    two: spec_fn(Flow, Flow) -> bool,
+)
+    ensures
+        forall|f: Flow| #[trigger]
+            then(then(as_known(may, l), one), two)(f) ==> then(then(may, one), two)(f),
+{
+    assert forall|f: Flow| #[trigger] then(then(as_known(may, l), one), two)(f) implies then(
+        then(may, one),
+        two,
+    )(f) by {
+        let mid = choose|mid: Flow| #[trigger] then(as_known(may, l), one)(mid) && two(mid, f);
+        let before = choose|before: Flow| #[trigger] as_known(may, l)(before) && one(before, mid);
+        assert(may(before));
+        assert(then(may, one)(mid));
+    }
+}
+
 /// **A `FROM` and a `WHERE`.** From [`answers`] and what is asked of the `FROM`'s own rows,
 /// the plan gives the rows that the `WHERE` keeps of them, whatever `been` is.
 proof fn lemma_where_answers(
@@ -1434,7 +1456,7 @@ proof fn lemma_where_answers(
         assert forall|k: int| 1 <= k < 2 implies !((#[trigger] steps[k]).does is Stats) by {}
     }
     assert(led_by(from_may(t, source), 1, t, steps, been, 2) == then(
-        from_may(t, source),
+        as_known(from_may(t, source), one.l),
         where_step(t, cond),
     )) by {
         reveal_with_fuel(led_by, 2);
@@ -1443,6 +1465,15 @@ proof fn lemma_where_answers(
     assert(all_ready(t, 1, steps, been, last));
     assert(pinned(t, source_start(first, None, of), of.steps@, been, last, cols_of(now.env)));
     assert(cols_of(now.env) == cols);
+    lemma_known_less(from_may(t, source), one.l, where_step(t, cond), first_step(cut));
+    lemma_gives_weaker(
+        r,
+        How { t, named: now.s.named() },
+        cols,
+        source.is_series,
+        turned(turns, then(led_by(from_may(t, source), 1, t, steps, been, 2), first_step(cut))),
+        turned(turns, then(then(from_may(t, source), where_step(t, cond)), first_step(cut))),
+    );
 }
 
 // A `FORK` of two `WHERE`s gives only rows that one of them keeps ------------------------------
@@ -1882,7 +1913,7 @@ proof fn lemma_forked_where_answers(
                 let (bs, rn) = (of_branches[which].steps@, runs[which]);
                 reveal_with_fuel(led_by, 2);
                 assert(led_by(reorders(start_of), 0, t, bs, rn.been, bs.len()) == then(
-                    reorders(start_of),
+                    as_known(reorders(start_of), rn.been[0].l),
                     where_step(t, cond),
                 ));
             }

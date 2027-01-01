@@ -386,6 +386,7 @@ opentide-lower = [
     "esql::forked_proof",
     "esql::looked",
     "esql::looked_proof",
+    "esql::meant_proof",
     "esql::metadata_proof",
     "esql::named_proof",
     "esql::paired",
