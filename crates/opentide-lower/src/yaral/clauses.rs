@@ -22,7 +22,13 @@ use super::conditions::{
 use super::expr::{lemma_still, only_told};
 use super::fields;
 #[cfg(verus_keep_ghost)]
+use super::fields::Source;
+#[cfg(verus_keep_ghost)]
 use super::fits::{grows, has_own, placeholder_input, proved_in, read_term};
+#[cfg(verus_keep_ghost)]
+use super::joins::events_at;
+#[cfg(verus_keep_ghost)]
+use super::joins::{may_time, stage_blocks};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{are_ids, keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
@@ -31,13 +37,18 @@ use super::lines::{
     lemma_value_told, line_makes, steps_through,
 };
 #[cfg(verus_keep_ghost)]
+use super::marked::names_in;
+#[cfg(verus_keep_ghost)]
 use super::needs::{lemma_every_grows, reads_every};
 #[cfg(verus_keep_ghost)]
 use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
 #[cfg(verus_keep_ghost)]
+use super::parts::preorder;
+#[cfg(verus_keep_ghost)]
 use super::parts::values_of;
 use super::query::{
-    Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable, placeholder_names,
+    Blocks, Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
+    placeholder_names,
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::terms_of;
@@ -51,6 +62,48 @@ use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed_term, says_term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+
+verus! {
+
+/// Whether `match` of a query says a tumbling or hopping window of some seconds.
+pub(super) open spec fn lowers_window(query: Query) -> bool {
+    query.matched@.len() > 0 && (query.matched@[0].window matches Some(asked) && (
+    asked.kind is Tumbling || asked.kind is Hop) && (asked.seconds matches Some(n) && n > 0))
+}
+
+/// Whether no input is the rows of a stage.
+pub(super) open spec fn no_stage(l: Lowering) -> bool {
+    forall|i: int| 0 <= i < l.inputs@.len() ==> !((#[trigger] l.inputs@[i]).source is Stage)
+}
+
+/// Whether some input is of events or detections, and none the rows of a stage.
+pub(super) open spec fn timed_unsplit(l: Lowering) -> bool {
+    &&& exists|i: int| #[trigger] events_at(l, i)
+    &&& no_stage(l)
+}
+
+/// That is so whether a row stands for an event or for a group.
+pub(super) proof fn lemma_rows_unsplit(l: Lowering, rows: bool)
+    ensures
+        timed_unsplit(Lowering { rows, ..l }) == timed_unsplit(l),
+{
+    let m = Lowering { rows, ..l };
+    assert forall|i: int| events_at(m, i) == #[trigger] events_at(l, i) by {}
+    if timed_unsplit(m) {
+        let i = choose|i: int| #[trigger] events_at(m, i);
+        assert(events_at(l, i));
+    }
+    if timed_unsplit(l) {
+        let i = choose|i: int| #[trigger] events_at(l, i);
+        assert(events_at(m, i));
+    }
+}
+
+} // verus!
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -195,6 +248,7 @@ impl Lowering<'_, '_> {
                 *old(self),
                 *final(self),
             ),
+            lowers_window(*parts) && timed_unsplit(*final(self)) ==> final(rest).window is Some,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -262,41 +316,115 @@ impl Lowering<'_, '_> {
     ///
     /// A window over rows that hold for an interval puts them in several blocks, which is not
     /// lowered: the entity graph's, and a stage's own windows unless each is inside one block.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            timed_unsplit(*self) ==> r,
+            r ==> exists|i: int| #[trigger] may_time(*self, i),
+            r ==> forall|i: int|
+                0 <= i < self.inputs@.len() ==> (stage_blocks(*self, #[trigger] self.inputs@[i])
+                    matches Some(blocks) ==> splits_none(blocks, number, kind)),
+    )]
     fn keeps_windows(&self, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
-        let timed = (0..self.inputs.len()).any(|i| self.has_time(i));
-        let split = self
-            .inputs
-            .iter()
-            .any(|input| match self.stage_window(input) {
-                None => false,
-                Some(blocks) => {
-                    let inside = blocks
-                        .seconds()
-                        .zip(number)
-                        .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
-                    !(inside && kind == Some(&WindowKind::Tumbling))
+        let mut timed = false;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.inputs@.len(),
+                forall|k: int| 0 <= k < n && #[trigger] events_at(*self, k) ==> timed,
+                timed ==> exists|i: int| #[trigger] may_time(*self, i),
+            decreases self.inputs@.len() - n,
+        ))]
+        while n < self.inputs.len() {
+            if self.has_time(n) {
+                timed = true;
+            }
+            n += 1;
+        }
+        let mut split = false;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.inputs@.len(),
+                no_stage(*self) ==> !split,
+                !split ==> forall|i: int|
+                    0 <= i < n ==> (stage_blocks(*self, #[trigger] self.inputs@[i])
+                        matches Some(blocks) ==> splits_none(blocks, number, kind)),
+            decreases self.inputs@.len() - n,
+        ))]
+        while n < self.inputs.len() {
+            if let Some(blocks) = self.stage_window(&self.inputs[n]) {
+                proof! { assert(self.inputs@[n as int].source is Stage); }
+                if Self::splits(blocks, number, kind) {
+                    split = true;
                 }
-            });
+            }
+            n += 1;
+        }
         timed && !split
     }
 
+    /// Whether a window puts the rows of a stage with these blocks in several of its own.
+    #[verus_spec(r =>
+        ensures
+            !r ==> splits_none(blocks, number, kind),
+            (blocks matches Blocks::Apart(block) ==> block > 0) && (number matches Some(n) ==> n >= 0)
+                ==> r == !(inside_blocks(blocks, number) && (kind matches Some(k) && *k is Tumbling)),
+    )]
+    fn splits(blocks: Blocks, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
+        // A block has a number of seconds above 0, so `checked_rem` always has an answer.
+        let inside = match (blocks.seconds(), number) {
+            (Some(block), Some(n)) => {
+                proof! {
+                    if block > 0 && n >= 0 {
+                        vstd::arithmetic::div_mod::lemma_mod_bound(n as int, block as int);
+                        vstd::arithmetic::div_mod::lemma_mod_bound(86_400, block as int);
+                        vstd::arithmetic::div_mod::lemma_small_mod(0, block as nat);
+                        assert(vstd::arithmetic::div_mod::rust_rem(n as int, block as int) == (n as int) % (block as int));
+                        assert(vstd::arithmetic::div_mod::rust_rem(86_400, block as int) == 86_400int % (block as int));
+                    }
+                }
+                matches!(n.checked_rem(block), Some(0))
+                    && matches!(86_400_i64.checked_rem(block), Some(0))
+            }
+            _ => false,
+        };
+        let tumbles = match kind {
+            Some(asked) => matches!(*asked, WindowKind::Tumbling),
+            None => false,
+        };
+        !(inside && tumbles)
+    }
+
     /// The box that a window is which is not lowered.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
+                x matches means::Term::Opaque(call) && call.name == "yaral.window"@
+                    && call.args.len() == 1 && call.reads is Outside && call.repeats is Never),
+    )]
     fn boxed_window(&self, at: ByteSpan) -> Term {
         let of = Boxed::new(
             "yaral.window",
             Why::Unsupported,
             vec![Argument::Of(Term::text(self.session.written(at)))],
         );
-        Term::boxed(of).at(self.session.place(at), self.session.via())
+        let made = Term::boxed(of);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+                x matches means::Term::Opaque(call) && call.name == "yaral.window"@
+                    && call.args.len() == 1 && call.reads is Outside && call.repeats is Never) by {
+                lemma_dressed_term(r.formal(), bare.formal(), x);
+            }
+        }
+        r
     }
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): `aggregates_in` has no contract of what aggregates
     #[verus_verify(external_body)]
     pub(super) fn aggregates(&self, parts: &Query) -> bool {
         let aggregates = parts
@@ -357,8 +485,40 @@ impl Lowering<'_, '_> {
     }
 }
 
+verus! {
+
+/// Whether a block of a stage lies inside one window of so many seconds that a day has whole.
+pub(super) open spec fn inside_blocks(blocks: Blocks, number: Option<i64>) -> bool {
+    match (blocks, number) {
+        (Blocks::Apart(block), Some(n)) => block != 0 && n % block == 0 && 86_400int % (
+        block as int) == 0,
+        _ => false,
+    }
+}
+
+/// Whether a window puts each block of a stage inside one of its own: said of blocks and a window of
+/// a number of seconds that is not below 0.
+pub(super) open spec fn splits_none(
+    blocks: Blocks,
+    number: Option<i64>,
+    kind: Option<&WindowKind>,
+) -> bool {
+    (blocks matches Blocks::Apart(block) ==> block > 0) && (number matches Some(n) ==> n >= 0)
+        ==> inside_blocks(blocks, number) && (kind matches Some(k) && *k is Tumbling)
+}
+
+/// Whether an expression names a variable of `outcome`.
+pub(super) open spec fn reads_an_outcome(l: Lowering, expr: Part) -> bool {
+    exists|k: int|
+        0 <= k < names_in(preorder(expr)).len() && l.outcomes.has(
+            #[trigger] names_in(preorder(expr))[k],
+        )
+}
+
+} // verus!
+
 /// The name of the column of an input's id.
-// unproved(pending #5246): it claims nothing
+// unproved(pending #5246): Verus does not read the text that `format!` writes
 #[verus_verify(external_body)]
 fn id_column(input: usize) -> String {
     format!("$id.{input}")
@@ -547,12 +707,30 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an expression reads a variable of `outcome`.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == reads_an_outcome(*self, *expr),
+    )]
     pub(super) fn reads_outcome(&self, expr: &Part) -> bool {
-        placeholder_names(expr)
-            .iter()
-            .any(|n| self.outcomes.contains(n))
+        let names = placeholder_names(expr);
+        proof_decl! { let ghost texts = names@.map_values(|name: String| name@); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                texts == names_in(preorder(*expr)),
+                texts == names@.map_values(|name: String| name@),
+                forall|k: int| 0 <= k < i ==> !self.outcomes.has(#[trigger] texts[k]),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            proof! { assert(texts[i as int] == names@[i as int]@); }
+            if self.outcomes.contains(names[i].as_str()) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Says that a line of `outcome` is left out.
