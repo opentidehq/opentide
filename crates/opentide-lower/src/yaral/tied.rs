@@ -144,7 +144,7 @@ pub(super) proof fn lemma_query_made<'a, 's, 'p>(
                 made.first,
                 query,
             ),
-        made.grouped ==> !says_values(of.l, query, true),
+        made.grouped ==> !says_values(of.l, query),
         plain_lines(query),
         ordinary_lines(query),
         are_lines(made.first, query.outcome@, made.grouped),

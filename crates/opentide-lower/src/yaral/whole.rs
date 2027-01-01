@@ -25,13 +25,15 @@ use opentide_semantics::env::{Scope, Stop, Table};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Value};
+use opentide_semantics::value::{Record, Text, Value};
 use opentide_yaral::reading::{Part, Query};
 use vstd::prelude::*;
 use vstd::std_specs::btree::btree_set_inv;
 
 use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::event_row::lines_leave_room;
+use super::exists::denies_none;
+use super::fields::Zero;
 use super::fits::{grows, proved_in, read_term};
 use super::found::stands_over;
 use super::found_events::{events_ask, events_found, lemma_events_found};
@@ -137,23 +139,33 @@ pub(super) open spec fn is_whole(
     &&& are_behind(j, of.mid, of.steps)
 }
 
-/// Whether `Lowering::windows_of_none` gives a box for a query: the name of its answer alone.
-/// Nothing is known of it, so a theorem that is not of the box asks `!says_none(l, query, true)`.
-pub(super) uninterp spec fn says_none(l: Lowering, query: Query, has: bool) -> bool;
-
-/// Whether the box for the windows without events stands beside the groups just where the window
-/// is a block and `Lowering::windows_of_none` gave one.
+/// Whether the box for the windows without events stands beside the groups only where the window
+/// is a block and the condition may hold of one (`exists::denies_none`).
 pub(super) open spec fn is_beside(of: Whole, window: Option<Window>, query: Query) -> bool {
-    if window matches Some(w) && w.kind is Tumbling {
-        says_none(of.l, query, of.beside)
-    } else {
-        !of.beside
+    of.beside ==> (window matches Some(w) && w.kind is Tumbling) && !denies_none(query)
+}
+
+/// Whether a line of `events` gives a variable the column of a data table: the name of what
+/// `plans::is_column` answers alone.
+pub(super) uninterp spec fn of_a_column(query: Query, name: Text) -> bool;
+
+/// Whether `match` lists a placeholder that a test is made of above the joins: what a function
+/// makes, the column of a data table, or a field whose zero is no value (`$e.metadata`, a whole
+/// time). The field of an event, as `$ip = $e1.principal.ip`, is none of them.
+pub(super) open spec fn asks_a_value(l: Lowering, query: Query, name: Text) -> bool {
+    &&& l.keys.has(name)
+    &&& l.placeholders.at(name) matches Some(found) && {
+        ||| found.made
+        ||| found.zero is None
+        ||| of_a_column(query, name)
+        ||| found.zero matches Some(Zero::Message)
     }
 }
 
-/// Whether `Lowering::value_tests` keeps the joined rows by a value of each thing of `match`: the
-/// name of its answer alone. Nothing is known of it, as of [`says_none`].
-pub(super) uninterp spec fn says_values(l: Lowering, query: Query, has: bool) -> bool;
+/// Whether `Lowering::value_tests` may keep the joined rows by a value of a thing of `match`.
+pub(super) open spec fn says_values(l: Lowering, query: Query) -> bool {
+    exists|name: Text| #[trigger] asks_a_value(l, query, name)
+}
 
 /// What the joined rows of a query are made of.
 pub(super) ghost struct Joining<'a, 's, 'p> {
@@ -209,7 +221,7 @@ pub(super) open spec fn is_joined_up(
     &&& joined_as(join.l, join.last, window, join.chain, join.links)
     &&& spine(join.j, join.links, join.links.len() as int)
     &&& if grouped {
-        of.from == join.j || says_values(of.l, query, true)
+        of.from == join.j || says_values(of.l, query)
     } else {
         of.from == join.j
     }

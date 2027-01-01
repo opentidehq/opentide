@@ -6,8 +6,9 @@
 //! condition cannot hold without is joined with an inner join, and any other
 //! with an outer one, above which the condition counts its events.
 //!
-//! What is proved: what `$e` and `#e` as tests hold of ([`tells_named`]). Which
-//! inputs the condition needs is not.
+//! What is proved: what `$e` and `#e` as tests hold of ([`tells_named`]), and that a
+//! condition which asks for an event holds of no window without events
+//! ([`denies_none`], [`may_hold_of_none`]). Which inputs the condition needs is not.
 //!
 //! Verus: pending #5246
 
@@ -29,6 +30,8 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Line;
 use opentide_yaral::reading::{Kind, Part, Query, Says};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -43,6 +46,7 @@ use super::fits::{fits, grows, has_own, input_grows, input_of, lemma_same_input,
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{counted as counted_of, exists_named};
+use super::named::Names;
 use super::query::{assignment, bare_variable, compared_to_none, counted, part_of, said};
 use super::several::some_of;
 use super::{Ctx, Lowering, NEST, walk};
@@ -495,87 +499,223 @@ impl Lowering<'_, '_> {
                 Source::Events | Source::Detections
             )
     }
+}
 
-    /// Whether the condition may hold of a window without events, whose counts
-    /// and sums are 0. What is not known may.
-    // unproved(pending #5246)
-    pub(super) fn may_hold_of_none(&self, parts: &Query) -> bool {
-        let zero: BTreeSet<String> = parts
-            .outcome
-            .iter()
-            .filter_map(|statement| {
-                let (left, _, right) = assignment(statement)?;
-                let name = bare_variable(left)?;
-                let Kind::Call(call) = &right.is else {
-                    return None;
-                };
-                let zero = matches!(call.name.as_str(), "count" | "count_distinct" | "sum");
-                zero.then_some(name)
-            })
-            .collect();
-        !parts.condition.is_empty()
-            && parts
-                .condition
-                .iter()
-                .all(|statement| match &statement.says {
-                    Says::Part(expr) => holds_of_none(expr, &zero, 0) != Some(false),
-                    Says::Cross(_) | Says::Outer(_) => true,
-                })
-    }
-
+#[verus_verify]
+impl Lowering<'_, '_> {
     /// The box of the windows that have no event.
+    #[verus_spec]
     pub(super) fn empty_windows(&self) -> Boxed {
         Boxed::new("yaral.empty_windows", Why::Unsupported, Vec::new())
     }
 }
 
+/// Whether the condition may hold of a window without events, whose counts
+/// and sums are 0. What is not known may.
+#[verus_spec(r =>
+    ensures
+        denies_none(*parts) ==> !r,
+)]
+pub(super) fn may_hold_of_none(parts: &Query) -> bool {
+    let zero = zero_outcomes(parts);
+    if parts.condition.is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts.condition@.len(),
+            forall|name: Text| #[trigger] zero.has(name) ==> is_outcome(*parts, name),
+            forall|k: int| 0 <= k < i ==> !asks_an_event(*parts, #[trigger] parts.condition@[k]),
+        decreases parts.condition@.len() - i,
+    ))]
+    while i < parts.condition.len() {
+        let of_none = match &parts.condition[i].says {
+            Says::Part(expr) => holds_of_none(expr, &zero, 0),
+            Says::Cross(_) | Says::Outer(_) => None,
+        };
+        if let Some(false) = of_none {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The outcome variables that are 0 in a window without events.
+#[verus_spec(r =>
+    ensures
+        forall|name: Text| #[trigger] r.has(name) ==> is_outcome(*parts, name),
+)]
+fn zero_outcomes(parts: &Query) -> Names {
+    let mut zero = Names::none();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts.outcome@.len(),
+            forall|name: Text| #[trigger] zero.has(name) ==> is_outcome(*parts, name),
+        decreases parts.outcome@.len() - i,
+    ))]
+    while i < parts.outcome.len() {
+        let line = &parts.outcome[i];
+        proof! { assert(line == parts.outcome@[i as int]); }
+        i += 1;
+        let Some((left, _, right)) = assignment(line) else {
+            continue;
+        };
+        let (Some(name), Kind::Call(call)) = (bare_variable(left), &right.is) else {
+            continue;
+        };
+        let of = call.name.as_str();
+        if of == "count" || of == "count_distinct" || of == "sum" {
+            zero.insert(name);
+        }
+    }
+    zero
+}
+
+verus! {
+
+/// Whether a line of `outcome` is a comparison with this variable on its left.
+pub(super) open spec fn is_outcome(query: Query, name: Text) -> bool {
+    exists|k: int|
+        0 <= k < query.outcome@.len() && ((#[trigger] query.outcome@[k]).says matches Says::Part(
+            part,
+        ) && part.is matches Kind::Compare(a, _, _, _) && a.is matches Kind::Variable(of) && of@
+            == name)
+}
+
+/// Whether a part is `$e` of something that `outcome` does not name.
+pub(super) open spec fn is_an_event(query: Query, part: Part) -> bool {
+    part.is matches Kind::Variable(name) && !is_outcome(query, name@)
+}
+
+/// Whether a line of `condition` is `$e`, or has one among the parts of its `and`.
+pub(super) open spec fn asks_an_event(query: Query, line: Line) -> bool {
+    line.says matches Says::Part(part) && {
+        ||| is_an_event(query, part)
+        ||| part.is matches Kind::And(parts) && exists|k: int|
+            0 <= k < parts@.len() && is_an_event(query, #[trigger] parts@[k])
+    }
+}
+
+/// Whether `condition` holds of no window without events, as it asks for one: `$e1 and $e2 and
+/// $n > 3`.
+pub(super) open spec fn denies_none(query: Query) -> bool {
+    exists|i: int|
+        0 <= i < query.condition@.len() && asks_an_event(query, #[trigger] query.condition@[i])
+}
+
+/// Whether a part is a variable that is none of these.
+pub(super) open spec fn is_apart(zero: Names, part: Part) -> bool {
+    part.is matches Kind::Variable(name) && !zero.has(name@)
+}
+
+} // verus!
+
 /// What a condition says of a window without events, if that is known. `zero`
 /// has the outcome variables that are 0 there.
-// unproved(pending #5246)
-fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<bool> {
+#[verus_spec(r =>
+    requires
+        depth <= NEST,
+    ensures
+        depth < NEST && is_apart(*zero, *expr) ==> r == Some(false),
+        depth + 1 < NEST && (expr.is matches Kind::And(parts) && exists|k: int|
+            0 <= k < parts@.len() && is_apart(*zero, #[trigger] parts@[k])) ==> r == Some(false),
+    decreases 2 * (NEST - depth),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_map,
+        reason = "Verus follows a match further than a closure"
+    )
+)]
+fn holds_of_none(expr: &Part, zero: &Names, depth: u32) -> Option<bool> {
     if depth >= NEST {
         return None;
     }
-    if let Some(inner) = denied(expr) {
-        return holds_of_none(inner, zero, depth + 1).map(|b| !b);
-    }
-    let says = |parts: &[Part], decides: bool| {
-        let parts: Vec<Option<bool>> = parts
-            .iter()
-            .map(|p| holds_of_none(p, zero, depth + 1))
-            .collect();
-        if parts.contains(&Some(decides)) {
-            Some(decides)
-        } else if parts.contains(&None) {
-            None
-        } else {
-            Some(!decides)
-        }
-    };
     match &expr.is {
-        Kind::And(parts) => says(parts, false),
-        Kind::Or(parts) => says(parts, true),
-        Kind::Variable(name) if zero.contains(name) => None,
-        Kind::Compare(left, sign, right, _) => {
-            let named = |e: &Part| {
-                let (name, count) = counted(e)?;
-                (count || zero.contains(&name)).then_some(name)
-            };
-            compared_to_none(left, *sign, right, &named).map(|(_, of_none)| of_none)
-        }
-        Kind::Of(..) => {
-            let (least, parts) = some_of(expr)?;
-            let parts: Vec<Option<bool>> = parts
-                .iter()
-                .map(|p| holds_of_none(p, zero, depth + 1))
-                .collect();
-            let count = |what| parts.iter().filter(|p| **p == what).count();
-            if count(Some(true)) >= least {
-                Some(true)
+        Kind::Not(inner) => match holds_of_none(inner, zero, depth + 1) {
+            Some(holds) => Some(!holds),
+            None => None,
+        },
+        Kind::And(parts) => says_of_none(parts.as_slice(), false, zero, depth + 1),
+        Kind::Or(parts) => says_of_none(parts.as_slice(), true, zero, depth + 1),
+        Kind::Variable(name) => {
+            if zero.contains(name.as_str()) {
+                None
             } else {
-                (count(Some(true)) + count(None) < least).then_some(false)
+                Some(false)
             }
         }
-        _ => part_of(expr).map(|(_, of_none)| of_none),
+        Kind::Count(_) => Some(false),
+        Kind::Compare(..) => compares_none(expr, zero),
+        Kind::Of(..) => enough_of_none(expr, zero, depth),
+        _ => None,
+    }
+}
+
+/// What parts say together of a window without events, of which one that is `decides` says all.
+#[verus_spec(r =>
+    requires
+        depth <= NEST,
+    ensures
+        depth < NEST && !decides && (exists|k: int|
+            0 <= k < parts@.len() && is_apart(*zero, #[trigger] parts@[k])) ==> r == Some(false),
+    decreases 2 * (NEST - depth) + 1,
+)]
+fn says_of_none(parts: &[Part], decides: bool, zero: &Names, depth: u32) -> Option<bool> {
+    let mut known = true;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            depth <= NEST,
+            depth < NEST && !decides ==> forall|k: int| 0 <= k < i ==> !is_apart(*zero, #[trigger] parts@[k]),
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        match holds_of_none(&parts[i], zero, depth) {
+            Some(holds) => {
+                if holds == decides {
+                    return Some(decides);
+                }
+            }
+            None => known = false,
+        }
+        i += 1;
+    }
+    if known { Some(!decides) } else { None }
+}
+
+/// The same of a comparison.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn compares_none(expr: &Part, zero: &Names) -> Option<bool> {
+    let Kind::Compare(left, sign, right, _) = &expr.is else {
+        return None;
+    };
+    let named = |e: &Part| {
+        let (name, count) = counted(e)?;
+        (count || zero.contains(&name)).then_some(name)
+    };
+    compared_to_none(left, *sign, right, &named).map(|(_, of_none)| of_none)
+}
+
+/// The same of `2 of ($a, $b, $c)`.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn enough_of_none(expr: &Part, zero: &Names, depth: u32) -> Option<bool> {
+    let (least, parts) = some_of(expr)?;
+    let parts: Vec<Option<bool>> = parts
+        .iter()
+        .map(|p| holds_of_none(p, zero, depth + 1))
+        .collect();
+    let count = |what| parts.iter().filter(|p| **p == what).count();
+    if count(Some(true)) >= least {
+        Some(true)
+    } else {
+        (count(Some(true)) + count(None) < least).then_some(false)
     }
 }

@@ -12,12 +12,20 @@
 //! meets `condition`, or one for each combination of the events' ids. It asks that no two joined
 //! rows have the same events (`entire::all_alone`), and no count (`#e`) in `condition`.
 //!
+//! [`lemma_rule_gives`] says it of the plan that is returned, in the meaning's own word: its rows
+//! are ones that `after::gives` allows (`yaral::allowed`), where no count (`#e`) stands in
+//! `condition`.
+//!
 //! What stays a premise is of two kinds. Of the code: [`starts_right`](super::tied::starts_right),
-//! that no test asks for a value of the things of `match` (`whole::says_values`), that no box
-//! for windows without events stands beside the groups (`Whole::beside`), that the filters of the
-//! zero values are the right ones (`ordinary::zeros_right`), and what the columns of the
-//! placeholders are called (`linked::placed`). Of the world ([`is_fed`], `entire::group_reads`): what the source
-//! gives, how large it is, and the types of the fields.
+//! that no thing of `match` is one for which the joined rows are tested (`whole::says_values`), that
+//! the joins are plain and the query groups (`whole::joins_plainly`, `Made::grouped`), that the
+//! filters of the zero values are the right ones (`ordinary::zeros_right`), and that the columns of
+//! the placeholders have a value on each row (`handing::is_put`). Of the world ([`is_fed`],
+//! `entire::group_reads`): what the source gives, how large it is, and the types of the fields.
+//!
+//! What was one and is proved: no box for windows without events stands beside the groups of a
+//! rule that asks for an event (`exists::denies_none`), the columns of an input are of the
+//! placeholders that its lines give it, and no line gives one to two inputs.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::Scope;
@@ -25,10 +33,13 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value};
-use opentide_yaral::reading::{Part, Window as Matched};
+use opentide_yaral::reading::{Part, Query, Window as Matched};
 use vstd::prelude::*;
 
 use super::Lowering;
+use super::allowed::{
+    aggregates_alone, first_is_free, lemma_rows_allowed, plain_rule, rows_allowed,
+};
 use super::by_window::all_panes;
 use super::chosen::all_picks;
 use super::conditions::lines_covered;
@@ -37,13 +48,15 @@ use super::entire::{
     lemma_query_events, lemma_query_windows, own_in,
 };
 use super::event_row::lines_leave_room;
+use super::exists::denies_none;
 use super::fed::{Fed, feeds, own_of_feds};
 use super::group_row::in_turn;
 use super::grouped::Aim;
 use super::grouping::are_keys;
+use super::handing::{is_put, lemma_given_apart, lemma_put_placed};
 use super::kept_once::are_kept_ids;
 use super::lines::{Steps, are_lines};
-use super::linked::{Said, all_told, held_of, placed};
+use super::linked::{Said, all_told, given_apart, held_of, placed};
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::events::Ctx as Pages;
@@ -51,15 +64,18 @@ use super::meaning::stages::events::Picks;
 use super::meaning::stages::groups::{Group, Span, keeps, spans_of, window_of};
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{options_of, row_of_member};
-use super::ordinary::{Made as Lines, inputs_right, ordinary_lines, paned_else, zeros_right};
+use super::ordinary::{
+    Made as Lines, inputs_right, made_right, ordinary_lines, paned_else, zeros_right,
+};
 use super::paired::vars_of;
 use super::plans::{are_behind, are_steps, has_copies};
 use super::query::{Read, Window, has_joins, read_by};
 use super::spans::Lie;
-use super::stood::{all_given, plain_query};
+use super::stood::{all_given, plain_lines, plain_query};
 use super::tail::After;
 use super::tied::{
-    are_tied, feds_made, lemma_feds_made, lemma_query_made, lemma_rows_read, starts_right,
+    are_chained, are_tied, fed_with, feds_made, lemma_feds_made, lemma_query_made, lemma_rows_read,
+    starts_right,
 };
 use super::whole::{Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, says_values};
 use super::windowed::any_row;
@@ -98,7 +114,7 @@ pub(super) open spec fn is_fed(
     let vars = vars_of(join.links);
     let feds = feds_made(lines, ctx, join, f.given);
     &&& f.given.len() == join.chain.len()
-    &&& forall|a: int| 0 <= a < feds.len() ==> placed(join.l, join.chain, a, #[trigger] feds[a])
+    &&& forall|a: int| 0 <= a < feds.len() ==> is_put(join.l, join.chain, a, #[trigger] feds[a])
     &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& forall|sp: Span, q: Picks|
         #![trigger spans_of(ctx, asked).contains(sp), all_given(ctx, q)]
@@ -110,7 +126,7 @@ pub(super) open spec fn is_fed(
     &&& inputs_right(lines, ctx, any_row(), join.chain, vars, feds)
     &&& paned_else(join.l, join.chain, window, w, f.s, ctx, asked, f.lie, join.links, feds, f.panes)
     &&& f.x.held == held_of(join.l, feds)
-    &&& all_told(
+    &&& given_apart(join.l) ==> all_told(
         join.l,
         lines.last,
         Some(window),
@@ -165,6 +181,95 @@ pub(super) open spec fn is_grouped(
         )
 }
 
+/// Each input has a placeholder by a line of its own, as the lines of the query are.
+proof fn lemma_apart(query: Query, lines: Lines, l: Lowering)
+    requires
+        made_right(lines, query),
+        plain_lines(query),
+        l.placeholders == lines.mid.placeholders,
+    ensures
+        given_apart(l),
+{
+    hide(plain_lines);
+    hide(given_apart);
+    hide(super::stood::one_each);
+    hide(super::stood::sorts_query);
+    hide(super::marked::defined_by);
+    lemma_given_apart(
+        lines.was,
+        lines.mid,
+        lines.is,
+        l,
+        query,
+        lines.lines,
+        lines.at,
+        lines.used,
+        lines.none,
+        lines.had,
+        lines.sides,
+        lines.steps,
+        lines.by,
+    );
+}
+
+/// The columns of the inputs are of the placeholders that their lines give.
+#[verifier::spinoff_prover]
+proof fn lemma_all_placed(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fed>)
+    requires
+        made_right(lines, ctx.query),
+        are_chained(lines, join),
+        given.len() == join.chain.len(),
+        forall|a: int|
+            0 <= a < given.len() ==> is_put(
+                join.l,
+                join.chain,
+                a,
+                #[trigger] feds_made(lines, ctx, join, given)[a],
+            ),
+    ensures
+        forall|a: int|
+            0 <= a < given.len() ==> placed(
+                join.l,
+                join.chain,
+                a,
+                #[trigger] feds_made(lines, ctx, join, given)[a],
+            ),
+{
+    hide(is_put);
+    hide(placed);
+    hide(super::stood::one_each);
+    hide(super::stood::sorts_query);
+    hide(super::marked::defined_by);
+    hide(super::given::side_right);
+    let feds = feds_made(lines, ctx, join, given);
+    assert forall|a: int| 0 <= a < given.len() implies placed(
+        join.l,
+        join.chain,
+        a,
+        #[trigger] feds[a],
+    ) by {
+        let i = join.chain[a].0 as int;
+        assert(feds[a] == fed_with(lines, ctx, i, given[a]));
+        assert(lines.none.bound@[i]@.len() == 0);
+        assert(lines.now.bound == lines.had.bound);
+        lemma_put_placed(
+            lines.was,
+            lines.mid,
+            lines.is,
+            join.l,
+            lines.lines,
+            lines.none,
+            lines.had,
+            lines.sides,
+            lines.steps,
+            lines.by,
+            join.chain,
+            a,
+            feds[a],
+        );
+    }
+}
+
 /// So what `yaral::entire` asks of the joins holds of them.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
@@ -183,6 +288,7 @@ proof fn lemma_joins_fed(
 )
     requires
         are_tied(of, made, ctx.query, steps, parts, lines, join),
+        plain_lines(ctx.query),
         made.window == Some(window),
         super::joins::pivot_of(window.kind) is None,
         is_fed(f, ctx, w, asked, window, lines, join),
@@ -205,6 +311,8 @@ proof fn lemma_joins_fed(
         ),
         0 <= f.k < join.links.len() && f.panes[f.k] is Some,
 {
+    hide(given_apart);
+    hide(plain_lines);
     hide(super::ordinary::made_right);
     hide(super::ordinary::finds_inputs);
     hide(super::ordinary::joins_all);
@@ -225,10 +333,91 @@ proof fn lemma_joins_fed(
     hide(variables);
     hide(all_given);
     hide(feds_made);
+    lemma_apart(ctx.query, lines, join.l);
     assert(feds_made(lines, ctx, join, f.given).len() == f.given.len()) by {
         reveal(feds_made);
     }
+    lemma_all_placed(ctx, lines, join, f.given);
     lemma_feds_made(ctx, lines, join, f.given);
+}
+
+/// Where nothing stands over the rows, they are those of the plan that is returned.
+proof fn lemma_no_steps(of: Whole, j: formal::Json)
+    requires
+        are_steps(of.then, of.steps, false, of.tail, of.counted),
+        are_behind(j, of.mid, of.steps),
+        of.tail.len() == 0,
+        of.counted.len() == 0,
+    ensures
+        j == of.mid,
+{
+    let (kept, dropped) = choose|kept: Seq<(After, ByteSpan)>, dropped: Seq<(After, ByteSpan)>|
+        of.steps == #[trigger] (kept + of.tail + dropped) && kept.len() == 0 && dropped.len() == 0;
+    assert(of.steps.len() == 0);
+}
+
+/// Whether an ordinary rule with a window is one of which the rows are proved: what `assemble`
+/// gives of it, what its lines are, what stays asked of the lowering where its code is not proved,
+/// and what the source gives.
+pub(super) open spec fn is_asked<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    window: Window,
+    w: World,
+    at: Scope,
+) -> bool {
+    // What `assemble` gives.
+    &&& is_plan_of(of, made, j, ctx.query)
+    &&& has_joins(before, of, made, ctx.query, read)
+    // The query.
+    &&& may_lack(ctx.query) == Set::<Text>::empty()
+    &&& groups_read(ctx.query).len() == 0
+    &&& plain_query(ctx)
+    &&& ordinary_lines(ctx.query)
+    &&& window_of(ctx.query) == Some(asked)
+    &&& match_by(ctx.query).len() > 0
+    &&& are_lines(made.first, ctx.query.outcome@, true)
+    &&& lines_covered(ctx.query.condition@)
+    &&& denies_none(
+        ctx.query,
+    )
+    // The lowering, where its code is not proved.
+    &&& joins_plainly(made.last, read.events, ctx.query, made.window)
+    &&& made.grouped
+    &&& made.window == Some(window)
+    &&& forall|first: Lowering, then: Lowering| #[trigger]
+        read_by(before, first, then, ctx.query, made.first, read) ==> starts_right(
+            first,
+            then,
+            made.first,
+            ctx.query,
+        )
+    &&& !says_values(of.l, ctx.query)
+    // The world.
+    &&& spans_of(ctx, asked).len() > 0
+    &&& w.env == ctx.base.env
+    &&& forall|
+        steps: Steps<'a, 's>,
+        parts: Seq<Part>,
+        lines: Lines<'a, 's, 'p>,
+        join: Joining<'a, 's, 'p>,
+    | #[trigger]
+        are_tied(of, made, ctx.query, steps, parts, lines, join) ==> exists|f: Given, g: Grouped|
+         #[trigger]
+            is_grouped(g, f, ctx, w, at, of, made, steps, lines, join) && is_fed(
+                f,
+                ctx,
+                w,
+                asked,
+                window,
+                lines,
+                join,
+            ) && within(at, f.s)
 }
 
 /// The rows of an ordinary rule with a window are those of its meaning.
@@ -248,55 +437,8 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     p: means::Plan,
 ) -> (r: (means::Plan, Scope, int))
     requires
-// What `assemble` gives.
-
-        is_plan_of(of, made, j, ctx.query),
-        has_joins(before, of, made, ctx.query, read),
+        is_asked(before, of, made, j, ctx, read, asked, window, w, at),
         says_plan(of.mid, p),
-        // The query.
-        may_lack(ctx.query) == Set::<Text>::empty(),
-        groups_read(ctx.query).len() == 0,
-        plain_query(ctx),
-        ordinary_lines(ctx.query),
-        window_of(ctx.query) == Some(asked),
-        match_by(ctx.query).len() > 0,
-        are_lines(made.first, ctx.query.outcome@, true),
-        lines_covered(ctx.query.condition@),
-        // The lowering, where its code is not proved.
-        joins_plainly(made.last, read.events, ctx.query, made.window),
-        made.grouped,
-        made.window == Some(window),
-        forall|first: Lowering, then: Lowering| #[trigger]
-            read_by(before, first, then, ctx.query, made.first, read) ==> starts_right(
-                first,
-                then,
-                made.first,
-                ctx.query,
-            ),
-        !says_values(of.l, ctx.query, true),
-        !of.beside,
-        // The world.
-        spans_of(ctx, asked).len() > 0,
-        w.env == ctx.base.env,
-        forall|
-            steps: Steps<'a, 's>,
-            parts: Seq<Part>,
-            lines: Lines<'a, 's, 'p>,
-            join: Joining<'a, 's, 'p>,
-        | #[trigger]
-            are_tied(of, made, ctx.query, steps, parts, lines, join) ==> exists|
-                f: Given,
-                g: Grouped,
-            | #[trigger]
-                is_grouped(g, f, ctx, w, at, of, made, steps, lines, join) && is_fed(
-                    f,
-                    ctx,
-                    w,
-                    asked,
-                    window,
-                    lines,
-                    join,
-                ) && within(at, f.s),
     ensures
         are_behind(j, of.mid, of.steps),
         are_steps(of.then, of.steps, false, of.tail, of.counted),
@@ -367,6 +509,10 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     }
     let feds = feds_made(lines, ctx, join, f.given);
     lemma_joins_fed(of, made, steps, parts, f, ctx, w, asked, window, lines, join);
+    assert(!of.beside) by {
+        reveal(is_plan_of);
+        reveal(super::whole::is_whole);
+    }
     assert(super::whole::is_whole(
         of,
         j,
@@ -412,6 +558,68 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
     (r.0, r.1, g.m)
 }
 
+/// The plan that is returned for an ordinary rule with a window has rows that the meaning allows
+/// (`after::gives`, which is `after::rule_gives` of a rule), where its `condition` counts no events
+/// (`#e`), so that no count is to be taken away from them.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_rule_gives<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    window: Window,
+    w: World,
+    at: Scope,
+    p: means::Plan,
+) -> (r: (means::Plan, Scope))
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, window, w, at),
+        of.counted.len() == 0,
+        plain_rule(ctx),
+        aggregates_alone(ctx.query),
+        first_is_free(ctx),
+        says_plan(j, p),
+    ensures
+        says_plan(of.from, r.0),
+        within(r.1, at),
+        table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && rows_allowed(
+            made.last,
+            ctx,
+            w,
+            at,
+            out,
+        )),
+{
+    hide(is_asked);
+    hide(rows_allowed);
+    hide(are_rows_of);
+    hide(plain_rule);
+    hide(first_is_free);
+    hide(aggregates_alone);
+    hide(in_turn);
+    hide(are_steps);
+    hide(are_behind);
+    assert(super::whole::is_whole(
+        of,
+        j,
+        super::whole::taken_by(made.grouped, made.keys),
+        made.window,
+        made.outcomes,
+        made.filters,
+    ) && made.grouped && made.keys.len() >= 0 && of.tail.len() == 0) by {
+        reveal(is_asked);
+    }
+    lemma_no_steps(of, j);
+    let r = lemma_rule_rows(before, of, made, j, ctx, read, asked, window, w, at, p);
+    if table(w, r.0, r.1) is Ok {
+        lemma_rows_allowed(made.last, ctx, r.2, w, at, table(w, p, at)->Ok_0);
+    }
+    (r.0, r.1)
+}
+
 // ---- Without `match`
 /// Whether that is what the source gives for the joins of a query without `match`, and what stands
 /// over them reads on each row what the pages read of its events.
@@ -429,7 +637,7 @@ pub(super) open spec fn is_fed_all(
     let feds = feds_made(lines, ctx, join, f.given);
     let keep = keeps(ctx, None);
     &&& f.given.len() == join.chain.len()
-    &&& forall|a: int| 0 <= a < feds.len() ==> placed(join.l, join.chain, a, #[trigger] feds[a])
+    &&& forall|a: int| 0 <= a < feds.len() ==> is_put(join.l, join.chain, a, #[trigger] feds[a])
     &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& inputs_right(lines, ctx, keep, join.chain, vars, feds)
     &&& forall|q: Picks| #[trigger]
@@ -439,7 +647,17 @@ pub(super) open spec fn is_fed_all(
         0 <= i < join.links.len() ==> feeds(#[trigger] feds[i], join.links[i].plan)
             && feds[i].reads.world == w && feds[i].reads.at == f.s
     &&& f.x.held == held_of(join.l, feds)
-    &&& all_told(join.l, lines.last, None, join.chain, vars, w, f.s, own_of_feds(feds), f.x)
+    &&& given_apart(join.l) ==> all_told(
+        join.l,
+        lines.last,
+        None,
+        join.chain,
+        vars,
+        w,
+        f.s,
+        own_of_feds(feds),
+        f.x,
+    )
     &&& lines_leave_room(steps, ctx.query.outcome@, of.l)
     &&& forall|once: Option<Seq<int>>| #[trigger]
         events_read(steps, of.l, ctx, w, at, once, row_of_member(ctx, vars, own_of_feds(feds)))
@@ -463,6 +681,7 @@ proof fn lemma_joins_fed_all(
 )
     requires
         are_tied(of, made, ctx.query, steps, parts, lines, join),
+        plain_lines(ctx.query),
         made.window is None,
         is_fed_all(f, ctx, w, at, of, steps, lines, join),
     ensures
@@ -479,6 +698,8 @@ proof fn lemma_joins_fed_all(
             f.zeros,
         ),
 {
+    hide(given_apart);
+    hide(plain_lines);
     hide(super::ordinary::made_right);
     hide(super::ordinary::finds_inputs);
     hide(super::ordinary::joins_all);
@@ -500,9 +721,11 @@ proof fn lemma_joins_fed_all(
     hide(events_read);
     hide(feeds);
     hide(feds_made);
+    lemma_apart(ctx.query, lines, join.l);
     assert(feds_made(lines, ctx, join, f.given).len() == f.given.len()) by {
         reveal(feds_made);
     }
+    lemma_all_placed(ctx, lines, join, f.given);
     lemma_feds_made(ctx, lines, join, f.given);
 }
 
@@ -545,7 +768,6 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
                 made.first,
                 ctx.query,
             ),
-        !of.beside,
         // The world.
         all_alone(ctx),
         forall|
@@ -625,6 +847,10 @@ pub(super) proof fn lemma_rule_events<'a, 's, 'p>(
     let feds = feds_made(lines, ctx, join, f.given);
     lemma_joins_fed_all(of, made, steps, parts, f, ctx, w, at, lines, join);
     lemma_rows_read(of, made, ctx.query, steps, parts, lines, join);
+    assert(!of.beside) by {
+        reveal(is_plan_of);
+        reveal(super::whole::is_whole);
+    }
     assert(super::whole::is_whole(of, j, None, None, made.outcomes, made.filters)) by {
         reveal(is_plan_of);
     }

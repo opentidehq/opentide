@@ -8,7 +8,7 @@
 //! its zeros (`zeros_above`). Behind them stand the steps that come after, in their order
 //! (`steps_behind`, `behind`). `materialize` gives a box, or a plan that is made of these
 //! (`whole::is_whole`) by the lowering that it leaves, with the box for the windows without
-//! events just where `windows_of_none` gives one (`whole::is_beside`), of which `whole` says what
+//! events only where `condition` may hold of one (`whole::is_beside`), of which `whole` says what
 //! the rows are. Where the joins are plain (`whole::joins_plainly`), its joined rows are the joins
 //! of all inputs by the lines that it is given (`whole::is_joined_up`), and a rule that says nothing
 //! behind its `condition` has no steps of its own there (`steps_said`). That its zero value
@@ -41,7 +41,9 @@ use super::coded::or_else;
 use super::columns::{lemma_placed, none_optional, reads};
 #[cfg(verus_keep_ghost)]
 use super::conditions::{is_sifted, tests_of};
-use super::exists::ROW;
+#[cfg(verus_keep_ghost)]
+use super::exists::denies_none;
+use super::exists::{ROW, may_hold_of_none};
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_placed_worth;
 #[cfg(verus_keep_ghost)]
@@ -77,8 +79,8 @@ use super::stood::is_joined;
 use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    Joining, Whole, is_beside, is_joined_up, is_whole, joins_plainly, says_none, says_values,
-    taken_by,
+    Joining, Whole, asks_a_value, is_beside, is_joined_up, is_whole, joins_plainly, of_a_column,
+    says_values, taken_by,
 };
 use super::{Ctx, Lowering};
 use crate::form::{
@@ -216,47 +218,70 @@ impl Lowering<'_, '_> {
     /// The tests of a rule that each match variable has a value, of those that
     /// [`Self::zero_tests`] has none for: a field whose zero is no value, as a whole time, and the
     /// column of a data table, or what arithmetic or an `if` gives, which may also be a zero value.
-    // unproved(pending #5246): it claims nothing, and `says_values` is just a name for its answer
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            says_values(*self, *parts, r@.len() > 0),
+            r@.len() > 0 ==> says_values(*self, *parts),
     )]
     fn value_tests(&self, parts: &Query, at: ByteSpan) -> Vec<Predicate> {
         let mut tests = Vec::new();
-        if self.search || self.option(parts, "allow_zero_values").is_some_and(is_true) {
+        if self.search || self.keeps_zeros(parts) {
             return tests;
         }
-        let keys: Vec<String> = self.keys.iter().cloned().collect();
-        for name in keys {
-            let Some(found) = self.placeholders.get(&name) else {
+        let keys = self.keys.listed();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= keys@.len(),
+                forall|name: Seq<char>| #[trigger]
+                    self.keys.has(name) == exists|k: int| 0 <= k < keys@.len() && (#[trigger] keys@[k])@ == name,
+                tests@.len() > 0 ==> says_values(*self, *parts),
+            decreases keys@.len() - n,
+        ))]
+        while n < keys.len() {
+            let name = keys[n].as_str();
+            proof! { assert(self.keys.has(keys@[n as int]@)); }
+            n += 1;
+            let Some(found) = self.placeholders.get(name) else {
                 continue;
             };
             // "if a placeholder is assigned to a function, queries don't" filter it.
-            if is_assigned(parts, &name, &|of| matches!(of, Kind::Call(_))) {
+            if is_function(parts, name) {
                 continue;
             }
-            let untyped = is_assigned(parts, &name, &|of| matches!(of, Kind::Column(..)));
+            let untyped = is_column(parts, name);
             let plain = matches!(found.zero, None | Some(fields::Zero::Message));
             if !(untyped || found.made || plain) {
                 continue;
             }
-            let value = self.placeholder_key(&name, at);
+            proof! { assert(asks_a_value(*self, *parts, name@)); }
+            let value = self.placeholder_key(name, at);
             if untyped || found.made {
-                for zero in [Term::text(""), Term::constant(Constant::Int(0))] {
-                    let same = Predicate::test(
-                        value.again(),
-                        Op::Eq(None),
-                        vec![zero.at(at, &[])],
-                        Truth::False,
-                    );
-                    tests.push(same.negated().at(at, &[]));
-                }
+                tests.push(is_other(&value, Term::text(""), at));
+                tests.push(is_other(&value, Term::constant(Constant::Int(0)), at));
             }
             tests.push(Predicate::present(value).at(at, &[]));
         }
         tests
     }
+
+    /// Whether a query keeps what has a zero value.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn keeps_zeros(&self, parts: &Query) -> bool {
+        self.option(parts, "allow_zero_values").is_some_and(is_true)
+    }
+}
+
+/// That a value is not a zero value.
+#[verus_verify]
+fn is_other(value: &Term, zero: Term, at: ByteSpan) -> Predicate {
+    let same = Predicate::test(
+        value.again(),
+        Op::Eq(None),
+        vec![zero.at(at, &[])],
+        Truth::False,
+    );
+    same.negated().at(at, &[])
 }
 
 impl Lowering<'_, '_> {
@@ -477,14 +502,16 @@ impl Lowering<'_, '_> {
     }
 
     /// The box of the windows without events, where the condition may hold of one.
-    // unproved(pending #5246): it claims nothing, and `says_none` is just a name for its answer
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            says_none(*self, *parts, r is Some),
+            denies_none(*parts) ==> r is None,
     )]
     fn windows_of_none(&self, parts: &Query) -> Option<Boxed> {
-        self.may_hold_of_none(parts).then(|| self.empty_windows())
+        if may_hold_of_none(parts) {
+            Some(self.empty_windows())
+        } else {
+            None
+        }
     }
 
     /// Whether one choice of events may have several joined rows: there are several inputs, or
@@ -518,7 +545,7 @@ impl Lowering<'_, '_> {
     /// and in a rule with a value of each.
     #[verus_spec(r =>
         ensures
-            self.optional@.is_empty() ==> r == plan || says_values(*self, *parts, true),
+            self.optional@.is_empty() ==> r == plan || says_values(*self, *parts),
     )]
     fn grouped_rows(&self, parts: &Query, plan: Plan, at: ByteSpan) -> Plan {
         let plan = if self.optional.is_empty() {
@@ -712,6 +739,24 @@ proof fn lemma_no_wheres(l: Lowering, events: Events, order: Seq<usize>)
 }
 
 } // verus!
+/// Whether a line of `events` has a variable equal to a call.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+fn is_function(parts: &Query, name: &str) -> bool {
+    is_assigned(parts, name, &|of| matches!(of, Kind::Call(_)))
+}
+
+/// Whether a line of `events` has a variable equal to a column of a data table.
+// unproved(pending #5246): it claims nothing, and `of_a_column` is just a name for its answer
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == of_a_column(*parts, name@),
+)]
+fn is_column(parts: &Query, name: &str) -> bool {
+    is_assigned(parts, name, &|of| matches!(of, Kind::Column(..)))
+}
+
 /// Whether a line of `events` has a variable equal to such a part.
 #[verus_verify(external)]
 fn is_assigned(parts: &Query, name: &str, such: &dyn Fn(&Kind) -> bool) -> bool {

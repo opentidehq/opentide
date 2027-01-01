@@ -18,6 +18,8 @@ mod absent_rows;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
+#[cfg(verus_keep_ghost)]
+mod allowed;
 mod arrays;
 #[cfg(verus_keep_ghost)]
 mod beside;
