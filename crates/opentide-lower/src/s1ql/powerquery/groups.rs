@@ -5,6 +5,12 @@ use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
 #[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
+#[cfg(verus_keep_ghost)]
+use super::agg_numbers_told::{counted_above, is_draft, lemma_members, lemma_not_put};
+#[cfg(verus_keep_ghost)]
+use super::order_told::lemma_field_read;
+#[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes, may_be_put, meets,
     names_of, neat, reads_written, starts, windows_read,
@@ -21,6 +27,33 @@ use super::meaning::{Flow, is_box};
 use super::whole::read_stage;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::lookup::lemma_above_zero;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::aggregate_json;
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    constant_says, dressed, lemma_dressed, lemma_dressed_term,
+    each, lemma_usual, says, says_term,
+};
+#[cfg(verus_keep_ghost)]
+use crate::tested::{lemma_made_so_tells, made_so};
+#[cfg(verus_keep_ghost)]
+use crate::told::passing::usual_how;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
+#[cfg(verus_keep_ghost)]
+use super::meaning::cell;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::Does;
 use vstd::prelude::*;
@@ -54,10 +87,25 @@ struct Numbers {
 }
 
 /// One aggregate over the rows of a `group` that meet every condition.
-// unproved(no-decision): how the conditions are put
-fn over(name: &str, of: Agg, mut conditions: Vec<Predicate>) -> Aggregate {
+#[verus_spec(r =>
+    ensures
+        is_draft(r.formal(), name@, of, conditions@),
+        get(r.formal(), "one"@) == get(aggregate_json(name@, of), "one"@),
+)]
+fn over(name: &str, of: Agg, conditions: Vec<Predicate>) -> Aggregate {
+    proof_decl! { let ghost (given, met) = (of, conditions@); }
+    let mut conditions = conditions;
     let sum = matches!(of, Agg::Sum(_));
     let mut made = Aggregate::new(name, of);
+    proof! {
+        lemma_members(name@, given);
+        lemma_not_put();
+        reveal_strlit("one");
+        reveal_strlit("where");
+        reveal_strlit("empty");
+        assert("one"@.len() == 3 && "empty"@.len() == 5 && "where"@.len() == 5);
+        assert("where"@[0] == 'w' && "empty"@[0] == 'e');
+    }
     // The sum of nothing is 0.
     if sum {
         made = made.with("empty", int(0));
@@ -374,9 +422,16 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via()))
     }
 
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// Adds an aggregate, saying where it is in the query.
+    #[verus_spec(
+        ensures
+            final(aggs)@.len() == old(aggs)@.len() + 1,
+            final(aggs)@.take(old(aggs)@.len() as int) == old(aggs)@,
+            dressed(final(aggs)@.last().formal(), agg.formal()),
+    )]
     fn push(&self, aggs: &mut Vec<Aggregate>, agg: Aggregate, of: &hunt::Agg) {
         aggs.push(agg.at(self.session.place(of.at), self.session.via()));
+        proof! { assert(aggs@.take(old(aggs)@.len() as int) =~= old(aggs)@); }
     }
 
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
@@ -545,13 +600,79 @@ impl Making<'_, '_> {
     }
 
     /// Whether a count of rows is not 0.
-    // unproved(no-decision): it writes one test of a count
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope|
+                #![trigger true_when(w, r, here, counted_above(one(cell(here.row, column@))))]
+                one(cell(here.row, column@)) is Int && one(cell(here.row, column@))->Int_0 >= 0
+                    ==> true_when(w, r, here, counted_above(one(cell(here.row, column@)))),
+    )]
     fn some(&self, column: &str, of: &hunt::Agg) -> Predicate {
-        let zero = self.term_at(Term::constant(Constant::Int(0)), of.at);
-        let count = self.term_at(Term::field(column, None), of.at);
-        let some = Predicate::test(count, Op::Gt, vec![zero], Truth::False);
-        self.pred_at(some, of.at)
+        let number = Constant::Int(0);
+        let constant = Term::constant(number);
+        proof_decl! { let ghost nothing = constant; }
+        let zero = self.term_at(constant, of.at);
+        let field = Term::field(column, None);
+        proof_decl! { let ghost named = field.formal(); }
+        let count = self.term_at(field, of.at);
+        proof_decl! { let ghost (read, naught) = (count, zero); }
+        let values = vec![zero];
+        proof! { assert(values@ =~= seq![naught]); }
+        let some = Predicate::test(count, Op::Gt, values, Truth::False);
+        proof_decl! { let ghost bare = some.formal(); }
+        let r = self.pred_at(some, of.at);
+        proof! {
+            lemma_field_read(read, named, column@);
+            assert forall|w: World, here: Scope|
+                #![trigger true_when(w, r, here, counted_above(one(cell(here.row, column@))))]
+                one(cell(here.row, column@)) is Int && one(cell(here.row, column@))->Int_0 >= 0
+            implies true_when(w, r, here, counted_above(one(cell(here.row, column@)))) by {
+                let v = one(cell(here.row, column@));
+                let n = v->Int_0 as nat;
+                assert(v == Value::Int(n as int));
+                assert(worth(w, read, here, v));
+                assert forall|x: means::Term| #[trigger] says_term(naught.formal(), x) implies (
+                x matches means::Term::Const(c) && constant_says(number.says(), c)) by {
+                    lemma_dressed_term(naught.formal(), nothing.formal(), x);
+                }
+                lemma_constant_worth(w, number, naught, here);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                    w,
+                    p,
+                    here,
+                    counted_above(v),
+                ) by {
+                    lemma_dressed(r.formal(), bare, p);
+                    lemma_usual(
+                        bare,
+                        read.formal(),
+                        Op::Gt,
+                        each(seq![naught]),
+                        Truth::False.formal(),
+                        p,
+                    );
+                    Truth::False.lemma_reads();
+                    let test = p->Test_0;
+                    assert(says_term(naught.formal(), test.values[0])) by {
+                        assert(each(seq![naught])->List_0[0] == naught.formal());
+                    }
+                    assert(made_so(p, read, Op::Gt, seq![naught], usual_how()));
+                    lemma_made_so_tells(
+                        w,
+                        p,
+                        read,
+                        Op::Gt,
+                        seq![naught],
+                        usual_how(),
+                        here,
+                        v,
+                        seq![Value::Int(0)],
+                    );
+                    lemma_above_zero(w, usual_how(), n);
+                }
+            }
+        }
+        r
     }
 
     /// `array_agg` and `array_agg_distinct`, with the most values they give.
