@@ -121,13 +121,19 @@ pub mod kv_classes;
 #[cfg(verus_keep_ghost)]
 pub mod kv_found;
 #[cfg(verus_keep_ghost)]
+pub mod kv_lean;
+#[cfg(verus_keep_ghost)]
 pub mod kv_named;
 #[cfg(verus_keep_ghost)]
 pub mod kv_part;
 #[cfg(verus_keep_ghost)]
+pub mod kv_reads;
+#[cfg(verus_keep_ghost)]
 pub mod kv_regex;
 #[cfg(verus_keep_ghost)]
 pub mod kv_repeat;
+#[cfg(verus_keep_ghost)]
+pub mod kv_text;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
