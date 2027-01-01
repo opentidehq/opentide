@@ -76,12 +76,6 @@ use opentide_semantics::text::{fits, joined};
 use opentide_semantics::value::{Order, Text, Value, key, keys, listed, one, texts};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- Any call whose arguments are values

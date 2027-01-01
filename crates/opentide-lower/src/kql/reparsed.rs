@@ -48,14 +48,10 @@ use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::told::outcomes::{Comes, worth_any};
 
 #[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
-#[cfg(verus_keep_ghost)]
 use super::frame::goes_with;
 #[cfg(verus_keep_ghost)]
 use super::meaning::tables::unbound;
+
 verus! {
 
 /// Whether the proof covers reading an expression as JSON: a text, or a `dynamic` that the query

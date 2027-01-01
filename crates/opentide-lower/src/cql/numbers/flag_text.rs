@@ -78,12 +78,6 @@ use super::super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::held::{lemma_held, lemma_read, lemma_two_to, plussed, summed, texted};
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What the meaning says, of one value

@@ -133,7 +133,7 @@ impl Kql<'_> {
         {
             table.copies = copies;
             if let Some((Some(made), _)) = read.into_iter().next() {
-                let table = applied_column(table, of, name, made.term);
+                let table = applied_column(table, of, name, name, made.term);
                 return (table, Some(vec![name.to_owned()]));
             }
             return (self.unlowered(stage, at, table, BoxRows::Any), None);

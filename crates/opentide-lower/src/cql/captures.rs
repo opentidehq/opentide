@@ -94,12 +94,6 @@ use super::{Columns, Event, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::{lemma_columns_of, lemma_event_kept};
 
-/// The names of keys and words, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // ---- What is said of the columns

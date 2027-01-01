@@ -875,7 +875,7 @@ pub(super) fn among(
             }
             assert(given[0].1 == Type::Str || is_list(given, ss));
             assert(listed =~= given.map_values(|one: (Term, Type)| one.0)) by {
-                assert forall|i: int| 0 <= i < given.len() implies listed[i] == given[i].0 by {
+                assert forall|i: int| 0 <= i < given.len() implies #[trigger] listed[i] == given[i].0 by {
                     assert(given[i].1 == Type::Str || is_list(given, ss));
                 }
             }

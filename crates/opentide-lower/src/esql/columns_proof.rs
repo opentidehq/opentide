@@ -41,10 +41,6 @@ use crate::made::{each, each_pair, pair, says_plan, says_term};
 use crate::told::rows::{is_sorted, lemma_map_on, set_on};
 use crate::told::{gives as term_gives, lemma_plain_gives};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // Tables that stand for others ------------------------------------------------------

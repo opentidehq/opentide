@@ -183,7 +183,7 @@ proof fn lemma_two_together(a: Value, b: Value)
 {
     let parts = seq![a, b].map_values(|v: Value| listed(v));
     assert(parts =~= seq![listed(a), listed(b)]);
-    reveal_with_fuel(Seq::<Seq<Value>>::flatten, 3);
+    reveal_with_fuel(Seq::<_>::flatten, 3);
     assert(parts.drop_first() =~= seq![listed(b)]);
     assert(parts.drop_first().drop_first() =~= Seq::empty());
     assert(parts.flatten() =~= listed(a) + listed(b));

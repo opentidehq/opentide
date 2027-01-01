@@ -20,6 +20,8 @@ use super::called::lemma_own_call;
 use super::convert::{self, custom, member, on_row, unset};
 use super::element::at_index;
 #[cfg(verus_keep_ghost)]
+use super::frame::{asks_type, bare_typeof, lemma_a_typed_extract, literal_of};
+#[cfg(verus_keep_ghost)]
 use super::frame::{
     covered, goes_on, in_rows, is_bool_of, is_column, is_converted, is_listing, is_literal_list,
     is_nothing, is_part, is_rows, is_text_list, is_written_text, known, lemma_a_call,
@@ -44,6 +46,8 @@ use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
 use super::reparsed::{lemma_read, lemma_read_again, walks_json};
 #[cfg(verus_keep_ghost)]
+use super::rows::no_constant;
+#[cfg(verus_keep_ghost)]
 use super::scalars::{
     lemma_goes_then, lemma_read_back, lemma_read_once, lemma_reads_first, lemma_scalar_arm,
     lemma_table_walked, lemma_toscalar, lemma_toscalar_stageless, lemma_toscalar_unnamed,
@@ -61,6 +65,10 @@ use super::texts::or_empty;
 use super::texts_held::lemma_reads_texts;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type, type_in};
+#[cfg(verus_keep_ghost)]
+use super::worded::walks_word;
+#[cfg(verus_keep_ghost)]
+use super::wording::Wording;
 use super::{
     Held, Kql, arithmetic, calls, choosing, compared, reparsed, told_calls, told_times, wording,
 };
@@ -1021,6 +1029,23 @@ impl Kql<'_> {
             proof! { lemma_a_word(k, row0, *self, *row, *of, *call, word, r); }
             return r;
         }
+        let typed = if plain { type_asked(call) } else { None };
+        if let Some(to) = typed {
+            let r = self.extracted_as(name, &call.args, to, row);
+            proof! {
+                let (inner, term) = choose|inner: Expressed, term: Term| {
+                    &&& r == Expressed::Value(term, to)
+                    &&& walks_word(k, row0, *self, *row, Wording::Extract,
+                        values_of(call.args@).take(3), inner)
+                    &&& inner matches Expressed::Value(t, _) ==> {
+                        &&& no_constant(t.formal()) ==> no_constant(term.formal())
+                        &&& is_converted(k.s.follows().says().rows, t, Type::Str, to, term)
+                    }
+                };
+                lemma_a_typed_extract(k, row0, *self, *row, *of, *call, to, inner, term);
+            }
+            return r;
+        }
         #[expect(
             clippy::collapsible_if,
             reason = "Verus has no `let` in a longer condition"
@@ -1659,6 +1684,77 @@ impl Kql<'_> {
     )]
     pub(super) fn converted(&mut self, term: Term, from: Type, to: Type) -> Term {
         convert::converted(self.s.followed(), term, from, to)
+    }
+}
+
+/// The type that a call of `extract` asks for, where the walk reads it: a literal pattern
+/// and number, and `typeof` of a name, none of `typeof` and the name in parentheses.
+#[verus_spec(r =>
+    ensures
+        r is Some == asks_type(*call),
+        r matches Some(to) ==> bare_typeof(call.args@[3]) == Some(to),
+)]
+fn type_asked(call: &Call) -> Option<Type> {
+    if call.name.as_str() != "extract" || call.args.len() != 4 {
+        return None;
+    }
+    let Argument::Of(pattern) = &call.args[0] else {
+        return None;
+    };
+    let Argument::Of(number) = &call.args[1] else {
+        return None;
+    };
+    let Argument::Of(asked) = &call.args[3] else {
+        return None;
+    };
+    if !is_literal_of(pattern, false) || !is_literal_of(number, true) {
+        return None;
+    }
+    if asked.at.start != asked.outer.start || asked.at.end != asked.outer.end {
+        return None;
+    }
+    let Says::Call(inner) = &asked.says else {
+        return None;
+    };
+    if inner.name.as_str() != "typeof" || inner.args.len() != 1 {
+        return None;
+    }
+    let Argument::Of(named) = &inner.args[0] else {
+        return None;
+    };
+    if named.at.start != named.outer.start || named.at.end != named.outer.end {
+        return None;
+    }
+    let Says::Name(name) = &named.says else {
+        return None;
+    };
+    let to = Type::named(name.text.as_str());
+    if matches!(to, Type::Dyn | Type::Unknown) {
+        return None;
+    }
+    Some(to)
+}
+
+/// Whether an expression is a literal: of a whole number, or else of a `string`.
+#[verus_spec(r =>
+    ensures
+        r == if whole {
+            literal_of(Argument::Of(*of), Type::Long) || literal_of(Argument::Of(*of), Type::Int)
+        } else {
+            literal_of(Argument::Of(*of), Type::Str)
+        },
+)]
+fn is_literal_of(of: &Expr, whole: bool) -> bool {
+    let Says::Literal(literal) = &of.says else {
+        return false;
+    };
+    let Some((_, ty)) = &literal.value else {
+        return false;
+    };
+    if whole {
+        matches!(ty, Type::Long | Type::Int)
+    } else {
+        matches!(ty, Type::Str)
     }
 }
 

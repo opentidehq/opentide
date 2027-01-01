@@ -689,7 +689,8 @@ pub(in crate::kql) proof fn lemma_written_rows(
             }
             let got = terms(w, read[r], here)->Ok_0;
             assert(got =~= values[r]) by {
-                assert forall|c: int| 0 <= c < got.len() implies got[c] == values[r][c] by {
+                assert forall|c: int| 0 <= c < got.len() implies #[trigger] got[c]
+                    == values[r][c] by {
                     assert(g(c) == Ok::<Value, Stop>(got[c]));
                 }
             }

@@ -14,10 +14,6 @@ use crate::made::{Reads as _, each as each_of, put_in, says_plan};
 use crate::eql::nodes::{lemma_bool_word, lemma_turned};
 use crate::form::{Step, Value as _};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The members of a `sample` as the lowering writes them: the node of `Plan::sequence`, the

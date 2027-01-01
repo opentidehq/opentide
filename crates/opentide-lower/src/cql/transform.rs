@@ -808,7 +808,7 @@ impl Lowerer<'_> {
         let folds = self.folds();
         proof_decl! {
             let ghost case = folds.formal();
-            let ghost why = choose|why: Unknown| why.name() == "cql:sort_case"@
+            let ghost why = choose|why: Unknown| #[trigger] why.name() == "cql:sort_case"@
                 && case == sort_terms::either_json(why, formal::Json::Str("simple"@), formal::Json::Str("ascii"@));
         }
         let lower = lower.with("case", folds);

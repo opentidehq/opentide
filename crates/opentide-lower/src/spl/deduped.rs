@@ -148,7 +148,7 @@ pub(super) fn yes_or_no(of: &str) -> Option<bool> {
     ensures
         r != Some(false) ==> !plain_options(*of),
 )]
-fn keeps_empty(of: &Stage) -> Option<bool> {
+pub(super) fn keeps_empty(of: &Stage) -> Option<bool> {
     let mut stays = false;
     let mut i = 0;
     let all = of.options.as_slice();
@@ -195,7 +195,7 @@ impl Lowering<'_> {
             r@.len() == of@.len(),
             forall|k: int| 0 <= k < of@.len() ==> reads_field(*self, *table, of@[k]@, #[trigger] r@[k]),
     )]
-    fn keys_named(&self, of: &[String], table: &Table) -> Vec<Term> {
+    pub(super) fn keys_named(&self, of: &[String], table: &Table) -> Vec<Term> {
         let mut out: Vec<Term> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
