@@ -10867,5 +10867,82 @@
       {"i": "3", "a": "11.0.0.1"},
       {"i": "1", "a": ["10.0.0.1", "10.0.0.2"]}
     ]
+  },
+  {
+    "name": "tstats: fillnull_value fills the key and not what is counted",
+    "query": "| tstats fillnull_value=none count(u) as c dc(u) as d values(u) as v count where index=main source=t108 by u",
+    "covers": ["command::tstats", "aggregate::count", "option::tstats:fillnull_value", "option::tstats:by", "option::tstats:where", "aggregate::dc", "aggregate::values"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "y", "n": "2"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "h": "x"}},
+      {"fields": {"index": "main", "source": "t108", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "source": "t108", "h": "y"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "n": "6"}}
+    ],
+    "rows": [
+      {"u": "a", "c": 2, "d": 1, "v": "a", "count": 2},
+      {"u": "b", "c": 2, "d": 1, "v": "b", "count": 2},
+      {"u": "none", "c": 0, "d": 0, "count": 2}
+    ]
+  },
+  {
+    "name": "tstats: fillnull_value of two keys",
+    "query": "| tstats fillnull_value=none count(u) as c count where index=main source=t108 by u h",
+    "covers": ["command::tstats", "aggregate::count", "option::tstats:fillnull_value", "option::tstats:by", "option::tstats:where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "y", "n": "2"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "h": "x"}},
+      {"fields": {"index": "main", "source": "t108", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "source": "t108", "h": "y"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "n": "6"}}
+    ],
+    "rows": [
+      {"u": "a", "h": "x", "c": 1, "count": 1},
+      {"u": "a", "h": "y", "c": 1, "count": 1},
+      {"u": "b", "h": "none", "c": 1, "count": 1},
+      {"u": "b", "h": "x", "c": 1, "count": 1},
+      {"u": "none", "h": "x", "c": 0, "count": 1},
+      {"u": "none", "h": "y", "c": 0, "count": 1}
+    ]
+  },
+  {
+    "name": "tstats: fillnull_value is no number of the sum",
+    "query": "| tstats fillnull_value=0 count(n) as c sum(n) as s min(n) as m where index=main source=t108 by n",
+    "covers": ["command::tstats", "aggregate::count", "option::tstats:fillnull_value", "option::tstats:by", "option::tstats:where", "aggregate::sum", "aggregate::min"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "x", "n": "1"}},
+      {"fields": {"index": "main", "source": "t108", "u": "a", "h": "y", "n": "2"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "h": "x"}},
+      {"fields": {"index": "main", "source": "t108", "h": "x", "n": "4"}},
+      {"fields": {"index": "main", "source": "t108", "h": "y"}},
+      {"fields": {"index": "main", "source": "t108", "u": "b", "n": "6"}}
+    ],
+    "rows": [
+      {"n": "0", "c": 0},
+      {"n": "1", "c": 1, "s": 1, "m": 1.0},
+      {"n": "2", "c": 1, "s": 2, "m": 2.0},
+      {"n": "4", "c": 1, "s": 4, "m": 4.0},
+      {"n": "6", "c": 1, "s": 6, "m": 6.0}
+    ]
+  },
+  {
+    "name": "stats: a percentile is exact of few numbers among many texts",
+    "query": "| makeresults count=150 | streamstats count as i | eval x=if(i<=10,i*i,\"t\".i) | stats perc50(x) as p perc90(x) as q count(x) as c",
+    "covers": ["command::makeresults", "command::streamstats", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::perc"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "events": [],
+    "rows": [
+      {"p": 30.5, "q": 82.9, "c": 150}
+    ]
   }
 ]

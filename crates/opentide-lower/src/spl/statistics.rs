@@ -91,16 +91,23 @@ fn finished(plan: Plan, made: Aggregates) -> Plan {
 
 impl Lowering<'_> {
     /// The keys of a group: each value of a field that has several is one, and a
-    /// row counts once more for each time a value is repeated.
+    /// row counts once more for each time a value is repeated. A row without one
+    /// but `_time` has `fill`, where there is one.
     // unproved(pending #5244)
-    fn keys(&self, names: &[String], table: &Table) -> Keys<(String, Term)> {
+    fn keys(&self, names: &[String], fill: Option<&str>, table: &Table) -> Keys<(String, Term)> {
         let mut lists = false;
         let all: Vec<(String, Term)> = names
             .iter()
             .map(|name| {
                 let of = self.field(name, table);
                 lists |= of.list;
-                (own(name), key(&of))
+                let key = match fill {
+                    Some(fill) if name != "_time" => {
+                        Term::call("coalesce", vec![key(&of), Term::text(fill)])
+                    }
+                    _ => key(&of),
+                };
+                (own(name), key)
             })
             .collect();
         if all.is_empty() {
@@ -113,8 +120,16 @@ impl Lowering<'_> {
         )
     }
 
+    /// The rows in groups by these names. `fill` is the key of a row without one; the
+    /// aggregates read the row as it is.
     // unproved(pending #5244)
-    fn grouped(&mut self, names: &[String], made: Aggregates, table: Table) -> Table {
+    fn grouped(
+        &mut self,
+        names: &[String],
+        fill: Option<&str>,
+        made: Aggregates,
+        table: Table,
+    ) -> Table {
         let mut columns = Columns::new();
         for name in names {
             let of = table.column(name);
@@ -138,7 +153,7 @@ impl Lowering<'_> {
                 (made.columns.iter()).map(|(n, _)| Predicate::present(Term::field(&own(n), None)));
             Predicate::some_of(some.collect())
         });
-        let keys = self.keys(names, &table);
+        let keys = self.keys(names, fill, &table);
         let mut made = made;
         let aggs = std::mem::take(&mut made.all);
         let aggs = aggs.into_iter().map(named).collect();
@@ -179,7 +194,7 @@ impl Lowering<'_> {
         let Some(made) = self.aggregates(&counts.items, &table, false) else {
             return Err(table);
         };
-        let mut after = self.grouped(&names, made, table);
+        let mut after = self.grouped(&names, None, made, table);
         if name == "chart" {
             after.order = match names.as_slice() {
                 [one] => charted(one, after.column(one).kind),
@@ -390,7 +405,7 @@ impl Lowering<'_> {
             .map(|n| Predicate::present(self.field(n, &table).plain()));
         let there = there.collect();
         let whole_of = per.iter().map(|n| key(&self.field(n, &table))).collect();
-        let keys = self.keys(&keys, &table);
+        let keys = self.keys(&keys, None, &table);
         let plan = table.plan.window(
             Keys::by(whole_of, MissingKey::Alone),
             super::search::any_order(),
@@ -460,7 +475,10 @@ impl Lowering<'_> {
         for option in &of.options {
             match (option.name.as_str(), flag(&option.value)) {
                 ("summariesonly", Some(says)) => summaries = says,
-                ("fillnull_value", _) => fill = Some(option.value.as_str()),
+                // "It must be a non-empty string."
+                ("fillnull_value", _) if !option.value.is_empty() => {
+                    fill = Some(option.value.as_str());
+                }
                 ("span", _) => span = Some(option.value.as_str()),
                 ("prestats" | "append", Some(false))
                 | ("allow_old_summaries" | "local" | "include_reduced_buckets", Some(_))
@@ -494,15 +512,6 @@ impl Lowering<'_> {
         if let Some(test) = test {
             events = events.with(|plan| plan.filter(test));
         }
-        if let Some(fill) = fill {
-            for name in &names {
-                if name != "_time" {
-                    let of = self.field(name, &events).plain();
-                    let of = Term::call("coalesce", vec![of, Term::text(fill)]);
-                    events = put(events, name, of, Column::TEXT);
-                }
-            }
-        }
         // An aggregate of `_time` reads the time itself, not the span it is in.
         let Some(made) = self.aggregates(&tstats.items, &events, false) else {
             return Err(table);
@@ -516,7 +525,7 @@ impl Lowering<'_> {
         } else if span.is_some() {
             return Err(table);
         }
-        Ok(self.grouped(&names, made, events))
+        Ok(self.grouped(&names, fill, made, events))
     }
 
     /// `bin` of a number, and of a time that is not `_time`: [`binned`](super::binned) has the

@@ -360,8 +360,14 @@ impl Lowering<'_> {
                 }
             }
             "p" | "perc" => {
-                // Exact of at most 100 values (measured: of the squares of 1 to 101 it is off).
-                let agg = each(Agg::Percentile(value(), p?, Choice::of(Method::Linear)));
+                // Exact of at most 100 numbers (measured: of the squares of 1 to 101 it is off). Texts
+                // that are no number are not among them: of 10 numbers and 4,990 texts it is exact.
+                let of = if of.kind == Kind::Num {
+                    value()
+                } else {
+                    numbers(value())
+                };
+                let agg = each(Agg::Percentile(of, p?, Choice::of(Method::Linear)));
                 put(made, agg.estimate(Some(("exact_up_to", int(100)))));
             }
             "median" => {
