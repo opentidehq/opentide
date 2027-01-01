@@ -69,6 +69,7 @@ proof fn letters()
         "a"@ =~= seq!['a'],
         "b"@ =~= seq!['b'],
         "h"@ =~= seq!['h'],
+        "x"@ =~= seq!['x'],
         "c"@ =~= seq!['c'],
         "d"@ =~= seq!['d'],
         "count"@.len() == 5,
@@ -77,6 +78,7 @@ proof fn letters()
 {
     reveal_strlit("a");
     reveal_strlit("b");
+    reveal_strlit("x");
     reveal_strlit("h");
     reveal_strlit("c");
     reveal_strlit("d");
@@ -167,7 +169,7 @@ proof fn lemma_its_count(items: Seq<Item>)
     super::counted::lemma_words();
 }
 
-/// `stats count by h`, where `h` holds no times.
+/// `stats count by x`, where `x` holds no times.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_count(cols: Layout, of: Stage, items: Seq<Item>)
     requires
@@ -175,11 +177,11 @@ pub(in crate::spl) proof fn check_count(cols: Layout, of: Stage, items: Seq<Item
         of.options@.len() == 0,
         of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
             && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
-            "h"@,
+            "x"@,
         ]),
         items.len() == 1,
         is_count(items[0]),
-        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("x"@),
         cols.elements == Map::<Text, Text>::empty(),
     ensures
         told_stage(cols, of),
@@ -194,9 +196,9 @@ pub(in crate::spl) proof fn check_count(cols: Layout, of: Stage, items: Seq<Item
     letters();
     reveal(told_stats);
     lemma_its_count(items);
-    let (by, all) = (seq!["h"@], all_asked(items));
+    let (by, all) = (seq!["x"@], all_asked(items));
     assert(names_of(all) =~= seq!["count"@]);
-    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(by[0] == "x"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
     assert(!said_again(all, 0));
     assert(told_groups(cols, by, all));

@@ -1075,7 +1075,6 @@ fn set_one_aside(all: &mut Vec<LeftOut>, outline: &mut Outline, one: LeftOut) {
 }
 
 /// The name of a part that a plan was too deep for.
-// unproved(no-promise): a name that nothing else has, which `Session::eased` asks
 #[verus_verify(external_body)]
 fn part_name(of: usize) -> String {
     format!("part::{of}")

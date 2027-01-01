@@ -522,8 +522,8 @@ impl Asked<'_> {
     /// The names of the columns after it, where it may have others but only such as begin with
     /// `_` and are not named. `_raw` is among them until it is taken away. The time is not: the
     /// table's clock has it.
-    // unproved(only what is known of the names for the commands that go through all of them): no
-    // proof reads it.
+    // unproved(no-promise): what is known of the names, for the commands that go through all of
+    // them, of which no proof reads anything
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn known_after(&self, table: &Table, patterns: bool) -> Option<Box<[String]>> {
         if table.closed || self.only && !patterns {
