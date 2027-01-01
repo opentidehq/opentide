@@ -4,7 +4,8 @@
 //! What is proved (see [`super::super::meaning::times::custom_time`]): the call is worth
 //! the milliseconds of the time the text reads as; its box where the text is read as no
 //! time and its year is outside 1678 to 2261; nothing for any other text. This is of a
-//! pattern with no optional part or offset, whose year stands after parts of fixed width.
+//! pattern with no optional part or offset, whose year stands after parts of fixed width
+//! or before them.
 //! The others are lowered by `parse_timestamp`.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -19,7 +20,9 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{all_texts, between, call, function};
+use opentide_semantics::function::{
+    all_texts, between, call, function, length, some_list, some_missing,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -28,6 +31,8 @@ use opentide_semantics::json::as_text;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{cast, down, int_value};
 #[cfg(verus_keep_ghost)]
@@ -51,13 +56,15 @@ use crate::form::{Constant, Duration, Predicate, Term};
 use crate::made::{call_json, each, put_in, says_term, terms_say};
 use crate::placed::{present, term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, lemma_text_worth, there, true_when, worth};
+use crate::told::{lemma_constant_worth, lemma_known, lemma_text_worth, there, true_when, worth};
 use crate::words::{Fraction, Kind};
 
 #[cfg(verus_keep_ghost)]
 use super::super::DEPTH;
 #[cfg(verus_keep_ghost)]
 use super::super::edits::characters::{cut, lemma_substring_node, lemma_substring_out};
+#[cfg(verus_keep_ghost)]
+use super::super::edits::made::lemma_length_worth;
 use super::super::expr::Ty;
 #[cfg(verus_keep_ghost)]
 use super::super::expr::{has_value, vendors_worth};
@@ -68,9 +75,9 @@ use super::super::given::lemma_argument;
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::times::{
-    before_year, custom_time, dates, default_format, epoch_millis, far_year, first_read, has_piece,
-    is_special, java_formats, near_year, parse_timestamp_given, reads_stamps, written_year,
-    zone_of as zone_named,
+    after_year, before_year, custom_time, dates, default_format, epoch_millis, far_year,
+    first_read, has_piece, is_special, java_formats, near_year, parse_timestamp_given,
+    reads_stamps, written_year, zone_of as zone_named,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{call_value, named_as, takes};
@@ -112,7 +119,7 @@ struct Zoned {
     name: String,
     format: String,
     zone: String,
-    year: i64,
+    year: Spot,
 }
 
 // ---- What the module gives
@@ -121,6 +128,46 @@ spec fn read_as(format: Text, zone: Text, s: Text, other: Value) -> Value {
     match parse_time(format, zone, s) {
         Some(at) if fits(at) => epoch_millis(at),
         _ => other,
+    }
+}
+
+/// Where the four characters of a year stand: so many characters in, or so many before
+/// the end.
+#[derive(Clone, Copy)]
+pub(super) enum Spot {
+    Start(i64),
+    End(i64),
+}
+
+pub(super) open spec fn in_range(spot: Spot) -> bool {
+    match spot {
+        Spot::Start(b) => 0 <= b <= 10_000,
+        Spot::End(a) => 0 <= a <= 10_000,
+    }
+}
+
+/// The four characters of a value's text at a year's place; nothing of no text, and of a
+/// text too long to count from its end.
+spec fn digits_of(spot: Spot, u: Value) -> Value {
+    match u {
+        Value::Str(s) => match spot {
+            Spot::Start(b) => Value::Str(between(s, TextUnit::Char, b as int, b + 4)),
+            Spot::End(a) => if fits(length(s, TextUnit::Char) as int) {
+                let from = length(s, TextUnit::Char) - (a + 4);
+                Value::Str(between(s, TextUnit::Char, from, from + 4))
+            } else {
+                Value::Missing
+            },
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// Whether the parts of a format have the year there.
+spec fn year_stands(ps: Seq<Piece>, spot: Spot) -> bool {
+    match spot {
+        Spot::Start(b) => before_year(ps) == Some(b as int),
+        Spot::End(a) => before_year(ps) is None && after_year(ps) == Some(a as int),
     }
 }
 
@@ -134,17 +181,11 @@ spec fn outside(digits: Value, v0: Value) -> Value {
     }
 }
 
-/// What the call gives of a value, whose year stands `year` characters in, where its box
-/// gives `v0`.
+/// What the call gives of a value, whose year stands at `year`, where its box gives `v0`.
 #[verifier::opaque]
-spec fn zoned_value(format: Text, zone: Text, year: int, v: Value, v0: Value) -> Value {
+spec fn zoned_value(format: Text, zone: Text, year: Spot, v: Value, v0: Value) -> Value {
     match as_text(v) {
-        Some(s) => read_as(
-            format,
-            zone,
-            s,
-            outside(Value::Str(between(s, TextUnit::Char, year, year + 4)), v0),
-        ),
+        Some(s) => read_as(format, zone, s, outside(digits_of(year, Value::Str(s)), v0)),
         None => Value::Missing,
     }
 }
@@ -162,7 +203,7 @@ spec fn reads_zoned(
     java: Text,
     zone: Text,
     format: Text,
-    year: int,
+    year: Spot,
 ) -> bool {
     &&& !call.stray
     &&& !call.negated
@@ -182,7 +223,7 @@ spec fn reads_zoned(
     &&& java_formats(java) == Some(seq![format])
     &&& dates(format)
     &&& !has_piece(format, Piece::Offset)
-    &&& pieces(format) matches Some(ps) && before_year(ps) == Some(year)
+    &&& pieces(format) matches Some(ps) && year_stands(ps, year)
 }
 
 /// What `parseTimestamp()` says of such a call.
@@ -193,7 +234,7 @@ proof fn lemma_zoned(
     java: Text,
     zone: Text,
     format: Text,
-    year: int,
+    year: Spot,
     v0: Value,
 )
     requires
@@ -229,7 +270,19 @@ proof fn lemma_zoned(
         assert(formats.skip(1) =~= Seq::<Text>::empty());
         assert(first_read(formats, zone, s) == parse_time(format, zone, s));
         let ps = pieces(format)->0;
-        assert(written_year(ps, s) == Some(between(s, TextUnit::Char, year, year + 4)));
+        match year {
+            Spot::Start(b) => {
+                assert(written_year(ps, s) == Some(between(s, TextUnit::Char, b as int, b + 4)));
+            },
+            Spot::End(a) => {
+                let from = length(s, TextUnit::Char) - (a + 4);
+                assert(written_year(ps, s) == Some(between(s, TextUnit::Char, from, from + 4)));
+                if !fits(length(s, TextUnit::Char) as int) {
+                    assert(!far_year(format, s));
+                    assert(held_number(Value::Missing) is None);
+                }
+            },
+        }
         assert((exists|i: int| 0 <= i < formats.len() && far_year(#[trigger] formats[i], s))
             == far_year(format, s)) by {
             if far_year(format, s) {
@@ -249,7 +302,7 @@ proof fn lemma_zoned_value(
     java: Text,
     zone: Text,
     format: Text,
-    year: int,
+    year: Spot,
     boxed: Term,
 )
     requires
@@ -289,7 +342,7 @@ proof fn lemma_zoned_value(
     }
 }
 
-proof fn lemma_one_zoned(format: Text, zone: Text, year: int, v: Value, v0: Value)
+proof fn lemma_one_zoned(format: Text, zone: Text, year: Spot, v: Value, v0: Value)
     requires
         one_string(v0),
     ensures
@@ -301,7 +354,7 @@ proof fn lemma_one_zoned(format: Text, zone: Text, year: int, v: Value, v0: Valu
 }
 
 /// What the terms put together, which is the value of the call.
-proof fn lemma_assembled(format: Text, zone: Text, year: int, v: Value, v0: Value)
+proof fn lemma_assembled(format: Text, zone: Text, year: Spot, v: Value, v0: Value)
     ensures
         ({
             let u = match as_text(v) {
@@ -312,7 +365,7 @@ proof fn lemma_assembled(format: Text, zone: Text, year: int, v: Value, v0: Valu
             zoned_value(format, zone, year, v, v0) == if there(x) {
                 cast(x, Kind::Int, Some(1_000_000int), Fraction::Floor)
             } else {
-                outside(cut(u, year, 4), v0)
+                outside(digits_of(year, u), v0)
             }
         }),
 {
@@ -341,6 +394,111 @@ spec fn december(y: Value) -> bool {
             "UTC"@,
         ),
     )
+}
+
+/// The four characters from a place on, where there are both.
+spec fn four_at(u: Value, start: Value) -> Value {
+    match (u, start) {
+        (Value::Str(t), Value::Int(from)) => Value::Str(
+            between(t, TextUnit::Char, from as int, from as int + 4),
+        ),
+        _ => Value::Missing,
+    }
+}
+
+/// Where four characters and `after` more start, counted from the end of a text.
+spec fn start_of(u: Value, after: int) -> Value {
+    match u {
+        Value::Str(t) => if fits(length(t, TextUnit::Char) as int) {
+            Value::Int((length(t, TextUnit::Char) - (after + 4)) as int as _)
+        } else {
+            Value::Missing
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// `substring` of four characters, from a place that may be missing.
+proof fn lemma_four_out(e: Env, u: Value, v: Value)
+    requires
+        u is Str || u is Missing,
+        v is Missing || v is Int && fits(v->Int_0 as int),
+    ensures
+        comes_out(
+            e,
+            means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) },
+            seq![u, v, Value::Int(4)],
+            four_at(u, v),
+        ),
+{
+    if v is Missing {
+        let f = means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) };
+        let args = seq![u, v, Value::Int(4)];
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(e, f, args, false, inner) == Ok::<Value, Stop>(Value::Missing) by {
+            reveal(call);
+            let own = args.map_values(|v: Value| one(v));
+            assert(own =~= args);
+            assert(own[1] is Missing);
+            assert(some_missing(own));
+        }
+    } else {
+        let from = v->Int_0 as int;
+        lemma_substring_out(e, u, from, 4);
+        assert(v == Value::Int(from as int as _));
+        assert(cut(u, from, 4) == four_at(u, v));
+    }
+}
+
+/// What `subtract` works out of two values.
+#[verifier::spinoff_prover]
+proof fn lemma_subtracting(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::Subtract, args, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Subtract, args[0], args[1]),
+        ),
+{
+    reveal(function);
+}
+
+/// `subtract` of a small number from a length, which may be missing.
+#[verifier::spinoff_prover]
+proof fn lemma_less(e: Env, n: Value, less: int)
+    requires
+        n is Missing || n is Int && 0 <= n->Int_0 && fits(n->Int_0 as int),
+        0 <= less <= 20_000,
+    ensures
+        comes_out(
+            e,
+            means::Function::Subtract,
+            seq![n, Value::Int(less as int as _)],
+            match n {
+                Value::Int(x) => Value::Int((x - less) as int as _),
+                _ => Value::Missing,
+            },
+        ),
+{
+    let args = seq![n, Value::Int(less as int as _)];
+    let f = means::Function::Subtract;
+    let out = match n {
+        Value::Int(x) => Value::Int((x - less) as int as _),
+        _ => Value::Missing,
+    };
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, f, args, false, inner) == Ok::<Value, Stop>(out) by {
+        let own = args.map_values(|v: Value| one(v));
+        assert(own =~= args);
+        if n is Missing {
+            assert(own[0] is Missing);
+            assert(some_missing(own));
+        } else {
+            lemma_subtracting(e, args, inner);
+            assert(!some_missing(own));
+            assert(!some_list(own, 0));
+            assert(arithmetic(Operation::Subtract, args[0], args[1]) == out);
+        }
+        reveal(call);
+    }
 }
 
 // ---- The terms
@@ -541,16 +699,14 @@ impl Lowerer<'_> {
 
     /// The four characters of a text from a place on.
     #[verus_spec(r =>
-        requires
-            0 <= year <= 10_000,
         ensures
-            forall|w: World, s: Scope, u: Value|
-                #![trigger worth(w, text, s, u)]
-                worth(w, text, s, u) && one_string(u) ==> worth(w, r, s, cut(u, year as int, 4)),
+            forall|w: World, s: Scope, u: Value, v: Value|
+                #![trigger worth(w, text, s, u), worth(w, start, s, v)]
+                worth(w, text, s, u) && worth(w, start, s, v) && (u is Str || u is Missing) && (v is Missing
+                    || v is Int && fits(v->Int_0 as int)) ==> worth(w, r, s, four_at(u, v)),
     )]
-    fn four_from(&self, text: Term, year: i64, at: ByteSpan) -> Term {
-        let start = self.whole(year, at);
-        proof_decl! { let ghost from = start; }
+    fn four(&self, text: Term, start: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (of, from) = (text, start); }
         let four = self.whole(4, at);
         proof_decl! { let ghost many = four; }
         let args = vec![text, start, four];
@@ -562,18 +718,120 @@ impl Lowerer<'_> {
         let r = term(&self.s, cut_, at);
         proof! {
             reveal_strlit("char");
-            assert(given =~= seq![text, from, many]);
+            assert(given =~= seq![of, from, many]);
             lemma_substring_node(bare.formal(), dressed, given);
-            assert forall|w: World, s: Scope, u: Value|
-                #![trigger worth(w, text, s, u)]
-                worth(w, text, s, u) && one_string(u) implies worth(w, r, s, cut(u, year as int, 4)) by {
-                let values = seq![u, Value::Int(year as int as _), Value::Int(4)];
-                let out = cut(u, year as int, 4);
-                lemma_substring_out(w.env, u, year as int, 4);
-                assert(worth(w, from, s, values[1]));
+            assert forall|w: World, s: Scope, u: Value, v: Value|
+                #![trigger worth(w, of, s, u), worth(w, from, s, v)]
+                worth(w, of, s, u) && worth(w, from, s, v) && (u is Str || u is Missing) && (v is Missing
+                    || v is Int && fits(v->Int_0 as int)) implies worth(w, r, s, four_at(u, v)) by {
+                let values = seq![u, v, Value::Int(4)];
+                lemma_four_out(w.env, u, v);
                 assert(worth(w, many, s, values[2]));
                 assert forall|i: int| 0 <= i < 3 implies worth(w, #[trigger] given[i], s, values[i]) by {}
-                lemma_call_worth(w, dressed, means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) }, given, s, values, out);
+                lemma_call_worth(w, dressed, means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) }, given, s, values, four_at(u, v));
+            }
+        }
+        r
+    }
+
+    /// The four characters of a text at a year's place.
+    #[verus_spec(r =>
+        requires
+            in_range(year),
+        ensures
+            forall|w: World, s: Scope, u: Value|
+                #![trigger worth(w, text, s, u)]
+                worth(w, text, s, u) && (u is Str || u is Missing) ==> worth(w, r, s, digits_of(year, u)),
+    )]
+    fn digits(&self, text: Term, year: Spot, at: ByteSpan) -> Term {
+        proof_decl! { let ghost of = text; }
+        match year {
+            Spot::Start(before) => {
+                let start = self.whole(before, at);
+                proof_decl! { let ghost from = start; }
+                let r = self.four(text, start, at);
+                proof! {
+                    assert forall|w: World, s: Scope, u: Value|
+                        #![trigger worth(w, of, s, u)]
+                        worth(w, of, s, u) && (u is Str || u is Missing) implies worth(w, r, s, digits_of(year, u)) by {
+                        assert(worth(w, from, s, Value::Int(before as int as _)));
+                        assert(four_at(u, Value::Int(before as int as _)) == digits_of(year, u));
+                    }
+                }
+                r
+            }
+            Spot::End(after) => {
+                let copy = text.again();
+                proof_decl! { let ghost copied = copy; }
+                let start = self.start_from_end(copy, after, at);
+                proof_decl! { let ghost from = start; }
+                let r = self.four(text, start, at);
+                proof! {
+                    assert forall|w: World, s: Scope, u: Value|
+                        #![trigger worth(w, of, s, u)]
+                        worth(w, of, s, u) && (u is Str || u is Missing) implies worth(w, r, s, digits_of(year, u)) by {
+                        assert(worth(w, copied, s, u));
+                        let v = start_of(u, after as int);
+                        assert(worth(w, from, s, v));
+                        assert(four_at(u, v) == digits_of(year, u));
+                    }
+                }
+                r
+            }
+        }
+    }
+
+    /// Where four characters and `after` more start, counted from the end of a text.
+    #[verus_spec(r =>
+        requires
+            0 <= after <= 10_000,
+        ensures
+            forall|w: World, s: Scope, u: Value|
+                #![trigger worth(w, text, s, u)]
+                worth(w, text, s, u) && (u is Str || u is Missing) ==> worth(w, r, s, start_of(u, after as int)),
+    )]
+    fn start_from_end(&self, text: Term, after: i64, at: ByteSpan) -> Term {
+        proof_decl! { let ghost of = text; }
+        let args = vec![text];
+        proof_decl! { let ghost asked = args@; }
+        let first = Term::call("length", args);
+        proof_decl! { let ghost bare = first; }
+        let counted = first.with("unit", "char");
+        proof_decl! { let ghost dressed = counted; }
+        let length_ = term(&self.s, counted, at);
+        proof_decl! { let ghost long = length_; }
+        let much = self.whole(after + 4, at);
+        proof_decl! { let ghost taken_ = much; }
+        let r = self.two("subtract", length_, much, at);
+        proof! {
+            reveal_strlit("char");
+            reveal_strlit("subtract");
+            reveal_strlit("add");
+            assert(asked =~= seq![of]);
+            let both = seq![long, taken_];
+            let f = means::Function::Subtract;
+            assert(made_call(r, f, both)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+                x matches means::Term::Call(g, xs, false) && g == f && terms_say(each(both), xs)) by {
+                    lemma_known("subtract"@, each(both), x->Call_0);
+                }
+            }
+            assert forall|w: World, s: Scope, u: Value|
+                #![trigger worth(w, of, s, u)]
+                worth(w, of, s, u) && (u is Str || u is Missing) implies worth(w, r, s, start_of(u, after as int)) by {
+                lemma_length_worth(bare.formal(), dressed, of, crate::words::TextUnit::Char, w, s, u);
+                let n = if u is Missing {
+                    Value::Missing
+                } else {
+                    int_value(length(as_text(u)->0, TextUnit::Char) as int)
+                };
+                assert(worth(w, long, s, n));
+                let values = seq![n, Value::Int((after + 4) as int as _)];
+                assert(worth(w, taken_, s, values[1]));
+                assert forall|i: int| 0 <= i < 2 implies worth(w, #[trigger] both[i], s, values[i]) by {}
+                reveal(int_value);
+                lemma_less(w.env, n, after + 4);
+                lemma_call_worth(w, r, f, both, s, values, start_of(u, after as int));
             }
         }
         r
@@ -770,11 +1028,11 @@ impl Lowerer<'_> {
         requires
             zone@.len() > 0,
             is_read_format(format@),
-            0 <= year <= 10_000,
+            in_range(year),
         ensures
             forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, value, s, v), worth(w, boxed, s, v0)]
-                worth(w, value, s, v) && one(v) == v && worth(w, boxed, s, v0) ==> worth(w, r, s, zoned_value(format@, zone@, year as int, v, v0)),
+                worth(w, value, s, v) && one(v) == v && worth(w, boxed, s, v0) ==> worth(w, r, s, zoned_value(format@, zone@, year, v, v0)),
     )]
     fn zoned_millis(
         &self,
@@ -782,7 +1040,7 @@ impl Lowerer<'_> {
         boxed: Term,
         format: &str,
         zone: &str,
-        year: i64,
+        year: Spot,
         at: ByteSpan,
     ) -> Term {
         proof_decl! { let ghost (read, other) = (value, boxed); }
@@ -792,7 +1050,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost (one_copy, two_copy) = (first, text); }
         let (has_time, counted) = self.read_time(first, format, zone, at);
         proof_decl! { let ghost (t, millis) = (has_time, counted); }
-        let digits = self.four_from(text, year, at);
+        let digits = self.digits(text, year, at);
         proof_decl! { let ghost cut_ = digits; }
         let beyond = self.beyond(digits, boxed, at);
         proof_decl! { let ghost far = beyond; }
@@ -800,7 +1058,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, v: Value, v0: Value|
                 #![trigger worth(w, read, s, v), worth(w, other, s, v0)]
-                worth(w, read, s, v) && one(v) == v && worth(w, other, s, v0) implies worth(w, r, s, zoned_value(format@, zone@, year as int, v, v0)) by {
+                worth(w, read, s, v) && one(v) == v && worth(w, other, s, v0) implies worth(w, r, s, zoned_value(format@, zone@, year, v, v0)) by {
                 lemma_texted(v);
                 let u = cast(v, Kind::Str, None, Fraction::Cut);
                 assert(worth(w, texted, s, u));
@@ -810,13 +1068,13 @@ impl Lowerer<'_> {
                 assert(true_when(w, t, s, there(x)));
                 let c = cast(x, Kind::Int, Some(1_000_000int), Fraction::Floor);
                 assert(worth(w, millis, s, c));
-                let y = cut(u, year as int, 4);
+                let y = digits_of(year, u);
                 assert(worth(w, cut_, s, y));
                 assert(y is Str || y is Missing);
                 let rest = outside(y, v0);
                 assert(worth(w, far, s, rest));
                 assert(worth(w, r, s, if there(x) { c } else { rest }));
-                lemma_assembled(format@, zone@, year as int, v, v0);
+                lemma_assembled(format@, zone@, year, v, v0);
             }
         }
         r
@@ -862,7 +1120,7 @@ impl Lowerer<'_> {
             call.at,
         );
         proof! {
-            let (name, format, zone, year) = (read.name@, read.format@, read.zone@, read.year as int);
+            let (name, format, zone, year) = (read.name@, read.format@, read.zone@, read.year);
             assert forall|q: Asked, w: World, s: Scope, v0: Value|
                 #![trigger old(self).place(*cols).sees(q, w, s), worth(w, other, s, v0)]
                 old(self).place(*cols).sees(q, w, s) && worth(w, other, s, v0) implies worth(
@@ -991,9 +1249,9 @@ fn zone_written(call: &Call) -> Option<String> {
             format@,
         ) && !has_piece(format@, Piece::Offset) && is_read_format(format@) && (pieces(format@) matches Some(
             ps,
-        ) && before_year(ps) == Some(year as int)) && 0 <= year <= 10_000,
+        ) && year_stands(ps, year)) && in_range(year),
 )]
-fn format_of(java: &str) -> Option<(String, i64)> {
+fn format_of(java: &str) -> Option<(String, Spot)> {
     let format = translated(java)?;
     let all = chars_of(format.as_str());
     if all.len() > 1024 {
@@ -1003,10 +1261,11 @@ fn format_of(java: &str) -> Option<(String, i64)> {
     if of.day && !of.month {
         return None;
     }
-    let year = of.before?;
-    if year > 10_000 {
-        return None;
-    }
+    let year = match (of.before, of.after) {
+        (Some(before), _) if before <= 10_000 => Spot::Start(before),
+        (None, Some(after)) if after <= 10_000 => Spot::End(after),
+        _ => return None,
+    };
     proof! {
         reveal(is_read_format);
         assert(all@.skip(0) =~= format@);
@@ -1054,8 +1313,8 @@ fn format_of(java: &str) -> Option<(String, i64)> {
         !call.negated,
     ensures
         r matches Some(read) ==> (exists|java: Text| #[trigger]
-            reads_zoned(*call, read.name@, java, read.zone@, read.format@, read.year as int))
-            && read.zone@.len() > 0 && is_read_format(read.format@) && 0 <= read.year <= 10_000,
+            reads_zoned(*call, read.name@, java, read.zone@, read.format@, read.year))
+            && read.zone@.len() > 0 && is_read_format(read.format@) && in_range(read.year),
 )]
 fn zoned_call(call: &Call) -> Option<Zoned> {
     let names = ["field", "format", "timezone", "caseSensitive", "as"];
@@ -1087,11 +1346,11 @@ fn zoned_call(call: &Call) -> Option<Zoned> {
         lemma_argument(call.args@, "format"@);
         lemma_argument(call.args@, "timezone"@);
         reveal(reads_zoned);
-        assert(reads_zoned(*call, read.name@, java@, read.zone@, read.format@, read.year as int));
-        assert(exists|j: Text| #[trigger] reads_zoned(*call, read.name@, j, read.zone@, read.format@, read.year as int));
+        assert(reads_zoned(*call, read.name@, java@, read.zone@, read.format@, read.year));
+        assert(exists|j: Text| #[trigger] reads_zoned(*call, read.name@, j, read.zone@, read.format@, read.year));
         assert(read.zone@.len() > 0);
         assert(is_read_format(read.format@));
-        assert(0 <= read.year <= 10_000);
+        assert(in_range(read.year));
     }
     Some(read)
 }
