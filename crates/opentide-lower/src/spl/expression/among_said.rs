@@ -248,7 +248,14 @@ proof fn lemma_among_macro_given(
 
 /// A box as a condition holds where Splunk says so.
 #[verifier::spinoff_prover]
-proof fn lemma_box_holds(on: On, w: World, at: Scope, r: Predicate, of: Boxed, values: Seq<Value>)
+pub(super) proof fn lemma_box_holds(
+    on: On,
+    w: World,
+    at: Scope,
+    r: Predicate,
+    of: Boxed,
+    values: Seq<Value>,
+)
     requires
         fits(on, w, at),
         admits(w.module, w.env),

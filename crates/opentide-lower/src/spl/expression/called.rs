@@ -6,6 +6,9 @@ use super::addresses::{is_cidr, lemma_cidr_said, lemma_no_network_said};
 #[cfg(verus_keep_ghost)]
 use super::among::{is_among, told_among};
 use super::bits::bits_of;
+use super::boxed_calls::is_boxed;
+#[cfg(verus_keep_ghost)]
+use super::boxed_calls::lemma_boxed_only;
 #[cfg(verus_keep_ghost)]
 use super::called_said::{
     asks_one, calls_it, condition_of, is_question, lemma_argument_smaller,
@@ -899,6 +902,10 @@ impl Lowering<'_> {
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
         decreases *of, 3int,
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one list of the calls that are proved")
+    )]
     pub(super) fn call_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Call(name, args) = &of.says else {
             proof! {
@@ -963,6 +970,10 @@ impl Lowering<'_> {
         }
         if let Some(r) = self.value_call(of, table) {
             return Made::Value(r);
+        }
+        if is_boxed(name.as_str()) {
+            proof! { lemma_boxed_only(name@, args@); }
+            return self.boxed_call(of, name.as_str(), args.as_slice(), table);
         }
         proof_decl! { let ghost start = *self; }
         proof! { old(self).lemma_aside_self(); }

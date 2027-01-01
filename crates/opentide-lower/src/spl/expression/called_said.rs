@@ -5,6 +5,8 @@
 #[cfg(verus_keep_ghost)]
 use super::addresses::is_cidr;
 #[cfg(verus_keep_ghost)]
+use super::boxed_calls::is_boxed_call;
+#[cfg(verus_keep_ghost)]
 use super::chosen_said::{asks_none, chooses};
 #[cfg(verus_keep_ghost)]
 use super::extremes_said::is_extreme;
@@ -119,6 +121,7 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_parsed(name, args)
     ||| is_looked(name, args)
     ||| is_zipped(name, args)
+    ||| is_boxed_call(name, args)
 }
 
 /// An argument is a smaller expression.

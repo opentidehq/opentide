@@ -9,6 +9,7 @@ mod among;
 mod among_said;
 mod arms;
 mod bits;
+mod boxed_calls;
 mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
