@@ -1195,8 +1195,8 @@ pub(super) open spec fn events_read(
             0 <= i < members.len() ==> joined(ctx, keeps(ctx, None)).contains(
                 #[trigger] members[i],
             )) && members.to_multiset() == joined(ctx, keeps(ctx, None)).to_multiset()
-            ==> events_ask(steps, l, ctx, w, below(once, at), rows, each_alone(ctx, members))
-            && (once is Some ==> forall|i: int|
+            ==> events_ask(steps, l, ctx, w, below(once, at), rows, each_alone(ctx, members)) && (
+        once is Some ==> forall|i: int|
             0 <= i < members.len() ==> events_stand(
                 l,
                 #[trigger] events_found(ctx, each_alone(ctx, members))[i],
