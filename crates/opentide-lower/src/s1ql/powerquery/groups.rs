@@ -13,6 +13,8 @@ use super::meaning::groups::is_sure;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, is_box};
 #[cfg(verus_keep_ghost)]
+use super::whole::read_stage;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::Does;
@@ -171,8 +173,31 @@ impl Making<'_, '_> {
 #[verus_verify]
 impl Making<'_, '_> {
     /// `group a = count() by b`.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            neat(knows(*old(known))),
+            read_stage(*stage),
+            stage.does == Does::Group(*of),
+        ensures
+            goes_on(*final(self), *old(self)),
+            match r {
+                Ok(made) => {
+                    &&& forall|before: Flow| !is_box(*stage, before)
+                    &&& neat(knows(*final(known)))
+                    &&& neat(after_knows(knows(*final(known)), stage.does))
+                    &&& makes(made.formal(), plan.formal(), names_of(*final(self)), found@,
+                        commands(hunting(*final(self)), *stage, knows(*old(known)),
+                            after_knows(knows(*final(known)), stage.does)))
+                },
+                Err((same, _, _)) => {
+                    &&& same == plan
+                    &&& knows(*final(known)) == knows(*old(known))
+                    &&& forall|before: Flow| is_box(*stage, before)
+                },
+            },
+    )]
     pub(super) fn group(
         &mut self,
         plan: Plan,
@@ -222,8 +247,31 @@ impl Making<'_, '_> {
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            neat(knows(*old(known))),
+            read_stage(*stage),
+            stage.does == Does::Top(*of),
+        ensures
+            goes_on(*final(self), *old(self)),
+            match r {
+                Ok(made) => {
+                    &&& forall|before: Flow| !is_box(*stage, before)
+                    &&& neat(knows(*final(known)))
+                    &&& neat(after_knows(knows(*final(known)), stage.does))
+                    &&& makes(made.formal(), plan.formal(), names_of(*final(self)), found@,
+                        commands(hunting(*final(self)), *stage, knows(*old(known)),
+                            after_knows(knows(*final(known)), stage.does)))
+                },
+                Err((same, _, _)) => {
+                    &&& same == plan
+                    &&& knows(*final(known)) == knows(*old(known))
+                    &&& forall|before: Flow| is_box(*stage, before)
+                },
+            },
+    )]
     pub(super) fn top(
         &mut self,
         plan: Plan,
@@ -295,7 +343,7 @@ impl Making<'_, '_> {
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn aggregate(
@@ -419,7 +467,7 @@ impl Making<'_, '_> {
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has
     /// a text. `None` where the column is that as it is.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn numeric(
         &mut self,
@@ -481,7 +529,7 @@ impl Making<'_, '_> {
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn counted(
         &mut self,
@@ -505,7 +553,7 @@ impl Making<'_, '_> {
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn distinct(
         &mut self,
@@ -548,7 +596,7 @@ impl Making<'_, '_> {
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
     /// by the events' time.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn ends(

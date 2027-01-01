@@ -15,6 +15,8 @@ use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, folded};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, key, one, value_at};
@@ -132,11 +134,15 @@ pub open spec fn holds_rows(after: Flow, rows: Seq<Record>, which: Seq<int>) -> 
     &&& is_order(which, rows.len())
     &&& after.rows.len() == rows.len()
     &&& forall|i: int|
-        0 <= i < after.rows.len() ==> alike((#[trigger] after.rows[i]).cols, rows[which[i]])
+        0 <= i < after.rows.len() ==> alike(
+            (#[trigger] after.rows[i]).cols,
+            stored(rows[which[i]]),
+        )
 }
 
 /// `dataset 'name'`, of which the query reads these columns: "a reference to the table as the
-/// source". A new table with the rows of the table, all their columns; with no name, a box.
+/// source", whose rows have no column where a field is null. A new table with the rows of the
+/// table, all their columns; with no name, a box.
 pub open spec fn dataset(s: Hunted, name: Text, columns: Seq<String>, after: Flow) -> bool {
     if name.len() == 0 {
         boxed(after)
@@ -499,23 +505,16 @@ pub open spec fn row_matches(
         )
 }
 
-/// How long the prefix of a network is: an address without one is a network of itself.
+/// How long the prefix of a network is: an address without one is a network of itself, which
+/// none is narrower than.
 pub open spec fn prefix_length(v: Value) -> int {
     match one(v) {
         Value::Str(text) => match read_network(text) {
             Some((_, _, Some(prefix))) => prefix as int,
-            Some((six, _, None)) => if six {
-                128
-            } else {
-                32
-            },
+            Some((_, _, None)) => 128,
             None => 0,
         },
-        Value::Ip(six, _) => if six {
-            128
-        } else {
-            32
-        },
+        Value::Ip(_, _) => 128,
         _ => 0,
     }
 }
@@ -527,8 +526,9 @@ pub open spec fn last_range(by: Seq<Key>, i: int) -> bool {
     &&& forall|j: int| i < j < by.len() ==> !((#[trigger] by[j]).how is Cidr)
 }
 
-/// Which of the `many` rows of a table a `lookup` takes. With no network key, the first that
-/// matches: "`lookup` returns the first row in file order" (the reference). With one, a match
+/// Which of the `many` rows of a table a `lookup` takes. With no network key, one that matches:
+/// "`lookup` returns the first row in file order" (the reference), but a table here is rows
+/// without an order, of which no one is the first. With a network key, a match
 /// whose prefix none is longer than: "the most specific prefix wins regardless of row order";
 /// among those of one length the engine picks.
 pub open spec fn takes(
@@ -541,11 +541,7 @@ pub open spec fn takes(
     &&& 0 <= j < many
     &&& matches(j)
     &&& forall|m: int|
-        0 <= m < many && #[trigger] matches(m) ==> if ranged {
-            prefix(m) <= prefix(j)
-        } else {
-            j <= m
-        }
+        0 <= m < many && #[trigger] matches(m) && ranged ==> prefix(m) <= prefix(j)
 }
 
 /// Whether the row of this number of the table is the one that a row of the query takes.
@@ -591,7 +587,7 @@ pub open spec fn taken_from(
         }
 }
 
-/// What a row of the query is after a `lookup`: "the first that matches every key, null where
+/// What a row of the query is after a `lookup`: a row "that matches every key, null where
 /// none does".
 pub open spec fn enriched(
     s: Hunted,

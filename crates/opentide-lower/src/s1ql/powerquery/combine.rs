@@ -3,22 +3,33 @@
 
 use opentide_core::ByteSpan;
 use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
+use opentide_s1ql::reading::Part;
 
 use crate::form::{
     Agg, Aggregate, Choice, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term, Why, under,
 };
 use crate::words::{
-    As, Case, Dir, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
+    As, Case, Dir, Elements, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
 };
 
 use super::super::kind::{Kind, kind_of};
+use super::order::{carried_keys, has, numbered};
+use super::rows::named_once;
+use super::{Keys, Known, Making, Refused};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, flows, goes_on, hunting, knows, makes, names_of, neat, new_table,
 };
-use super::order::{carried_keys, has, numbered};
-use super::rows::named_once;
-use super::{Keys, Known, Making, Refused};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Flow, is_box};
+#[cfg(verus_keep_ghost)]
+use super::whole::{
+    finds, from_events, from_start, grows, read_branches, read_stage, read_within,
+};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::hunt::{Does, Start};
 use vstd::prelude::*;
 
 /// The different values a subquery gives before SentinelOne tests them with a
@@ -38,8 +49,18 @@ struct Ranked {
 impl Making<'_, '_> {
     /// What gives the values that each subquery of a command found: the column of
     /// a plan of its own, which is evaluated once.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): `finds` asks for one value wherever the term is read, which holds
+    // only if the module evaluates the shared plan once. `flows::carries` does not say that of
+    // the names in `Names::once`, so a run in which it does not is still one of the theorem.
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            read_within(within@),
+        ensures
+            grows(*final(self), *old(self)),
+            finds(r@, names_of(*final(self)), hunting(*final(self)), within@),
+        decreases within@, 5nat,
+    )]
     pub(super) fn found(&mut self, within: &[Within]) -> Vec<Term> {
         let mut found = Vec::with_capacity(within.len());
         let mut i = 0;
@@ -76,8 +97,16 @@ impl Making<'_, '_> {
 
     /// `dataset 'name'` as the source: a table of the tenant. The module names
     /// the columns that the query reads of it.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a `reference` drops the fields of a row that are missing, and
+    // `meaning::combine::dataset` wants the row as the table has it. The two differ for a
+    // record that says a name twice, the last time as missing.
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        ensures
+            forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@ && all@
+                == columns@ ==> #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
+                new_table(true), from_start(start)),
+    )]
     pub(super) fn table(&self, name: &str, columns: &[String], at: ByteSpan) -> Plan {
         // A table without a name is none that can be read.
         if name.is_empty() {
@@ -88,7 +117,7 @@ impl Making<'_, '_> {
 
     /// One query of a `join` or a `union`, giving its columns under the names they
     /// have after.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn branch(&mut self, of: &Branch, at: ByteSpan) -> Plan {
         let (plan, known) = self.pipeline(&of.hunt, false);
@@ -97,7 +126,7 @@ impl Making<'_, '_> {
 
     /// A query that a `join` takes the first match of: the columns of its order are
     /// beside its own.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn ranked(&mut self, of: &Branch, at: ByteSpan) -> Ranked {
         let (plan, mut known) = self.pipeline(&of.hunt, false);
@@ -117,7 +146,7 @@ impl Making<'_, '_> {
 
     /// The columns of a query under the names they have after, and those of its
     /// order where it is asked for.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn renamed(
         &self,
@@ -171,7 +200,7 @@ impl Making<'_, '_> {
 
     /// Makes those times of a query that are a number in the result the numbers
     /// they are, under the names they have before or after it is renamed.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn times(&self, plan: Plan, of: &Branch, before: bool, at: ByteSpan) -> Plan {
         let mut set = Vec::new();
@@ -192,8 +221,21 @@ impl Making<'_, '_> {
     }
 
     /// `union (…), (…)`: the rows of every query.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            read_branches(queries@),
+            flows(source.formal(), names_of(*old(self)), hunting(*old(self)),
+                knows(*old(known)), from_events()),
+        ensures
+            grows(*final(self), *old(self)),
+            neat(knows(*final(known))),
+            forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
+                ==> #[trigger] flows(r.formal(), names_of(*final(self)), hunting(*final(self)),
+                knows(*final(known)), from_start(start)),
+        decreases queries@, 5nat,
+    )]
     pub(super) fn union(
         &mut self,
         source: Plan,
@@ -216,8 +258,20 @@ impl Making<'_, '_> {
     }
 
     /// `join (…), (…) on x`.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            read_branches(of.queries@),
+            flows(source.formal(), names_of(*old(self)), hunting(*old(self)),
+                knows(*old(known)), from_events()),
+        ensures
+            grows(*final(self), *old(self)),
+            neat(knows(*final(known))),
+            flows(r.formal(), names_of(*final(self)), hunting(*final(self)),
+                knows(*final(known)), from_start(Start::Join(*of))),
+        decreases of, 5nat,
+    )]
     pub(super) fn join(&mut self, source: Plan, known: &mut Known, of: &Join) -> Plan {
         let at = of.at;
         if of.queries.len() < 2 || of.on.len() != of.queries.len() {
@@ -253,7 +307,7 @@ impl Making<'_, '_> {
 
     /// Two queries joined on their keys. Without `sql` a row takes the first
     /// that matches it.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[expect(clippy::too_many_arguments, reason = "the parts of one join")]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn pair(
@@ -318,7 +372,7 @@ impl Making<'_, '_> {
     }
 
     /// A table with these columns alone, without those of its order.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn without_order(&self, plan: Plan, names: Option<&[String]>, at: ByteSpan) -> Plan {
         let Some(names) = names else {
@@ -328,7 +382,7 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via())
     }
 
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn on(&self, left: &[String], right: &[String], at: ByteSpan) -> Per<(Term, Term)> {
         let mut pairs = Vec::with_capacity(left.len());
@@ -352,8 +406,31 @@ impl Making<'_, '_> {
 
     /// `lookup a, b from table by key = value`: the columns of the first row of
     /// the table that matches, null where none does.
-    // unproved(pending #5731): what a whole hunt gives comes next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            neat(knows(*old(known))),
+            read_stage(*stage),
+            stage.does == Does::Lookup(*of),
+        ensures
+            goes_on(*final(self), *old(self)),
+            match r {
+                Ok(made) => {
+                    &&& forall|before: Flow| !is_box(*stage, before)
+                    &&& neat(knows(*final(known)))
+                    &&& neat(after_knows(knows(*final(known)), stage.does))
+                    &&& makes(made.formal(), plan.formal(), names_of(*final(self)), found@,
+                        commands(hunting(*final(self)), *stage, knows(*old(known)),
+                            after_knows(knows(*final(known)), stage.does)))
+                },
+                Err((same, _, _)) => {
+                    &&& same == plan
+                    &&& knows(*final(known)) == knows(*old(known))
+                    &&& forall|before: Flow| is_box(*stage, before)
+                },
+            },
+    )]
     pub(super) fn lookup(
         &mut self,
         plan: Plan,
@@ -428,7 +505,7 @@ impl Making<'_, '_> {
 
     /// Whether a row of the table is one for the value, which may be known to be
     /// a text.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn key_test(
         &self,
@@ -442,7 +519,8 @@ impl Making<'_, '_> {
         let value = self.term_at(Term::param(param), at);
         match how {
             How::Exact if is_string => {
-                let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False);
+                let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False)
+                    .elements(Elements::Whole);
                 // Measured and documented: null matches null.
                 self.pred_at(test.both_missing(Truth::True), at)
             }
@@ -459,7 +537,8 @@ impl Making<'_, '_> {
             }
             How::Anycase => {
                 let case = self.lower(&[]).folding(false);
-                let test = Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False);
+                let test = Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False)
+                    .elements(Elements::Whole);
                 self.number_as_text(test, is_string, at)
             }
             How::Wildcard => {
@@ -467,7 +546,8 @@ impl Making<'_, '_> {
                 let why = self.session.unknown("wildcard-key-case");
                 let case = Choice::open(&why, Case::Exact, Case::Ascii);
                 let op = Op::Glob(case, Wildcards::Sql);
-                let test = Predicate::test(value, op, vec![held], Truth::False);
+                let test = Predicate::test(value, op, vec![held], Truth::False)
+                    .elements(Elements::Whole);
                 self.number_as_text(test, is_string, at)
             }
             How::Cidr => {
@@ -480,13 +560,14 @@ impl Making<'_, '_> {
     // unproved(no-decision): it writes the one test of a pair of keys
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn both_or_equal(&self, held: Term, value: Term, at: ByteSpan) -> Predicate {
-        let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False);
+        let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False)
+            .elements(Elements::Whole);
         self.pred_at(test.both_missing(Truth::True), at)
     }
 
     /// A test of a key's text, where the event may have a number: whether that
     /// is matched by its digits, or by nothing, no page says. Null matches null.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn number_as_text(&self, test: Predicate, is_string: bool, at: ByteSpan) -> Predicate {
         let strict = test.both_missing(Truth::True);
@@ -499,8 +580,9 @@ impl Making<'_, '_> {
         self.pred_at(Predicate::open(&why, strict, loose), at)
     }
 
-    /// The range with the longest prefix comes first.
-    // unproved(pending #5731): what a whole hunt gives comes next
+    /// The range with the longest prefix comes first. An address without one is a range of
+    /// itself alone, which none is narrower than.
+    // unproved(pending #5731): a hunt's stages come next
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn longest_prefix(&self, column: &str, at: ByteSpan) -> Order {
         let range = self.term_at(Term::field(column, None), at);
@@ -510,6 +592,8 @@ impl Making<'_, '_> {
         let bits = self.term_at(Term::call("get", vec![parts, one]), at);
         let bits = Term::call("cast", vec![bits]).with("to", "int");
         let bits = self.term_at(bits, at);
+        let all = self.term_at(Term::constant(crate::form::Constant::Int(128)), at);
+        let bits = self.term_at(Term::call("coalesce", vec![bits, all]), at);
         Order(vec![(bits, Choice::of(Dir::Desc), Choice::of(Place::Last))])
     }
 }
