@@ -608,31 +608,35 @@ fn a_computed_list_of_an_expand_leaves_no_column_behind() {
     assert!(!own.contains("list::"), "{own}");
 }
 
-/// `mv-apply` of one column that no longer tells a list of one from its element, as of a join,
-/// sets the list in a column named for it until its elements are out: what `applied_column`
-/// makes, whose proof is of it. A column as the source has it is expanded where it is.
+/// `mv-apply` of one column that no longer tells a list of one from its element, as of an
+/// `mv-expand`, sets the list in a column named for it until its elements are out: what
+/// `applied_column` makes, whose proof is of it. A column as the source has it is expanded where
+/// it is, also after a join (#6078).
 #[test]
 fn an_apply_over_one_column_names_its_hidden_list_for_the_column() {
     let stages =
         "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
+    let expanded = module(&format!(
+        "SigninLogs | mv-expand ConditionalAccessPolicies | {stages}"
+    ));
+    let hidden = r#""drop":["list::ConditionalAccessPolicies"]"#;
+    assert!(expanded.contains(hidden), "{expanded}");
+    let source = module(&format!("SigninLogs | {stages}"));
+    assert!(!source.contains("list::"), "{source}");
     let joined = module(&format!(
         "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId | {stages}"
     ));
-    let hidden = r#""drop":["list::ConditionalAccessPolicies"]"#;
-    assert!(joined.contains(hidden), "{joined}");
-    let source = module(&format!("SigninLogs | {stages}"));
-    assert!(!source.contains("list::"), "{source}");
+    assert!(!joined.contains("list::"), "{joined}");
 }
 
 /// The hidden list of `mv-apply` reads its column at the place where the query writes it, and
 /// takes no name that the table has.
 #[test]
 fn a_hidden_list_keeps_the_place_and_takes_no_column() {
-    let joined =
-        "SigninLogs | join kind=inner (SigninLogs | project CorrelationId) on CorrelationId";
+    let expanded = "SigninLogs | mv-expand ConditionalAccessPolicies";
     let stages =
         "mv-apply ConditionalAccessPolicies on (where isnotempty(ConditionalAccessPolicies))";
-    let placed = module(&format!("{joined} | {stages}"));
+    let placed = module(&format!("{expanded} | {stages}"));
     let (_, list) = placed
         .split_once("[\"list::ConditionalAccessPolicies\",")
         .expect("the hidden list");
@@ -643,7 +647,7 @@ fn a_hidden_list_keeps_the_place_and_takes_no_column() {
     );
 
     let taken = module(&format!(
-        "{joined} | extend ['list::ConditionalAccessPolicies']=1 | {stages}"
+        "{expanded} | extend ['list::ConditionalAccessPolicies']=1 | {stages}"
     ));
     let hidden = r#""drop":["list::list::ConditionalAccessPolicies"]"#;
     assert!(taken.contains(hidden), "{taken}");
