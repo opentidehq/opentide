@@ -101,7 +101,7 @@ pub open spec fn first_layout() -> Layout {
 }
 
 /// The row of an event of a run is sound where nothing is written yet.
-proof fn lemma_event_row(g: Ground, query: Text, v: opentide_semantics::env::Event)
+pub proof fn lemma_event_row(g: Ground, query: Text, v: opentide_semantics::env::Event)
     requires
         logged(v),
     ensures
