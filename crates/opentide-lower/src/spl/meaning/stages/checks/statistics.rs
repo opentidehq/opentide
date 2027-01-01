@@ -13,6 +13,8 @@ use super::super::super::super::plain;
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::table::{Clock, Column, Kind};
 #[cfg(verus_keep_ghost)]
+use super::super::super::calls::numbers::double_of;
+#[cfg(verus_keep_ghost)]
 use super::super::super::terms::{nanos, text_of, written_number};
 #[cfg(verus_keep_ghost)]
 use super::super::super::values::typing::{checked, refused};
@@ -27,9 +29,11 @@ use super::super::statistics::*;
 #[cfg(verus_keep_ghost)]
 use super::super::{Flow, Searched, of_events, on_row};
 #[cfg(verus_keep_ghost)]
+use crate::told::doubles::{lemma_two_to_above, lemma_whole_double};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{mean, percentile_at, sum};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{fraction, ten_to};
+use opentide_semantics::number::{down, fraction, ten_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{decimal, digit, digits_value, last_digits, leading};
 #[cfg(verus_keep_ghost)]
@@ -570,6 +574,64 @@ proof fn lemma_two_sorted(a: int, b: int)
     }
 }
 
+/// `exactperc29` of 100 values is at the place 29 (Splunk: 30 of 1 to 100), and not at the 28 that
+/// `0.29 * 100` gives in doubles: a share of whole percent that is a whole number of values is that
+/// place.
+pub proof fn check_place(p: Value, percent: nat, n: nat, place: nat)
+    requires
+        fraction(p) == (percent as int, 1int),
+        percent * n == 100 * place,
+        percent * n < two_to(53),
+    ensures
+        place_of_share(p, n) == place,
+{
+    let unit = two_to(1074);
+    lemma_two_to_above(1074);
+    let k = percent * n;
+    lemma_whole_double(k, 1);
+    assert(k * 1 == k);
+    assert(double_of(k as int, 1) == Some(((k * unit) as int, unit as int)));
+    let d = 100 * unit;
+    lemma_whole_double(place, d);
+    assert(place * d == k * unit) by (nonlinear_arith)
+        requires
+            d == 100 * unit,
+            k == 100 * place,
+    ;
+    assert(double_of((k * unit) as int, d as int) == Some(((place * unit) as int, unit as int)));
+    assert((place * unit) as int / unit as int == place) by (nonlinear_arith)
+        requires
+            unit > 0,
+    ;
+}
+
+/// `median` takes `1.0e1` and `1e1` for whole numbers, and `2.0`, `20e-1` and `1.0e+1` for none
+/// (Splunk): what counts is the digits after the point and the power, which has none with a plus.
+pub proof fn check_powers()
+    ensures
+        decimals("1.0e1"@) == 1 && power_read("1.0e1"@) == 1,
+        decimals("1e1"@) == 0 && power_read("1e1"@) == 1,
+        decimals("2.0"@) == 1 && power_read("2.0"@) == 0,
+        decimals("20e-1"@) == 0 && power_read("20e-1"@) == -1,
+        decimals("1.0e+1"@) == 1 && power_read("1.0e+1"@) == 0,
+{
+    reveal_strlit("1.0e1");
+    reveal_strlit("1e1");
+    reveal_strlit("2.0");
+    reveal_strlit("20e-1");
+    reveal_strlit("1.0e+1");
+    assert("1.0e1"@ =~= seq!['1', '.', '0', 'e', '1']);
+    assert("1e1"@ =~= seq!['1', 'e', '1']);
+    assert("2.0"@ =~= seq!['2', '.', '0']);
+    assert("20e-1"@ =~= seq!['2', '0', 'e', '-', '1']);
+    assert("1.0e+1"@ =~= seq!['1', '.', '0', 'e', '+', '1']);
+    assert(decimals(seq!['1', '.', '0', 'e', '1']) == 1 && power_read(seq!['1', '.', '0', 'e', '1']) == 1) by (compute);
+    assert(decimals(seq!['1', 'e', '1']) == 0 && power_read(seq!['1', 'e', '1']) == 1) by (compute);
+    assert(decimals(seq!['2', '.', '0']) == 1 && power_read(seq!['2', '.', '0']) == 0) by (compute);
+    assert(decimals(seq!['2', '0', 'e', '-', '1']) == 0 && power_read(seq!['2', '0', 'e', '-', '1']) == -1) by (compute);
+    assert(decimals(seq!['1', '.', '0', 'e', '+', '1']) == 1 && power_read(seq!['1', '.', '0', 'e', '+', '1']) == 0) by (compute);
+}
+
 /// `exactperc50(id)` of 2 and 1: "the value at the place floor(n·p), from 0, of the
 /// sorted ones", 2, not 1. `perc50` is what lies between them.
 pub(in crate::spl) proof fn check_percentiles(
@@ -583,7 +645,7 @@ pub(in crate::spl) proof fn check_percentiles(
     v: Value,
 )
     requires
-        numbers_in(held_in(s, cols, seq![a, b, c], of), false) == seq![
+        numbers_in(held_in(s, cols, seq![a, b, c], of).filter(unblanked()), false) == seq![
             Value::Int(2),
             Value::Int(1),
         ],
@@ -598,6 +660,8 @@ pub(in crate::spl) proof fn check_percentiles(
         ),
 {
     hide(held_in);
+    hide(numbers_in);
+    hide(unblanked);
     hide(percentile_at);
     hide(fraction);
     lemma_two_sorted(1, 2);
@@ -608,7 +672,8 @@ pub(in crate::spl) proof fn check_percentiles(
         lemma_sorted_two(1, 2, other);
     }
     assert(in_size(numbers, sorted));
-    assert(50int * 2 / (100int * 1) == 1);
+    assert(two_to(53) == 0x20_0000_0000_0000) by (compute);
+    check_place(p, 50, 2, 1);
 }
 
 /// `median` of whole numbers is the middle, a half upwards, and not the half; with a
@@ -843,6 +908,9 @@ pub proof fn check_repeated_key(x: Text, y: Text)
     assert(times_in(seq![v].drop_last(), seq![x].drop_last(), true) == 1);
     assert(items.filter(of_x).len() == 2 && items.filter(of_y).len() == 1);
     assert(values_of(Value::Missing).filter(of_x).len() == 0);
+    // `times_in` filters by a closure over the key's last name: it is the one above.
+    assert((|e: Value| text_of(e) == Some(seq![x].last())) =~= of_x);
+    assert((|e: Value| text_of(e) == Some(seq![y].last())) =~= of_y);
 }
 
 /// A group has no row that lacks its key: of rows with u and without, `count by u` counts
@@ -1343,6 +1411,7 @@ pub(in crate::spl) proof fn check_cuts(t: Text, items: Seq<Value>, five: Text)
 
 /// `bin n span=5 as b` where no row has a number: b is taken away, and a b that is left is
 /// not allowed (Splunk).
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_bin_takes_away(
     s: Searched,
     of: plain::Stage,

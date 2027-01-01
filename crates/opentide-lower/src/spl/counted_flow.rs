@@ -18,6 +18,8 @@ use vstd::prelude::*;
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
 use super::counted_amounts::{amounts_of, lemma_amounts};
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::{lemma_numbers, numbers_of_kind, small_numbers};
 use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_lists::{
     as_listing, is_listed, lemma_list_told, lemma_ties_alike, lists_settled, lists_so,
@@ -27,10 +29,16 @@ use super::counted_rows::{
 };
 use super::counted_said::{
     adds, asks_so, asks_told, columns_of, counts_always, grouped_cols, is_raw, is_said, is_timed,
-    is_told, key_texts, lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values,
-    reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
+    is_told, key_texts, keyed_groups, lemma_ask_told, lemma_out_row, lemma_read_amounts, may_read,
+    may_read_one, most_values, reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
 };
+#[cfg(verus_keep_ghost)]
+use super::counted_said::{lemma_present_add, reads_shares};
+use super::counted_shares::{as_share, few_enough, is_shared, lemma_share, share_given};
 use super::counted_spreads::as_spread;
+#[cfg(verus_keep_ghost)]
+use super::counted_sums::lemma_numbers_add;
+use super::counted_sums::{are_bare, are_unclocked};
 use super::counted_table::{
     all_ready, are_out, few_texts, groups_so, has_said, is_row_of_group, key_values, lemma_grouped,
     lemma_row_of_group, rows_textual, turned_told, upwards,
@@ -46,12 +54,16 @@ use super::expression::texted::{in_order, per_each, text_at};
 use super::expression::{as_splunk_holds, as_tested, asked as is_asked, test_said, told_truth};
 use super::flows::{
     as_told, asks_of, cols_of, flow_in, flowing, flows, is_among, is_row, keys_known, lemma_a_flow,
-    lemma_among, lemma_asked, may_run, names, names_field, order_known, ways as ways_run,
+    lemma_among, lemma_asked, lemma_estimates, may_run, names, names_field, order_known,
+    ways as ways_run,
 };
 use super::held::{Whole, is_flat};
 use super::meaning::stages::rows::{at as at_name, field_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
-    Asked, Function, How, Of, cells_of, grouped, held_in, names_of, read_of, texts_in, values_of,
+    Asked, Function, How, Of, cells_of, grouped, held_in, names_of, numbers_in, read_of, texts_in,
+    values_of,
 };
 use super::meaning::stages::{Flow, Searched, on_row};
 use super::meaning::{self, Layout, On, can_hold, column_of, known_of, place_of};
@@ -62,6 +74,8 @@ use crate::form::Term;
 use crate::form::Value as _;
 use crate::made::{says_plan, says_term};
 use crate::told::plans::{Ground, ground, has_plans, lemma_table_of, table_of};
+#[cfg(verus_keep_ghost)]
+use crate::told::repeated::{all_in, read_of as read_by};
 use crate::told::repeated::{
     all_single, by_value, each_told_at, group_turn, is_group_row, is_group_table,
     lemma_repeated_group, pieces, ways,
@@ -123,6 +137,23 @@ pub(in crate::spl) open spec fn reads_numbers(
             t,
             at,
             amounts_of(known.kind, meaning::field(on, name)),
+        )
+}
+
+/// Whether it reads the numbers that a percentile reads of the field.
+pub(in crate::spl) open spec fn reads_numbered(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    let known = known_of(cols_of(from), name);
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known, meaning::field(on, name)) ==> worth(
+            w,
+            t,
+            at,
+            numbers_of_kind(known.kind, meaning::field(on, name)),
         )
 }
 
@@ -328,6 +359,8 @@ pub(in crate::spl) proof fn lemma_all_kept<T>(items: Seq<T>, keep: spec_fn(T) ->
 pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Value {
     if is_raw(a.function) {
         v
+    } else if a.function is Percentile {
+        numbers_of_kind(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     } else if adds(a.function) {
         amounts_of(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     } else if by_time(a.function) {
@@ -350,7 +383,8 @@ pub(in crate::spl) open spec fn is_ask(
     a: means::Aggregate,
 ) -> bool {
     &&& a.name == name
-    &&& a.estimate is None && (a.condition is None || ask.of is Says)
+    &&& a.estimate is None || ask.function is Percentile
+    &&& a.condition is None || ask.of is Says
     &&& if ask.of is Rows {
         a.of is None && a.agg is Count && a.order is None
     } else if ask.of is Says {
@@ -380,6 +414,7 @@ pub(in crate::spl) open spec fn is_ask(
             Function::Deviation(_) | Function::Variance(_) => as_spread(ask.function, a)
                 && a.order is None,
             Function::Earliest | Function::Latest => as_ended(cols, ask.function, a),
+            Function::Percentile(_) => as_share(ask.function, a),
             _ => a.agg is Distincts && (forall|w: World| #[trigger] by_value(w, a)) && a.max is None
                 && a.empty == Some(Value::Missing),
         }
@@ -401,6 +436,8 @@ pub(in crate::spl) open spec fn asks_read(
         0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Field(name)
             ==> terms[j] matches Source::Of(t) && if is_raw(asks[j].function) {
             reads_field(me, from, name, t)
+        } else if asks[j].function is Percentile {
+            reads_numbered(me, from, name, t)
         } else if adds(asks[j].function) {
             reads_numbers(me, from, name, t)
         } else if by_time(asks[j].function) {
@@ -459,7 +496,7 @@ pub(in crate::spl) open spec fn runs_by(order: Running, by: Seq<Text>) -> bool {
 }
 
 /// The keys of an order.
-spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
+pub(in crate::spl) open spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
     match order {
         Running::By(keys) => keys@,
         Running::Unknown => Seq::empty(),
@@ -468,7 +505,7 @@ spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
 
 /// Its keys are known of each row.
 #[verifier::spinoff_prover]
-proof fn lemma_by_known(
+pub(in crate::spl) proof fn lemma_by_known(
     all: crate::told::plans::Names,
     order: Running,
     by: Seq<Text>,
@@ -665,9 +702,11 @@ pub(in crate::spl) proof fn lemma_ask_so(
         asks_so(w, asks_of(ground(w), me.whole()), cols_of(from), asks[j], a, at, good, value),
 {
     hide(is_row);
+    hide(as_share);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
     let ask = asks[j];
+    assert(a.estimate is None && !(ask.function is Percentile));
     if let Of::Says(e) = ask.of {
         let p = terms[j]->If_0;
         let c = a.condition->0;
@@ -723,20 +762,7 @@ pub(in crate::spl) proof fn lemma_ask_so(
                 }
             }
         } else if adds(ask.function) {
-            assert(reads_amounts(s, cols, ask, a.each, good, value)) by {
-                assert forall|row: Record| #[trigger] good(row) implies {
-                    let read = present(pieces(a.each, value(row)));
-                    &&& super::counted_sums::are_bare(read)
-                    &&& super::counted_sums::are_unclocked(read)
-                    &&& meaning::stages::statistics::numbers_in(read, false)
-                        == meaning::stages::statistics::numbers_in(
-                        values_of(read_of(s, cols, row, ask.of)),
-                        false,
-                    )
-                } by {
-                    lemma_amounts(known, field_of(s, cols, row, name));
-                }
-            }
+            lemma_numbers_read(g, of, cols, ask, name, good, value);
         } else if is_raw(ask.function) {
             assert(reads_items(s, cols, ask, a.each, good, value)) by {
                 assert forall|row: Record| #[trigger] good(row) implies {
@@ -1049,10 +1075,467 @@ proof fn lemma_list_so(
     lemma_list_told(w, s, cols, ask, a, from.order, mine, table, members, turn, here, found, good);
 }
 
+/// The term of a percentile gives the numbers of its field.
+#[verifier::spinoff_prover]
+proof fn lemma_share_gives(
+    me: Lowering,
+    from: Table,
+    w: World,
+    there: Scope,
+    name: Text,
+    t: Term,
+    x: means::Term,
+)
+    requires
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        reads_numbered(me, from, name, t),
+        says_term(t.formal(), x),
+        is_row(ground(w), me.whole(), cols_of(from), there.row),
+    ensures
+        gives(
+            w,
+            x,
+            there,
+            numbers_of_kind(
+                known_of(cols_of(from), name).kind,
+                field_of(asks_of(ground(w), me.whole()), cols_of(from), there.row, name),
+            ),
+        ),
+{
+    hide(is_row);
+    hide(numbers_of_kind);
+    hide(is_held);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let on = on_row(asks_of(g, of), cols, there.row);
+    lemma_asked(me, from, w, there);
+    assert(me.fits(from, on, w, there));
+    lemma_field_held(g, of, cols, there.row, name);
+    assert(worth(
+        w,
+        t,
+        there,
+        numbers_of_kind(known_of(cols, name).kind, meaning::field(on, name)),
+    ));
+}
+
+/// The numbers that an aggregate reads of a row are Splunk's.
+#[verifier::spinoff_prover]
+proof fn lemma_numbers_read(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    ask: Asked,
+    name: Text,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        ask.of == Of::Field(name),
+        !(known_of(cols, name).kind is Time),
+        cols.elements == Map::<Text, Text>::empty(),
+        forall|row: Record| #[trigger] good(row) ==> is_row(g, of, cols, row),
+        forall|row: Record| #[trigger]
+            value(row) == amounts_of(
+                known_of(cols, name).kind,
+                field_of(asks_of(g, of), cols, row, name),
+            ),
+    ensures
+        reads_amounts(asks_of(g, of), cols, ask, true, good, value),
+{
+    hide(is_row);
+    hide(amounts_of);
+    hide(numbers_in);
+    hide(are_bare);
+    hide(are_unclocked);
+    hide(is_held);
+    hide(pieces);
+    let s = asks_of(g, of);
+    assert forall|row: Record| #[trigger] good(row) implies {
+        let read = opentide_semantics::function::present(pieces(true, value(row)));
+        &&& are_bare(read)
+        &&& are_unclocked(read)
+        &&& numbers_in(read, false) == numbers_in(values_of(read_of(s, cols, row, ask.of)), false)
+        &&& read.len() == values_of(read_of(s, cols, row, ask.of)).len()
+    } by {
+        lemma_field_held(g, of, cols, row, name);
+        assert(read_of(s, cols, row, ask.of) == field_of(s, cols, row, name));
+        lemma_amounts(known_of(cols, name), field_of(s, cols, row, name));
+    }
+}
+
+/// The numbers that a percentile reads of a row are those that Splunk's reads.
+#[verifier::spinoff_prover]
+proof fn lemma_shares_row(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    ask: Asked,
+    name: Text,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        ask.of == Of::Field(name),
+        !(known_of(cols, name).kind is Time),
+        cols.elements == Map::<Text, Text>::empty(),
+        forall|row: Record| #[trigger] good(row) ==> is_row(g, of, cols, row),
+        forall|row: Record| #[trigger]
+            value(row) == numbers_of_kind(
+                known_of(cols, name).kind,
+                field_of(asks_of(g, of), cols, row, name),
+            ),
+    ensures
+        reads_shares(asks_of(g, of), cols, ask, true, good, value),
+{
+    hide(is_row);
+    hide(numbers_of_kind);
+    hide(numbers_in);
+    hide(are_bare);
+    hide(are_unclocked);
+    hide(is_held);
+    hide(pieces);
+    hide(small_numbers);
+    let s = asks_of(g, of);
+    assert forall|row: Record| #[trigger] good(row) implies {
+        let read = opentide_semantics::function::present(pieces(true, value(row)));
+        let items = values_of(read_of(s, cols, row, ask.of));
+        &&& are_bare(read)
+        &&& are_unclocked(read)
+        &&& read.len() <= items.len()
+        &&& small_numbers(items) ==> numbers_in(read, false) == numbers_in(
+            items.filter(unblanked()),
+            false,
+        )
+    } by {
+        lemma_field_held(g, of, cols, row, name);
+        assert(read_of(s, cols, row, ask.of) == field_of(s, cols, row, name));
+        lemma_numbers(known_of(cols, name), field_of(s, cols, row, name));
+    }
+}
+
+/// Two lists of bare values that are no times are one.
+proof fn lemma_bare_add(a: Seq<Value>, b: Seq<Value>)
+    requires
+        are_bare(a),
+        are_bare(b),
+        are_unclocked(a),
+        are_unclocked(b),
+    ensures
+        are_bare(a + b),
+        are_unclocked(a + b),
+{
+    hide(super::counted_sums::is_bare);
+    hide(opentide_semantics::number::clocked);
+    assert forall|i: int| 0 <= i < (a + b).len() implies super::counted_sums::is_bare(
+        #[trigger] (a + b)[i],
+    ) && !opentide_semantics::number::clocked(one((a + b)[i])) by {
+        if i < a.len() {
+            assert((a + b)[i] == a[i]);
+        } else {
+            assert((a + b)[i] == b[i - a.len()]);
+        }
+    }
+}
+
+/// The parts of a list of small numbers are small.
+proof fn lemma_small_parts(a: Seq<Value>, b: Seq<Value>)
+    requires
+        small_numbers(a + b),
+    ensures
+        small_numbers(a),
+        small_numbers(b),
+{
+    hide(meaning::stages::statistics::amount);
+    assert forall|i: int| 0 <= i < a.len() implies (
+    #[trigger] meaning::stages::statistics::amount(a[i]) matches Some(Value::Int(n))
+        ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+        assert((a + b)[i] == a[i]);
+    }
+    assert forall|i: int| 0 <= i < b.len() implies (
+    #[trigger] meaning::stages::statistics::amount(b[i]) matches Some(Value::Int(n))
+        ==> -0x20_0000_0000_0000 < n < 0x20_0000_0000_0000) by {
+        assert((a + b)[a.len() + i] == b[i]);
+    }
+}
+
+/// What a percentile reads of some rows: no more than they hold, and the same numbers.
+spec fn shares_as(read: Seq<Value>, held: Seq<Value>) -> bool {
+    &&& are_bare(read)
+    &&& are_unclocked(read)
+    &&& read.len() <= held.len()
+    &&& small_numbers(held) ==> numbers_in(read, false) == numbers_in(
+        held.filter(unblanked()),
+        false,
+    )
+}
+
+/// What is read of some rows and of one more is read of them all.
+#[verifier::spinoff_prover]
+proof fn lemma_shares_add(a: Seq<Value>, before: Seq<Value>, b: Seq<Value>, mine: Seq<Value>)
+    requires
+        shares_as(a, before),
+        shares_as(b, mine),
+    ensures
+        shares_as(a + b, before + mine),
+{
+    hide(are_bare);
+    hide(are_unclocked);
+    hide(numbers_in);
+    hide(unblanked);
+    hide(small_numbers);
+    lemma_bare_add(a, b);
+    if small_numbers(before + mine) {
+        lemma_small_parts(before, mine);
+        Seq::filter_distributes_over_add(before, mine, unblanked());
+        lemma_numbers_add(a, b);
+        lemma_numbers_add(before.filter(unblanked()), mine.filter(unblanked()));
+    }
+}
+
+/// Of no row nothing is read.
+#[verifier::spinoff_prover]
+proof fn lemma_no_shares(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    table: Tuples,
+    members: Seq<int>,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        members.len() == 0,
+    ensures
+        shares_as(
+            opentide_semantics::function::present(read_by(table, members, each, value)),
+            held_in(s, cols, rows_at(table, members), ask.of),
+        ),
+{
+    hide(numbers_in);
+    hide(unblanked);
+    assert(read_by(table, members, each, value) =~= Seq::empty()) by {
+        reveal(read_by);
+    }
+    reveal(Seq::filter);
+    assert(rows_at(table, members) =~= Seq::empty());
+    let held = held_in(s, cols, rows_at(table, members), ask.of);
+    assert(held =~= Seq::empty());
+    assert(held.filter(unblanked()) =~= Seq::empty());
+    assert(opentide_semantics::function::present(read_by(table, members, each, value))
+        =~= Seq::empty());
+}
+
+/// The numbers of the rows of a percentile, one row after another.
+#[verifier::spinoff_prover]
+proof fn lemma_read_shares(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    table: Tuples,
+    members: Seq<int>,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        all_in(table, members, good),
+        reads_shares(s, cols, ask, each, good, value),
+    ensures
+        ({
+            let read = opentide_semantics::function::present(read_by(table, members, each, value));
+            let held = held_in(s, cols, rows_at(table, members), ask.of);
+            &&& are_bare(read)
+            &&& are_unclocked(read)
+            &&& read.len() <= held.len()
+            &&& small_numbers(held) ==> numbers_in(read, false) == numbers_in(
+                held.filter(unblanked()),
+                false,
+            )
+        }),
+    decreases members.len(),
+{
+    hide(numbers_in);
+    hide(unblanked);
+    hide(small_numbers);
+    hide(are_bare);
+    hide(are_unclocked);
+    if members.len() == 0 {
+        lemma_no_shares(s, cols, ask, each, table, members, value);
+    } else {
+        let front = members.drop_last();
+        assert(all_in(table, front, good)) by {
+            assert forall|k: int| 0 <= k < front.len() implies 0 <= #[trigger] front[k]
+                < table.len() by {
+                assert(front[k] == members[k]);
+            }
+        }
+        lemma_read_shares(s, cols, ask, each, table, front, good, value);
+        let rows = rows_at(table, members);
+        assert(rows.drop_last() =~= rows_at(table, front));
+        let row = table[members.last()].row;
+        assert(rows.last() == row);
+        assert(0 <= members[members.len() - 1] < table.len());
+        assert(good(row));
+        lemma_present_add(read_by(table, front, each, value), pieces(each, value(row)));
+        let (a, b) = (
+            opentide_semantics::function::present(read_by(table, front, each, value)),
+            opentide_semantics::function::present(pieces(each, value(row))),
+        );
+        let before = held_in(s, cols, rows_at(table, front), ask.of);
+        let mine = values_of(read_of(s, cols, row, ask.of));
+        assert(held_in(s, cols, rows, ask.of) =~= before + mine);
+        assert(read_by(table, members, each, value) =~= read_by(table, front, each, value) + pieces(
+            each,
+            value(row),
+        ));
+        assert(shares_as(b, mine));
+        lemma_shares_add(a, before, b, mine);
+    }
+}
+
+/// What is said of a percentile, from its value.
+#[verifier::spinoff_prover]
+proof fn lemma_share_told(
+    s: Searched,
+    cols: Layout,
+    asks: Seq<Asked>,
+    j: int,
+    table: Tuples,
+    members: Seq<int>,
+    found: Seq<int>,
+    v: Value,
+)
+    requires
+        is_shared(cols, asks[j]),
+        v is Missing || v is Int || v is Real,
+        ({
+            let held = held_in(s, cols, rows_at(table, members), asks[j].of);
+            few_enough(held) ==> share_given(asks[j].function, held, v)
+        }),
+    ensures
+        turned_told(s, cols, asks, found)(j, table, members, v),
+{
+    hide(held_in);
+    hide(numbers_in);
+    let ask = asks[j];
+    let held = held_in(s, cols, rows_at(table, members), ask.of);
+    assert(opentide_semantics::value::one(v) == v);
+    if few_enough(held) {
+        let kept = held.filter(unblanked());
+        assert(numbers_in(kept, false).len() <= held.len()) by {
+            reveal(numbers_in);
+            lemma_fewer(held, unblanked());
+            lemma_fewer(kept, |x: Value| meaning::stages::statistics::amount(x) is Some);
+        }
+    }
+}
+
+/// A filter leaves no more than there were.
+proof fn lemma_fewer(items: Seq<Value>, has: spec_fn(Value) -> bool)
+    ensures
+        items.filter(has).len() <= items.len(),
+    decreases items.len(),
+{
+    reveal(Seq::filter);
+    if items.len() > 0 {
+        lemma_fewer(items.drop_last(), has);
+    }
+}
+
+/// What a percentile reads of a row, and what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_share_so(
+    me: Lowering,
+    from: Table,
+    w: World,
+    at: Scope,
+    asks: Seq<Asked>,
+    terms: Seq<Source>,
+    j: int,
+    name: Text,
+    a: means::Aggregate,
+    table: Tuples,
+    members: Seq<int>,
+    turn: opentide_semantics::env::Site,
+    here: Scope,
+    good: spec_fn(Record) -> bool,
+    found: Seq<int>,
+)
+    requires
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        0 <= j < asks.len(),
+        is_shared(cols_of(from), asks[j]),
+        asks_read(me, from, asks, terms),
+        is_ask(cols_of(from), asks[j], name, terms[j], a),
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row),
+        within(here, at),
+        crate::told::repeated::all_in(table, members, good),
+    ensures
+        opentide_semantics::aggregate::aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, a),
+            table,
+            members,
+            turn,
+            here,
+        ) matches Ok(v) && turned_told(asks_of(ground(w), me.whole()), cols_of(from), asks, found)(
+            j,
+            table,
+            members,
+            v,
+        ),
+{
+    hide(is_row);
+    hide(as_share);
+    hide(numbers_in);
+    hide(numbers_of_kind);
+    hide(reads_numbered);
+    hide(small_numbers);
+    hide(super::counted_sums::is_bare);
+    hide(opentide_semantics::number::clocked);
+    hide(share_given);
+    hide(turned_told);
+    hide(held_in);
+    hide(reads_shares);
+    hide(opentide_semantics::aggregate::aggregate);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    let ask = asks[j];
+    let name = ask.of->Field_0;
+    let t = terms[j]->Of_0;
+    let x = a.of->0;
+    let known = known_of(cols, name);
+    let value = |row: Record| numbers_of_kind(known.kind, read_of(s, cols, row, ask.of));
+    assert(reads_numbered(me, from, name, t));
+    lemma_shares_row(g, of, cols, ask, name, good, value);
+    assert forall|there: Scope|
+        #![trigger within(there, here)]
+        within(there, here) && good(there.row) implies gives(w, x, there, value(there.row)) by {
+        lemma_share_gives(me, from, w, there, name, t, x);
+    }
+    lemma_read_shares(s, cols, ask, a.each, table, members, good, value);
+    let rows = rows_at(table, members);
+    let held = held_in(s, cols, rows, ask.of);
+    lemma_estimates(me, w);
+    lemma_share(w, a, ask.function, table, members, turn, here, value, good, held);
+    let v = opentide_semantics::aggregate::aggregate(
+        w.env,
+        opentide_semantics::meaning::agg(w, a),
+        table,
+        members,
+        turn,
+        here,
+    )->Ok_0;
+    lemma_share_told(s, cols, asks, j, table, members, found, v);
+}
+
 /// What the node gives in one run. `found` has the rows in the order of the table, and those that
 /// tie as the node picks them, where an aggregate goes by it.
 #[verifier::spinoff_prover]
-proof fn lemma_group_node(
+pub(in crate::spl) proof fn lemma_keyed_node(
     me: Lowering,
     from: Table,
     by: Seq<Text>,
@@ -1065,6 +1548,9 @@ proof fn lemma_group_node(
     rows: Tuples,
     order: spec_fn(Ground, Record) -> Seq<Value>,
     found: Seq<int>,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+    fine: spec_fn(Seq<Value>) -> bool,
 )
     requires
         turns_known(from.order, asks),
@@ -1086,21 +1572,33 @@ proof fn lemma_group_node(
         ),
         has_plans(w, names(me)),
         me.elements() == Map::<Text, Text>::empty(),
-        told_groups(cols_of(from), by, asks),
+        keyed_groups(cols_of(from), by, asks),
         keys.len() == by.len(),
-        forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
+        forall|row: Record| (#[trigger] values(row)).len() == by.len(),
+        forall|here: Scope, k: int, x: means::Term|
+            within(here, at) && good(here.row) && 0 <= k < by.len() && #[trigger] says_term(
+                keys[k].formal(),
+                x,
+            ) ==> #[trigger] gives(w, x, here, values(here.row)[k]),
+        (forall|k: int| 0 <= k < by.len() ==> !known_of(cols_of(from), #[trigger] by[k]).list)
+            ==> forall|row: Record| #[trigger] good(row) ==> all_single(values(row)),
+        forall|row: Record, k: int|
+            #![trigger ways(values(row))[k]]
+            good(row) && 0 <= k < ways(values(row)).len() ==> fine(ways(values(row))[k]),
+        forall|k: Seq<Value>| #[trigger] fine(k) ==> k.len() == by.len(),
         asks_read(me, from, asks, terms),
         is_groups(from, by, asks, keys, terms, p),
         gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
             rows,
         ),
-        forall|i: int|
-            0 <= i < rows.len() ==> is_row(
-                ground(w),
-                me.whole(),
+        forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row) && row_reached(
+                asks_of(ground(w), me.whole()),
                 cols_of(from),
-                (#[trigger] rows[i]).row,
-            ) && row_reached(asks_of(ground(w), me.whole()), cols_of(from), asks, rows[i].row),
+                asks,
+                row,
+            ),
     ensures
         ({
             let s = asks_of(ground(w), me.whole());
@@ -1108,10 +1606,10 @@ proof fn lemma_group_node(
                 rows,
                 p->Group_names,
                 p->Group_aggs,
-                keys_read(s, cols_of(from), by),
+                values,
                 turned_told(s, cols_of(from), asks, found),
                 by.len() == 0,
-                is_texts(by.len()),
+                fine,
                 out,
             )
         }),
@@ -1124,16 +1622,11 @@ proof fn lemma_group_node(
     hide(row_reached);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
-    let good = |row: Record| is_row(g, of, cols, row) && row_reached(s, cols, asks, row);
-    let values = keys_read(s, cols, by);
     let told = turned_told(s, cols, asks, found);
     let turn = group_turn(at);
-    let fine = is_texts(by.len());
     if let means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } = p {
         assert forall|row: Record| #[trigger] good(row) implies taken(w.env, held.list) is Every
-            || all_single(values(row)) by {
-            lemma_keys_read(g, of, cols, by, row);
-        }
+            || all_single(values(row)) by {}
         assert forall|here: Scope, k: int|
             within(here, at) && good(here.row) && 0 <= k
                 < held.terms.len() implies #[trigger] gives(
@@ -1143,13 +1636,6 @@ proof fn lemma_group_node(
             values(here.row)[k],
         ) by {
             assert(says_term(keys[k].formal(), held.terms[k]));
-            assert(reads_texts(me, from, by[k], keys[k]));
-            lemma_key_gives(me, from, w, here, by, k, keys[k], held.terms[k]);
-        }
-        assert forall|row: Record, k: int|
-            #![trigger ways(values(row))[k]]
-            good(row) && 0 <= k < ways(values(row)).len() implies fine(ways(values(row))[k]) by {
-            lemma_keys_read(g, of, cols, by, row);
         }
         assert(each_told_at(w, aggs, at, good, rows, turn, told)) by {
             reveal(each_told_at);
@@ -1215,6 +1701,27 @@ proof fn lemma_group_node(
                         found,
                         good,
                     );
+                } else if asks[k].function is Percentile {
+                    assert(is_shared(cols, asks[k])) by {
+                        reveal(is_told);
+                    }
+                    lemma_share_so(
+                        me,
+                        from,
+                        w,
+                        at,
+                        asks,
+                        terms,
+                        k,
+                        column_of(asks[k].name),
+                        aggs[k],
+                        rows,
+                        members,
+                        turn,
+                        here,
+                        good,
+                        found,
+                    );
                 } else {
                     assert(is_told(cols, asks[k]));
                     lemma_ask_so(
@@ -1252,6 +1759,128 @@ proof fn lemma_group_node(
     }
 }
 
+/// The same where every key is read as its texts.
+#[verifier::spinoff_prover]
+proof fn lemma_group_node(
+    me: Lowering,
+    from: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Source>,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Tuples,
+    order: spec_fn(Ground, Record) -> Seq<Value>,
+    found: Seq<int>,
+)
+    requires
+        turns_known(from.order, asks),
+        order_known(names(me), from.order, order),
+        from.order matches Running::By(keys) ==> in_turn(
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            opentide_semantics::env::picked(w.env, group_turn(at), rows.len()),
+            found,
+        ) && lists_so(
+            asks_of(ground(w), me.whole()),
+            cols_of(from),
+            asks,
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            found,
+        ),
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        keyed_groups(cols_of(from), by, asks),
+        keys.len() == by.len(),
+        forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
+        asks_read(me, from, asks, terms),
+        is_groups(from, by, asks, keys, terms, p),
+        gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
+            rows,
+        ),
+        forall|i: int|
+            0 <= i < rows.len() ==> is_row(
+                ground(w),
+                me.whole(),
+                cols_of(from),
+                (#[trigger] rows[i]).row,
+            ) && row_reached(asks_of(ground(w), me.whole()), cols_of(from), asks, rows[i].row),
+    ensures
+        ({
+            let s = asks_of(ground(w), me.whole());
+            gives_table(w, p, at) matches Ok(out) && is_group_table(
+                rows,
+                p->Group_names,
+                p->Group_aggs,
+                keys_read(s, cols_of(from), by),
+                turned_told(s, cols_of(from), asks, found),
+                by.len() == 0,
+                is_texts(by.len()),
+                out,
+            )
+        }),
+{
+    hide(is_row);
+    hide(keyed_groups);
+    hide(asks_read);
+    hide(turned_told);
+    hide(is_groups);
+    hide(row_reached);
+    hide(is_group_table);
+    hide(ways);
+    hide(all_single);
+    hide(is_texts);
+    hide(turns_known);
+    hide(reads_texts);
+    hide(cols_of);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    let good = |row: Record| is_row(g, of, cols, row) && row_reached(s, cols, asks, row);
+    let values = keys_read(s, cols, by);
+    assert(cols.elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
+    assert forall|here: Scope, k: int, x: means::Term|
+        within(here, at) && good(here.row) && 0 <= k < by.len() && #[trigger] says_term(
+            keys[k].formal(),
+            x,
+        ) implies #[trigger] gives(w, x, here, values(here.row)[k]) by {
+        assert(reads_texts(me, from, by[k], keys[k]));
+        lemma_key_gives(me, from, w, here, by, k, keys[k], x);
+    }
+    assert forall|row: Record| #[trigger] good(row) implies (forall|k: int|
+        0 <= k < ways(values(row)).len() ==> is_texts(by.len())(#[trigger] ways(values(row))[k]))
+        && ((forall|k: int| 0 <= k < by.len() ==> !known_of(cols, #[trigger] by[k]).list)
+        ==> all_single(values(row))) by {
+        lemma_keys_read(g, of, cols, by, row);
+    }
+    assert forall|k: Seq<Value>| #[trigger] is_texts(by.len())(k) implies k.len() == by.len() by {
+        reveal(is_texts);
+    }
+    lemma_keyed_node(
+        me,
+        from,
+        by,
+        asks,
+        keys,
+        terms,
+        w,
+        p,
+        at,
+        rows,
+        order,
+        found,
+        values,
+        good,
+        is_texts(by.len()),
+    );
+}
+
 /// The rows that it gives are those of the groups, and rows that an expression may be asked of.
 #[verifier::spinoff_prover]
 proof fn lemma_group_rows(
@@ -1268,7 +1897,7 @@ proof fn lemma_group_rows(
     out: Tuples,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         aggs.len() == asks.len(),
@@ -1294,7 +1923,7 @@ proof fn lemma_group_rows(
         forall|k: int| 0 <= k < out.len() ==> is_row(g, of, after, (#[trigger] out[k]).row),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(is_group_row);
     hide(is_row_of_group);
@@ -1662,7 +2291,7 @@ proof fn lemma_ordered_groups(
     new: spec_fn(Ground, Record) -> Seq<Value>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         runs_by(order, by),
@@ -1692,7 +2321,7 @@ proof fn lemma_ordered_groups(
         ),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(groups_so);
     hide(few_texts);
@@ -1735,7 +2364,7 @@ proof fn lemma_ordered_groups(
 /// A table that is allowed in one order of the rows: where the order is known, in the one that has
 /// those that tie as the engine picks them at `turn`.
 #[verifier::spinoff_prover]
-proof fn lemma_a_turn(
+pub(in crate::spl) proof fn lemma_a_turn(
     w: World,
     turn: opentide_semantics::env::Site,
     of: Whole,
@@ -1771,7 +2400,7 @@ proof fn lemma_a_turn(
 
 /// The rows that tie in the order of the table have the same value of each listed field.
 #[verifier::spinoff_prover]
-proof fn lemma_lists(
+pub(in crate::spl) proof fn lemma_lists(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -1787,7 +2416,7 @@ proof fn lemma_lists(
         flowing(g, of, cols, order, values, may, rows),
         may_run(g, order, values, rows, found),
         lists_settled(of, cols, asks, may),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         cols.elements == Map::<Text, Text>::empty(),
     ensures
         order matches Running::By(keys) ==> lists_so(
@@ -1857,7 +2486,7 @@ pub(in crate::spl) proof fn lemma_groups_flow(
         flows(me, to, groups_of(me.whole(), cols_of(from), by, asks, may)),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(few_texts);
     hide(all_ready);
@@ -1942,7 +2571,7 @@ proof fn lemma_turned_rows(
     found: Seq<int>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         cols.elements == Map::<Text, Text>::empty(),
         aggs.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
@@ -1980,7 +2609,7 @@ proof fn lemma_turned_rows(
         ),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(is_group_row);
     hide(turned_told);
     hide(super::counted_table::in_its_order);
@@ -2049,7 +2678,7 @@ proof fn lemma_turned_rows(
 
 /// The rows of the node are such a table's in every order that its keys allow.
 #[verifier::spinoff_prover]
-proof fn lemma_groups_flowing(
+pub(in crate::spl) proof fn lemma_groups_flowing(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -2069,7 +2698,7 @@ proof fn lemma_groups_flowing(
     requires
         is_order(found, rows.len()),
         may(g, flow_in(cols, rows, found)),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         aggs.len() == asks.len(),
@@ -2092,7 +2721,7 @@ proof fn lemma_groups_flowing(
         flowing(g, of, after, order, new, groups_of(of, cols, by, asks, may), out),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(few_texts);
     hide(all_ready);

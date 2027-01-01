@@ -18,6 +18,8 @@ use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_one_twice, lemma_reads_itself, lemma_shown,
     lemma_time_names, lemma_written,
 };
+#[cfg(verus_keep_ghost)]
+use super::counted_amounts::small_numbers;
 use super::counted_ends::{
     as_ended, by_time, end_column, end_well, has_time, lemma_ended_told, reads_ends,
 };
@@ -30,6 +32,7 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
 };
+use super::counted_shares::is_shared;
 use super::counted_spreads::{as_spread, is_spread, lemma_spread};
 use super::counted_sums::{
     are_bare, are_unclocked, is_ready, lemma_averaged, lemma_numbers_add, lemma_outermost,
@@ -40,6 +43,8 @@ use super::counted_turns::{by_order, by_turn, is_turned};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
 use super::meaning::stages::rows::{at as at_name, field_of, shown};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
     Asked, Function, How, Of, all_groups, asks_honest, cells_of, gives as gives_of, grouped,
     groups_layout, groups_order, has_all, has_keys, held_in, keys_said, known_read, members,
@@ -81,7 +86,7 @@ pub(in crate::spl) open spec fn is_raw(f: Function) -> bool {
 
 /// Whether an aggregate reads the numbers of the values, a text without the blanks around it.
 pub(in crate::spl) open spec fn adds(f: Function) -> bool {
-    f is Sum || f is Mean || is_spread(f)
+    f is Sum || f is Mean || is_spread(f) || f is Percentile
 }
 
 /// Whether an aggregate is proved of these columns: a time has no sum and no mean here, and the
@@ -95,23 +100,38 @@ pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
     &&& a.of matches Of::Says(e) ==> is_told_test(cols, e)
 }
 
-/// Whether an aggregate of a `stats` is proved: one that reads no order of the rows, or one that
+/// Whether an aggregate of a `stats` is proved: one that reads no order of the rows, as a
+/// percentile ([`is_shared`]) does not, or one that
 /// goes by the order of the table, which [`turns_known`](super::counted_turns::turns_known) asks
 /// for.
 pub(in crate::spl) open spec fn is_said(cols: Layout, a: Asked) -> bool {
-    is_told(cols, a) || is_turned(a) || is_listed(cols, a)
+    is_told(cols, a) || is_turned(a) || is_listed(cols, a) || is_shared(cols, a)
 }
 
-/// Whether the keys and the aggregates of a table are such that it is proved: no key is a time,
-/// and without keys one aggregate counts.
-pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
+/// Whether the keys and the aggregates of a table are such that it is proved: without keys one
+/// aggregate counts.
+pub(in crate::spl) open spec fn keyed_groups(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+) -> bool {
     &&& keys_said(by)
     &&& names_of(asks).no_duplicates()
     &&& forall|j: int|
         0 <= j < asks.len() ==> is_said(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
-    &&& forall|i: int| 0 <= i < by.len() ==> !(known_of(cols, #[trigger] by[i]).kind is Time)
     &&& by.len() == 0 ==> exists|j: int|
         0 <= j < asks.len() && counts_always((#[trigger] asks[j]).function)
+}
+
+/// Whether one of the keys is a time.
+pub(in crate::spl) open spec fn has_clock(cols: Layout, by: Seq<Text>) -> bool {
+    exists|i: int| 0 <= i < by.len() && known_of(cols, #[trigger] by[i]).kind is Time
+}
+
+/// Whether they are so and no key is a time.
+pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: Seq<Asked>) -> bool {
+    &&& keyed_groups(cols, by, asks)
+    &&& forall|i: int| 0 <= i < by.len() ==> !(known_of(cols, #[trigger] by[i]).kind is Time)
 }
 
 /// Whether the aggregates are proved beside these keys, each under a name of its own.
@@ -143,6 +163,15 @@ pub(in crate::spl) open spec fn key_column(was: Column) -> Column {
         },
         list: false,
         evaluated: was.evaluated,
+    }
+}
+
+/// What is known of a key's column where a time stays one.
+pub(in crate::spl) open spec fn clock_column(was: Column) -> Column {
+    if was.kind is Time {
+        Column { kind: Kind::Time, list: false, evaluated: was.evaluated }
+    } else {
+        key_column(was)
     }
 }
 
@@ -180,6 +209,26 @@ pub(in crate::spl) open spec fn grouped_cols(
     &&& after.known.dom() == by.to_set().union(names_of(asks).to_set())
     &&& forall|i: int|
         0 <= i < by.len() ==> after.known[#[trigger] by[i]] == key_column(known_of(cols, by[i]))
+    &&& forall|j: int|
+        0 <= j < asks.len() ==> after.known[(#[trigger] asks[j]).name] == ask_column(cols, asks[j])
+}
+
+/// What is known of the columns after where a key that is a time stays one.
+pub(in crate::spl) open spec fn clocked_cols(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    after: Layout,
+) -> bool {
+    &&& after.closed && !after.arrival && after.elements == cols.elements
+    &&& after.clock == if after.known.contains_key("_time"@) {
+        Clock::Column
+    } else {
+        Clock::Gone
+    }
+    &&& after.known.dom() == by.to_set().union(names_of(asks).to_set())
+    &&& forall|i: int|
+        0 <= i < by.len() ==> after.known[#[trigger] by[i]] == clock_column(known_of(cols, by[i]))
     &&& forall|j: int|
         0 <= j < asks.len() ==> after.known[(#[trigger] asks[j]).name] == ask_column(cols, asks[j])
 }
@@ -359,11 +408,35 @@ pub(in crate::spl) open spec fn reads_amounts(
                 values_of(read_of(s, cols, row, ask.of)),
                 false,
             )
+            &&& read.len() == values_of(read_of(s, cols, row, ask.of)).len()
+        }
+}
+
+/// The same of a percentile, which leaves out what has a blank beside it.
+pub(in crate::spl) open spec fn reads_shares(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+) -> bool {
+    forall|row: Record| #[trigger]
+        good(row) ==> {
+            let read = opentide_semantics::function::present(pieces(each, value(row)));
+            let items = values_of(read_of(s, cols, row, ask.of));
+            &&& are_bare(read)
+            &&& are_unclocked(read)
+            &&& read.len() <= items.len()
+            &&& small_numbers(items) ==> numbers_in(read, false) == numbers_in(
+                items.filter(unblanked()),
+                false,
+            )
         }
 }
 
 /// What is there of two lists.
-proof fn lemma_present_add(a: Seq<Value>, b: Seq<Value>)
+pub(in crate::spl) proof fn lemma_present_add(a: Seq<Value>, b: Seq<Value>)
     ensures
         opentide_semantics::function::present(a + b) == opentide_semantics::function::present(a)
             + opentide_semantics::function::present(b),
@@ -455,7 +528,7 @@ proof fn lemma_read_items(
 }
 
 /// The numbers of the rows, one row after another.
-proof fn lemma_read_amounts(
+pub(in crate::spl) proof fn lemma_read_amounts(
     s: Searched,
     cols: Layout,
     ask: Asked,
@@ -477,6 +550,7 @@ proof fn lemma_read_amounts(
                 held_in(s, cols, rows_at(table, members), ask.of),
                 false,
             )
+            &&& read.len() == held_in(s, cols, rows_at(table, members), ask.of).len()
         }),
     decreases members.len(),
 {
@@ -840,7 +914,7 @@ pub(in crate::spl) proof fn lemma_group_cells(
     most: spec_fn(int) -> nat,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         is_texts(by.len())(k),
         said.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> well(cols, asks[j], #[trigger] said[j], most(j)),
@@ -950,7 +1024,7 @@ pub(in crate::spl) proof fn lemma_out_row(
     most: spec_fn(int) -> nat,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         is_out(row, by, asks, k, said),
@@ -1004,7 +1078,7 @@ pub(in crate::spl) proof fn lemma_known_cell(
     most: spec_fn(int) -> nat,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         is_out(row, by, asks, k, said),
         said.len() == asks.len(),
