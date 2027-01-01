@@ -857,7 +857,7 @@ pub(in crate::cql) proof fn lemma_number_flows(
                 Worth::Mean(f) => {
                     assert(says_mean(f)(g0.env, read, v));
                 },
-                Worth::Count(_) => {},
+                Worth::Count(..) => {},
                 Worth::Latest(_) => {},
             }
         }
@@ -904,7 +904,7 @@ pub(in crate::cql) proof fn lemma_number_flows(
                         assert(aggregates::avg(q, read, f, name, seq![e]));
                     }
                 },
-                Worth::Count(_) => {},
+                Worth::Count(..) => {},
                 Worth::Latest(_) => {},
             }
         }
@@ -933,7 +933,7 @@ pub(in crate::cql) proof fn lemma_number_flows(
                 assert(plain_in(none, f));
                 assert(aggregates::avg(q, none, f, name, Seq::empty()));
             },
-            Worth::Count(_) => {},
+            Worth::Count(..) => {},
             Worth::Latest(_) => {},
         }
     }

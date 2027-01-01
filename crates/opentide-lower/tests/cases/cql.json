@@ -18433,6 +18433,15 @@
   ]
  },
  {
+  "name": "split of an array that is a field for each element drops those fields",
+  "query": "split(a) | select([a, \"a[0]\", \"a[1]\", _index, k])",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/data-analysis/functions-split.html",
+  "events": [{"fields": {"a[0]": "p", "a[1]": "q", "k": "v"}}],
+  "rows": [{"a": "p", "_index": 0, "k": "v"}, {"a": "q", "_index": 1, "k": "v"}]
+ },
+ {
   "name": "rows keep the order of a field that is then written over",
   "query": "sort(n, order=asc) | n := 0 | accumulate(sum(a))",
   "covers": [
@@ -21515,6 +21524,82 @@
     "cql:empty_aggregate": 0
    }
   }
+ },
+ {
+  "name": "selectLast of several fields beside a count takes each field from the latest event that has it",
+  "query": "groupBy(u, function=[count(), selectLast([n, h])])",
+  "covers": [
+   "function::count",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"For each field it will keep the field value of the most recent event with that field\"",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "u": "a",
+     "h": "new"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "u": "a",
+     "n": "old",
+     "h": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2,
+    "n": "old",
+    "h": "new"
+   }
+  ]
+ },
+ {
+  "name": "count of the different values of a field in each group, beside the count of its events",
+  "query": "groupBy(u, function=[count(), count(n, distinct=true, as=d)])",
+  "covers": [
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-count.html: \"distinct\" counts the distinct values of \"field\"",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1.0"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 4,
+    "d": 2
+   }
+  ]
  },
  {
   "name": "selectLast goes by the time the query set",
