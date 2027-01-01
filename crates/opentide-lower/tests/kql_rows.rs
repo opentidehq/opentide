@@ -429,5 +429,35 @@ fn the_least_text_is_made_after_the_group() {
         "\"drop\":[\"agg::1\"]",
     ] {
         assert!(made.contains(part), "{part}: {made}");
+}
+
+/// `mv-expand` makes a row of each element of its lists, side by side, under the names that the
+/// query gives them. A row whose list is null stays, and one whose list is empty goes.
+#[test]
+fn an_expand_reads_its_lists_by_their_columns() {
+    let made = module(
+        "SigninLogs | mv-expand with_itemindex=i p = ConditionalAccessPolicies, DeviceDetail",
+    );
+    assert!(
+        made.contains(
+            "\"columns\":[[\"ConditionalAccessPolicies\",\"p\"],[\"DeviceDetail\",\"DeviceDetail\"]],\"index\":\"i\",\"missing\":\"keep\",\"empty\":\"drop\",\"maps\":\"entries\""
+        ),
+        "{made}"
+    );
+    assert!(!made.contains("\"node\":\"map\""), "{made}");
+}
+
+/// A column that is a copy of another is spread from the one that it is a copy of.
+#[test]
+fn an_expand_of_a_copy_reads_what_it_is_a_copy_of() {
+    for copy in [
+        "extend b = ConditionalAccessPolicies",
+        "project b = ConditionalAccessPolicies, ConditionalAccessPolicies",
+    ] {
+        let made = module(&format!("SigninLogs | {copy} | mv-expand b"));
+        assert!(
+            made.contains("\"columns\":[[\"ConditionalAccessPolicies\",\"b\"]]"),
+            "{made}"
+        );
     }
 }

@@ -46,6 +46,7 @@ use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
+use super::spread::{are_lists, covers_expand};
 use super::topped::covers_top;
 use super::tree::{Does, Expr, Item, Stage};
 use super::types::{Table, Type};
@@ -706,6 +707,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
+        Does::Expand(x) => covers_expand(q, t, x),
         _ => false,
     }
 }
@@ -959,6 +961,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             items@,
         ),
         Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@),
+        Does::Expand(x) => !are_lists(known(from.columns@), x),
         Does::Where(_)
         | Does::Serialize
         | Does::Reorder
@@ -1246,32 +1249,41 @@ pub(in crate::kql) proof fn lemma_past_room(
     }
 }
 
-/// Whether one of some stages makes rows of a list.
+/// Whether a stage makes rows of a list that may be a copy of another column.
+pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
+    match of {
+        Does::Expand(x) => x.copied,
+        Does::Apply(..) => true,
+        _ => false,
+    }
+}
+
+/// Whether one of some stages is such a one.
 #[verifier::opaque]
 pub(in crate::kql) open spec fn expands(of: Seq<Stage>) -> bool {
-    exists|i: int| 0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply)
+    exists|i: int| 0 <= i < of.len() && makes_lists((#[trigger] of[i]).is)
 }
 
 pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
     requires
         0 <= i < of.len(),
-        of[i].is is Expand || of[i].is is Apply,
+        makes_lists(of[i].is),
     ensures
         expands(of),
 {
     reveal(expands);
 }
 
-/// Neither of the two stages is covered.
+/// A stage that the lowering reads as one that makes rows of a list is not covered.
 proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
     requires
-        s.is is Expand || s.is is Apply,
+        makes_lists(s.is),
     ensures
         !covers_stage(q, t, s),
 {
 }
 
-/// Of such stages nothing is covered yet.
+/// Of a pipeline with such a stage nothing is covered yet.
 pub(in crate::kql) proof fn lemma_not_covered(
     ordered: bool,
     k: Kql,
@@ -1286,8 +1298,7 @@ pub(in crate::kql) proof fn lemma_not_covered(
         walks_stages(ordered, k, from, after, to, of),
 {
     reveal(expands);
-    let i = choose|i: int|
-        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
+    let i = choose|i: int| 0 <= i < of.len() && makes_lists((#[trigger] of[i]).is);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
         works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) && ordered

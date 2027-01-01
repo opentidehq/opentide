@@ -27,7 +27,7 @@ use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, over};
+use opentide_semantics::value::{Record, Text, Value, column, one, over};
 use vstd::prelude::*;
 
 verus! {
@@ -82,6 +82,12 @@ pub(in crate::kql) open spec fn elements(v: Value, as_arrays: bool) -> Seq<Value
     }
 }
 
+/// What an element with no type asked comes to: what it is, or its own element where it is a
+/// list of one, as of a column that holds one ([`super::super::read`]).
+pub(in crate::kql) open spec fn as_it_is(el: Value) -> Comes {
+    |f: Fate<Value>| f == Ok::<Value, Stop>(el) || f == Ok::<Value, Stop>(one(el))
+}
+
 /// What an element is as `to typeof(T)` asks: as it is where it is of the
 /// type, as measured null where it is a text, a `bool`, a list or a bag
 /// beside a number or a `timespan`, a whole number as a `real` or a `bool`;
@@ -90,7 +96,9 @@ pub(in crate::kql) open spec fn typed_element(q: Asked, to: Type, el: Value) -> 
     let boxed = by_box(q, "typeof("@ + super::super::values::type_name(to) + ")"@, seq![just(el)]);
     let numeric = to == Type::Long || to == Type::Int || to == Type::Real || to == Type::Bool || to
         == Type::Span;
-    if el is Missing || to == Type::Dyn {
+    if to == Type::Dyn {
+        as_it_is(el)
+    } else if el is Missing {
         just(el)
     } else if match (to, el) {
         (Type::Long, Value::Int(_)) => true,
@@ -198,7 +206,7 @@ pub(in crate::kql) open spec fn expansion(
                     };
                     match x.lists@[k].1 {
                         Some(to) => typed_element(q, to, el)(#[trigger] cs[k][j]),
-                        None => cs[k][j] == Ok::<Value, Stop>(el),
+                        None => as_it_is(el)(cs[k][j]),
                     }
                 }
         &&& match first_stop_of(cs, n) {
@@ -241,8 +249,24 @@ pub(in crate::kql) open spec fn first_stop_of(cs: Seq<Seq<Fate<Value>>>, n: nat)
     }
 }
 
-/// The row with this number that a row expands to: its first `k` lists set.
+/// The row with this number that a row expands to: its first `k` lists set, and its number.
 pub(in crate::kql) open spec fn expanded_row(
+    t: Tabled,
+    x: Expand,
+    row: Record,
+    cs: Seq<Seq<Fate<Value>>>,
+    j: int,
+    k: nat,
+) -> Record {
+    let listed = listed_row(t, x, row, cs, j, k);
+    match x.index {
+        Some(index) => set_value(t.stored, listed, index@, Value::Int(j)),
+        None => listed,
+    }
+}
+
+/// The same without the number.
+pub(in crate::kql) open spec fn listed_row(
     t: Tabled,
     x: Expand,
     row: Record,
@@ -253,25 +277,34 @@ pub(in crate::kql) open spec fn expanded_row(
     decreases k,
 {
     if 0 < k <= x.lists@.len() {
-        let before = expanded_row(t, x, row, cs, j, (k - 1) as nat);
+        let before = listed_row(t, x, row, cs, j, (k - 1) as nat);
         match list_name(t, x.lists@[k - 1].0) {
             Some(name) => set_value(t.stored, before, name, cs[k - 1][j]->Ok_0),
             None => before,
         }
     } else {
-        match x.index {
-            Some(index) => set_value(t.stored, row, index@, Value::Int(j)),
-            None => row,
-        }
+        row
     }
 }
 
-/// The columns after an expansion: each list's of its type, and the index.
-pub(in crate::kql) open spec fn expanded_columns(t: Tabled, x: Expand, k: nat) -> Seq<(Text, Type)>
+/// The columns after an expansion: each list's of its type, and after them the index, as
+/// measured.
+pub(in crate::kql) open spec fn expanded_columns(t: Tabled, x: Expand, k: nat) -> Seq<
+    (Text, Type),
+> {
+    let listed = listed_columns(t, x, k);
+    match x.index {
+        Some(index) => set_column(listed, index@, Type::Long),
+        None => listed,
+    }
+}
+
+/// The same without the index.
+pub(in crate::kql) open spec fn listed_columns(t: Tabled, x: Expand, k: nat) -> Seq<(Text, Type)>
     decreases k,
 {
     if 0 < k <= x.lists@.len() {
-        let before = expanded_columns(t, x, (k - 1) as nat);
+        let before = listed_columns(t, x, (k - 1) as nat);
         match list_name(t, x.lists@[k - 1].0) {
             Some(name) => set_column(
                 before,
@@ -284,28 +317,7 @@ pub(in crate::kql) open spec fn expanded_columns(t: Tabled, x: Expand, k: nat) -
             None => before,
         }
     } else {
-        match x.index {
-            Some(index) => set_column(t.columns, index@, Type::Long),
-            None => t.columns,
-        }
-    }
-}
-
-/// [`expansion`] of outcomes of the row's lists.
-pub(in crate::kql) open spec fn expanded_by(
-    q: Asked,
-    t: Tabled,
-    s: Stage,
-    row: Record,
-    vs: Seq<Fate<Value>>,
-    cs: Seq<Seq<Fate<Value>>>,
-    g: Fate<Seq<Record>>,
-) -> bool
-    decreases s, 0nat, 1nat,
-{
-    list_values(q, t, s, row, vs) && match expand_of(s) {
-        Some(x) => expansion(q, t, x, row, vs, cs, g),
-        None => false,
+        t.columns
     }
 }
 
@@ -319,8 +331,8 @@ pub(in crate::kql) open spec fn expands(
 ) -> bool
     decreases s, 1nat, 0nat,
 {
-    exists|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>| #[trigger]
-        expanded_by(q, t, s, row, vs, cs, g)
+    expand_of(s) is Some && exists|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
+        list_values(q, t, s, row, vs) && #[trigger] expansion(q, t, expand_of(s)->0, row, vs, cs, g)
 }
 
 /// Whether `g` is what the row with this number expands to.

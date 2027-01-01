@@ -85,6 +85,8 @@ mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sourced;
 #[cfg(verus_keep_ghost)]
+mod spread;
+#[cfg(verus_keep_ghost)]
 mod staged;
 mod tabular;
 #[cfg(verus_keep_ghost)]
