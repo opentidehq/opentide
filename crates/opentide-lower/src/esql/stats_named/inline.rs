@@ -436,7 +436,8 @@ fn same_env(of: &Env) -> Env {
 }
 
 /// The name of a plan that is evaluated once, by `format!`. Nothing is said of it: the proof
-/// holds whatever the name is.
+/// holds whatever the name is, of a run that reads the plan by it: that the name is new is not
+/// proved, and of one that stood for another plan the claim would say nothing.
 #[verus_verify(external_body)]
 fn once_name(what: &str, n: usize) -> String {
     format!("{what}::{n}")

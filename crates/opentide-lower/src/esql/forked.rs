@@ -7,7 +7,11 @@
 //! branches gives is proved against `stages::fork_union` in `forked_proof`. The claim
 //! ([`is_forked`]) is of rows that no `SORT` before is to order, of no time series, and of
 //! branches that end in no `SORT`: Elasticsearch keeps the order of that one, and the lowering
-//! does not (opentide#6092). `steps` reads this contract of a query with one `FORK`
+//! does not (opentide#6092). Each branch reads the rows before the `FORK` in some order: the
+//! lowering loses that of a `SORT` there too, which Elasticsearch keeps (opentide#6126). The
+//! claim is of runs that read the plan by its name (`staged::has_plans`): that the name is
+//! new is not proved, and of one that stood for another plan the claim would say nothing.
+//! `steps` reads this contract of a query with one `FORK`
 //! (`steps::leads_forked`).
 
 use opentide_esql::reading::Pipeline;

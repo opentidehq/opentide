@@ -44,7 +44,9 @@
 //!   below. `MV_SORT`, which takes no column of one value, reads them, and the bound is what it
 //!   needs. A `STATS` with a first or a last value reads them too, and asks that a key leave
 //!   the mark of its column as it was: where a key has the name of that column and another
-//!   value, flags that fit and say too little can make that premise false.
+//!   value, flags that fit and say too little can make that premise false. So can they where a
+//!   `FORK` puts the columns of its branches together
+//!   ([`of_one_shape`](super::united_proof::of_one_shape)), if two branches compute one column.
 //! - The same flags of a `SORT`: its premise is asked with none of the columns known or with
 //!   whichever they are, so they only ease it.
 //! - The columns of the last `SORT` (`turns`).
