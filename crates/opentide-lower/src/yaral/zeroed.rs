@@ -23,7 +23,7 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::event_rows::laid;
-use super::fed::{input_right, source_told};
+use super::fed::{input_right, source_right, source_told};
 use super::fits::{fits, lemma_input_named, read_typing};
 use super::given::{Side, gives_field, says_side, side_right};
 use super::handing::{lemma_given_own, lemma_side_defines, own_value};
@@ -44,7 +44,7 @@ use super::node_rows::{copies_by, made_as};
 use super::ordinary::{
     Made, cols_of, fed_of, is_choice, lemma_col_named, lemma_in_flat, lemma_options_wider,
     lemma_own_held, lemma_step_line, made_right, only, own_ask, own_held, rows_fit, var_of,
-    zero_told, zeros_right,
+    zero_told, zeros_right, inputs_right, joins_all, lemma_same_sizes, lemma_sorted_sizes,
 };
 use super::own::names_only;
 use super::own::zero_is;
@@ -56,6 +56,7 @@ use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
 use super::started::{in_match, keys_said, names_field};
 use super::stood::{
+    is_joined,
     all_given, asks_zero, assigns, bare_ask, defined, defines, holds_of, is_line, is_test,
     keeps_case, lemma_defined, lemma_lines_hold, line_at, one_each, one_value, plain_lines,
     sorts_query,
@@ -765,6 +766,216 @@ pub(super) proof fn lemma_zero_row(
     lemma_zero_named(l, other, filter, said);
     assert(zero is Text || zero is Int || zero is Real || zero is Bool || zero is Enum);
     lemma_put_zero_true(l, y, of, filter, said, r.world, s, value);
+}
+
+/// So the filters of the zero values of `match` say what they should, where each filter behind
+/// those of its lines holds as [`zero_hold`] says.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+pub(super) proof fn lemma_zeros_right(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    joined: Lowering,
+    keep: spec_fn(Text, Source) -> bool,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<super::fed::Fed>,
+    zeros: spec_fn(int, int) -> Text,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        keeps_case(ctx),
+        joins_all(m, ctx, joined, chain, vars, feds),
+        inputs_right(m, ctx, keep, chain, vars, feds),
+        vars.to_set() == variables(ctx.query).to_set(),
+        forall|a: int|
+            0 <= a < chain.len() ==> super::fits::comes_from(
+                m.was.inputs@[chain[a].0 as int].source,
+                source_of(ctx, #[trigger] vars[a]),
+            ),
+        forall|a: int, g: int, b: Bound|
+            0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g ==> #[trigger] (
+            feds[a].hold)(g, b) == zero_hold(m, ctx, chain[a].0 as int, vars[a], g, b),
+        forall|a: int, g: int| #[trigger]
+            zeros(a, g) == zero_name(m.last.filters@[chain[a].0 as int]@[g]),
+        zeros_put(l, ctx.query, m.now, m.last),
+        keys_said(l, ctx.query),
+        l.placeholders == m.mid.placeholders,
+        l.profile == m.l.profile,
+        match_by(ctx.query).len() > 0 ==> !l.search && zeros_listed(l, ctx.query) && zeros_plain(
+            ctx,
+        ) && zeros_typed(ctx),
+    ensures
+        zeros_right(m, ctx, chain, vars, feds, zeros),
+{
+    broadcast use vstd::std_specs::vec::axiom_spec_len;
+
+    lemma_same_sizes(m);
+    lemma_sorted_sizes(m);
+    assert(m.now.filters@.len() == m.now.filters.len());
+    assert(m.was.inputs@.len() == m.was.inputs.len());
+    assert forall|a: int, g: int|
+        #![trigger zeros(a, g)]
+        0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g
+            < feds[a].tests.len() implies asks_zero(ctx, zeros(a, g)) && assigns(
+        ctx.query,
+        zeros(a, g),
+    ) && zero_told(ctx, vars[a], feds[a], g, zeros(a, g)) by {
+        let i = chain[a].0 as int;
+        assert(chain[a].0 < m.was.inputs@.len() && vars[a] == var_of(m, i) && fed_of(
+            m,
+            ctx,
+            i,
+            feds[a],
+        ));
+        assert(source_right(ctx, keep, vars[a], feds[a].reads, feds[a].base));
+        lemma_filter_told(m, ctx, l, i, feds[a], keep, g);
+        assert(zeros(a, g) == zero_name(m.last.filters@[i]@[g]));
+        let y = zeros(a, g);
+        assert forall|t: Tuple, b: Bound| #[trigger] row_is(feds[a].reads, t, b) implies true_when(
+            feds[a].reads.world,
+            feds[a].tests[g],
+            Scope { row: t.row, ..feds[a].reads.at },
+            (feds[a].hold)(g, b),
+        ) by {
+            lemma_zero_row(m, ctx, l, i, feds[a], keep, g, t, b);
+        }
+        assert forall|p: Picks| #[trigger]
+            all_given(ctx, p) && p.contains_key(vars[a]) && is_choice(ctx, p) && one_value(
+                ctx,
+                p,
+                y,
+            ) implies (feds[a].hold)(g, p[vars[a]]) == !zero_held(member_of(ctx, p).held, y) by {
+            lemma_filter_meant(m, ctx, l, i, feds[a], g, p);
+        }
+    }
+    assert forall|y: Text| #[trigger] asks_zero(ctx, y) && assigns(ctx.query, y) implies exists|
+        a: int,
+        g: int,
+    |
+        0 <= a < chain.len() && m.now.filters@[chain[a].0 as int]@.len() <= g < feds[a].tests.len()
+            && #[trigger] zeros(a, g) == y by {
+        assert forall|i: int| 0 <= i < m.was.inputs@.len() implies super::fits::comes_from(
+            (#[trigger] m.was.inputs@[i]).source,
+            source_of(ctx, var_of(m, i)),
+        ) && variables(ctx.query).contains(var_of(m, i)) by {
+            assert(is_joined(chain, i as usize));
+            let a = choose|a: int| 0 <= a < chain.len() && (#[trigger] chain[a]).0 == i as usize;
+            assert(vars[a] == var_of(m, i));
+            assert(vars.to_set().contains(vars[a]));
+        }
+        assert(sources_meant(m, ctx));
+        let (k, g) = lemma_asked_filtered(m, ctx, l, y);
+        assert(is_joined(chain, k as usize));
+        let a = choose|a: int| 0 <= a < chain.len() && (#[trigger] chain[a]).0 == k as usize;
+        assert(fed_of(m, ctx, chain[a].0 as int, feds[a]));
+        assert(zeros(a, g) == y);
+    }
+}
+
+/// A filter of a zero value that is put is of a placeholder that `match` asks one of.
+#[verifier::spinoff_prover]
+proof fn lemma_filter_told(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    i: int,
+    f: super::fed::Fed,
+    keep: spec_fn(Text, Source) -> bool,
+    g: int,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        0 <= i < m.was.inputs@.len(),
+        fed_of(m, ctx, i, f),
+        m.now.filters@.len() == m.was.inputs@.len(),
+        m.now.filters@[i]@.len() <= g < m.last.filters@[i]@.len(),
+        zeros_put(l, ctx.query, m.now, m.last),
+        keys_said(l, ctx.query),
+        l.placeholders == m.mid.placeholders,
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx),
+    ensures
+        asks_zero(ctx, zero_name(m.last.filters@[i]@[g])),
+        assigns(ctx.query, zero_name(m.last.filters@[i]@[g])),
+        match_by(ctx.query).len() > 0,
+{
+    broadcast use vstd::std_specs::vec::axiom_spec_len;
+
+    let query = ctx.query;
+    assert(m.now.filters@.len() == m.now.filters.len());
+    lemma_filter_names(l, query, m.now, m.last, i, g);
+    let y = zero_name(m.last.filters@[i]@[g]);
+    let found = l.placeholders.at(y)->Some_0;
+    lemma_zero_column(m, ctx, i, f, y, found);
+    let c = choose|c: int|
+        0 <= c < cols_of(m, i).len() && #[trigger] defines(query, cols_of(m, i)[c], y);
+    assert(!names_field(query, y));
+    assert(in_match(query, y));
+    assert(!zeros_kept(query));
+    lemma_no_function(query, y);
+}
+
+/// And holds for a choice of events where what the placeholder holds there is no zero value.
+#[verifier::spinoff_prover]
+proof fn lemma_filter_meant(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    i: int,
+    f: super::fed::Fed,
+    g: int,
+    p: Picks,
+)
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        keeps_case(ctx),
+        0 <= i < m.was.inputs@.len(),
+        fed_of(m, ctx, i, f),
+        m.now.filters@.len() == m.was.inputs@.len(),
+        m.now.filters@[i]@.len() <= g < m.last.filters@[i]@.len(),
+        zeros_put(l, ctx.query, m.now, m.last),
+        keys_said(l, ctx.query),
+        l.placeholders == m.mid.placeholders,
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx),
+        all_given(ctx, p),
+        p.contains_key(var_of(m, i)),
+        is_choice(ctx, p),
+        one_value(ctx, p, zero_name(m.last.filters@[i]@[g])),
+    ensures
+        zero_hold(m, ctx, i, var_of(m, i), g, p[var_of(m, i)]) == !zero_held(
+            member_of(ctx, p).held,
+            zero_name(m.last.filters@[i]@[g]),
+        ),
+{
+    broadcast use vstd::std_specs::vec::axiom_spec_len;
+
+    let (cols, v) = (cols_of(m, i), var_of(m, i));
+    let query = ctx.query;
+    let y = zero_name(m.last.filters@[i]@[g]);
+    assert(m.now.filters@.len() == m.now.filters.len());
+    lemma_filter_names(l, query, m.now, m.last, i, g);
+    let found = l.placeholders.at(y)->Some_0;
+    lemma_zero_column(m, ctx, i, f, y, found);
+    let c0 = choose|c: int| 0 <= c < cols.len() && #[trigger] defines(query, cols[c], y);
+    assert(!names_field(query, y));
+    assert(in_match(query, y));
+    assert forall|k: int| 0 <= k < cols.len() implies defined(line_at(query, #[trigger] cols[k]))
+        is Some && is_line(query, cols[k]) && path_of(query, cols[k]).of@ == v by {
+        lemma_col_named(m, ctx, i, f, k);
+        let wrote = m.by.bound[i];
+        assert(super::sorting::just_those(
+            wrote,
+            m.steps.len() as int,
+            super::marked::column_on(m.steps, i),
+        ));
+        assert(super::marked::column_on(m.steps, i)(wrote[k]));
+        lemma_step_line(m, query, wrote[k]);
+    }
+    lemma_zero_meant(ctx, p, v, y, cols, c0);
 }
 
 /// The type of a path does not depend on the choice of events.

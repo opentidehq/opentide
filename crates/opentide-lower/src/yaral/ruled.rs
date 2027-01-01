@@ -94,12 +94,12 @@ use super::match_held::{is_valued, lemma_joined_from, lemma_valued, lists_names}
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
-use super::meaning::stages::events::{Ctx as Pages, Member, Picks, joined};
+use super::meaning::stages::events::{Bound, Ctx as Pages, Member, Picks, joined, source_of};
 use super::meaning::stages::groups::{Group, Span, keeps, spans, spans_of, window_of};
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{options_of, row_of_member};
 use super::ordinary::{
-    Made as Lines, inputs_right, lines_ready, made_right, ordinary_lines, paned_else, rows_fit,
+    Made as Lines, inputs_right, joins_all, lines_ready, var_of, made_right, ordinary_lines, paned_else, rows_fit,
     zeros_right,
 };
 use super::own_ends::{lemma_joined_ends, lemma_lone_ends};
@@ -120,7 +120,7 @@ use super::started::{
     asks_each, is_new, joins_some, lemma_groups, lemma_named_apart, names_apart, names_plain,
     starts_plainly,
 };
-use super::stood::{all_given, plain_lines, plain_query};
+use super::stood::{all_given, keeps_case, plain_lines, plain_query};
 use super::tail::After;
 use super::tied::{
     are_chained, are_named, are_tied, fed_with, feds_made, lemma_feds_made, lemma_query_made,
@@ -130,7 +130,8 @@ use super::whole::{
     Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, reads_time, says_values,
 };
 use super::windowed::any_row;
-use super::zero::zeros_listed;
+use super::zero::{zero_name, zeros_listed};
+use super::zeroed::{lemma_zeros_right, zero_hold, zeros_plain, zeros_typed};
 use crate::form::{Aggregate, Term};
 use crate::made::says_plan;
 use crate::told::rows::within;
@@ -139,18 +140,21 @@ use opentide_core::ByteSpan;
 verus! {
 
 /// What the joins are given of the world: `given` says the source, the rows and the place of each
-/// input, `panes` the window of each, and `zeros` the placeholder of each filter of a zero
-/// value. The columns and the filters of an input are those that the lowering wrote
+/// input, and `panes` the window of each. The columns and the filters of an input are those that the lowering wrote
 /// (`tied::fed_with`).
 pub(super) ghost struct Given {
     pub s: Scope,
     pub x: Said,
     pub lie: Lie,
     pub given: Seq<Fed>,
-    pub zeros: spec_fn(int, int) -> Text,
     pub panes: Seq<Option<Lie>>,
     /// An input whose window is that of the group.
     pub k: int,
+}
+
+/// The placeholder of each filter of a zero value: that whose column its test reads.
+pub(super) open spec fn zeros_of(lines: Lines, chain: Chained) -> spec_fn(int, int) -> Text {
+    |a: int, g: int| zero_name(lines.last.filters@[chain[a].0 as int]@[g])
 }
 
 /// Whether that is what the source gives for the joins of a query, or for its one input.
@@ -233,7 +237,6 @@ pub(super) open spec fn lines_fed(
     let feds = feds_made(lines, ctx, join, f.given);
     &&& f.given.len() == join.chain.len()
     &&& forall|a: int| 0 <= a < feds.len() ==> has_values(#[trigger] feds[a])
-    &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& inputs_stored(lines, join.l, ctx, keep, join.chain, vars, feds)
 }
 
@@ -279,7 +282,6 @@ pub(super) open spec fn is_fed_joined(
     let feds = feds_made(lines, ctx, join, f.given);
     &&& f.given.len() == join.chain.len()
     &&& forall|a: int| 0 <= a < feds.len() ==> has_values(#[trigger] feds[a])
-    &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& forall|sp: Span, q: Picks|
         #![trigger spans_of(ctx, asked).contains(sp), all_given(ctx, q)]
         spans_of(ctx, asked).contains(sp) && all_picks(
@@ -704,6 +706,95 @@ proof fn lemma_all_joined(ctx: Pages, lines: Lines, join: Joining, given: Seq<Fe
     lemma_feds_made(ctx, lines, join, given);
 }
 
+/// The filters of the zero values of `match` say what they should.
+#[verifier::spinoff_prover]
+proof fn lemma_zeros_told(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    ctx: Pages,
+    keep: spec_fn(Text, Source) -> bool,
+    lines: Lines,
+    join: Joining,
+    given: Seq<Fed>,
+)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        plain_query(ctx),
+        given.len() == join.chain.len(),
+        vars_of(join.links).to_set() == variables(ctx.query).to_set(),
+        joins_all(
+            lines,
+            ctx,
+            join.l,
+            join.chain,
+            vars_of(join.links),
+            feds_made(lines, ctx, join, given),
+        ),
+        inputs_stored(
+            lines,
+            join.l,
+            ctx,
+            keep,
+            join.chain,
+            vars_of(join.links),
+            feds_made(lines, ctx, join, given),
+        ),
+        inputs_right(
+            lines,
+            ctx,
+            keep,
+            join.chain,
+            vars_of(join.links),
+            feds_made(lines, ctx, join, given),
+        ),
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx) && zeros_listed(
+            made.last,
+            ctx.query,
+        ),
+    ensures
+        zeros_right(
+            lines,
+            ctx,
+            join.chain,
+            vars_of(join.links),
+            feds_made(lines, ctx, join, given),
+            zeros_of(lines, join.chain),
+        ),
+{
+    let vars = vars_of(join.links);
+    let feds = feds_made(lines, ctx, join, given);
+    let zeros = zeros_of(lines, join.chain);
+    assert(plain_lines(ctx.query) && keeps_case(ctx)) by {
+        reveal(plain_query);
+    }
+    assert forall|a: int| 0 <= a < join.chain.len() implies super::fits::comes_from(
+        lines.was.inputs@[join.chain[a].0 as int].source,
+        source_of(ctx, #[trigger] vars[a]),
+    ) by {
+        let i = join.chain[a].0 as int;
+        assert(source_stored(join.l, i, ctx, keep, vars[a], feds[a]));
+        assert(join.l.inputs@[i].source == lines.was.inputs@[i].source);
+    }
+    assert forall|a: int, g: int, b: Bound|
+        0 <= a < join.chain.len() && lines.now.filters@[join.chain[a].0 as int]@.len()
+            <= g implies #[trigger] (feds[a].hold)(g, b) == zero_hold(
+        lines,
+        ctx,
+        join.chain[a].0 as int,
+        vars[a],
+        g,
+        b,
+    ) by {
+        assert(feds[a] == fed_with(lines, join.l, ctx, join.chain[a].0 as int, given[a]));
+        assert(vars[a] == var_of(lines, join.chain[a].0 as int));
+    }
+    assert(join.l.placeholders == lines.mid.placeholders);
+    assert(made.last.placeholders == join.l.placeholders);
+    lemma_zeros_right(lines, ctx, made.last, join.l, keep, join.chain, vars, feds, zeros);
+}
+
 /// The one input has the columns and filters of its lines.
 #[verifier::spinoff_prover]
 proof fn lemma_lone_joined(
@@ -724,6 +815,11 @@ proof fn lemma_lone_joined(
         lists_plain(ctx.query),
         join.links.len() == 1,
         lines_fed(f, ctx, keep, lines, join),
+        plain_query(ctx),
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx) && zeros_listed(
+            made.last,
+            ctx.query,
+        ),
     ensures
         lone_lines(
             lines,
@@ -733,7 +829,7 @@ proof fn lemma_lone_joined(
             ctx,
             keep,
             feds_made(lines, ctx, join, f.given),
-            f.zeros,
+            zeros_of(lines, join.chain),
         ),
         of.from == join.links[0].plan,
 {
@@ -751,6 +847,7 @@ proof fn lemma_lone_joined(
     );
     lemma_all_placed(ctx, lines, join, f.given);
     lemma_feds_made(ctx, lines, join, f.given);
+    lemma_zeros_told(of, made, steps, parts, ctx, keep, lines, join, f.given);
 }
 
 /// So what `yaral::entire` asks of the joins holds of them.
@@ -779,6 +876,11 @@ proof fn lemma_joins_fed(
         super::joins::pivot_of(window.kind) is None,
         is_fed_joined(f, ctx, w, asked, window, lines, join),
         1 < join.links.len(),
+        plain_query(ctx),
+        match_by(ctx.query).len() > 0 ==> zeros_plain(ctx) && zeros_typed(ctx) && zeros_listed(
+            made.last,
+            ctx.query,
+        ),
     ensures
         joins_right(
             lines,
@@ -793,7 +895,7 @@ proof fn lemma_joins_fed(
             f.lie,
             join.links,
             feds_made(lines, ctx, join, f.given),
-            f.zeros,
+            zeros_of(lines, join.chain),
             f.panes,
         ),
         0 <= f.k < join.links.len() && f.panes[f.k] is Some,
@@ -810,6 +912,7 @@ proof fn lemma_joins_fed(
         feds_made(lines, ctx, join, f.given),
     );
     lemma_all_joined(ctx, lines, join, f.given);
+    lemma_zeros_told(of, made, steps, parts, ctx, any_row(), lines, join, f.given);
 }
 
 /// Where nothing stands over the rows, they are those of the plan that is returned.
@@ -889,6 +992,8 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& names_plain(ctx.query)
     &&& lists_plain(ctx.query)
     &&& names_apart(ctx.query)
+    &&& zeros_plain(ctx)
+    &&& zeros_typed(ctx)
     &&& match_by(ctx.query).len() > 0
     &&& match_by(ctx.query)[0].is is Variable
     &&& are_lines(made.first, ctx.query.outcome@, true)
@@ -940,6 +1045,9 @@ proof fn lemma_asked_lines<'a, 's, 'p>(
         names_plain(ctx.query),
         window_of(ctx.query) == Some(asked),
         match_by(ctx.query).len() > 0,
+        zeros_plain(ctx),
+        zeros_typed(ctx),
+        zeros_listed(made.last, ctx.query),
         spans_of(ctx, asked).len() > 0,
         w.env == ctx.base.env,
         !(asked.kind is After) && !(asked.kind is Before),
@@ -1243,7 +1351,6 @@ proof fn lemma_joined_row_ends(
         has_bounds(last, join.chain[k].0 as int, window.kind, window.seconds as int, w, here, sp),
 {
     hide(inputs_stored);
-    hide(zeros_right);
     hide(all_told);
     hide(has_values);
     hide(all_given);
@@ -1348,7 +1455,6 @@ proof fn lemma_window_given(
 {
     hide(inputs_stored);
     hide(lines_fed);
-    hide(zeros_right);
     hide(all_told);
     hide(has_values);
     hide(all_given);
@@ -1426,7 +1532,6 @@ proof fn lemma_told_apart(
         join.l.inputs@.len() > 1,
 {
     hide(inputs_stored);
-    hide(zeros_right);
     hide(paned_else);
     hide(all_given);
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
@@ -1870,7 +1975,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
             asked,
             f.lie,
             feds,
-            f.zeros,
+            zeros_of(lines, join.chain),
             values,
             good,
             p,
@@ -1903,7 +2008,7 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         f.lie,
         join.links,
         feds,
-        f.zeros,
+        zeros_of(lines, join.chain),
         f.panes,
         f.k,
         values,
@@ -2115,6 +2220,8 @@ proof fn lemma_joins_fed_all(
         made.window is None,
         is_fed_all(f, ctx, w, at, of, steps, lines, join),
         1 < join.links.len(),
+        plain_query(ctx),
+        match_by(ctx.query).len() == 0,
     ensures
         joins_all_right(
             lines,
@@ -2126,7 +2233,7 @@ proof fn lemma_joins_fed_all(
             ctx,
             join.links,
             feds_made(lines, ctx, join, f.given),
-            f.zeros,
+            zeros_of(lines, join.chain),
         ),
 {
     reveal(is_fed_all);
@@ -2142,6 +2249,7 @@ proof fn lemma_joins_fed_all(
         feds_made(lines, ctx, join, f.given),
     );
     lemma_all_joined(ctx, lines, join, f.given);
+    lemma_zeros_told(of, made, steps, parts, ctx, keeps(ctx, None), lines, join, f.given);
 }
 
 /// Whether however the code joined the events of a query without `match`, the source gives the joins
@@ -2183,6 +2291,7 @@ pub(super) open spec fn is_asked_all<'a, 's, 'p>(
     &&& plain_query(ctx)
     &&& ordinary_lines(ctx.query)
     &&& window_of(ctx.query) is None
+    &&& match_by(ctx.query).len() == 0
     &&& in_turn(ctx.query.outcome@, 0)
     &&& are_lines(made.first, ctx.query.outcome@, false)
     &&& lines_covered(ctx.query.condition@)
@@ -2224,6 +2333,7 @@ proof fn lemma_all_lines<'a, 's, 'p>(
         ordinary_lines(ctx.query),
         names_plain(ctx.query),
         window_of(ctx.query) is None,
+        match_by(ctx.query).len() == 0,
         in_turn(ctx.query.outcome@, 0),
         all_alone(ctx),
         !made.grouped,
@@ -2419,6 +2529,7 @@ proof fn lemma_lone_detections<'a, 's, 'p>(
         joins_some(ctx.query),
         lists_plain(ctx.query),
         window_of(ctx.query) is None,
+        match_by(ctx.query).len() == 0,
         in_turn(ctx.query.outcome@, 0),
         all_alone(ctx),
         !made.grouped,
@@ -2458,7 +2569,7 @@ proof fn lemma_lone_detections<'a, 's, 'p>(
         vars_of(join.links),
         f.s,
         feds,
-        f.zeros,
+        zeros_of(lines, join.chain),
         at,
     )
 }
@@ -2488,6 +2599,7 @@ proof fn lemma_joined_detections<'a, 's, 'p>(
         joins_some(ctx.query),
         lists_plain(ctx.query),
         window_of(ctx.query) is None,
+        match_by(ctx.query).len() == 0,
         in_turn(ctx.query.outcome@, 0),
         all_alone(ctx),
         !made.grouped,
@@ -2528,7 +2640,7 @@ proof fn lemma_joined_detections<'a, 's, 'p>(
         f.x,
         join.links,
         feds,
-        f.zeros,
+        zeros_of(lines, join.chain),
         at,
     )
 }
