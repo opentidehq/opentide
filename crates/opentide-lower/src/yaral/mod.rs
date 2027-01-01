@@ -12,6 +12,8 @@
 
 #[cfg(verus_keep_ghost)]
 mod above;
+#[cfg(verus_keep_ghost)]
+mod aboved;
 mod absent;
 #[cfg(verus_keep_ghost)]
 mod absent_all;
