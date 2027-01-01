@@ -35,8 +35,9 @@
 //! which is proved, that the lowering is a new one ([`is_new`]), that no thing of `match` is one
 //! for which the joined rows are tested (`whole::says_values`), that of the query and of its events
 //! `zeroed::zeros_plain` and `zeros_typed` hold, by which the filters of the zero values are the
-//! right ones (`zeroed::lemma_zeros_right`), and that the columns of the placeholders have a value on each row
-//! (`handing::has_values`). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
+//! right ones (`zeroed::lemma_zeros_right`), that no column of an input has a name that the lowering
+//! gives one of its own (`aboved::own_columns`), and that the columns of the placeholders have a
+//! value on each row (`handing::has_values`). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
 //! how large it is, the types of the fields, and that the end of each window is a time that fits
 //! ([`ends_fit`]).
 //!
@@ -384,7 +385,7 @@ spec fn groups_all(
 }
 
 /// Whether each joined row reads what `match` asks of its events (`row_keys::reads_match`): of
-/// several inputs from what `aboved::rows_read` asks (`aboved::lemma_joined_read`), of one it is
+/// several inputs from what `aboved::rows_read` asks (`aboved::lemma_joined_matches`), of one it is
 /// asked as it is. And whether the
 /// aggregates read what the pages read of the events (`row_keys::totals_read`). That the keys do is
 /// then proved (`entire::group_reads`, [`lemma_by_keys`]).

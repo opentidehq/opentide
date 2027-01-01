@@ -145,7 +145,8 @@ pub(super) open spec fn drops_last(j: formal::Json) -> bool {
 /// of the events (`joins::is_source_of`) is not one that `assembled` holds of.
 ///
 /// Not all of it is of the source: it asks `fits::comes_from` (in `fed::source_stored`), that the
-/// lowering took the source that the meaning gives a variable, and `ordinary::lines_ready` (in
+/// lowering took the source that the meaning gives a variable, `aboved::own_columns`, that no column
+/// of an input has a name that the lowering gives one of its own, and `ordinary::lines_ready` (in
 /// `ruled::inputs_stored`), which is of what the lowering reads of the lines. `ordinary::lemma_lines_ready` proves that for
 /// lines that compare a plain field with a literal (no `nocase`, no key), and `or` and `not` of
 /// such; for the other kinds of line it is assumed.
