@@ -38,10 +38,10 @@ use super::super::kind::Kind;
 use super::super::meaning::{self, column_of, steady};
 use super::super::place;
 use super::meaning::rows::{
-    column_names, filtered, is_window, made_in, one_step, rank_value, reads_window, set_in,
-    set_names, stepped, widened,
+    column_names, filtered, is_window, made_in, null_place, one_step, rank_value, reads_window,
+    set_in, set_names, stepped, widened,
 };
-use super::meaning::{Flow, Hunted, Row, a_table, boxed, cell, does, is_box, on, second, seen};
+use super::meaning::{Flow, Hunted, Row, a_table, boxed, cell, does, is_box, on, seen};
 use super::{Keys, Known, Making};
 use crate::form::{Order, Predicate, Term, Value as _};
 use crate::made::nodes::{lemma_ref_says, says_order};
@@ -94,13 +94,19 @@ pub(in crate::s1ql) open spec fn knows(of: Known) -> Knows {
 
 /// How each key is ordered: where a `sort` puts a null is open, and a `group` has it first.
 pub open spec fn ways_of(s: Hunted, of: Knows) -> Seq<(Dir, Place)> {
-    let place = if of.sorted && second(s, "null-order"@) {
-        Place::Last
-    } else {
-        Place::First
-    };
     match of.keys {
-        Ordering::By(keys) => Seq::new(keys.len(), |k: int| (keys[k].1, place)),
+        Ordering::By(keys) => Seq::new(
+            keys.len(),
+            |k: int|
+                (
+                    keys[k].1,
+                    if of.sorted {
+                        null_place(s, keys[k].1)
+                    } else {
+                        Place::First
+                    },
+                ),
+        ),
         Ordering::Grouped(keys) => Seq::new(keys.len(), |k: int| (Dir::Asc, Place::First)),
     }
 }
