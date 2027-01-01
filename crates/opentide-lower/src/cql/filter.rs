@@ -68,7 +68,7 @@ use super::meaning::captures::{
     compared_groups, field_groups, free_groups, groups_in, named_groups,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::numbers::double;
+use super::meaning::numbers::{double, no_bool};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, compared, counted, equals, field, found, free, holds, needed_number, open_name, ordered,
@@ -206,7 +206,7 @@ impl Lowerer<'_> {
             Sign::Eq | Sign::Ne => self.equality(read, numeric, value, negated, (at, value_at)),
             Sign::Like => self.like(read, value, value_at),
             Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
-                self.order_written(read, sign, value, value_at)
+                self.order_written(read, numeric, sign, value, value_at)
             }
         };
         proof_decl! { let ghost made = test; }
@@ -231,7 +231,8 @@ impl Lowerer<'_> {
             get(r.formal(), "from"@) is None,
             forall|q: Asked, w: World, s: Scope, v: Value|
                 #![trigger q.env, worth(w, read, s, v)]
-                q.env == w.env && worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, equals(q, v, value@, numeric) != negated),
+                q.env == w.env && worth(w, read, s, v) && one_string(v) && (numeric ==> !(v is Bool))
+                    ==> true_when(w, r, s, equals(q, v, value@, numeric) != negated),
     )]
     fn equality(
         &self,
@@ -425,7 +426,7 @@ impl Lowerer<'_> {
         cols: &Columns,
         at: ByteSpan,
     ) -> Predicate {
-        let read = self.read(name, cols, at).0;
+        let read = self.countable(name, cols, at, at);
         let bound = self.needed_bound(parameter, cols, at);
         proof_decl! { let ghost (tested_term, given) = (read, bound); }
         let test = self.order(read, sign, bound);
@@ -437,10 +438,12 @@ impl Lowerer<'_> {
                 lemma_seen(self.place(*cols), q, w, s);
                 lemma_field_seen(self.place(*cols), q, w, s, name@);
                 let v = field(q, name@);
-                assert(worth(w, tested_term, s, v));
-                let u = choose|u: Value| #[trigger] worth(w, given, s, u) && one_string(u)
+                let x = no_bool(v);
+                super::expr::lemma_no_bool(v);
+                assert(worth(w, tested_term, s, x));
+                let u = choose|u: Value| #[trigger] worth(w, given, s, u) && one_string(u) && !(u is Bool)
                     && counted(u) == counted(needed_number(q, *parameter));
-                assert(ordered(sign, v, u) == ordered(sign, v, needed_number(q, *parameter)));
+                assert(ordered(sign, x, u) == ordered(sign, v, needed_number(q, *parameter)));
                 lemma_as_dressed(w, r, made, s, ordered(sign, v, needed_number(q, *parameter)) == Value::Bool(true));
             }
         }
@@ -451,7 +454,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
-                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u) && !(u is Bool)
                     && counted(u) == counted(needed_number(q, *parameter))
                     && double(u) == double(needed_number(q, *parameter)),
     )]
@@ -464,6 +467,8 @@ impl Lowerer<'_> {
         let made = Term::any(&self.unknown("parameter_value"));
         proof_decl! { let ghost asked = made; }
         let open = term(&self.s, made, at);
+        proof_decl! { let ghost opened = open; }
+        let open = self.no_bool(open, at);
         proof_decl! { let ghost left = open; }
         match &parameter.default {
             Some(default) if writes_number(characters(default.as_str()).as_slice()) => {
@@ -474,15 +479,17 @@ impl Lowerer<'_> {
                 let r = self.either_term("parameter_default", stated, open, cols, at);
                 proof! {
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                        implies exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                        implies exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u) && !(u is Bool)
                             && counted(u) == counted(needed_number(q, *parameter))
                                 && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
-                        lemma_open_number(w, asked, left, s, open_name("parameter_value"@));
+                        lemma_open_number(w, asked, opened, s, open_name("parameter_value"@));
                         lemma_written(default@);
                         super::expr::lemma_double_of(default@);
                         reveal_strlit("*");
-                        let x = (w.env.opened)(open_name("parameter_value"@)).value;
+                        let x = no_bool((w.env.opened)(open_name("parameter_value"@)).value);
+                        super::expr::lemma_no_bool((w.env.opened)(open_name("parameter_value"@)).value);
+                        assert(worth(w, left, s, x));
                         if other(q, "parameter_default"@) {
                             assert(!is_number("*"@));
                             assert(worth(w, r, s, x));
@@ -499,14 +506,15 @@ impl Lowerer<'_> {
             _ => {
                 proof! {
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                        implies exists|u: Value| #[trigger] worth(w, open, s, u) && one_string(u)
+                        implies exists|u: Value| #[trigger] worth(w, open, s, u) && one_string(u) && !(u is Bool)
                             && counted(u) == counted(needed_number(q, *parameter))
                                 && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
-                        lemma_open_number(w, asked, open, s, open_name("parameter_value"@));
+                        lemma_open_number(w, asked, opened, s, open_name("parameter_value"@));
+                        super::expr::lemma_no_bool((w.env.opened)(open_name("parameter_value"@)).value);
                         reveal_strlit("*");
                         assert(!is_number("*"@));
-                        assert(worth(w, open, s, (w.env.opened)(open_name("parameter_value"@)).value));
+                        assert(worth(w, open, s, no_bool((w.env.opened)(open_name("parameter_value"@)).value)));
                     }
                 }
                 open
