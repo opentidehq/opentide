@@ -632,6 +632,35 @@ pub open spec fn sifted(rows: Table, said: Seq<Fate<Truth>>) -> Fate<Table>
     }
 }
 
+/// Where the predicate of each row says whether a test keeps it, the rows that are left are
+/// those that the test keeps.
+pub proof fn lemma_sifted_filter(
+    rows: Table,
+    said: Seq<Fate<Truth>>,
+    keeps: spec_fn(opentide_semantics::env::Tuple) -> bool,
+)
+    requires
+        said.len() == rows.len(),
+        forall|k: int| 0 <= k < rows.len() ==> settled(keeps(#[trigger] rows[k]))(said[k]),
+    ensures
+        sifted(rows, said) == Ok::<Table, Stop>(rows.filter(keeps)),
+    decreases rows.len(),
+{
+    reveal(Seq::filter);
+    if rows.len() > 0 {
+        let (rest, before) = (rows.drop_last(), said.drop_last());
+        assert forall|k: int| 0 <= k < rest.len() implies settled(keeps(#[trigger] rest[k]))(
+            before[k],
+        ) by {
+            assert(rest[k] == rows[k]);
+        }
+        lemma_sifted_filter(rest, before, keeps);
+        assert(settled(keeps(rows[rows.len() - 1]))(said[rows.len() - 1]));
+    } else {
+        assert(rows.filter(keeps) =~= Seq::empty());
+    }
+}
+
 /// Whether the predicate of each row comes to what it may for that row.
 pub open spec fn said_of(rows: Table, may: spec_fn(Record) -> May, said: Seq<Fate<Truth>>) -> bool {
     &&& said.len() == rows.len()
