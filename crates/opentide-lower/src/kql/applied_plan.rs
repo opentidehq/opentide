@@ -103,7 +103,7 @@ pub(in crate::kql) open spec fn is_applied_column(
 }
 
 /// Whether the proof covers this expansion of a table: one unnamed `dynamic` column, whose
-/// rows hold null or a list that is not of one element, and nothing is called as the column
+/// rows hold what [`lists_or_null`] takes, and nothing is called as the column
 /// that the lowering sets it in.
 pub(in crate::kql) open spec fn covers_applied_list(q: Asked, t: Tabled, x: Expand) -> bool {
     &&& x.lists@.len() == 1 && x.lists@[0].0.gives is Unnamed && x.lists@[0].1 is None
