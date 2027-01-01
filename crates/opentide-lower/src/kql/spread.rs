@@ -36,7 +36,7 @@ use super::limited::{asks_before, lemma_limit_tells};
 use super::meaning::tables::expanded::{
     as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
     expanded_row, expands, expansion, list_name, list_values, listed_columns, listed_row,
-    longest as longest_meant, rows_expanded, typed_element, typed_somewhere, well_listed,
+    longest as longest_meant, placed, rows_expanded, typed_element, typed_somewhere, well_listed,
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::shapes::shape_step;
@@ -157,7 +157,8 @@ pub(in crate::kql) open spec fn no_list_of_one(x: Expand, row: Record) -> bool {
 }
 
 /// Whether the names that the stage gives are ones that a module has as they are, and the
-/// number has one of its own.
+/// number's is no column's and no list's. Of the number's name that is always so of the expand
+/// that the meaning and the lowering place ([`super::placed`]), whatever the query writes.
 pub(in crate::kql) open spec fn names_well(t: Tabled, x: Expand) -> bool {
     &&& forall|k: int|
         0 <= k < x.lists@.len() ==> doubled(name_of((#[trigger] x.lists@[k]).0)) == name_of(
@@ -241,6 +242,24 @@ pub(in crate::kql) open spec fn spread_columns(
             name_of(x.lists@[k - 1].0),
             asked_as(x.lists@[k - 1].1),
         )
+    }
+}
+
+/// They are the same whatever else the expand says.
+pub(in crate::kql) proof fn lemma_spread_columns_alone(
+    columns: Seq<(Text, Type)>,
+    x: Expand,
+    y: Expand,
+    k: nat,
+)
+    requires
+        x.lists == y.lists,
+    ensures
+        spread_columns(columns, x, k) == spread_columns(columns, y, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_spread_columns_alone(columns, x, y, (k - 1) as nat);
     }
 }
 
@@ -649,7 +668,7 @@ proof fn lemma_held_comes(q: Asked, t: Tabled, row: Record, e: Expr)
 }
 
 /// The columns are those of the meaning.
-proof fn lemma_columns(t: Tabled, x: Expand, k: nat)
+pub(in crate::kql) proof fn lemma_columns(t: Tabled, x: Expand, k: nat)
     requires
         k <= x.lists@.len(),
         are_lists(t.columns, x),
@@ -1130,6 +1149,8 @@ pub(in crate::kql) proof fn lemma_same_expand(
         }),
 {
     lemma_same_listed(was, before, x, x.lists@.len());
+    assert(placed(was, x) == placed(before, x));
+    lemma_same_listed(was, before, placed(before, x), x.lists@.len());
 }
 
 // ------------------------------------------------------------------ all rows
@@ -1805,6 +1826,7 @@ pub(in crate::kql) proof fn lemma_expands(
 )
     requires
         expand_of(s) is Some,
+        placed(t, expand_of(s)->0) == expand_of(s)->0,
         list_values(q, t, s, row, vs),
         expansion(q, t, expand_of(s)->0, row, vs, cs, g),
     ensures
@@ -1841,6 +1863,7 @@ proof fn lemma_lists_come(q: Asked, t: Tabled, s: Stage, x: Expand, row: Record)
 proof fn lemma_is(q: Asked, t: Tabled, s: Stage, x: Expand)
     requires
         s.is matches Does::Expand(of) && of == x,
+        placed(t, x) == x,
         covers_expand(q, t, x),
     ensures
         well_listed(t, x),
@@ -1872,6 +1895,7 @@ proof fn lemma_held_meant(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
+        placed(t, x) == x,
         covers_expand(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         gives(r, named, q, held_table(q, t, x)),
@@ -2015,6 +2039,7 @@ proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
 pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expand, s: Stage)
     requires
         s.is matches Does::Expand(of) && of == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x) == x,
         are_lists(known(from.columns@), x),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_spread(
             from,
@@ -2036,6 +2061,7 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
         t,
         after_stage(q, t, s),
     ) by {
+        assert(placed(t, x) == x);
         let u = expanded(q, t, s);
         if super::computed::covers_computed(q, t, x) {
             super::computed_plan::lemma_not_columns(t.columns, x);

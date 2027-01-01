@@ -683,7 +683,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         },
         Does::Expand(x) => if super::expanded::well_listed(before, x) {
             Tabled {
-                columns: super::expanded::expanded_columns(before, x, x.lists@.len()),
+                columns: super::expanded::expanded_columns(
+                    before,
+                    super::expanded::placed(before, x),
+                    x.lists@.len(),
+                ),
                 ..before
             }
         } else {

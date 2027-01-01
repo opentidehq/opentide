@@ -620,3 +620,47 @@ fn a_limit_of_an_expand_leaves_no_number_behind() {
     let all = module("T | mv-expand a");
     assert!(!all.contains("index::1"), "{all}");
 }
+
+/// The number of each element goes under the name that the query writes, and where a column or a
+/// list has that name, under the first of it with a number after it that is free: of `mv-expand`
+/// by its columns' names, of computed lists, with a limit, and of `mv-apply`, row by row and as
+/// a pipeline of its own.
+#[test]
+fn the_number_of_an_expand_takes_a_name_that_is_free() {
+    for (query, index) in [
+        ("T | mv-expand with_itemindex=a a", "a1"),
+        ("T | mv-expand with_itemindex=a a1=a, a", "a2"),
+        (
+            "T | mv-expand with_itemindex=k p = split(s, \",\"), k = split(s, \" \")",
+            "k1",
+        ),
+        (
+            "SigninLogs | mv-expand with_itemindex=AppId ConditionalAccessPolicies",
+            "AppId1",
+        ),
+        (
+            "SigninLogs | mv-expand with_itemindex=AppId ConditionalAccessPolicies limit 2",
+            "AppId1",
+        ),
+        (
+            "SigninLogs | mv-apply with_itemindex=AppId ConditionalAccessPolicies on (project AppId1)",
+            "AppId1",
+        ),
+        (
+            "SigninLogs | mv-apply with_itemindex=AppId ConditionalAccessPolicies on (summarize n = max(AppId))",
+            "AppId1",
+        ),
+        // A name in another case is not taken.
+        (
+            "SigninLogs | mv-expand with_itemindex=appid ConditionalAccessPolicies",
+            "appid",
+        ),
+        ("T | mv-expand with_itemindex=i a", "i"),
+    ] {
+        let made = module(query);
+        assert!(
+            made.contains(&format!("\"index\":\"{index}\"")),
+            "{query}: {made}"
+        );
+    }
+}

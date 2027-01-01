@@ -22,7 +22,7 @@ use super::frame::covered;
 use super::meaning::tables::expanded::{
     as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
     expanded_row, expands, expansion, list_name, list_values, listed_columns, listed_row, longest,
-    rows_expanded, typed_element, typed_somewhere, well_listed,
+    placed, rows_expanded, typed_element, typed_somewhere, well_listed,
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::{after, count_of, on_row};
@@ -697,6 +697,7 @@ proof fn lemma_one_computed(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x) == x,
         beside_it(q, t, x, y),
         in_order(row),
         holds_none(x, row),
@@ -833,6 +834,7 @@ proof fn lemma_so_expands(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x) == x,
         are_computed(t.columns, x),
         lists_come(q, t, x, row, vs),
         expansion(q, t, x, row, vs, cs, g),
@@ -861,6 +863,7 @@ proof fn lemma_some_outcome(
 ) -> (g: Fate<Seq<Record>>)
     requires
         s.is == Does::Expand(x),
+        placed(t, x) == x,
         are_computed(t.columns, x),
         casts_go(q, t, x),
         values_covered(q, t, x, row),
@@ -1191,6 +1194,7 @@ pub(in crate::kql) proof fn lemma_computed(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -1356,6 +1360,7 @@ pub(in crate::kql) proof fn lemma_computed_fits(
 )
     requires
         s.is == Does::Expand(x),
+        placed(t, x) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),

@@ -4,7 +4,7 @@
 
 use super::columns::{list_of, reads_all};
 use super::field_of;
-use super::lists::element_as;
+use super::lists::{element_as, number_name};
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::kql::convert::{elements_of, is_exact, whole_list, whole_of};
 use crate::kql::scalar::Row;
@@ -24,7 +24,8 @@ impl Kql<'_> {
     }
 
     /// A row for each element of some columns, for the stage of this name, and the
-    /// names that the elements have; or a box for the stage, and no names.
+    /// names that the elements and their number have; or a box for the stage, and no
+    /// names.
     pub(super) fn elements(
         &mut self,
         table: Table,
@@ -95,11 +96,14 @@ impl Kql<'_> {
             copies.forget(name);
         }
         table.copies = copies;
-        let place = index
+        // The columns have the lists by now, as the number's name asks.
+        let number = number_name(&table.columns, &expand, index.as_ref());
+        let place = number
             .clone()
             .or_else(|| most.map(|_| "index::1".to_owned()));
-        if let Some(index) = &index {
-            table.set(index, Type::Long);
+        if let Some(number) = number {
+            table.set(&number, Type::Long);
+            names.push(number);
         } else if let Some(hidden) = &place {
             gone.push(hidden.clone());
         }
@@ -143,7 +147,6 @@ impl Kql<'_> {
         // The columns that the pipeline makes. A `project` leaves them out, and
         // then the row's own column of the name is there again.
         let mut own: Vec<Option<&str>> = Vec::new();
-        own.extend(of.index.as_deref().map(Some));
         let mut projected = false;
         for stage in stages {
             match &stage.is {
@@ -165,7 +168,10 @@ impl Kql<'_> {
                     let is_new = |name: Option<&str>| {
                         name.is_some_and(|name| !table.open && table.find(name).is_none())
                     };
-                    if !own.iter().copied().all(is_new) {
+                    // The number's name is one that no column of the table has
+                    // ([`number_name`]), but a table may have others.
+                    let number_hides = of.index.is_some() && table.open;
+                    if number_hides || !own.iter().copied().all(is_new) {
                         return false;
                     }
                 }
@@ -195,7 +201,6 @@ impl Kql<'_> {
     ) -> Table {
         let (mut table, names) = self.elements(table, of, "mv-apply", at);
         let Some(mut own) = names else { return table };
-        own.extend(of.index.clone());
         table.plan = table.plan.at(self.s.place(at), self.s.via());
         for stage in stages {
             let at = self.s.place(stage.at);
@@ -296,16 +301,19 @@ impl Kql<'_> {
                 rows.set(name, *to);
             }
         }
-        if let Some(index) = &index {
-            rows.set(index, Type::Long);
+        // Named beside the row's own columns and the lists, so that the pipeline
+        // reads a column whose name the query gives the number under that name.
+        let number = number_name(&table.columns, &expand, index.as_ref());
+        if let Some(number) = &number {
+            rows.set(number, Type::Long);
         }
         if of.limit.is_some() {
             return self.unlowered("mv-apply", at, table, BoxRows::Any);
         }
         let rows = rows.with(|plan| {
             let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
-            let plan = match &index {
-                Some(index) => plan.with("index", index.as_str()),
+            let plan = match &number {
+                Some(number) => plan.with("index", number.as_str()),
                 None => plan,
             };
             if then.is_empty() {

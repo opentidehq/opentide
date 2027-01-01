@@ -41,6 +41,7 @@ use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::number_text;
+use super::meaning::tables::expanded::placed;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
@@ -761,7 +762,11 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
-        Does::Expand(x) => covers_expand(q, t, x) || covers_computed(q, t, x),
+        // Of the expand under the name that its number gets ([`placed`]).
+        Does::Expand(x) => {
+            let y = placed(t, x);
+            covers_expand(q, t, y) || covers_computed(q, t, y)
+        },
         _ => false,
     }
 }

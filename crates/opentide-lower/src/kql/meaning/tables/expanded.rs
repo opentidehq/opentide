@@ -2,6 +2,13 @@
 //! gives one row, an empty list none, a bag one for each key") and the
 //! measured cases.
 //!
+//! The number that `with_itemindex` asks for goes under the name that the query writes, where
+//! no column has it once every list is set. Measured on Kusto, it else goes under the first of
+//! that name with 1, 2, … after it that no column has: of a table `(s, k)`,
+//! `with_itemindex=k x=split(s, ",")` gives `s, k, x, k1`. The column that had the name
+//! stays, and an `mv-apply`'s pipeline reads it under it. Names are case-sensitive, and of a
+//! table whose columns are not all known, the known ones are gone by.
+//!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::super::tree::{Does, Expand, Gives, Item, Stage};
@@ -11,6 +18,8 @@ use super::super::super::types::Type;
 use super::super::values::{by_row, converted, type_name};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, kept_as, loose, value};
+#[cfg(verus_keep_ghost)]
+use super::joined::numbered;
 #[cfg(verus_keep_ghost)]
 use super::named::{fresh, name_by};
 #[cfg(verus_keep_ghost)]
@@ -50,6 +59,34 @@ pub(in crate::kql) open spec fn list_name(t: Tabled, it: Item) -> Option<Text> {
             None => Some(fresh(t.columns)),
         },
         _ => None,
+    }
+}
+
+/// The name of the column of the elements' numbers, over the columns that the table has once
+/// every list is set: the one that the query writes where none of them has it, else the first
+/// of it with 1, 2, … after it that none has, as the names of a `join` go.
+pub(in crate::kql) open spec fn index_name(columns: Seq<(Text, Type)>, index: Text) -> Text {
+    if !has_column(columns, index) {
+        index
+    } else {
+        numbered(columns, index, 1, columns.len() + 1)
+    }
+}
+
+/// A `String` that says this.
+pub(in crate::kql) open spec fn text_named(name: Text) -> String {
+    choose|s: String| s@ == name
+}
+
+/// The expand with its number under the name that the column gets ([`index_name`]): what the
+/// rows and the columns of a stage are said of.
+pub(in crate::kql) open spec fn placed(t: Tabled, x: Expand) -> Expand {
+    match x.index {
+        Some(index) => Expand {
+            index: Some(text_named(index_name(listed_columns(t, x, x.lists@.len()), index@))),
+            ..x
+        },
+        None => x,
     }
 }
 
@@ -302,7 +339,15 @@ pub(in crate::kql) open spec fn expands(
     decreases s, 1nat, 0nat,
 {
     expand_of(s) is Some && exists|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
-        list_values(q, t, s, row, vs) && #[trigger] expansion(q, t, expand_of(s)->0, row, vs, cs, g)
+        list_values(q, t, s, row, vs) && #[trigger] expansion(
+            q,
+            t,
+            placed(t, expand_of(s)->0),
+            row,
+            vs,
+            cs,
+            g,
+        )
 }
 
 /// Whether `g` is what the row with this number expands to.
@@ -334,7 +379,7 @@ pub(in crate::kql) open spec fn expanded(q: Asked, before: Tabled, s: Stage) -> 
         Some(x) => if well_listed(before, x) {
             let documented = then(before.may, expand_rows(q, before, s));
             Tabled {
-                columns: expanded_columns(before, x, x.lists@.len()),
+                columns: expanded_columns(before, placed(before, x), x.lists@.len()),
                 may: if x.as_arrays {
                     // As measured, a module may leave `kind=array` to a box
                     // of the stage.
@@ -381,7 +426,7 @@ pub(in crate::kql) open spec fn stages_of(s: Stage) -> nat {
 /// to.
 pub(in crate::kql) open spec fn sub_table(before: Tabled, x: Expand, rows: Seq<Record>) -> Tabled {
     Tabled {
-        columns: expanded_columns(before, x, x.lists@.len()),
+        columns: expanded_columns(before, placed(before, x), x.lists@.len()),
         may: exactly(Ok(rows)),
         ..before
     }

@@ -97,6 +97,7 @@ mod patterned;
 mod picked;
 #[cfg(verus_keep_ghost)]
 mod printed;
+mod placed;
 #[cfg(verus_keep_ghost)]
 mod projected;
 #[cfg(verus_keep_ghost)]
