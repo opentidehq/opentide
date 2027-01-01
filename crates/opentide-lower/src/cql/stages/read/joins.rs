@@ -43,14 +43,14 @@ use super::super::super::meaning::{DEPTH, Layout, args_of, argument, is_array, r
 #[cfg(verus_keep_ghost)]
 use super::super::joins::{
     Anchor, Correlate, Extra, Include, Link, Lookup, Mode, Node, by_time, file_row, join_limit,
-    join_max, match_most_rows, match_rows, meets_all, per_root, self_join_keys,
+    join_max, match_most_rows, match_rows, per_root, self_join_keys,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Event, Events, aggregates, joins};
 #[cfg(verus_keep_ghost)]
 use super::branches::chain_tried;
 #[cfg(verus_keep_ghost)]
-use super::calls::{call_means, composed, stats_means};
+use super::calls::{call_means, composed, stats_means, then};
 #[cfg(verus_keep_ghost)]
 use super::chain::{reads_chain, searched, step_means};
 #[cfg(verus_keep_ghost)]
@@ -594,8 +594,8 @@ pub open spec fn kept_by(collect: bool) -> Text {
 /// `selfJoinFilter()`; `postfilter`, false; `limit`, 20000, at least 1, and no more
 /// than "GroupMaxLimit … 1,000,000"; and one of `collect` and `select`, the fields that
 /// the embedded `groupBy()` takes with `collect()` or `selectLast()`. With neither, or
-/// both, no page says what it gives. The clauses of `postfilter` are asked of the rows,
-/// whose columns are those behind the stage.
+/// both, no page says what it gives. The clauses of `postfilter` are read from the columns
+/// behind the stage, and are stages over its rows.
 pub open spec fn self_join_says(
     query: Text,
     before: Layout,
@@ -675,8 +675,24 @@ pub open spec fn kept_row(
     }
 }
 
-/// The stage of `selfJoin()` whose clauses are `stages`, and `again` as asked of its
-/// rows.
+/// The embedded `groupBy()` of `selfJoin()`: one row for each key of the events that it is
+/// given, in any order, with what `collect()` or `selectLast()` gives of them.
+pub open spec fn key_rows(fields: Seq<Text>, limit: nat, kept: Seq<Text>, collect: bool) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        exists|read: Events| #[trigger]
+            super::super::in_any_order(before, read) && joins::grouped(
+                read,
+                fields,
+                limit,
+                |events: Events, row: Event| kept_row(rows_asked(g), events, kept, collect, row),
+                after,
+            )
+}
+
+/// The stage of `selfJoin()` whose clauses are `stages`: the events of the keys that meet
+/// every clause, exactly as [`keys_filtered`] takes them, grouped by their keys. With `post`
+/// the rows then pass `again`, the clauses as stages over the columns behind the grouping:
+/// "re-run the and of the where clauses after collating results" (functions-selfjoin).
 pub open spec fn self_joined(
     stages: Seq<Stage>,
     again: Seq<Stage>,
@@ -687,22 +703,15 @@ pub open spec fn self_joined(
     kept: Seq<Text>,
     collect: bool,
 ) -> Stage {
-    |g: Ground, before: Events, after: Events|
-        exists|holds: Seq<spec_fn(Event) -> bool>, checks: Seq<spec_fn(Event) -> bool>|
-            #![trigger decided_all(g, stages, holds), decided_all(g, again, checks)]
-            decided_all(g, stages, holds) && (post ==> decided_all(g, again, checks))
-                && joins::self_join(
-                rows_asked(g),
-                before,
-                fields,
-                holds,
-                pre,
-                post,
-                limit,
-                |events: Events, row: Event| kept_row(rows_asked(g), events, kept, collect, row),
-                |r: Event| meets_all(r, checks),
-                after,
-            )
+    let collated = then(
+        keys_filtered(stages, fields, pre, false),
+        key_rows(fields, limit, kept, collect),
+    );
+    if post {
+        then(collated, piped(again))
+    } else {
+        collated
+    }
 }
 
 // ---- Files and tables
