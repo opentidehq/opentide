@@ -13,6 +13,8 @@ mod groups;
 #[cfg(verus_keep_ghost)]
 mod groups_told;
 #[cfg(verus_keep_ghost)]
+mod lookup_told;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
 mod named_told;
