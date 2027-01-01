@@ -292,6 +292,7 @@ impl Lowering<'_, '_> {
         ensures
             r ==> may_time(*self, input as int),
             events_at(*self, input as int) ==> r,
+            r == is_timed(*self, input as int),
     )]
     pub(super) fn has_time(&self, input: usize) -> bool {
         if input >= self.inputs.len() {
@@ -1909,6 +1910,13 @@ pub(super) open spec fn entity_at(l: Lowering, i: int) -> bool {
 /// Whether an input is events or detections, whose rows have a time.
 pub(super) open spec fn events_at(l: Lowering, i: int) -> bool {
     0 <= i < l.inputs@.len() && has_own(l.inputs@[i].source)
+}
+
+/// Whether the rows of an input have a time: those of events and of detections, and those of a
+/// stage whose windows do not overlap.
+pub(super) open spec fn is_timed(l: Lowering, i: int) -> bool {
+    0 <= i < l.inputs@.len() && (l.inputs@[i].source is Events || l.inputs@[i].source is Detections
+        || (stage_blocks(l, l.inputs@[i]) matches Some(Blocks::Apart(_))))
 }
 
 /// Whether the rows of an input may have a time: those of the graph and of a table have none.
