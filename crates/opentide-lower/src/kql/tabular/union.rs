@@ -19,6 +19,7 @@ use super::sources::writes;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Plan, Term};
+use crate::kql::copies::Copies;
 #[cfg(verus_keep_ghost)]
 use crate::kql::distinct::is_field;
 #[cfg(verus_keep_ghost)]
@@ -471,6 +472,7 @@ impl Kql<'_> {
         }
         let (columns, split) = self.columns_by_type(&all);
         let open = any_open(&tables);
+        let mut copies = Copies::under(&tables);
         let mut plans: Vec<Plan> = Vec::with_capacity(tables.len());
         proof! { lemma_flat_columns(seen); }
         #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
@@ -535,10 +537,14 @@ impl Kql<'_> {
         proof_decl! { let ghost under = plan.formal(); }
         let mut table = Table::new(plan, columns, open);
         table.split = pairs_of(split);
+        // A column for one of several types is set through a term.
+        copies.forget_renamed(&table.split);
         if alone {
+            table.copies = copies;
             table
         } else {
-            let r = self.never_missing(table);
+            let mut r = self.never_missing(table);
+            r.copies = copies;
             proof! {
                 if good && all_bare(of) && of.len() > 1 {
                     assert(is_node(under, "union"@, seq![("inputs"@, each(parts))]));
@@ -718,6 +724,7 @@ impl Kql<'_> {
     )]
     fn together(&self, tables: Vec<Table>, columns: Columns, inner: bool) -> Table {
         proof_decl! { let ghost of = tables@; }
+        let copies = Copies::under(&tables);
         let mut plans: Vec<Plan> = Vec::with_capacity(tables.len());
         let mut open = false;
         #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
@@ -742,7 +749,9 @@ impl Kql<'_> {
         match plans.pop() {
             Some(plan) if alone => {
                 let plan = if inner { keeping(plan, &columns) } else { plan };
-                return Table::new(plan, columns, open);
+                let mut r = Table::new(plan, columns, open);
+                r.copies = copies;
+                return r;
             }
             Some(last) => plans.push(last),
             None => {}
@@ -756,7 +765,8 @@ impl Kql<'_> {
         proof_decl! { let ghost under = plan.formal(); }
         let plan = if inner { keeping(plan, &columns) } else { plan };
         proof_decl! { let ghost j = plan.formal(); }
-        let r = self.never_missing(Table::new(plan, columns, open));
+        let mut r = self.never_missing(Table::new(plan, columns, open));
+        r.copies = copies;
         proof! {
             assert(puts_texts(self.names, j, known(r.columns@), r.plan.formal()));
             if all_bare(of) {
@@ -1303,7 +1313,8 @@ fn named_by_table(
         proof! {
             assert(is_map(plan.formal(), input, pairs));
         }
-        let table = Table { plan, ..table };
+        let mut table = Table { plan, ..table };
+        table.copies.forget(tag);
         proof! {
             let i = named@.len() as int;
             assert(from[i] == one);
@@ -1401,12 +1412,17 @@ fn mixed(
             names.insert(one.now.clone());
         }
     }
+    let mut copies = Copies::under(&tables);
     let mut plans = Vec::new();
     for (name, leg) in called.iter().zip(tables) {
         let leg = Kql::unordered(leg);
         let (mut set, gone) = renamed_by_type(&leg, &all, &split);
         if let Some(tag) = &of.tag {
             set.push((tag.clone(), Term::text(name)));
+        }
+        // What is set through a term has no list.
+        for (now, _) in &set {
+            copies.forget(now);
         }
         plans.push(if set.is_empty() && gone.is_empty() {
             leg.plan
@@ -1448,6 +1464,7 @@ fn mixed(
     };
     let mut table = Table::new(plan, columns, open);
     table.split = split.into_iter().map(|one| (one.now, one.of)).collect();
+    table.copies = copies;
     (table, parts)
 }
 
