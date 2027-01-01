@@ -439,7 +439,7 @@ fn same_env(of: &Env) -> Env {
 /// holds whatever the name is.
 #[verus_verify(external_body)]
 fn once_name(what: &str, n: usize) -> String {
-    // unproved(library): `format!`.
+    // unproved(library): `format!` is not read by Verus, and nothing is claimed of the name.
     format!("{what}::{n}")
 }
 
