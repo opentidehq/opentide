@@ -973,7 +973,7 @@ fn some_in(all: &[usize], set: &BTreeSet<usize>) -> bool {
     ensures
         r@ == "$ph."@ + name@,
 )]
-fn column_named(name: &str) -> String {
+pub(super) fn column_named(name: &str) -> String {
     let mut column = "$ph.".to_owned();
     column.push_str(name);
     column
