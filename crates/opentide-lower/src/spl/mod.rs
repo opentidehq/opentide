@@ -25,6 +25,7 @@ mod columns;
 mod compared;
 mod converted;
 mod counted;
+mod counted_amounts;
 mod counted_ends;
 #[cfg(verus_keep_ghost)]
 mod counted_flow;

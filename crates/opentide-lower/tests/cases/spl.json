@@ -10081,5 +10081,24 @@
       {"h": "a", "more": 2, "others": 2, "either": 2, "count": 3},
       {"h": "b", "more": 0, "others": 0, "either": 0, "count": 1}
     ]
+  },
+  {
+    "name": "stats: the numbers of texts with blanks around them",
+    "query": "index=main | stats sum(n) as s, avg(n) as a, var(n) as v, range(n) as r, max(n) as m by h",
+    "covers": ["command::search", "command::stats", "aggregate::sum", "aggregate::avg", "aggregate::var", "aggregate::range", "aggregate::max", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `amount` of the meaning says: the number of a text is that of it without the blanks around it",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": " 7"}},
+      {"fields": {"index": "main", "h": "a", "n": ["8 ", "\t9\n"]}},
+      {"fields": {"index": "main", "h": "a", "n": "5 a"}},
+      {"fields": {"index": "main", "h": "a", "n": 4}},
+      {"fields": {"index": "main", "h": "b", "n": "1 000"}},
+      {"fields": {"index": "main", "h": "b", "n": " "}}
+    ],
+    "rows": [
+      {"h": "a", "s": 28, "a": 7.0, "v": 4.666666666666667, "r": 5.0, "m": 9.0},
+      {"h": "b", "m": "1 000"}
+    ]
   }
 ]

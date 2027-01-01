@@ -18,9 +18,8 @@
 //! - neither `count` nor `dc` without `by`: of no value Splunk gives no row, and a module gives
 //!   one without a field.
 //!
-//! Out of reach ([`stats_in_reach`]) is a row that a condition is not proved of, a table whose field has more texts than a list can be
-//! counted to, a sum past 64 bits or a double, and a sum, a mean or a spread of a text with a blank around
-//! its number: Splunk reads ` 7` as 7, and the module as no number.
+//! Out of reach ([`stats_in_reach`]) is a row that a condition is not proved of, a table
+//! whose field has more texts than a list can be counted to, and a sum past 64 bits or a double.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
@@ -46,6 +45,7 @@ use super::assigned::has_char;
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
+use super::counted_amounts::amounts;
 #[cfg(verus_keep_ghost)]
 use super::counted_ends::{
     as_ended, by_time, first_of, has_time, lemma_first_of, lemma_words_ended,
@@ -54,7 +54,7 @@ use super::counted_ends::{at_an_end, first_value};
 #[cfg(verus_keep_ghost)]
 use super::counted_flow::{
     all_few, asks_read, groups_of, is_ask, is_groups, lemma_groups_flow, reads_field, reads_first,
-    reads_texts, runs_by, texts_read,
+    reads_numbers, reads_texts, runs_by, texts_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
@@ -1035,6 +1035,8 @@ spec fn is_made(me: Lowering, from: Table, ask: Asked, t: Source, r: Aggregate) 
     &&& ask.of matches Of::Field(name) ==> t matches Source::Of(t)
         && if super::counted_said::is_raw(ask.function) {
         reads_field(me, from, name, t)
+    } else if super::counted_said::adds(ask.function) {
+        reads_numbers(me, from, name, t)
     } else if by_time(ask.function) {
         reads_first(me, from, name, t)
     } else {
@@ -1315,11 +1317,16 @@ fn aggregate(me: &Lowering, ask: &Ask, test: Option<&Predicate>, table: &Table) 
             proof! { assert(reads_texts(*me, *table, of@, term)); }
             all_values(me, ask, &name, term, table)
         }
-        Word::Sum | Word::Mean | Word::Least | Word::Greatest => {
-            of_numbers(me, ask, &name, field.term, table)
+        Word::Least | Word::Greatest => of_numbers(me, ask, &name, field.term, table),
+        Word::Sum | Word::Mean => {
+            let term = amounts(field.term, field.kind);
+            proof! { assert(reads_numbers(*me, *table, of@, term)); }
+            of_numbers(me, ask, &name, term, table)
         }
         Word::Deviation | Word::DeviationAll | Word::Variance | Word::VarianceAll => {
-            spread(me, ask, &name, field.term, table)
+            let term = amounts(field.term, field.kind);
+            proof! { assert(reads_numbers(*me, *table, of@, term)); }
+            spread(me, ask, &name, term, table)
         }
         Word::Earliest | Word::Latest => at_a_time(me, ask, &name, field, table),
     }
@@ -1395,8 +1402,12 @@ fn many(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Aggr
 #[verus_spec(r =>
     requires
         is_fit(*ask),
-        super::counted_said::is_raw(ask.word.function()) && !(ask.word is Count) && !ask.word.spreads(),
-        ask.of matches What::Field(_, of) && reads_field(*me, *table, of@, term),
+        ask.word is Sum || ask.word is Mean || ask.word is Least || ask.word is Greatest,
+        ask.of matches What::Field(_, of) && if super::counted_said::adds(ask.word.function()) {
+            reads_numbers(*me, *table, of@, term)
+        } else {
+            reads_field(*me, *table, of@, term)
+        },
         name@ == column_of(ask.name@),
     ensures
         exists|t: Source| #[trigger] is_made(*me, *table, ask.asked(), t, r),
@@ -1440,7 +1451,7 @@ fn of_numbers(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -
 #[verus_spec(r =>
     requires
         ask.word.spreads(),
-        ask.of matches What::Field(_, of) && reads_field(*me, *table, of@, term),
+        ask.of matches What::Field(_, of) && reads_numbers(*me, *table, of@, term),
         name@ == column_of(ask.name@),
     ensures
         exists|t: Source| #[trigger] is_made(*me, *table, ask.asked(), t, r),

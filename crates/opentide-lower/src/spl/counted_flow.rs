@@ -17,14 +17,15 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
+use super::counted_amounts::{amounts_of, lemma_amounts};
 use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_ways_texts, rows_in_turn, textual,
 };
 use super::counted_said::{
-    asks_so, asks_told, columns_of, grouped_cols, is_raw, is_timed, is_told, key_texts,
-    lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_items, rows_at,
-    texts_found, told_groups, well,
+    adds, asks_so, asks_told, columns_of, grouped_cols, is_raw, is_timed, is_told, key_texts,
+    lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_amounts, reads_items,
+    rows_at, texts_found, told_groups, well,
 };
 use super::counted_spreads::as_spread;
 use super::counted_table::{
@@ -99,6 +100,23 @@ pub(in crate::spl) open spec fn reads_field(
 ) -> bool {
     me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
         me.fits(from, on, w, at) ==> worth(w, t, at, meaning::field(on, name))
+}
+
+/// Whether it reads the numbers of the field: a text without the blanks around it.
+pub(in crate::spl) open spec fn reads_numbers(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    let known = known_of(cols_of(from), name);
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known, meaning::field(on, name)) ==> worth(
+            w,
+            t,
+            at,
+            amounts_of(known.kind, meaning::field(on, name)),
+        )
 }
 
 /// Whether it reads the first value of the field.
@@ -268,6 +286,8 @@ pub(in crate::spl) proof fn lemma_all_kept<T>(items: Seq<T>, keep: spec_fn(T) ->
 pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Value {
     if is_raw(a.function) {
         v
+    } else if adds(a.function) {
+        amounts_of(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     } else if by_time(a.function) {
         first_of(v)
     } else {
@@ -328,6 +348,8 @@ pub(in crate::spl) open spec fn asks_read(
         0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Field(name)
             ==> terms[j] matches Source::Of(t) && if is_raw(asks[j].function) {
             reads_field(me, from, name, t)
+        } else if adds(asks[j].function) {
+            reads_numbers(me, from, name, t)
         } else if by_time(asks[j].function) {
             reads_first(me, from, name, t)
         } else {
@@ -624,6 +646,21 @@ proof fn lemma_ask_so(
                     &&& value(row) == first_of(read_of(s, cols, row, ask.of))
                 } by {
                     lemma_field_held(g, of, cols, row, "_time"@);
+                }
+            }
+        } else if adds(ask.function) {
+            assert(reads_amounts(s, cols, ask, a.each, good, value)) by {
+                assert forall|row: Record| #[trigger] good(row) implies {
+                    let read = present(pieces(a.each, value(row)));
+                    &&& super::counted_sums::are_bare(read)
+                    &&& super::counted_sums::are_unclocked(read)
+                    &&& meaning::stages::statistics::numbers_in(read, false)
+                        == meaning::stages::statistics::numbers_in(
+                        values_of(read_of(s, cols, row, ask.of)),
+                        false,
+                    )
+                } by {
+                    lemma_amounts(known, field_of(s, cols, row, name));
                 }
             }
         } else if is_raw(ask.function) {

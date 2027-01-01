@@ -1,6 +1,7 @@
 //! The functions of `stats` and its kin.
 
 use super::Lowering;
+use super::counted_amounts::amounts;
 use super::expression::{Made, Val, is, matches};
 use super::plain::{Aggregation, Item, Reads};
 use super::table::{Column, Kind, Table, element, number, whole};
@@ -308,7 +309,7 @@ impl Lowering<'_> {
             return Some((Kind::Time, false));
         }
         let of = read.of.as_ref()?;
-        let value = || of.plain();
+        let value = || amounts(of.plain(), of.kind);
         let time = of.kind == Kind::Time;
         // Of the last so many rows it is the value at a place.
         let word = match word {
@@ -373,7 +374,7 @@ impl Lowering<'_> {
                 let of = if of.whole {
                     up
                 } else if of.types.only_field() {
-                    let fraction = matches(of.plain(), FRACTION);
+                    let fraction = matches(value(), FRACTION);
                     let rows = made.hide_rows(fraction);
                     let none = is(rows, Op::Eq(None), whole(0));
                     Term::choose(vec![(none, up)], Some(middle))
@@ -411,7 +412,7 @@ impl Lowering<'_> {
             "list" => {
                 put(
                     made,
-                    each(Agg::List(value()))
+                    each(Agg::List(of.plain()))
                         .with("max", Limit::by(Who::Default, 100_u32))
                         .with("order", table.running(self.session.profile))
                         .with("empty", "missing"),
@@ -468,7 +469,7 @@ impl Lowering<'_> {
                 (Kind::Num, false)
             }
             _ => {
-                let least = made.hide(agg(numbers(of.term.again())), read);
+                let least = made.hide(agg(numbers(amounts(of.term.again(), of.kind))), read);
                 let text = made.hide(agg(of.term.again()), read);
                 each_of(made, 2);
                 let of = Term::call("coalesce", vec![least, text]);
