@@ -5,7 +5,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::{Fate, Stop, each_row};
+use opentide_semantics::env::{Fate, Stop, each_row, is_order};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, below, column, with};
 use vstd::prelude::*;
@@ -17,13 +17,15 @@ use super::meaning::tables::named::{
     first_names, gives_many, is_made, item_row, items_at, items_of, made_at, made_names, made_rows,
     put_items, refuses_items,
 };
-use super::meaning::tables::on_row;
+use super::meaning::tables::{first_stop, in_keys_order, key_at, keyed, on_row, sorted_of, sorts_of, taken};
 use super::meaning::tables::shapes::{columns_typed, item_types, set_columns};
 use super::meaning::value;
 use super::tree::{Gives, Item};
 use super::types::Type;
 
-use super::meaning::tables::rows::{Rows, exactly, picks, row_by_row, set_value, then};
+use super::meaning::tables::rows::{
+    Rows, exactly, in_order_of, picks, reorders, row_by_row, set_value, then,
+};
 use super::meaning::tables::{after, at_row, count_of, kept_row, where_at, where_rows};
 use super::meaning::{Asked, Tabled, found, test};
 use super::staged::{after_stage, after_stages};
@@ -88,7 +90,7 @@ pub(in crate::kql) open spec fn plain_items(s: Stage, n: vstd::set::Set<Text>) -
 }
 
 /// The stages that are shown to keep two such tables alike: `where`, `take` of a written count,
-/// `count`, and `project` and `extend` of plain items that Kusto does not refuse. `extend` keeps
+/// `count`, `sort` (which `after_stage` leaves as it is), `top` of a written count, and `project` and `extend` of plain items that Kusto does not refuse. `extend` keeps
 /// the row, so the names are then ones that no row holds as a path (`a.b`).
 pub(in crate::kql) open spec fn plain_stage(
     q: Asked,
@@ -100,6 +102,8 @@ pub(in crate::kql) open spec fn plain_stage(
         Does::Where(Some(e)) => writes(e, n) && valued(e),
         Does::Take(word, c) => word@ != "sample"@ && count_of(after(q, t), c) is Some,
         Does::Count(_) => true,
+        Does::Sort(_) => true,
+        Does::Top(c, Some(_)) => plain_key(s, n) && count_of(after(q, t), c) is Some,
         Does::Project(_) => plain_items(s, n) && !refuses_items(t.columns, s),
         Does::Extend(_) => plain_items(s, n) && !refuses_items(t.columns, s) && forall|name: Text|
             #![trigger n.contains(name)]
@@ -557,6 +561,197 @@ proof fn lemma_made(
     lemma_row_by_row(a.stored, n, x.len(), one, other);
 }
 
+// ------------------------------------------------------------------ cuts and orders
+proof fn lemma_cut(a: Tabled, b: Tabled, k: int, n: vstd::set::Set<Text>)
+    requires
+        tables_alike(a, b, n),
+    ensures
+        tables_alike(taken(a, k), taken(b, k), n),
+{
+    let cut = |rows: Seq<Record>|
+        exactly(
+            Ok(
+                if k <= 0 {
+                    Seq::empty()
+                } else if k >= rows.len() {
+                    rows
+                } else {
+                    rows.take(k)
+                },
+            ),
+        );
+    assert forall|x: Seq<Record>, y: Seq<Record>|
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(
+        a.stored,
+        n,
+        cut(x),
+        cut(y),
+    ) by {
+        let u = if k <= 0 {
+            Seq::empty()
+        } else if k >= x.len() {
+            x
+        } else {
+            x.take(k)
+        };
+        let v = if k <= 0 {
+            Seq::empty()
+        } else if k >= y.len() {
+            y
+        } else {
+            y.take(k)
+        };
+        assert(paired(a.stored, n, Ok(u), Ok(v)));
+        assert(cut(y)(Ok(v)));
+    }
+    assert forall|x: Seq<Record>, y: Seq<Record>|
+        paired(a.stored, n, Ok(y), Ok(x)) implies #[trigger] rows_pair(
+        a.stored,
+        n,
+        cut(y),
+        cut(x),
+    ) by {
+        let u = if k <= 0 {
+            Seq::empty()
+        } else if k >= x.len() {
+            x
+        } else {
+            x.take(k)
+        };
+        let v = if k <= 0 {
+            Seq::empty()
+        } else if k >= y.len() {
+            y
+        } else {
+            y.take(k)
+        };
+        assert(paired(a.stored, n, Ok(v), Ok(u)));
+        assert(cut(x)(Ok(u)));
+    }
+    lemma_then(a.stored, a.stored, n, a.may, b.may, cut, cut);
+    lemma_then(a.stored, a.stored, n, b.may, a.may, cut, cut);
+}
+
+/// The rows of `before`, each in the order of the keys.
+spec fn ordered(q: Asked, t: Tabled, s: Stage) -> spec_fn(Seq<Record>) -> Rows {
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>|
+            exists|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
+                sorted_of(sorts_of(s), keyed(q, t, s, rows), rows, fates, order, f)
+}
+
+/// What `top` is shown of: one key, which is written of the names.
+pub(in crate::kql) open spec fn plain_key(s: Stage, n: vstd::set::Set<Text>) -> bool {
+    match s.is {
+        Does::Top(_, Some(by)) => match by.by {
+            Some(e) => writes(e, n) && valued(e),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+proof fn lemma_sorted(
+    q: Asked,
+    a: Tabled,
+    b: Tabled,
+    s: Stage,
+    n: vstd::set::Set<Text>,
+    x: Seq<Record>,
+    y: Seq<Record>,
+)
+    requires
+        tables_alike(a, b, n),
+        plain_key(s, n),
+        paired(a.stored, n, Ok(x), Ok(y)),
+    ensures
+        rows_pair(a.stored, n, ordered(q, a, s)(x), ordered(q, b, s)(y)),
+{
+    let one = ordered(q, a, s)(x);
+    let other = ordered(q, b, s)(y);
+    let sorts = sorts_of(s);
+    assert forall|f: Fate<Seq<Record>>| #[trigger] one(f) implies exists|g: Fate<Seq<Record>>|
+     #[trigger]
+        other(g) && paired(a.stored, n, f, g) by {
+        let (fates, order) = choose|fates: Seq<Seq<Fate<Value>>>, order: Seq<int>| #[trigger]
+            sorted_of(sorts, keyed(q, a, s, x), x, fates, order, f);
+        let first = keyed(q, a, s, x);
+        let second = keyed(q, b, s, y);
+        assert forall|i: int, j: int, v: Fate<Value>|
+            0 <= i < x.len() && #[trigger] first(i, j, v) implies second(i, j, v) by {
+            assert(rows_alike(x[i], y[i], a.stored, n));
+            let l = on_row(q, a, x[i]);
+            let r = on_row(q, b, y[i]);
+            assert(like_for(l, r, n));
+            if let Does::Top(_, Some(by)) = s.is {
+                lemma_value(l, r, by.by->0, n);
+                assert(key_at(q, a, s, x[i], j, v));
+                assert(key_at(q, b, s, y[i], j, v));
+            }
+        }
+        assert forall|i: int| 0 <= i < y.len() implies (#[trigger] fates[i]).len() == sorts.len()
+            && forall|j: int| 0 <= j < sorts.len() ==> second(i, j, #[trigger] fates[i][j]) by {
+            assert(fates[i].len() == sorts.len());
+            assert forall|j: int| 0 <= j < sorts.len() implies second(
+                i,
+                j,
+                #[trigger] fates[i][j],
+            ) by {
+                assert(first(i, j, fates[i][j]));
+            }
+        }
+        match first_stop(fates, x.len()) {
+            Some(stop) => {
+                assert(sorted_of(sorts, second, y, fates, order, f));
+                assert(other(f));
+            },
+            None => {
+                let g = Ok::<Seq<Record>, Stop>(in_order_of(y, order));
+                assert(reorders(exactly(Ok(y)), Ok(y), order, g));
+                assert(sorted_of(sorts, second, y, fates, order, g));
+                assert(other(g));
+                assert(is_order(order, x.len()));
+                let u = in_order_of(x, order);
+                let w = in_order_of(y, order);
+                assert(u.len() == w.len());
+                assert forall|i: int| 0 <= i < u.len() implies rows_alike(
+                    #[trigger] u[i],
+                    w[i],
+                    a.stored,
+                    n,
+                ) by {
+                    assert(0 <= order[i] < x.len());
+                    assert(rows_alike(x[order[i]], y[order[i]], a.stored, n));
+                }
+                assert(paired(a.stored, n, f, g));
+            },
+        }
+    }
+}
+
+proof fn lemma_ordered(q: Asked, a: Tabled, b: Tabled, s: Stage, n: vstd::set::Set<Text>)
+    requires
+        tables_alike(a, b, n),
+        plain_key(s, n),
+    ensures
+        tables_alike(in_keys_order(q, a, s), in_keys_order(q, b, s), n),
+{
+    let l = ordered(q, a, s);
+    let r = ordered(q, b, s);
+    assert forall|x: Seq<Record>, y: Seq<Record>|
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, n, l(x), r(y)) by {
+        lemma_sorted(q, a, b, s, n, x, y);
+    }
+    assert forall|x: Seq<Record>, y: Seq<Record>|
+        paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(a.stored, n, r(x), l(y)) by {
+        lemma_sorted(q, b, a, s, n, x, y);
+    }
+    lemma_then(a.stored, a.stored, n, a.may, b.may, l, r);
+    lemma_then(a.stored, a.stored, n, b.may, a.may, r, l);
+    assert(in_keys_order(q, a, s).may == then(a.may, l));
+    assert(in_keys_order(q, b, s).may == then(b.may, r));
+}
+
 pub(in crate::kql) proof fn lemma_stage(
     q: Asked,
     a: Tabled,
@@ -598,45 +793,18 @@ pub(in crate::kql) proof fn lemma_stage(
         },
         Does::Take(word, c) => {
             assert(after(q, a) == after(q, b));
-            let k = count_of(after(q, a), c)->0;
-            let cut = |rows: Seq<Record>|
-                exactly(
-                    Ok(
-                        if k <= 0 {
-                            Seq::empty()
-                        } else if k >= rows.len() {
-                            rows
-                        } else {
-                            rows.take(k)
-                        },
-                    ),
-                );
-            assert forall|x: Seq<Record>, y: Seq<Record>|
-                paired(a.stored, n, Ok(x), Ok(y)) implies #[trigger] rows_pair(
-                a.stored,
+            lemma_cut(a, b, count_of(after(q, a), c)->0, n);
+        },
+        Does::Sort(_) => {},
+        Does::Top(c, Some(by)) => {
+            assert(after(q, a) == after(q, b));
+            lemma_ordered(q, a, b, s, n);
+            lemma_cut(
+                in_keys_order(q, a, s),
+                in_keys_order(q, b, s),
+                count_of(after(q, a), c)->0,
                 n,
-                cut(x),
-                cut(y),
-            ) by {
-                let u = if k <= 0 {
-                    Seq::empty()
-                } else if k >= x.len() {
-                    x
-                } else {
-                    x.take(k)
-                };
-                let v = if k <= 0 {
-                    Seq::empty()
-                } else if k >= y.len() {
-                    y
-                } else {
-                    y.take(k)
-                };
-                assert(paired(a.stored, n, Ok(u), Ok(v)));
-                assert(cut(y)(Ok(v)));
-            }
-            lemma_then(a.stored, a.stored, n, a.may, b.may, cut, cut);
-            lemma_then(a.stored, a.stored, n, b.may, a.may, cut, cut);
+            );
         },
         Does::Count(name) => {
             let count = |rows: Seq<Record>|
