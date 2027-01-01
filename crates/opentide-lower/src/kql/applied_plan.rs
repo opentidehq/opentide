@@ -102,21 +102,23 @@ pub(in crate::kql) open spec fn is_applied_column(
         is_applied_by(from, to, x, y, set, gone, first, second, name, rows)
 }
 
-/// Whether the proof covers this expansion of a table: one unnamed `dynamic` column, whose
-/// rows hold what [`lists_or_null`] takes, and nothing is called as the column
-/// that the lowering sets it in.
+/// Whether the proof covers this expansion of a table: one `dynamic` column by its name
+/// ([`list_of`]), under that name or a new one ([`name_of`]), whose rows hold what
+/// [`lists_or_null`] takes, and nothing is called as the column that the lowering sets it in.
 pub(in crate::kql) open spec fn covers_applied_list(q: Asked, t: Tabled, x: Expand) -> bool {
-    &&& x.lists@.len() == 1 && x.lists@[0].0.gives is Unnamed && x.lists@[0].1 is None
+    &&& x.lists@.len() == 1 && (x.lists@[0].0.gives is Unnamed || (
+    x.lists@[0].0.gives matches Gives::Named(_, Some(_)))) && x.lists@[0].1 is None
     &&& x.index is None && x.limit is None && !x.copied && !x.as_arrays
     &&& list_of(x.lists@[0].0) matches Some(name) && {
         &&& found(t.columns, name) == Some(Type::Dyn)
         &&& doubled(name) == name
-        &&& !has_column(t.columns, as_list(name))
+        &&& doubled(name_of(x.lists@[0].0)) == name_of(x.lists@[0].0)
+        &&& !has_column(t.columns, as_list(name_of(x.lists@[0].0)))
         &&& forall|rows: Seq<Record>, i: int|
             (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
                 ==> lists_or_null(column(Value::Map(#[trigger] rows[i]), name)) && !holds(
                 rows[i],
-                as_list(name),
+                as_list(name_of(x.lists@[0].0)),
             )
     }
     &&& t.stored == Map::<Text, Text>::empty()
@@ -246,7 +248,7 @@ pub(in crate::kql) proof fn lemma_applied_second(
         gives(second, named, q, held_table(q, listed_table(q, t, x), y)),
 {
     let u = listed_table(q, t, x);
-    let name = list_of(x.lists@[0].0)->0;
+    let name = name_of(x.lists@[0].0);
     lemma_as_list(name, name);
     reveal_with_fuel(hidden_columns, 2);
     assert(name_of(x.lists@[0].0) == name);
