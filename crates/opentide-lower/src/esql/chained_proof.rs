@@ -11,7 +11,8 @@
 //! An expression that is asked of the engine with the whole row would also be asked with
 //! the columns that the sort put its keys in. It is not: the engine is shown none of the
 //! module's own columns, and none is read (`unsorted_proof`). What is left of it is a
-//! premise on the text of a `KQL` or a `QSTR` ([`events_mind_no_sort`]).
+//! premise ([`events_mind_no_sort`]): on the text of a `KQL` or a `QSTR`, on the column of a
+//! `FIELD_EXTRACT`, and on the whole of an expression with a test of a casing of a column.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Expr, Field};

@@ -2096,8 +2096,10 @@ proof fn lemma_tested_alike(q: Asked, r: Asked, of: Expr)
 }
 
 // A row with and without the keys of a sort -------------------------------------------------
-/// What the event meets does not turn on the keys of a sort: a premise on the text of a
-/// `KQL` or a `QSTR` alone.
+/// What an expression gives does not turn on the keys of a sort, as [`events_alike`] says
+/// it. It is a premise on the text of a `KQL` or a `QSTR` and on the column that a
+/// `FIELD_EXTRACT` reads. Of an expression with a test of a casing of a column
+/// (`fits::column_test`) it is the whole of it: it comes to the same on both rows.
 pub(super) open spec fn events_mind_no_sort(t: Told, cols: Columns, of: Expr) -> bool {
     forall|row: Record| #[trigger]
         tidy_row(cols, row) ==> events_alike(asked(t, cols, row), asked(t, cols, unsorted(row)), of)
