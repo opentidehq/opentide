@@ -27,13 +27,13 @@ fn boxed(expression: &str, name: &str) -> bool {
     set(expression).starts_with(&format!(r#"{{"box":"{name}""#))
 }
 
-/// A module has 64 levels, so a call of more than 36 is a box.
+/// A module has 64 levels, so a call of more than 44 is a box.
 #[test]
 fn a_call_is_a_box_from_the_level_past_the_deepest() {
     let nested = |calls: usize| format!("{}x{}", "abs(".repeat(calls), ")".repeat(calls));
-    // 17 calls are 36 levels, which is the deepest that stays.
-    assert!(!set(&nested(17)).contains(r#""box""#));
-    assert!(boxed(&nested(18), "abs"));
+    // 21 calls are 44 levels, which is the deepest that stays.
+    assert!(!set(&nested(21)).contains(r#""box""#));
+    assert!(boxed(&nested(22), "abs"));
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn mvindex_of_a_range_is_a_slice_from_either_end() {
         set("mvindex(a,1,-1)").contains(r#"{"call":"slice","args":[{"field":"a"},{"const":1}]}"#)
     );
     // To the one before the last: cut to there, then from the start.
-    let head = r#"{"call":"slice","args":[{"field":"a"},{"const":0},{"call":"add","args":[{"call":"size","args":[{"field":"a"}]},{"const":-1}]}]}"#;
+    let head = r#"{"call":"slice","args":[{"field":"a"},{"const":0},{"call":"subtract","args":[{"call":"size","args":[{"field":"a"}]},{"const":1}]}]}"#;
     assert!(set("mvindex(a,1,-2)").contains(&format!(
         r#"{{"call":"slice","args":[{head},{{"const":1}}]}}"#
     )));

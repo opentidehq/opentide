@@ -952,6 +952,27 @@ pub open spec fn bare(name: Text) -> Option<means::Function> {
     } else if name == "concat"@ {
         Some(means::Function::Concat { missing: means::Choice::Set("spread"@) })
     } else {
+        bare_of_lists(name)
+    }
+}
+
+/// Those that look at the places and the order of a list.
+pub open spec fn bare_of_lists(name: Text) -> Option<means::Function> {
+    if name == "least"@ {
+        Some(means::Function::Least)
+    } else if name == "slice"@ {
+        Some(means::Function::Slice)
+    } else if name == "list_sort"@ {
+        Some(means::Function::ListSort)
+    } else if name == "list_distinct"@ {
+        Some(means::Function::ListDistinct)
+    } else if name == "list_concat"@ {
+        Some(means::Function::ListConcat)
+    } else if name == "list_zip"@ {
+        Some(means::Function::ListZip)
+    } else if name == "index_of"@ {
+        Some(means::Function::IndexOf)
+    } else {
         None
     }
 }
@@ -1783,65 +1804,6 @@ pub proof fn lemma_mapped_worth(
     }
 }
 
-/// Such a list has the elements that it holds for.
-pub proof fn lemma_kept_worth(
-    w: World,
-    r: Term,
-    of: Term,
-    name: Text,
-    holds: Predicate,
-    at: Scope,
-    v: Value,
-    hold: spec_fn(Value) -> bool,
-)
-    requires
-        is_filtered(r, of, name, holds),
-        worth(w, of, at, v),
-        forall|i: int|
-            !(v is Missing) && 0 <= i < listed(v).len() ==> true_when(
-                w,
-                holds,
-                at.element(0, name, #[trigger] listed(v)[i]),
-                hold(listed(v)[i]),
-            ),
-    ensures
-        worth(w, r, at, kept_of(v, hold)),
-{
-    let kept = kept_of(v, hold);
-    let items = listed(v);
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
-        w,
-        x,
-        at,
-        kept,
-    ) by {
-        let (g, xs) = (x->Call_0, x->Call_1);
-        let p = g->condition;
-        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
-        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
-            w.env,
-            g,
-            seq![v],
-            false,
-            inner_of(w, g, here),
-        ) == Ok::<Value, Stop>(kept) by {
-            let inner = inner_of(w, g, here);
-            assert forall|i: int| !(v is Missing) && 0 <= i < items.len() implies #[trigger] inner(
-                i,
-                items[i],
-            ) == Ok::<Value, Stop>(Value::Bool(hold(items[i]))) by {
-                let there = at.element(0, name, items[i]);
-                assert(true_when(w, holds, there, hold(items[i])));
-                assert(tells(w, *p, there, hold(items[i])));
-                reveal(tells);
-                assert(alike(here.element(i as nat, name, items[i]), there));
-            }
-            lemma_filtered(w.env, name, p, v, inner, hold);
-        }
-        lemma_call_gives(w, g, xs, at, seq![v], kept);
-    }
-}
-
 /// What a list with a value made of each of its elements comes to.
 pub open spec fn mapped_over(may: Comes, f: spec_fn(Value) -> Value) -> Comes {
     |out: Fate<Value>|
@@ -1945,6 +1907,65 @@ pub proof fn lemma_mapped_worth_any(
                 assert(term(w, x, here) == Ok::<Value, Stop>(over_each(v, f)));
             }
         }
+    }
+}
+
+/// Such a list has the elements that it holds for.
+pub proof fn lemma_kept_worth(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    holds: Predicate,
+    at: Scope,
+    v: Value,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, v),
+        forall|i: int|
+            !(v is Missing) && 0 <= i < listed(v).len() ==> true_when(
+                w,
+                holds,
+                at.element(0, name, #[trigger] listed(v)[i]),
+                hold(listed(v)[i]),
+            ),
+    ensures
+        worth(w, r, at, kept_of(v, hold)),
+{
+    let kept = kept_of(v, hold);
+    let items = listed(v);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        kept,
+    ) by {
+        let (g, xs) = (x->Call_0, x->Call_1);
+        let p = g->condition;
+        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            g,
+            seq![v],
+            false,
+            inner_of(w, g, here),
+        ) == Ok::<Value, Stop>(kept) by {
+            let inner = inner_of(w, g, here);
+            assert forall|i: int| !(v is Missing) && 0 <= i < items.len() implies #[trigger] inner(
+                i,
+                items[i],
+            ) == Ok::<Value, Stop>(Value::Bool(hold(items[i]))) by {
+                let there = at.element(0, name, items[i]);
+                assert(true_when(w, holds, there, hold(items[i])));
+                assert(tells(w, *p, there, hold(items[i])));
+                reveal(tells);
+                assert(alike(here.element(i as nat, name, items[i]), there));
+            }
+            lemma_filtered(w.env, name, p, v, inner, hold);
+        }
+        lemma_call_gives(w, g, xs, at, seq![v], kept);
     }
 }
 
