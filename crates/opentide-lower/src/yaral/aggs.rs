@@ -22,13 +22,16 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::text::fits as in_range;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{
-    all_covered, has_function, is_count_of, is_proved, is_said_of, is_total_but, is_total_json,
+    agg_column, all_covered, cut_down, half_more, is_moment, lemma_cut, lemma_either,
+    lemma_field_worth, lemma_half_more, lemma_microsecond_round, to_the_microsecond, has_function, is_count_of, is_proved, is_said_of, is_total_but, is_total_json,
     is_total_of, is_total_with, leaves_none, lemma_no_condition, lemma_option_names,
     lemma_total_but, lemma_total_later, lemma_total_named, reads_one, said_by,
 };
@@ -55,6 +58,8 @@ use super::lines::{is_bare, lemma_value_aside};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
+use crate::told::lemma_constant_worth;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{counted, value_in as meant};
 #[cfg(verus_keep_ghost)]
 use super::needs::{lemma_every_grows, needs_one, reads_every};
@@ -67,6 +72,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
     Predicate, Term, Why,
 };
+use crate::eql::value::decimal;
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
 /// The functions that make one value of many rows.
@@ -587,11 +593,16 @@ impl Lowering<'_, '_> {
         Term::field(column.as_str(), None).at(place, self.session.via())
     }
 
-    /// The name of a column that no other has.
-    // unproved(pending #5246): it claims nothing; `format!` has no specification.
-    #[verus_verify(external_body)]
+    /// The name of a column that no other has: `$agg.` and the number of aggregates made so
+    /// far. Two numbers give two names ([`lemma_agg_columns`]).
+    #[verus_spec(r =>
+        ensures
+            r@ == agg_column(self.made as nat),
+    )]
     fn own_column(&self) -> String {
-        format!("$agg.{}", self.made)
+        let mut column = "$agg.".to_owned();
+        decimal(self.made as u64, &mut column);
+        column
     }
 
     /// The rows that an aggregate leaves out for an event that may be absent, or nothing
@@ -677,21 +688,105 @@ impl Lowering<'_, '_> {
     }
 
     /// The time in a column at the resolution of `earliest` and `latest`, which is a
-    /// microsecond: cut to it, or the nearest.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// microsecond: cut to it, or the nearest. A missing value stays missing. A time is one
+    /// that its half a microsecond more, and the microsecond below it, still are times.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            self.profile.says().language == "yaral"@ ==> forall|w: World, s: Scope, v: Value|
+                #![trigger gives(w, means::Term::Field(column@, None), s, v)]
+                gives(w, means::Term::Field(column@, None), s, v) && is_moment(v) ==> worth(
+                    w,
+                    r,
+                    s,
+                    to_the_microsecond(w.env, v),
+                ),
+    )]
     fn to_microseconds(&self, column: &str, place: ByteSpan) -> Term {
-        let put = |term: Term| term.at(place, self.session.via());
-        let time = put(Term::field(column, None));
-        let half = put(Term::constant(Constant::Duration(Duration(500))));
-        let nearest = put(Term::call("add", vec![time.again(), half]));
-        let cut = |of: Term| {
-            let epoch = put(Term::constant(Constant::Time(0)));
-            let bin = Term::call("bin", vec![of]).with("width", Limit::stated(Duration(1_000)));
-            put(bin.with("origin", epoch))
-        };
+        let bare = Term::field(column, None);
+        proof_decl! { let ghost field = bare; }
+        let time = bare.at(place, self.session.via());
+        let constant = Term::constant(Constant::Duration(Duration(500)));
+        proof_decl! { let ghost length = constant; }
+        let half = constant.at(place, self.session.via());
+        let args = vec![time.again(), half];
+        proof_decl! { let ghost given = args@; }
+        let sum = Term::call("add", args);
+        proof_decl! { let ghost added = sum; }
+        let nearest = sum.at(place, self.session.via());
+        proof_decl! { let ghost (early, late) = (time, nearest); }
         let why = self.profile.unknown("microsecond_round");
-        put(Term::open(&why, cut(time), cut(nearest)))
+        let down = self.cut_to_microsecond(time, place);
+        let up = self.cut_to_microsecond(nearest, place);
+        proof_decl! { let ghost (low, high) = (down, up); }
+        let either = Term::open(&why, down, up);
+        proof_decl! { let ghost open = either; }
+        let r = either.at(place, self.session.via());
+        proof! {
+            if self.profile.says().language == "yaral"@ {
+                lemma_microsecond_round(why.name());
+                assert forall|w: World, s: Scope, v: Value|
+                    #![trigger gives(w, means::Term::Field(column@, None), s, v)]
+                    gives(w, means::Term::Field(column@, None), s, v) && is_moment(v)
+                        implies worth(w, r, s, to_the_microsecond(w.env, v)) by {
+                    lemma_field_worth(w, field, s, column@, v);
+                    lemma_placed_worth(w, early, field, s, v);
+                    assert(given[0].formal() == early.formal());
+                    lemma_half_more(w, added, given, length, early, s, v);
+                    lemma_placed_worth(w, late, added, s, half_more(v));
+                    lemma_either(
+                        w,
+                        open,
+                        why,
+                        low,
+                        high,
+                        s,
+                        to_the_microsecond(w.env, v),
+                    );
+                    lemma_placed_worth(w, r, open, s, to_the_microsecond(w.env, v));
+                }
+            }
+        }
+        r
+    }
+
+    /// A time cut to the microsecond it is in: its block of that width, from 1970.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, of, s, v)]
+                worth(w, of, s, v) && (v is Missing || v is Time && in_range(v->Time_0 - 1_000)
+                    && in_range(v->Time_0 + 0)) ==> worth(w, r, s, cut_down(v)),
+    )]
+    fn cut_to_microsecond(&self, of: Term, place: ByteSpan) -> Term {
+        let constant = Term::constant(Constant::Time(0));
+        proof_decl! { let ghost instant = constant; }
+        let epoch = constant.at(place, self.session.via());
+        proof_decl! { let ghost (given, from) = (of, epoch); }
+        let args = vec![of];
+        proof! { assert(args@ =~= seq![given]); }
+        let first = Term::call("bin", args);
+        proof_decl! { let ghost one = first.formal(); }
+        let width = Limit::stated(Duration(1_000));
+        proof_decl! { let ghost long = width.formal(); }
+        let second = first.with("width", width);
+        proof_decl! { let ghost two = second.formal(); }
+        let third = second.with("origin", epoch);
+        proof_decl! { let ghost three = third; }
+        let r = third.at(place, self.session.via());
+        proof! {
+            assert forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, given, s, v)]
+                worth(w, given, s, v) && (v is Missing || v is Time && in_range(v->Time_0 - 1_000)
+                    && in_range(v->Time_0 + 0)) implies worth(w, r, s, cut_down(v)) by {
+                lemma_constant_worth(w, Constant::Time(0), instant, s);
+                lemma_placed_worth(w, from, instant, s, Value::Time(0));
+                lemma_cut(w, one, two, three, long, given, from, s, v);
+                lemma_placed_worth(w, r, three, s, cut_down(v));
+            }
+        }
+        r
     }
 
     /// What is read of an aggregate that is not its column alone: what leaves zeros out,
@@ -921,8 +1016,8 @@ impl Lowering<'_, '_> {
         let held = self.aggregating.take();
         let of = self.value(of, Ctx::Above, depth + 1);
         self.aggregating = held;
-        let column = format!("$agg.{}", self.made);
-        self.made += 1;
+        let column = self.own_column();
+        self.made = self.made.saturating_add(1);
         let aggregate = Aggregate::new(&column, Agg::Max(of)).at(place, self.session.via());
         let aggregate = self.second_only("window.range", args, aggregate, place);
         self.aggregating.as_mut()?.push(aggregate);
@@ -945,8 +1040,8 @@ impl Lowering<'_, '_> {
             at: 0,
             kind: opentide_mir::Kind::Real(50.000_001_f64.to_bits()),
         };
-        let column = format!("$agg.{}", self.made);
-        self.made += 1;
+        let column = self.own_column();
+        self.made = self.made.saturating_add(1);
         let agg = Agg::Percentile(of, past_half, Choice::of(Method::Nearest));
         let aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
         let aggregate = self.second_only("window.median", args, aggregate, place);

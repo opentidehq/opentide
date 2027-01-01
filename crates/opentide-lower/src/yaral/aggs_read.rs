@@ -19,6 +19,38 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::outcomes;
+#[cfg(verus_keep_ghost)]
+use crate::called::{
+    lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
+};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Constant, Duration, Unknown};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::lemma_amount;
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    call_json, constant_says, each, says_function, term_opens, terms_say,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::fields::lemma_open_term_taken;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_known, lemma_moved_gives, moves, second, value_in};
+#[cfg(verus_keep_ghost)]
+use crate::told::alike;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call, function, some_missing};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::term;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{decimal, fits as in_range};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::written::lemma_decimal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Call, Kind, Part};
@@ -31,7 +63,7 @@ use super::columns::reads;
 #[cfg(verus_keep_ghost)]
 use super::depths::{lemma_alike_at, lemma_shallower, shallow};
 #[cfg(verus_keep_ghost)]
-use super::expr::{covered, gives_value, lemma_same_ready, ready};
+use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, ready};
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
@@ -56,7 +88,9 @@ use crate::made::nodes::{
     aggregate_json, by_whom, lemma_aggregate_says, lemma_count, lemma_set, says_aggregate,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_absent, lemma_there, put_in, says, says_term};
+use crate::made::dressed;
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_absent, lemma_there, plainly, put_in, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::groups::is_said;
 #[cfg(verus_keep_ghost)]
@@ -65,6 +99,275 @@ use crate::told::{gives, worth};
 use crate::words::{OfOne, Over};
 
 verus! {
+
+/// The column of the aggregate with a number.
+pub open spec fn agg_column(made: nat) -> Text {
+    "$agg."@ + decimal(made)
+}
+
+/// Two numbers name two columns.
+pub proof fn lemma_agg_columns(one: nat, other: nat)
+    requires
+        agg_column(one) == agg_column(other),
+    ensures
+        one == other,
+{
+    let lead = "$agg."@;
+    assert(decimal(one) =~= agg_column(one).skip(lead.len() as int));
+    assert(decimal(other) =~= agg_column(other).skip(lead.len() as int));
+    lemma_decimal(one);
+    lemma_decimal(other);
+}
+
+// ---- The microsecond
+/// A time at the resolution of `earliest` and `latest`, as the pages have it.
+pub open spec fn to_the_microsecond(e: Env, v: Value) -> Value {
+    outcomes::to_microseconds(e, v)
+}
+
+/// A missing value, or a time with room for the rounding: as every time of an event has, which
+/// is a number of nanoseconds far from either end of 64 bits.
+pub open spec fn is_moment(v: Value) -> bool {
+    v is Missing || v is Time && in_range(v->Time_0 - 1_000) && in_range(v->Time_0 + 500)
+}
+
+/// Half a microsecond later.
+pub open spec fn half_more(v: Value) -> Value {
+    match v {
+        Value::Time(n) => Value::Time(n + 500),
+        _ => v,
+    }
+}
+
+/// The start of its microsecond.
+pub open spec fn cut_down(v: Value) -> Value {
+    match v {
+        Value::Time(n) => Value::Time(n / 1_000 * 1_000),
+        _ => v,
+    }
+}
+
+/// The name under which the rounding is open.
+pub proof fn lemma_microsecond_round(id: Text)
+    requires
+        id == "yaral"@ + seq![':'] + "microsecond_round"@,
+    ensures
+        id == "yaral:microsecond_round"@,
+{
+    letters!["yaral" "microsecond_round" "yaral:microsecond_round"];
+    assert(id =~= "yaral:microsecond_round"@);
+}
+
+/// A field is worth what its column holds.
+pub(super) proof fn lemma_field_worth(w: World, of: Term, at: Scope, name: Text, v: Value)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Field(name, None),
+        gives(w, means::Term::Field(name, None), at, v),
+    ensures
+        worth(w, of, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, at, v) by {}
+}
+
+/// The sum of a time and half a microsecond.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_half_more(
+    w: World,
+    r: Term,
+    args: Seq<Term>,
+    length: Term,
+    of: Term,
+    at: Scope,
+    v: Value,
+)
+    requires
+        args.len() == 2,
+        args[0].formal() == of.formal(),
+        dressed(args[1].formal(), length.formal()),
+        plainly(length.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(length.formal(), x) ==> (x matches means::Term::Const(c) && constant_says(
+                Constant::Duration(Duration(500)).says(),
+                c,
+            )),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(args),
+                xs,
+            ) && says_function(call_json("add"@, each(args)), f)),
+        worth(w, of, at, v),
+        is_moment(v),
+    ensures
+        worth(w, r, at, half_more(v)),
+{
+    letters!["add" "type_of" "subtract"];
+    let half = Value::Duration(500);
+    assert(value_in(Constant::Duration(Duration(500))) == Some(half));
+    lemma_constant_worth(w, Constant::Duration(Duration(500)), length, at);
+    lemma_placed_worth(w, args[1], length, at, half);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        half_more(v),
+    ) by {
+        let xs = x->Call_1;
+        lemma_known("add"@, each(args), x->Call_0);
+        assert(worth(w, args[0], at, v));
+        lemma_arguments_give(w, args, xs, at, seq![v, half]);
+        assert(gives(w, xs[0], at, seq![v, half][0]));
+        assert(gives(w, xs[1], at, seq![v, half][1]));
+        lemma_moved_gives(w, true, xs, at, v, half);
+        assert(moves(true, v, half) == half_more(v));
+    }
+}
+
+/// A `bin` of a time by a microsecond from 1970 is the start of its microsecond.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_cut(
+    w: World,
+    one: formal::Json,
+    two: formal::Json,
+    three: Term,
+    long: formal::Json,
+    of: Term,
+    from: Term,
+    at: Scope,
+    v: Value,
+)
+    requires
+        one == call_json("bin"@, each(seq![of])),
+        long == Duration(1_000).formal(),
+        put_in(one, "width"@, long, two),
+        put_in(two, "origin"@, from.formal(), three.formal()),
+        from.formal() is Object,
+        worth(w, of, at, v),
+        worth(w, from, at, Value::Time(0)),
+        v is Missing || v is Time && in_range(v->Time_0 - 1_000) && in_range(v->Time_0 + 0),
+    ensures
+        worth(w, three, at, cut_down(v)),
+{
+    letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row" "box"
+        "open" "args" "lists" "width" "origin" "part" "zone" "lower" "upper" "length" "substring"
+        "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract"
+        "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least"
+        "greatest" "coalesce" "bin"];
+    let args = seq![of];
+    lemma_calls("bin"@, each(args));
+    lemma_option(one, "bin"@, each(args), "width"@, long, two);
+    lemma_option(two, "bin"@, each(args), "origin"@, from.formal(), three.formal());
+    assert forall|x: means::Term| #[trigger] says_term(three.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        cut_down(v),
+    ) by {
+        let deep = lemma_called(three.formal(), "bin"@, each(args), x);
+        reveal(form::function_form);
+        reveal(form::bin_form);
+        let readers = form::readers(deep);
+        assert(form::bin_form(readers, three.formal()) is Some);
+        let width = Duration(1_000);
+        let c = form::amount(long);
+        assert(get(three.formal(), "width"@) == Some(long));
+        assert(c is Some);
+        lemma_amount(width, c->0);
+        assert(c->0 == means::Choice::Set(Value::Duration(1_000)));
+        let o = (readers.term)(from.formal())->0;
+        assert(get(three.formal(), "origin"@) == Some(from.formal()));
+        assert((readers.term)(from.formal()) is Some);
+        assert(says_term(from.formal(), o)) by {
+            reveal(says_term);
+        }
+        assert(each(args)->List_0[0] == of.formal());
+        let f = x->Call_0;
+        let xs = x->Call_1;
+        assert(xs.len() == 1);
+        assert(says_term(of.formal(), xs[0]));
+        assert(gives(w, xs[0], at, v));
+        assert(gives(w, o, at, Value::Time(0)));
+        lemma_binned(w, f, xs[0], o, at, v);
+        assert(xs =~= seq![xs[0]]);
+        assert(x == means::Term::Call(f, xs, false));
+    }
+}
+
+/// What the module's `bin` of that width and origin gives.
+#[verifier::spinoff_prover]
+proof fn lemma_binned(w: World, f: means::Function, x: means::Term, o: means::Term, at: Scope, v: Value)
+    requires
+        f matches means::Function::Bin { width, origin } && (width == means::Choice::Set(
+            Value::Duration(1_000),
+        ) && (origin matches Some(from) && *from == o)),
+        gives(w, x, at, v),
+        gives(w, o, at, Value::Time(0)),
+        v is Missing || v is Time && in_range(v->Time_0 - 1_000) && in_range(v->Time_0 + 0),
+    ensures
+        gives(w, means::Term::Call(f, seq![x], false), at, cut_down(v)),
+{
+    assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+        w.env,
+        f,
+        seq![v],
+        false,
+        inner_of(w, f, here),
+    ) == Ok::<Value, Stop>(cut_down(v)) by {
+        reveal(gives);
+        assert(term(w, o, here) matches Ok(u) && u == Value::Time(0));
+        let inner = inner_of(w, f, here);
+        assert(inner(0, Value::Missing) == Ok::<Value, Stop>(Value::Time(0)));
+        assert(inner(0, v) == Ok::<Value, Stop>(Value::Time(0)));
+        reveal(call);
+        reveal(function);
+        assert(seq![v].map_values(|v: Value| one(v)) =~= seq![v]);
+        assert(seq![v][0] == v);
+        assert(some_missing(seq![v]) <==> v is Missing);
+        if v is Time {
+            let n = v->Time_0;
+            assert(n / 1_000 * 1_000 <= n && n - 1_000 < n / 1_000 * 1_000) by (nonlinear_arith);
+        }
+    }
+    assert(seq![x].len() == seq![v].len());
+    lemma_call_gives(w, f, seq![x], at, seq![v], cut_down(v));
+}
+
+/// An open term of two is worth what the one that is taken is.
+pub(super) proof fn lemma_either(
+    w: World,
+    r: Term,
+    why: Unknown,
+    one: Term,
+    other: Term,
+    at: Scope,
+    v: Value,
+)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                why,
+                one.formal(),
+                other.formal(),
+            )),
+        worth(
+            w,
+            if second(w.env, why.name()) {
+                other
+            } else {
+                one
+            },
+            at,
+            v,
+        ),
+    ensures
+        worth(w, r, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, v) by {
+        let open = x->Open_0;
+        lemma_open_term_taken(w, open, at, v);
+    }
+}
 
 /// The functions whose aggregate is proved here. Not `stddev`, of which it is open what it is
 /// over, not `window.first` and `window.last`, which read in an order ([`super::ended`]) and
