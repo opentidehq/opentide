@@ -159,6 +159,8 @@ use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
+use crate::made::lemma_read_term;
+#[cfg(verus_keep_ghost)]
 use crate::made::{each, plainly, put_in, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::spl::times::lemma_dressed_worth;
@@ -166,6 +168,10 @@ use crate::spl::times::lemma_dressed_worth;
 use crate::told::{
     gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, true_when, worth,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::{constant as read_constant, term_form};
 
 verus! {
 
@@ -686,30 +692,125 @@ impl Val {
     }
 }
 
+#[verus_verify]
 impl Val {
-    /// The text it is, where it is one the search writes.
-    // unproved(pending #5244)
+    /// The text it is, where it is one the search writes. That it is worth that text takes
+    /// that the term names no field: an object with `field` is read as a field.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(s) ==> literal_of(self.term) == Some(formal::Json::Str(s@)),
+            r is None ==> !(literal_of(self.term) matches Some(formal::Json::Str(_))),
+            r matches Some(s) ==> (get(self.term.formal(), "field"@) is None ==> forall|
+                w: World,
+                at: Scope,
+            | #[trigger] worth(w, self.term, at, Value::Str(s@))),
+    )]
     pub(super) fn literal(&self) -> Option<&str> {
         match self.term.as_constant() {
             Some((value, None)) => match &value.kind {
-                Is::Str(of) => Some(of),
+                Is::Str(of) => {
+                    proof! {
+                        if get(self.term.formal(), "field"@) is None {
+                            assert forall|w: World, at: Scope| #[trigger]
+                                worth(w, self.term, at, Value::Str(of@)) by {
+                                lemma_literal_worth(w, self.term, at);
+                            }
+                        }
+                    }
+                    Some(of)
+                }
                 _ => None,
             },
             _ => None,
         }
     }
 
-    // unproved(pending #5244)
+    /// The whole number it is, where the search writes one, as [`Self::literal`] has a text.
+    /// None for one that 64 bits do not hold.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(n) ==> literal_of(self.term) == Some(formal::Json::Int(n as int)),
+            r is None ==> !(self.term.const_member() matches Some(v) && v.kind is Int
+                && !(get(self.term.formal(), "type"@) matches Some(formal::Json::Str(_)))),
+            r matches Some(n) ==> (get(self.term.formal(), "field"@) is None ==> forall|
+                w: World,
+                at: Scope,
+            | #[trigger] worth(w, self.term, at, Value::Int(n as int))),
+    )]
     pub(super) fn integer(&self) -> Option<i64> {
         match self.term.as_constant() {
             Some((value, None)) => match value.kind {
-                Is::Int(n) => Some(n),
+                Is::Int(n) => {
+                    proof! {
+                        if get(self.term.formal(), "field"@) is None {
+                            assert forall|w: World, at: Scope| #[trigger]
+                                worth(w, self.term, at, Value::Int(n as int)) by {
+                                lemma_literal_worth(w, self.term, at);
+                            }
+                        }
+                    }
+                    Some(n)
+                }
                 _ => None,
             },
             _ => None,
         }
     }
 }
+
+verus! {
+
+/// The constant of a term that has no type.
+pub(in crate::spl) open spec fn literal_of(of: Term) -> Option<formal::Json> {
+    if get(of.formal(), "type"@) matches Some(formal::Json::Str(_)) {
+        None
+    } else {
+        get(of.formal(), "const"@)
+    }
+}
+
+/// A term with a constant and no field is worth that constant, where it has no type.
+proof fn lemma_literal_worth(w: World, of: Term, at: Scope)
+    requires
+        get(of.formal(), "field"@) is None,
+        get(of.formal(), "type"@) is None || !(get(of.formal(), "type"@) matches Some(
+            formal::Json::Str(_),
+        )),
+        get(of.formal(), "const"@) matches Some(c) && (c is Str || c is Int),
+    ensures
+        get(of.formal(), "const"@) matches Some(formal::Json::Str(s)) ==> worth(
+            w,
+            of,
+            at,
+            Value::Str(s),
+        ),
+        get(of.formal(), "const"@) matches Some(formal::Json::Int(n)) ==> (
+        opentide_semantics::text::fits(n) ==> worth(w, of, at, Value::Int(n))),
+{
+    let c = get(of.formal(), "const"@)->0;
+    let v = match c {
+        formal::Json::Str(s) => Value::Str(s),
+        _ => Value::Int(c->Int_0),
+    };
+    if c is Str || opentide_semantics::text::fits(c->Int_0) {
+        assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            v,
+        ) by {
+            reveal_strlit("field");
+            reveal_strlit("const");
+            let deep = lemma_read_term(of.formal(), x);
+            reveal(term_form);
+            reveal(read_constant);
+            assert(x == means::Term::Const(v));
+            lemma_plain_gives(w, x, at, v);
+        }
+    }
+}
+
+} // verus!
 
 impl From<Val> for Made {
     fn from(of: Val) -> Self {
@@ -748,61 +849,211 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
 
 /// How deep one expression may nest: a module has 64 levels, and the plan
 /// around the expression the others.
+#[verus_verify]
 const DEEP: usize = 44;
 
 /// How large a term may be to be written twice.
+#[verus_verify]
 const TWICE: usize = 400;
 
+verus! {
+
+/// What a read says, apart from the text that holds it.
+spec fn said_read(of: Read) -> (int, Seq<char>) {
+    match of {
+        Read::Name(name) => (0, name@),
+        Read::Field(name) => (1, name@),
+        Read::Text(text) => (2, text@),
+    }
+}
+
+/// The values directly inside a draft.
+spec fn inside(of: Json) -> Seq<Json> {
+    match of.kind {
+        Is::List(items) => items@,
+        Is::Object(members) => members@.map_values(|m: (String, Json)| m.1),
+        _ => Seq::empty(),
+    }
+}
+
+/// The levels of a draft: none for a plain value, else one more than the deepest inside.
+spec fn depth(of: Json) -> nat
+    decreases of, 1nat, 0nat,
+{
+    match of.kind {
+        Is::List(_) | Is::Object(_) => 1 + deepest(of, inside(of).len() as int),
+        _ => 0,
+    }
+}
+
+/// The deepest of the first `n` values inside.
+spec fn deepest(of: Json, n: int) -> nat
+    decreases of, 0nat, n,
+{
+    if 0 < n <= inside(of).len() {
+        let one = match of.kind {
+            Is::List(items) => depth(items@[n - 1]),
+            Is::Object(members) => depth(members@[n - 1].1),
+            _ => 0,
+        };
+        let rest = deepest(of, n - 1);
+        if one > rest {
+            one
+        } else {
+            rest
+        }
+    } else {
+        0
+    }
+}
+
+/// The parts of a draft: one for each value, list and object.
+spec fn count(of: Json) -> nat
+    decreases of, 1nat, 0nat,
+{
+    1 + counted(of, inside(of).len() as int)
+}
+
+/// The parts of the first `n` values inside.
+spec fn counted(of: Json, n: int) -> nat
+    decreases of, 0nat, n,
+{
+    if 0 < n <= inside(of).len() {
+        counted(of, n - 1) + match of.kind {
+            Is::List(items) => count(items@[n - 1]),
+            Is::Object(members) => count(members@[n - 1].1),
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
+spec fn most(n: nat) -> usize {
+    if n < usize::MAX {
+        n as usize
+    } else {
+        usize::MAX
+    }
+}
+
+} // verus!
+
 /// Whether a draft nests deeper than an expression may.
-// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
-#[verus_verify(external_body)]
-#[verus_spec]
+#[verus_spec(r => ensures r == (depth(*of) > DEEP))]
 fn is_too_deep(of: &Json) -> bool {
     levels(of) > DEEP
 }
 
 /// Whether two drafts are together too large to be written twice.
-// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
-#[verus_verify(external_body)]
-#[verus_spec]
+#[verus_spec(r => ensures r == (count(*one) + count(*other) > TWICE))]
 fn is_too_large_twice(one: &Json, other: &Json) -> bool {
-    parts(one) + parts(other) > TWICE
+    parts(one).saturating_add(parts(other)) > TWICE
 }
 
 /// Whether a call that chooses has become too large or too deep for a module. It may be long,
 /// as a `case` of thousands of pairs is; one that doubles with each call within it is soon past
 /// any limit.
-// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
-#[verus_verify(external_body)]
-#[verus_spec]
+#[verus_spec(r => ensures r == (count(*of) > 200_000 || depth(*of) > DEEP))]
 fn is_too_large_a_choice(of: &Json) -> bool {
     parts(of) > 200_000 || levels(of) > DEEP
 }
 
 /// Whether a chain has become too large or too deep for a module.
-// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
-#[verus_verify(external_body)]
-#[verus_spec]
+#[verus_spec(r => ensures r == (count(*of) > 20_000 || depth(*of) > DEEP))]
 fn is_too_large(of: &Json) -> bool {
     parts(of) > 20_000 || levels(of) > DEEP
 }
 
-// unproved(pending #5244)
+/// [`depth`], or the largest number there is.
+#[verus_spec(r =>
+    ensures
+        r == most(depth(*of)),
+    decreases *of,
+)]
 fn levels(of: &Json) -> usize {
+    let mut deep: usize = 0;
+    let mut i: usize = 0;
     match &of.kind {
-        Is::List(items) => 1 + items.iter().map(levels).max().unwrap_or(0),
-        Is::Object(members) => 1 + members.iter().map(|(_, v)| levels(v)).max().unwrap_or(0),
+        Is::List(items) => {
+            #[verus_spec(
+                invariant
+                    of.kind == Is::List(*items),
+                    i <= items.len(),
+                    deep == most(deepest(*of, i as int)),
+                decreases items.len() - i,
+            )]
+            while i < items.len() {
+                let one = levels(&items[i]);
+                if one > deep {
+                    deep = one;
+                }
+                i += 1;
+            }
+            deep.saturating_add(1)
+        }
+        Is::Object(members) => {
+            #[verus_spec(
+                invariant
+                    of.kind == Is::Object(*members),
+                    i <= members.len(),
+                    deep == most(deepest(*of, i as int)),
+                decreases members.len() - i,
+            )]
+            while i < members.len() {
+                let one = levels(&members[i].1);
+                if one > deep {
+                    deep = one;
+                }
+                i += 1;
+            }
+            deep.saturating_add(1)
+        }
         _ => 0,
     }
 }
 
-// unproved(pending #5244)
+/// [`count`], or the largest number there is.
+#[verus_spec(r =>
+    ensures
+        r == most(count(*of)),
+    decreases *of,
+)]
 fn parts(of: &Json) -> usize {
+    let mut sum: usize = 1;
+    let mut i: usize = 0;
     match &of.kind {
-        Is::List(items) => 1 + items.iter().map(parts).sum::<usize>(),
-        Is::Object(members) => 1 + members.iter().map(|(_, v)| parts(v)).sum::<usize>(),
-        _ => 1,
+        Is::List(items) =>
+        {
+            #[verus_spec(
+                invariant
+                    of.kind == Is::List(*items),
+                    i <= items.len(),
+                    sum == most(1 + counted(*of, i as int)),
+                decreases items.len() - i,
+            )]
+            while i < items.len() {
+                sum = sum.saturating_add(parts(&items[i]));
+                i += 1;
+            }
+        }
+        Is::Object(members) =>
+        {
+            #[verus_spec(
+                invariant
+                    of.kind == Is::Object(*members),
+                    i <= members.len(),
+                    sum == most(1 + counted(*of, i as int)),
+                decreases members.len() - i,
+            )]
+            while i < members.len() {
+                sum = sum.saturating_add(parts(&members[i].1));
+                i += 1;
+            }
+        }
+        _ => {}
     }
+    sum
 }
 
 #[verus_verify]
@@ -1540,7 +1791,7 @@ fn reads(of: &Expr) -> Vec<Read> {
     found
 }
 
-// unproved(pending #5244)
+#[verus_spec(r => ensures said_read(r) == said_read(*of))]
 fn again(of: &Read) -> Read {
     match of {
         Read::Name(name) => Read::Name(name.clone()),
