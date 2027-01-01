@@ -27,6 +27,7 @@ use super::meaning::{Flow, Hunted, on};
 use super::Making;
 use crate::form::{Aggregate, Predicate, Term, Value as _};
 use crate::made::nodes::says_aggregate;
+use crate::made::says_term;
 use crate::told::groups::{are_rows, rises};
 use crate::told::plans::{Names, ground};
 use crate::told::{gives as term_gives, worth};
@@ -332,10 +333,16 @@ pub proof fn lemma_group_node(
 }
 
 // ---- The columns set before the node
-/// Whether a row has the columns that a command sets before the node: what their terms are worth on
-/// that row itself.
+/// Whether the definition reads a term. Of one that it does not read, every `worth` holds.
+pub open spec fn is_read(term: Term) -> bool {
+    exists|x: means::Term| #[trigger] says_term(term.formal(), x)
+}
+
+/// Whether a row has the columns that a command sets before the node: what their terms, which are
+/// read, are worth on that row itself.
 pub open spec fn has_set(w: World, set: Seq<(String, Term)>, row: Record) -> bool {
-    forall|i: int, here: Scope|
+    &&& forall|i: int| 0 <= i < set.len() ==> is_read(#[trigger] set[i].1)
+    &&& forall|i: int, here: Scope|
         #![trigger worth(w, set[i].1, here, value_at(row, set[i].0@))]
         0 <= i < set.len() && plain(here) && here.row == row ==> worth(
             w,
@@ -503,6 +510,9 @@ pub open spec fn passed(
         row,
         if none {
             nan()
+        } else if term is Some {
+            // A term reads the column, and a list of one is that value to a read.
+            one(value_at(row, column))
         } else {
             value_at(row, column)
         },
@@ -544,7 +554,7 @@ pub open spec fn drafted(
                 &&& passes_on(w, term, agg.column@)
                 &&& forall|rows: Tuples, members: Seq<int>, v: Value|
                     all_set(w, set, rows) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
-                    v is Missing) && !(v is Str)
+                    v is Str) && (agg.gives is Count ==> !(v is Missing))
             }
         }
 }

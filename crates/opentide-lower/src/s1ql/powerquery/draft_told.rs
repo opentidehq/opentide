@@ -13,6 +13,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, one, value_at};
 use vstd::prelude::*;
 
+use super::agg_numbers_told::{is_draft, lemma_where, where_is};
 use super::agg_told::reads;
 use super::flows::{Knows, carries, found_at, gives_value, hunted, hunting, names_of, plain};
 use super::group_told::{aggs_named, aggs_say, conditions_are, drafted, pushes};
@@ -31,150 +32,12 @@ use crate::told::plans::ground;
 use crate::told::worth;
 use crate::made::nodes::{aggregate_json, aggregate_says, lemma_agg_plain, lemma_aggregate_says,
     says_aggregate};
-use crate::made::{each_says, lemma_absent, lemma_there, put_in, says, says_term};
+use crate::made::{lemma_absent, lemma_there, put_in, says, says_term};
 use crate::told::{
-    lemma_all_tells, lemma_not_tells, lemma_plain_gives, lemma_test_tells, tells, true_when, usual,
+    lemma_not_tells, lemma_plain_gives, lemma_test_tells, tells, true_when, usual,
 };
 
 verus! {
-
-// ---- What `over` makes
-/// The names that `over` and what comes after it may put in an aggregate.
-pub open spec fn not_put(k: Text) -> bool {
-    &&& k != "where"@
-    &&& k != "empty"@
-    &&& k != "one"@
-    &&& k != "at"@
-    &&& k != "via"@
-    &&& k != "written"@
-}
-
-/// Whether the conditions of an aggregate are these: none, the one, or all of them.
-pub open spec fn where_is(j: formal::Json, conditions: Seq<Predicate>) -> bool {
-    if conditions.len() == 0 {
-        get(j, "where"@) is None
-    } else if conditions.len() == 1 {
-        get(j, "where"@) == Some(conditions[0].formal())
-    } else {
-        get(j, "where"@) matches Some(v) && forall|p: means::Predicate| #[trigger]
-            says(v, p) ==> (p matches means::Predicate::All(ps) && each_says(conditions, ps))
-    }
-}
-
-/// Whether a draft is the aggregate `of` under a name, of the rows that meet the conditions; a sum
-/// of nothing is 0.
-pub open spec fn is_draft(
-    j: formal::Json,
-    name: Text,
-    of: Agg,
-    conditions: Seq<Predicate>,
-) -> bool {
-    &&& j is Object
-    &&& forall|k: Text| not_put(k) ==> #[trigger] get(j, k) == get(aggregate_json(name, of), k)
-    &&& get(j, "empty"@) == if of is Sum {
-        Some(formal::Json::Int(0))
-    } else {
-        None::<formal::Json>
-    }
-    &&& where_is(j, conditions)
-}
-
-// ---- The conditions
-/// Whether each condition is true of the rows that it says, among those that are `good`.
-pub open spec fn conds_hold(
-    w: World,
-    conditions: Seq<Predicate>,
-    hold: spec_fn(int, Record) -> bool,
-    good: spec_fn(Record) -> bool,
-) -> bool {
-    forall|i: int, here: Scope|
-        0 <= i < conditions.len() && plain(here) && good(here.row) ==> #[trigger] true_when(
-            w,
-            conditions[i],
-            here,
-            hold(i, here.row),
-        )
-}
-
-/// The condition that a draft is read with is true of the rows of which each of its conditions is.
-pub proof fn lemma_where(
-    w: World,
-    j: formal::Json,
-    conditions: Seq<Predicate>,
-    m: means::Aggregate,
-    hold: spec_fn(int, Record) -> bool,
-    good: spec_fn(Record) -> bool,
-    only: spec_fn(Record) -> bool,
-)
-    requires
-        where_is(j, conditions),
-        match get(j, "where"@) {
-            Some(v) => m.condition matches Some(c) && says(v, c),
-            None => m.condition is None,
-        },
-        conds_hold(w, conditions, hold, good),
-        forall|row: Record| #[trigger]
-            only(row) <==> forall|i: int| 0 <= i < conditions.len() ==> #[trigger] hold(i, row),
-    ensures
-        match m.condition {
-            Some(c) => forall|here: Scope|
-                plain(here) && good(here.row) ==> #[trigger] tells(w, c, here, only(here.row)),
-            None => forall|row: Record| good(row) ==> #[trigger] only(row),
-        },
-{
-    match m.condition {
-        Some(c) => {
-            assert forall|here: Scope| plain(here) && good(here.row) implies #[trigger] tells(
-                w,
-                c,
-                here,
-                only(here.row),
-            ) by {
-                let row = here.row;
-                if conditions.len() == 1 {
-                    assert(true_when(w, conditions[0], here, hold(0, row)));
-                    assert(says(conditions[0].formal(), c));
-                    assert(only(row) == hold(0, row));
-                } else {
-                    let v = get(j, "where"@)->Some_0;
-                    assert(says(v, c));
-                    let ps = c->All_0;
-                    let holds = Seq::new(conditions.len(), |i: int| hold(i, row));
-                    assert forall|i: int| 0 <= i < ps.len() implies tells(
-                        w,
-                        #[trigger] ps[i],
-                        here,
-                        holds[i],
-                    ) by {
-                        assert(says(conditions[i].formal(), ps[i]));
-                        assert(true_when(w, conditions[i], here, hold(i, row)));
-                    }
-                    lemma_all_tells(w, ps, here, holds);
-                    assert(only(row) == forall|i: int| 0 <= i < holds.len() ==> holds[i]) by {
-                        if only(row) {
-                            assert forall|i: int| 0 <= i < holds.len() implies holds[i] by {
-                                assert(hold(i, row));
-                            }
-                        }
-                        if forall|i: int| 0 <= i < holds.len() ==> holds[i] {
-                            assert forall|i: int| 0 <= i < conditions.len() implies #[trigger] hold(
-                                i,
-                                row,
-                            ) by {
-                                assert(holds[i]);
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        None => {
-            assert forall|row: Record| good(row) implies #[trigger] only(row) by {
-                assert(conditions.len() == 0);
-            }
-        },
-    }
-}
 
 // ---- What a list or a count is read as
 /// A draft of a count, a list or a set, with no more than a `max` put in it and its place, is read
