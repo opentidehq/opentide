@@ -248,7 +248,12 @@ pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: T
     |g: Ground, x: Event, y: Option<Event>|
         exists|q: meaning::Asked| #[trigger]
             row_asked(g, query, cols, x, q) && match split_string_parts(q, args_of(call)) {
-                Some(Value::List(items)) => y matches Some(e) && parts_written(x, e, to, items),
+                // No page speaks of more elements than an index reaches.
+                Some(Value::List(items)) => y matches Some(e) && if items.len() <= i64::MAX {
+                    parts_written(x, e, to, items)
+                } else {
+                    but_for_the_array(x, e, to)
+                },
                 Some(Value::Missing) => y matches Some(e) && parts_written(x, e, to, Seq::empty()),
                 _ => y matches Some(e) && but_for_the_array(x, e, to),
             }

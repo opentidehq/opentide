@@ -17,7 +17,7 @@ use super::super::super::meaning::{
     Layout, column_of, field, index_of, item, last_open, list_column, list_of, numbered, read,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::stages::arrays::parts_written;
+use super::super::super::stages::arrays::{but_for_the_array, parts_written};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::parsed::but_for_array;
 #[cfg(verus_keep_ghost)]
@@ -208,7 +208,7 @@ pub open spec fn holds_parts(v: Value, parts: Seq<Value>) -> bool {
 }
 
 /// `a` and `a[]` have one column.
-proof fn lemma_column_of_the_name(to: Text)
+pub(in crate::cql) proof fn lemma_column_of_the_name(to: Text)
     ensures
         column_of(to + seq!['[', ']']) == list_column(to),
         !own(list_column(to)),
@@ -244,7 +244,7 @@ proof fn lemma_new_flat(row: Record, new: Record, to: Text, v: Value)
 }
 
 /// Such a row is still one of the flow, and every other column reads as before.
-proof fn lemma_still_sound(
+pub(in crate::cql) proof fn lemma_still_sound(
     g: Ground,
     query: Text,
     cols: Layout,
@@ -344,6 +344,47 @@ proof fn lemma_other_field(
         assert(value_at(new, list_column(list)) == value_at(row, list_column(list)));
     }
     lemma_columns_apart(name, name);
+}
+
+/// Every field behind such a row that is no element of the array, and not the one named
+/// `a[]`, is what it was.
+pub(in crate::cql) proof fn lemma_others(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    new: Record,
+    to: Text,
+    v: Value,
+)
+    requires
+        sound(g, query, cols, row),
+        list_set(row, new, to, v),
+        flat(v),
+    ensures
+        but_for_the_array(
+            event_of(g, query, cols, row),
+            |name: Text|
+                if name.len() == 0 {
+                    event_of(g, query, cols, row)(name)
+                } else {
+                    event_of(g, query, list_in(cols, to), new)(name)
+                },
+            to,
+        ),
+{
+    let (x, y) = (event_of(g, query, cols, row), event_of(g, query, list_in(cols, to), new));
+    let made = |name: Text|
+        if name.len() == 0 {
+            x(name)
+        } else {
+            y(name)
+        };
+    assert forall|name: Text|
+        name.len() > 0 && name != to + seq!['[', ']'] && !(exists|i: nat|
+            name == #[trigger] nth(to, i)) implies #[trigger] made(name) == x(name) by {
+        lemma_other_field(g, query, cols, row, new, to, v, name);
+    }
 }
 
 /// An element of the array behind such a row.

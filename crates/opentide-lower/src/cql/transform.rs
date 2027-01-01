@@ -34,7 +34,6 @@ use opentide_semantics::number::cast;
 use opentide_semantics::value::{Record, Value, one};
 use vstd::prelude::*;
 
-use super::filter::RAW;
 #[cfg(verus_keep_ghost)]
 use super::flow::maps::{lemma_sets, says_map};
 #[cfg(verus_keep_ghost)]
@@ -52,14 +51,12 @@ use super::lemma_columns_of;
 use super::lemma_no_list_is;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, args_of};
-use super::names::{bare, listed};
 #[cfg(verus_keep_ghost)]
 use super::stages::digits;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::orders;
 use super::steps::sorts::{limit_written, time_written};
 use super::steps::written::given;
-use super::values::plain_pattern;
 use super::{Columns, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{by_whom, lemma_count};
@@ -231,33 +228,8 @@ impl Clone for SortKey {
     }
 }
 
+#[verus_verify]
 impl Lowerer<'_> {
-    /// `splitString()` without `index`: a list, which `split()` may take apart.
-    // unproved(pending #5245): behind the entry of `splitString()` in `steps`
-    pub(super) fn split_list(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let by = call.literal("by").and_then(|by| plain_pattern(&by));
-        let field = match call.get("field") {
-            // Backticks quote a name and are no part of it.
-            Some(field) => field.literal().map(|name| bare(&name)),
-            None => Some(RAW.to_owned()),
-        };
-        let column = call.output().map(|name| bare(&name));
-        let (Some(by), Some(field), Some(column), true) =
-            (by, field, column, call.only(&["field", "by", "as"]))
-        else {
-            return self.box_call(call, flow, at);
-        };
-        // The page does not say whether the elements past those written stay.
-        if flow.cols.lists.contains(&column) {
-            return self.box_call(call, flow, at);
-        }
-        let read = self.read(&field, &flow.cols, at).0;
-        let by = self.at(Term::text(&by), at);
-        let parts = self.at(Term::call("split", vec![read, by]), at);
-        flow.cols.set_list(&column);
-        self.node(flow, at, |plan| plan.map(vec![(listed(&column), parts)]));
-    }
-
     /// The order an earlier stage left, or its reverse. `None` where the rows no
     /// longer have what they were ordered by.
     #[verus_spec(r =>
