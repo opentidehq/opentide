@@ -64,10 +64,12 @@ use super::stats_proof::ends::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type,
+    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, flags, gathers, given_type,
     is_precision, lemma_precision_typed, only_of, only_ok, only_stands, order_name, ranks,
-    reads_one, stats_ready, stats_row_ok, type_added, type_ranked, value_of, varies,
+    reads_one, shown, stats_ready, stats_row_ok, type_added, type_ranked, value_of, varies,
 };
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::lemma_two_to;
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
 use super::value::{Ty, Val, stored};
@@ -76,6 +78,9 @@ use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Order, Predicate, Term, Unknown, Why, int, under,
 };
+use crate::form::{Constant, Op};
+#[cfg(verus_keep_ghost)]
+use crate::made::constant_says;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
     aggregate_json, aggregate_says, lemma_aggregate_says, lemma_order, lemma_order_key, lemma_set,
@@ -93,7 +98,22 @@ use crate::told::groups::each::{is_loose, is_ranked, pair_in, ranks_as, reads_as
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives as term_gives, tells, worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    lemma_constant_worth, lemma_each, lemma_plain_gives, lemma_tests_tell, one_meets,
+    plain as plain_test, tests, usual,
+};
 use crate::words::{Dir, OfOne, Over, Place};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::term;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::{lemma_bool, lemma_pred, nth_term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, test};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::two_to;
 
 #[cfg(verus_keep_ghost)]
 macro_rules! letters {
@@ -241,10 +261,13 @@ pub(super) open spec fn names_apart(made: Seq<Aggregate>) -> bool {
 }
 
 /// Whether a term is read as the column of this name, or as one of two terms, of which it
-/// is the first, where this names what is open.
-pub(super) open spec fn takes_name(of: Written, name: Text, id: Option<Text>) -> bool {
+/// is the first, where this names what is open; of a `PRESENT` and an `ABSENT`, as the
+/// comparison of the column with 0.
+pub(super) open spec fn takes_name(of: Written, c: Call, name: Text, id: Option<Text>) -> bool {
     forall|x: means::Term| #[trigger]
-        says_term(of, x) ==> {
+        says_term(of, x) ==> if flags(c) {
+            is_flag(x, c, name)
+        } else {
             ||| x == means::Term::Field(name, None)
             ||| x matches means::Term::Open(o) && {
                 &&& id == Some(o.id)
@@ -254,6 +277,17 @@ pub(super) open spec fn takes_name(of: Written, name: Text, id: Option<Text>) ->
                 )
             }
         }
+}
+
+/// Whether a term says of a count what the call does.
+pub(super) open spec fn is_flag(x: means::Term, c: Call, name: Text) -> bool {
+    forall|w: World, at: Scope, n: int|
+        column(Value::Map(at.row), name) == Value::Int(n) ==> #[trigger] term_gives(
+            w,
+            x,
+            at,
+            one(shown(c, Value::Int(n))),
+        )
 }
 
 /// Whether an aggregate is written as the list of the values of a term.
@@ -308,9 +342,11 @@ pub(super) open spec fn adds_wide(
     &&& r.one == gives_one(cols_of(rows.env), c)
     &&& r.ty == given_type(cols_of(rows.env), c)
     &&& names_apart(rows.made@) ==> names_apart(made)
+    &&& flags(c) ==> column_in(r.term) is None
     &&& exists|name: Text| #[trigger]
         written_call(before, made[n].formal(), name, rows.only, c, stands) && takes_name(
             r.term.formal(),
+            c,
             name,
             open_id(*rows, c),
         )
@@ -373,6 +409,8 @@ pub(super) open spec fn word_of(c: Call) -> Text {
         "distinct"@
     } else if gathers(c) {
         "set"@
+    } else if flags(c) {
+        "count"@
     } else if c.name@ == "earliest"@ {
         "first"@
     } else if c.name@ == "latest"@ {
@@ -1421,6 +1459,7 @@ proof fn lemma_call_wide(before: Lower<'_>, after: Lower<'_>, r: Val, c: Call, s
     requires
         adds_call(before, after, r, c, stands),
         !is_open(*before.aggs->Some_0, c),
+        !flags(c),
         names_apart(before.aggs->Some_0.made@) ==> names_apart(after.aggs->Some_0.made@),
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> x == means::Term::Field(
@@ -1435,7 +1474,7 @@ proof fn lemma_call_wide(before: Lower<'_>, after: Lower<'_>, r: Val, c: Call, s
     let n = before.aggs->Some_0.made@.len() as int;
     assert(made.last() == made[n]);
     assert(written_call(before, made[n].formal(), name, before.aggs->Some_0.only, c, stands));
-    assert(takes_name(r.term.formal(), name, open_id(*before.aggs->Some_0, c)));
+    assert(takes_name(r.term.formal(), c, name, open_id(*before.aggs->Some_0, c)));
 }
 
 /// An order over the rows of one lowering is one over those of another with the same.
@@ -1481,6 +1520,7 @@ proof fn lemma_wide_from(
     let name = choose|name: Text| #[trigger]
         written_call(middle, made[n].formal(), name, only, c, stands) && takes_name(
             r.term.formal(),
+            c,
             name,
             open_id(*start.aggs->Some_0, c),
         );
@@ -1615,6 +1655,128 @@ fn agg_name(n: usize) -> String {
 #[cfg(verus_keep_ghost)]
 verus! {
 
+/// Whether a term written so says of a count what the call does.
+pub(super) open spec fn says_flag(of: Written, c: Call, name: Text) -> bool {
+    forall|x: means::Term| #[trigger] says_term(of, x) ==> is_flag(x, c, name)
+}
+
+/// A count compared with 0 says what a `PRESENT`, or an `ABSENT`, of the values does.
+proof fn lemma_flag(p: means::Predicate, count: Term, op: Op, zero: Seq<Term>, c: Call, name: Text)
+    requires
+        tests(p, count, op, zero),
+        flags(c),
+        c.name@ == "present"@ ==> op == Op::Gt,
+        c.name@ == "absent"@ ==> op == Op::Eq(None),
+        zero.len() == 1,
+        forall|x: means::Term| #[trigger]
+            says_term(zero[0].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Int(0).says(),
+                v,
+            )),
+        forall|x: means::Term| #[trigger]
+            says_term(count.formal(), x) ==> x == means::Term::Field(name, None),
+    ensures
+        is_flag(means::Term::Bool(Box::new(p)), c, name),
+{
+    letters!["present" "absent"];
+    assert("present"@.len() == 7 && "absent"@.len() == 6);
+    let x = means::Term::Bool(Box::new(p));
+    assert forall|w: World, at: Scope, n: int|
+        column(Value::Map(at.row), name) == Value::Int(n) implies #[trigger] term_gives(
+        w,
+        x,
+        at,
+        one(shown(c, Value::Int(n))),
+    ) by {
+        let (v, values) = (Value::Int(n), seq![Value::Int(0)]);
+        assert(one(v) == v);
+        assert(worth(w, count, at, v)) by {
+            assert forall|y: means::Term| #[trigger]
+                says_term(count.formal(), y) implies term_gives(w, y, at, v) by {
+                lemma_plain_gives(w, y, at, v);
+            }
+        }
+        lemma_constant_worth(w, Constant::Int(0), zero[0], at);
+        lemma_tests_tell(w, p, count, op, zero, at, v, values);
+        let t = p->Test_0;
+        let case = taken(w.env, t.case);
+        lemma_two_to(1074);
+        let unit = two_to(1074) as int;
+        assert((n * unit > 0 * unit) == (n > 0)) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+        assert((n * unit == 0 * unit) == (n == 0)) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+        let same = plain_test(t.op, case);
+        let holds = if c.name@ == "present"@ {
+            n > 0
+        } else {
+            n == 0
+        };
+        assert(listed(v) =~= seq![v]);
+        assert(compare(w.env, w.module.tokenizers, same, v, Value::Int(0)) is True == holds);
+        assert(one_meets(w.env, w.module.tokenizers, t.op, case, v, values) == holds) by {
+            if holds {
+                assert(compare(
+                    w.env,
+                    w.module.tokenizers,
+                    same,
+                    listed(one(v))[0],
+                    values[0],
+                ) is True);
+            }
+        }
+        lemma_two_valued(w, t, at, v, values, holds);
+        assert(shown(c, v) == Value::Bool(holds));
+    }
+}
+
+/// A usual test that tells one of two is worth it.
+proof fn lemma_two_valued(
+    w: World,
+    t: means::Test,
+    at: Scope,
+    v: Value,
+    values: Seq<Value>,
+    holds: bool,
+)
+    requires
+        usual(t),
+        values.len() == 1,
+        !(values[0] is List),
+        t.values.len() == 1,
+        term_gives(w, t.test, at, v),
+        term_gives(w, t.values[0], at, values[0]),
+        tells(w, means::Predicate::Test(t), at, holds),
+    ensures
+        term_gives(
+            w,
+            means::Term::Bool(Box::new(means::Predicate::Test(t))),
+            at,
+            Value::Bool(holds),
+        ),
+{
+    reveal(tells);
+    reveal(term_gives);
+    let p = means::Predicate::Test(t);
+    let x = means::Term::Bool(Box::new(p));
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
+        && u == Value::Bool(holds)) by {
+        lemma_bool(w, Box::new(p), here);
+        lemma_pred(w, p, here);
+        assert(alike(here.part(0), at));
+        assert(alike(here.part(1), at));
+        assert(alike(here.part(1).part(0nat), at));
+        let f = nth_term(w, t.values, here.part(1));
+        lemma_each(1, f);
+        assert(f(0) is Ok);
+        reveal(test);
+    }
+}
+
 /// Whether a function and its arguments are those of a `FIRST` or a `LAST` of a column by a
 /// column, or of an `EARLIEST` or a `LATEST` of a column.
 pub(super) open spec fn is_taking(function: Seq<char>, args: Seq<Expr>) -> bool {
@@ -1642,6 +1804,41 @@ fn is_end_call(function: &str, args: &[Expr]) -> bool {
         || (function == "earliest" || function == "latest")
             && args.len() == 1
             && matches!(args[0].says, Says::Name(Some(_)))
+}
+
+/// `true` where the count is above 0, for a `PRESENT`, and where it is 0, for an `ABSENT`.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        column_in(r) is None,
+        const_of(r) is None,
+        forall|c: Call, name: Text| #![trigger says_flag(r.formal(), c, name)]
+            flags(c) && (c.name@ == "present"@) == present
+                && (forall|x: means::Term| #[trigger] says_term(count.formal(), x)
+                    ==> x == means::Term::Field(name, None))
+                ==> says_flag(r.formal(), c, name),
+)]
+fn flag_of(present: bool, count: Term) -> Term {
+    let op = if present { Op::Gt } else { Op::Eq(None) };
+    let zero = vec![Term::constant(Constant::Int(0))];
+    proof_decl! { let ghost (counted, against) = (count, zero@); }
+    let of = crate::index::test(count, op, zero);
+    proof_decl! { let ghost written = of.formal(); }
+    let r = Term::bool(of);
+    proof! {
+        assert forall|c: Call, name: Text| #![trigger says_flag(r.formal(), c, name)]
+            flags(c) && (c.name@ == "present"@) == present
+                && (forall|x: means::Term| #[trigger] says_term(counted.formal(), x)
+                    ==> x == means::Term::Field(name, None))
+                implies says_flag(r.formal(), c, name) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies is_flag(x, c, name) by {
+                let p = x->Bool_0;
+                assert(says(written, *p));
+                lemma_flag(*p, counted, op, against, c, name);
+            }
+        }
+    }
+    r
 }
 
 /// Whether one of some aggregates has this name.
@@ -1930,7 +2127,7 @@ impl Lower<'_> {
                 assert(written_list(start, d[n + 1].formal(), start.aggs->Some_0.only, c, stands));
                 assert(rows.aggs is None && typed(cols_of(rows.env), c.args@[0]));
                 assert(why.name() == order_name(cols_of(rows.env), c.args@[0]));
-                assert(takes_name(r.term.formal(), name@, open_id(*start.aggs->Some_0, c)));
+                assert(takes_name(r.term.formal(), c, name@, open_id(*start.aggs->Some_0, c)));
                 assert(aggs_grow(start, *self, 2));
             }
         }
@@ -2182,6 +2379,7 @@ impl Lower<'_> {
             forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
                 c.name@ == function@ && c.args@ == args@ && old(self).aggs is Some
                     && is_ready(*old(self).aggs->Some_0, c) && takes_all(*old(self).aggs->Some_0, c)
+                    && !flags(c)
                     ==> adds_call(*old(self), *final(self), r, c, stands),
             forall|c: Call| #![trigger is_ready(*old(self).aggs->Some_0, c)]
                 #![trigger is_open(*old(self).aggs->Some_0, c)]
@@ -2201,7 +2399,8 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("each");
             letters!["count" "min" "max" "sum" "avg" "distinct" "count_distinct" "first" "last" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing"
-                "empty" "order" "estimate" "values" "set" "missing" "max" "variance"];
+                "empty" "order" "estimate" "values" "set" "missing" "max" "variance" "present" "absent"];
+            assert("present"@.len() == 7 && "absent"@.len() == 6 && "present"@[0] == 'p' && "absent"@[0] == 'a');
             assert("variance"@.len() == 8 && "variance"@[0] == 'v' && "variance"@[2] == 'r' && "values"@[2] == 'l');
             assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3);
             assert("min"@[1] == 'i' && "max"@[1] == 'a' && "sum"@[0] == 's' && "avg"@[0] == 'a');
@@ -2271,6 +2470,8 @@ impl Lower<'_> {
         };
         let differ = limit.is_some();
         let set = function == "values";
+        let present = function == "present";
+        let flag = present || function == "absent";
         if read && (least || function == "max") {
             if let Rank::Open(why) = self.rank(&of) {
                 let r = self.extreme_of(function, of, &why, at, args[0].outer, stands);
@@ -2316,10 +2517,12 @@ impl Lower<'_> {
             }
             return r;
         }
-        if !read || !(counts || ranked || added || differ || set) {
+        if !read || !(counts || flag || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
-        let ty = if counts || differ || sums && whole {
+        let ty = if flag {
+            Ty::Bool
+        } else if counts || differ || sums && whole {
             Ty::Long
         } else if means || spreads {
             Ty::Double
@@ -2327,7 +2530,7 @@ impl Lower<'_> {
             of.ty
         };
         let term = of.term.again();
-        let agg = if counts {
+        let agg = if counts || flag {
             Agg::Count(term)
         } else if differ {
             Agg::Distinct(term)
@@ -2361,6 +2564,8 @@ impl Lower<'_> {
         };
         proof_decl! { let ghost x = read_as.term.formal(); }
         let term = self.add(&name, of);
+        proof_decl! { let ghost counted = term; }
+        let term = if flag { flag_of(present, term) } else { term };
         let r = Val {
             term,
             ty,
@@ -2369,7 +2574,7 @@ impl Lower<'_> {
         proof! {
             assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
                 c.name@ == function@ && c.args@ == args@ && start.aggs is Some
-                    && is_ready(*start.aggs->Some_0, c) implies adds_call(start, *self, r, c, stands) by {
+                    && is_ready(*start.aggs->Some_0, c) && !flags(c) implies adds_call(start, *self, r, c, stands) by {
                 let of = self.aggs->Some_0.made@.last().formal();
                 assert(!counts_rows(c));
                 assert(reads_one(c));
@@ -2384,7 +2589,20 @@ impl Lower<'_> {
             assert forall|c: Call| c.name@ == function@ && c.args@ == args@ && start.aggs is Some
                 && (is_ready(*start.aggs->Some_0, c) || #[trigger] is_open(*start.aggs->Some_0, c))
                 implies adds_wide(start, *self, r, c, stands) by {
-                lemma_call_wide(start, *self, r, c, stands);
+                if flags(c) {
+                    let made = self.aggs->Some_0.made@;
+                    let n = start.aggs->Some_0.made@.len() as int;
+                    assert(made.last() == made[n]);
+                    assert(!counts_rows(c) && !is_open(*start.aggs->Some_0, c));
+                    assert(is_plain(made[n].formal(), name@, word_of(c), Some(x)));
+                    assert(of_rows(start, rows) && gives_expr(rows, read_as, args@[0], stands));
+                    assert(written_call(start, made[n].formal(), name@, start.aggs->Some_0.only, c, stands));
+                    assert((c.name@ == "present"@) == present);
+                    assert(says_flag(r.term.formal(), c, name@));
+                    assert(takes_name(r.term.formal(), c, name@, open_id(*start.aggs->Some_0, c)));
+                } else {
+                    lemma_call_wide(start, *self, r, c, stands);
+                }
             }
         }
         r
@@ -2419,9 +2637,10 @@ impl Lower<'_> {
         function@ == "count_distinct"@ ==> r == 2,
         function@ == "first"@ || function@ == "last"@ ==> r == 2,
         function@ == "earliest"@ || function@ == "latest"@ ==> r >= 1,
+        function@ == "present"@ || function@ == "absent"@ ==> r >= 1,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values" "variance" "earliest" "latest" "present" "absent"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"

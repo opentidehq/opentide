@@ -61,9 +61,9 @@ use super::stats_proof::ends::{ends, gives_one, lemma_ends_apart, stamped};
 use super::stats_proof::tidied::lemma_stats_tidy;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, has_keys,
-    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, reads_one, rows_cols,
-    stats_cols, stats_ready, stats_row_ok, stats_step,
+    agg_proved, call_in, counts_rows, estimates_ok, field_ready, flags, given_type, has_keys,
+    is_stats_node, key_ready, lemma_stats_table, name_of, only_stands, plain_gives, reads_one,
+    rows_cols, stats_cols, stats_ready, stats_row_ok, stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -249,6 +249,7 @@ pub(super) open spec fn at_place(l: Lower<'_>, of: Written, term: Written, f: Fi
     exists|name: Text| #[trigger]
         field_made(l, of, name, f) && takes_name(
             term,
+            call_in(f.value),
             name,
             open_id(*l.aggs->Some_0, call_in(f.value)),
         )
@@ -370,6 +371,7 @@ proof fn lemma_wide_more(
             let name = choose|name: Text| #[trigger]
                 field_made(l, made[n].formal(), name, f) && takes_name(
                     term,
+                    call_in(f.value),
                     name,
                     open_id(*l.aggs->Some_0, call_in(f.value)),
                 );
@@ -509,6 +511,7 @@ proof fn lemma_one_more(
         }),
         r.one == gives_one(cols_of(start.aggs->Some_0.env), c),
         r.ty == given_type(cols_of(start.aggs->Some_0.env), c),
+        flags(c) ==> column_in(r.term) is None,
 {
     lemma_same_rows(l2, start);
     lemma_same_rows(l0, start);
@@ -520,6 +523,7 @@ proof fn lemma_one_more(
     let name = choose|name: Text| #[trigger]
         written_call(l2, made[n].formal(), name, only, c, plain()) && takes_name(
             r.term.formal(),
+            c,
             name,
             id,
         );
@@ -561,11 +565,11 @@ proof fn lemma_takes_dressed(l: Lower<'_>, of: Written, term: Written, placed: W
 {
     let id = open_id(*l.aggs->Some_0, call_in(f.value));
     let name = choose|name: Text| #[trigger]
-        field_made(l, of, name, f) && takes_name(term, name, id);
+        field_made(l, of, name, f) && takes_name(term, call_in(f.value), name, id);
     assert forall|x: means::Term| #[trigger] says_term(placed, x) implies says_term(term, x) by {
         crate::made::lemma_dressed_term(placed, term, x);
     }
-    assert(takes_name(placed, name, id));
+    assert(takes_name(placed, call_in(f.value), name, id));
 }
 
 /// What the meaning knows of the column that an aggregate gives.
@@ -819,6 +823,7 @@ pub(super) open spec fn parts_made(
     &&& l.aggs matches Some(a) && a.env == before.env
     &&& l.text@ == before.text@
     &&& aggs.len() == of.gives@.len()
+    &&& plain_gives(of.gives@)
     &&& forall|i: int|
         0 <= i < aggs.len() ==> forall|t: Told|
             t.text == before.text@ ==> (#[trigger] title(t, of.gives@[i]) matches Some(name)
@@ -1147,6 +1152,9 @@ proof fn lemma_stats_gives(
         assert(t.env == w.env) by {
             reveal(is_read);
         }
+        assert(plain_gives(of.gives@)) by {
+            reveal(parts_made);
+        }
         lemma_stats_table(t, cols, of, rows, w, p, at, series);
         let out = table(w, p, at)->Ok_0;
         let last = Flow { cols: after, rows: out, series: false };
@@ -1247,6 +1255,7 @@ proof fn lemma_parts(
             t.text == start.text@ && 0 <= i < of.gives@.len() ==> #[trigger] title(t, of.gives@[i])
                 == Some(outputs[i].0@),
         all_ready(beside, of.gives@) ==> made_so(beside, made, of.gives@, of.gives@.len() as int),
+        all_ready(beside, of.gives@) ==> plain_gives(of.gives@),
         forall|i: int|
             0 <= i < made.len() ==> put_in(
                 made[i].formal(),
@@ -1979,6 +1988,7 @@ impl Lower<'_> {
             all_ready(*old(self), gives@) && r.direct ==> made_so(
                 *old(self), final(self).aggs->Some_0.made@, gives@, gives@.len() as int,
             ),
+            all_ready(*old(self), gives@) && r.direct ==> plain_gives(gives@),
             all_ready(*old(self), gives@) ==> final(self).aggs->Some_0.env == old(self).aggs->Some_0.env
                 && made_wide(*old(self), final(self).aggs->Some_0.made@, terms_of(r.outputs@), gives@),
             all_ready(*old(self), gives@) ==> forall|t: Told, kc: meaning::Columns|
@@ -2022,6 +2032,8 @@ impl Lower<'_> {
                 all_ready(start, gives@) && direct ==> made_so(
                     start, self.aggs->Some_0.made@, gives@, i as int,
                 ),
+                all_ready(start, gives@) && direct ==> forall|n: int| 0 <= n < i
+                    ==> !flags(call_in((#[trigger] gives@[n]).value)),
                 all_ready(start, gives@) ==> made_wide(
                     start, self.aggs->Some_0.made@, terms_of(outputs@), gives@,
                 ),
@@ -2113,7 +2125,7 @@ impl Lower<'_> {
                         assert(was_direct && a.len() == held.len() + 1);
                         assert(a.drop_last() =~= a.take(held.len() as int));
                         let name = choose|name: Text| #[trigger] field_made(start, a.last().formal(), name, f)
-                            && takes_name(placed, name, open_id(*start.aggs->Some_0, call_in(f.value)));
+                            && takes_name(placed, call_in(f.value), name, open_id(*start.aggs->Some_0, call_in(f.value)));
                         lemma_made_more(start, held, a, gives@, i as int, name);
                     }
                     assert forall|t: Told, kc: meaning::Columns|

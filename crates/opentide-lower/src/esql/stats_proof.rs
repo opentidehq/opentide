@@ -103,6 +103,27 @@ pub(super) open spec fn gathers(c: Call) -> bool {
     c.name@ == "values"@
 }
 
+/// Whether an aggregate is `PRESENT` or `ABSENT`: a count of the values, compared with 0.
+pub(super) open spec fn flags(c: Call) -> bool {
+    c.name@ == "present"@ || c.name@ == "absent"@
+}
+
+/// Whether no field is one whose column is compared, not taken.
+pub(super) open spec fn plain_gives(gives: Seq<Field>) -> bool {
+    forall|i: int| 0 <= i < gives.len() ==> !flags(call_in((#[trigger] gives[i]).value))
+}
+
+/// What a column gives of the value of its aggregate.
+pub(super) open spec fn shown(c: Call, v: Value) -> Value {
+    if c.name@ == "present"@ {
+        Value::Bool(v->Int_0 > 0)
+    } else if c.name@ == "absent"@ {
+        Value::Bool(v->Int_0 == 0)
+    } else {
+        v
+    }
+}
+
 /// Whether an aggregate is `VARIANCE`.
 pub(super) open spec fn varies(c: Call) -> bool {
     c.name@ == "variance"@
@@ -110,7 +131,9 @@ pub(super) open spec fn varies(c: Call) -> bool {
 
 /// The type of what one of the aggregates that are proved gives.
 pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
-    if c.name@ == "count"@ || differs(c) {
+    if flags(c) {
+        Ty::Bool
+    } else if c.name@ == "count"@ || differs(c) {
         Ty::Long
     } else if c.name@ == "avg"@ || varies(c) {
         Ty::Double
@@ -167,11 +190,11 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
         c,
     ) && arg_proved(c.args@[1])
     &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
-        || gathers(c) || varies(c) || ends(c))
+        || gathers(c) || varies(c) || flags(c) || ends(c))
 }
 
 /// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
-/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `PRESENT`, `ABSENT`,
+/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`,
 /// `FIRST` and `LAST` but of a column by a column, `EARLIEST` and `LATEST` but of a column
 /// and with no condition of the field, `WEIGHTED_AVG`, those that only the engine computes,
 /// and each of an expression that waits or that names no column.
@@ -1168,6 +1191,7 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& c.name@ == "min"@ ==> a.agg is Min
     &&& c.name@ == "max"@ ==> a.agg is Max
     &&& c.name@ == "sum"@ ==> a.agg is Sum
+    &&& flags(c) ==> a.agg is Count
     &&& c.name@ == "avg"@ ==> a.agg is Avg
     &&& gathers(c) ==> a.agg is Distincts && a.max is None
     &&& varies(c) ==> a.agg == means::Agg::Variance(
@@ -1852,10 +1876,11 @@ proof fn lemma_agg_call(
             rows_cols(t, cols, of),
             of.gives@[i].value,
             read.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
-            one(v),
+            one(shown(call_in(of.gives@[i].value), v)),
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
+        flags(call_in(of.gives@[i].value)) ==> v is Int,
 {
     hide(is_flat);
     hide(flat);
@@ -1986,10 +2011,11 @@ pub(super) proof fn lemma_field_is(
             of.gives@[i],
             members.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row)),
             key_row,
-            one(v),
+            one(shown(call_in(of.gives@[i].value), v)),
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
+        flags(call_in(of.gives@[i].value)) ==> v is Int,
 {
     let kc = rows_cols(t, cols, of);
     let f = of.gives@[i];
@@ -2012,13 +2038,13 @@ pub(super) proof fn lemma_field_is(
         };
     lemma_agg_reads(t, cols, of, rows, i, members, read, records, keep);
     lemma_agg_call(t, cols, of, rows, e, a, i, read, v);
-    let said = |x: Expr| one(v);
+    let said = |x: Expr| one(shown(call_in(f.value), v));
     assert forall|x: Expr|
         #![trigger said(x)]
         part_of(x, f.value) && is_aggregate_call(x) implies call_is(t, kc, x, got, said(x)) by {
         lemma_parts_of(x, f.value);
     }
-    assert(one(v) == over_value(t, kc, key_row, of.by@, said, f.value));
+    assert(one(shown(call_in(f.value), v)) == over_value(t, kc, key_row, of.by@, said, f.value));
 }
 
 // The columns after ------------------------------------------------------------------
@@ -2626,6 +2652,7 @@ proof fn lemma_group_is(
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
         is_stats_node(t, cols, of, rows, w, p, at),
+        plain_gives(of.gives@),
         forall|k: int| 0 <= k < g.rows.len() ==> 0 <= #[trigger] g.rows[k] < rows.len(),
         g.values.len() == of.by@.len(),
         forall|k: int| 0 <= k < g.values.len() ==> is_plain(#[trigger] g.values[k]),
@@ -2690,6 +2717,7 @@ proof fn lemma_group_is(
         assert(aggs[i].name == doubled(title(t, of.gives@[i])->Some_0));
         assert(agg_is(call_in(of.gives@[i].value), aggs[i]));
         assert(is_told(w.env, aggs[i], rows, counted(rows, g.rows, onlys[i]), reads[i], said[i]));
+        assert(!flags(call_in(of.gives@[i].value)));
         lemma_field_is(t, cols, of, rows, w.env, aggs[i], i, g.rows, key_row, said[i]);
     }
     assert(more =~= Seq::new(
@@ -2920,6 +2948,7 @@ pub(super) proof fn lemma_stats_table(
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
         is_stats_node(t, cols, of, rows, w, p, at),
+        plain_gives(of.gives@),
         p matches means::Plan::Group { input, .. } && table(w, *input, at.part(0)) == Ok::<
             Table,
             _,
