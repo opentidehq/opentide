@@ -10,15 +10,15 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
-use super::meaning::tables::grouped;
-use super::meaning::texts::{self, Looked};
+use super::meaning::tables::{self, grouped};
+use super::meaning::texts::{self, Looked, Member};
 use super::meaning::values::{self, Rowed, row_for, test_of};
-use crate::told::exact::{May, only};
+use crate::told::exact::{May, any_of, only};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::test::said;
 use crate::told::outcomes::{Comes, just};
 use super::meaning::{
-    Asked, adds_whole, argument, argument_type, arguments, call, constants, parsed_again, reread, type_named, writtens, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
+    Asked, adds_whole, member_kinds, member_values, members, refused_among, refused_member, table_named, argument, argument_type, arguments, call, constants, parsed_again, reread, type_named, writtens, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
     guessed, is_test, kept_as, outside, own_function, plain, read, shaped,
     test, tests, type_of, unsure, unsure_after, value, written_here,
 };
@@ -808,8 +808,262 @@ proof fn lemma_sum(
     ));
 }
 
+// ------------------------------------------------------------------ sets
+proof fn lemma_equals_member(
+    a: Asked,
+    b: Asked,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    m: Member,
+)
+    requires
+        same_world(a, b),
+    ensures
+        texts::equals_member(a, left, tl, lc, m) == texts::equals_member(b, left, tl, lc, m),
+{
+    assert forall|x: Comes, tx: Type, c: Option<Value>| #[trigger]
+        values::compared_to(a, "=="@, left, tl, x, tx, c) == values::compared_to(
+            b,
+            "=="@,
+            left,
+            tl,
+            x,
+            tx,
+            c,
+        ) by {
+        lemma_compared_to(a, b, "=="@, left, tl, x, tx, c);
+    }
+    lemma_converted(a, b, just(m.value), m.ty, Type::Guid);
+    let f = |g: Value|
+        if one(g) is Missing {
+            only(Truth::False)
+        } else {
+            values::compared_to(a, "=="@, left, tl, just(g), Type::Guid, None)
+        };
+    let h = |g: Value|
+        if one(g) is Missing {
+            only(Truth::False)
+        } else {
+            values::compared_to(b, "=="@, left, tl, just(g), Type::Guid, None)
+        };
+    assert(f =~= h);
+    assert(texts::equals_member(a, left, tl, lc, m) =~= texts::equals_member(b, left, tl, lc, m));
+}
+
+proof fn lemma_folded_member(
+    a: Asked,
+    b: Asked,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    m: Member,
+)
+    requires
+        same_world(a, b),
+    ensures
+        texts::folded_member(a, left, tl, lc, m) == texts::folded_member(b, left, tl, lc, m),
+        texts::has_member(a, left, tl, m) == texts::has_member(b, left, tl, m),
+{
+    lemma_equals_member(a, b, left, tl, lc, m);
+    lemma_on_text(a, b, "=~"@, left, tl, just(m.value), m.ty, texts::needle_of(m));
+    let ty = if m.written && m.value is Str {
+        Type::Str
+    } else {
+        m.ty
+    };
+    lemma_on_text(a, b, "has"@, left, tl, just(m.value), ty, texts::needle_of(m));
+    assert(texts::folded_member(a, left, tl, lc, m) =~= texts::folded_member(b, left, tl, lc, m));
+}
+
+proof fn lemma_among(
+    a: Asked,
+    b: Asked,
+    op: Text,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    members: texts::Members,
+)
+    requires
+        same_world(a, b),
+    ensures
+        texts::among(a, op, left, tl, lc, members) == texts::among(b, op, left, tl, lc, members),
+{
+    let e1 = |list: Seq<Member>|
+        any_of(list.map_values(|m: Member| texts::equals_member(a, left, tl, lc, m)));
+    let e2 = |list: Seq<Member>|
+        any_of(list.map_values(|m: Member| texts::equals_member(b, left, tl, lc, m)));
+    assert forall|list: Seq<Member>| #[trigger] e1(list) == e2(list) by {
+        assert forall|i: int| 0 <= i < list.len() implies texts::equals_member(
+            a,
+            left,
+            tl,
+            lc,
+            #[trigger] list[i],
+        ) == texts::equals_member(b, left, tl, lc, list[i]) by {
+            lemma_equals_member(a, b, left, tl, lc, list[i]);
+        }
+        assert(list.map_values(|m: Member| texts::equals_member(a, left, tl, lc, m))
+            =~= list.map_values(|m: Member| texts::equals_member(b, left, tl, lc, m)));
+    }
+    assert(e1 =~= e2);
+    let f1 = |list: Seq<Member>|
+        any_of(list.map_values(|m: Member| texts::folded_member(a, left, tl, lc, m)));
+    let f2 = |list: Seq<Member>|
+        any_of(list.map_values(|m: Member| texts::folded_member(b, left, tl, lc, m)));
+    assert forall|list: Seq<Member>| #[trigger] f1(list) == f2(list) by {
+        assert forall|i: int| 0 <= i < list.len() implies texts::folded_member(
+            a,
+            left,
+            tl,
+            lc,
+            #[trigger] list[i],
+        ) == texts::folded_member(b, left, tl, lc, list[i]) by {
+            lemma_folded_member(a, b, left, tl, lc, list[i]);
+        }
+        assert(list.map_values(|m: Member| texts::folded_member(a, left, tl, lc, m))
+            =~= list.map_values(|m: Member| texts::folded_member(b, left, tl, lc, m)));
+    }
+    assert(f1 =~= f2);
+    let h1 = |list: Seq<Member>| list.map_values(|m: Member| texts::has_member(a, left, tl, m));
+    let h2 = |list: Seq<Member>| list.map_values(|m: Member| texts::has_member(b, left, tl, m));
+    assert forall|list: Seq<Member>| #[trigger] h1(list) == h2(list) by {
+        assert forall|i: int| 0 <= i < list.len() implies texts::has_member(
+            a,
+            left,
+            tl,
+            #[trigger] list[i],
+        ) == texts::has_member(b, left, tl, list[i]) by {
+            lemma_folded_member(a, b, left, tl, lc, list[i]);
+        }
+        assert(h1(list) =~= h2(list));
+    }
+    assert(h1 =~= h2);
+    assert forall|x: Seq<Comes>| #[trigger]
+        values::by_box(a, op, x) == values::by_box(b, op, x) by {
+        lemma_by_box(a, b, op, x);
+    }
+    assert(texts::set_box(a, op, left, tl, members) =~= texts::set_box(b, op, left, tl, members));
+    assert(texts::among(a, op, left, tl, lc, members) =~= texts::among(
+        b,
+        op,
+        left,
+        tl,
+        lc,
+        members,
+    ));
+}
+
+proof fn lemma_table_named(a: Asked, b: Asked, x: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(x, n),
+        like_for(a, b, n),
+    ensures
+        table_named(a, x) == table_named(b, x),
+{
+    lemma_outside(a, b, n);
+    if let Says::Name(m) = x.says {
+        assert(n.contains(m.text@));
+        if let Stands::Let(l) = m.stands {
+            if let Of::Table(t) = l.of {
+                assert(tables::let_asks(a, l.at.start as int, t) == tables::let_asks(
+                    b,
+                    l.at.start as int,
+                    t,
+                ));
+            }
+        }
+    }
+}
+
+/// `in` over a list that the query spells out.
+proof fn lemma_membership(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is Among,
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 0nat, 7nat,
+{
+    if let Says::Among(op, left, set) = e.says {
+        if let Set::Listed(of) = set {
+            reveal_with_fuel(writes, 2);
+            reveal_with_fuel(valued, 2);
+            assert(writes(e, n));
+            assert(valued(e));
+            let v = member_values(a, e);
+            let w = member_values(b, e);
+            assert(v.len() == w.len());
+            assert forall|i: int| 0 <= i < v.len() implies #[trigger] v[i] == w[i] by {
+                assert(writes(of@[i], n));
+                assert(valued(of@[i]));
+                lemma_value(a, b, of@[i], n);
+            }
+            assert(v =~= w);
+            let k = member_kinds(a, e);
+            let j = member_kinds(b, e);
+            assert(k.len() == j.len());
+            assert forall|i: int| 0 <= i < k.len() implies #[trigger] k[i] == j[i] by {
+                assert(writes(of@[i], n));
+                lemma_type(a, b, of@[i], n);
+                lemma_constant(a, b, of@[i], n);
+            }
+            assert(k =~= j);
+            if of@.len() > 0 {
+                assert(writes(of@[0int], n));
+                lemma_table_named(a, b, of@[0int], n);
+            }
+            assert(members(a, e) == members(b, e));
+            assert forall|i: int| 0 <= i < of@.len() implies refused_member(
+                a,
+                type_of(a, *left),
+                #[trigger] of@[i],
+                i == 0,
+            ) == refused_member(b, type_of(a, *left), of@[i], i == 0) by {
+                assert(writes(of@[i], n));
+                lemma_type(a, b, of@[i], n);
+                if let Says::Name(m) = of@[i].says {
+                    assert(n.contains(m.text@));
+                }
+            }
+            lemma_value(a, b, *left, n);
+            lemma_type(a, b, *left, n);
+            lemma_constant(a, b, *left, n);
+            lemma_unsure(a, b, *left, n);
+            assert(refused_among(a, op@, type_of(a, *left), set) == refused_among(
+                b,
+                op@,
+                type_of(a, *left),
+                set,
+            ));
+            lemma_among(
+                a,
+                b,
+                op@,
+                value(a, *left),
+                type_of(a, *left),
+                constant(a, *left),
+                members(a, e),
+            );
+            lemma_among(
+                a,
+                b,
+                op@,
+                value(a, *left),
+                Type::Unknown,
+                constant(a, *left),
+                members(a, e),
+            );
+        }
+    }
+    assert(shaped(a, e) =~= shaped(b, e));
+}
+
 // ------------------------------------------------------------------ values
-/// The expressions whose values are said here: no set (`in`). A call is of a function of KQL that reads no other row, and no aggregate.
+/// The expressions whose values are said here: of `in`, that over a written list. A call is of a function of KQL that reads no other row, and no aggregate.
 /// Nor a chain of `+` and `-` alone, whose sum past 64 bits ([`long_sum`]) is not shown to be
 /// the same.
 pub(in crate::kql) open spec fn valued(e: Expr) -> bool
@@ -824,7 +1078,10 @@ pub(in crate::kql) open spec fn valued(e: Expr) -> bool
         },
         Says::Compare(op, l, r) => !(l.says is Star) && !(r.says is Star) && op@ != "matches regex"@
             && texts::text_operator(op@) is None && valued(*l) && valued(*r),
-        Says::Among(..) => false,
+        Says::Among(_, l, set) => !(l.says is Star) && valued(*l) && match set {
+            Set::Listed(of) => forall|i: int| 0 <= i < of@.len() ==> valued(#[trigger] of@[i]),
+            Set::Table(_) => false,
+        },
         Says::Call(c) => own_function(c) is None && !calls::is_window(c.name@)
             && !grouped::is_aggregate(c.name@) && c.name@ != "ingestion_time"@ && c.name@
             != "column_ifexists"@ && c.name@ != "columnifexists"@ && c.name@ != "datetime_add"@
@@ -1564,6 +1821,7 @@ proof fn lemma_shaped(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
         Says::Not(_) => lemma_negation(a, b, e, n),
         Says::Compare(..) => lemma_comparison(a, b, e, n),
         Says::Between(..) => lemma_range(a, b, e, n),
+        Says::Among(..) => lemma_membership(a, b, e, n),
         _ => {},
     }
 }
