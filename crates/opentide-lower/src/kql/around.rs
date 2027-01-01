@@ -4,17 +4,18 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::Fate;
+use opentide_semantics::env::{Fate, Stop};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
 use super::meaning::tables::grouped::{
-    aggregate, aggregate_box, aggregated_of, estimated, first_type, is_bare, limit_of, member,
-    of_group, of_outcomes, one_value, tests_at, values_at,
+    aggregate, aggregate_box, aggregated_of, boxed_aggregate, estimated, first_type, is_bare,
+    limit_of, member, of_each_row, of_group, of_outcomes, one_value, stop_of, test_place, tests_at,
+    values_at,
 };
 use super::meaning::tables::on_row;
-use super::meaning::{Asked, Tabled, call, plain, test, type_of, value};
+use super::meaning::{Asked, Tabled, call, constant, plain, test, type_of, value};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
 
@@ -42,6 +43,43 @@ pub(in crate::kql) proof fn lemma_bare_reads_no_row(
     assert(plain(b, e) == call(b, e));
 }
 
+/// What an aggregate may come to at one row it may at the other.
+#[verifier::spinoff_prover]
+proof fn lemma_aggregate_go(a: Asked, b: Asked, e: Expr, f: Fate<Value>)
+    requires
+        a == (Asked { row: a.row, ..b }),
+        aggregate(a, e)(f),
+    ensures
+        aggregate(b, e)(f),
+{
+    lemma_same_env(a, b);
+    if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
+        let (name, args, n) = (c.name@, c.args@.len(), rows.len());
+        assert(member(a, Seq::empty()) == member(b, Seq::empty()));
+        assert(limit_of(a, c) == limit_of(b, c)) by {
+            reveal(limit_of);
+        }
+        if !boxed_aggregate(name) && !(name == "count"@ && args == 0) {
+            let tested = test_place(name, args);
+            let p = if name == "percentile"@ && args == 2 {
+                match c.args@[1] {
+                    Argument::Of(x) => constant(member(a, Seq::empty()), x),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let reads = name != "countif"@;
+            let limit = limit_of(a, c);
+            reveal(aggregated_of);
+            let (xs, ps) = choose|xs: Seq<Fate<Value>>, ps: Seq<Fate<Truth>>| #[trigger]
+                of_each_row(n, xs, ps) && aggregated_of(a, e, n, reads, tested, limit, p, xs, ps, f);
+            lemma_same_outcomes(a, b, e, n, reads, tested, limit, p, xs, ps, f);
+            assert(of_each_row(n, xs, ps) && aggregated_of(b, e, n, reads, tested, limit, p, xs, ps, f));
+        }
+    }
+}
+
 /// An aggregate reads of what it is asked of only its group and what its arguments are asked of.
 proof fn lemma_same_aggregate(a: Asked, b: Asked, e: Expr)
     requires
@@ -50,36 +88,11 @@ proof fn lemma_same_aggregate(a: Asked, b: Asked, e: Expr)
         aggregate(a, e) == aggregate(b, e),
 {
     assert forall|f: Fate<Value>| #[trigger] aggregate(a, e)(f) == aggregate(b, e)(f) by {
-        lemma_same_env(a, b);
-        assert forall|
-            n: nat,
-            reads: bool,
-            tested: Option<int>,
-            limit: Option<int>,
-            p: Option<Value>,
-            xs,
-            ps,
-        |
-            #![trigger aggregated_of(a, e, n, reads, tested, limit, p, xs, ps, f)]
-            #![trigger aggregated_of(b, e, n, reads, tested, limit, p, xs, ps, f)]
-            aggregated_of(a, e, n, reads, tested, limit, p, xs, ps, f) == aggregated_of(
-                b,
-                e,
-                n,
-                reads,
-                tested,
-                limit,
-                p,
-                xs,
-                ps,
-                f,
-            ) by {
-            lemma_same_outcomes(a, b, e, n, reads, tested, limit, p, xs, ps, f);
+        if aggregate(a, e)(f) {
+            lemma_aggregate_go(a, b, e, f);
         }
-        if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
-            reveal(limit_of);
-            assert(member(a, Seq::empty()) == member(b, Seq::empty()));
-            assert(limit_of(a, c) == limit_of(b, c));
+        if aggregate(b, e)(f) {
+            lemma_aggregate_go(b, a, e, f);
         }
     }
     assert(aggregate(a, e) =~= aggregate(b, e));
@@ -121,63 +134,102 @@ proof fn lemma_same_one_value(
     lemma_same_env(a, b);
 }
 
-/// The values of an argument at each row.
-#[verifier::spinoff_prover]
+/// The values of an argument at each row of one are those of the other.
+proof fn lemma_same_values_go(a: Asked, b: Asked, e: Expr, k: int, xs: Seq<Fate<Value>>)
+    requires
+        a == (Asked { row: a.row, ..b }),
+        values_at(a, e, k, xs),
+    ensures
+        values_at(b, e, k, xs),
+{
+    reveal(values_at);
+    if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
+        match c.args@[k] {
+            Argument::Of(x) => {
+                assert forall|i: int| 0 <= i < rows.len() implies value(member(b, rows[i]), x)(
+                    #[trigger] xs[i],
+                ) by {
+                    assert(member(a, rows[i]) == member(b, rows[i]));
+                    assert(value(member(a, rows[i]), x)(xs[i]));
+                }
+            },
+            Argument::Named(_, Some(x), _) => {
+                assert forall|i: int| 0 <= i < rows.len() implies value(member(b, rows[i]), x)(
+                    #[trigger] xs[i],
+                ) by {
+                    assert(member(a, rows[i]) == member(b, rows[i]));
+                    assert(value(member(a, rows[i]), x)(xs[i]));
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
 proof fn lemma_same_values(a: Asked, b: Asked, e: Expr, k: int, xs: Seq<Fate<Value>>)
     requires
         a == (Asked { row: a.row, ..b }),
     ensures
         values_at(a, e, k, xs) == values_at(b, e, k, xs),
 {
-    reveal(values_at);
+    if values_at(a, e, k, xs) {
+        lemma_same_values_go(a, b, e, k, xs);
+    }
+    if values_at(b, e, k, xs) {
+        lemma_same_values_go(b, a, e, k, xs);
+    }
+}
+
+/// The outcomes of a test at each row of one are those of the other.
+proof fn lemma_same_tests_go(a: Asked, b: Asked, e: Expr, k: int, ps: Seq<Fate<Truth>>)
+    requires
+        a == (Asked { row: a.row, ..b }),
+        tests_at(a, e, k, ps),
+    ensures
+        tests_at(b, e, k, ps),
+{
+    reveal(tests_at);
     if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
-        if values_at(a, e, k, xs) {
-            assert forall|i: int| 0 <= i < rows.len() implies match c.args@[k] {
-                Argument::Of(x) => value(member(b, rows[i]), x)(#[trigger] xs[i]),
-                Argument::Named(_, Some(x), _) => value(member(b, rows[i]), x)(xs[i]),
-                _ => false,
-            } by {
-                assert(member(a, rows[i]) == member(b, rows[i]));
-            }
+        match c.args@[k] {
+            Argument::Of(x) => {
+                assert forall|i: int| 0 <= i < rows.len() implies test(member(b, rows[i]), x)(
+                    #[trigger] ps[i],
+                ) by {
+                    assert(member(a, rows[i]) == member(b, rows[i]));
+                    assert(test(member(a, rows[i]), x)(ps[i]));
+                }
+            },
+            _ => {
+                if rows.len() > 0 {
+                    let f = ps[0];
+                    assert(ps.contains(f));
+                }
+            },
         }
-        if values_at(b, e, k, xs) {
-            assert forall|i: int| 0 <= i < rows.len() implies match c.args@[k] {
-                Argument::Of(x) => value(member(a, rows[i]), x)(#[trigger] xs[i]),
-                Argument::Named(_, Some(x), _) => value(member(a, rows[i]), x)(xs[i]),
-                _ => false,
-            } by {
-                assert(member(a, rows[i]) == member(b, rows[i]));
-            }
+        assert(b.group == Some(rows));
+        assert(ps.len() == rows.len());
+        assert(0 <= k < c.args@.len());
+        assert(c.args@[k] is Of || rows.len() == 0);
+        if let Argument::Of(x) = c.args@[k] {
+            assert(forall|i: int| 0 <= i < rows.len() ==> test(member(b, rows[i]), x)(#[trigger] ps[i]));
+            assert(tests_at(b, e, k, ps));
+        } else {
+            assert(tests_at(b, e, k, ps));
         }
     }
 }
 
-/// The same of a test.
-#[verifier::spinoff_prover]
 proof fn lemma_same_tests(a: Asked, b: Asked, e: Expr, k: int, ps: Seq<Fate<Truth>>)
     requires
         a == (Asked { row: a.row, ..b }),
     ensures
         tests_at(a, e, k, ps) == tests_at(b, e, k, ps),
 {
-    reveal(tests_at);
-    if let (Some(rows), Says::Call(c)) = (a.group, e.says) {
-        if tests_at(a, e, k, ps) {
-            assert forall|i: int| 0 <= i < rows.len() implies match c.args@[k] {
-                Argument::Of(x) => test(member(b, rows[i]), x)(#[trigger] ps[i]),
-                _ => false,
-            } by {
-                assert(member(a, rows[i]) == member(b, rows[i]));
-            }
-        }
-        if tests_at(b, e, k, ps) {
-            assert forall|i: int| 0 <= i < rows.len() implies match c.args@[k] {
-                Argument::Of(x) => test(member(a, rows[i]), x)(#[trigger] ps[i]),
-                _ => false,
-            } by {
-                assert(member(a, rows[i]) == member(b, rows[i]));
-            }
-        }
+    if tests_at(a, e, k, ps) {
+        lemma_same_tests_go(a, b, e, k, ps);
+    }
+    if tests_at(b, e, k, ps) {
+        lemma_same_tests_go(b, a, e, k, ps);
     }
 }
 
@@ -190,6 +242,85 @@ proof fn lemma_same_first_type(a: Asked, b: Asked, e: Expr)
 {
     reveal(first_type);
     assert(member(a, Seq::empty()) == member(b, Seq::empty()));
+}
+
+/// What the outcomes of an aggregate are made of.
+#[verifier::spinoff_prover]
+proof fn lemma_outcomes_are(
+    q: Asked,
+    e: Expr,
+    n: nat,
+    reads: bool,
+    tested: Option<int>,
+    limit: Option<int>,
+    p: Option<Value>,
+    xs: Seq<Fate<Value>>,
+    ps: Seq<Fate<Truth>>,
+    f: Fate<Value>,
+)
+    ensures
+        aggregated_of(q, e, n, reads, tested, limit, p, xs, ps, f) == {
+            &&& if reads {
+                values_at(q, e, 0, xs)
+            } else {
+                xs == Seq::new(n, |i: int| Ok::<Value, Stop>(Value::Missing))
+            }
+            &&& match tested {
+                Some(k) => tests_at(q, e, k, ps),
+                None => ps.len() == n,
+            }
+            &&& match (stop_of(xs), stop_of(ps)) {
+                (Some(stop), _) => f == Err::<Value, Stop>(stop),
+                (None, Some(stop)) => f == Err::<Value, Stop>(stop),
+                (None, None) => of_outcomes(
+                    q,
+                    e,
+                    n,
+                    xs,
+                    if tested is Some {
+                        Some(ps)
+                    } else {
+                        None
+                    },
+                    limit,
+                    p,
+                )(f),
+            }
+        },
+{
+    reveal(aggregated_of);
+    reveal(values_at);
+    reveal(tests_at);
+    reveal(of_outcomes);
+}
+
+/// What such outcomes come to, by their type.
+proof fn lemma_come_to(
+    q: Asked,
+    e: Expr,
+    n: nat,
+    xs: Seq<Fate<Value>>,
+    ps: Option<Seq<Fate<Truth>>>,
+    limit: Option<int>,
+    p: Option<Value>,
+)
+    ensures
+        of_outcomes(q, e, n, xs, ps, limit, p) == one_value(
+            q,
+            match e.says {
+                Says::Call(c) => c.name@,
+                _ => Seq::empty(),
+            },
+            n,
+            first_type(q, e),
+            xs,
+            ps,
+            limit,
+            p,
+        ),
+{
+    reveal(of_outcomes);
+    reveal(first_type);
 }
 
 proof fn lemma_same_outcomes(
@@ -221,8 +352,8 @@ proof fn lemma_same_outcomes(
             f,
         ),
 {
-    reveal_with_fuel(aggregated_of, 2);
-    reveal(of_outcomes);
+    lemma_outcomes_are(a, e, n, reads, tested, limit, p, xs, ps, f);
+    lemma_outcomes_are(b, e, n, reads, tested, limit, p, xs, ps, f);
     lemma_same_values(a, b, e, 0, xs);
     if let Some(k) = tested {
         lemma_same_tests(a, b, e, k, ps);
@@ -237,6 +368,8 @@ proof fn lemma_same_outcomes(
         Says::Call(c) => c.name@,
         _ => Seq::empty(),
     };
+    lemma_come_to(a, e, n, xs, told, limit, p);
+    lemma_come_to(b, e, n, xs, told, limit, p);
     lemma_same_one_value(a, b, name, n, first_type(a, e), xs, told, limit, p);
     assert(of_outcomes(a, e, n, xs, told, limit, p) == of_outcomes(b, e, n, xs, told, limit, p));
 }
