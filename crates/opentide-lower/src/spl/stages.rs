@@ -113,6 +113,7 @@ impl Lowering<'_> {
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             Does::Mvexpand(Some(name)) => super::spread::spread(self, of, name.as_str(), table),
+            Does::Top(_) => super::ranked::topped(self, of, table),
             _ => Err(table),
         };
         match done {

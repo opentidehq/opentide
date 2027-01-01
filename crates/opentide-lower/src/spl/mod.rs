@@ -60,6 +60,8 @@ mod covers_joins;
 #[cfg(verus_keep_ghost)]
 mod covers_order;
 #[cfg(verus_keep_ghost)]
+mod covers_ranked;
+#[cfg(verus_keep_ghost)]
 mod covers_stats;
 mod cuts;
 mod deduped;
@@ -99,6 +101,11 @@ mod partners;
 mod pins;
 mod place;
 mod plain;
+mod ranked;
+#[cfg(verus_keep_ghost)]
+mod ranked_flow;
+#[cfg(verus_keep_ghost)]
+mod ranked_said;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod refusals;
