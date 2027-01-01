@@ -226,7 +226,8 @@ proof fn lemma_leaves_writable(j: Json, at: Text)
     match j {
         Json::List(of) => if of.len() > 0 {
             let parts = element_runs(of, at);
-            assert forall|i: int, k: int| 0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
+            assert forall|i: int, k: int|
+                0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
                 #[trigger] parts[i][k],
             ) by {
                 lemma_leaves_writable(of[i], element_path(at, i as nat));
@@ -241,7 +242,8 @@ proof fn lemma_leaves_writable(j: Json, at: Text)
         },
         Json::Object(of) => if of.len() > 0 {
             let parts = member_runs(of, at);
-            assert forall|i: int, k: int| 0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
+            assert forall|i: int, k: int|
+                0 <= i < parts.len() && 0 <= k < parts[i].len() implies says(
                 #[trigger] parts[i][k],
             ) by {
                 assert(writable(of[i].1));

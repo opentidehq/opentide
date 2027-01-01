@@ -4,6 +4,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::read_json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -55,7 +57,7 @@ use super::named::allows_alike;
 use super::ways::by_keys;
 #[cfg(verus_keep_ghost)]
 use super::{
-    May, Shape, all_alike, alike, asked, behind, changes, each_by, event_of, fit, flows,
+    May, Shape, alike, all_alike, asked, behind, changes, each_by, event_of, fit, flows,
     worth_there,
 };
 
@@ -89,16 +91,20 @@ pub open spec fn unchanged() -> spec_fn(Ground, Event, Event) -> bool {
 pub open spec fn of_the_query(s: Shape) -> bool {
     forall|g: Ground, row: Record, new: Record|
         #![trigger (s.also)(g, row), (s.also)(g, new)]
-        (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c))
-            ==> (s.also)(g, new)
+        (s.also)(g, row) && (forall|c: Text| !own(c) ==> value_at(new, c) == value_at(row, c)) ==> (
+        s.also)(g, new)
 }
 
-/// The flow behind the first `map`: its rows also have in the module's column what `to`
+/// What the module's column holds, from the environment and the field that is read.
+pub type Held = spec_fn(Env, Value) -> Value;
+
+/// The flow behind the first `map`: its rows also have in the module's column what `vee`
 /// makes of the field.
-pub open spec fn marked(s: Shape, from: Text, to: spec_fn(Value) -> Value) -> Shape {
+pub open spec fn marked(s: Shape, from: Text, vee: Held) -> Shape {
     Shape {
         also: |g: Ground, row: Record|
-            (s.also)(g, row) && value_at(row, object()) == to(
+            (s.also)(g, row) && value_at(row, object()) == vee(
+                g.env,
                 field(asked(g, s.query, s.cols, row), from),
             ),
         ..s
@@ -154,7 +160,7 @@ pub(in crate::cql) proof fn lemma_object_put(
     s: Shape,
     may: May,
     from: Text,
-    to: spec_fn(Value) -> Value,
+    vee: Held,
 )
     requires
         flows(input, names, s, may),
@@ -165,12 +171,12 @@ pub(in crate::cql) proof fn lemma_object_put(
         of[0].0@ == object(),
         forall|p: means::Plan| #[trigger]
             says_plan(j, p) ==> says_map(p, input, of, None, Seq::empty()),
-        worth_there(names, s.query, s.cols, of[0].1, |q: Asked| to(field(q, from))),
+        worth_there(names, s.query, s.cols, of[0].1, |q: Asked| vee(q.env, field(q, from))),
     ensures
-        flows(j, names, marked(s, from, to), behind(may, each_by(unchanged()))),
+        flows(j, names, marked(s, from, vee), behind(may, each_by(unchanged()))),
 {
-    let t = marked(s, from, to);
-    let values: spec_fn(Asked) -> Seq<Value> = |q: Asked| seq![to(field(q, from))];
+    let t = marked(s, from, vee);
+    let values: spec_fn(Asked) -> Seq<Value> = |q: Asked| seq![vee(q.env, field(q, from))];
     let none = Seq::<Text>::empty();
     let does = unchanged();
     lemma_object_own();
@@ -195,7 +201,7 @@ pub(in crate::cql) proof fn lemma_object_put(
             super::fields::nth(values, k)(asked(ground(w), s.query, s.cols, here.row)),
         ) by {
             let q = asked(ground(w), s.query, s.cols, here.row);
-            let says = |q: Asked| to(field(q, from));
+            let says = |q: Asked| vee(q.env, field(q, from));
             assert(super::fields::nth(values, k)(q) == says(q));
         }
     }
@@ -216,7 +222,8 @@ pub(in crate::cql) proof fn lemma_object_put(
             event_of(ground(w), t.query, t.cols, new),
         ) by {
             let g = ground(w);
-            let v = to(field(asked(g, s.query, s.cols, row), from));
+            let v = vee(g.env, field(asked(g, s.query, s.cols, row), from));
+            assert(asked(g, s.query, s.cols, row).env == g.env);
             let set = of.map_values(|one: (String, Term)| one.0@);
             assert(set =~= seq![object()]);
             assert forall|c: Text| #[trigger]
@@ -278,10 +285,10 @@ pub(in crate::cql) proof fn lemma_object_gone(
     s: Shape,
     may: May,
     from: Text,
-    to: spec_fn(Value) -> Value,
+    vee: Held,
 )
     requires
-        flows(input, names, marked(s, from, to), may),
+        flows(input, names, marked(s, from, vee), may),
         s.by == by_keys(Seq::empty(), false),
         of_the_query(s),
         forall|p: means::Plan| #[trigger]
@@ -295,7 +302,7 @@ pub(in crate::cql) proof fn lemma_object_gone(
     ensures
         flows(j, names, s, behind(may, each_by(unchanged()))),
 {
-    let t = marked(s, from, to);
+    let t = marked(s, from, vee);
     let of = Seq::<(String, Term)>::empty();
     let drop = seq![object()];
     let values: spec_fn(Asked) -> Seq<Value> = |q: Asked| Seq::<Value>::empty();
@@ -376,14 +383,6 @@ pub open spec fn an_object(v: Value) -> bool {
         && !nameless(j))
 }
 
-/// What the filter keeps: where what is no JSON drops, the events with an object's column.
-pub open spec fn object_kept(from: Text, to: spec_fn(Value) -> Value) -> spec_fn(Asked) -> bool {
-    |q: Asked|
-        crate::told::second(q.env, super::super::meaning::open_name("json_invalid"@)) ==> there(
-            to(field(q, from)),
-        )
-}
-
 /// An event is kept as it was in every name outside the prefix, or may be dropped.
 proof fn lemma_event_allowed(
     g: Ground,
@@ -450,14 +449,15 @@ pub proof fn lemma_json_nodes(
     prefix: Text,
     nulls: Nulls,
     exclude_empty: bool,
-    to: spec_fn(Value) -> Value,
     named: spec_fn(Text) -> bool,
+    said: spec_fn(Asked) -> bool,
 )
     requires
         from.len() > 0,
         closed(may),
         forall|name: Text| name.len() > 0 && #[trigger] named(name) ==> !under(prefix, name),
-        forall|v: Value| #[trigger] an_object(v) ==> there(to(v)),
+        // Where what is no JSON drops, no event with an object does.
+        forall|q: Asked| #[trigger] an_object(field(q, from)) ==> said(q),
         flows(
             j,
             names,
@@ -465,11 +465,7 @@ pub proof fn lemma_json_nodes(
             behind(
                 behind(
                     behind(may, each_by(unchanged())),
-                    super::super::stages::read::filters::passing(
-                        s.query,
-                        s.cols,
-                        object_kept(from, to),
-                    ),
+                    super::super::stages::read::filters::passing(s.query, s.cols, said),
                 ),
                 each_by(unchanged()),
             ),
@@ -489,7 +485,6 @@ pub proof fn lemma_json_nodes(
         ),
 {
     let same = |g: Ground, x: Event| x;
-    let said = object_kept(from, to);
     let gives = json_gives(from, prefix, nulls, exclude_empty, false);
     assert(super::fills::made_by(same) =~= unchanged());
     assert(behind(may, each_by(unchanged())) =~= may) by {
@@ -529,8 +524,7 @@ pub proof fn lemma_json_nodes(
         assert(x(from) == field(q, from));
         let kept = said(q);
         if !kept {
-            assert(!there(to(x(from))));
-            assert(!an_object(x(from)));
+            assert(!an_object(field(q, from)));
         }
         lemma_event_allowed(g, x, from, prefix, nulls, exclude_empty, named, kept);
     }

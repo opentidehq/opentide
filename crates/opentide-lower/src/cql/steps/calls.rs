@@ -18,6 +18,7 @@ mod group_functions;
 mod groups;
 mod included;
 mod joined;
+mod json_step;
 mod kv_step;
 mod latest;
 mod lists;

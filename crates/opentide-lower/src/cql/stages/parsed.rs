@@ -847,9 +847,7 @@ pub open spec fn json_gives(
 pub open spec fn json_means(query: Text, call: Call, stage: Stage) -> bool {
     json_args(call) matches Some((field, prefix, nulls, exclude_empty)) && exists|replaces: bool|
         stage == on_named(
-            #[trigger] each_zero_or_one(
-                json_gives(field, prefix, nulls, exclude_empty, replaces),
-            ),
+            #[trigger] each_zero_or_one(json_gives(field, prefix, nulls, exclude_empty, replaces)),
             read_behind(query, call.at),
         )
 }
