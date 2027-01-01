@@ -444,11 +444,13 @@ proof fn lemma_below_flat(row: Record, name: Text, most: nat)
         let at = most - 1;
         let i = place(row, name.take(at));
         if name[at] == '.' && 0 <= i < row.len() {
-            lemma_place(row, name.take(at));
+            lemma_place_named(row, name.take(at));
             assert(flat(row[i].1)) by {
-                if "$agg."@.is_prefix_of(row[i].0) {
+                if !flat_row(row) && "$agg."@.is_prefix_of(row[i].0) {
                     let n = "$agg."@.len() as int;
-                    assert(name.take(at).take(n) =~= name.take(n));
+                    assert(row[i].0 == name.take(at) && n <= at);
+                    assert(name.take(at).subrange(0, n) =~= name.subrange(0, n));
+                    assert("$agg."@.is_prefix_of(name));
                 }
             }
             lemma_nothing_under(row[i].1, name.skip(at + 1));

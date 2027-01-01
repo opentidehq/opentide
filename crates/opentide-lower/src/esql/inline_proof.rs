@@ -6,7 +6,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5242
-use opentide_esql::reading::{Call, Field, Stats};
+use opentide_esql::reading::{Call, Expr, Field, Stats};
 use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, is_order, taken};
 use opentide_semantics::function::present;
 use opentide_semantics::json::Json;
@@ -23,21 +23,22 @@ use super::columns_proof::{
     lemma_stored_kinds, lemma_unmarked_names, tidy_row, unmarked,
 };
 use super::expr::Lower;
-use super::fits::{cols_of, proved, typed, written_only};
+use super::evaluated_proof::plain;
+use super::fits::{cols_of, covered, proved, steady, typed, written_only};
 use super::meaning::{Columns, single, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, turn_values, turned, ways};
 use super::staged::{How, then};
 use super::staged::{is_read, singles};
 use super::stages::{
-    Flow, Told, field_is, given_columns, group_values, in_any_order, inline_command, key_columns,
+    Flow, Told, asked, field_is, given_columns, group_values, in_any_order, inline_command, key_columns,
     keyed_row, of_its_groups, on, put_all, read_values, reordered, shaped, single_keys,
     stats_groups, titles,
 };
 use super::stats_named::inline::looked::{lemma_based_at, lemma_over_at};
-use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, reads_alike};
-use super::stats_proof::ends::gives_one;
+use super::stats_over_proof::{lemma_put_all_at, lemma_rendered_at, plain_rows, reads_alike};
+use super::stats_proof::ends::{ends, gives_one, named};
 use super::stats_proof::{
-    among, call_in, differs, estimates_ok, flags, is_key, key_ready, key_values, lemma_field_is,
+    among, call_in, counts_rows, estimates_ok, flags, is_key, key_ready, key_values, lemma_field_is,
     lemma_groups, only_of, reads_one, rendered, rows_cols, shown, stats_ready, stats_row_ok,
     value_of,
 };
@@ -47,6 +48,7 @@ use super::stats_whole::{
     lemma_ready_of, lemma_rows_key, made_ready, made_wide, quiet_keys, rows_ok, types_kept,
     wide_so,
 };
+use super::unsorted_proof::{events_alike, events_mind_no_sort};
 use super::value::doubled;
 use crate::form::{Aggregate, Frame, Order as SortBy, Term, Value as _};
 use crate::made::nodes::{
@@ -55,8 +57,10 @@ use crate::made::nodes::{
 use crate::made::{dressed, each, each_pair, lemma_dressed_plan, says_plan, says_term};
 use crate::told::applied::{lemma_staying_dropped, less};
 use crate::told::gives as term_gives;
-use crate::told::groups::each::beside::{is_beside, is_of_groups};
-use crate::told::groups::each::beside::{is_of_group, lemma_told_turned, lemma_window_each};
+use crate::told::groups::each::beside::{
+    computes_once, is_of_group, is_of_groups, is_of_groups_told, lemma_told_turned,
+    lemma_window_each,
+};
 use crate::told::groups::each::is_told;
 use crate::told::groups::each::read_each;
 use crate::told::groups::each::{is_exactly, pairs_of, read_of};
@@ -96,26 +100,99 @@ pub(super) open spec fn inline_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) -
             }
 }
 
-/// Held of the engine, where an `INLINE STATS` has a `COUNT_DISTINCT`: it counts the values of
-/// a group once and gives each row of the group that number, where a module's `window` takes
-/// the estimate of each row at a place of its own. So the place makes no difference.
-pub(super) open spec fn counts_once(t: Told, of: Stats) -> bool {
-    (exists|i: int| 0 <= i < of.gives@.len() && differs(call_in((#[trigger] of.gives@[i]).value)))
-        ==> forall|a: Site, b: Site, v: Value|
-        #![trigger (t.env.estimates)(a, v), (t.env.estimates)(b, v)]
-        (t.env.estimates)(a, v) == (t.env.estimates)(b, v)
+/// A row with the aggregates of a `window` beside it.
+pub(super) open spec fn beside_row(row: Record, more: Seq<Text>, said: Seq<Value>) -> Record {
+    over(row, Seq::new(more.len(), |k: int| (more[k], said[k])))
+}
+
+/// Whether some names are those of the aggregates of a `window`, each once.
+pub(super) open spec fn agg_names(more: Seq<Text>) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < more.len() ==> #[trigger] more[i] != #[trigger] more[j]
+    &&& forall|i: int| 0 <= i < more.len() ==> "$agg."@.is_prefix_of(#[trigger] more[i])
+}
+
+/// Whether the lowering and the meaning agree on a key on a row with aggregates beside it, and
+/// no event tells that row apart from the one without them.
+pub(super) open spec fn key_beside(
+    t: Told,
+    cols: Columns,
+    key: Expr,
+    row: Record,
+    beside: Record,
+) -> bool {
+    &&& covered(asked(t, cols, beside), false, key)
+    &&& steady(asked(t, cols, beside), plain(), key)
+    &&& events_alike(asked(t, cols, row), asked(t, cols, beside), key)
+}
+
+/// The same of each key of the `STATS`, whatever the aggregates say. The `map` after the
+/// `window` computes a key again, on the row with the aggregates.
+pub(super) open spec fn keys_beside(t: Told, cols: Columns, of: Stats, row: Record) -> bool {
+    forall|more: Seq<Text>, said: Seq<Value>, k: int|
+        #![trigger beside_row(row, more, said), of.by@[k]]
+        0 <= k < of.by@.len() && agg_names(more) && said.len() == more.len() ==> key_beside(
+            t,
+            cols,
+            of.by@[k].value,
+            row,
+            beside_row(row, more, said),
+        )
+}
+
+/// Whether what an aggregate and its condition read of a row does not turn on the keys of a
+/// `SORT` before, as [`events_mind_no_sort`] says it.
+pub(super) open spec fn gives_mind_no_sort(t: Told, cols: Columns, f: Field) -> bool {
+    let c = call_in(f.value);
+    &&& !counts_rows(c) ==> events_mind_no_sort(t, cols, c.args@[0])
+    &&& ends(c) && named(c) ==> events_mind_no_sort(t, cols, c.args@[1])
+    &&& f.only matches Some(only) ==> events_mind_no_sort(t, cols, only)
+}
+
+/// The same of each key and each field of the `STATS`.
+pub(super) open spec fn stats_minds_no_sort(t: Told, cols: Columns, of: Stats) -> bool {
+    &&& forall|k: int|
+        0 <= k < of.by@.len() ==> events_mind_no_sort(t, cols, (#[trigger] of.by@[k]).value)
+    &&& forall|i: int|
+        0 <= i < of.gives@.len() ==> gives_mind_no_sort(t, cols, #[trigger] of.gives@[i])
+}
+
+/// What is asked of the rows of a table before the `window`: each is what every row is, with
+/// aggregates beside it a key is worth the same, and without the keys of a `SORT`, in any
+/// order, they are what a `STATS` asks for.
+pub(super) open spec fn window_rows_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
+    &&& plain_rows(rows)
+    &&& forall|i: int| 0 <= i < rows.len() ==> keys_beside(t, cols, of, (#[trigger] rows[i]).row)
+    &&& forall|p: Seq<int>|
+        is_order(p, rows.len()) ==> rows_ok(t, cols, of, #[trigger] in_turn(rows, p))
+}
+
+/// The same of each table that a plan, written as `j`, gives wherever it is read.
+#[verifier::opaque]
+pub(super) open spec fn covers_window(j: Json, h: How, cols: Columns, of: Stats) -> bool {
+    forall|p: means::Plan, w: World, at: Scope|
+        #![trigger table(w, p, at)]
+        says_plan(j, p) && is_read(h, w) ==> (table(w, p, at) matches Ok(rows) ==> window_rows_ok(
+            h.t,
+            cols,
+            of,
+            rows,
+        ))
 }
 
 /// What is asked of the query, of the rows that come in and of the engine: what a `STATS` asks,
-/// and [`counts_once`]. Nothing is asked of a plan that is only said to exist.
+/// that nothing in it turns on the keys of a `SORT` before, and that the engine computes each
+/// aggregate once for a group and gives each row of the group that, as Elasticsearch does.
+/// Nothing is asked of a plan that is only said to exist.
 pub(super) open spec fn window_ready(h: How, l: Lower<'_>, input: Json, of: Stats) -> bool {
     let cols = cols_of(l.env);
     &&& h.t.text == l.text@
     &&& h.named == l.s.named()
     &&& stats_ready(h.t, cols, of)
     &&& quiet_keys(h.t, cols, of)
+    &&& stats_minds_no_sort(h.t, cols, of)
     &&& covers_stats(input, h, cols, of)
-    &&& counts_once(h.t, of)
+    &&& covers_window(input, h, cols, of)
+    &&& computes_once(h.t.env)
 }
 
 /// What an aggregate of a field says: no map and no list in a list, a list only where the
@@ -126,10 +203,16 @@ pub(super) open spec fn said_well(cols: Columns, c: Call, v: Value) -> bool {
     &&& flags(c) ==> v is Int
 }
 
-/// One row of the window: the groups of its partition are those of the `STATS`, and what
-/// stands beside a row is what the fields say of a group that holds it.
+/// What the fields of an `INLINE STATS` give, of what the aggregates of the `window` say:
+/// `place` is where the aggregate of each field is.
+pub(super) open spec fn fields_told(of: Stats, place: Seq<int>, said: Seq<Value>) -> Seq<Value> {
+    Seq::new(of.gives@.len(), |n: int| one(shown(call_in(of.gives@[n].value), said[place[n]])))
+}
+
+/// The groups of the window's partition are those of the `STATS`, and what the aggregates say
+/// of one of them is what the fields say of it.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_window_row(
+pub(super) proof fn lemma_window_group(
     t: Told,
     cols: Columns,
     of: Stats,
@@ -141,15 +224,13 @@ pub(super) proof fn lemma_window_row(
     reads: Seq<Option<spec_fn(Record) -> Value>>,
     onlys: Seq<Option<spec_fn(Record) -> bool>>,
     groups: Seq<Group>,
-    i: int,
-    row: Tuple,
-) -> (r: (int, Seq<Value>))
+    g: int,
+    said: Seq<Value>,
+)
     requires
         t.env == e,
-        estimates_ok(t, cols, of, rows),
         stats_ready(t, cols, of),
-        forall|k: int|
-            0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
+        rows_ok(t, cols, of, rows),
         reads.len() == aggs.len() && onlys.len() == aggs.len(),
         place.len() == of.gives@.len(),
         forall|n: int|
@@ -163,7 +244,8 @@ pub(super) proof fn lemma_window_row(
                 n,
                 #[trigger] place[n],
             ),
-        partition.missing == Some(means::Choice::Set(MissingKey::Same)),
+        partition.missing == Some(means::Choice::Set(MissingKey::Same)) || of.by@.len() == 0
+            && partition.missing is None,
         partition.list == means::Choice::Set(ListKey::Whole),
         forall|n: int, k: int|
             #![trigger rows[n], of.by@[k]]
@@ -174,34 +256,35 @@ pub(super) proof fn lemma_window_row(
                 of.by@[k].value,
             ) is List),
         is_grouped(rows, keys_by(e, partition, key_values(t, cols, of.by@)), groups),
-        0 <= i < rows.len(),
-        is_of_groups(e, rows, aggs, reads, onlys, groups, i, row),
+        rows.len() > 0 || of.by@.len() > 0,
     ensures
         stats_groups(t, cols, rows, of.by@, of.gives@, groups),
-        0 <= r.0 < groups.len(),
-        groups[r.0].rows.contains(i),
-        r.1.len() == aggs.len(),
-        row.behind == rows[i].behind,
-        row.row == over(rows[i].row, Seq::new(aggs.len(), |k: int| (aggs[k].name, r.1[k]))),
-        group_values(
-            t,
-            cols,
-            rows,
-            of.by@,
-            of.gives@,
-            groups[r.0],
-            Seq::new(
-                of.gives@.len(),
-                |n: int| one(shown(call_in(of.gives@[n].value), r.1[place[n]])),
-            ),
-        ),
-        forall|n: int|
-            #![trigger place[n]]
-            0 <= n < of.gives@.len() ==> said_well(
+        0 <= g < groups.len() && said.len() == aggs.len() && (forall|k: int|
+            0 <= k < aggs.len() ==> is_told(
+                e,
+                aggs[k],
+                rows,
+                counted(rows, groups[g].rows, onlys[k]),
+                reads[k],
+                #[trigger] said[k],
+            )) ==> {
+            &&& group_values(
+                t,
                 cols,
-                call_in(of.gives@[n].value),
-                r.1[place[n]],
-            ),
+                rows,
+                of.by@,
+                of.gives@,
+                groups[g],
+                fields_told(of, place, said),
+            )
+            &&& forall|n: int|
+                #![trigger place[n]]
+                0 <= n < of.gives@.len() ==> said_well(
+                    cols,
+                    call_in(of.gives@[n].value),
+                    said[place[n]],
+                )
+        },
 {
     hide(stats_ready);
     hide(estimates_ok);
@@ -216,69 +299,59 @@ pub(super) proof fn lemma_window_row(
     };
     assert(keys_by(e, keys, values) =~= keys_by(e, partition, values));
     lemma_groups(t, cols, of, rows, e, keys, of.by@.len() == 0, groups);
-    let g = choose|g: int|
-        0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(i) && is_beside(
+    if 0 <= g < groups.len() && said.len() == aggs.len() && (forall|k: int|
+        0 <= k < aggs.len() ==> is_told(
             e,
+            aggs[k],
             rows,
-            aggs,
-            reads,
-            onlys,
-            groups[g].rows,
-            i,
-            row,
+            counted(rows, groups[g].rows, onlys[k]),
+            reads[k],
+            #[trigger] said[k],
+        )) {
+        let group = groups[g];
+        assert forall|k: int| 0 <= k < group.rows.len() implies 0 <= #[trigger] group.rows[k]
+            < rows.len() by {
+            assert(groups[g].rows.contains(group.rows[k]));
+        }
+        let key_row = put_all(Seq::empty(), titles(t, of.by@), group.values);
+        let members = group.rows.map_values(
+            |n: int| keyed_row(t, cols, rows, of.by@, rows[n].row),
         );
-    let group = groups[g];
-    let said = choose|said: Seq<Value>|
-        #![trigger said.len()]
-        said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_told(
+        let got = fields_told(of, place, said);
+        let kc = key_columns(t, cols, of.by@, false, cols);
+        assert forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() implies field_is(
+            t,
+            kc,
+            of.by@,
+            of.gives@[n],
+            members,
+            key_row,
+            got[n],
+        ) && said_well(cols, call_in(of.gives@[n].value), said[place[n]]) by {
+            let m = place[n];
+            assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
+            assert(is_told(
                 e,
-                aggs[k],
+                aggs[m],
                 rows,
-                counted(rows, group.rows, onlys[k]),
-                reads[k],
-                #[trigger] said[k],
-            )) && row.row == over(
-            rows[i].row,
-            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
-        );
-    assert forall|k: int| 0 <= k < group.rows.len() implies 0 <= #[trigger] group.rows[k]
-        < rows.len() by {
-        assert(groups[g].rows.contains(group.rows[k]));
+                counted(rows, group.rows, onlys[m]),
+                reads[m],
+                said[m],
+            ));
+            lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
+        }
+        assert forall|n: int| 0 <= n < of.gives@.len() implies field_is(
+            t,
+            kc,
+            of.by@,
+            of.gives@[n],
+            members,
+            key_row,
+            #[trigger] got[n],
+        ) by {
+            let m = place[n];
+        }
     }
-    let key_row = put_all(Seq::empty(), titles(t, of.by@), group.values);
-    let members = group.rows.map_values(|n: int| keyed_row(t, cols, rows, of.by@, rows[n].row));
-    let got = Seq::new(
-        of.gives@.len(),
-        |n: int| one(shown(call_in(of.gives@[n].value), said[place[n]])),
-    );
-    let kc = key_columns(t, cols, of.by@, false, cols);
-    assert forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() implies field_is(
-        t,
-        kc,
-        of.by@,
-        of.gives@[n],
-        members,
-        key_row,
-        got[n],
-    ) && said_well(cols, call_in(of.gives@[n].value), said[place[n]]) by {
-        let m = place[n];
-        assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
-        assert(is_told(e, aggs[m], rows, counted(rows, group.rows, onlys[m]), reads[m], said[m]));
-        lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
-    }
-    assert forall|n: int| 0 <= n < of.gives@.len() implies field_is(
-        t,
-        kc,
-        of.by@,
-        of.gives@[n],
-        members,
-        key_row,
-        #[trigger] got[n],
-    ) by {
-        let m = place[n];
-    }
-    (g, said)
 }
 
 /// A value read as one is no list of one.
@@ -1205,8 +1278,9 @@ pub(super) proof fn lemma_window_table(
     good: spec_fn(Record) -> bool,
     sets: spec_fn(Record) -> Seq<Value>,
     made: spec_fn(Record) -> bool,
-) -> (r: (Seq<Group>, Seq<int>, Table))
+) -> (r: (Seq<Group>, Seq<int>, Table, Seq<Seq<Value>>))
     requires
+        computes_once(w.env),
         p matches means::Plan::Map { input, set, .. } && (forall|here: Scope, k: int|
             within(here, at) && made(here.row) && 0 <= k < set.len() ==> #[trigger] term_gives(
                 w,
@@ -1268,16 +1342,18 @@ pub(super) proof fn lemma_window_table(
         ),
         is_order(r.1, table(w, p, at)->Ok_0.len()),
         r.2.len() == table(w, p, at)->Ok_0.len(),
+        r.3.len() == r.0.len(),
         forall|k: int|
             #![trigger r.2[k]]
             0 <= k < r.2.len() ==> {
-                &&& is_of_groups(
+                &&& is_of_groups_told(
                     w.env,
                     table(w, *p->Map_input->Window_input, at.part(0).part(0))->Ok_0,
                     p->Map_input->Window_aggs,
                     reads,
                     onlys,
                     r.0,
+                    r.3,
                     r.1[k],
                     r.2[k],
                 )
@@ -1291,11 +1367,26 @@ pub(super) proof fn lemma_window_table(
     let rows = table(w, *window->Window_input, at.part(0).part(0))->Ok_0;
     lemma_window_each(w, window, at.part(0), values, reads, onlys, good);
     let out = table(w, window, at.part(0))->Ok_0;
-    let (groups, which) = choose|groups: Seq<Group>, which: Seq<int>|
-        #![trigger
-            is_grouped(rows, keys_by(w.env, window->Window_partition, values), groups),
-            is_order(which, rows.len())]
+    let (groups, which, said) = choose|
+        groups: Seq<Group>,
+        which: Seq<int>,
+        said: Seq<Seq<Value>>,
+    |
+        #![trigger groups.len(), which.len(), said.len()]
         {
+            &&& said.len() == groups.len()
+            &&& computes_once(w.env) ==> forall|k: int|
+                0 <= k < rows.len() ==> is_of_groups_told(
+                    w.env,
+                    rows,
+                    window->Window_aggs,
+                    reads,
+                    onlys,
+                    groups,
+                    said,
+                    #[trigger] which[k],
+                    out[k],
+                )
             &&& is_grouped(rows, keys_by(w.env, window->Window_partition, values), groups)
             &&& is_order(which, rows.len())
             &&& forall|k: int|
@@ -1326,13 +1417,14 @@ pub(super) proof fn lemma_window_table(
     lemma_map_on(w, p, at, sets, made);
     let done = table(w, p, at)->Ok_0;
     assert(done.len() == rows.len());
-    assert forall|k: int| #![trigger out[k]] 0 <= k < out.len() implies is_of_groups(
+    assert forall|k: int| #![trigger out[k]] 0 <= k < out.len() implies is_of_groups_told(
         w.env,
         rows,
         window->Window_aggs,
         reads,
         onlys,
         groups,
+        said,
         which[k],
         out[k],
     ) && done[k] == (Tuple {
@@ -1341,7 +1433,7 @@ pub(super) proof fn lemma_window_table(
     }) by {
         assert(0 <= which[k] < rows.len());
     }
-    (groups, which, out)
+    (groups, which, out, said)
 }
 
 /// The columns of keys that are no lists are the same grouped and on each row.

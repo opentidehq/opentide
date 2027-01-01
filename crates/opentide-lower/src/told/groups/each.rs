@@ -11,7 +11,7 @@ pub mod beside;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{
-    AggregateOf, Item, aggregate, aggregated, items_of, own_scope,
+    AggregateOf, Item, aggregate, aggregated, allows, items_of, own_scope,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
@@ -572,7 +572,7 @@ proof fn lemma_exact_ranked(
             pairs_of(table, members, value),
             a.agg is Last,
             aggregated(w.env, a, every, present(every)),
-        ),
+        ) && every == values_as(w, a, table, members, turn, own.site, value),
 {
     let made = agg(w, a);
     let last = a.agg is Last;
@@ -658,7 +658,123 @@ proof fn lemma_exact_ranked(
     }
 }
 
-/// An aggregate over some rows says what [`is_told`] asks of those that it reads.
+/// The values that an aggregate reads of some rows, in the order that the engine reads them:
+/// for the `first` or the `last` in the order of one term, where `turn` is the place of the
+/// node's one order of its rows; else in one that it picks for the aggregate, at `site`.
+pub open spec fn values_as(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    site: Site,
+    value: spec_fn(Record) -> Value,
+) -> Seq<Value> {
+    if is_ranked(a) {
+        let rows = as_ordered(picked(w.env, turn, table.len()), members);
+        let pairs = pairs_of(table, rows, value);
+        let by = agg(w, a).order->Some_0;
+        sorted(
+            Seq::new(
+                rows.len(),
+                |k: int|
+                    Item { value: one(pairs[k].0), row: rows[k], place: seq![key(pairs[k].1)] },
+            ),
+            |x: Item, y: Item| places(by, x.place, y.place, by.len()),
+        ).map_values(|i: Item| i.value)
+    } else {
+        let values = read_of(a.each, table, members, value);
+        picked(w.env, site, values.len()).map_values(|i: int| values[i])
+    }
+}
+
+/// What an aggregate over some rows is: [`is_told`] with what the engine picks. Of the place
+/// where it is read, only the order that is picked there and the estimate that is made there
+/// count.
+pub open spec fn aggregate_as(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    site: Site,
+    value: Option<spec_fn(Record) -> Value>,
+) -> Value {
+    let (every, v, many) = match value {
+        None => (Seq::<Value>::empty(), Value::Int(members.len() as int), members.len()),
+        Some(value) => {
+            let every = values_as(w, a, table, members, turn, site, value);
+            (every, aggregated(w.env, a, every, present(every)), present(every).len())
+        },
+    };
+    match a.estimate {
+        None => v,
+        Some(said) => {
+            let given = (w.env.estimates)(site, v);
+            if allows(w.env, a, said, present(every), v, many, given) {
+                given
+            } else {
+                v
+            }
+        },
+    }
+}
+
+/// An aggregate with nothing to read has no items.
+proof fn lemma_no_items(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    turn: Site,
+    own: Scope,
+)
+    requires
+        a.of is None,
+        a.order is None,
+    ensures
+        opentide_semantics::aggregate::values_in_turn(
+            w.env,
+            agg(w, a),
+            table,
+            members,
+            turn,
+            own,
+        ) == Ok::<Seq<Value>, Stop>(Seq::empty()),
+{
+    reveal(agg);
+    let made = agg(w, a);
+    assert(made.of is None && made.order is None);
+    assert forall|rows: Seq<int>| #[trigger]
+        items_of(made, table, rows, own) == Ok::<Seq<Item>, Stop>(Seq::empty()) by {
+        let f = |k: int| row_items(made, table, rows[k], own);
+        lemma_nothing_each(rows.len(), f);
+        broadcast use lemma_same_rows;
+
+        assert(items_of(made, table, rows, own) =~= each_row(rows.len(), f));
+    }
+    let none = Seq::<Item>::empty();
+    assert(shuffled(w.env, own.site, none) =~= none);
+    assert(none.map_values(|i: Item| i.value) =~= Seq::<Value>::empty());
+}
+
+/// Nothing of each row is nothing.
+proof fn lemma_nothing_each(n: nat, f: spec_fn(int) -> Fate<Seq<Item>>)
+    requires
+        forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<Item>, Stop>(Seq::empty()),
+    ensures
+        each_row(n, f) == Ok::<Seq<Item>, Stop>(Seq::empty()),
+    decreases n,
+{
+    if n > 0 {
+        lemma_nothing_each((n - 1) as nat, f);
+        assert(f(n - 1) == Ok::<Seq<Item>, Stop>(Seq::empty()));
+        assert(Seq::<Item>::empty() + Seq::<Item>::empty() =~= Seq::<Item>::empty());
+    }
+}
+
+/// An aggregate over some rows says what [`is_told`] asks of those that it reads, and it is
+/// [`aggregate_as`].
 #[verifier::spinoff_prover]
 proof fn lemma_aggregate_each(
     w: World,
@@ -683,6 +799,14 @@ proof fn lemma_aggregate_each(
             counted(table, members, only),
             value,
             v,
+        ) && v == aggregate_as(
+            w,
+            a,
+            table,
+            counted(table, members, only),
+            turn,
+            own_scope(a, here).site,
+            value,
         ),
 {
     reveal(agg);
@@ -773,6 +897,7 @@ proof fn lemma_aggregate_each(
             assert(items.map_values(|i: Item| i.value)[order[k]] == items[order[k]].value);
         }
         assert(every =~= shuffled(w.env, own.site, items).map_values(|i: Item| i.value));
+        assert(every == values_as(w, a, table, read_rows, turn, own.site, read));
         assert(is_exactly(
             w.env,
             a,
@@ -783,6 +908,9 @@ proof fn lemma_aggregate_each(
         ));
     }
     assert(whole matches Ok((v, _)) && is_exactly(w.env, a, table, read_rows, value, v));
+    if a.of is None {
+        lemma_no_items(w, a, table, read_rows, turn, own);
+    }
 }
 
 /// What each aggregate of a `group` says of some of its rows.
