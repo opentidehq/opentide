@@ -39,6 +39,30 @@ use crate::told::{lemma_constant_worth, lemma_known, lemma_moved_gives, moves, s
 #[cfg(verus_keep_ghost)]
 use crate::told::alike;
 #[cfg(verus_keep_ghost)]
+use super::fits::has_own;
+#[cfg(verus_keep_ghost)]
+use super::having::{all_have, has_event, has_some, have_ids, is_owned, may_miss};
+#[cfg(verus_keep_ghost)]
+use super::kinds::without_fields;
+#[cfg(verus_keep_ghost)]
+use crate::form::{Json, Predicate};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
+use crate::made::lemma_dressed;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each_says, opens};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    lemma_any_tells, lemma_literal_tells, lemma_present_tells, tells, there, true_when,
+};
+#[cfg(verus_keep_ghost)]
+use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use std::collections::BTreeSet;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function, some_missing};
@@ -366,6 +390,353 @@ pub(super) proof fn lemma_either(
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, v) by {
         let open = x->Open_0;
         lemma_open_term_taken(w, open, at, v);
+    }
+}
+
+// ---- The rows that are left out
+/// The inputs that share a placeholder.
+pub(super) open spec fn shared(l: Lowering, name: Text) -> Set<usize> {
+    match l.placeholders.at(name) {
+        Some(found) => found.inputs@.to_set(),
+        None => Set::empty(),
+    }
+}
+
+/// Whether each of some inputs has events with an id of their own.
+pub(super) open spec fn owned(l: Lowering, of: Set<usize>) -> bool {
+    forall|i: usize| #[trigger]
+        of.contains(i) ==> i < l.inputs@.len() && has_own(l.inputs@[i as int].source)
+}
+
+/// Whether what shares a placeholder are events with an id, so that a row says which it has.
+pub(super) open spec fn shared_have_ids(l: Lowering, name: Text) -> bool {
+    btree_set_inv(&l.optional) && owned(l, shared(l, name))
+}
+
+/// Whether a row has each event that shares a placeholder and may be absent.
+pub(super) open spec fn shared_there(l: Lowering, row: Record, name: Text) -> bool {
+    forall|i: usize| #[trigger]
+        shared(l, name).contains(i) && l.optional@.contains(i) ==> has_event(l, row, i as int)
+}
+
+/// What is open of the rows without an event that shares a placeholder (`absent_shared`):
+/// whether only the rows that have each such event count, or every row.
+pub(super) open spec fn is_shared_open(l: Lowering, r: Predicate, name: Text) -> bool {
+    exists|why: Unknown, there: Predicate, always: Predicate|
+        #![trigger is_open_of(r, why, there, always)]
+        {
+            &&& is_open_of(r, why, there, always)
+            &&& why.name() == l.profile.says().language + seq![':'] + "absent_shared"@
+            &&& forall|w: World, s: Scope| #[trigger]
+                true_when(w, there, s, shared_there(l, s.row, name))
+            &&& forall|w: World, s: Scope| #[trigger] true_when(w, always, s, true)
+        }
+}
+
+/// The inputs of any of some sets.
+pub(super) open spec fn read_by(sets: Seq<BTreeSet<usize>>) -> Set<usize>
+    decreases sets.len(),
+{
+    if sets.len() == 0 {
+        Set::empty()
+    } else {
+        read_by(sets.drop_last()).union(sets.last()@)
+    }
+}
+
+/// Whether the sets are sets as `std` keeps them.
+pub(super) open spec fn kept_sets(l: Lowering, sets: Seq<BTreeSet<usize>>) -> bool {
+    btree_set_inv(&l.optional) && forall|k: int|
+        0 <= k < sets.len() ==> btree_set_inv(#[trigger] &sets[k])
+}
+
+/// Whether an input is a data table.
+pub(super) open spec fn is_table_input(l: Lowering, i: usize) -> bool {
+    i < l.inputs@.len() && l.inputs@[i as int].source is Table
+}
+
+/// Whether each of some inputs is a data table.
+pub(super) open spec fn all_tables(l: Lowering, of: Set<usize>) -> bool {
+    forall|i: usize| #[trigger] of.contains(i) ==> is_table_input(l, i)
+}
+
+/// Whether a row has an event of one of some inputs, where each of them may be absent.
+pub(super) open spec fn has_one_of(l: Lowering, row: Record, of: Set<usize>) -> bool {
+    may_miss(l, of) ==> has_some(l, row, of)
+}
+
+/// Whether a value counts as there: an empty list is none.
+pub(super) open spec fn there_is(v: Value) -> bool {
+    there(v)
+}
+
+/// Whether a term as JSON writes it has a value.
+pub(super) open spec fn worth_json(w: World, j: formal::Json, at: Scope, v: Value) -> bool {
+    forall|x: means::Term| #[trigger] says_term(j, x) ==> gives(w, x, at, v)
+}
+
+/// Whether a predicate is one of two that is open under a name.
+pub(super) open spec fn is_open_of(r: Predicate, why: Unknown, one: Predicate, other: Predicate) -> bool {
+    forall|p: means::Predicate| #[trigger]
+        says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(
+            of,
+            why,
+            one.formal(),
+            other.formal(),
+        ))
+}
+
+/// The side that leaves rows out: the rows with one of the events, and beside it, where the
+/// aggregate has an argument, the rows where that argument has a value although each field it
+/// reads of an event is missing.
+#[verifier::prophetic]
+pub(super) open spec fn left_sides(
+    l: Lowering,
+    other: Predicate,
+    total: formal::Json,
+    read: Set<usize>,
+) -> bool {
+    match get(total, "of"@) {
+        None => forall|w: World, s: Scope| #[trigger]
+            true_when(w, other, s, has_one_of(l, s.row, read)),
+        Some(j) => exists|of: Json, nulled: Json|
+            #![trigger call_ensures(without_fields, (&of,), nulled)]
+            json(of) == j && call_ensures(without_fields, (&of,), nulled) && forall|
+                w: World,
+                s: Scope,
+                v: Value,
+            | #[trigger]
+                worth_json(w, json(nulled), s, v) ==> true_when(
+                    w,
+                    other,
+                    s,
+                    has_one_of(l, s.row, read) || there_is(v),
+                ),
+    }
+}
+
+/// What is left out of an aggregate, by the inputs that its argument reads: open
+/// (`absent_values`) between every row and [`left_sides`].
+#[verifier::prophetic]
+pub(super) open spec fn is_left_out(
+    l: Lowering,
+    r: Predicate,
+    total: formal::Json,
+    read: Set<usize>,
+) -> bool {
+    exists|why: Unknown, always: Predicate, other: Predicate|
+        #![trigger is_open_of(r, why, always, other)]
+        {
+            &&& is_open_of(r, why, always, other)
+            &&& why.name() == l.profile.says().language + seq![':'] + "absent_values"@
+            &&& forall|w: World, s: Scope| #[trigger] true_when(w, always, s, true)
+            &&& left_sides(l, other, total, read)
+        }
+}
+
+/// The same of the needs of an argument, where they are sets of events with an id.
+#[verifier::prophetic]
+pub(super) open spec fn for_sets(
+    l: Lowering,
+    r: Predicate,
+    total: formal::Json,
+    sets: Seq<BTreeSet<usize>>,
+) -> bool {
+    kept_sets(l, sets) && owned(l, read_by(sets)) && !all_tables(l, read_by(sets)) ==> is_left_out(
+        l,
+        r,
+        total,
+        read_by(sets),
+    )
+}
+
+/// The same of some needs.
+#[verifier::prophetic]
+pub(super) open spec fn says_left_out(l: Lowering, r: Predicate, total: formal::Json) -> bool {
+    exists|sets: Seq<BTreeSet<usize>>| #[trigger] for_sets(l, r, total, sets)
+}
+
+/// One element more of a list, as a set.
+pub(super) proof fn lemma_one_taken(of: Seq<usize>, i: int)
+    requires
+        0 <= i < of.len(),
+    ensures
+        of.take(i + 1).to_set() == of.take(i).to_set().insert(of[i]),
+{
+    assert(of.take(i + 1) =~= of.take(i).push(of[i]));
+    of.take(i).lemma_push_to_set_commute(of[i]);
+}
+
+/// One set more.
+pub(super) proof fn lemma_read_more(sets: Seq<BTreeSet<usize>>, k: int, inputs: Seq<usize>)
+    requires
+        0 <= k < sets.len(),
+        forall|i: usize| #[trigger] sets[k]@.contains(i) <==> inputs.contains(i),
+    ensures
+        read_by(sets.take(k + 1)) == read_by(sets.take(k)).union(inputs.to_set()),
+{
+    assert(sets.take(k + 1).drop_last() =~= sets.take(k));
+    assert(sets[k]@ =~= inputs.to_set());
+}
+
+/// The sets of one input each are had where each input that may be absent is there.
+pub(super) proof fn lemma_each_shared(
+    l: Lowering,
+    name: Text,
+    all: Set<usize>,
+    inputs: Seq<usize>,
+    sets: Seq<BTreeSet<usize>>,
+)
+    requires
+        shared_have_ids(l, name),
+        all == shared(l, name),
+        forall|i: usize| #[trigger] all.contains(i) <==> inputs.contains(i),
+        sets.len() == inputs.len(),
+        forall|k: int|
+            0 <= k < sets.len() ==> btree_set_inv(#[trigger] &sets[k]) && sets[k]@ == Set::empty().insert(
+                inputs[k],
+            ),
+    ensures
+        have_ids(l, sets),
+        forall|row: Record| #[trigger] all_have(l, row, sets) == shared_there(l, row, name),
+{
+    assert forall|k: int| 0 <= k < sets.len() implies btree_set_inv(#[trigger] &sets[k])
+        && is_owned(l, sets[k]@) by {
+        assert(inputs.contains(inputs[k]));
+        assert(all.contains(inputs[k]));
+    }
+    assert forall|row: Record| #[trigger] all_have(l, row, sets) == shared_there(l, row, name) by {
+        if all_have(l, row, sets) {
+            assert forall|i: usize| #[trigger]
+                shared(l, name).contains(i) && l.optional@.contains(i) implies has_event(
+                l,
+                row,
+                i as int,
+            ) by {
+                assert(inputs.contains(i));
+                let k = choose|k: int| 0 <= k < inputs.len() && inputs[k] == i;
+                assert(sets[k]@.contains(i));
+                assert(may_miss(l, sets[k]@));
+                assert(has_some(l, row, sets[k]@));
+            }
+        }
+        if shared_there(l, row, name) {
+            assert forall|k: int| 0 <= k < sets.len() && may_miss(l, (#[trigger] sets[k])@) implies has_some(
+                l,
+                row,
+                sets[k]@,
+            ) by {
+                assert(btree_set_inv(&sets[k]));
+                let i = inputs[k];
+                assert(inputs.contains(i));
+                assert(sets[k]@.contains(i));
+                assert(shared(l, name).contains(i));
+                assert(l.optional@.contains(i));
+                assert(has_event(l, row, i as int));
+            }
+        }
+    }
+}
+
+/// One set of events with an id.
+pub(super) proof fn lemma_one_set(l: Lowering, sets: Seq<BTreeSet<usize>>)
+    requires
+        btree_set_inv(&l.optional),
+        sets.len() == 1,
+        btree_set_inv(&sets[0]),
+        owned(l, sets[0]@),
+    ensures
+        have_ids(l, sets),
+        forall|row: Record| #[trigger] all_have(l, row, sets) == has_one_of(l, row, sets[0]@),
+{
+    assert forall|row: Record| #[trigger] all_have(l, row, sets) == has_one_of(l, row, sets[0]@) by {
+        if all_have(l, row, sets) {
+            assert(may_miss(l, sets[0]@) ==> has_some(l, row, sets[0]@));
+        }
+    }
+}
+
+/// `true` at a place is always met.
+pub(super) proof fn lemma_always(w: World, r: Predicate, of: Predicate, at: Scope)
+    requires
+        dressed(r.formal(), of.formal()),
+        forall|p: means::Predicate| #[trigger]
+            says(of.formal(), p) ==> p == means::Predicate::Lit(Truth::True),
+    ensures
+        true_when(w, r, at, true),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, true) by {
+        lemma_dressed(r.formal(), of.formal(), p);
+        lemma_literal_tells(w, Truth::True, at);
+    }
+}
+
+/// An open predicate of two drafts is one.
+pub(super) proof fn lemma_is_open(r: Predicate, why: Unknown, one: Predicate, other: Predicate)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(
+                of,
+                why,
+                one.formal(),
+                other.formal(),
+            )),
+    ensures
+        is_open_of(r, why, one, other),
+{
+}
+
+/// Either of the rows that are there, or those where a value is.
+pub(super) proof fn lemma_there_or_value(
+    w: World,
+    r: Predicate,
+    either: Predicate,
+    test: Predicate,
+    placed: Predicate,
+    has: Predicate,
+    value: Term,
+    at: Scope,
+    v: Value,
+    held: bool,
+    sets: Seq<BTreeSet<usize>>,
+    l: Lowering,
+)
+    requires
+        dressed(r.formal(), either.formal()),
+        dressed(placed.formal(), has.formal()),
+        forall|p: means::Predicate| #[trigger]
+            says(either.formal(), p) ==> (p matches means::Predicate::Any(ps) && each_says(
+                seq![test, placed],
+                ps,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(has.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                value.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
+        true_when(w, test, at, held),
+        worth_json(w, value.formal(), at, v),
+    ensures
+        true_when(w, r, at, held || there_is(v)),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        held || there_is(v),
+    ) by {
+        lemma_dressed(r.formal(), either.formal(), p);
+        let ps = p->Any_0;
+        assert(says(seq![test, placed][0].formal(), ps[0]));
+        assert(says(seq![test, placed][1].formal(), ps[1]));
+        lemma_dressed(placed.formal(), has.formal(), ps[1]);
+        let x = ps[1]->Present_0;
+        lemma_present_tells(w, x, at, v);
+        let hold = seq![held, there_is(v)];
+        lemma_any_tells(w, ps, at, hold);
+        assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (held || there_is(v))) by {
+            assert(hold[0] == held && hold[1] == there_is(v));
+        }
     }
 }
 

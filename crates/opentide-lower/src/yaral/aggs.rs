@@ -30,7 +30,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{
-    agg_column, all_covered, cut_down, half_more, is_moment, lemma_cut, lemma_either,
+    all_tables, for_sets, has_one_of, is_left_out, is_open_of, is_shared_open, is_table_input, kept_sets,
+    left_sides, lemma_always, lemma_each_shared, lemma_is_open, lemma_one_set, lemma_one_taken,
+    lemma_read_more, lemma_there_or_value, owned, read_by, says_left_out, shared, shared_have_ids,
+    shared_there, there_is, worth_json, agg_column, all_covered, cut_down, half_more, is_moment, lemma_cut, lemma_either,
     lemma_field_worth, lemma_half_more, lemma_microsecond_round, to_the_microsecond, has_function, is_count_of, is_proved, is_said_of, is_total_but, is_total_json,
     is_total_of, is_total_with, leaves_none, lemma_no_condition, lemma_option_names,
     lemma_total_but, lemma_total_later, lemma_total_named, reads_one, said_by,
@@ -47,7 +50,19 @@ use super::ended::{is_end_made, is_end_name, is_order_by};
 use super::exists::counted_input;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, ready};
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+#[cfg(verus_keep_ghost)]
+use crate::told::true_when;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
+#[cfg(verus_keep_ghost)]
+use super::having::all_have;
 use super::fields::Source;
+use super::given::listed;
+use crate::form::under;
 #[cfg(verus_keep_ghost)]
 use super::fits::{count_column, fits, grows, has_counted, lemma_fits_fewer, proved_in};
 use super::funcs::{ARGUMENTS, arguments, names_arguments};
@@ -96,6 +111,54 @@ pub(super) const AGGREGATES: &[&str] = &[
     "window.stddev",
     "window.variance",
 ];
+
+/// The inputs of any of some sets.
+#[verus_spec(r =>
+    ensures
+        btree_set_inv(&r),
+        (forall|k: int| 0 <= k < sets@.len() ==> btree_set_inv(#[trigger] &sets@[k])) ==> r@
+            == read_by(sets@),
+)]
+fn united(sets: &[BTreeSet<usize>]) -> BTreeSet<usize> {
+    proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
+    let mut out: BTreeSet<usize> = BTreeSet::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= sets@.len(),
+            btree_set_inv(&out),
+            (forall|j: int| 0 <= j < sets@.len() ==> btree_set_inv(#[trigger] &sets@[j])) ==> out@
+                == read_by(sets@.take(k as int)),
+        decreases sets@.len() - k,
+    ))]
+    while k < sets.len() {
+        let inputs = listed(&sets[k]);
+        proof_decl! { let ghost had = out@; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= inputs@.len(),
+                btree_set_inv(&out),
+                out@ == had.union(inputs@.take(i as int).to_set()),
+            decreases inputs@.len() - i,
+        ))]
+        while i < inputs.len() {
+            proof! { lemma_one_taken(inputs@, i as int); }
+            out.insert(inputs[i]);
+            i += 1;
+        }
+        proof! {
+            assert(inputs@.take(i as int) =~= inputs@);
+            if forall|j: int| 0 <= j < sets@.len() ==> btree_set_inv(#[trigger] &sets@[j]) {
+                assert(btree_set_inv(&sets@[k as int]));
+                lemma_read_more(sets@, k as int, inputs@);
+            }
+        }
+        k += 1;
+    }
+    proof! { assert(sets@.take(k as int) =~= sets@); }
+    out
+}
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -246,22 +309,95 @@ impl Lowering<'_, '_> {
     }
 
     /// The rows without an event that shares a placeholder: whether its value counts there
-    /// is open.
-    // unproved(pending #5246): it claims nothing; it collects the sets of a `BTreeMap` by iterators.
-    #[verus_verify(external_body)]
+    /// is open (`absent_shared`), between the rows that have each event that shares it and may
+    /// be absent, and every row. Nothing only where every row has each of those.
+    #[verus_spec(r =>
+        ensures
+            shared_have_ids(*self, name@) ==> match r {
+                Some(p) => is_shared_open(*self, p, name@),
+                None => forall|row: Record| #[trigger] shared_there(*self, row, name@),
+            },
+    )]
     fn without_shared(&self, name: &str, place: ByteSpan) -> Option<Predicate> {
-        let sharing: BTreeSet<usize> = self
-            .placeholders
-            .get(name)
-            .map(|found| found.inputs.iter().copied().collect())
-            .unwrap_or_default();
-        let sharing: Vec<_> = sharing.into_iter().map(|i| BTreeSet::from([i])).collect();
-        let there = self.all_there(&sharing, place)?;
-        Some(Predicate::open(
-            &self.profile.unknown("absent_shared"),
-            there,
-            Predicate::literal(Truth::True).at(place, &[]),
-        ))
+        proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
+        let mut sharing: BTreeSet<usize> = BTreeSet::new();
+        if let Some(found) = self.placeholders.get(name) {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= found.inputs@.len(),
+                    btree_set_inv(&sharing),
+                    sharing@ == found.inputs@.take(i as int).to_set(),
+                decreases found.inputs@.len() - i,
+            ))]
+            while i < found.inputs.len() {
+                proof! { lemma_one_taken(found.inputs@, i as int); }
+                sharing.insert(found.inputs[i]);
+                i += 1;
+            }
+            proof! { assert(found.inputs@.take(i as int) =~= found.inputs@); }
+        }
+        proof! { assert(sharing@ =~= shared(*self, name@)); }
+        let inputs = listed(&sharing);
+        let mut each: Vec<BTreeSet<usize>> = Vec::new();
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= inputs@.len(),
+                each@.len() == k,
+                forall|j: int| 0 <= j < k ==> btree_set_inv(#[trigger] &each@[j]) && each@[j]@ == Set::empty().insert(inputs@[j]),
+            decreases inputs@.len() - k,
+        ))]
+        while k < inputs.len() {
+            let mut one = BTreeSet::new();
+            one.insert(inputs[k]);
+            each.push(one);
+            k += 1;
+        }
+        proof! {
+            if shared_have_ids(*self, name@) {
+                lemma_each_shared(*self, name@, sharing@, inputs@, each@);
+            }
+        }
+        let Some(there) = self.all_there(&each, place) else {
+            proof! {
+                if shared_have_ids(*self, name@) {
+                    assert forall|row: Record| #[trigger] shared_there(*self, row, name@) by {
+                        assert(all_have(*self, row, each@));
+                    }
+                }
+            }
+            return None;
+        };
+        proof! {
+            if shared_have_ids(*self, name@) {
+                assert forall|w: World, s: Scope| #[trigger]
+                    true_when(w, there, s, shared_there(*self, s.row, name@)) by {
+                    assert(true_when(w, there, s, all_have(*self, s.row, each@)));
+                }
+            }
+        }
+        let truth = Predicate::literal(Truth::True);
+        proof_decl! { let ghost bare = truth; }
+        let always = truth.at(place, &[]);
+        let why = self.profile.unknown("absent_shared");
+        proof_decl! { let ghost (test, yes) = (there, always); }
+        let r = Predicate::open(&why, there, always);
+        proof! {
+            if shared_have_ids(*self, name@) {
+                assert forall|w: World, s: Scope| #[trigger] true_when(w, yes, s, true) by {
+                    lemma_always(w, yes, bare, s);
+                }
+                lemma_is_open(r, why, test, yes);
+                assert forall|w: World, s: Scope| #[trigger]
+                    true_when(w, test, s, shared_there(*self, s.row, name@)) by {
+                    assert(true_when(w, test, s, all_have(*self, s.row, each@)));
+                }
+                assert(is_open_of(r, why, test, yes));
+                assert(is_shared_open(*self, r, name@));
+            }
+        }
+        Some(r)
     }
 
     /// The aggregate of a function of many rows, of what its arguments are worth, or
@@ -611,6 +747,7 @@ impl Lowering<'_, '_> {
         ensures
             leaves_none(*self) ==> r is None,
             args@.len() == 1 && reads_every(*self, *args@[0].1) ==> r is None,
+            r matches Some(p) ==> says_left_out(*self, p, total.formal()),
     )]
     fn without_absent(
         &self,
@@ -639,52 +776,169 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             needs_one(*self, *of) ==> r is None,
+            r matches Some(p) ==> says_left_out(*self, p, total.formal()),
     )]
     fn absent_left_out(&self, of: &Part, total: &Aggregate, place: ByteSpan) -> Option<Predicate> {
         let needs = self.needs_of(of);
         if self.has_to_read(needs.as_slice()) {
             return None;
         }
-        self.lacking_left_out(needs, total, place)
+        proof_decl! { let ghost sets = needs@; }
+        let r = self.lacking_left_out(needs, total, place);
+        proof! {
+            if r is Some {
+                assert(says_left_out(*self, r->0, total.formal())) by {
+                    assert(for_sets(*self, r->0, total.formal(), sets));
+                }
+            }
+        }
+        r
     }
 
-    /// The same of a value whose events may all be absent, by their needs.
-    // unproved(pending #5246): it claims nothing; whether an absent event is counted is open.
-    #[verus_verify(external_body)]
+    /// The same of a value whose events may all be absent, by their needs: nothing where every
+    /// input that is read is a data table. Else whether the rows without any of the events read
+    /// count is open (`absent_values`), between every row and the rows that have one of them, or
+    /// where the argument has a value with their fields missing ([`is_left_out`]).
+    #[verus_spec(r =>
+        ensures
+            kept_sets(*self, needs@) && all_tables(*self, read_by(needs@)) ==> r is None,
+            kept_sets(*self, needs@) && owned(*self, read_by(needs@)) && !all_tables(
+                *self,
+                read_by(needs@),
+            ) ==> match r {
+                Some(p) => is_left_out(*self, p, total.formal(), read_by(needs@)),
+                None => forall|row: Record| #[trigger] has_one_of(*self, row, read_by(needs@)),
+            },
+    )]
     fn lacking_left_out(
         &self,
         needs: Vec<BTreeSet<usize>>,
         total: &Aggregate,
         place: ByteSpan,
     ) -> Option<Predicate> {
+        proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
         // A field of one that is absent is its zero value, so a row is left out only where all
         // of them are.
-        let read: BTreeSet<usize> = needs.into_iter().flatten().collect();
-        let table = |i: &usize| {
-            matches!(
-                self.inputs.get(*i).map(|x| &x.source),
-                Some(Source::Table(_))
-            )
-        };
-        if read.iter().all(table) {
+        let read: BTreeSet<usize> = united(&needs);
+        if self.are_tables(&read) {
             return None;
         }
-        let there = self.all_there(&[read], place)?;
+        let sets = vec![read];
+        proof! {
+            if kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
+                assert(sets@[0]@ == read_by(needs@));
+                lemma_one_set(*self, sets@);
+            }
+        }
+        let Some(there) = self.all_there(&sets, place) else {
+            proof! {
+                if kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
+                    assert forall|row: Record| #[trigger] has_one_of(*self, row, read_by(needs@)) by {
+                        assert(all_have(*self, row, sets@));
+                    }
+                }
+            }
+            return None;
+        };
+        proof! {
+            if kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
+                assert forall|w: World, s: Scope| #[trigger]
+                    true_when(w, there, s, has_one_of(*self, s.row, read_by(needs@))) by {
+                    assert(true_when(w, there, s, all_have(*self, s.row, sets@)));
+                }
+            }
+        }
         // What the argument is where each field of these events is null.
-        let value =
-            crate::form::under(total.draft(), "of").map(|of| Term::from_json(without_fields(of)));
+        let value = match under(total.draft(), "of") {
+            Some(of) => {
+                let nulled = without_fields(of);
+                proof_decl! { let ghost (from, to) = (*of, nulled); }
+                let term = Term::from_json(nulled);
+                Some(term)
+            }
+            None => None,
+        };
+        proof_decl! { let ghost (test, given) = (there, value); }
         let there = match value {
             Some(value) => {
-                let has = Predicate::present(value).at(place, &[]);
-                Predicate::some_of(vec![there, has]).at(place, &[])
+                let has = Predicate::present(value);
+                proof_decl! { let ghost bare = has; }
+                let has = has.at(place, &[]);
+                proof_decl! { let ghost placed = has; }
+                let of = vec![there, has];
+                proof! { assert(of@ =~= seq![test, placed]); }
+                let either = Predicate::some_of(of);
+                proof_decl! { let ghost whole = either; }
+                let r = either.at(place, &[]);
+                proof! {
+                    assert forall|w: World, s: Scope, v: Value|
+                        kept_sets(*self, needs@) && owned(*self, read_by(needs@)) && #[trigger] worth_json(w, value.formal(), s, v)
+                            implies true_when(w, r, s, has_one_of(*self, s.row, read_by(needs@)) || there_is(v)) by {
+                        assert(true_when(w, test, s, all_have(*self, s.row, sets@)));
+                        lemma_there_or_value(w, r, whole, test, placed, bare, value, s, v, has_one_of(*self, s.row, read_by(needs@)), sets@, *self);
+                    }
+                }
+                r
             }
             None => there,
         };
-        Some(Predicate::open(
-            &self.profile.unknown("absent_values"),
-            Predicate::literal(Truth::True).at(place, &[]),
-            there,
-        ))
+        let truth = Predicate::literal(Truth::True);
+        proof_decl! { let ghost bare = truth; }
+        let always = truth.at(place, &[]);
+        let why = self.profile.unknown("absent_values");
+        proof_decl! { let ghost (yes, other) = (always, there); }
+        let r = Predicate::open(&why, always, there);
+        proof! {
+            if kept_sets(*self, needs@) && owned(*self, read_by(needs@)) {
+                assert forall|w: World, s: Scope| #[trigger] true_when(w, yes, s, true) by {
+                    lemma_always(w, yes, bare, s);
+                }
+                lemma_is_open(r, why, yes, other);
+                assert(left_sides(*self, other, total.formal(), read_by(needs@)));
+            }
+        }
+        Some(r)
+    }
+
+    /// Whether every one of some inputs is a data table.
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(read) ==> r == all_tables(*self, read@),
+    )]
+    fn are_tables(&self, read: &BTreeSet<usize>) -> bool {
+        let inputs = listed(read);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= inputs@.len(),
+                btree_set_inv(read) ==> forall|n: usize| #[trigger] read@.contains(n) <==> inputs@.contains(n),
+                forall|k: int| 0 <= k < i ==> is_table_input(*self, #[trigger] inputs@[k]),
+            decreases inputs@.len() - i,
+        ))]
+        while i < inputs.len() {
+            let n = inputs[i];
+            if n >= self.inputs.len() || !matches!(self.inputs[n].source, Source::Table(_)) {
+                proof! {
+                    assert(inputs@.contains(inputs@[i as int]));
+                    if btree_set_inv(read) {
+                        assert(read@.contains(n));
+                        assert(!is_table_input(*self, n));
+                    }
+                }
+                return false;
+            }
+            i += 1;
+        }
+        proof! {
+            if btree_set_inv(read) {
+                assert forall|n: usize| #[trigger] read@.contains(n) implies is_table_input(*self, n) by {
+                    assert(inputs@.contains(n));
+                    let k = choose|k: int| 0 <= k < inputs@.len() && inputs@[k] == n;
+                    assert(is_table_input(*self, inputs@[k]));
+                }
+            }
+        }
+        true
     }
 
     /// The time in a column at the resolution of `earliest` and `latest`, which is a
