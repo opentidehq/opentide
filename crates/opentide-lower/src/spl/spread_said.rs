@@ -464,7 +464,7 @@ proof fn lemma_how_many(t: Tuple, c: Text)
         assert(at(t.row, c) == Value::Missing);
         assert(listed(at(t.row, c)) =~= seq![Value::Missing]);
         assert(lists[0].len() == 0);
-        assert(crate::told::expanded::all_missing(t, o));
+        assert(crate::told::expanded::some_missing(t, o));
     } else {
         assert(lists[0] == listed(v));
     }
