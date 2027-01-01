@@ -18,8 +18,8 @@ use crate::form::Value as _;
 use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, case_says, each_says, lemma_plain_options, lemma_test, op_says, put_in, says,
-    says_term,
+    Reads as _, case_says, each_says, lemma_plain_options, lemma_test, op_says, plainly, put_in,
+    says, says_term,
 };
 #[cfg(verus_keep_ghost)]
 use crate::spl::compared::lemma_has_seconds;
@@ -106,7 +106,8 @@ pub(in crate::spl) open spec fn typed(a: Meant) -> bool {
         Value::Map(_) | Value::Bool(_) | Value::Duration(_) => false,
         v => match a.ty {
             Ty::Num => v is Int || v is Real || v is Time,
-            Ty::Str => v is Str,
+            // One value of a list of numbers is a text to Splunk.
+            Ty::Str => v is Str || v is Int || v is Real || v is Ip,
             Ty::Field => true,
             Ty::Bool => false,
         },
@@ -1228,6 +1229,7 @@ proof fn lemma_same(xs: Seq<Value>, ys: Seq<Value>)
 /// A value with each that it has as its text.
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope, a: Meant| #[trigger] told_val(*of, w, at, a) ==> worth(
             w,
             r,
@@ -1235,7 +1237,7 @@ proof fn lemma_same(xs: Seq<Value>, ys: Seq<Value>)
             over_each(side(a), |v: Value| as_its_text(v)),
         ),
 )]
-fn texts_of(of: &Val) -> Term {
+pub(super) fn texts_of(of: &Val) -> Term {
     let held = of.plain();
     let element = Term::element("value");
     proof_decl! { let ghost (own, each) = (held, element); }

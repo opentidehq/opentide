@@ -1,11 +1,11 @@
 //! The commands.
 
 use super::columns::Columns;
-use super::expression::{groups, is, macro_box, matches, swapped};
+use super::expression::{groups, is, macro_box, matches, swapped, timed, unless_empty};
 use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
 use super::read::{flag, quoted, unescaped};
 use super::statistics::glob;
-use super::table::{Clock, Column, Kind, Running, Table, full, number, own, whole};
+use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, plan};
 use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
@@ -621,7 +621,7 @@ impl Lowering<'_> {
             };
             let term = if column.list {
                 let one = swapped(Term::element("it"), &regex, &new, first);
-                full(
+                unless_empty(
                     Term::call("list_map", vec![read])
                         .with("as", "it")
                         .with("do", one),
@@ -665,7 +665,7 @@ impl Lowering<'_> {
                 first.again()
             };
             if !table.may_have(name) {
-                set.push((own(name), if lists { full(found) } else { found }));
+                set.push((own(name), if lists { unless_empty(found) } else { found }));
                 continue;
             }
             let old = self.field(name, &table).plain();
@@ -1171,7 +1171,7 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     fn convert(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let format = option(of, "timeformat").unwrap_or("%m/%d/%Y %H:%M:%S");
-        let Some(format) = super::time::format(format) else {
+        let Some(format) = super::expression::format_of(format) else {
             return Err(table);
         };
         let Does::Convert(words) = &of.does else {
@@ -1201,7 +1201,7 @@ impl Lowering<'_> {
             let read = self.field(&field, &table);
             let made = match how.as_str() {
                 "ctime" => {
-                    let at = super::expression::timed(read);
+                    let at = timed(read);
                     let call = Term::call("format_time", vec![at]).with("format", format.as_str());
                     (self.zoned(call), Kind::Str)
                 }

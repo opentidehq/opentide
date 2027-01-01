@@ -438,6 +438,7 @@ pub open spec fn one_case(
     ensures
         plainly(r.formal()),
         forall|w: World, at: Scope, holds: bool, v: Value| #[trigger] one_case(w, when, then, at, holds, v) ==> worth(w, r, at, if holds { v } else { Value::Missing }),
+        forall|w: World, at: Scope| #[trigger] true_when(w, when, at, false) ==> worth(w, r, at, Value::Missing),
 )]
 pub fn only_where(when: Predicate, then: Term) -> Term {
     let cases = vec![(when, then)];
@@ -454,6 +455,16 @@ pub fn only_where(when: Predicate, then: Term) -> Term {
                 assert(tells(w, ps[0].0, at, holds));
                 assert(gives(w, ps[0].1, at, v));
                 lemma_choose_gives(w, ps, None, at, if holds { 0 } else { 1 }, seq![holds], u);
+            }
+        }
+        assert forall|w: World, at: Scope| #[trigger] true_when(w, when, at, false) implies worth(w, r, at, Value::Missing) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, Value::Missing) by {
+                let ps = x->Choose_0;
+                assert(cases_say(given, ps));
+                assert(given[0] == (when, then));
+                assert(says(when.formal(), ps[0].0));
+                assert(tells(w, ps[0].0, at, false));
+                lemma_choose_gives(w, ps, None, at, 1, seq![false], Value::Missing);
             }
         }
     }
