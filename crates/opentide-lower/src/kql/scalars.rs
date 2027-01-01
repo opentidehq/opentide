@@ -1021,4 +1021,85 @@ pub(in crate::kql) open spec fn tells_rows(
         ) ==> may_be(w, r, at, among(q, op, a, Type::Str, constant_in(left.0), column_members(t)))
 }
 
+/// Whether `t` is the bare name of a table of a `let` that the reader gives as covered.
+spec fn names_a_let(q: Asked, t: Tabular) -> bool {
+    &&& t.stages@.len() == 0
+    &&& ((*t.source).is matches super::tree::Primary::Named(name) && found(
+        q.columns,
+        name.text@,
+    ) is None && (name.stands matches super::tree::Stands::Let(one) && one.of is Table))
+    &&& (q.reads)(q.given, t)
+}
+
+/// `toscalar(T)` of a table with a first column of `long` is covered, and what the reader
+/// gave of `T` is what soundness asks of it.
+proof fn check_a_plain_toscalar_is_covered(q: Asked, e: Expr, t: Box<Tabular>)
+    requires
+        e.says == Says::Scalar(t),
+        names_a_let(q, *t),
+        super::sourced::covers_source(outside(q), *t.source),
+        gives_no_value(q.given),
+        ({
+            let u = piped(outside(q), *t);
+            &&& any_order(u)
+            &&& !u.untold
+            &&& u.columns.len() > 0
+            &&& u.columns[0].1 == Type::Long
+            &&& doubled(u.columns[0].0) == u.columns[0].0
+        }),
+    ensures
+        covered(q, e),
+        reads_well(outside(q), *t),
+{
+}
+
+/// `s in (T)` of a text column and a table of one column of texts is covered, where `s` of
+/// the row holds a text or nothing.
+proof fn check_a_plain_in_a_table_is_covered(
+    q: Asked,
+    e: Expr,
+    op: String,
+    left: Box<Expr>,
+    s: super::tree::Name,
+    t: Box<Tabular>,
+)
+    requires
+        e.says == Says::Among(op, left, Set::Table(t)),
+        op@ == "in"@,
+        left.says == Says::Name(s),
+        found(q.columns, s.text@) == Some(Type::Str),
+        doubled(s.text@) == s.text@,
+        q.names.contains(s.text@),
+        ({
+            let held = one(column(Value::Map(q.row), kept_as(q.stored, s.text@)));
+            held is Str || held is Missing
+        }),
+        names_a_let(q, *t),
+        super::sourced::covers_source(outside(q), *t.source),
+        gives_no_value(q.given),
+        ({
+            let u = piped(outside(q), *t);
+            &&& any_order(u)
+            &&& !u.untold
+            &&& u.columns.len() == 1
+            &&& u.columns[0].1 == Type::Str
+            &&& doubled(u.columns[0].0) == u.columns[0].0
+            &&& q.names.contains(u.columns[0].0)
+            &&& holds_texts(outside(q), u)
+        }),
+    ensures
+        covered(q, e),
+        reads_well(outside(q), *t),
+{
+    let a = meaning::value(q, *left);
+    assert(covered(q, *left) && type_of(q, *left) == Type::Str);
+    assert forall|v: Value| #[trigger] a(Ok(v)) implies one(v) is Str || one(v) is Missing by {
+        reveal_with_fuel(one, 2);
+    }
+    assert(no_list(a, false));
+    assert(no_stop(a));
+    assert(gives_texts(a));
+    assert(super::frame::among_rows(q, op@, *left, Set::Table(t)));
+}
+
 } // verus!

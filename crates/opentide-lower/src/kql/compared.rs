@@ -784,6 +784,10 @@ pub(super) fn between(
         values@.len() == 1 && values@[0].1 == Type::Dyn ==> tells_rows(profile.says().rows, written@, left, values@[0].0, r),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one list, read once, and the proof of each kind"
+)]
 pub(super) fn among(
     profile: &Profile,
     left: (Term, Type),

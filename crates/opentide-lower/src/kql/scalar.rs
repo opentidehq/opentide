@@ -1861,6 +1861,10 @@ impl Kql<'_> {
         let Says::Scalar(body) = &of.says else {
             return self.lost(of.at, "toscalar");
         };
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
         if !holds_rows(body, row) {
             if let Some((term, ty)) = self.value_of(body, row) {
                 proof! {
@@ -1943,8 +1947,8 @@ impl Kql<'_> {
         // What stands for the numbers stays, and the tables that an `as` in the body named come
         // after it: the rest of the query may read them.
         if fits && self.given.len() > given.len() {
-            let mut named = self.given.split_off(given.len());
-            given.append(&mut named);
+            let mut stood = self.given.split_off(given.len());
+            given.append(&mut stood);
         }
         self.given = given;
         if self.names.len() > names.len() {
@@ -2002,6 +2006,7 @@ impl Kql<'_> {
             walks(*old(self), *old(row), *final(self), *final(row), *of, r),
         decreases *of, 0nat,
     )]
+    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
     fn in_table(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         proof_decl! { let ghost (k, row0) = (*self, *row); }
         let Says::Among(written, lhs, Set::Table(body)) = &of.says else {
@@ -2050,6 +2055,7 @@ impl Kql<'_> {
             is_part(r),
             goes_on(*old(self), *final(self)),
     )]
+    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
     fn in_column(
         &mut self,
         left: (Term, Type),
@@ -2157,6 +2163,7 @@ impl Kql<'_> {
         ensures
             goes_on(*old(self), *final(self)),
     )]
+    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
     fn column_as_list(&mut self, table: Table, to: Option<Type>, at: ByteSpan) -> (Term, Type) {
         if table.columns.is_empty() {
             // No plan reads the table, so the box says what is in it.
