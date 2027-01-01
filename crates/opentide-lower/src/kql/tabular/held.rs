@@ -17,16 +17,28 @@ use crate::kql::types::{Table, Type};
 use crate::words::Truth;
 use opentide_mir::Kind as Is;
 
+/// What the top of a plan is known by, wherever the plan is moved to: where the
+/// members of its node stand.
+// unproved(no-promise): only says where a walk may stop
+#[verus_verify(external_body)]
+pub(super) fn root(plan: &Plan) -> usize {
+    match &plan.draft().kind {
+        Is::Object(members) => members.as_ptr() as usize,
+        _ => 0,
+    }
+}
+
 /// A table after a stage: as it was, where no later stage makes rows of a list.
+/// The stage was given the plan whose [`root`] is `had`.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         wanted is None ==> r == table,
 )]
-pub(super) fn where_wanted(table: Table, stage: &Does, wanted: &Wanted) -> Table {
+pub(super) fn where_wanted(table: Table, stage: &Does, wanted: &Wanted, had: usize) -> Table {
     match wanted {
         Some(wanted) => {
-            let mut table = held(table, wanted);
+            let mut table = held(table, wanted, had);
             if let Does::Expand(of) | Does::Apply(of, ..) = stage {
                 elements_stand(&mut table, of);
             }
@@ -50,10 +62,11 @@ fn elements_stand(table: &mut Table, of: &Expand) {
 }
 
 /// The table with each wanted column that may hold a list read as it stands,
-/// wherever its plan sets it.
+/// wherever the stage's part of the plan sets it: the walk stops at the plan that
+/// the stage was given, so a query's work grows in step with its stages.
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
-fn held(mut table: Table, wanted: &BTreeSet<String>) -> Table {
+fn held(mut table: Table, wanted: &BTreeSet<String>, had: usize) -> Table {
     // A wanted name that is no column here may be one of a table of a `join`.
     let names: BTreeSet<String> = wanted
         .iter()
@@ -64,8 +77,9 @@ fn held(mut table: Table, wanted: &BTreeSet<String>) -> Table {
         return table;
     }
     let mut made = BTreeSet::new();
-    let mut plan = copy(table.plan.draft());
-    hold(&mut plan, &names, &mut made);
+    let none = Plan::from_json(boolean(false));
+    let mut plan = std::mem::replace(&mut table.plan, none).into_draft();
+    hold(&mut plan, had, &names, &mut made);
     table.plan = Plan::from_json(plan);
     // A column that is a copy of another stays one while that other is there:
     // what reads it reads the other, which is wanted too and so stands as it
@@ -89,10 +103,10 @@ fn held(mut table: Table, wanted: &BTreeSet<String>) -> Table {
 /// that are read otherwise now.
 // unproved(pending #5243): the walk of a plan, which only `held` calls
 #[verus_verify(external_body)]
-fn hold(plan: &mut Json, names: &BTreeSet<String>, made: &mut BTreeSet<String>) {
+fn hold(plan: &mut Json, had: usize, names: &BTreeSet<String>, made: &mut BTreeSet<String>) {
     match &mut plan.kind {
-        Is::List(all) => all.iter_mut().for_each(|one| hold(one, names, made)),
-        Is::Object(members) => {
+        Is::List(all) => all.iter_mut().for_each(|one| hold(one, had, names, made)),
+        Is::Object(members) if members.as_ptr() as usize != had => {
             let groups = members
                 .iter()
                 .any(|(key, value)| key == "node" && as_text(value) == Some("group"));
@@ -109,7 +123,7 @@ fn hold(plan: &mut Json, names: &BTreeSet<String>, made: &mut BTreeSet<String>) 
                     }
                     _ => {}
                 }
-                hold(value, names, made);
+                hold(value, had, names, made);
             }
             if !values.is_empty() {
                 take_out(plan, values);

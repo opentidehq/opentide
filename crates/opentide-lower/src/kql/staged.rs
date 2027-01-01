@@ -1403,6 +1403,7 @@ pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
         Does::Apply(x, ..) => x.copied,
+        Does::Listed(_) => true,
         _ => false,
     }
 }

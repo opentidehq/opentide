@@ -6,7 +6,7 @@
 //!
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use opentide_core::ByteSpan;
@@ -15,7 +15,7 @@ use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
-use super::copies::mark_copied;
+use super::copies::{list_for, listed_lets, mark_copied};
 use super::kinds::Kinds;
 use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
@@ -41,16 +41,25 @@ pub(super) fn query(
         return Err(Refused::Empty);
     };
     outline::draw(session, &file);
-    let reader = Reader {
+    let reader = |listed| Reader {
         source,
         catalog,
         reach: Reach::default(),
         tables: BTreeSet::new(),
         numbers: 0,
         named: BTreeSet::new(),
+        listed,
         lets: tree::Lets::default(),
     };
-    reader.file(&file, last)
+    let read = reader(BTreeMap::new()).file(&file, last)?;
+    // A `let` is read before what reads it: where a list of it is read later, the
+    // query is read again, and only then.
+    let listed = listed_lets(&read);
+    if listed.is_empty() {
+        return Ok(read);
+    }
+    drop(read);
+    reader(listed).file(&file, last)
 }
 
 /// The parser's tree of a query.
@@ -331,6 +340,8 @@ struct Reader<'q> {
     numbers: usize,
     /// Those that an `as` gave.
     named: BTreeSet<usize>,
+    /// What [`listed_lets`] says of each `let`.
+    listed: BTreeMap<usize, BTreeSet<String>>,
     lets: tree::Lets,
 }
 
@@ -423,7 +434,7 @@ impl Reader<'_> {
     fn let_statement(&mut self, of: &ast::LetStatement) -> Option<Rc<tree::Let>> {
         let (name, value) = (of.name()?, of.value()?);
         let outer = self.reach.clone();
-        let is = match value {
+        let mut is = match value {
             LetValue::Expr(value) => Of::Value(self.expr(&value)),
             // The grammar reads `ago(1d)` as a table: a call may give one.
             LetValue::TabularExpression(value) => match self.alone(&value) {
@@ -434,7 +445,19 @@ impl Reader<'_> {
         };
         // What an `as` names is known to the end of its statement.
         self.reach = outer;
-        Some(self.define(name_of(&name), span(of.syntax()), is))
+        let at = span(of.syntax());
+        if let Some(wanted) = self.listed.get(&at.start) {
+            match &mut is {
+                Of::Table(table) => list_for(table, wanted),
+                Of::Function(function) => {
+                    if let Body::Table(table) = &mut function.body {
+                        list_for(table, wanted);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(self.define(name_of(&name), at, is))
     }
 
     /// The call, or the name of a value, that the table of a `let` or of a function

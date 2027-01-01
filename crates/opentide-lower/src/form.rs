@@ -937,6 +937,14 @@ macro_rules! parts {
                 )]
                 pub const fn draft(&self) -> &Json { &self.0 }
 
+                /// The part itself.
+                #[must_use]
+                #[verus_spec(r =>
+                    ensures
+                        json(r) == self.formal(),
+                )]
+                pub fn into_draft(self) -> Json { self.0 }
+
                 /// The same part once more.
                 #[must_use]
                 #[verus_spec(r =>

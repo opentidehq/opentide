@@ -101,6 +101,38 @@ fn said(copies: &mut Copies, names: &[String], kept: &[(String, String)]) {
     }
 }
 
+/// The rows that the pipeline of `mv-apply` is given: each element of the lists,
+/// with its number in `index`, and each list that is `kept` set beside them first.
+// unproved(pending #5243): what `mv-apply` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn each_kept(
+    plan: Plan,
+    expand: Vec<(String, String)>,
+    index: Option<&str>,
+    kept: &[(String, String)],
+    then: Vec<(String, Term)>,
+) -> Plan {
+    let place = index.or((!kept.is_empty()).then_some("index::1"));
+    let plan = if kept.is_empty() {
+        plan
+    } else {
+        let lists = kept
+            .iter()
+            .map(|(list, name)| (list.clone(), Term::held(name)));
+        plan.map(lists.collect())
+    };
+    let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
+    let plan = match place {
+        Some(place) => numbered(plan, place, None, kept),
+        None => plan,
+    };
+    let mut gone: Vec<String> = kept.iter().map(|(list, _)| list.clone()).collect();
+    if index.is_none() {
+        gone.extend(place.map(str::to_owned));
+    }
+    finished(plan, then, &gone)
+}
+
 /// The list of a column or of a value, as it stands where it can be read so.
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
@@ -458,9 +490,19 @@ impl Kql<'_> {
         let one = Table::new(Plan::values(names, vec![cells]), columns, false);
         let mut expand = Vec::new();
         let mut then = Vec::new();
+        // The lists whose elements the pipeline makes rows of again.
+        let mut kept = Vec::new();
         let mut rows = one;
         for (name, to) in &lists {
-            expand.push((name.clone(), name.clone()));
+            let from = if of.later.contains(name) {
+                let hidden = free_hidden(&rows, &[], name);
+                kept.push((hidden.clone(), name.clone()));
+                rows.copies.says(name, true);
+                hidden
+            } else {
+                name.clone()
+            };
+            expand.push((from, name.clone()));
             if let Some(to) = to
                 && !to.is_loose()
             {
@@ -475,18 +517,7 @@ impl Kql<'_> {
         if of.limit.is_some() {
             return self.unlowered("mv-apply", at, table, BoxRows::Any);
         }
-        let rows = rows.with(|plan| {
-            let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
-            let plan = match &index {
-                Some(index) => plan.with("index", index.as_str()),
-                None => plan,
-            };
-            if then.is_empty() {
-                plan
-            } else {
-                plan.map(then)
-            }
-        });
+        let rows = rows.with(|plan| each_kept(plan, expand, index.as_deref(), &kept, then));
         let made = self.stages(stages, rows, self.ordered);
         let made = Self::unordered(made);
         table.columns.retain(|(n, _)| !gone.contains(n));
