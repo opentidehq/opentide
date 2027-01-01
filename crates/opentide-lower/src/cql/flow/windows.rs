@@ -40,7 +40,7 @@ use crate::told::{alike as told_alike, gives, lemma_moved_gives, lemma_plain_giv
 #[cfg(verus_keep_ghost)]
 use super::super::stages::Events;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::joins::{edge_of, windowed_event, windowed_events, windowed_rows};
+use super::super::stages::read::joins::{edge_of, ends_in_range, windowed_event, windowed_events, windowed_rows};
 #[cfg(verus_keep_ghost)]
 use super::chain::{closed, first_layout, lemma_event_row};
 #[cfg(verus_keep_ghost)]
@@ -49,11 +49,6 @@ use super::orders::lemma_is_order;
 use super::*;
 
 verus! {
-
-/// Whether the run ends, where it ends at all, at a time from 1970 on that 64 bits hold.
-pub open spec fn ends_in_range(g: Ground) -> bool {
-    g.run.end matches Some(t) ==> 0 <= t && fits(t)
-}
 
 /// The run's own edge of the window, its start or its end.
 pub open spec fn own_edge(w: World, start: bool) -> Option<int> {
