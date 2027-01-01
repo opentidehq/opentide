@@ -86,6 +86,43 @@ pub(super) fn searched(text: &str) -> Option<Constant> {
     (real.is_finite() && real.fract() != 0.0).then_some(Constant::Real(real))
 }
 
+/// The number that a search of every column finds in a `real` one by a text,
+/// `None` where it is none. Measured on Kusto's engine: a sign at either end or
+/// brackets for a minus, `,` anywhere behind the first digit and before the
+/// point, a point without digits on one side, an exponent, and by name `inf`
+/// (small letters only), `infinity` and `nan`. So `5-` and `(5)` find -5.0, and
+/// `1,5` finds 15.0.
+// unproved(library): it parses a text with std's readers, which Verus does not specify.
+// Trusted: claims nothing.
+#[verus_verify(external_body)]
+pub(super) fn searched_real(text: &str) -> Option<f64> {
+    let name = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if name == "inf"
+        || ["infinity", "nan"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n))
+    {
+        return text.parse().ok();
+    }
+    let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
+    let (minus, rest) = if let Some(inner) = text.strip_prefix('(') {
+        (true, inner.strip_suffix(')')?)
+    } else if let Some(rest) = text.strip_prefix(['+', '-']) {
+        (text.starts_with('-'), rest)
+    } else if let Some(rest) = text.strip_suffix(['+', '-']) {
+        (text.ends_with('-'), rest)
+    } else {
+        (false, text)
+    };
+    let whole = rest.find(['.', 'e', 'E']).unwrap_or(rest.len());
+    let (whole, after) = rest.split_at(whole);
+    if !rest.starts_with(|c: char| c.is_ascii_digit() || c == '.') || after.contains(',') {
+        return None;
+    }
+    let read: f64 = format!("{}{after}", whole.replace(',', "")).parse().ok()?;
+    Some(if minus { -read } else { read })
+}
+
 /// `datetime(2024-01-01)`, `long(null)`, `guid(…)`.
 fn typed(written: &str) -> Option<(Constant, Type)> {
     let (name, rest) = written.split_once('(')?;
@@ -334,6 +371,50 @@ mod tests {
         }
         for text in ["4625.0", "4625e0", "abc", "", "-", "1e999"] {
             assert!(searched(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_search_reads_a_text_as_the_real_kusto_finds() {
+        for (text, real) in [
+            ("5", 5.0),
+            ("+5", 5.0),
+            (" 5\t", 5.0),
+            ("005", 5.0),
+            ("5.", 5.0),
+            ("5,", 5.0),
+            ("5+", 5.0),
+            ("5-", -5.0),
+            ("(5)", -5.0),
+            ("(1.5)", -1.5),
+            (".5", 0.5),
+            ("-.5", -0.5),
+            ("1,,5", 15.0),
+            ("12,345.6", 12345.6),
+            ("1,5.5", 15.5),
+            ("1e5", 1e5),
+            ("1E+5", 1e5),
+            ("1.e5", 1e5),
+            ("1,e5", 1e5),
+            ("(1e5)", -1e5),
+            ("1e5-", -1e5),
+            ("1e-400", 0.0),
+            ("1e400", f64::INFINITY),
+            ("inf", f64::INFINITY),
+            ("-inf", f64::NEG_INFINITY),
+            ("INFINITY", f64::INFINITY),
+        ] {
+            assert_eq!(searched_real(text), Some(real), "{text}");
+        }
+        for text in ["nan", "-NaN", "+nan"] {
+            assert!(searched_real(text).is_some_and(f64::is_nan), "{text}");
+        }
+        for text in [
+            "", ".", "-", "+.", "()", "(.)", "--5", "- 5", "5 5", "( 5 )", "(-5)", "(5", "5)",
+            ",5", "1.5,5", "1e5,0", "1e,5", "1e5.0", "1e", "e5", "1e5x", "5f", "0x1F", "1_000",
+            "Inf", " inf", "(inf)", "infi", "∞", "\u{a0}5", "zq",
+        ] {
+            assert_eq!(searched_real(text), None, "{text}");
         }
     }
 

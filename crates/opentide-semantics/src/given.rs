@@ -1,5 +1,12 @@
 //! What a term names must be given where it stands: a parameter, an element,
 //! or the row of another side (specs/mir.md, "JSON form").
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use vstd::prelude::*;
 

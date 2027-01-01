@@ -608,24 +608,12 @@ pub open spec fn needed_number(q: Asked, p: Parameter) -> Value {
 }
 
 // ---- Comparisons
-/// The number that a comparison reads a value as: a boolean is 1 or 0, anything
-/// else its [`number`]. A limit of ours, not LogScale's, which has the text
-/// `true`, no number: a module reads it so where it converts to a number
-/// (#5689).
+/// The number that a comparison reads a value as, its [`number`]. A boolean is none:
+/// a field that an event sends as `true` holds the text `true`, since "values are
+/// basically strings" (syntax-expressions).
 #[verifier::opaque]
 pub open spec fn counted(v: Value) -> Option<Value> {
-    match v {
-        Value::Bool(b) => Some(
-            Value::Int(
-                if b {
-                    1
-                } else {
-                    0
-                },
-            ),
-        ),
-        _ => number(v),
-    }
+    number(v)
 }
 
 /// Whether two values are numbers, and the same one.
@@ -976,8 +964,7 @@ pub open spec fn of_a_call(expr: Expr) -> bool
 }
 
 /// The number that a calculation reads of a part: one that is known to be a number as it
-/// is, and any other value as the double it reads as, a boolean as 1 or 0 as [`counted`]
-/// has it.
+/// is, and any other value as the double it reads as, a boolean as no number.
 pub open spec fn measured(q: Asked, expr: Expr, depth: nat) -> Value
     decreases room(depth), 6nat, 0nat,
 {

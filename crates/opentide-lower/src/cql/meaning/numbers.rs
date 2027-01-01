@@ -74,9 +74,19 @@ pub open spec fn ceil_of(v: Value) -> Value {
     }
 }
 
-/// A value as a double (the rows' `cast` to `real`).
+/// A value without the booleans: a field that an event sends as `true` holds the text
+/// `true`, which is no number. "Values are basically strings" (syntax-expressions).
+pub open spec fn no_bool(v: Value) -> Value {
+    if v is Bool {
+        Value::Missing
+    } else {
+        v
+    }
+}
+
+/// A value as a double (the rows' `cast` to `real`), a boolean as no number.
 pub open spec fn double(v: Value) -> Value {
-    cast(v, Cast::Real, None, Fraction::Floor)
+    cast(no_bool(v), Cast::Real, None, Fraction::Floor)
 }
 
 /// A `math:` function of one field.

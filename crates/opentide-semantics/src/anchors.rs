@@ -500,7 +500,7 @@ pub proof fn lemma_head_chars(d: Dialect, w: Text, n: nat, q: Quoted)
         unquoted(d, w, false) == Some(q),
     ensures
         q.len() >= n,
-        forall|i: int| 0 <= i < n ==> q[i] == (w[i], false),
+        forall|i: int| 0 <= i < n ==> #[trigger] q[i] == (w[i], false),
 {
     let h = w.take(n as int);
     let p = w.skip(n as int);
@@ -509,7 +509,7 @@ pub proof fn lemma_head_chars(d: Dialect, w: Text, n: nat, q: Quoted)
     lemma_unquoted_head(d, h, p);
     let r = unquoted(d, p, false)->0;
     assert(q =~= entries(h) + r);
-    assert forall|i: int| 0 <= i < n implies q[i] == (w[i], false) by {
+    assert forall|i: int| 0 <= i < n implies #[trigger] q[i] == (w[i], false) by {
         assert(q[i] == entries(h)[i]);
     }
 }

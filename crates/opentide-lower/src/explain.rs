@@ -761,11 +761,23 @@ fn conversion(of: &Json) -> Option<(&Json, &str)> {
             todo.extend(listed(one, "args"));
         } else if word(one, "box").is_some() {
             todo.extend(listed(one, "args"));
+        } else if let Some(written) = as_json(one) {
+            todo.push(written);
         } else if json_get(one, "const").is_none() && plain(one) != same {
             return None;
         }
     }
     Some((read, to.unwrap_or("string")))
+}
+
+/// The value whose JSON a term is, also one whose escapes are replaced for a
+/// search (`dynamic::search::each` of KQL's profile).
+fn as_json(of: &Json) -> Option<&Json> {
+    match word(of, "call")? {
+        "to_json" => listed(of, "args").first(),
+        "replace" => as_json(listed(of, "args").first()?),
+        _ => None,
+    }
 }
 
 /// A test on one line, with each option that changes what it means.
