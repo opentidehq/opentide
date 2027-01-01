@@ -537,7 +537,9 @@ pub(in crate::kql) open spec fn holds_star(of: Expr) -> bool
 pub(in crate::kql) open spec fn stage_reads_beyond(s: Stage) -> bool {
     match s.is {
         Does::Where(Some(of)) => holds_star(of),
-        Does::Extend(items) | Does::Project(items) => exists|i: int|
+        Does::Extend(items) => exists|i: int|
+            0 <= i < items@.len() && !((#[trigger] items@[i]).gives is Named),
+        Does::Project(items) => exists|i: int|
             0 <= i < items@.len() && !((#[trigger] items@[i]).gives is Named),
         _ => false,
     }
@@ -724,14 +726,14 @@ pub(in crate::kql) proof fn lemma_apply_same(q: Asked, was: Tabled, before: Tabl
                 && is.given == made.given
         }),
 {
-    if covers_applied_projected(q, before, of) {
-        lemma_projected_same(q, was, before, of);
-        return;
-    }
     hide(covers_applied);
     hide(after_stage);
     hide(applied);
     hide(applied_columns);
+    if covers_applied_projected(q, before, of) {
+        lemma_projected_same(q, was, before, of);
+        return;
+    }
     let made = after_stage(q, before, of);
     lemma_apply_stage(q, before, of);
     lemma_covered_adds(q, before, of);
@@ -803,11 +805,11 @@ pub(in crate::kql) proof fn lemma_apply_stage(q: Asked, t: Tabled, of: Stage)
         after_stage(q, t, of).stored == t.stored,
         after_stage(q, t, of).given == t.given,
 {
+    hide(covers_applied);
     if covers_applied_projected(q, t, of) {
         lemma_projected_stage(q, t, of);
         return;
     }
-    hide(covers_applied);
     lemma_covered_adds(q, t, of);
     lemma_adding_stage(q, t, of);
 }

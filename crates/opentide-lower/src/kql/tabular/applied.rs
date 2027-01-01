@@ -482,7 +482,11 @@ impl Kql<'_> {
                         ) by {
                             assert forall|q: Asked, t: Tabled| #[trigger]
                                 at_work(k, from, q, t) implies !covers_applied(q, t, s) by {
-                                lemma_covered_shape(q, t, s);
+                                if covers_applied(q, t, s) {
+                                    if covers_applied(q, t, s) {
+                                        lemma_covered_shape(q, t, s);
+                                    }
+                                }
                             }
                         }
                     }
@@ -522,7 +526,11 @@ impl Kql<'_> {
                         t,
                         s,
                     ) by {
-                        lemma_covered_shape(q, t, s);
+                        if covers_applied(q, t, s) {
+                            if covers_applied(q, t, s) {
+                                lemma_covered_shape(q, t, s);
+                            }
+                        }
                     }
                 }
             }
