@@ -14,6 +14,7 @@ mod aggregate;
 mod among;
 mod array;
 mod arrays;
+mod asked_row;
 mod asks;
 mod branch;
 mod buckets;
