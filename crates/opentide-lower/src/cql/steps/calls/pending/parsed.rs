@@ -56,8 +56,8 @@ impl Lowerer<'_> {
         } else if name == "parseJson" {
             self.json_entry(call, flow, at);
             proof! {
-                let s = choose|s: Stage| (json_means(*call, s) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
-                if json_means(*call, s) {
+                let s = choose|s: Stage| (json_means(query, *call, s) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
+                if json_means(query, *call, s) {
                     assert(parse_means(query, before, *call, depth, s, flow.cols.layout()));
                 }
             }
@@ -145,7 +145,7 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|s: Stage|
-                (json_means(*call, s) || is_box(s)) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+                (json_means(old(self).query@, *call, s) || is_box(s)) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn json_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         self.parse_json(call, flow, at);
