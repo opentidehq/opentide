@@ -1,0 +1,415 @@
+//! `mv-expand` of lists that the query computes: the walk that is proved (#5243). What the
+//! proof is said of is in `kql::computed` and `kql::computed_plan`.
+//!
+//! Verus: pending #5243
+
+use vstd::prelude::*;
+
+use super::cut::count_written;
+use super::lists::{casts_of, spread};
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Constant, Term};
+use crate::kql::Kql;
+#[cfg(verus_keep_ghost)]
+use crate::kql::computed::{
+    all_hidden, are_computed as meant_computed, as_list, hides_as, is_computed, lemma_as_list,
+    may_keep as may, reads_hidden, some_computed,
+};
+#[cfg(verus_keep_ghost)]
+use crate::kql::computed_plan::{computed_values, is_listed, lemma_computed_stage, sets_lists};
+#[cfg(verus_keep_ghost)]
+use crate::kql::cut::{keeps_so_many, written_count};
+#[cfg(verus_keep_ghost)]
+use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::found;
+use crate::kql::scalar::Row;
+#[cfg(verus_keep_ghost)]
+use crate::kql::spread::{are_pairs, index_of, limit_of, list_of, makes, name_of};
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::walks_stage;
+use crate::kql::tree::{Argument, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
+#[cfg(verus_keep_ghost)]
+use crate::kql::tree::{Does, Stage};
+use crate::kql::types::{Table, Type};
+
+/// Whether an expression may come to a column that has lists: a name, or a call that is given
+/// one. Set in another column, a list of one in it would be its element.
+#[verus_spec(r =>
+    ensures
+        r == may(known(table.columns@), *of),
+    decreases *of,
+)]
+fn may_keep(table: &Table, of: &Expr) -> bool {
+    match &of.says {
+        Says::Name(one) => {
+            if !matches!(one.stands, Stands::Nothing) {
+                return true;
+            }
+            match table.find(&one.text) {
+                Some(ty) => ty.is_loose(),
+                None => true,
+            }
+        }
+        Says::Plus(of) => may_keep(table, of),
+        Says::Call(call) => {
+            let of_the_query = !matches!(call.stands, Stands::Nothing);
+            let by_name =
+                call.name.as_str() == "column_ifexists" || call.name.as_str() == "columnifexists";
+            if of_the_query || by_name || call.args.is_empty() {
+                return true;
+            }
+            some_may_keep(table, &call.args)
+        }
+        Says::Dynamic(_) | Says::Member(..) => false,
+        _ => true,
+    }
+}
+
+/// Whether some argument may come to one, or is no value.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < of@.len() && match #[trigger] of@[i] {
+            Argument::Of(a) => may(known(table.columns@), a),
+            _ => true,
+        },
+    decreases of@,
+)]
+fn some_may_keep(table: &Table, of: &[Argument]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            forall|j: int| 0 <= j < i ==> (#[trigger] of@[j] matches Argument::Of(a) && !may(known(table.columns@), a)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof_decl! { let ghost one = of@[i as int]; }
+        match &of[i] {
+            Argument::Of(value) => {
+                proof! { assert(one == Argument::Of(*value)); }
+                if may_keep(table, value) {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The name and the value of a list that has both.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((name, value)) => of.gives matches Gives::Named(n, Some(e)) && n@ == name@ && e == *value,
+            None => !(of.gives matches Gives::Named(_, Some(_))),
+        },
+)]
+fn named_value(of: &Item) -> Option<(&String, &Expr)> {
+    match &of.gives {
+        Gives::Named(name, Some(value)) => Some((name, value)),
+        _ => None,
+    }
+}
+
+/// Whether each list is computed, has a name of its own, and is no column itself.
+#[verus_spec(r =>
+    ensures
+        r == meant_computed(known(table.columns@), *of),
+)]
+pub(super) fn are_computed(table: &Table, of: &Expand) -> bool {
+    if of.copied || of.as_arrays || of.lists.is_empty() {
+        return false;
+    }
+    let is_counted = match &of.limit {
+        Some(n) => count_written(n).is_some(),
+        None => true,
+    };
+    if !is_counted {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.lists@.len(),
+            some_computed(known(table.columns@), *of, i as nat),
+        decreases of.lists@.len() - i,
+    ))]
+    while i < of.lists.len() {
+        let one = &of.lists[i];
+        let is_known = !matches!(one.1, Some(Type::Unknown));
+        let Some((name, value)) = named_value(&one.0) else {
+            proof! { assert(!is_computed(known(table.columns@), of.lists@[i as int])); }
+            return false;
+        };
+        if !is_known || may_keep(table, value) {
+            proof! { assert(!is_computed(known(table.columns@), of.lists@[i as int])); }
+            return false;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= i < of.lists@.len(),
+                some_computed(known(table.columns@), *of, i as nat),
+                name@ == name_of(of.lists@[i as int].0),
+                forall|k: int| 0 <= k < j ==> name_of((#[trigger] of.lists@[k]).0) != name@,
+            decreases i - j,
+        ))]
+        while j < i {
+            proof! { assert(is_computed(known(table.columns@), of.lists@[j as int])); }
+            let Some((other, _)) = named_value(&of.lists[j].0) else {
+                return false;
+            };
+            if other.as_str() == name.as_str() {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The name of the column that has a list until its elements are out.
+// unproved(library): two texts as one
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == as_list(name@),
+)]
+fn as_hidden(name: &str) -> String {
+    format!("list::{name}")
+}
+
+/// An item that gives a column, by its name, this one.
+#[verus_spec(r =>
+    ensures
+        r.gives is Named,
+        name_of(r) == name@,
+        list_of(r) == Some(column@),
+)]
+fn column_as(of: &Item, name: &str, column: &str) -> Item {
+    let says = Says::Name(Name {
+        text: column.to_owned(),
+        at: of.at,
+        stands: Stands::Nothing,
+    });
+    let value = Expr {
+        at: of.at,
+        outer: of.at,
+        says,
+    };
+    Item {
+        at: of.at,
+        gives: Gives::Named(name.to_owned(), Some(value)),
+    }
+}
+
+/// The same count, as the query would write it.
+#[verus_spec(r =>
+    requires
+        of is Some ==> keeps_so_many(*of),
+    ensures
+        r is Some == of is Some,
+        r is Some ==> keeps_so_many(r) && written_count(r->0) == written_count(of->0),
+)]
+fn same_count(of: &Option<Expr>) -> Option<Expr> {
+    match of {
+        Some(of) => match count_written(of) {
+            Some(n) => Some(Expr {
+                at: of.at,
+                outer: of.at,
+                says: Says::Literal(Literal {
+                    value: Some((Constant::Int(i64::from(n)), Type::Long)),
+                    key: String::new(),
+                    strings: String::new(),
+                }),
+            }),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// The stage as it is where the lists are in columns.
+#[verus_spec(r =>
+    requires
+        exists|columns: Seq<(Seq<char>, Type)>| #[trigger] meant_computed(columns, *of),
+    ensures
+        reads_hidden(*of, r),
+)]
+fn over_columns(of: &Expand) -> Expand {
+    proof_decl! { let ghost columns = choose|columns: Seq<(Seq<char>, Type)>| #[trigger] meant_computed(columns, *of); }
+    let mut lists: Vec<(Item, Option<Type>)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.lists@.len(),
+            lists@.len() == i,
+            meant_computed(columns, *of),
+            forall|k: int| 0 <= k < i ==> {
+                let one = #[trigger] lists@[k];
+                one.1 == of.lists@[k].1 && one.0.gives is Named && name_of(one.0) == name_of(of.lists@[k].0)
+                    && list_of(one.0) == Some(hides_as(*of, k))
+            },
+        decreases of.lists@.len() - i,
+    ))]
+    while i < of.lists.len() {
+        proof! { assert(is_computed(columns, of.lists@[i as int])); }
+        let (one, to) = &of.lists[i];
+        if let Some((name, _)) = named_value(one) {
+            proof_decl! { let ghost before = lists@; }
+            lists.push((column_as(one, name, &as_hidden(name)), *to));
+            proof! {
+                assert forall|k: int| 0 <= k < i implies #[trigger] lists@[k] == before[k] by {}
+            }
+        }
+        i += 1;
+    }
+    let index = match &of.index {
+        Some(index) => Some(index.clone()),
+        None => None,
+    };
+    Expand {
+        as_arrays: false,
+        index,
+        lists,
+        limit: same_count(&of.limit),
+        copied: false,
+    }
+}
+
+/// The column that each list is in with the name of its elements, and those columns.
+#[verus_spec(r =>
+    requires
+        exists|columns: Seq<(Seq<char>, Type)>| #[trigger] meant_computed(columns, *of),
+        reads_hidden(*of, *over),
+    ensures
+        are_pairs(r.0@, *over),
+        r.1@.map_values(|n: String| n@) == all_hidden(*of),
+)]
+fn pairs_of(
+    of: &Expand,
+    #[expect(unused_variables, reason = "what the proof is said of")] over: &Expand,
+) -> (Vec<(String, String)>, Vec<String>) {
+    proof_decl! { let ghost columns = choose|columns: Seq<(Seq<char>, Type)>| #[trigger] meant_computed(columns, *of); }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.lists@.len(),
+            pairs@.len() == i,
+            gone@.len() == i,
+            meant_computed(columns, *of),
+            reads_hidden(*of, *over),
+            forall|k: int| 0 <= k < i ==> makes(#[trigger] pairs@[k], over.lists@[k].0),
+            forall|k: int| 0 <= k < i ==> (#[trigger] gone@[k])@ == hides_as(*of, k),
+        decreases of.lists@.len() - i,
+    ))]
+    while i < of.lists.len() {
+        proof! { assert(is_computed(columns, of.lists@[i as int])); }
+        if let Some((name, _)) = named_value(&of.lists[i].0) {
+            proof_decl! { let ghost (before, less) = (pairs@, gone@); }
+            pairs.push((as_hidden(name), name.clone()));
+            gone.push(as_hidden(name));
+            proof! {
+                lemma_as_list(name@, name@);
+                assert(makes(pairs@[i as int], over.lists@[i as int].0));
+                assert forall|k: int| 0 <= k < i implies #[trigger] pairs@[k] == before[k] by {}
+                assert forall|k: int| 0 <= k < i implies #[trigger] gone@[k] == less[k] by {}
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(gone@.map_values(|n: String| n@) =~= all_hidden(*of)); }
+    (pairs, gone)
+}
+
+#[verus_verify]
+impl Kql<'_> {
+    /// A row for each element of such lists. Each is set in a column of its own, the stage reads
+    /// those, and they go again.
+    #[verus_spec(r =>
+        requires
+            meant_computed(known(table.columns@), *of),
+        ensures
+            forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) ==> #[trigger] walks_stage(*old(self), table, *final(self), r, s),
+    )]
+    pub(super) fn computed(&mut self, table: Table, of: &Expand) -> Table {
+        proof_decl! {
+            let ghost was = table;
+            let ghost columns = known(table.columns@);
+        }
+        let mut row = Row::of(&table);
+        proof_decl! {
+            let ghost row0 = row;
+            let ghost mut made: Seq<(Term, Type)> = Seq::empty();
+            let ghost values = computed_values(*of);
+        }
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        proof! { assert(walks_terms(*self, row0, *self, row, values.take(0), made)); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of.lists@.len(),
+                values == computed_values(*of),
+                meant_computed(columns, *of),
+                sets_lists(set@, *of, made, i as nat),
+                walks_terms(*old(self), row0, *self, row, values.take(i as int), made),
+            decreases of.lists@.len() - i,
+        ))]
+        while i < of.lists.len() {
+            proof! { assert(is_computed(columns, of.lists@[i as int])); }
+            if let Some((name, value)) = named_value(&of.lists[i].0) {
+                proof_decl! { let ghost (k1, row1, sofar, before) = (*self, row, made, set@); }
+                let (term, ty) = self.term(value, &mut row);
+                proof! {
+                    assert(values[i as int] == *value);
+                    lemma_one_more_term(*old(self), row0, k1, row1, *self, row, values, i as int, sofar, (term, ty));
+                    made = sofar.push((term, ty));
+                }
+                set.push((as_hidden(name), term));
+                proof! {
+                    assert forall|k: int| 0 <= k < i implies #[trigger] set@[k] == before[k] && made[k] == sofar[k] by {}
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(values.take(i as int) =~= values); }
+        proof_decl! { let ghost (row1, sets) = (row, set@); }
+        let over = over_columns(of);
+        let (pairs, gone) = pairs_of(of, &over);
+        let then = casts_of(self.s.followed(), &over, &pairs);
+        let plan = table.plan.map(set);
+        let table = Table { plan, ..table };
+        proof_decl! { let ghost (first, names) = (table.plan.formal(), gone@); }
+        let table = spread(table, &over, pairs, then);
+        proof_decl! { let ghost second = table.plan.formal(); }
+        let plan = table.plan.without(gone);
+        let r = Table { plan, ..table };
+        proof! {
+            if was.copies.keeps_none() && was.order@.len() == 0 {
+                assert(is_listed(was, r, *of, over, sets, names, first, second, self.s.follows().says().rows));
+            }
+            assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) implies #[trigger] walks_stage(*old(self), was, *self, r, s) by {
+                lemma_computed_stage(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second);
+            }
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_hidden;
+
+    #[test]
+    fn a_list_has_a_column_of_the_lowerings_own() {
+        assert_eq!(as_hidden("part"), "list::part");
+    }
+}

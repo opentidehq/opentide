@@ -1735,7 +1735,7 @@ proof fn lemma_planned(
 }
 
 /// The same where the number is taken away again.
-proof fn lemma_spread_plan(
+pub(in crate::kql) proof fn lemma_spread_plan(
     q: Asked,
     t: Tabled,
     x: Expand,
@@ -2015,6 +2015,7 @@ proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
 pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expand, s: Stage)
     requires
         s.is matches Does::Expand(of) && of == x,
+        are_lists(known(from.columns@), x),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_spread(
             from,
             to,
@@ -2036,6 +2037,9 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
         after_stage(q, t, s),
     ) by {
         let u = expanded(q, t, s);
+        if super::computed::covers_computed(q, t, x) {
+            super::computed_plan::lemma_not_columns(t.columns, x);
+        }
         lemma_is(q, t, s, x);
         lemma_columns(t, x, x.lists@.len());
         assert(after_stage(q, t, s) == u);
