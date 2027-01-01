@@ -18,6 +18,8 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 use super::super::super::DEPTH;
 use super::joined_all::all_named;
+#[cfg(verus_keep_ghost)]
+use super::joined_args::apart_from_join;
 use super::joined_args::order_apart;
 use super::tables::in_braces;
 #[allow(clippy::wildcard_imports)]
@@ -29,8 +31,6 @@ use crate::words::{JoinKind, MissingKey};
 use crate::worked::only_where;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Pipeline;
-#[cfg(verus_keep_ghost)]
-use super::joined_args::apart_from_join;
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::asks::true_there;
@@ -144,8 +144,8 @@ pub(super) open spec fn some_clauses_read(
     written: Arg,
     clauses: Seq<Vec<(Predicate, ByteSpan)>>,
 ) -> bool {
-    exists|says: Seq<Seq<Test>>, pipelines: Seq<Pipeline>|
-        #[trigger] clauses_read(names, query, cols, depth, written, clauses, says, pipelines)
+    exists|says: Seq<Seq<Test>>, pipelines: Seq<Pipeline>| #[trigger]
+        clauses_read(names, query, cols, depth, written, clauses, says, pipelines)
 }
 
 /// Whether these are the tests of the clauses that `where` writes: each is a pipeline of
@@ -165,9 +165,18 @@ pub(super) open spec fn clauses_read(
     &&& items_of(written).len() == clauses.len()
     &&& says.len() == clauses.len()
     &&& pipelines.len() == clauses.len()
-    &&& forall|i: int| 0 <= i < clauses.len() ==> braced(items_of(written)[i]) == Some(#[trigger] pipelines[i])
-    &&& forall|i: int| 0 <= i < clauses.len() ==> clause_read(names, query, cols, (depth + 1) as nat,
-        pipelines[i].steps@, clauses[i]@, #[trigger] says[i])
+    &&& forall|i: int|
+        0 <= i < clauses.len() ==> braced(items_of(written)[i]) == Some(#[trigger] pipelines[i])
+    &&& forall|i: int|
+        0 <= i < clauses.len() ==> clause_read(
+            names,
+            query,
+            cols,
+            (depth + 1) as nat,
+            pipelines[i].steps@,
+            clauses[i]@,
+            #[trigger] says[i],
+        )
 }
 
 } // verus!

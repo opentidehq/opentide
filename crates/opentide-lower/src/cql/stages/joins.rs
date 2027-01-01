@@ -1896,8 +1896,8 @@ mod sane {
         takes_the_one(first, no_better(), self_join_keys());
         assert(seq![0int].len() == 1);
         let rows = seq![row];
-        assert forall|whole: bool|
-            #[trigger] group_row(before, fields, before[seq![0int][0]], whole, aggregate, rows[0]) by {
+        assert forall|whole: bool| #[trigger]
+            group_row(before, fields, before[seq![0int][0]], whole, aggregate, rows[0]) by {
             assert(read_of(before, fields, a, whole, read));
         }
         assert(grouped(before, fields, self_join_keys(), aggregate, rows));

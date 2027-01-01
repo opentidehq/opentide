@@ -32,23 +32,25 @@ use super::super::folds::grouped_columns;
 use super::groups::groups_written;
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::asks::true_there;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::general::{general_node, general_row};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::general_mapped::{
     lemma_general_at, lemma_general_holds, lemma_general_mapped_flows, remade, said_all,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::aggregates::general_meant::{
-    answers, as_many, lemma_general_flows,
-};
+use super::super::super::flow::aggregates::general_meant::{answers, as_many, lemma_general_flows};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::general_rows::{
-    gives_these, gives_row, grouped_to, lemma_answers,
+    gives_row, gives_these, grouped_to, lemma_answers,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::groups::{can_group, text_said};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::aggregates::members::says_in;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::an_order;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::{closed, lemma_behind_closed};
 #[cfg(verus_keep_ghost)]
@@ -69,16 +71,16 @@ use super::super::super::flow::folds_noughts::set_names;
 use super::super::super::flow::layouts::{lemma_sets_in, sets_in};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::self_joins::{
-    all_keyed, key_reading, keeping, lemma_behind_both, lemma_collated, lemma_group_by_grouped,
+    all_keyed, keeping, key_reading, lemma_behind_both, lemma_collated, lemma_group_by_grouped,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sets::lemma_as_flows;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::sieves::Test;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::ways::{by_keys, columns, lemma_by_keys};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{May, Shape, Stage, all_alike, behind, flows, sits, worth_there};
-#[cfg(verus_keep_ghost)]
-use super::super::super::flow::sieves::Test;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Layout, args_of, argument, column_of, items_of};
 #[cfg(verus_keep_ghost)]
@@ -88,42 +90,38 @@ use super::super::super::read::known_number;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::joins::self_join_keys;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::aggregates::number_in;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{Reading, alone, as_function, gathered};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::{composed, is_box, then};
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::columns::{items_given, names_given, switch};
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::columns::{of_parameters, once_each, rows_asked};
 #[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::filters::passing;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::joins::inner;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::joins::number_given;
+#[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::joins::{
-    braced, braced_given, inners, join_means, key_rows, keys_filtered, kept_by, piped,
-    lemma_self_join_of, self_join_says, self_joined,
+    braced, braced_given, inners, join_means, kept_by, key_rows, keys_filtered, lemma_self_join_of,
+    piped, self_join_says, self_joined,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 #[cfg(verus_keep_ghost)]
+use super::branches::lemma_same_test;
+#[cfg(verus_keep_ghost)]
 use super::self_filtered::{clauses_read, lemma_inner, stages_of};
 #[cfg(verus_keep_ghost)]
 use super::self_filtered_lemmas::{clause_read, lemma_items_once, lemma_true_more, passes};
-#[cfg(verus_keep_ghost)]
-use super::branches::lemma_same_test;
-#[cfg(verus_keep_ghost)]
-use super::super::super::asks::true_there;
-#[cfg(verus_keep_ghost)]
-use super::super::super::flow::an_order;
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::filters::passing;
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::columns::{items_given, names_given, switch};
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::joins::number_given;
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::aggregates::number_in;
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::joins::self_join_keys;
-#[cfg(verus_keep_ghost)]
-use super::super::super::stages::read::joins::inner;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -241,7 +239,8 @@ proof fn lemma_collect_gives(
     let texts = |j: int, of: Seq<Text>|
         aggregates::collected(read, kept[j], most, of) && values[j] == aggregates::together(of, by);
     assert forall|j: int| #![trigger kept[j]] 0 <= j < kept.len() implies exists|of: Seq<Text>|
-        #[trigger] texts(j, of) by {
+     #[trigger]
+        texts(j, of) by {
         assert(said_by(worths_of(kept, true)[j])(g.env, read, values[j]));
         assert(worths_of(kept, true)[j] == Worth::Collected(kept[j], COLLECTED_MOST as nat, by));
         let of = choose|of: Seq<Text>| #[trigger]
@@ -393,8 +392,8 @@ proof fn lemma_kept_answers(t: Shape, fields: Seq<Text>, kept: Seq<Text>, collec
     let worths = worths_of(kept, collect);
     assert(grouped_to(fields, kept, worths) =~= grouped_to(fields, kept, worths_of(kept, false)));
     assert(kept.no_duplicates()) by {
-        assert forall|a: int, b: int| 0 <= a < kept.len() && 0 <= b < kept.len() && a != b
-            implies kept[a] != kept[b] by {
+        assert forall|a: int, b: int|
+            0 <= a < kept.len() && 0 <= b < kept.len() && a != b implies kept[a] != kept[b] by {
             let n = fields.len() as int;
             assert((fields + kept)[n + a] == kept[a] && (fields + kept)[n + b] == kept[b]);
         }
@@ -501,7 +500,10 @@ proof fn lemma_collects_flows(
                 w,
                 set[k].1,
                 here,
-                put_together(value_at(here.row, column_of(scratch[k])), aggregates::separator_default()),
+                put_together(
+                    value_at(here.row, column_of(scratch[k])),
+                    aggregates::separator_default(),
+                ),
             ),
         t.by == by_keys(Seq::empty(), false),
         forall|g: Ground| #[trigger]
@@ -514,9 +516,18 @@ proof fn lemma_collects_flows(
                 as_function(rows_asked(g), keeping(kept, true)),
             ),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
-            aggregates::group_by(q, before, fields, as_function(q, keeping(kept, true)), _most as nat, after)
-                && as_many(before, fields, _most as nat, after.len())
-                ==> #[trigger] (reading.gives)(q, before, after),
+            aggregates::group_by(
+                q,
+                before,
+                fields,
+                as_function(q, keeping(kept, true)),
+                most as nat,
+                after,
+            ) && as_many(before, fields, most as nat, after.len()) ==> #[trigger] (reading.gives)(
+                q,
+                before,
+                after,
+            ),
     ensures
         flows(dropped, names_p, t, behind(may, alone(reading))),
 {
@@ -531,8 +542,7 @@ proof fn lemma_collects_flows(
     assert(gone =~= columns_named(scratch));
     let vals = |e: Env, row: Record|
         Seq::new(kept.len(), |k: int| put_together(value_at(row, column_of(scratch[k])), by));
-    let turned = |e: Env, got: Seq<Value>|
-        Seq::new(kept.len(), |k: int| put_together(got[k], by));
+    let turned = |e: Env, got: Seq<Value>| Seq::new(kept.len(), |k: int| put_together(got[k], by));
     lemma_remade_all(fields, scratch, kept, vals, turned);
     assert forall|w: World, here: Scope, values: Seq<Value>, got: Seq<Value>, read: Events, i: int|
         #![trigger set[i], crate::told::worth(w, set[i].1, here, vals(w.env, here.row)[i]), said_all(said, w.env, read, got), general_row(fields, values, scratch, got)]
@@ -632,22 +642,15 @@ proof fn lemma_remade_all(
                 |k: int| put_together(got[k], aggregates::separator_default()),
             ),
     ensures
-        remade(
-            fields,
-            scratch,
-            kept,
-            columns_named(kept),
-            columns_named(scratch),
-            vals,
-            turned,
-        ),
+        remade(fields, scratch, kept, columns_named(kept), columns_named(scratch), vals, turned),
 {
     reveal(remade);
     let of = columns_named(kept);
     let gone = columns_named(scratch);
     let n = fields.len() as int;
-    assert forall|a: int, b: int| 0 <= a < kept.len() && 0 <= b < kept.len() && a != b implies
-        column_of(#[trigger] kept[a]) != column_of(#[trigger] kept[b]) by {
+    assert forall|a: int, b: int|
+        0 <= a < kept.len() && 0 <= b < kept.len() && a != b implies column_of(#[trigger] kept[a])
+        != column_of(#[trigger] kept[b]) by {
         assert((fields + kept)[n + a] == kept[a] && (fields + kept)[n + b] == kept[b]);
         lemma_columns_apart(kept[a], kept[b]);
     }
@@ -879,19 +882,16 @@ proof fn lemma_says_joined(
         once_each(args_of(call)),
         of_parameters(
             args_of(call),
-            seq![
-                "collect"@,
-                "field"@,
-                "limit"@,
-                "postfilter"@,
-                "prefilter"@,
-                "select"@,
-                "where"@,
-            ],
+            seq!["collect"@, "field"@, "limit"@, "postfilter"@, "prefilter"@, "select"@, "where"@],
         ),
-        (argument(args_of(call), "collect"@) is Some) != (argument(args_of(call), "select"@) is Some),
+        (argument(args_of(call), "collect"@) is Some) != (argument(
+            args_of(call),
+            "select"@,
+        ) is Some),
         names_given(args_of(call), "field"@) == Some(fields),
-        names_given(args_of(call), kept_by(argument(args_of(call), "collect"@) is Some)) == Some(kept),
+        names_given(args_of(call), kept_by(argument(args_of(call), "collect"@) is Some)) == Some(
+            kept,
+        ),
         switch(args_of(call), "prefilter"@, false) == Some(prefilter),
         switch(args_of(call), "postfilter"@, false) == Some(post),
         number_given(args_of(call), "limit"@, self_join_keys(), 1, Some(1000000)) == Some(limit),
@@ -905,8 +905,16 @@ proof fn lemma_says_joined(
             ),
         inners(query, cols, pipelines, depth, stages),
         post ==> inners(query, after, pipelines, depth, again),
-        stage == self_joined(stages, again, fields, prefilter, post, limit, kept,
-            argument(args_of(call), "collect"@) is Some),
+        stage == self_joined(
+            stages,
+            again,
+            fields,
+            prefilter,
+            post,
+            limit,
+            kept,
+            argument(args_of(call), "collect"@) is Some,
+        ),
     ensures
         join_means(query, cols, call, depth, stage, after),
 {
@@ -926,8 +934,22 @@ proof fn lemma_says_joined(
         depth,
         again,
     )));
-    lemma_self_join_of(query, cols, call, depth, fields, pipelines, prefilter, post, limit, kept,
-        stages, again, stage, after);
+    lemma_self_join_of(
+        query,
+        cols,
+        call,
+        depth,
+        fields,
+        pipelines,
+        prefilter,
+        post,
+        limit,
+        kept,
+        stages,
+        again,
+        stage,
+        after,
+    );
     assert(self_join_says(query, cols, call, depth, stage, after));
     reveal_with_fuel(join_means, 2);
     assert("selfJoin"@ != "join"@);
@@ -938,14 +960,15 @@ proof fn lemma_joined_apart(a: Seq<Text>, b: Seq<Text>)
     requires
         a.no_duplicates(),
         b.no_duplicates(),
-        forall|i: int, k: int| 0 <= i < a.len() && 0 <= k < b.len() ==> #[trigger] a[i] != #[trigger] b[k],
+        forall|i: int, k: int|
+            0 <= i < a.len() && 0 <= k < b.len() ==> #[trigger] a[i] != #[trigger] b[k],
     ensures
         (a + b).no_duplicates(),
 {
     let both = a + b;
     let n = a.len() as int;
-    assert forall|x: int, y: int| 0 <= x < both.len() && 0 <= y < both.len() && x != y implies both[x]
-        != both[y] by {
+    assert forall|x: int, y: int|
+        0 <= x < both.len() && 0 <= y < both.len() && x != y implies both[x] != both[y] by {
         if x < n && y >= n {
             assert(a[x] != b[y - n]);
         } else if y < n && x >= n {
@@ -1057,7 +1080,6 @@ fn names_apart(of: &[String], others: &[String]) -> bool {
     true
 }
 
-
 #[verus_verify]
 impl Lowerer<'_> {
     /// `selfJoin()` as its nodes. Where the call is not of a form that is lowered, the flow
@@ -1153,8 +1175,8 @@ impl Lowerer<'_> {
             }
         };
         proof! {
-            assert(limit.formal() == most.formal() || limit.formal() == crate::made::nodes::by_whom(
-                most.formal(),
+            assert(limit.formal() == _most.formal() || limit.formal() == crate::made::nodes::by_whom(
+                _most.formal(),
                 From::Default,
             ));
             assert(number_given(args, "limit"@, self_join_keys(), 1, Some(1000000)) == Some(_most as nat)) by {
@@ -1195,7 +1217,10 @@ impl Lowerer<'_> {
                 scratch.push(self.name("values"));
                 k += 1;
             }
-            if !each_once_named(&scratch) || !names_apart(&fields, &scratch) || !names_apart(&scratch, &kept) {
+            if !each_once_named(&scratch)
+                || !names_apart(&fields, &scratch)
+                || !names_apart(&scratch, &kept)
+            {
                 return false;
             }
         }
@@ -1323,7 +1348,10 @@ impl Lowerer<'_> {
                 texts_of(kept@), collect))),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_arguments, reason = "the parts of one grouping, and its ghosts")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of one grouping, and its ghosts"
+    )]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn keyed_rows(
         &mut self,
@@ -1608,11 +1636,7 @@ impl Lowerer<'_> {
                 old(flow).cols.layout(), says))),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    fn filtered_again(
-        &mut self,
-        clauses: &[Vec<(Predicate, ByteSpan)>],
-        flow: &mut Flow,
-    ) {
+    fn filtered_again(&mut self, clauses: &[Vec<(Predicate, ByteSpan)>], flow: &mut Flow) {
         proof_decl! {
             let ghost (query, plans, cols) = (self.query@, self.plans(), flow.cols.layout());
             let ghost t = flow.shape(query);

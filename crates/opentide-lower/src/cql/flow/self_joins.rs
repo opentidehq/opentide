@@ -134,15 +134,26 @@ proof fn lemma_one_row_each(
     after: Events,
 )
     requires
-        aggregates::group_rows(inputs, labels, as_function(q, keeping(kept, collect)), given, parts),
+        aggregates::group_rows(
+            inputs,
+            labels,
+            as_function(q, keeping(kept, collect)),
+            given,
+            parts,
+        ),
         after == parts.flatten(),
     ensures
         after.len() == inputs.len(),
         given.len() == inputs.len(),
         labels.len() == inputs.len(),
         forall|g: int|
-            0 <= g < inputs.len() ==> kept_row(q, inputs[g], kept, collect, (#[trigger] given[g])[0])
-                && aggregates::combined(seq![labels[g], given[g][0]], after[g]),
+            0 <= g < inputs.len() ==> kept_row(
+                q,
+                inputs[g],
+                kept,
+                collect,
+                (#[trigger] given[g])[0],
+            ) && aggregates::combined(seq![labels[g], given[g][0]], after[g]),
 {
     let of = as_function(q, keeping(kept, collect));
     let n = inputs.len();
@@ -222,7 +233,10 @@ proof fn lemma_same_chain(a: Event, b: Event, c: Event, fields: Seq<Text>)
     ensures
         aggregates::same_keys(a, b, fields),
 {
-    assert forall|f: int| 0 <= f < fields.len() implies same(a(#[trigger] fields[f]), b(fields[f])) by {
+    assert forall|f: int| 0 <= f < fields.len() implies same(
+        a(#[trigger] fields[f]),
+        b(fields[f]),
+    ) by {
         assert(same(a(fields[f]), c(fields[f])));
         assert(same(b(fields[f]), c(fields[f])));
     }
@@ -238,7 +252,8 @@ proof fn lemma_first_with(before: Events, fields: Seq<Text>, k: int) -> (j: int)
         first_with(before, fields)(j),
         aggregates::same_keys(before[j], before[k], fields),
 {
-    let like = |i: int| 0 <= i < before.len() && aggregates::same_keys(before[i], before[k], fields);
+    let like = |i: int|
+        0 <= i < before.len() && aggregates::same_keys(before[i], before[k], fields);
     assert(like(k));
     let j = lemma_least(like, k);
     assert(keyed(before[j], fields));
@@ -268,9 +283,10 @@ proof fn lemma_group_firsts(before: Events, fields: Seq<Text>, groups: Seq<Seq<i
         at.len() == groups.len(),
         at.no_duplicates(),
         forall|g: int|
-            0 <= g < at.len() ==> 0 <= #[trigger] at[g] < before.len() && first_with(before, fields)(
-                at[g],
-            ) && aggregates::same_keys(before[at[g]], before[groups[g][0]], fields),
+            0 <= g < at.len() ==> 0 <= #[trigger] at[g] < before.len() && first_with(
+                before,
+                fields,
+            )(at[g]) && aggregates::same_keys(before[at[g]], before[groups[g][0]], fields),
 {
     let picked = |g: int, j: int|
         0 <= j < before.len() && first_with(before, fields)(j) && aggregates::same_keys(
@@ -278,7 +294,9 @@ proof fn lemma_group_firsts(before: Events, fields: Seq<Text>, groups: Seq<Seq<i
             before[groups[g][0]],
             fields,
         );
-    assert forall|g: int| #![trigger groups[g]] 0 <= g < groups.len() implies exists|j: int| #[trigger] picked(g, j) by {
+    assert forall|g: int| #![trigger groups[g]] 0 <= g < groups.len() implies exists|j: int|
+     #[trigger]
+        picked(g, j) by {
         assert(groups[g].len() > 0 && aggregates::places(groups[g], before.len()));
         assert(0 <= groups[g][0] < before.len());
         let head = groups[g][0];
@@ -326,20 +344,16 @@ proof fn lemma_group_firsts(before: Events, fields: Seq<Text>, groups: Seq<Seq<i
 
 /// As many first events, each of another key, as the node writes rows are the keys that
 /// the limit takes.
-proof fn lemma_keys_taken(
-    before: Events,
-    fields: Seq<Text>,
-    limit: nat,
-    at: Seq<int>,
-)
+proof fn lemma_keys_taken(before: Events, fields: Seq<Text>, limit: nat, at: Seq<int>)
     requires
         all_keyed(before, fields),
         as_many(before, fields, limit, at.len()),
         at.no_duplicates(),
         forall|g: int|
-            0 <= g < at.len() ==> 0 <= #[trigger] at[g] < before.len() && first_with(before, fields)(
-                at[g],
-            ),
+            0 <= g < at.len() ==> 0 <= #[trigger] at[g] < before.len() && first_with(
+                before,
+                fields,
+            )(at[g]),
     ensures
         takes(at, before.len(), first_with(before, fields), no_better(), limit),
 {
@@ -347,13 +361,15 @@ proof fn lemma_keys_taken(
     let every = choose|every: Seq<int>|
         #![trigger every.len()]
         takes(every, before.len(), first, no_better(), limit) && every.len() == at.len();
-    assert forall|j: int| 0 <= j < before.len() && #[trigger] first(j) && !at.contains(j)
-        implies at.len() == limit by {
+    assert forall|j: int|
+        0 <= j < before.len() && #[trigger] first(j) && !at.contains(j) implies at.len()
+        == limit by {
         if at.len() != limit {
             assert(every.contains(j));
             assert(every.no_duplicates()) by {
-                assert forall|a: int, b: int| 0 <= a < every.len() && 0 <= b < every.len() && a != b
-                    implies every[a] != every[b] by {
+                assert forall|a: int, b: int|
+                    0 <= a < every.len() && 0 <= b < every.len() && a != b implies every[a]
+                    != every[b] by {
                     if a < b {
                         assert(every[a] != every[b]);
                     } else {
@@ -368,8 +384,9 @@ proof fn lemma_keys_taken(
         }
     }
     assert forall|i: int, j: int|
-        0 <= i < at.len() && 0 <= j < before.len() && first(j) && !at.contains(j)
-            implies !#[trigger] no_better()(j, at[i]) by {}
+        0 <= i < at.len() && 0 <= j < before.len() && first(j) && !at.contains(
+            j,
+        ) implies !#[trigger] no_better()(j, at[i]) by {}
 }
 
 /// Where every key has its row and there are no more rows than the limit, the keys are
@@ -438,8 +455,8 @@ proof fn lemma_group_read(
         lemma_same_meet(before, fields, mine, k);
     }
     assert(read.no_duplicates()) by {
-        assert forall|a: int, b: int| 0 <= a < read.len() && 0 <= b < read.len() && a != b
-            implies read[a] != read[b] by {
+        assert forall|a: int, b: int|
+            0 <= a < read.len() && 0 <= b < read.len() && a != b implies read[a] != read[b] by {
             if a < b {
                 assert(read[a] < read[b]);
             } else {
@@ -449,8 +466,12 @@ proof fn lemma_group_read(
     }
     if whole {
         assert forall|k: int|
-            0 <= k < before.len() && keys_meet(before[mine], fields, #[trigger] before[k], fields)
-                implies read.contains(k) by {
+            0 <= k < before.len() && keys_meet(
+                before[mine],
+                fields,
+                #[trigger] before[k],
+                fields,
+            ) implies read.contains(k) by {
             assert(aggregates::in_a_group(groups, k));
             let h = choose|h: int| 0 <= h < groups.len() && (#[trigger] groups[h]).contains(k);
             let i = choose|i: int| 0 <= i < groups[h].len() && groups[h][i] == k;
@@ -471,9 +492,15 @@ proof fn lemma_group_read(
                     }
                 }
                 if g < h {
-                    assert(!(aggregates::by_fields(fields))(before[groups[g][0]], before[groups[h][0]]));
+                    assert(!(aggregates::by_fields(fields))(
+                        before[groups[g][0]],
+                        before[groups[h][0]],
+                    ));
                 } else {
-                    assert(!(aggregates::by_fields(fields))(before[groups[h][0]], before[groups[g][0]]));
+                    assert(!(aggregates::by_fields(fields))(
+                        before[groups[h][0]],
+                        before[groups[g][0]],
+                    ));
                 }
             }
         }
@@ -514,7 +541,8 @@ proof fn lemma_labelled_row(
         } else {
             assert(!there(label(name)));
             if there(row(name)) {
-                let i = choose|i: int| 0 <= i < both.len() && row(name) == (#[trigger] both[i])(name);
+                let i = choose|i: int|
+                    0 <= i < both.len() && row(name) == (#[trigger] both[i])(name);
                 assert(i == 1);
             } else if there(made(name)) {
                 assert(there(both[1](name)));
@@ -567,9 +595,8 @@ pub proof fn lemma_group_by_grouped(
             after,
         );
     let inputs = groups.map_values(|s: Seq<int>| at_places(before, s));
-    let (given, parts) = choose|given: Seq<Events>, parts: Seq<Events>|
-        #[trigger] aggregates::group_rows(inputs, labels, of, given, parts) && after
-            == parts.flatten();
+    let (given, parts) = choose|given: Seq<Events>, parts: Seq<Events>| #[trigger]
+        aggregates::group_rows(inputs, labels, of, given, parts) && after == parts.flatten();
     lemma_one_row_each(q, inputs, labels, kept, collect, given, parts, after);
     let at = lemma_group_firsts(before, fields, groups);
     lemma_keys_taken(before, fields, limit, at);
@@ -647,12 +674,15 @@ pub proof fn lemma_collated(
 )
     requires
         forall|f: int| 0 <= f < fields.len() ==> (#[trigger] fields[f]).len() > 0,
-        forall|g: super::super::super::told::plans::Ground, before: Events, after: Events| #[trigger]
+        forall|g: super::super::super::told::plans::Ground, before: Events, after: Events|
+         #[trigger]
             kept_by_key(g, before, after) ==> all_keyed(after, fields),
     ensures
         forall|g: super::super::super::told::plans::Ground, after: Events| #[trigger]
-            behind(behind(may, kept_by_key), alone(key_reading(fields, limit, kept, collect)))(g, after)
-                ==> behind(may, then(kept_by_key, key_rows(fields, limit, kept, collect)))(g, after),
+            behind(behind(may, kept_by_key), alone(key_reading(fields, limit, kept, collect)))(
+                g,
+                after,
+            ) ==> behind(may, then(kept_by_key, key_rows(fields, limit, kept, collect)))(g, after),
 {
     let reading = key_reading(fields, limit, kept, collect);
     let rows = key_rows(fields, limit, kept, collect);
@@ -663,7 +693,10 @@ pub proof fn lemma_collated(
         after,
     ) by {
         let (before, made) = choose|before: Events, made: Events| #[trigger]
-            first(g, before) && #[trigger] alone(reading)(g, before, made) && all_alike(made, after);
+            first(g, before) && #[trigger] alone(reading)(g, before, made) && all_alike(
+                made,
+                after,
+            );
         let (start, mid) = choose|start: Events, mid: Events| #[trigger]
             may(g, start) && #[trigger] kept_by_key(g, start, mid) && all_alike(mid, before);
         let read = choose|read: Events| #[trigger]

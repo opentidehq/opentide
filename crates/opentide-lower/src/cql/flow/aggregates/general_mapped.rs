@@ -500,8 +500,11 @@ pub(in crate::cql) proof fn lemma_general_mapped_flows(
             answers(g, t, fields, finals, final_said, as_function(rows_asked(g), inner)),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
             aggregates::group_by(q, before, fields, as_function(q, inner), most as nat, after)
-                && as_many(before, fields, most as nat, after.len())
-                ==> #[trigger] (reading.gives)(q, before, after),
+                && as_many(before, fields, most as nat, after.len()) ==> #[trigger] (reading.gives)(
+                q,
+                before,
+                after,
+            ),
     ensures
         flows(dropped, names_p, t, behind(may, alone(reading))),
 {

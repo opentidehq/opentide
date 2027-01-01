@@ -783,8 +783,9 @@ pub open spec fn as_many(events: Events, fields: Seq<Text>, most: nat, n: nat) -
     let first = |j: int|
         keyed(events[j], fields) && forall|k: int|
             0 <= k < j ==> !keys_meet(#[trigger] events[k], fields, events[j], fields);
-    (forall|k: int| 0 <= k < events.len() ==> keyed(#[trigger] events[k], fields))
-        ==> exists|at: Seq<int>|
+    (forall|k: int| 0 <= k < events.len() ==> keyed(#[trigger] events[k], fields)) ==> exists|
+        at: Seq<int>,
+    |
         #![trigger at.len()]
         takes(at, events.len(), first, no_better(), most) && at.len() == n
 }
@@ -838,8 +839,9 @@ proof fn lemma_as_many(
             assert(pick[i] != pick[j]);
             lemma_starts_apart(g, s, fields, rows, groups, pick[i], pick[j]);
         }
-        assert forall|j: int| 0 <= j < all.len() && #[trigger] first(j) && !at.contains(j)
-            implies at.len() == most by {
+        assert forall|j: int|
+            0 <= j < all.len() && #[trigger] first(j) && !at.contains(j) implies at.len()
+            == most by {
             let h = lemma_group_of_first(g, s, fields, rows, groups, j);
             if most >= groups.len() {
                 assert(pick[h] == h);
@@ -848,8 +850,9 @@ proof fn lemma_as_many(
             }
         }
         assert forall|i: int, j: int|
-            0 <= i < at.len() && 0 <= j < all.len() && first(j) && !at.contains(j)
-                implies !#[trigger] no_better()(j, at[i]) by {}
+            0 <= i < at.len() && 0 <= j < all.len() && first(j) && !at.contains(
+                j,
+            ) implies !#[trigger] no_better()(j, at[i]) by {}
         assert(takes(at, all.len(), first, no_better(), most));
         assert(at.len() == out.len());
     }
@@ -973,8 +976,8 @@ proof fn lemma_group_of_first(
     let mine = key_values(g, s, fields, rows[j].row);
     assert(keys(rows[j].row)[0] == mine);
     assert(in_a_group(groups, keys(rows[j].row)[0]));
-    let h = choose|h: int| 0 <= h < groups.len() && as_keys((#[trigger] groups[h]).values)
-        == as_keys(mine);
+    let h = choose|h: int|
+        0 <= h < groups.len() && as_keys((#[trigger] groups[h]).values) == as_keys(mine);
     assert(has_key(keys(rows[j].row), groups[h].values));
     assert(groups[h].rows.contains(j));
     let r = groups[h].rows[0];
@@ -1046,8 +1049,11 @@ pub(in crate::cql) proof fn lemma_general_flows(
             answers(g, t, fields, names, said, as_function(rows_asked(g), inner)),
         forall|q: crate::cql::stages::Asked, before: Events, after: Events|
             aggregates::group_by(q, before, fields, as_function(q, inner), most as nat, after)
-                && as_many(before, fields, most as nat, after.len())
-                ==> #[trigger] (reading.gives)(q, before, after),
+                && as_many(before, fields, most as nat, after.len()) ==> #[trigger] (reading.gives)(
+                q,
+                before,
+                after,
+            ),
     ensures
         flows(j, names_p, t, behind(may, alone(reading))),
 {

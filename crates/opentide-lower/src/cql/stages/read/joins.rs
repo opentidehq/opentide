@@ -680,17 +680,12 @@ pub proof fn lemma_self_join_of(
         once_each(args_of(call)),
         of_parameters(
             args_of(call),
-            seq![
-                "collect"@,
-                "field"@,
-                "limit"@,
-                "postfilter"@,
-                "prefilter"@,
-                "select"@,
-                "where"@,
-            ],
+            seq!["collect"@, "field"@, "limit"@, "postfilter"@, "prefilter"@, "select"@, "where"@],
         ),
-        (argument(args_of(call), "collect"@) is Some) != (argument(args_of(call), "select"@) is Some),
+        (argument(args_of(call), "collect"@) is Some) != (argument(
+            args_of(call),
+            "select"@,
+        ) is Some),
         fields.len() > 0,
         clauses.len() > 0,
         kept.len() > 0,
@@ -720,8 +715,13 @@ pub proof fn lemma_self_join_of(
     assert(names_given(args, kept_by(collect))->0 == kept);
     assert(exists|a: Seq<Stage>, b: Seq<Stage>|
         #![trigger self_joined(a, b, fields, pre, post, limit, kept, collect)]
-        inners(query, before, clauses, depth, a) && (post ==> inners(query, after, clauses, depth, b))
-            && stage == self_joined(a, b, fields, pre, post, limit, kept, collect));
+        inners(query, before, clauses, depth, a) && (post ==> inners(
+            query,
+            after,
+            clauses,
+            depth,
+            b,
+        )) && stage == self_joined(a, b, fields, pre, post, limit, kept, collect));
     reveal(self_join_says);
 }
 
