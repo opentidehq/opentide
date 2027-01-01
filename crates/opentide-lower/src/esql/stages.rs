@@ -464,7 +464,8 @@ pub open spec fn nulled_columns(cols: Columns, names: Set<Text>) -> Columns {
 }
 
 /// The union of a `FROM`: the rows of each part in any order, with null in each column that
-/// the parts give two types.
+/// the parts give two types. The engine keeps the order of each part (measured); its page does
+/// not say so, and neither does this.
 pub open spec fn from_union(parts: Seq<Flow>, after: Flow) -> bool {
     let cols = parts.map_values(|p: Flow| p.cols);
     exists|names: Set<Text>|
