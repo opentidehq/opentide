@@ -139,6 +139,7 @@ mod time;
 mod times;
 mod turned;
 mod unioned;
+mod whole;
 mod window;
 #[cfg(verus_keep_ghost)]
 mod windowed;
@@ -170,7 +171,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
-use plain::Pipeline;
 use table::Table;
 use vstd::prelude::*;
 
@@ -261,7 +261,7 @@ fn whole<'q>(
     if let Some(zone) = zone {
         session.used(format!("zone::{zone}"));
     }
-    let mut lowering = Lowering {
+    let lowering = Lowering {
         session,
         read: expanded.map_or(source, |e| &e.text),
         zone: zone.map(str::to_owned),
@@ -276,10 +276,7 @@ fn whole<'q>(
         #[cfg(verus_keep_ghost)]
         runs: Ghost::assume_new(),
     };
-    let table = lowering.pipeline(&pipeline);
-    let guessed = lowering.guessed;
-    let lowered = lowering.session.finish_boxing(table.plan)?;
-    Ok(Lowered { guessed, ..lowered })
+    whole::module_of(lowering, &pipeline)
 }
 
 /// One search at work.
@@ -653,38 +650,6 @@ impl Lowering<'_> {
 
 } // verus!
 impl Lowering<'_> {
-    /// Every stage, one after the other.
-    // unproved(pending #5244)
-    fn pipeline(&mut self, of: &Pipeline) -> Table {
-        let negated = std::mem::take(&mut self.negated);
-        let loose = std::mem::take(&mut self.loose);
-        let timed = std::mem::take(&mut self.timed);
-        let mut table = Table::nothing();
-        for (i, stage) in of.stages.iter().enumerate() {
-            let made = match &stage.does {
-                // Splunk runs both as one search over the events, with no end to the rows.
-                plain::Does::Append(Some(more))
-                    if woven::streams_up_to(of, i) && woven::does_stream(stage) =>
-                {
-                    let inner = self.pipeline(more);
-                    unioned::union(vec![table, inner], true).into()
-                }
-                _ => self.stage(stage, table, i == 0),
-            };
-            table = made.table;
-            if let Some(why) = made.left_out {
-                self.session.leave_out(stage.at.span, why);
-            } else {
-                table.plan = table.plan.at(stage.at.span, &stage.at.via);
-            }
-            table.plan = self.session.eased(table.plan);
-        }
-        self.negated = negated;
-        self.loose = loose;
-        self.timed = timed;
-        table
-    }
-
     /// The significant digits Splunk keeps, where a number may have some.
     #[verus_spec(
         ensures
