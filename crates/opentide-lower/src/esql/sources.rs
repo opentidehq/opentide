@@ -21,6 +21,8 @@ use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, known_of};
 #[cfg(verus_keep_ghost)]
+use super::flags_proof::says_flags;
+#[cfg(verus_keep_ghost)]
 use super::several_proof::{
     Run, are_parts, count_main, in_line, is_led, is_main, is_several, lemma_is_several,
     named_before, ran, starts_several,
@@ -373,7 +375,9 @@ impl Lower<'_> {
             final(pipe).order == old(pipe).order,
             cols_of(old(self).env) == closed(Map::empty()) ==> exists|flags: Seq<bool>|
                 #![trigger flags.len()]
-                flags.len() == fields@.len() && forall|h: How|
+                flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && (forall|h: How| eval_given(h, *old(self), fields@)
+                    && #[trigger] eval_static(h.t, closed(Map::empty()), fields@, flags) ==> cols_of(final(self).env)
+                        == cols_at(h.t, closed(Map::empty()), fields@, flags, fields@.len())) && forall|h: How|
                     #![trigger eval_static(h.t, closed(Map::empty()), fields@, flags)]
                     eval_given(h, *old(self), fields@)
                         && eval_static(h.t, closed(Map::empty()), fields@, flags)
@@ -419,7 +423,8 @@ impl Lower<'_> {
             let cols = closed(Map::empty());
             if cols_of(start.env) == cols {
                 let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                    flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                    flags.len() == fields@.len() && says_flags(start, fields@, flags) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, cols, fields@, flags)
+                        ==> cols_of(self.env) == cols_at(h.t, cols, fields@, flags, fields@.len())) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(node, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
                         eval_given(h, start, fields@) && gives(node, h, cols, series, may)
                             && eval_static(h.t, cols, fields@, flags)
@@ -562,7 +567,8 @@ impl Lower<'_> {
                     let none = closed(Map::empty());
                     if cols_of(start.env) == none {
                         let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                            flags.len() == fields@.len() && forall|h: How|
+                            flags.len() == fields@.len() && says_flags(start, fields@, flags) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, none, fields@, flags)
+                        ==> cols_of(self.env) == cols_at(h.t, none, fields@, flags, fields@.len())) && forall|h: How|
                                 #![trigger eval_static(h.t, none, fields@, flags)]
                                 eval_given(h, start, fields@) && eval_static(h.t, none, fields@, flags)
                                     && eval_ok(h.t, none, fields@, flags, one_row()) ==> cols_of(self.env)
@@ -571,6 +577,7 @@ impl Lower<'_> {
                                         false, chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
                                     );
                         assert(flags.len() == fields@.len());
+                        assert(start.s.named().is_prefix_of(self.s.named()));
                         lemma_made_of_row(start, *self, fields@, flags, r.formal());
                     }
                 }

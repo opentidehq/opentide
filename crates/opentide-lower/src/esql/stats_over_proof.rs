@@ -22,9 +22,9 @@ use super::columns_proof::{
     flat_row, known_to, lemma_doubled_one, lemma_flat_reads, tidy, tidy_row,
 };
 use super::evaluated_proof::{
-    chained, cols_at, covers_eval, eval_ok, eval_static, field_cols, field_row, field_static,
-    named_by, rows_at,
+    chained, cols_at, eval_static, field_cols, field_row, field_static, named_by, rows_at,
 };
+use super::flags_proof::{any_asks, any_static, well};
 use super::meaning::{
     self, Asked, Columns, called, chain_type, chain_value, is_value_argument, read, source_at,
     stored, type_of, value, written, written_whole,
@@ -303,28 +303,30 @@ pub(super) open spec fn plain_after(
 }
 
 /// What the proof asks of the rows that come, of whichever way the fields are split: that of
-/// the `STATS`, and of the `EVAL` what a proof of an `EVAL` does.
+/// the `STATS`, and of the `EVAL` what a proof of an `EVAL` does, whichever of its columns are
+/// said to hold no list (`flags_proof`).
 pub(super) open spec fn covers_over(
     j: Json,
     h: How,
     cols: Columns,
     of: Stats,
-    flags: Seq<bool>,
     may: spec_fn(Flow) -> bool,
 ) -> bool {
     forall|inner: Stats, after: Seq<Field>, places: Seq<int>| #[trigger]
         split_so(h.t.text, of, inner, after, places) ==> {
             &&& covers_stats(j, h, cols, inner)
-            &&& eval_static(h.t, stats_cols(h.t, cols, inner), after, flags)
+            &&& any_static(h.t, stats_cols(h.t, cols, inner), after)
             &&& forall|mid: Flow| #[trigger]
-                then(may, stats_step(h.t, inner))(mid) ==> eval_ok(
-                    h.t,
-                    mid.cols,
-                    after,
-                    flags,
-                    mid.rows,
-                ) && plain_after(h.t, mid.cols, after, flags, mid.rows)
+                then(may, stats_step(h.t, inner))(mid) ==> any_asks(h.t, mid.cols, after, mid.rows)
+                    && any_plain(h.t, mid.cols, after, mid.rows)
         }
+}
+
+/// That the rows after each of the fields are plain, whichever columns are said to hold no
+/// list.
+pub(super) open spec fn any_plain(t: Told, cols: Columns, fields: Seq<Field>, rows: Table) -> bool {
+    forall|f: Seq<bool>|
+        f.len() == fields.len() ==> #[trigger] plain_after(t, cols, fields, f, rows)
 }
 
 // What it gives --------------------------------------------------------------------
@@ -2834,41 +2836,6 @@ pub(super) proof fn lemma_over_ready(
 {
 }
 
-/// What an `EVAL` asks of the rows of a plan, from what the plan may give.
-proof fn lemma_covers_may(
-    j: Json,
-    h: How,
-    cols: Columns,
-    series: bool,
-    may: spec_fn(Flow) -> bool,
-    fields: Seq<Field>,
-    flags: Seq<bool>,
-)
-    requires
-        gives(j, h, cols, series, may),
-        forall|mid: Flow| #[trigger]
-            may(mid) && mid.cols == cols ==> eval_ok(h.t, mid.cols, fields, flags, mid.rows),
-    ensures
-        covers_eval(j, h, cols, fields, flags),
-{
-    reveal(gives);
-    reveal(covers_eval);
-    assert forall|p: means::Plan, w: World, at: Scope|
-        #![trigger table(w, p, at)]
-        says_plan(j, p) && is_read(h, w) implies (table(w, p, at) matches Ok(rows) ==> eval_ok(
-        h.t,
-        cols,
-        fields,
-        flags,
-        rows,
-    )) by {
-        assert(gives_so(p, h, w, at, cols, series, may));
-        if let Ok(rows) = table(w, p, at) {
-            assert(may(Flow { cols, rows, series }));
-        }
-    }
-}
-
 /// What a plan may give, said of fewer things.
 proof fn lemma_gives_weaker(
     j: Json,
@@ -2899,49 +2866,47 @@ proof fn lemma_gives_weaker(
     }
 }
 
+/// The tables that the aggregates give.
+pub(super) open spec fn over_mids(
+    may: spec_fn(Flow) -> bool,
+    t: Told,
+    cols: Columns,
+    inner: Stats,
+) -> spec_fn(Flow) -> bool {
+    then(known_may(may, cols), stats_step(t, inner))
+}
+
 /// What the `EVAL` asks of the plan of the aggregates.
 pub(super) proof fn lemma_over_covers(
     j: Json,
-    mid: Json,
     h: How,
-    h1: How,
     cols: Columns,
     of: Stats,
     inner: Stats,
     after: Seq<Field>,
     places: Seq<int>,
-    flags: Seq<bool>,
     may: spec_fn(Flow) -> bool,
 )
     requires
-        h1.t == h.t,
         split_so(h.t.text, of, inner, after, places),
-        covers_over(j, h, cols, of, flags, may),
-        gives(
-            mid,
-            h1,
-            stats_cols(h.t, cols, inner),
-            false,
-            then(known_may(may, cols), stats_step(h.t, inner)),
-        ),
-        flags.len() == after.len(),
+        covers_over(j, h, cols, of, may),
     ensures
-        covers_eval(mid, h1, stats_cols(h.t, cols, inner), after, flags),
-        eval_static(h.t, stats_cols(h.t, cols, inner), after, flags),
+        any_static(h.t, stats_cols(h.t, cols, inner), after),
+        forall|f: Flow| #[trigger]
+            over_mids(may, h.t, cols, inner)(f) ==> any_asks(h.t, f.cols, after, f.rows),
         super::evaluated_proof::all_values_proved(after),
         super::stages::all_titled(h.t, after),
 {
-    let step = then(known_may(may, cols), stats_step(h.t, inner));
-    assert forall|f: Flow| #[trigger] step(f) implies eval_ok(
+    assert forall|f: Flow| #[trigger] over_mids(may, h.t, cols, inner)(f) implies any_asks(
         h.t,
         f.cols,
         after,
-        flags,
         f.rows,
     ) by {
         assert(then(may, stats_step(h.t, inner))(f));
     }
-    lemma_covers_may(mid, h1, stats_cols(h.t, cols, inner), false, step, after, flags);
+    let flags = Seq::new(after.len(), |k: int| false);
+    assert(eval_static(h.t, stats_cols(h.t, cols, inner), after, flags));
     assert forall|k: int| 0 <= k < after.len() implies super::fits::proved(
         (#[trigger] after[k]).value,
     ) && title(h.t, after[k]) is Some by {
@@ -2970,12 +2935,14 @@ pub(super) proof fn lemma_over_gives(
     places: Seq<int>,
     flags: Seq<bool>,
     may: spec_fn(Flow) -> bool,
+    between: How,
+    mid_cols: Columns,
 )
     requires
         h1.t == h.t,
         split_so(h.t.text, of, inner, after, places),
         over_ready(h.t, cols, of),
-        covers_over(j, h, cols, of, flags, may),
+        covers_over(j, h, cols, of, may),
         flags.len() == after.len(),
         gives(
             last,
@@ -2983,7 +2950,7 @@ pub(super) proof fn lemma_over_gives(
             end,
             false,
             chained(
-                then(known_may(may, cols), stats_step(h.t, inner)),
+                well(between, mid_cols, after, over_mids(may, h.t, cols, inner)),
                 h.t,
                 after,
                 flags,
@@ -2995,14 +2962,15 @@ pub(super) proof fn lemma_over_gives(
 {
     let t = h.t;
     let known = known_may(may, cols);
-    let first = then(known, stats_step(t, inner));
+    let first = well(between, mid_cols, after, over_mids(may, t, cols, inner));
     let all = chained(first, t, after, flags, after.len());
     assert forall|f: Flow| #[trigger] all(f) implies then(may, over_step(t, of))(f) by {
         let mid = lemma_chained(first, t, after, flags, after.len(), f);
-        assert(first(mid));
+        assert(over_mids(may, t, cols, inner)(mid));
         let before = choose|before: Flow| #[trigger]
             known(before) && stats_step(t, inner)(before, mid);
         assert(then(may, stats_step(t, inner))(mid));
+        assert(plain_after(t, mid.cols, after, flags, mid.rows));
         lemma_over(t, cols, of, inner, after, places, flags, before, mid, f);
     }
     lemma_gives_weaker(last, h1, end, false, all, then(may, over_step(t, of)));

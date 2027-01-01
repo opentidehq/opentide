@@ -56,6 +56,8 @@ mod fits;
 #[cfg(verus_keep_ghost)]
 mod fits_call;
 #[cfg(verus_keep_ghost)]
+mod flags_proof;
+#[cfg(verus_keep_ghost)]
 mod keyed_proof;
 #[cfg(verus_keep_ghost)]
 mod known_proof;

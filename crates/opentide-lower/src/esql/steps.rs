@@ -7,10 +7,19 @@
 //! of `stages` one after the other ([`led_by`]), each up to how a column is stored. What a
 //! command's own proof asks of its rows and of the engine is a premise here too
 //! ([`is_ready`]). It is asked of plans that give what the commands before say
-//! ([`has_been`]), so no other plan makes the claim empty. Two things are only said to
-//! exist, not which they are: the `flags` of an `EVAL` or a `SORT`, of which columns hold no
-//! list, and the reasons a lowering had given before a command (`named`). A premise is asked
-//! of them as they are found, and nothing here says that they are the ones the code took.
+//! ([`has_been`]), so no other plan makes the claim empty.
+//!
+//! How the lowering came to its plan ([`Been`]) is only said to exist, as its states are no
+//! function of the query. So no premise may hang on a choice that a wrong one could make
+//! false. What is decided of a command ([`is_way`]: whether a `SORT` is left out, the fields of
+//! a `STATS` that nothing shadows, the columns of the last `SORT`) is pinned to what the
+//! query says, without asking the command's own premises first, and the plans named before a
+//! command are the first of those named after it ([`has_grown`]), up to the last state, which
+//! is the real one. Which columns an `EVAL` knows to hold no list (`flags`) is in no premise:
+//! those are asked whichever the flags are, and that the lowering's are right is proved
+//! (`flags_proof`). Of a `SORT` the flags are only in the second of two premises, of which one
+//! is enough. What stays open is which of the plans that give these rows the plan before a
+//! command is.
 //!
 //! Every command gives tidy rows ([`tidy`](super::columns_proof::tidy)) where it is given
 //! them, so the same contract holds of a command behind a `FROM`, a `ROW` and a `STATS`. A
@@ -43,8 +52,8 @@ use super::asked_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::chained_proof::{
-    fields_flat, lemma_eval_turned, lemma_gives_tidied, lemma_tidy_given, lemma_where_turned,
-    stood, tidied, tidy_flow,
+    lemma_eval_turned, lemma_gives_tidied, lemma_tidy_given, lemma_where_turned, stood, tidied,
+    tidy_flow,
 };
 #[cfg(verus_keep_ghost)]
 use super::columns::{carries, says_all, stages_clauses};
@@ -52,8 +61,8 @@ use super::columns::{carries, says_all, stages_clauses};
 use super::columns_proof::{named_turns, project_step, standing, texts_in, tidy};
 #[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{
-    chained, cols_at, covers_eval, eval_given, eval_ok, eval_static, lemma_gives_dressed,
-    lemma_gives_more, lemma_gives_named,
+    chained, cols_at, covers_eval, eval_given, eval_static, lemma_gives_dressed, lemma_gives_more,
+    lemma_gives_named,
 };
 #[cfg(verus_keep_ghost)]
 use super::expanded_proof::{covers_expand, expand_step};
@@ -62,6 +71,8 @@ use super::expr::{Env, Lower};
 use super::fits::{
     cols_of, extends, lemma_extends_refl, lemma_extends_trans, proved, whole_literal,
 };
+#[cfg(verus_keep_ghost)]
+use super::flags_proof::{any_flat, any_static, covers_any, lemma_asks_covers, says_flags};
 #[cfg(verus_keep_ghost)]
 use super::limited_proof::{covers_limit, limit_by_step};
 #[cfg(verus_keep_ghost)]
@@ -79,7 +90,7 @@ use super::sorting_proof::{covers_sort, keys_static};
 use super::sorts_proof::{mixed_step, sort_left};
 #[cfg(verus_keep_ghost)]
 use super::sources_proof::{
-    events_ok, from_may, is_plain, made_of_row, one_row, row_start, says_ecs,
+    events_ok, from_may, is_plain, made_of_row, row_ready, row_start, says_ecs,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, covers, gives, gives_so, is_read, then, where_step};
@@ -110,8 +121,7 @@ verus! {
 /// What the lowering decides of a command.
 #[cfg(verus_keep_ghost)]
 pub(super) ghost struct Way {
-    /// Whether each field of an `EVAL`, or each key of a `SORT`, is known to hold no list; of a
-    /// `STATS`, each field of the `EVAL` that its aggregates are computed with.
+    /// Whether each field of an `EVAL`, or each key of a `SORT`, is known to hold no list.
     pub flags: Seq<bool>,
     /// Whether it left out a `SORT` whose order nothing reads.
     pub left: bool,
@@ -197,16 +207,14 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
         Does::Where(c) => covers(input, h, cols, c) && events_mind_no_sort(h.t, cols, c),
         Does::Eval(of) => {
             &&& eval_given(h, l, of@)
-            &&& eval_static(h.t, cols, of@, way.flags)
-            &&& covers_eval(input, h, cols, of@, way.flags)
-            &&& fields_flat(h.t, cols, of@, way.flags)
+            &&& any_static(h.t, cols, of@)
+            &&& covers_any(input, h, cols, of@)
+            &&& any_flat(h.t, cols, of@)
         },
-        Does::Sort(keys) => way.left || keys_static(h.t, cols, keys@, way.flags) && covers_sort(
-            input,
-            h,
-            cols,
-            keys@,
-        ),
+        // The first of the two names no witness; the second asks less, where the lowering knows
+        // that an address is no list.
+        Does::Sort(keys) => way.left || (keys_static(h.t, cols, keys@, none_known(keys@.len()))
+            || keys_static(h.t, cols, keys@, way.flags)) && covers_sort(input, h, cols, keys@),
         Does::Limit(_, keys) => keys@.len() == 0 || covers_limit(input, h, cols, keys@),
         Does::Expand(e) => covers_expand(input, h, cols, meaning::column_name(e)->0),
         Does::Other(o) => if sets_columns(o) {
@@ -229,7 +237,6 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
                 h,
                 cols,
                 way.kept,
-                way.flags,
                 tables_of(input, h, cols),
             )
         } else {
@@ -239,6 +246,11 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
         },
         _ => true,
     }
+}
+
+/// Flags that say of nothing that it holds no list.
+pub(super) open spec fn none_known(n: nat) -> Seq<bool> {
+    Seq::new(n, |k: int| false)
 }
 
 /// The same rows in any order, without the columns of a `SORT`.
@@ -508,11 +520,8 @@ pub(super) open spec fn is_for(
     &&& t.text == first.text@
     &&& match of.steps@[0].does {
         Does::Row(fields) => {
-            let (none, flags) = (closed(Map::empty()), been[0].way.flags);
             &&& eval_given(How { t, named: first.s.named() }, first, fields@)
-            &&& eval_static(t, none, fields@, flags)
-            &&& eval_ok(t, none, fields@, flags, one_row())
-            &&& fields_flat(t, none, fields@, flags)
+            &&& row_ready(t, fields@)
         },
         _ => events_ok(t) && says_ecs(source_of(of), first.env.ecs),
     }
@@ -567,18 +576,54 @@ pub(super) open spec fn has_been(
 ) -> bool {
     &&& stands(first, of, been, i, been[i as int].l, been[i as int].turns, been[i as int].input)
     &&& forall|t: Told| #[trigger]
-        all_ready(t, of.steps@, been, i + 1) && is_for(t, first, of, been)
-            ==> been[i as int].way.left == is_left(
+        all_ready(t, of.steps@, been, i) && is_for(t, first, of, been) && is_sayable(
+            been[i as int].l,
             of.steps@[i as int].does,
-            of.steps@.skip((i + 1) as int),
-            most_by(most, of.steps@, i),
-            first.last_cut,
-        ) && been[i as int].way.turns == been[i as int].turns && (
-        of.steps@[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
-            first.text@,
-            stats,
-            been[i as int].way.kept,
-        ))
+        ) ==> is_way(first, most, of, been[i as int], i)
+}
+
+/// Whether what a command was lowered by is what the lowering decides: nothing of the
+/// command's own premises is asked before.
+pub(super) open spec fn is_way(
+    first: Lower<'_>,
+    most: Option<u32>,
+    of: Pipeline,
+    one: Been<'_>,
+    i: nat,
+) -> bool {
+    &&& one.way.left == is_left(
+        of.steps@[i as int].does,
+        of.steps@.skip((i + 1) as int),
+        most_by(most, of.steps@, i),
+        first.last_cut,
+    )
+    &&& one.way.turns == one.turns
+    &&& of.steps@[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
+        first.text@,
+        stats,
+        one.way.kept,
+    )
+}
+
+/// Whether the plans that the lowering had named before command `i` are the first of those it
+/// has named after it.
+pub(super) open spec fn has_grown(
+    first: Lower<'_>,
+    of: Pipeline,
+    been: Seq<Been<'_>>,
+    i: nat,
+    now: Lower<'_>,
+) -> bool {
+    let next = if i + 1 < been.len() {
+        been[(i + 1) as int].l
+    } else {
+        now
+    };
+    forall|t: Told| #[trigger]
+        all_ready(t, of.steps@, been, i) && is_for(t, first, of, been) && is_sayable(
+            been[i as int].l,
+            of.steps@[i as int].does,
+        ) ==> extends(been[i as int].l, next)
 }
 
 /// What the plan of the first `n` commands gives, and that `been` is how it came to be:
@@ -600,6 +645,7 @@ pub(super) open spec fn leads_by(
         all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> now.last_cut
             == first.last_cut && pipe.most == most_by(most, of.steps@, n)
     &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_been(first, most, of, been, i)
+    &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_grown(first, of, been, i, now)
 }
 
 /// Whether a pipeline starts with a `FROM` that is proved or with a `ROW`, in a lowering at its
@@ -792,30 +838,42 @@ proof fn lemma_leads_on(
         let (l, turns, had) = (more[i as int].l, more[i as int].turns, more[i as int].input);
         lemma_stands_same(first, of, been, more, i, l, turns, had);
         assert forall|t: Told| #[trigger]
-            all_ready(t, steps, more, i + 1) && is_for(
-                t,
-                first,
-                of,
-                more,
-            ) implies more[i as int].way.left == is_left(
-            steps[i as int].does,
-            steps.skip((i + 1) as int),
-            most_by(most, steps, i),
-            first.last_cut,
-        ) && (steps[i as int].does matches Does::Stats(stats) ==> stats_named::kept_so(
-            first.text@,
-            stats,
-            more[i as int].way.kept,
-        )) && more[i as int].way.turns == more[i as int].turns by {
+            all_ready(t, steps, more, i) && is_for(t, first, of, more) && is_sayable(
+                l,
+                steps[i as int].does,
+            ) implies is_way(first, most, of, more[i as int], i) by {
             let start = begins(t, of, more);
-            assert(all_ready(t, steps, more, i));
-            assert(one_ready(t, steps, more[i as int], i as int));
-            if i < n {
-                lemma_led_same(start, t, steps, been, more, i + 1);
-                assert(all_ready(t, steps, been, i + 1));
+            lemma_led_same(start, t, steps, been, more, i);
+            assert(all_ready(t, steps, been, i));
+        }
+    }
+    assert forall|i: nat| 1 <= i < n + 1 implies #[trigger] has_grown(first, of, more, i, now) by {
+        assert forall|t: Told| #[trigger]
+            all_ready(t, steps, more, i) && is_for(t, first, of, more) && is_sayable(
+                more[i as int].l,
+                steps[i as int].does,
+            ) implies extends(
+            more[i as int].l,
+            if i + 1 < more.len() {
+                more[(i + 1) as int].l
             } else {
-                lemma_led_same(start, t, steps, been, more, i);
-                assert(all_ready(t, steps, been, n));
+                now
+            },
+        ) by {
+            lemma_led_same(begins(t, of, more), t, steps, been, more, i);
+            assert(all_ready(t, steps, been, i));
+            if i < n {
+                assert(has_grown(first, of, been, i, before));
+                assert(more[i as int] == been[i as int]);
+            } else {
+                assert(extends(before, after));
+                assert(extends(after, now)) by {
+                    assert(after.s.named().is_prefix_of(now.s.named())) by {
+                        assert(now.s.named().subrange(0, after.s.named().len() as int)
+                            =~= after.s.named());
+                    }
+                }
+                lemma_extends_trans(before, after, now);
             }
         }
     }
@@ -940,15 +998,14 @@ proof fn lemma_over_fewer(
     h: How,
     cols: super::meaning::Columns,
     of: Stats,
-    flags: Seq<bool>,
     may: spec_fn(Flow) -> bool,
     less: spec_fn(Flow) -> bool,
 )
     requires
-        covers_over(j, h, cols, of, flags, may),
+        covers_over(j, h, cols, of, may),
         forall|f: Flow| #[trigger] less(f) ==> may(f),
     ensures
-        covers_over(j, h, cols, of, flags, less),
+        covers_over(j, h, cols, of, less),
 {
     assert forall|inner: Stats, after: Seq<Field>, places: Seq<int>, mid: Flow|
         #![trigger split_so(h.t.text, of, inner, after, places), then(less, stats_step(h.t, inner))(mid)]
@@ -978,7 +1035,7 @@ proof fn lemma_stats_led(
 )
     requires
         step.does == Does::Stats(of),
-        stats_named::stats_lowered(before, after, input, of, way.kept, way.flags, Some(r)),
+        stats_named::stats_lowered(before, after, input, of, way.kept, Some(r)),
         stats_named::all_named(before.text@, of),
         stats_named::is_open_to(before, h),
         gives(input, h, cols_of(before.env), series, turned(way.turns, may)),
@@ -1012,7 +1069,7 @@ proof fn lemma_stats_led(
         let all = tables_of(input, h, cols);
         let both = |f: Flow| had(f) && all(f);
         lemma_gives_tables(input, h, cols, series, had, both);
-        lemma_over_fewer(input, h, cols, way.kept, way.flags, all, both);
+        lemma_over_fewer(input, h, cols, way.kept, all, both);
         let (some, whole) = (
             then(both, over_step(h.t, way.kept)),
             then(had, over_step(h.t, way.kept)),
@@ -1288,7 +1345,7 @@ impl Lower<'_> {
                             &&& tidy(bare, h, cols_of(mid.env))
                         } by {
                             let start = How { t, named: first.s.named() };
-                            assert(eval_static(start.t, closed(Map::empty()), fields, been[0].way.flags));
+                            assert(eval_given(start, first, fields));
                         }
                     } else {
                         assert forall|t: Told| #[trigger] is_for(t, first, *of, been) implies {
@@ -1392,7 +1449,7 @@ impl Lower<'_> {
                 proof! {
                     if is_steady(before, pipe.turns()) {
                         let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                            flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                            flags.len() == fields@.len() && says_flags(before, fields@, flags) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                                 #![trigger gives(input, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
                                 eval_given(h, before, fields@) && gives(input, h, cols, series, may)
                                     && eval_static(h.t, cols, fields@, flags)
@@ -1416,7 +1473,7 @@ impl Lower<'_> {
                             let whole = tidied(turned(turns, may), cols);
                             lemma_gives_tidied(input, h, cols, series, turned(turns, may));
                             assert(gives(input, h, cols, series, whole));
-                            assert(eval_static(h.t, cols, fields@, flags));
+                            lemma_asks_covers(before, input, h, fields@, flags, series, turned(turns, may));
                             lemma_eval_turned(r.formal(), more, cols, fields@, flags, series, turns, may);
                         }
                     }
@@ -1469,6 +1526,13 @@ impl Lower<'_> {
                                 };
                         assert(flags.len() == keys@.len());
                         way = Way { flags, left, kept: arbitrary(), turns };
+                        assert forall|t: Told| #[trigger] keys_static(t, cols, keys@, none_known(keys@.len()))
+                            implies keys_static(t, cols, keys@, flags) by {
+                            assert forall|i: int| 0 <= i < keys@.len()
+                                implies super::sorting_proof::key_static(t, cols, #[trigger] keys@[i], flags[i]) by {
+                                assert(!none_known(keys@.len())[i]);
+                            }
+                        }
                     }
                 }
                 r
@@ -1523,9 +1587,9 @@ impl Lower<'_> {
                 let r = self.stats_stage(plan, step.at, of, pipe);
                 proof! {
                     if is_sayable(before, step.does) && is_steady(before, old(pipe).turns()) {
-                        let (kept, flags) = choose|kept: Stats, flags: Seq<bool>| #[trigger]
-                            stats_named::stats_lowered(before, *self, input, *of, kept, flags, Some(r));
-                        way = Way { flags, left: false, kept, turns };
+                        let kept = choose|kept: Stats| #[trigger]
+                            stats_named::stats_lowered(before, *self, input, *of, kept, Some(r));
+                        way = Way { flags: Seq::empty(), left: false, kept, turns };
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
                             h.t.text == before.text@ && h.named == before.s.named()
@@ -1571,8 +1635,8 @@ impl Lower<'_> {
             final(pipe).most == (if of.by@.len() == 0 { Some(1u32) } else { None }),
             old(self).aggs is None ==> is_steady(*final(self), final(pipe).turns()),
             final(self).last_cut == old(self).last_cut,
-            exists|kept: Stats, flags: Seq<bool>| #[trigger] stats_named::stats_lowered(
-                *old(self), *final(self), plan.formal(), *of, kept, flags, Some(r),
+            exists|kept: Stats| #[trigger] stats_named::stats_lowered(
+                *old(self), *final(self), plan.formal(), *of, kept, Some(r),
             ),
     )]
     fn stats_stage(&mut self, plan: Plan, at: ByteSpan, of: &Stats, pipe: &mut Pipe) -> Plan {
@@ -1600,9 +1664,9 @@ impl Lower<'_> {
             broadcast use {lemma_extends_refl, lemma_extends_trans};
             assert(extends(before, mid) && extends(mid, *self));
             assert(texts_in(self.carried@) =~= Seq::empty());
-            let (kept, flags) = choose|kept: Stats, flags: Seq<bool>| #[trigger]
-                stats_named::stats_lowered(before, mid, input, *of, kept, flags, given);
-            assert(stats_named::stats_lowered(before, *self, input, *of, kept, flags, Some(r)));
+            let kept = choose|kept: Stats| #[trigger]
+                stats_named::stats_lowered(before, mid, input, *of, kept, given);
+            assert(stats_named::stats_lowered(before, *self, input, *of, kept, Some(r)));
         }
         r
     }

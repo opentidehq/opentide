@@ -1356,7 +1356,7 @@ pub(super) proof fn lemma_eval_start(start: Lower<'_>, input: Json, fields: Seq<
 }
 
 /// What one more flag says of the flags before it.
-proof fn lemma_take_push(f: Seq<bool>, flags: Seq<bool>, flag: bool, i: nat)
+pub(super) proof fn lemma_take_push(f: Seq<bool>, flags: Seq<bool>, flag: bool, i: nat)
     requires
         f.len() > i,
         flags.len() == i,

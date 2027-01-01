@@ -42,7 +42,7 @@ use super::columns_proof::{project_step, standing, tidy};
 use super::evaluated_proof::chained;
 use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, whole_literal};
+use super::fits::{cols_of, extends, whole_literal};
 #[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
@@ -64,8 +64,8 @@ use super::stats_over_proof::over_step;
 use super::stats_proof::stats_step;
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    Been, Way, all_ready, begins, first_most, has_been, is_begun, is_for, is_sayable, is_serial,
-    is_steady, led, led_by, most_after, most_by, one_ready, starts, stirred,
+    Been, Way, all_ready, begins, first_most, has_been, has_grown, is_begun, is_for, is_sayable,
+    is_serial, is_steady, is_way, led, led_by, most_after, most_by, one_ready, starts, stirred,
 };
 #[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
@@ -413,9 +413,10 @@ proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told
         let i = (k - 1) as nat;
         lemma_most(first, of, been, t, n, i);
         assert(has_been(first, most, of, been, i));
-        assert(all_ready(t, steps, been, i + 1));
+        assert(all_ready(t, steps, been, i));
         let now = been[i as int];
         assert(one_ready(t, steps, now, i as int));
+        assert(is_way(first, most, of, now, i));
         let had = led_by(start, t, steps, been, i);
         lemma_most_led(now.l, had, t, steps[i as int], now.way, most_by(most, steps, i));
     }
@@ -469,6 +470,7 @@ pub(super) open spec fn answers(
     let n = of.steps@.len();
     &&& been.len() == n
     &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_been(first, first_most(None, of), of, been, i)
+    &&& forall|i: nat| 1 <= i < n ==> #[trigger] has_grown(first, of, been, i, now)
     &&& forall|t: Told| #[trigger]
         all_ready(t, of.steps@, been, n) && is_for(t, first, of, been) ==> {
             let h = How { t, named: now.s.named() };
@@ -544,6 +546,12 @@ impl Lower<'_> {
                         r.formal(), h, more, cols_of(mid.env), is_serial(of, n as int),
                         turned(had.turns(), then(may, first_step(cut))),
                     );
+                }
+                assert forall|i: nat| 1 <= i < n implies #[trigger] has_grown(first, of, been, i, *self) by {
+                    assert(has_grown(first, of, been, i, mid));
+                    assert forall|a: Lower<'_>| #[trigger] extends(a, mid) implies extends(a, *self) by {
+                        super::fits::lemma_extends_trans(a, mid, *self);
+                    }
                 }
                 assert(answers(first, of, cut, been, had.turns(), *self, r.formal()));
             }

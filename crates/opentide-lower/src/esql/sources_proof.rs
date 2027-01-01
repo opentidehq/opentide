@@ -17,7 +17,7 @@ use opentide_semantics::value::{Record, Text, Value, holds, over, own, value_at}
 use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
-use super::chained_proof::{fields_flat, lemma_eval_turned, stood, tidied};
+use super::chained_proof::{fields_flat, lemma_cols_apart, lemma_eval_turned, stood, tidied};
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads,
     lemma_place_named, lemma_sort_own, lemma_unsorted_at, lemma_with_flat, no_other, row_stands,
@@ -26,6 +26,7 @@ use super::columns_proof::{
 use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::Lower;
 use super::fits::{cols_of, said_single, singles_hold};
+use super::flags_proof::{any_asks, any_flat, any_static, says_flags};
 use super::meaning::{Column, Columns, read, stored};
 use super::sorted_proof::{allowed, in_turn, sort_column, turned, unsorted};
 use super::staged::{How, events_seen, gives, gives_so, in_window, is_read};
@@ -585,6 +586,15 @@ pub(super) open spec fn row_start() -> spec_fn(Flow) -> bool {
     |f: Flow| f == (Flow { cols: closed(Map::empty()), rows: one_row(), series: false })
 }
 
+/// What is asked of the fields of a `ROW` and of the engine: what an `EVAL` of the one empty
+/// row asks, whichever fields are said to hold no list.
+pub(super) open spec fn row_ready(t: Told, fields: Seq<Field>) -> bool {
+    let none = closed(Map::empty());
+    &&& any_static(t, none, fields)
+    &&& any_asks(t, none, fields, one_row())
+    &&& any_flat(t, none, fields)
+}
+
 /// What [`Lower::source`] says of a `ROW`: its plan gives the one row with each field set,
 /// where the fields are proved and what they ask of the engine holds.
 pub(super) open spec fn made_of_row(
@@ -595,14 +605,8 @@ pub(super) open spec fn made_of_row(
     made: Json,
 ) -> bool {
     flags.len() == fields.len() && forall|h: How|
-        #![trigger eval_static(h.t, closed(Map::empty()), fields, flags)]
-        eval_given(h, before, fields) && eval_static(h.t, closed(Map::empty()), fields, flags)
-            && eval_ok(h.t, closed(Map::empty()), fields, flags, one_row()) && fields_flat(
-            h.t,
-            closed(Map::empty()),
-            fields,
-            flags,
-        ) ==> {
+        #![trigger eval_given(h, before, fields)]
+        eval_given(h, before, fields) && row_ready(h.t, fields) ==> {
             let more = How { t: h.t, named: after.s.named() };
             &&& gives(
                 made,
@@ -675,7 +679,32 @@ proof fn lemma_empty_apart()
     }
 }
 
+/// Of a plan that nothing reads everything is so.
+proof fn lemma_read_nowhere(j: Json, h: How, cols: Columns, may: spec_fn(Flow) -> bool)
+    requires
+        forall|w: World| !is_read(h, w),
+        apart(cols),
+    ensures
+        gives(j, h, cols, false, may),
+        tidy(j, h, cols),
+{
+    reveal(gives);
+    reveal(tidy);
+}
+
+/// The one row is as its columns, which are none, say.
+proof fn lemma_row_well(t: Told)
+    ensures
+        super::flags_proof::holds_well(t, closed(Map::empty()), one_row()),
+{
+    lemma_empty_tidy();
+    assert forall|j: int| 0 <= j < one_row().len() implies singles_hold(
+        asked(t, closed(Map::empty()), (#[trigger] one_row()[j]).row),
+    ) by {}
+}
+
 /// The plan of a `ROW`, from what the lowering of its fields says: the row is tidy.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_made_of_row(
     before: Lower<'_>,
     after: Lower<'_>,
@@ -685,6 +714,22 @@ pub(super) proof fn lemma_made_of_row(
 )
     requires
         flags.len() == fields.len(),
+        says_flags(before, fields, flags),
+        cols_of(before.env) == closed(Map::empty()),
+        before.s.named().is_prefix_of(after.s.named()),
+        forall|h: How|
+            eval_given(h, before, fields) && #[trigger] eval_static(
+                h.t,
+                closed(Map::empty()),
+                fields,
+                flags,
+            ) ==> cols_of(after.env) == cols_at(
+                h.t,
+                closed(Map::empty()),
+                fields,
+                flags,
+                fields.len(),
+            ),
         forall|h: How|
             #![trigger eval_static(h.t, closed(Map::empty()), fields, flags)]
             eval_given(h, before, fields) && eval_static(h.t, closed(Map::empty()), fields, flags)
@@ -700,17 +745,22 @@ pub(super) proof fn lemma_made_of_row(
     ensures
         made_of_row(before, after, fields, flags, made),
 {
+    hide(eval_static);
+    hide(eval_ok);
+    hide(any_asks);
+    hide(any_static);
+    hide(any_flat);
+    hide(fields_flat);
+    hide(cols_at);
+    hide(chained);
+    hide(stood);
+    hide(apart);
+    hide(super::flags_proof::holds_well);
     let none = closed(Map::empty());
     let n = fields.len();
     assert forall|h: How|
-        #![trigger eval_static(h.t, none, fields, flags)]
-        eval_given(h, before, fields) && eval_static(h.t, none, fields, flags) && eval_ok(
-            h.t,
-            none,
-            fields,
-            flags,
-            one_row(),
-        ) && fields_flat(h.t, none, fields, flags) implies {
+        #![trigger eval_given(h, before, fields)]
+        eval_given(h, before, fields) && row_ready(h.t, fields) implies {
         let more = How { t: h.t, named: after.s.named() };
         &&& gives(
             made,
@@ -722,16 +772,47 @@ pub(super) proof fn lemma_made_of_row(
         &&& tidy(made, more, cols_of(after.env))
     } by {
         let more = How { t: h.t, named: after.s.named() };
-        let (had, less) = (
-            chained(row_start(), h.t, fields, flags, n),
-            chained(tidied(turned(Seq::empty(), row_start()), none), h.t, fields, flags, n),
-        );
-        assert forall|f: Flow| #[trigger] had(f) implies less(f) by {
-            lemma_row_chained(h.t, fields, flags, n, f);
+        assert(eval_static(h.t, none, fields, flags)) by {
+            reveal(any_static);
         }
-        super::sorted_proof::lemma_gives_weaker(made, more, cols_of(after.env), false, had, less);
-        lemma_empty_apart();
-        lemma_eval_turned(made, more, none, fields, flags, false, Seq::empty(), row_start());
+        assert(fields_flat(h.t, none, fields, flags)) by {
+            reveal(any_flat);
+        }
+        assert(cols_of(after.env) == cols_at(h.t, none, fields, flags, n));
+        if !(exists|w: World| #[trigger] is_read(h, w)) {
+            assert forall|w: World| is_read(more, w) implies false by {
+                super::staged::lemma_read_less(h, more, w);
+            }
+            lemma_empty_apart();
+            lemma_cols_apart(h.t, none, fields, flags, n);
+            lemma_read_nowhere(
+                made,
+                more,
+                cols_of(after.env),
+                turned(Seq::empty(), stood(row_start(), h.t, fields, flags, n)),
+            );
+        } else {
+            lemma_row_well(h.t);
+            lemma_empty_apart();
+            assert(super::flags_proof::eval_asks(h, none, fields, one_row()));
+            let (had, less) = (
+                chained(row_start(), h.t, fields, flags, n),
+                chained(tidied(turned(Seq::empty(), row_start()), none), h.t, fields, flags, n),
+            );
+            assert forall|f: Flow| #[trigger] had(f) implies less(f) by {
+                lemma_row_chained(h.t, fields, flags, n, f);
+            }
+            super::sorted_proof::lemma_gives_weaker(
+                made,
+                more,
+                cols_of(after.env),
+                false,
+                had,
+                less,
+            );
+            lemma_empty_apart();
+            lemma_eval_turned(made, more, none, fields, flags, false, Seq::empty(), row_start());
+        }
     }
 }
 

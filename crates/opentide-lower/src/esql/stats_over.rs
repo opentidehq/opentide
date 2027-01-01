@@ -17,14 +17,16 @@ use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends};
 #[cfg(verus_keep_ghost)]
+use super::flags_proof::{lemma_asks_given, says_flags, well};
+#[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, is_aggregate_call, plain_literal, title};
 #[cfg(verus_keep_ghost)]
 use super::stats_over_proof::{
     around, covers_over, field_split, has_spine, known_may, lemma_known_may, lemma_no_spine,
-    lemma_over_covers, lemma_over_gives, lemma_over_ready, lemma_split_more, named, over_ready,
-    over_step, spined, split_so, split_upto,
+    lemma_over_covers, lemma_over_gives, lemma_over_ready, lemma_split_more, named, over_mids,
+    over_ready, over_step, spined, split_so, split_upto,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{agg_proved, field_ready, stats_cols, stats_ready, stats_step};
@@ -404,14 +406,13 @@ impl Lower<'_> {
                         How { t: h.t, named: final(self).s.named() },
                         cols_of(final(self).env),
                     ),
-            exists|flags: Seq<bool>| #![trigger flags.len()]
-                forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+            forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
                 old(self).aggs is None && !old(self).env.series
                     && h.t.text == old(self).text@ && h.named == old(self).s.named()
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
                     && over_ready(h.t, cols_of(old(self).env), *stats)
-                    && covers_over(plan.formal(), h, cols_of(old(self).env), *stats, flags, may)
+                    && covers_over(plan.formal(), h, cols_of(old(self).env), *stats, may)
                     ==> !final(self).env.series && r is Some && gives(
                         r->Some_0.formal(),
                         How { t: h.t, named: final(self).s.named() },
@@ -449,12 +450,10 @@ impl Lower<'_> {
                                 && h.t.text == start.text@ && h.named == start.s.named()
                                 && gives(input, h, cols, series, may)
                                 && over_ready(h.t, cols, *stats)
-                                && covers_over(input, h, cols, *stats, Seq::empty(), may)
+                                && covers_over(input, h, cols, *stats, may)
                                 implies false by {
                             lemma_over_ready(input, h, cols, *stats, alone, after@, places);
                         }
-                        let flags: Seq<bool> = Seq::empty();
-                        assert(flags.len() == 0);
                     }
                     return None;
                 };
@@ -466,7 +465,7 @@ impl Lower<'_> {
                 self.env.series = false;
                 proof! {
                     let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                        flags.len() == after@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                        flags.len() == after@.len() && says_flags(mid, after@, flags) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(made_of, h, cols_of(mid.env), series, may), eval_static(h.t, cols_of(mid.env), after@, flags)]
                         eval_given(h, mid, after@)
                             && gives(made_of, h, cols_of(mid.env), series, may)
@@ -487,7 +486,7 @@ impl Lower<'_> {
                             && h.t.text == start.text@ && h.named == start.s.named()
                             && gives(input, h, cols, series, may)
                             && over_ready(h.t, cols, *stats)
-                            && covers_over(input, h, cols, *stats, flags, may)
+                            && covers_over(input, h, cols, *stats, may)
                             implies gives(
                         r.formal(),
                         How { t: h.t, named: self.s.named() },
@@ -501,22 +500,26 @@ impl Lower<'_> {
                         assert(gives(input, h, cols, series, known));
                         let h1 = How { t: h.t, named: mid.s.named() };
                         assert(cols_of(mid.env) == stats_cols(h.t, cols, alone));
-                        let step = then(known, stats_step(h.t, alone));
+                        let step = over_mids(may, h.t, cols, alone);
                         assert(gives(made_of, h1, cols_of(mid.env), false, step));
-                        lemma_over_covers(
-                            input, made_of, h, h1, cols, *stats, alone, after@, places, flags, may,
-                        );
+                        assert(tidy(made_of, h1, cols_of(mid.env)));
+                        lemma_over_covers(input, h, cols, *stats, alone, after@, places, may);
                         assert(eval_given(h1, mid, after@));
+                        lemma_asks_given(mid, made_of, h1, after@, flags, false, step);
+                        assert(gives(
+                            made_of, h1, cols_of(mid.env), false,
+                            well(h1, cols_of(mid.env), after@, step),
+                        ));
                         lemma_over_gives(
                             input, r.formal(), h, How { t: h.t, named: self.s.named() }, cols,
-                            cols_of(self.env), *stats, alone, after@, places, flags, may,
+                            cols_of(self.env), *stats, alone, after@, places, flags, may, h1,
+                            cols_of(mid.env),
                         );
                         super::stats_over_proof::lemma_over_made_tidy(
                             r.formal(), How { t: h.t, named: self.s.named() }, cols, alone, after@,
                             flags, *stats, may,
                         );
                     }
-                    assert(flags.len() == after@.len());
                 }
                 return Some(r);
             }
@@ -545,8 +548,6 @@ impl Lower<'_> {
                     || !has_spine(stats.gives@[j].value));
                 assert(title(t, stats.gives@[j]) is Some);
             }
-            let flags: Seq<bool> = Seq::empty();
-            assert(flags.len() == 0);
         }
         self.one_stats(plan, stats, at)
     }

@@ -45,16 +45,14 @@ pub(super) open spec fn all_named(text: Seq<char>, of: Stats) -> bool {
 /// What [`Lower::stats`] says of the plan it makes: `kept` are the fields that nothing
 /// shadows, and it gives what `stages::stats_command` says of them. Where each is one
 /// aggregate the rows are those of `stats_step`; where one computes with what its aggregate
-/// gives they are those of `over_step`, and `flags` say of the fields of the `EVAL` after the
-/// aggregates which hold no list, as the lowering finds. Either way they are `tidy`, which
-/// the next command asks.
+/// gives they are those of `over_step`. Either way they are `tidy`, which the next command
+/// asks.
 pub(super) open spec fn stats_lowered(
     before: Lower<'_>,
     after: Lower<'_>,
     input: Json,
     of: Stats,
     kept: Stats,
-    flags: Seq<bool>,
     r: Option<Plan>,
 ) -> bool {
     &&& all_named(before.text@, of) ==> kept_so(before.text@, of, kept)
@@ -89,7 +87,6 @@ pub(super) open spec fn stats_lowered(
             h,
             cols_of(before.env),
             kept,
-            flags,
             may,
         ) ==> stats_given(after, h, then(may, over_step(h.t, kept)), r)
 }
@@ -402,8 +399,8 @@ impl Lower<'_> {
             final(self).text@ == old(self).text@,
             extends(*old(self), *final(self)),
             old(self).aggs is None ==> final(self).aggs is None,
-            exists|kept: Stats, flags: Seq<bool>| #[trigger]
-                stats_lowered(*old(self), *final(self), plan.formal(), *stats, kept, flags, r),
+            exists|kept: Stats| #[trigger]
+                stats_lowered(*old(self), *final(self), plan.formal(), *stats, kept, r),
     )]
     pub(super) fn stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
         proof_decl! {
@@ -414,7 +411,7 @@ impl Lower<'_> {
             proof! {
                 assert(!all_named(start.text@, *stats));
                 assert(stats_lowered(
-                    start, *self, plan.formal(), *stats, *stats, Seq::empty(), r,
+                    start, *self, plan.formal(), *stats, *stats, r,
                 ));
             }
             return r;
@@ -429,25 +426,7 @@ impl Lower<'_> {
         let r = self.split_stats(plan, &kept, at);
         proof! {
             assert(mid.env == start.env && mid.s.named() == start.s.named());
-            let flags = choose|flags: Seq<bool>| #![trigger flags.len()] (forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                #![trigger gives(input, h, cols_of(mid.env), series, may)]
-                mid.aggs is None && !mid.env.series
-                    && h.t.text == mid.text@ && h.named == mid.s.named()
-                    && gives(input, h, cols_of(mid.env), series, may)
-                    && over_ready(h.t, cols_of(mid.env), kept)
-                    && covers_over(input, h, cols_of(mid.env), kept, flags, may)
-                    ==> !self.env.series && r is Some && gives(
-                        r->Some_0.formal(),
-                        How { t: h.t, named: self.s.named() },
-                        cols_of(self.env),
-                        false,
-                        then(may, over_step(h.t, kept)),
-                    ) && tidy(
-                        r->Some_0.formal(),
-                        How { t: h.t, named: self.s.named() },
-                        cols_of(self.env),
-                    ));
-            assert(stats_lowered(start, *self, input, *stats, kept, flags, r));
+            assert(stats_lowered(start, *self, input, *stats, kept, r));
         }
         r
     }
