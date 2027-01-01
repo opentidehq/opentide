@@ -58,6 +58,7 @@ mod lists;
 mod narrowed;
 mod parse;
 mod parse_regex;
+mod parse_typed;
 pub(in crate::kql) mod picked;
 mod printed;
 mod renamed;

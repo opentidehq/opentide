@@ -220,7 +220,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a value of a grouped field is in a list or in a column of a data table.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): what a grouped field matches among a list is not written
     #[verus_verify(external_body)]
     pub(super) fn among_rows(
         &self,

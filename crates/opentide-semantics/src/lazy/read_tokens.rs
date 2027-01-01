@@ -34,20 +34,20 @@ pub(super) proof fn lemma_stands(p: Quoted, i: nat, a: Text, b: Text)
 }
 
 /// `[-+]?` is read as such, a `(` or a `[` behind it.
-proof fn lemma_sign_part(p: Quoted, i: nat, met: Met)
+pub(super) proof fn lemma_sign_part(p: Quoted, i: nat, met: Met, f: Flags)
     requires
+        f.case == Case::Exact,
+        !f.spaced,
+        !f.swapped,
         stands_in(p, i, sign_text()),
         at(p, i + 5) == Some('(') || at(p, i + 5) == Some('['),
     ensures
-        part(Dialect::Kusto, p, i, all_lines(), met) == Some(
-            (Tree::One(sign_class(), false), i + 4, met),
-        ),
-        repeated(Dialect::Kusto, p, i + 4, all_lines(), Tree::One(sign_class(), false)) == Some(
+        part(Dialect::Kusto, p, i, f, met) == Some((Tree::One(sign_class(), false), i + 4, met)),
+        repeated(Dialect::Kusto, p, i + 4, f, Tree::One(sign_class(), false)) == Some(
             (maybe_sign(), i + 5),
         ),
 {
     let d = Dialect::Kusto;
-    let f = all_lines();
     let t = sign_text();
     assert(p[(i + 0) as int] == (t[0], false));
     assert(p[(i + 1) as int] == (t[1], false));
@@ -108,9 +108,9 @@ proof fn lemma_hex_row_read(p: Quoted, i: nat, met: Met)
     let x_one = Tree::One(x_class(), false);
     let hex_one = Tree::One(hex_class(), false);
     // The classes.
-    lemma_pair_read(p, i + 1, met, 'x', 'X');
+    lemma_pair_read(p, i + 1, met, 'x', 'X', all_lines());
     assert(x_class() =~= pair_class('x', 'X'));
-    lemma_hex_class(p, i + 5, met);
+    lemma_hex_class(p, i + 5, met, all_lines());
     // From the last item back.
     row_is(d, p, i + 17, f, met, false);
     assert(passed(d, p, i + 17, f) == Some(i + 17));
@@ -138,8 +138,11 @@ proof fn lemma_hex_row_read(p: Quoted, i: nat, met: Met)
 }
 
 /// `[0-9a-fA-F]`.
-proof fn lemma_hex_class(p: Quoted, i: nat, met: Met)
+pub(super) proof fn lemma_hex_class(p: Quoted, i: nat, met: Met, f: Flags)
     requires
+        f.case == Case::Exact,
+        !f.spaced,
+        !f.swapped,
         i + 11 <= p.len(),
         p[(i + 0) as int] == ('[', false),
         p[(i + 1) as int] == ('0', false),
@@ -153,12 +156,9 @@ proof fn lemma_hex_class(p: Quoted, i: nat, met: Met)
         p[(i + 9) as int] == ('F', false),
         p[(i + 10) as int] == (']', false),
     ensures
-        part(Dialect::Kusto, p, i, all_lines(), met) == Some(
-            (Tree::One(hex_class(), false), i + 11, met),
-        ),
+        part(Dialect::Kusto, p, i, f, met) == Some((Tree::One(hex_class(), false), i + 11, met)),
 {
     let d = Dialect::Kusto;
-    let f = all_lines();
     let num = range('0', '9');
     let small = range('a', 'f');
     let big = range('A', 'F');
@@ -207,7 +207,7 @@ proof fn lemma_digit_row_read(p: Quoted, i: nat, met: Met)
     assert(p[(i + 4) as int] == (t[4], false));
     assert(p[(i + 5) as int] == (t[5], false));
     let digit = Tree::One(digit_class(), false);
-    lemma_digit_class_read(p, i, met);
+    lemma_digit_class_read(p, i, met, all_lines());
     row_is(d, p, i + 6, f, met, false);
     assert(passed(d, p, i + 6, f) == Some(i + 6));
     row_is(d, p, i, f, met, true);
@@ -257,8 +257,11 @@ proof fn lemma_either_read(p: Quoted, i: nat, met: Met)
 }
 
 /// A class of a letter's two forms is read as such.
-proof fn lemma_pair_read(p: Quoted, i: nat, met: Met, a: char, b: char)
+pub(super) proof fn lemma_pair_read(p: Quoted, i: nat, met: Met, a: char, b: char, f: Flags)
     requires
+        f.case == Case::Exact,
+        !f.spaced,
+        !f.swapped,
         'A' <= a <= 'Z' || 'a' <= a <= 'z',
         'A' <= b <= 'Z' || 'a' <= b <= 'z',
         i + 4 <= p.len(),
@@ -267,12 +270,11 @@ proof fn lemma_pair_read(p: Quoted, i: nat, met: Met, a: char, b: char)
         p[(i + 2) as int] == (b, false),
         p[(i + 3) as int] == (']', false),
     ensures
-        part(Dialect::Kusto, p, i, all_lines(), met) == Some(
+        part(Dialect::Kusto, p, i, f, met) == Some(
             (Tree::One(pair_class(a, b), false), i + 4, met),
         ),
 {
     let d = Dialect::Kusto;
-    let f = all_lines();
     let one_of = range(a, a);
     let two = range(b, b);
     assert(member(d, p, i + 1, f) == Some((Member::Is(a), i + 2)));
@@ -298,20 +300,27 @@ pub open spec fn lettered(w: Seq<(char, char)>) -> bool {
 }
 
 /// A word's classes, up to the `|` or the `)`.
-proof fn lemma_word_read(p: Quoted, i: nat, met: Met, w: Seq<(char, char)>, first: bool)
+pub(super) proof fn lemma_word_read(
+    p: Quoted,
+    i: nat,
+    met: Met,
+    w: Seq<(char, char)>,
+    first: bool,
+    f: Flags,
+)
     requires
+        f.case == Case::Exact,
+        !f.spaced,
+        !f.swapped,
         lettered(w),
         stands_in(p, i, word_text(w)),
         word_text(w).len() == 4 * w.len(),
         at(p, i + 4 * w.len()) == Some('|') || at(p, i + 4 * w.len()) == Some(')'),
     ensures
-        row(Dialect::Kusto, p, i, all_lines(), met, first) == Some(
-            (word_row(w), i + 4 * w.len(), all_lines(), met),
-        ),
+        row(Dialect::Kusto, p, i, f, met, first) == Some((word_row(w), i + 4 * w.len(), f, met)),
     decreases w.len(),
 {
     let d = Dialect::Kusto;
-    let f = all_lines();
     row_is(d, p, i, f, met, first);
     assert(passed(d, p, i, f) == Some(i));
     if w.len() > 0 {
@@ -326,12 +335,12 @@ proof fn lemma_word_read(p: Quoted, i: nat, met: Met, w: Seq<(char, char)>, firs
         assert(p[(i + 3) as int] == (head[3], false));
         assert('A' <= w[0].0 <= 'Z' && 'a' <= w[0].1 <= 'z');
         let item = Tree::One(pair_class(a, b), false);
-        lemma_pair_read(p, i, met, a, b);
+        lemma_pair_read(p, i, met, a, b, f);
         assert forall|k: int| 0 <= k < w.skip(1).len() implies 'A' <= (#[trigger] w.skip(1)[k]).0
             <= 'Z' && 'a' <= w.skip(1)[k].1 <= 'z' by {
             assert(w.skip(1)[k] == w[k + 1]);
         }
-        lemma_word_read(p, i + 4, met, w.skip(1), false);
+        lemma_word_read(p, i + 4, met, w.skip(1), false, f);
         if w.len() > 1 {
             assert(tail[0] == '[');
             assert(p[(i + 4 + 0) as int] == (tail[0], false));
@@ -440,7 +449,7 @@ pub(super) proof fn lemma_whole_row_read(p: Quoted, i: nat, met: Met)
     assert(p[(i + 5 + 1) as int] == (either[1], false));
     assert(p[(i + 5 + 2) as int] == (either[2], false));
     lemma_either_read(p, i + 5, met);
-    lemma_sign_part(p, i, met);
+    lemma_sign_part(p, i, met, all_lines());
     row_is(d, p, i + 33, f, met, false);
     assert(passed(d, p, i + 33, f) == Some(i + 33));
     then_is(d, p, i + 33, f, met, either_number());
@@ -661,8 +670,11 @@ pub(super) proof fn lemma_guid_read(p: Quoted, i: nat, met: Met)
 }
 
 /// `[0-9]`.
-proof fn lemma_digit_class_read(p: Quoted, i: nat, met: Met)
+pub(super) proof fn lemma_digit_class_read(p: Quoted, i: nat, met: Met, f: Flags)
     requires
+        f.case == Case::Exact,
+        !f.spaced,
+        !f.swapped,
         i + 5 <= p.len(),
         p[(i + 0) as int] == ('[', false),
         p[(i + 1) as int] == ('0', false),
@@ -670,12 +682,9 @@ proof fn lemma_digit_class_read(p: Quoted, i: nat, met: Met)
         p[(i + 3) as int] == ('9', false),
         p[(i + 4) as int] == (']', false),
     ensures
-        part(Dialect::Kusto, p, i, all_lines(), met) == Some(
-            (Tree::One(digit_class(), false), i + 5, met),
-        ),
+        part(Dialect::Kusto, p, i, f, met) == Some((Tree::One(digit_class(), false), i + 5, met)),
 {
     let d = Dialect::Kusto;
-    let f = all_lines();
     let num = range('0', '9');
     let digit = Tree::One(digit_class(), false);
     assert(member(d, p, i + 1, f) == Some((Member::Is('0'), i + 2)));
@@ -736,7 +745,7 @@ proof fn lemma_dot_part_read(p: Quoted, i: nat, met: Met)
     assert(passed(d, p, i + 9, f) == Some(i + 9));
     let last = before(dot, Tree::Empty);
     assert(row(d, p, i + 9, f, met, false) == Some((last, i + 11, f, met)));
-    lemma_digit_class_read(p, i + 3, met);
+    lemma_digit_class_read(p, i + 3, met, all_lines());
     then_is(d, p, i + 8, f, met, digit);
     assert(passed(d, p, i + 8, f) == Some(i + 8));
     assert(passed(d, p, i + 9, f) == Some(i + 9));
@@ -790,7 +799,7 @@ proof fn lemma_exp_part_read(p: Quoted, i: nat, met: Met)
     let digit = Tree::One(digit_class(), false);
     let e = Tree::One(e_class(), false);
     // `[0-9]*`.
-    lemma_digit_class_read(p, i + 12, met);
+    lemma_digit_class_read(p, i + 12, met, all_lines());
     row_is(d, p, i + 18, f, met, false);
     assert(passed(d, p, i + 18, f) == Some(i + 18));
     then_is(d, p, i + 17, f, met, digit);
@@ -803,14 +812,14 @@ proof fn lemma_exp_part_read(p: Quoted, i: nat, met: Met)
     assert(row(d, p, i + 12, f, met, false) == Some((digits_then, i + 18, f, met)));
     // `[-+]?`.
     assert(stands_in(p, i + 7, sign_text()));
-    lemma_sign_part(p, i + 7, met);
+    lemma_sign_part(p, i + 7, met, all_lines());
     then_is(d, p, i + 11, f, met, Tree::One(sign_class(), false));
     row_is(d, p, i + 7, f, met, false);
     assert(passed(d, p, i + 7, f) == Some(i + 7));
     let tail = before(maybe_sign(), digits_then);
     assert(row(d, p, i + 7, f, met, false) == Some((tail, i + 18, f, met)));
     // `[eE]`.
-    lemma_pair_read(p, i + 3, met, 'e', 'E');
+    lemma_pair_read(p, i + 3, met, 'e', 'E', all_lines());
     assert(e_class() =~= pair_class('e', 'E'));
     then_is(d, p, i + 7, f, met, e);
     assert(passed(d, p, i + 7, f) == Some(i + 7));
@@ -884,7 +893,7 @@ proof fn lemma_mantissa_read(p: Quoted, i: nat, met: Met)
     assert(p[(i + 38) as int] == (t[38], false));
     let digit = Tree::One(digit_class(), false);
     lemma_dot_part_read(p, i, met);
-    lemma_digit_class_read(p, i + 13, met);
+    lemma_digit_class_read(p, i + 13, met, all_lines());
     lemma_exp_part_read(p, i + 19, met);
     row_is(d, p, i + 39, f, met, false);
     assert(passed(d, p, i + 39, f) == Some(i + 39));
@@ -956,8 +965,8 @@ pub(super) proof fn lemma_real_read(p: Quoted, i: nat, met: Met)
     // The alternatives, from the last one back.
     lemma_hex_row_read(p, i + 8, met);
     lemma_mantissa_read(p, i + 26, met);
-    lemma_word_read(p, i + 66, met, inf_word(), true);
-    lemma_word_read(p, i + 79, met, nan_word(), true);
+    lemma_word_read(p, i + 66, met, inf_word(), true, all_lines());
+    lemma_word_read(p, i + 79, met, nan_word(), true, all_lines());
     alternatives_is(d, p, i + 79, f, met);
     assert(alternatives(d, p, i + 79, f, met) == Some((word_row(nan_word()), i + 91, met)));
     alternatives_is(d, p, i + 66, f, met);
@@ -975,7 +984,7 @@ pub(super) proof fn lemma_real_read(p: Quoted, i: nat, met: Met)
     assert(sign(p, i + 92) is None);
     row_is(d, p, i + 92, f, met, false);
     then_is(d, p, i + 92, f, met, real_either());
-    lemma_sign_part(p, i, met);
+    lemma_sign_part(p, i, met, all_lines());
     row_is(d, p, i + 5, f, met, false);
     assert(passed(d, p, i + 5, f) == Some(i + 5));
     let after = before(real_either(), Tree::Empty);
@@ -1017,8 +1026,8 @@ pub(super) proof fn lemma_bool_read(p: Quoted, i: nat, met: Met)
     assert(p[(i + 37 + 0) as int] == (bar[0], false));
     assert(lettered(true_word()));
     assert(lettered(false_word()));
-    lemma_word_read(p, i, met, true_word(), true);
-    lemma_word_read(p, i + 17, met, false_word(), true);
+    lemma_word_read(p, i, met, true_word(), true, all_lines());
+    lemma_word_read(p, i + 17, met, false_word(), true, all_lines());
     lemma_whole_row_read(p, i + 38, met);
     alternatives_is(d, p, i + 38, f, met);
     assert(alternatives(d, p, i + 38, f, met) == Some((whole_row(), i + 71, met)));

@@ -4,13 +4,18 @@
 //! sections of a query read, no two of one name ([`are_found`]), where nothing stands behind its
 //! `condition` and it has no option; [`names_first`] and [`groups_first`] are what
 //! `Lowering::named_first` leaves of a lowering and what `Lowering::grouped_first` makes of `match`.
+//! Where `condition` asks for an event of each variable ([`asks_each`]) the lowering takes none for
+//! one that may be absent ([`lemma_none_absent`]).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, WindowKind as Windows};
 use vstd::prelude::*;
+use vstd::std_specs::btree::btree_set_inv;
 
 use super::Lowering;
+use super::clauses::{lowers_window, timed_unsplit};
+use super::exists::{line_needs, needing, needs, stands_on};
 use super::expr::covered;
 use super::fields::{Input, Source};
 use super::fits::{grows, input_from, input_of, proved_in, widens};
@@ -20,7 +25,7 @@ use super::joins::{all_there, events_sized, pivot_of};
 use super::joint::named_apart;
 use super::keyed::{keys_covered, names_part};
 use super::linked::{Chained, inputs_at};
-use super::marked::lemma_line_marked;
+use super::marked::{absent_found, lemma_line_marked};
 use super::meaning::stages::groups::window_of;
 use super::meaning::stages::reads::match_by;
 use super::named::lemma_at_some;
@@ -29,7 +34,7 @@ use super::ordinary::{
 };
 use super::parts::{children, lemma_preorder, preorder, preorders};
 use super::plans::ends_there;
-use super::query::{Read, Rest, Root0, WindowKind, are_sorted, is_read, read_by};
+use super::query::{Read, Rest, Root0, WindowKind, are_sorted, is_read, of_part, read_by};
 use super::stood::{
     assigns, defined, defines, is_joined, is_line, is_test, line_at, one_each, plain_lines,
 };
@@ -546,6 +551,7 @@ pub(super) open spec fn groups_first(
     &&& rest.window matches Some(w) ==> query.matched@.len() > 0 && (
     query.matched@[0].window matches Some(asked) && asked.seconds == Some(w.seconds) && w.seconds
         > 0 && same_kind(w.kind, asked.kind))
+    &&& lowers_window(query) && timed_unsplit(after) ==> rest.window is Some
     &&& proved_in(before) && !before.rows && keys_covered(before, names) ==> grows(
         before,
         Lowering { rows: before.rows, ..after },
@@ -727,6 +733,9 @@ pub(super) proof fn lemma_starts(
     ensures
         starts_right(first, then, after, query),
         !after.search,
+        after.optional == then.optional,
+        btree_set_inv(&after.optional),
+        after.profile == before.profile,
 {
     hide(are_sorted);
     hide(covered);
@@ -767,10 +776,8 @@ pub(super) proof fn lemma_starts(
     lemma_events_made(first, then, query, read.events, read.events);
     let m = choose|m: Lines| #[trigger]
         made_right(m, query) && m.l == then && m.now == read.events && m.last == read.events
-            && m.was.inputs == first.inputs && m.was.rows == first.rows && finds_inputs(
-            m.was,
-            query,
-        );
+            && m.was.inputs == first.inputs && m.was.rows == first.rows && m.was.profile
+            == first.profile && finds_inputs(m.was, query);
     assert(grows(m.mid, m.is));
     assert(grows(m.is, m.l));
     lemma_keys_there(then, m, query, read.names@);
@@ -788,6 +795,7 @@ pub(super) proof fn lemma_groups(before: Lowering, query: Query, after: Lowering
             w.kind,
             asked.kind,
         )),
+        lowers_window(query) && timed_unsplit(after) ==> read.rest.window is Some,
 {
     hide(grows);
     hide(are_sorted);
@@ -866,6 +874,132 @@ proof fn lemma_keys_there(
 }
 
 // ---- The joins
+/// Whether a query has an event variable, a window of `match` that is not before or after an event,
+/// and nothing behind its `condition`.
+pub(super) open spec fn joins_some(query: Query) -> bool {
+    &&& ends_there(query)
+    &&& exists|v: Text| #[trigger] names_input(query, v)
+    &&& window_of(query) matches Some(w) ==> !(w.kind is After) && !(w.kind is Before)
+}
+
+/// Whether a part is a variable, `$e`, or asks for a count of it that no events do not have.
+pub(super) open spec fn part_asks(part: Part, v: Text) -> bool {
+    of_part(part) == Some((v, false))
+}
+
+/// Whether a line of `condition` is such a part, or an `and` of which one is.
+pub(super) open spec fn line_asks(line: Line, v: Text) -> bool {
+    line.says matches Says::Part(part) && (part_asks(part, v) || (part.is matches Kind::And(of)
+        && exists|m: int| 0 <= m < of@.len() && part_asks(#[trigger] of@[m], v)))
+}
+
+/// Whether `condition` asks for an event of each variable of the query, as `$e1 and #e2 > 3`.
+pub(super) open spec fn asks_each(query: Query) -> bool {
+    forall|v: Text| #[trigger]
+        names_input(query, v) ==> exists|k: int|
+            0 <= k < query.condition@.len() && line_asks(#[trigger] query.condition@[k], v)
+}
+
+/// One part that needs an input is one of those that do.
+proof fn lemma_one_needs(l: Lowering, parts: Seq<Part>, depth: u32, i: usize, m: int)
+    requires
+        0 <= m < parts.len(),
+        needs(l, parts[m], true, depth, i),
+    ensures
+        needing(l, parts, true, depth, i) >= 1,
+    decreases parts.len(),
+{
+    if m < parts.len() - 1 {
+        assert(parts.drop_last()[m] == parts[m]);
+        lemma_one_needs(l, parts.drop_last(), depth, i, m);
+    }
+}
+
+/// A line that asks for an event of a variable needs its input.
+proof fn lemma_asks_needs(l: Lowering, line: Line, v: Text, i: usize)
+    requires
+        line_asks(line, v),
+        stands_on(l, v, i),
+    ensures
+        line_needs(l, line, i),
+{
+    if let Says::Part(part) = line.says {
+        if !part_asks(part, v) {
+            if let Kind::And(of) = part.is {
+                let m = choose|m: int| 0 <= m < of@.len() && part_asks(#[trigger] of@[m], v);
+                assert(needs(l, of@[m], true, 1, i));
+                lemma_one_needs(l, of@, 1, i, m);
+            }
+        }
+    }
+}
+
+/// No event may be absent of a query whose `condition` asks for one of each variable: so the
+/// lowering finds it, whatever lowering that is.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_none_absent(
+    before: Lowering,
+    first: Lowering,
+    then: Lowering,
+    query: Query,
+    after: Lowering,
+    read: Read,
+)
+    requires
+        read_by(before, first, then, query, after, read),
+        is_new(before),
+        starts_plainly(query),
+        joins_some(query),
+        asks_each(query),
+        plain_lines(query),
+        ordinary_lines(query),
+    ensures
+        all_there(after),
+{
+    lemma_starts(before, first, then, query, after, read);
+    assert(are_found(first.inputs@, query)) by {
+        assert(nothing_later(query) && query.setup@.len() == 0);
+    }
+    lemma_events_made(first, then, query, read.events, read.events);
+    let m = choose|m: Lines| #[trigger]
+        made_right(m, query) && m.l == then && m.now == read.events && m.last == read.events
+            && m.was.inputs == first.inputs && m.was.rows == first.rows && m.was.search
+            == first.search && finds_inputs(m.was, query);
+    assert(grows(m.mid, m.is));
+    assert(grows(m.is, m.l));
+    lemma_asks_each(m, query);
+}
+
+/// The same of the lowering that the lines are read with.
+proof fn lemma_asks_each(m: Lines, query: Query)
+    requires
+        made_right(m, query),
+        are_found(m.was.inputs@, query),
+        joins_some(query),
+        asks_each(query),
+    ensures
+        all_there(m.mid),
+{
+    hide(line_asks);
+    hide(line_needs);
+    assert(absent_found(m.mid, query.condition@));
+    let inputs = m.was.inputs@;
+    assert(m.mid.inputs@ == inputs);
+    assert forall|i: usize| !(#[trigger] m.mid.optional@.contains(i)) by {
+        if m.mid.optional@.contains(i) {
+            let v = inputs[i as int].var@;
+            let u = choose|u: Text| #[trigger] names_input(query, u);
+            assert(names_input(query, v));
+            lemma_input_from(inputs, v, 0);
+            assert(input_of(m.mid, v) == Some(i as int));
+            let k = choose|k: int|
+                0 <= k < query.condition@.len() && line_asks(#[trigger] query.condition@[k], v);
+            lemma_asks_needs(m.mid, query.condition@[k], v, i);
+        }
+    }
+    assert(m.mid.optional@ =~= Set::<usize>::empty());
+}
+
 /// Whether a query has two event variables at least, a window of `match` that is not before or
 /// after an event, and nothing behind its `condition`.
 pub(super) open spec fn joins_two(query: Query) -> bool {
@@ -891,7 +1025,7 @@ pub(super) proof fn lemma_joins_plainly(
         read_by(before, first, then, query, after, read),
         is_new(before),
         starts_plainly(query),
-        joins_two(query),
+        joins_some(query),
         plain_lines(query),
         ordinary_lines(query),
         starts_right(first, then, after, query),
@@ -917,9 +1051,8 @@ pub(super) proof fn lemma_joins_plainly(
     assert(grows(m.mid, m.is));
     assert(grows(m.is, m.l));
     assert(widens(after, Lowering { defined: after.defined, ..last }));
-    let (v, u) = choose|v: Text, u: Text|
-        v != u && #[trigger] names_input(query, v) && #[trigger] names_input(query, u);
-    assert(has_var(first.inputs@, v) && has_var(first.inputs@, u));
+    let v = choose|v: Text| #[trigger] names_input(query, v);
+    assert(has_var(first.inputs@, v));
     assert(then.inputs@.len() == first.inputs@.len());
     assert(read.events.wheres@.len() == 0) by {
         if m.sorting.wheres.len() > 0 {
@@ -935,7 +1068,7 @@ pub(super) proof fn lemma_joins_plainly(
     if let Some(w) = read.rest.window {
         assert(pivot_of(w.kind) is None);
     }
-    assert(last.inputs@.len() > 1);
+    assert(last.inputs@.len() > 0);
 }
 
 /// Whether no name of an input has a dot in it, starts with a `$` or is empty, as the reader gives
