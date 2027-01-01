@@ -18,6 +18,17 @@ mod alike_reach;
 mod appended;
 mod asked;
 mod assigned;
+mod beside;
+#[cfg(verus_keep_ghost)]
+mod beside_alike;
+#[cfg(verus_keep_ghost)]
+mod beside_flow;
+#[cfg(verus_keep_ghost)]
+mod beside_key;
+#[cfg(verus_keep_ghost)]
+mod beside_rows;
+#[cfg(verus_keep_ghost)]
+mod beside_table;
 mod binned;
 #[cfg(verus_keep_ghost)]
 mod cells;
@@ -25,6 +36,8 @@ mod columns;
 mod compared;
 mod converted;
 mod counted;
+mod counted_amounts;
+mod counted_ends;
 #[cfg(verus_keep_ghost)]
 mod counted_flow;
 #[cfg(verus_keep_ghost)]
@@ -34,15 +47,20 @@ mod counted_rows;
 #[cfg(verus_keep_ghost)]
 mod counted_said;
 #[cfg(verus_keep_ghost)]
+mod counted_spreads;
+#[cfg(verus_keep_ghost)]
 mod counted_sums;
 #[cfg(verus_keep_ghost)]
 mod counted_table;
+mod counted_tests;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
 #[cfg(verus_keep_ghost)]
 mod covers_joins;
 #[cfg(verus_keep_ghost)]
 mod covers_order;
+#[cfg(verus_keep_ghost)]
+mod covers_ranked;
 #[cfg(verus_keep_ghost)]
 mod covers_stats;
 mod cuts;
@@ -83,6 +101,11 @@ mod partners;
 mod pins;
 mod place;
 mod plain;
+mod ranked;
+#[cfg(verus_keep_ghost)]
+mod ranked_flow;
+#[cfg(verus_keep_ghost)]
+mod ranked_said;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod refusals;
