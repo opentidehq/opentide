@@ -2,29 +2,40 @@
 //! lists, the bounds of its window, and the variables of `outcome`.
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_semantics::env::{Scope, Table, Tuple};
+use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text, Value};
 use opentide_yaral::reading::{Kind, Query};
 use vstd::prelude::*;
 
-use super::fits::{has_counted, result_column};
-use super::group_row::{in_turn, is_flat};
-use super::grouped::Aim;
+use super::aggs_read::leaves_none;
+use super::entire::rows_of_members;
+use super::fits::{has_counted, proved_in, result_column, widens};
+use super::found_groups::{are_aims, groups_ask, reads_placed};
+use super::group_row::{comes_before, in_turn, is_flat, lemma_before_on, lemma_steps_before};
+use super::grouped::{Aim, reads_aim};
 use super::grouping::{adds_bounds, names_of};
 use super::keyed::names_parts;
-use super::lines::assigned;
-use super::meaning::stages::events::Ctx as Pages;
+use super::lines::{Steps, are_lines, assigned, steps_through};
+use super::meaning::stages::events::{Ctx as Pages, Member};
+use super::meaning::stages::groups::Span;
 use super::meaning::stages::reads::match_by;
 use super::query::{Read, WindowKind, is_read, read_by};
+use super::row_keys::{is_of_some, totals_read};
 use super::shown::{are_apart, columns_named, is_named, is_variable, name_in, part_in};
 use super::started::{
-    has_named, in_match, is_new, keys_said, keys_told, line_assigns, lines_assign,
-    may_name, names_apart, names_field, names_first, starts_plainly, window_kept,
+    has_named, in_match, is_new, keys_said, keys_told, line_assigns, lines_assign, may_name,
+    names_apart, names_field, names_first, starts_plainly, window_kept,
 };
 use super::stood::assigns;
-use super::totalled::aims_of;
+use super::totalled::{
+    aims_of, arguments_ready, lemma_aims_read, lemma_are_proved, lemma_no_more, rows_fitted,
+    totals_alone,
+};
 use super::{Ctx, Lowering};
-use crate::form::Term;
+use crate::form::{Aggregate, Term, Value as _};
+use crate::made::nodes::says_aggregate;
 
 verus! {
 
@@ -231,6 +242,247 @@ pub(super) proof fn lemma_group_named(
                 assert(all[n + 2 + (i - n - 2)] == name_in(lines[i - n - 2]));
             }
             assert(false);
+        }
+    }
+}
+
+/// Whether what stands above the `group` can be asked of each group of the joined rows, with the
+/// values that the pages have for its aggregates.
+pub(super) open spec fn groups_asked(
+    steps: Steps,
+    last: Lowering,
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    by: Seq<(String, Term)>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+) -> bool {
+    forall|windows: Seq<Option<Span>>, members: Seq<Member>, rows: Table| #[trigger]
+        rows_of_members(ctx, own, windows, members, rows) ==> groups_ask(
+            steps,
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            windows,
+            members,
+            names_of(by),
+            aims_of(ctx.query.outcome@, m),
+        )
+}
+
+/// What is named so and read so is what the query aims at.
+proof fn lemma_are_aims(
+    l: Lowering,
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    names: Seq<Text>,
+    aims: Seq<Aim>,
+    members: Seq<Member>,
+    rows: Table,
+    good: spec_fn(Record) -> bool,
+    aggs: Seq<means::Aggregate>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+)
+    requires
+        is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims),
+        reads_placed(w, aggs, at, read, placed, only, good),
+        forall|k: int|
+            0 <= k < aggs.len() ==> reads_aim(
+                ctx,
+                members,
+                rows,
+                w,
+                aims[k],
+                #[trigger] aggs[k],
+                read[k],
+                placed[k],
+                only[k],
+            ),
+    ensures
+        are_aims(l, ctx, m, w, at, names, aims, members, rows, good, aggs),
+{
+    hide(is_named);
+    hide(reads_placed);
+    hide(reads_aim);
+}
+
+/// So the `group` reads of the joined rows what the pages total of their events, where they fit
+/// what is asked of these and the arguments and the groups can be asked.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_totals_read(
+    steps: Steps,
+    last: Lowering,
+    below: Lowering,
+    of: Lowering,
+    window: (int, WindowKind, int),
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    keys: Seq<(String, Term)>,
+    by: Seq<(String, Term)>,
+    made: Seq<Aggregate>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+)
+    requires
+        0 < match_by(ctx.query).len(),
+        !ctx.base.search,
+        in_turn(ctx.query.outcome@, m),
+        totals_alone(ctx.query),
+        names_stand_apart(ctx.query),
+        // The lowering.
+        steps_through(steps, ctx.query.outcome@, true, true),
+        made == steps.made[ctx.query.outcome@.len() as int].aggregates,
+        proved_in(steps.at[0]),
+        are_lines(steps.at[0], ctx.query.outcome@, true),
+        leaves_none(steps.at[0]),
+        comes_before(steps.at[ctx.query.outcome@.len() as int], last),
+        comes_before(last, below),
+        !below.rows,
+        !below.search,
+        outcomes_said(last, ctx.query),
+        keys_said(last, ctx.query),
+        forall|name: Text| #[trigger]
+            last.placeholders.at(name) is Some ==> assigns(ctx.query, name),
+        forall|name: Text| !#[trigger] has_counted(last, name),
+        keys_headed(keys, ctx.query),
+        adds_bounds(of, window.0, window.1, window.2, keys, by),
+        // The world.
+        rows_fitted(below, ctx, w, at, own),
+        arguments_ready(steps, ctx, m, own),
+        groups_asked(steps, last, ctx, m, w, at, by, own),
+    ensures
+        totals_read(
+            steps,
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            by,
+            made,
+            aims_of(ctx.query.outcome@, m),
+            own,
+        ),
+{
+    hide(steps_through);
+    hide(are_lines);
+    hide(leaves_none);
+    hide(proved_in);
+    hide(comes_before);
+    hide(in_turn);
+    hide(totals_alone);
+    hide(names_stand_apart);
+    hide(outcomes_said);
+    hide(keys_said);
+    hide(keys_headed);
+    hide(adds_bounds);
+    hide(rows_fitted);
+    hide(arguments_ready);
+    hide(rows_of_members);
+    hide(groups_ask);
+    hide(is_named);
+    hide(reads_placed);
+    hide(reads_aim);
+    hide(super::totalled::are_proved);
+    let lines = ctx.query.outcome@;
+    let n = lines.len() as int;
+    let aims = aims_of(lines, m);
+    let (names, good) = (names_of(by), is_of_some(ctx, own));
+    assert(0 <= m <= n) by {
+        reveal(in_turn);
+    }
+    lemma_no_more(steps, ctx.query, m, n);
+    lemma_are_proved(steps, ctx.query, m);
+    assert forall|k: int| 0 <= k < m implies widens(
+        #[trigger] steps.mid[k],
+        Lowering { defined: steps.mid[k].defined, ..below },
+    ) by {
+        lemma_steps_before(steps, lines, true, true, k, n);
+        lemma_before_on(steps.mid[k], steps.at[n], last);
+        lemma_before_on(steps.mid[k], last, below);
+        reveal(comes_before);
+    }
+    assert forall|windows: Seq<Option<Span>>, members: Seq<Member>, rows: Table| #[trigger]
+        rows_of_members(ctx, own, windows, members, rows) implies (forall|
+        aggs: Seq<means::Aggregate>,
+    |
+        aggs.len() == made.len() && (forall|k: int|
+            0 <= k < made.len() ==> says_aggregate((#[trigger] made[k]).formal(), aggs[k]))
+            ==> #[trigger] are_aims(
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            names,
+            aims,
+            members,
+            rows,
+            good,
+            aggs,
+        )) && groups_ask(steps, last, ctx, m, w, at, windows, members, names, aims) by {
+        assert forall|aggs: Seq<means::Aggregate>|
+            aggs.len() == made.len() && (forall|k: int|
+                0 <= k < made.len() ==> says_aggregate(
+                    (#[trigger] made[k]).formal(),
+                    aggs[k],
+                )) implies #[trigger] are_aims(
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            names,
+            aims,
+            members,
+            rows,
+            good,
+            aggs,
+        ) by {
+            assert forall|k: int| 0 <= k < m implies says_aggregate(
+                steps.made[n].aggregates[k].formal(),
+                #[trigger] aggs[k],
+            ) by {
+                assert(says_aggregate(made[k].formal(), aggs[k]));
+            }
+            let (read, placed, only) = lemma_aims_read(
+                steps,
+                below,
+                ctx,
+                m,
+                w,
+                at,
+                own,
+                windows,
+                members,
+                rows,
+                aggs,
+            );
+            lemma_group_named(last, ctx, m, of, window, keys, by, aggs, aims);
+            lemma_are_aims(
+                last,
+                ctx,
+                m,
+                w,
+                at,
+                names,
+                aims,
+                members,
+                rows,
+                good,
+                aggs,
+                read,
+                placed,
+                only,
+            );
         }
     }
 }
