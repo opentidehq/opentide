@@ -45,7 +45,7 @@ use super::flows::{
 };
 use super::group_told::{
     aggs_named, aggs_say, all_groups, all_set, always_gives, fit_together, gave, gave_at,
-    group_holds, grouped_at, grouped_so, has_group, has_set, is_computed, is_kept, keys_read,
+    group_holds, grouped_at, grouped_so, has_group, has_set, is_computed, is_kept, is_read, keys_read,
     node_gave, past_most, rows_of, same_keys, says_written, sets_values,
 };
 use super::meaning::rows::{set_names, widened};
@@ -384,7 +384,7 @@ proof fn lemma_group_row(
             0 <= k < named.len() ==> value_at(
                 over(over(Seq::empty(), keys), more),
                 #[trigger] named[k],
-            ) == said[k],
+            ) == said[k] && holds(over(over(Seq::empty(), keys), more), named[k]),
         forall|name: Text|
             !names.contains(name) && !named.contains(name) ==> #[trigger] value_at(
                 over(over(Seq::empty(), keys), more),
@@ -436,9 +436,11 @@ proof fn lemma_group_row(
         assert(keys[c].0 == names[c]);
     }
     assert forall|k: int| 0 <= k < named.len() implies value_at(row, #[trigger] named[k])
-        == said[k] by {
+        == said[k] && holds(row, named[k]) by {
         assert(named.contains(named[k]));
         assert(more[k].0 == named[k]);
+        lemma_over(over(Seq::empty(), keys), more, named[k]);
+        lemma_listed(more, named[k]);
     }
     assert forall|name: Text| !names.contains(name) && !named.contains(name) implies #[trigger]
         value_at(row, name) == Value::Missing by {
@@ -508,7 +510,7 @@ proof fn lemma_group_made(
         rows,
         read,
         value_at(row, aggs[k].name),
-    ) by {
+    ) && holds(row, aggs[k].name) by {
         assert(named[k] == aggs[k].name);
         assert(f(k) == Ok::<Value, Stop>(said[k]));
         assert(made[k] == opentide_semantics::meaning::agg(w, aggs[k]));
@@ -1408,6 +1410,34 @@ proof fn lemma_set_value_alike(
     assert(of_row(q, over(row, added)) == on(hunted(ground(w), of), over(row, added), found));
 }
 
+/// Whether the definition reads the term of each column that is set.
+spec fn all_read(set: Seq<(String, Term)>) -> bool {
+    forall|i: int| 0 <= i < set.len() ==> is_read(#[trigger] set[i].1)
+}
+
+/// Of a `map` that is read, it does.
+proof fn lemma_all_read(
+    r: formal::Json,
+    bare: formal::Json,
+    from: formal::Json,
+    set: Seq<(String, Term)>,
+    p: means::Plan,
+)
+    requires
+        dressed(r, bare),
+        is_node(bare, "map"@, seq![("input"@, from), ("set"@, each_pair(set))]),
+        says_plan(r, p),
+    ensures
+        all_read(set),
+{
+    lemma_dressed_plan(r, bare, p);
+    lemma_map_node(bare, from, set, p);
+    let sets = p->Map_set;
+    assert forall|i: int| 0 <= i < set.len() implies is_read(#[trigger] set[i].1) by {
+        assert(says_term(set[i].1.formal(), sets[i].1));
+    }
+}
+
 /// One row of that `map`: the columns are beside, each is what its term is worth on the row itself,
 /// and the row stands by what it did.
 #[verifier::spinoff_prover]
@@ -1423,6 +1453,7 @@ proof fn lemma_row_set(
 )
     requires
         neat(k),
+        all_read(set),
         sets_values(names, of, terms, set),
         carries(w, names),
         found_at(w, terms, found),
@@ -1470,6 +1501,12 @@ proof fn lemma_row_set(
         assert(set[i].0@ != set[j].0@);
     }
     lemma_named(added);
+    assert forall|i: int| 0 <= i < set.len() implies #[trigger] value_at(new, set[i].0@)
+        == values[i] by {
+        assert(added[i].0 == set[i].0@);
+        lemma_listed(added, set[i].0@);
+        lemma_over(row, added, set[i].0@);
+    }
     assert forall|i: int, here: Scope|
         #![trigger worth(w, set[i].1, here, value_at(new, set[i].0@))]
         0 <= i < set.len() && plain(here) && here.row == new implies worth(
@@ -1478,10 +1515,6 @@ proof fn lemma_row_set(
         here,
         value_at(new, set[i].0@),
     ) by {
-        assert(added[i].0 == set[i].0@);
-        lemma_listed(added, set[i].0@);
-        lemma_over(row, added, set[i].0@);
-        assert(value_at(new, set[i].0@) == values[i]);
         assert(says_written(names, of, terms, set[i].1));
         lemma_set_value(names, of, terms, set[i].1, w, here, found);
         lemma_set_value_alike(names, of, terms, set[i].1, w, found, row, added);
@@ -1573,6 +1606,7 @@ proof fn lemma_values_rows(
 )
     requires
         neat(k),
+        all_read(set),
         sets_values(names, of, terms, set),
         carries(w, names),
         found_at(w, terms, found),
@@ -1669,6 +1703,7 @@ pub proof fn lemma_values_set(
                 rows,
                 |row: Record| row_set(names, of, terms, set, w, found, row),
             ));
+            lemma_all_read(r, bare, from, set, p);
             lemma_values_rows(names, of, terms, k, set, w, found, rows, out);
             assert(does(w, found, rows, out));
         }

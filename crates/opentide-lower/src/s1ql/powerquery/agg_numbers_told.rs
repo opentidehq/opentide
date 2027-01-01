@@ -34,6 +34,7 @@ use super::meaning::groups::{
     told_text,
 };
 use super::super::meaning::holds;
+use opentide_semantics::value::holds as has_name;
 use super::meaning::{Hunted, cell, on, second};
 use super::rows_told::lemma_nth;
 use crate::form::{Agg, Aggregate, Predicate, Term, Value as _};
@@ -482,7 +483,7 @@ pub open spec fn fed(
 }
 
 /// A column that holds the value gives it, once a list of one is that value.
-proof fn lemma_fed_row(w: World, value: Term, row: Record, n: nat, g: Value)
+pub proof fn lemma_fed_row(w: World, value: Term, row: Record, n: nat, g: Value)
     requires
         is_read(value),
         worth(
@@ -620,7 +621,7 @@ pub proof fn lemma_fed(
 }
 
 /// A term has one value in a place.
-proof fn lemma_one_value(w: World, x: means::Term, at: Scope, a: Value, b: Value)
+pub proof fn lemma_one_value(w: World, x: means::Term, at: Scope, a: Value, b: Value)
     requires
         term_gives(w, x, at, a),
         term_gives(w, x, at, b),
@@ -650,15 +651,16 @@ proof fn lemma_no_dot(row: Record, name: Text, most: nat)
     }
 }
 
-/// A read of a column gives what it holds, unless the name has a dot and there is nothing.
+/// A read of a column gives what it holds: of one that a row does not hold, a name with a dot may
+/// read a part of another.
 pub proof fn lemma_cell_one(row: Record, name: Text)
     requires
-        !name.contains('.') || !(value_at(row, name) is Missing),
+        !name.contains('.') || has_name(row, name) || !(value_at(row, name) is Missing),
     ensures
         one(cell(row, name)) == one(value_at(row, name)),
 {
     reveal(opentide_semantics::value::column);
-    if !opentide_semantics::value::holds(row, name) {
+    if !has_name(row, name) {
         lemma_no_dot(row, name, name.len());
     }
 }
@@ -1214,12 +1216,12 @@ pub open spec fn one_says(
             rows,
             members,
             value_at(row, name),
-        ) ==> comes_to(w, s, k, of, found, rows, members, row, term)
+        ) && has_name(row, name) ==> comes_to(w, s, k, of, found, rows, members, row, term)
     &&& of.gives is Count || of.gives is Sum ==> {
         &&& m.estimate is None
-        &&& passes_on(w, term, of.column@)
+        &&& passes_on(w, set, seq![m], term, of.column@)
         &&& forall|rows: Tuples, members: Seq<int>, v: Value|
-            all_set(w, set, rows) && #[trigger] gave(w, m, rows, members, v) ==> !(v is Str) && (
+            all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> !(v is Str) && (
             of.gives is Count ==> !(v is Missing))
     }
 }
@@ -1298,9 +1300,9 @@ pub proof fn lemma_drafted_one(
         &&& agg.gives is Count || agg.gives is Sum ==> {
             &&& ms[0].name == agg.column@
             &&& ms[0].estimate is None
-            &&& passes_on(w, term, agg.column@)
+            &&& passes_on(w, set, ms, term, agg.column@)
             &&& forall|rows: Tuples, members: Seq<int>, v: Value|
-                all_set(w, set, rows) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
+                all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
                 v is Str) && (agg.gives is Count ==> !(v is Missing))
         }
     } by {
@@ -1308,6 +1310,7 @@ pub proof fn lemma_drafted_one(
         assert(ms.len() == 1 && says_aggregate(aggs[0].formal(), ms[0]));
         let m = ms[0];
         assert(one_says(w, s, k, agg, found, set, m, term, name));
+        assert(ms =~= seq![m]);
         let named = aggs_named(ms);
         assert(named.len() == 1 && named[0] == m.name);
         assert(named.contains(name));
@@ -1412,44 +1415,34 @@ pub proof fn lemma_one_count(
             rows,
             members,
             value_at(row, name),
-        ) implies comes_to(w, s, k, agg, found, rows, members, row, None) by {
+        ) && has_name(row, name) implies comes_to(w, s, k, agg, found, rows, members, row, None)
+        by {
         assert(becomes(w, None, name, row, value_at(row, name)));
     }
-    assert(passes_on(w, None, name)) by {
-        lemma_passes_on(w, name);
-    }
+    lemma_passes_on(w, set, seq![m], name);
     assert forall|rows: Tuples, members: Seq<int>, v: Value|
-        all_set(w, set, rows) && #[trigger] gave(w, m, rows, members, v) implies !(v is Str) && !(
+        all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies !(v is Str) && !(
     v is Missing) by {
-        lemma_gave_of_rows(w, m, rows, members, v);
     }
 }
 
 /// A column that nothing is done to is passed on.
-proof fn lemma_passes_on(w: World, column: Text)
+pub proof fn lemma_passes_on(
+    w: World,
+    set: Seq<(String, Term)>,
+    ms: Seq<means::Aggregate>,
+    column: Text,
+)
     ensures
-        passes_on(w, None, column),
+        passes_on(w, set, ms, None, column),
 {
-    assert forall|a: Record, b: Record| #[trigger] but_for(a, b, column) implies exists|
+    assert forall|rows: Tuples, members: Seq<int>, a: Record, b: Record|
+        #![trigger read_off(w, set, ms, rows, members, a), but_for(a, b, column)]
+        read_off(w, set, ms, rows, members, a) && but_for(a, b, column) implies exists|
         none: bool,
     | #[trigger] passed(w, None, column, a, none) && passed(w, None, column, b, none) by {
         assert(passed(w, None, column, a, false) && passed(w, None, column, b, false));
     }
-}
-
-/// What gives a value gives it of rows of the table.
-proof fn lemma_gave_of_rows(
-    w: World,
-    m: means::Aggregate,
-    rows: Tuples,
-    members: Seq<int>,
-    v: Value,
-)
-    requires
-        gave(w, m, rows, members, v),
-    ensures
-        are_rows(members, rows.len()),
-{
 }
 
 /// `any`.
@@ -1479,7 +1472,7 @@ pub proof fn lemma_one_any(
         conditioned(names, of, terms, conditions, agg.when@),
         fed(names, of, terms, set, t, y, false),
         match term {
-            Some(term) => !name.contains('.') && super::order_told::reads_column(term, name),
+            Some(term) => super::order_told::reads_column(term, name),
             None => name == agg.column@,
         },
     ensures
@@ -1498,7 +1491,8 @@ pub proof fn lemma_one_any(
             rows,
             members,
             value_at(row, name),
-        ) implies comes_to(w, s, k, agg, found, rows, members, row, term) by {
+        ) && has_name(row, name) implies comes_to(w, s, k, agg, found, rows, members, row, term)
+        by {
         let v = value_at(row, name);
         lemma_read_by(w, names, of, terms, k, found, agg.when@, conditions, j, name, draft, m, set, y, false, rows);
         let wide = flow_of(s, k, rows);
@@ -1524,7 +1518,7 @@ pub proof fn lemma_one_any(
 }
 
 /// Values that are no lists of one stay so in another order.
-proof fn lemma_turned_settled(values: Seq<Value>, turn: Seq<int>)
+pub proof fn lemma_turned_settled(values: Seq<Value>, turn: Seq<int>)
     requires
         is_order(turn, values.len()),
         forall|i: int| 0 <= i < values.len() ==> one(#[trigger] values[i]) == values[i],
@@ -1546,7 +1540,7 @@ proof fn lemma_turned_settled(values: Seq<Value>, turn: Seq<int>)
 
 /// The column, as the term after the node reads it: what the node gave, or `NaN` where that is
 /// nothing.
-proof fn lemma_read_back(
+pub proof fn lemma_read_back(
     w: World,
     term: Option<Term>,
     column: Text,
@@ -1557,9 +1551,10 @@ proof fn lemma_read_back(
 )
     requires
         v == value_at(row, name),
+        has_name(row, name),
         one(v) == v,
         match term {
-            Some(term) => !name.contains('.') && forall|here: Scope| #[trigger]
+            Some(term) => forall|here: Scope| #[trigger]
                 worth(w, term, here, shown(one(cell(here.row, name)), none_is_nan)),
             None => name == column && !none_is_nan,
         },

@@ -184,7 +184,8 @@ pub open spec fn rows_of(
 }
 
 /// Whether the row of a group holds its keys, as a group shows them, what each aggregate gives of
-/// its rows, and nothing else.
+/// its rows, and nothing else. It has the column of an aggregate also where that gives nothing: a
+/// name with a dot then reads no part of another column.
 pub open spec fn group_holds(
     w: World,
     names: Seq<Text>,
@@ -198,6 +199,7 @@ pub open spec fn group_holds(
         0 <= c < names.len() ==> value_at(row, #[trigger] names[c]) == with_ints(one(values[c]))
     &&& forall|k: int|
         0 <= k < ms.len() ==> gave(w, #[trigger] ms[k], rows, members, value_at(row, ms[k].name))
+            && opentide_semantics::value::holds(row, ms[k].name)
     &&& forall|name: Text|
         !names.contains(name) && !aggs_named(ms).contains(name) ==> #[trigger] value_at(row, name)
             == Value::Missing
@@ -360,6 +362,7 @@ pub open spec fn read_off(
     &&& are_rows(members, rows.len())
     &&& forall|k: int|
         0 <= k < ms.len() ==> gave(w, #[trigger] ms[k], rows, members, value_at(row, ms[k].name))
+            && opentide_semantics::value::holds(row, ms[k].name)
 }
 
 /// The rows that an aggregate of the query reads: those of its group that meet its conditions.
@@ -406,10 +409,18 @@ pub open spec fn but_for(a: Record, b: Record, name: Text) -> bool {
 }
 
 /// Whether the term after a count or a sum passes its column on, or is `NaN`, which the column itself
-/// does not decide: an estimate goes the same way.
-pub open spec fn passes_on(w: World, term: Option<Term>, column: Text) -> bool {
-    forall|a: Record, b: Record| #[trigger]
-        but_for(a, b, column) ==> exists|none: bool| #[trigger]
+/// does not decide, of each row that the aggregates give: an estimate goes the same way.
+pub open spec fn passes_on(
+    w: World,
+    set: Seq<(String, Term)>,
+    ms: Seq<means::Aggregate>,
+    term: Option<Term>,
+    column: Text,
+) -> bool {
+    forall|rows: Tuples, members: Seq<int>, a: Record, b: Record|
+        #![trigger read_off(w, set, ms, rows, members, a), but_for(a, b, column)]
+        read_off(w, set, ms, rows, members, a) && but_for(a, b, column) ==> exists|none: bool|
+         #[trigger]
             passed(w, term, column, a, none) && passed(w, term, column, b, none)
 }
 
@@ -469,9 +480,9 @@ pub open spec fn drafted(
             &&& agg.gives is Count || agg.gives is Sum ==> {
                 &&& ms[0].name == agg.column@
                 &&& ms[0].estimate is None
-                &&& passes_on(w, term, agg.column@)
+                &&& passes_on(w, set, ms, term, agg.column@)
                 &&& forall|rows: Tuples, members: Seq<int>, v: Value|
-                    all_set(w, set, rows) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
+                    all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
                     v is Str) && (agg.gives is Count ==> !(v is Missing))
             }
         }

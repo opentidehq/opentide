@@ -13,6 +13,8 @@ mod ends_told;
 #[cfg(verus_keep_ghost)]
 mod agg_told;
 #[cfg(verus_keep_ghost)]
+mod boxed_told;
+#[cfg(verus_keep_ghost)]
 mod capture_told;
 mod combine;
 #[cfg(verus_keep_ghost)]
@@ -44,6 +46,8 @@ pub mod meaning;
 mod named_told;
 #[cfg(verus_keep_ghost)]
 mod node_told;
+#[cfg(verus_keep_ghost)]
+mod numbers_told;
 mod order;
 #[cfg(verus_keep_ghost)]
 mod order_told;
@@ -80,6 +84,8 @@ use crate::made::{dressed, each, lemma_dressed_plainly, lemma_dressed_term, says
 #[cfg(verus_keep_ghost)]
 use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
+use boxed_told::{has_one, is_text, lemma_has_one};
+#[cfg(verus_keep_ghost)]
 use flows::{
     Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting,
     knows, lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names,
@@ -94,7 +100,7 @@ use named_told::{is_constant, lemma_box_over, lemma_box_source, lemma_not_main};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value};
 use order::{carried_keys, has};
 #[cfg(verus_keep_ghost)]
 use order_told::{
@@ -515,27 +521,42 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// The text at a place, as the argument of a box.
-    #[verus_spec(r => ensures is_constant(r))]
+    #[verus_spec(r => ensures is_constant(r), exists|text: Text| #[trigger] is_text(r, text))]
     pub(super) fn argument(&self, at: ByteSpan) -> Argument {
-        let text = Term::text(self.text_of(at));
+        let text = self.text_of(at);
+        proof_decl! { let ghost said = text@; }
+        let text = Term::text(text);
         proof_decl! { let ghost bare = text.formal(); }
         let of = self.term_at(text, at);
+        let r = Argument::Of(of);
         proof! {
             lemma_dressed_plainly(of.formal(), bare);
-            assert forall|x: opentide_semantics::module::Term| #[trigger]
-                says_term(of.formal(), x) implies x is Const by {
+            assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies x
+                == means::Term::Const(Value::Str(said)) by {
                 lemma_dressed_term(of.formal(), bare, x);
             }
+            assert(is_text(r, said));
         }
-        Argument::Of(of)
+        r
     }
 
-    /// A box for what is at a place, as a value.
-    // unproved(no-decision): a box of the text of a place
-    #[verus_verify(external_body)]
+    /// A box for the value of an aggregate that is at a place: what it gives of a group goes by the
+    /// group, which is the row it is asked on.
+    #[verus_spec(r => ensures has_one(names_of(*self), r))]
     pub(super) fn box_term(&self, name: &str, why: Why, at: ByteSpan) -> Term {
-        let args = vec![Argument::Of(Term::text(self.text_of(at)))];
-        self.term_at(Term::boxed(Boxed::new(name, why, args)), at)
+        let arg = self.argument(at);
+        proof_decl! { let ghost given = arg; }
+        let boxed = Boxed::new(name, why, vec![arg, Argument::Row]);
+        proof_decl! { let ghost said = boxed; }
+        let term = Term::boxed(boxed);
+        proof_decl! { let ghost bare = term; }
+        let r = self.term_at(term, at);
+        proof! {
+            assert(said.args@ =~= seq![given, Argument::Row]);
+            let text = choose|text: Text| #[trigger] is_text(given, text);
+            lemma_has_one(names_of(*self), r, bare, said, given, text, self.session.speaks());
+        }
+        r
     }
 
     /// A command that is not lowered: any rows, made from the table before it.

@@ -1061,10 +1061,27 @@ pub proof fn lemma_without_ours(row: Record)
             less,
             c,
         ) && value_at(row, c) == value_at(less, c) by {
-            assert(!is_ours(c));
+            lemma_read_is_not_ours(name, c);
             lemma_left(row, keep, c);
         }
         super::rows_told::lemma_same_cell(row, less, name);
+    }
+}
+
+/// What the name of a part of a query is read from is no column of the lowering's own.
+proof fn lemma_read_is_not_ours(name: Text, c: Text)
+    requires
+        read_name(name),
+        opentide_semantics::demand::read_from(name, c),
+    ensures
+        !is_ours(c),
+{
+    if c != name {
+        let at = c.len() as int;
+        assert(name.contains(name[at]));
+        assert(name.take(at)[0] == name[0]);
+        reveal_strlit("$time");
+        assert(!"$time"@.contains('.'));
     }
 }
 
@@ -1525,18 +1542,6 @@ proof fn lemma_members(
         assert(sub.contains(i));
         assert(wide.rows[i].cols == a.rows[i].cols);
         assert(keep(i));
-    }
-    assert forall|x: int, y: int| 0 <= x < y < rows.len() implies #[trigger] rows[x]
-        < #[trigger] rows[y] by {}
-    assert(rows.no_duplicates()) by {
-        assert forall|x: int, y: int| 0 <= x < rows.len() && 0 <= y < rows.len() && x != y implies
-            rows[x] != rows[y] by {
-            if x < y {
-                assert(rows[x] < rows[y]);
-            } else {
-                assert(rows[y] < rows[x]);
-            }
-        }
     }
 }
 
@@ -2190,6 +2195,219 @@ proof fn lemma_spot(
     let b = d.whose[m];
 }
 
+/// What a column becomes, its term is worth on the row.
+proof fn lemma_becomes_worth(
+    w: World,
+    term: Term,
+    column: Text,
+    row: Record,
+    there: Scope,
+    v: Value,
+)
+    requires
+        becomes(w, Some(term), column, row, v),
+        plain(there),
+        there.row == row,
+    ensures
+        worth(w, term, there, v),
+{
+}
+
+/// What a node gives of the group at `j`.
+proof fn lemma_gave_group(
+    w: World,
+    names: Seq<Text>,
+    values: spec_fn(Record) -> Seq<Value>,
+    ms: Seq<means::Aggregate>,
+    most: Option<nat>,
+    rows: Tuples,
+    reps: Seq<int>,
+    subs: Seq<Seq<int>>,
+    out: Tuples,
+    j: int,
+)
+    requires
+        node_gave(w, names, values, ms, most, rows, reps, subs, out),
+        0 <= j < out.len(),
+    ensures
+        0 <= reps[j] < rows.len(),
+        rows_of(values, rows, past_most(values, rows, reps, most), reps[j], subs[j]),
+        group_holds(w, names, values(rows[reps[j]].row), ms, rows, subs[j], out[j].row),
+{
+    hide(rows_of);
+    hide(group_holds);
+}
+
+/// What the columns of the aggregates are on the row of the group at `j`.
+#[verifier::spinoff_prover]
+proof fn lemma_row_values(
+    names: Names,
+    terms: Seq<Term>,
+    of: Hunting,
+    group: Group,
+    k0: Knows,
+    values: Seq<(String, Term)>,
+    aggs: Seq<Aggregate>,
+    made: Seq<(String, Term)>,
+    d: Drafts,
+    w: World,
+    found: Seq<Value>,
+    mid: Tuples,
+    subs: Seq<Seq<int>>,
+    nodes: Tuples,
+    built: Seq<(Text, means::Term)>,
+    atm: Scope,
+    i: int,
+    j: int,
+    first: Seq<Value>,
+    here_value: spec_fn(int) -> Value,
+)
+    requires
+        drafts(names, of, terms, k0, group, group.aggs@.len(), values, aggs, made, d),
+        plain(atm),
+        0 <= i < nodes.len(),
+        0 <= j < nodes.len(),
+        nodes[i].row == nodes[j].row,
+        made.len() > 0 ==> built.len() == made.len() && forall|m: int|
+            0 <= m < made.len() ==> says_term((#[trigger] made[m]).1.formal(), built[m].1),
+        forall|a: int, x: int|
+            0 <= a < group.aggs@.len() && 0 <= x < nodes.len() ==> comes_to(
+                w,
+                hunted(ground(w), of),
+                k0,
+                group,
+                found,
+                d,
+                mid,
+                subs,
+                nodes,
+                a,
+                x,
+                #[trigger] value_of(
+                    w,
+                    hunted(ground(w), of),
+                    k0,
+                    group,
+                    found,
+                    d,
+                    mid,
+                    subs,
+                    nodes,
+                    a,
+                    x,
+                ),
+            ),
+        first == Seq::new(
+            made.len(),
+            |m: int|
+                value_of(
+                    w,
+                    hunted(ground(w), of),
+                    k0,
+                    group,
+                    found,
+                    d,
+                    mid,
+                    subs,
+                    nodes,
+                    d.whose[m],
+                    i,
+                ),
+        ),
+        here_value == |a: int|
+            value_of(w, hunted(ground(w), of), k0, group, found, d, mid, subs, nodes, a, j),
+    ensures
+        forall|a: int|
+            0 <= a < group.aggs@.len() && d.terms_of[a] is Some ==> first[d.spot[a]]
+                == #[trigger] here_value(a),
+        forall|a: int|
+            0 <= a < group.aggs@.len() && d.terms_of[a] is None ==> #[trigger] here_value(a)
+                == value_at(nodes[j].row, group.aggs@[a].column@),
+        forall|a: int|
+            0 <= a < group.aggs@.len() && allowed(
+                flow_of(hunted(ground(w), of), k0, mid),
+                group.aggs@[a],
+            ) ==> gives(
+                hunted(ground(w), of),
+                group.aggs@[a].gives,
+                found,
+                flow_of(hunted(ground(w), of), k0, mid),
+                read_rows(
+                    hunted(ground(w), of),
+                    group.aggs@[a].when@,
+                    found,
+                    flow_of(hunted(ground(w), of), k0, mid),
+                    subs[j],
+                ),
+                #[trigger] here_value(a),
+            ),
+{
+    hide(drafts);
+    hide(gives);
+    hide(allowed);
+    hide(read_rows);
+    let s = hunted(ground(w), of);
+    let n = group.aggs@.len();
+    let row = nodes[j].row;
+    assert forall|a: int| 0 <= a < n implies comes_to(
+        w,
+        s,
+        k0,
+        group,
+        found,
+        d,
+        mid,
+        subs,
+        nodes,
+        a,
+        j,
+        #[trigger] here_value(a),
+    ) by {
+        assert(comes_to(
+            w,
+            s,
+            k0,
+            group,
+            found,
+            d,
+            mid,
+            subs,
+            nodes,
+            a,
+            j,
+            value_of(w, s, k0, group, found, d, mid, subs, nodes, a, j),
+        ));
+    }
+    assert forall|a: int| 0 <= a < n && d.terms_of[a] is Some implies first[d.spot[a]]
+        == #[trigger] here_value(a) by {
+        lemma_spot(names, of, terms, k0, group, values, aggs, made, d, a);
+        let m = d.spot[a];
+        let there_value = value_of(w, s, k0, group, found, d, mid, subs, nodes, a, i);
+        assert(first[m] == there_value);
+        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, i, there_value));
+        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
+        // One term on one row is worth one value.
+        assert(says_term(made[m].1.formal(), built[m].1));
+        let there = Scope { row, ..atm };
+        lemma_one_worth(w, made[m].1, built[m].1, there, there_value, here_value(a));
+    }
+    assert forall|a: int| 0 <= a < n && d.terms_of[a] is None implies #[trigger] here_value(a)
+        == value_at(row, group.aggs@[a].column@) by {
+        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
+    }
+    assert forall|a: int|
+        0 <= a < group.aggs@.len() && allowed(flow_of(s, k0, mid), group.aggs@[a]) implies gives(
+        s,
+        group.aggs@[a].gives,
+        found,
+        flow_of(s, k0, mid),
+        read_rows(s, group.aggs@[a].when@, found, flow_of(s, k0, mid), subs[j]),
+        #[trigger] here_value(a),
+    ) by {
+        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
+    }
+}
+
 /// The row of the group at `j`, before and after the assignments. The map gave it the values of
 /// the group at `i`, which has the same row.
 #[verifier::spinoff_prover]
@@ -2336,75 +2554,25 @@ proof fn lemma_row(
     hide(read_rows);
     hide(holds_made);
     hide(gave);
+    hide(node_gave);
+    hide(rows_of);
+    hide(group_holds);
+    hide(comes_to);
+    hide(value_of);
     let s = hunted(ground(w), of);
     let read = keys_read(s, group.by@, found);
     let n = group.aggs@.len();
     let row = nodes[j].row;
     let wide = flow_of(s, k, mid);
-    assert(rows_of(read, mid, past_most(read, mid, reps, most), reps[j], subs[j]));
-    assert(group_holds(w, set_names(group.by@), read(mid[reps[j]].row), ms, mid, subs[j], row));
-    assert(0 <= reps[j] < mid.len());
+    lemma_gave_group(w, set_names(group.by@), read, ms, most, mid, reps, subs, nodes, j);
     let here_value = |a: int| value_of(w, s, k0, group, found, d, mid, subs, nodes, a, j);
-    assert forall|a: int| 0 <= a < n implies comes_to(
-        w,
-        s,
-        k0,
-        group,
-        found,
-        d,
-        mid,
-        subs,
-        nodes,
-        a,
-        j,
-        #[trigger] here_value(a),
-    ) by {
-        assert(comes_to(
-            w,
-            s,
-            k0,
-            group,
-            found,
-            d,
-            mid,
-            subs,
-            nodes,
-            a,
-            j,
-            value_of(w, s, k0, group, found, d, mid, subs, nodes, a, j),
-        ));
-    }
-    assert forall|a: int| 0 <= a < n && d.terms_of[a] is Some implies first[d.spot[a]]
-        == #[trigger] here_value(a) by {
-        lemma_spot(names, of, terms, k0, group, values, aggs, made, d, a);
-        let m = d.spot[a];
-        let there_value = value_of(w, s, k0, group, found, d, mid, subs, nodes, a, i);
-        assert(first[m] == there_value);
-        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, i, there_value));
-        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
-        // One term on one row is worth one value.
-        assert(says_term(made[m].1.formal(), built[m].1));
-        let there = Scope { row, ..atm };
-        lemma_one_worth(w, made[m].1, built[m].1, there, there_value, here_value(a));
-    }
-    assert forall|a: int| 0 <= a < n && d.terms_of[a] is None implies #[trigger] here_value(a)
-        == value_at(row, group.aggs@[a].column@) by {
-        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
-    }
+    lemma_row_values(
+        names, terms, of, group, k0, values, aggs, made, d, w, found, mid, subs, nodes, built,
+        atm, i, j, first, here_value,
+    );
     lemma_made_row(
         names, of, terms, k0, group, values, aggs, made, d, w, found, ms, row, first, here_value,
     );
-    assert forall|a: int|
-        0 <= a < group.aggs@.len() && allowed(flow_of(s, k0, mid), group.aggs@[a]) implies gives(
-        s,
-        group.aggs@[a].gives,
-        found,
-        flow_of(s, k0, mid),
-        read_rows(s, group.aggs@[a].when@, found, flow_of(s, k0, mid), subs[j]),
-        #[trigger] here_value(a),
-    ) by {
-        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
-    }
     lemma_inner(
         w, names, of, terms, k0, k, group, values, aggs, made, d, found, mid, ms, subs[j], nodes,
         reps[j], j, partial, row, one_row, here_value,
@@ -2574,6 +2742,8 @@ proof fn lemma_one_command(
             j,
             value_of(w, s, k0, group, found, d, mid, subs, nodes, a, j),
         ));
+        assert(first(there.row)[m] == v);
+        lemma_becomes_worth(w, made[m].1, group.aggs@[a].column@, nodes[j].row, there, v);
     }
     assert forall|i: int| 0 <= i < nodes.len() implies good(#[trigger] nodes[i].row) by {}
     lemma_with_rows(w, mapped, node, made, pm, atm, pg, atg, first, good, nodes);

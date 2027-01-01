@@ -2,9 +2,10 @@
 
 use std::cmp::Ordering as Stands;
 
+use opentide_core::ByteSpan;
 use opentide_mir::{Kind as Is, Value as Number, read_number, stand};
 use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
-use opentide_s1ql::reading::Part;
+use opentide_s1ql::reading::{Part, Says};
 
 #[cfg(verus_keep_ghost)]
 use super::super::meaning;
@@ -12,9 +13,11 @@ use super::super::meaning;
 use super::super::meaning::written_number;
 #[cfg(verus_keep_ghost)]
 use super::agg_numbers_told::{
-    counted_above, is_draft, lemma_draft_kept, lemma_members, lemma_not_put, shown, shown_or_text,
-    tells_text,
+    counted_above, fed, is_draft, lemma_draft_kept, lemma_fed, lemma_members, lemma_not_put, shown,
+    shown_or_text, tells_text,
 };
+#[cfg(verus_keep_ghost)]
+use super::boxed_told::lemma_drafted_box;
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
@@ -47,6 +50,12 @@ use super::meaning::groups::{is_sure, nan, or_nan, percentage as is_percentage};
 use super::meaning::{Flow, cell, is_box, on};
 #[cfg(verus_keep_ghost)]
 use super::node_told::{group_members, lemma_before_node, lemma_grouped_plan};
+#[cfg(verus_keep_ghost)]
+use super::numbers_told::{
+    computes_numbers, is_open, lemma_pushes_any, lemma_pushes_reckoned, lemma_pushes_rows,
+    lemma_reckons, lemma_set_once, lemma_told_greatest, lemma_told_read, lemma_told_set,
+    reads_part, reckons, set_once, tells_part, told_by,
+};
 #[cfg(verus_keep_ghost)]
 use super::order_told::lemma_field_read;
 #[cfg(verus_keep_ghost)]
@@ -320,6 +329,10 @@ impl Making<'_, '_> {
             makes(r.formal(), plan.formal(), names_of(*final(self)), found@, grouped_so(
                 hunting(*final(self)), stage.windows@, by@, knows(*old(known)), knows(*final(known)),
                 values@, aggs@, if limited { Some(100_000nat) } else { None })),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
     )]
     fn grouped_by(
         &mut self,
@@ -681,9 +694,8 @@ impl Making<'_, '_> {
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
-    // unproved(pending #5731): what a whole hunt gives comes next
     #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -708,105 +720,352 @@ impl Making<'_, '_> {
         values: &mut Vec<(String, Term)>,
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
-        let at = of.at;
-        let mut conditions = self.conditions(&of.when, found);
-        let mut numbers = None;
-        let gives = match &of.gives {
-            Gives::Count => Agg::Rows,
-            Gives::Unread(name) => return Some(self.box_term(name, Why::Unsupported, at)),
-            Gives::Sum(x) => {
-                let value = self.computed(x, found);
-                let value = self.once(value, !sure(x), n, at, values);
-                // The sum of nothing is 0.
-                numbers = Some(Numbers {
-                    of: value.again(),
-                    sure: sure(x),
-                    none_is_nan: false,
-                });
-                Agg::Sum(value)
+        proof! {
+            hide(drafted);
+            assert(values@.take(values@.len() as int) =~= values@);
+            assert(values@.skip(values@.len() as int) =~= Seq::empty());
+            assert(aggs@.take(aggs@.len() as int) =~= aggs@);
+            assert(aggs@.skip(aggs@.len() as int) =~= Seq::empty());
+        }
+        let conditions = self.conditions(&of.when, found);
+        match &of.gives {
+            Gives::Count => {
+                self.rows(of, n, known, conditions, found, aggs);
+                None
             }
-            Gives::Mean(x) => {
-                let value = self.computed(x, found);
-                let value = self.once(value, !sure(x), n, at, values);
-                numbers = Some(Numbers::of(x, &value));
-                Agg::Avg(value)
+            Gives::Any(x) => {
+                self.any(of, x, n, known, conditions, found, aggs);
+                None
             }
-            Gives::Min(x) => {
-                let value = self.kept(x, found);
-                let value = self.once(value, !sure(x), n, at, values);
-                numbers = Some(Numbers::of(x, &value));
-                Agg::Min(value)
-            }
-            Gives::Max(x) => {
-                let value = self.kept(x, found);
-                let value = self.once(value, !sure(x), n, at, values);
-                numbers = Some(Numbers::of(x, &value));
-                Agg::Max(value)
+            Gives::Unread(name) => {
+                let made = self.box_term(name, Why::Unsupported, of.at);
+                proof! {
+                    lemma_drafted_box(names_of(*self), hunting(*self), found@, knows(*known), *of,
+                        n as nat, made);
+                }
+                Some(made)
             }
             Gives::Percentile(x, digits) => {
-                let Some(p) = percentage(digits) else {
-                    return Some(self.box_term("pct", Why::Unsupported, at));
-                };
-                let value = self.computed(x, found);
-                let value = self.once(value, !sure(x), n, at, values);
-                numbers = Some(Numbers::of(x, &value));
+                let p = percentage(digits);
+                if p.is_none() {
+                    let made = self.box_term("pct", Why::Unsupported, of.at);
+                    proof! {
+                        lemma_drafted_box(names_of(*self), hunting(*self), found@, knows(*known),
+                            *of, n as nat, made);
+                    }
+                    return Some(made);
+                }
+                self.reckoned(of, x, p, n, known, conditions, found, values, aggs)
+            }
+            Gives::Sum(x)
+            | Gives::Mean(x)
+            | Gives::Min(x)
+            | Gives::Max(x)
+            | Gives::Deviation(x) => {
+                self.reckoned(of, x, None, n, known, conditions, found, values, aggs)
+            }
+            Gives::Distinct(x) => self.distinct(of, x, n, known, conditions, found, aggs),
+            Gives::List(x, most) => {
+                self.listed(of, x, false, *most, n, known, conditions, found, aggs)
+            }
+            Gives::Set(x, most) => {
+                self.listed(of, x, true, *most, n, known, conditions, found, aggs)
+            }
+            Gives::AnyTrue(x) => self.counted(of, x, false, n, known, conditions, found, aggs),
+            Gives::AllTrue(x) => self.counted(of, x, true, n, known, conditions, found, aggs),
+            Gives::First(x) => self.ends(of, x, "first", n, known, conditions, found, aggs),
+            Gives::Last(x) => self.ends(of, x, "last", n, known, conditions, found, aggs),
+            Gives::Oldest(x) => self.ends(of, x, "oldest", n, known, conditions, found, aggs),
+            Gives::Newest(x) => self.ends(of, x, "newest", n, known, conditions, found, aggs),
+            Gives::MinBy(x, y) => {
+                self.beside_extreme(of, x, y, true, n, known, conditions, found, aggs)
+            }
+            Gives::MaxBy(x, y) => {
+                self.beside_extreme(of, x, y, false, n, known, conditions, found, aggs)
+            }
+        }
+    }
+
+    /// `count()`: how many rows there are.
+    #[verus_spec(
+        requires
+            of.gives is Count,
+            conditions_are(*old(self), found@, conditions@, of.when@),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, None),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
+    fn rows(
+        &mut self,
+        of: &hunt::Agg,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) {
+        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
+        let agg = over(&of.column, Agg::Rows, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        self.push(aggs, agg, of);
+        proof! {
+            lemma_draft_kept(aggs@.last().formal(), drawn, of.column@, Agg::Rows, read);
+            lemma_pushes_rows(*self, found@, knows(*known), *of, n as nat, read, before, aggs@);
+        }
+    }
+
+    /// `any(x)`: a value the engine picks.
+    #[verus_spec(
+        requires
+            of.gives == Gives::Any(*x),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, None),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
+    fn any(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) {
+        proof_decl! { let ghost (read, before) = (conditions@, aggs@); }
+        let value = self.kept(x, found);
+        proof_decl! { let ghost given = value; }
+        let agg = over(&of.column, Agg::Any(value), conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        self.push(aggs, agg, of);
+        proof! {
+            lemma_draft_kept(aggs@.last().formal(), drawn, of.column@, Agg::Any(given), read);
+            lemma_pushes_any(*self, found@, knows(*known), *of, n as nat, *x, given, read, before,
+                aggs@);
+        }
+    }
+
+    /// What an aggregate of numbers reads, and what tells where that is a text: the value itself,
+    /// where it can be no list of one, which an aggregate reads as what the list holds.
+    #[verus_spec(r =>
+        requires
+            reads_written(*x),
+        ensures
+            goes_on(*final(self), *old(self)),
+            final(values)@.len() >= old(values)@.len(),
+            final(values)@.take(old(values)@.len() as int) == old(values)@,
+            set_once(names_of(*final(self)), hunting(*final(self)), found@, n as nat,
+                final(values)@.skip(old(values)@.len() as int)),
+            fed(names_of(*final(self)), hunting(*final(self)), found@,
+                final(values)@.skip(old(values)@.len() as int), r.0, *x, computed),
+            r.1.sure == is_sure(*x),
+            r.1.none_is_nan == none_is_nan,
+            !is_sure(*x) ==> told_by(names_of(*final(self)), hunting(*final(self)), found@,
+                final(values)@.skip(old(values)@.len() as int), r.1.of, *x, computed),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    fn number(
+        &mut self,
+        x: &Part,
+        computed: bool,
+        none_is_nan: bool,
+        n: usize,
+        at: ByteSpan,
+        found: &[Term],
+        values: &mut Vec<(String, Term)>,
+    ) -> (Term, Numbers) {
+        proof_decl! { let ghost before = values@; }
+        let sure = sure(x);
+        let value = if computed {
+            self.computed(x, found)
+        } else {
+            self.kept(x, found)
+        };
+        proof_decl! {
+            let ghost (given, names, hunt) = (value, names_of(*self), hunting(*self));
+        }
+        proof! {
+            assert(tells_part(names, hunt, found@, given, *x, computed));
+        }
+        let had = values.len();
+        let read = self.once(value, !sure, n, at, values);
+        proof_decl! {
+            let ghost set = values@.skip(before.len() as int);
+            let ghost mut text = read;
+        }
+        proof! {
+            if values@ == before {
+                assert(set =~= Seq::empty());
+                assert(values@.take(before.len() as int) =~= before);
+            } else {
+                assert(set =~= seq![values@.last()]);
+                assert(values@.take(before.len() as int) =~= before);
+            }
+            lemma_set_once(names, hunt, found@, n as nat, set, given, *x, computed);
+            lemma_fed(names, hunt, found@, set, given, read, *x, computed, n as nat);
+        }
+        let plain = matches!(x.says, Says::Field(_) | Says::Column(..));
+        let of = if sure || plain || values.len() > had {
+            let of = read.again();
+            proof! {
+                if !sure {
+                    if values@.len() > before.len() {
+                        lemma_told_set(names, hunt, found@, set, given, read, of, *x, computed,
+                            n as nat);
+                    } else {
+                        lemma_told_read(names, hunt, found@, set, given, of, *x, computed);
+                    }
+                }
+            }
+            of
+        } else {
+            let once = read.again();
+            proof_decl! { let ghost again = once; }
+            let args = vec![once];
+            proof! { assert(args@ =~= seq![again]); }
+            let made = Term::call("greatest", args);
+            proof_decl! { let ghost bare = made; }
+            let of = self.term_at(made, at);
+            proof! {
+                lemma_told_greatest(names, hunt, found@, set, given, again, bare, of, *x, computed);
+            }
+            of
+        };
+        let numbers = Numbers {
+            of,
+            sure,
+            none_is_nan,
+        };
+        (read, numbers)
+    }
+
+    /// The module's aggregate of a number, which is `NaN` at times: [`Self::numeric`].
+    #[verus_spec(r =>
+        requires
+            computes_numbers(*of),
+            of matches Gives::Percentile(_, digits) ==> (p matches Some(p)
+                && form::a_number(json(p)) == written_number(digits@)
+                && is_percentage(digits@)),
+        ensures
+            reckons(self.session.speaks(), *of, value, r),
+    )]
+    fn reckon(&self, of: &Gives, p: Option<Json>, value: Term) -> Agg {
+        match (of, p) {
+            (Gives::Mean(_), _) => Agg::Avg(value),
+            (Gives::Min(_), _) => Agg::Min(value),
+            (Gives::Max(_), _) => Agg::Max(value),
+            (Gives::Percentile(..), Some(p)) => {
                 let why = self.session.unknown("percentile-method");
                 let method = Choice::open(&why, Method::Nearest, Method::Linear);
                 Agg::Percentile(value, p, method)
             }
-            Gives::Deviation(x) => {
-                let value = self.computed(x, found);
-                let value = self.once(value, !sure(x), n, at, values);
-                numbers = Some(Numbers::of(x, &value));
-                // What one value gives is set on the aggregate below.
-                Agg::Stdev(value, Over::Sample, OfOne::Missing)
-            }
-            Gives::Distinct(x) => {
-                return self.distinct(of, x, n, known, conditions, found, aggs);
-            }
-            Gives::List(x, most) => {
-                return self.listed(of, x, false, *most, n, known, conditions, found, aggs);
-            }
-            Gives::Set(x, most) => {
-                return self.listed(of, x, true, *most, n, known, conditions, found, aggs);
-            }
-            Gives::Any(x) => Agg::Any(self.kept(x, found)),
-            Gives::AnyTrue(x) => {
-                return self.counted(of, x, false, n, known, conditions, found, aggs);
-            }
-            Gives::AllTrue(x) => {
-                return self.counted(of, x, true, n, known, conditions, found, aggs);
-            }
-            Gives::First(x) => {
-                return self.ends(of, x, "first", n, known, conditions, found, aggs);
-            }
-            Gives::Last(x) => {
-                return self.ends(of, x, "last", n, known, conditions, found, aggs);
-            }
-            Gives::Oldest(x) => {
-                return self.ends(of, x, "oldest", n, known, conditions, found, aggs);
-            }
-            Gives::Newest(x) => {
-                return self.ends(of, x, "newest", n, known, conditions, found, aggs);
-            }
-            Gives::MinBy(x, y) | Gives::MaxBy(x, y) => {
-                let least = matches!(of.gives, Gives::MinBy(..));
-                return self.beside_extreme(of, x, y, least, n, known, conditions, found, aggs);
-            }
-        };
-        let mut kept = Vec::with_capacity(conditions.len());
+            // What one value gives is set on the aggregate that is made of it.
+            (Gives::Deviation(_), _) => Agg::Stdev(value, Over::Sample, OfOne::Missing),
+            _ => Agg::Sum(value),
+        }
+    }
+
+    /// `sum`, `avg`, `min`, `max`, `pct` and `stddev`, a percentage being `p`.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            computes_numbers(of.gives),
+            reads_part(of.gives, *x),
+            of.gives matches Gives::Percentile(_, digits) ==> (p matches Some(p)
+                && form::a_number(json(p)) == written_number(digits@)
+                && is_percentage(digits@)),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+        ensures
+            goes_on(*final(self), *old(self)),
+            final(values)@.len() >= old(values)@.len(),
+            final(values)@.take(old(values)@.len() as int) == old(values)@,
+            pushes(*final(self), found@, knows(*known), *of, n as nat,
+                final(values)@.skip(old(values)@.len() as int), old(aggs)@, final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
+    fn reckoned(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        p: Option<Json>,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        values: &mut Vec<(String, Term)>,
+        aggs: &mut Vec<Aggregate>,
+    ) -> Option<Term> {
+        proof_decl! { let ghost (read, before, had) = (conditions@, aggs@, values@); }
+        let computed = !matches!(of.gives, Gives::Min(_) | Gives::Max(_));
+        // The sum of nothing is 0.
+        let none_is_nan = !matches!(of.gives, Gives::Sum(_));
+        let (value, numbers) = self.number(x, computed, none_is_nan, n, of.at, found, values);
+        proof_decl! {
+            let ghost (given, text, sure) = (value, numbers.of, numbers.sure);
+            let ghost set = values@.skip(had.len() as int);
+            let ghost (names, hunt) = (names_of(*self), hunting(*self));
+        }
+        let made = self.reckon(&of.gives, p, value);
+        proof_decl! { let ghost draft = made; }
+        let mut kept: Vec<Predicate> = Vec::with_capacity(conditions.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= conditions.len(),
+                conditions@ == read,
+                kept@.len() == i,
+                forall|c: int| 0 <= c < i ==> (#[trigger] kept@[c]).formal() == read[c].formal(),
+            decreases conditions.len() - i,
+        ))]
         while i < conditions.len() {
             kept.push(conditions[i].again());
             i += 1;
         }
-        let mut agg = over(&of.column, gives, conditions);
+        proof_decl! { let ghost again = kept@; }
+        let mut agg = over(&of.column, made, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
         if matches!(of.gives, Gives::Deviation(_)) {
             let why = self.session.unknown("one-value-stdev");
             agg = agg.with("one", Choice::open(&why, OfOne::Missing, OfOne::Zero));
+            proof! {
+                assert(is_open(get(agg.formal(), "one"@)->0, self.session.speaks(),
+                    "one-value-stdev"@, OfOne::Missing, OfOne::Zero)) by {
+                    assert(why.name() == self.session.speaks() + seq![':'] + "one-value-stdev"@);
+                }
+            }
         }
+        proof_decl! { let ghost whole = agg.formal(); }
         self.push(aggs, agg, of);
-        self.numeric(of, numbers?, &of.column, n, kept, aggs)
+        proof_decl! { let ghost first = aggs@; }
+        proof! {
+            lemma_draft_kept(first.last().formal(), drawn, of.column@, draft, read);
+            lemma_reckons(self.session.speaks(), of.gives, *x, given, draft, whole,
+                first.last().formal());
+        }
+        let r = self.numeric(of, numbers, &of.column, n, kept, aggs);
+        proof! {
+            lemma_pushes_reckoned(*self, found@, knows(*known), *of, n as nat, *x, given, text,
+                draft, read, again, set, before, first, aggs@, sure, r);
+        }
+        r
     }
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has
@@ -1097,6 +1356,10 @@ impl Making<'_, '_> {
                 final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
     fn listed(
         &mut self,
         of: &hunt::Agg,
@@ -1153,6 +1416,10 @@ impl Making<'_, '_> {
                 final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
     fn beside_extreme(
         &mut self,
         of: &hunt::Agg,
@@ -1196,6 +1463,10 @@ impl Making<'_, '_> {
                 final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
     fn counted(
         &mut self,
         of: &hunt::Agg,
@@ -1283,6 +1554,10 @@ impl Making<'_, '_> {
                 final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
     fn distinct(
         &mut self,
         of: &hunt::Agg,
@@ -1419,6 +1694,10 @@ impl Making<'_, '_> {
                 final(aggs)@, None),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
     fn ordered_end(
         &mut self,
         of: &hunt::Agg,
@@ -1469,6 +1748,10 @@ impl Making<'_, '_> {
                 final(aggs)@, r),
     )]
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "ghost: only the contract reads some of them")
+    )]
     fn timed_end(
         &mut self,
         of: &hunt::Agg,
@@ -1513,19 +1796,6 @@ impl Making<'_, '_> {
             Agg::First(value, Choice::of(order))
         } else {
             Agg::Last(value, Choice::of(order))
-        }
-    }
-}
-
-#[verus_verify]
-impl Numbers {
-    /// Those of an aggregate that is `NaN` where no row has a value.
-    #[verus_spec(r => ensures r.sure == is_sure(*x), r.none_is_nan)]
-    fn of(x: &Part, value: &Term) -> Self {
-        Self {
-            of: value.again(),
-            sure: sure(x),
-            none_is_nan: true,
         }
     }
 }
