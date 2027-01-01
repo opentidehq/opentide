@@ -1,0 +1,1 @@
+- **CQL `kvParse()` reads a value in quotes that has an `=`,** such as `url="http://h/?x=1"`. It asked the vendor for every field of such a text.
