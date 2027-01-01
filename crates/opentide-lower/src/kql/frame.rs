@@ -64,7 +64,7 @@ use super::searched::{
     TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
 };
 use super::searched::{lemma_row_says, needle, row_says};
-use super::starred::{has_texts, is_row, is_word, of_plain};
+use super::starred::{is_row, is_told_row, is_word, of_plain};
 use super::texts::reads::lemma_text_worth;
 use super::told_calls::{
     consts_in, is_the_call, is_told_so, is_way, lemma_no_way, lemma_told, lemma_told_name, told,
@@ -330,12 +330,12 @@ pub(in crate::kql) open spec fn searches(q: Asked, op: Text, left: Expr, right: 
     &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
 }
 
-/// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts
-/// ([`has_texts`]) and a row that has no field but its columns' ([`of_plain`]).
+/// Whether a search of every column is covered: `* has "x"`, of a table with a column of texts and
+/// none that the module's row leaves out ([`is_told_row`]), and a row that has no field but its columns' ([`of_plain`]).
 #[verifier::opaque]
 pub(in crate::kql) open spec fn searches_row(q: Asked, op: Text, right: Expr) -> bool {
     &&& of_plain(q)
-    &&& has_texts(q.columns)
+    &&& is_told_row(q.columns, q.open)
     &&& type_of(q, right) == Type::Str
     &&& constant(q, right) matches Some(Value::Str(s)) && is_word(op, s) && meaning::value(q, right)
         == just(Value::Str(s))
@@ -813,6 +813,17 @@ pub(in crate::kql) proof fn lemma_starred(
         tells_starred(before, op, left, right, Expressed::Test(r)),
 {
     assert(test_in(Expressed::Test(r)) == r);
+}
+
+/// Nothing is claimed of a search of a row that the lowering asks column by column.
+pub(in crate::kql) proof fn lemma_star_apart(k: Kql, row: Row, of: Expr)
+    requires
+        of.says matches Says::Compare(_, left, _) && left.says is Star,
+        !is_told_row(known(row.columns@), row.open),
+    ensures
+        forall|q: Asked| #[trigger] asked(k, row, q) ==> !covered(q, of),
+{
+    reveal(searches_row);
 }
 
 /// `* has "x"`: the walk of both sides and of the comparison is the search of the row.
