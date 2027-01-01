@@ -10,7 +10,8 @@
 //! `linked::sides_told` asks of the keys of a join ([`lemma_sides_told`]).
 //!
 //! A line that reads the fields of an input is a filter of that input alone, and a key is of the
-//! inputs whose fields its sides read ([`reads_right`]).
+//! inputs whose fields its sides read ([`reads_right`]). A line that compares one field with a
+//! literal is always a filter ([`reads_one`]).
 //!
 //! A filter stands on an input that is there, also where its line reads placeholders alone
 //! ([`lands`]).
@@ -49,10 +50,11 @@ use super::meaning::asked::Asked;
 use super::meaning::stages::events::Bound;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{holds, value_in as meant};
+use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
-use super::parts::preorder;
+use super::parts::{pointed, preorder};
 use super::query::{Conjunct, Events, Pair};
-use super::{Ctx, Lowering, walk};
+use super::{Ctx, Lowering};
 use crate::form::Predicate;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as _};
@@ -318,6 +320,42 @@ pub(super) open spec fn reads_right(
             now.pairs@[had.pairs@.len() + g],
             *lines[#[trigger] by.pairs[g]],
         )
+    &&& forall|i: int|
+        0 <= i < by.places.len() ==> ((#[trigger] by.places[i]) is Key || by.places[i] is Where
+            ==> !reads_one(l, *lines[i]))
+}
+
+/// Whether a part reads the fields of one input, and names no variable and no group of fields.
+/// Such a line is a filter of that input.
+pub(super) open spec fn reads_one(l: Lowering, part: Part) -> bool {
+    &&& names_in(preorder(part)).len() == 0
+    &&& forall|k: int|
+        0 <= k < preorder(part).len() ==> !((#[trigger] preorder(part)[k]).is is Word)
+    &&& exists|n: usize| #[trigger]
+        some_reads(l, preorder(part), n) && forall|i: usize| #[trigger]
+            some_reads(l, preorder(part), i) ==> i == n
+}
+
+/// The same in a lowering that has grown.
+proof fn lemma_one_still(was: Lowering, is: Lowering, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        reads_one(is, part) == reads_one(was, part),
+{
+    lemma_reads_still(was, is, preorder(part));
+    if reads_one(was, part) {
+        let n = choose|n: usize| #[trigger]
+            some_reads(was, preorder(part), n) && forall|i: usize| #[trigger]
+                some_reads(was, preorder(part), i) ==> i == n;
+        assert(some_reads(is, preorder(part), n));
+    }
+    if reads_one(is, part) {
+        let n = choose|n: usize| #[trigger]
+            some_reads(is, preorder(part), n) && forall|i: usize| #[trigger]
+                some_reads(is, preorder(part), i) ==> i == n;
+        assert(some_reads(was, preorder(part), n));
+    }
 }
 
 /// A part reads the same inputs in a lowering that has grown.
@@ -373,6 +411,7 @@ proof fn lemma_reads_more(
         now.pairs@.len() == had.pairs@.len() + a.pairs.len(),
         b.places == a.places.push(b.places[n]),
         b.places[n] matches Place::Below(on) ==> placed_on(from, *lines[n], on) && lands(from, on),
+        b.places[n] is Key || b.places[n] is Where ==> !reads_one(from, *lines[n]),
         (b.pairs == a.pairs && then.pairs == now.pairs) || (b.pairs == a.pairs.push(n)
             && then.pairs@.len() == now.pairs@.len() + 1 && then.pairs@.drop_last() == now.pairs@
             && sides_only(from, then.pairs@.last(), *lines[n])),
@@ -380,6 +419,14 @@ proof fn lemma_reads_more(
         reads_right(was, lines, had, then, b),
 {
     lemma_reads_still(was, from, preorder(*lines[n]));
+    lemma_one_still(was, from, *lines[n]);
+    assert forall|i: int|
+        0 <= i < b.places.len() && ((#[trigger] b.places[i]) is Key
+            || b.places[i] is Where) implies !reads_one(was, *lines[i]) by {
+        if i < n {
+            assert(b.places[i] == a.places[i]);
+        }
+    }
     if let Kind::Compare(left, _, right, _) = lines[n].is {
         lemma_reads_still(was, from, preorder(*left));
         lemma_reads_still(was, from, preorder(*right));
@@ -930,6 +977,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             r.below ==> placed_on(*self, *expr, r.on@) && lands(*self, r.on@),
+            reads_one(*self, *expr) ==> r.below,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -943,6 +991,7 @@ impl Lowering<'_, '_> {
             }
         }
         let mut fields = self.fields_of(expr);
+        proof_decl! { let ghost named = fields@; }
         // `ip` and the like stand for fields without a variable.
         if names_group(expr) {
             if let Some(input) = self.input_named("") {
@@ -970,6 +1019,21 @@ impl Lowering<'_, '_> {
                 assert(fields@.contains(first@[0]));
                 assert(reads@.contains(i) && reads@.contains(first@[0]));
                 lemma_fewer(reads@, i, first@[0]);
+            }
+            if reads_one(*self, *expr) {
+                let n = choose|n: usize| #[trigger] some_reads(*self, preorder(*expr), n) && forall|i: usize|
+                    #[trigger] some_reads(*self, preorder(*expr), i) ==> i == n;
+                assert(named.contains(n));
+                assert(fields@ == named);
+                assert(first@.contains(n));
+                assert forall|i: usize| #[trigger] reads@.contains(i) implies i == n by {
+                    assert(own@.contains(i) || fields@.contains(i));
+                    assert(named.contains(i) || own@.contains(i));
+                    assert(some_reads(*self, preorder(*expr), i));
+                }
+                assert(reads@.contains(n));
+                assert(reads@ =~= set![n]);
+                assert(below);
             }
             if below && lands_all(*self) {
                 if first@.len() > 0 {
@@ -1053,10 +1117,43 @@ impl Lowering<'_, '_> {
 }
 
 /// Whether a part names a group of fields, as `ip` does.
+#[verus_spec(r =>
+    ensures
+        (forall|k: int| 0 <= k < preorder(*expr).len() ==> !((#[trigger] preorder(*expr)[k]).is is Word))
+            ==> !r,
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+)]
+fn names_group(expr: &Part) -> bool {
+    let mut parts = Vec::new();
+    parts_of(expr, &mut parts);
+    let mut n = 0;
+    proof! { assert(pointed(parts@) =~= preorder(*expr)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            pointed(parts@) == preorder(*expr),
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
+        if let Kind::Word(name) = &parts[n].is {
+            if is_group(name) {
+                return true;
+            }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// Whether a word is the name of a group of fields.
 // unproved(pending #5246): it claims nothing
 #[verus_verify(external_body)]
-fn names_group(expr: &Part) -> bool {
-    walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some()))
+fn is_group(name: &str) -> bool {
+    grouped_fields(name).is_some()
 }
 
 verus! {

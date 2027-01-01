@@ -11,6 +11,12 @@
 //! So each line `$x = $e.field` gives `$x` to the input of `$e`, or is a filter there, of an input
 //! that has it by an earlier step ([`lemma_line_marked`]).
 //!
+//! The columns and filters are said of the lowering `mid`, which has the placeholders. That those
+//! are the placeholders which are handed on (`is`) is said only where each side and line of a step
+//! is of a kind that is proved ([`steps_covered`], by `fits::grows`): nothing is known of what
+//! `Lowering::value` does to a lowering for another. So for a query with such a line, the marks
+//! are those of the lowering in between alone.
+//!
 //! Left out: which zero value and type are found, which inputs may be absent, and when a placeholder
 //! is `apart`.
 //!
@@ -1061,7 +1067,8 @@ pub(super) proof fn lemma_test_told(
 
 // ---- All of it
 /// What `Lowering::definitions` has made of the lines: `mid` is the lowering with the
-/// placeholders, before the columns and the filters are written.
+/// placeholders, before the columns and the filters are written. Its placeholders are those of `is`
+/// where the steps are covered ([`writes_told`]), and nothing says so elsewhere.
 pub(super) open spec fn defined_by(
     was: Lowering,
     mid: Lowering,

@@ -448,6 +448,8 @@ impl Lowering<'_, '_> {
                 r@,
             ),
             forall|i: usize| #[trigger] some_reads(*self, preorder(*part), i) ==> r@.contains(i),
+            names_in(preorder(*part)).len() == 0 ==> forall|i: usize| #[trigger]
+                r@.contains(i) ==> some_reads(*self, preorder(*part), i),
     )]
     pub(super) fn reads_of(&self, part: &Part) -> BTreeSet<usize> {
         let fields = self.fields_of(part);
@@ -483,6 +485,8 @@ impl Lowering<'_, '_> {
                 names_in(preorder(*part)).len() as int,
                 r@,
             ),
+            names_in(preorder(*part)).len() == 0 ==> forall|i: usize| #[trigger]
+                r@.contains(i) ==> fields@.contains(i),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -498,6 +502,7 @@ impl Lowering<'_, '_> {
         let mut reads = both(fields, &BTreeSet::new());
         let names = placeholder_names(part);
         proof_decl! { let ghost said = names_in(preorder(*part)); }
+        proof! { assert(said.len() == names@.len()); }
         if reads.is_empty() && self.knows_some(names.as_slice()) {
             let all = self.having_all(part);
             if !all.is_empty() && self.settles(all[0], part) {
@@ -510,6 +515,7 @@ impl Lowering<'_, '_> {
                 n <= names@.len(),
                 said == names@.map_values(|name: String| name@),
                 btree_set_inv(&reads),
+                said.len() == 0 ==> forall|i: usize| #[trigger] reads@.contains(i) ==> fields@.contains(i),
                 vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
                 all_had(self.placeholders.entries(), self.inputs@.len() as int) ==> each_read(
                     *self, said, n as int, reads@),
@@ -549,6 +555,10 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether one of some names is a variable of `events`.
+    #[verus_spec(r =>
+        ensures
+            names@.len() == 0 ==> !r,
+    )]
     fn knows_some(&self, names: &[String]) -> bool {
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(

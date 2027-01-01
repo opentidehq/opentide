@@ -456,6 +456,8 @@ fn has_all(by: &[String], held: &Names, outcomes: &Names) -> bool {
         btree_set_inv(&r),
         btree_set_inv(one) ==> forall|i: usize| #[trigger] one@.contains(i) ==> r@.contains(i),
         btree_set_inv(other) ==> forall|i: usize| #[trigger] other@.contains(i) ==> r@.contains(i),
+        btree_set_inv(one) && btree_set_inv(other) ==> forall|i: usize| #[trigger]
+            r@.contains(i) ==> one@.contains(i) || other@.contains(i),
 )]
 pub(super) fn both(one: &BTreeSet<usize>, other: &BTreeSet<usize>) -> BTreeSet<usize> {
     proof! {
@@ -472,10 +474,12 @@ pub(super) fn both(one: &BTreeSet<usize>, other: &BTreeSet<usize>) -> BTreeSet<u
             n <= mine@.len(),
             btree_set_inv(&all),
             forall|k: int| 0 <= k < n ==> all@.contains(#[trigger] mine@[k]),
+            forall|i: usize| #[trigger] all@.contains(i) ==> mine@.contains(i),
         decreases mine@.len() - n,
     ))]
     while n < mine.len() {
         all.insert(mine[n]);
+        proof! { assert(mine@.contains(mine@[n as int])); }
         n += 1;
     }
     let more = listed(other);
@@ -486,10 +490,12 @@ pub(super) fn both(one: &BTreeSet<usize>, other: &BTreeSet<usize>) -> BTreeSet<u
             btree_set_inv(&all),
             forall|k: int| 0 <= k < mine@.len() ==> all@.contains(#[trigger] mine@[k]),
             forall|k: int| 0 <= k < n ==> all@.contains(#[trigger] more@[k]),
+            forall|i: usize| #[trigger] all@.contains(i) ==> mine@.contains(i) || more@.contains(i),
         decreases more@.len() - n,
     ))]
     while n < more.len() {
         all.insert(more[n]);
+        proof! { assert(more@.contains(more@[n as int])); }
         n += 1;
     }
     proof! {

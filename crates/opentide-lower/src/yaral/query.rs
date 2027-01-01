@@ -764,6 +764,8 @@ impl Lowering<'_, '_> {
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
                 self.placeholders == old(self).placeholders,
+                self.profile == old(self).profile,
+                self.quantified == old(self).quantified,
                 pointed(conjuncts@) == all_conjuncts(parts.events@, n as int),
             decreases parts.events@.len() - n,
         ))]
@@ -792,6 +794,8 @@ impl Lowering<'_, '_> {
                 self.inputs == old(self).inputs,
                 self.outcomes == old(self).outcomes,
                 self.placeholders == old(self).placeholders,
+                self.profile == old(self).profile,
+                self.quantified == old(self).quantified,
             decreases conjuncts@.len() - n,
         ))]
         while n < conjuncts.len() {
@@ -879,6 +883,7 @@ pub(super) open spec fn defined_from(
 ) -> bool {
     &&& from.inputs == l.inputs && from.outcomes == l.outcomes && from.placeholders
         == l.placeholders
+    &&& from.profile == l.profile && from.quantified == l.quantified
     &&& is_bare(l, none)
     &&& definitions_told(from, mid, lines, none, had)
 }

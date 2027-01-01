@@ -20,10 +20,10 @@
 //! The columns which `definitions` wrote are of such lines, those that gave the input the
 //! placeholders ([`lemma_columns_own`]).
 //!
-//! Left out: that the term of each such column is worth on the row what its line gives of the
-//! event (`read_rows::bound_told`, which `marked::writes_told` is for); the rest of `says_lines`, that a
-//! filter, a key and a condition are worth on the rows what their lines say of the events; and
-//! that there is a filter for each zero value asked for.
+//! Left out here: that the term of each such column is worth on the row what its line gives of the
+//! event (`read_rows::bound_told`), and that a filter is worth what its line says, which
+//! `yaral::ordinary` proves where each line assigns a placeholder from a field or compares one field
+//! with a literal; a key and a condition; and that there is a filter for each zero value asked for.
 //!
 //! Ghost only.
 
@@ -85,7 +85,7 @@ pub(super) open spec fn gives_of(
 }
 
 /// A plain line that is an equality with a variable for a side assigns just that variable.
-proof fn lemma_side_defines(query: Query, i: int, name: Text, other: Part)
+pub(super) proof fn lemma_side_defines(query: Query, i: int, name: Text, other: Part)
     requires
         plain_lines(query),
         is_line(query, i),
@@ -313,7 +313,7 @@ pub(super) open spec fn own_value(ctx: Ctx, v: Text, b: Bound, i: int) -> Value 
 }
 
 /// What a variable is in some events depends on its own event alone.
-proof fn lemma_seen_own(ctx: Ctx, vars: Seq<Text>, p: Picks, q: Picks, v: Text)
+pub(super) proof fn lemma_seen_own(ctx: Ctx, vars: Seq<Text>, p: Picks, q: Picks, v: Text)
     requires
         p.contains_key(v),
         q.contains_key(v),
@@ -496,7 +496,7 @@ pub(super) proof fn lemma_columns_own(
 }
 
 /// Two texts that are one behind the same start are one.
-proof fn lemma_same_end(start: Text, a: Text, b: Text)
+pub(super) proof fn lemma_same_end(start: Text, a: Text, b: Text)
     requires
         start + a == start + b,
     ensures
