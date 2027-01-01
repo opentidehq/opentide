@@ -18,6 +18,14 @@ where
     not
       s as string has the word "y" (any case of a to z) and n as int != 2 (true without a value)
 
+## T | where d has 'word' or d has_cs 'word' or d contains '4624'
+rows of T
+where
+  any of
+    d as string has the word "word" (any case of a to z)
+    d as string has the word "word"
+    d as string contains "4624" (any case of a to z)
+
 ## T | where s in~ ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc')
 rows of T
 where

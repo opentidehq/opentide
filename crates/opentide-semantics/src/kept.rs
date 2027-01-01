@@ -14,16 +14,9 @@ use crate::still::{lemma_kept, lemma_not_kept, lemma_plain_parts};
 use crate::value::Text;
 
 #[cfg(verus_keep_ghost)]
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => {
-        verus_proof_expr! {{ $( reveal_strlit($name); )* }}
-    };
-}
-
-#[cfg(verus_keep_ghost)]
 /// The names that a key with a default may have, those that hold names or a
 /// constant, and those that say nothing.
+#[allow(unused_macros, reason = "the erased proofs are its only users")]
 macro_rules! special_letters {
     () => {
         letters![

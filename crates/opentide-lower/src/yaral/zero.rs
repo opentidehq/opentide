@@ -3,20 +3,15 @@
 //! What is proved ([`lemma_zero_filter`]): the filter that `plans::match_tests` writes for a
 //! placeholder is true on a row exactly where what the placeholder's column has there is no zero
 //! value, as the pages' meaning has it (`data::is_zero`), for a field whose type is a text, a whole
-//! number, a double, a boolean or an enum whose first value says that it is unspecified. A missing
-//! value is a zero value to both.
-//!
-//! It is not so of every placeholder, and there `ordinary::zeros_right` does not hold:
-//! - Of an enum whose first listed value is a real one the lowering leaves only a missing value
-//!   out and the meaning that first value too. `EntityMetadata.EntityType` is one, which starts
-//!   with `ASSET`: with `$g.graph.metadata.entity_type = $t` and `match: $t over 5m`, an entity of
-//!   the type `ASSET` is in none of the meaning. The module refuses the stage there (#6023).
-//! - Of a whole message the lowering writes no filter, and where the catalogue has no type both ask
-//!   something else.
+//! number, a double, a boolean or an enum. A missing value is a zero value to both. An enum's zero
+//! value is its first one where that says that it is unspecified; the list of an entity's type
+//! starts with `ASSET`, which is no zero value, and there the filter leaves out a missing one alone.
 //!
 //! What is not proved: that the placeholder's zero value is the one of the type that the meaning
 //! gives it, which `zero_is` asks for. `variables::zeros_from` says that `kinds_of` takes it from
-//! a field assigned to the placeholder; the meaning takes the type of one line.
+//! a field assigned to the placeholder; the meaning takes the type of one line. Nor is it said of a
+//! whole message, for which the lowering writes no filter, and of a field that the catalogue has no
+//! type of.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::canonical::get;
@@ -29,7 +24,7 @@ use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, tes
 use opentide_semantics::text::fold;
 use opentide_semantics::truth::any;
 use opentide_semantics::value::{Text, Value, lemma_one_is_settled, one, scaled, two_to};
-use opentide_yaral::reading::{Kind, Query, Sign};
+use opentide_yaral::reading::Sign;
 use vstd::prelude::*;
 
 use super::Lowering;
@@ -37,16 +32,15 @@ use super::compare::{lemma_one_compared, single};
 use super::fields::Zero;
 use super::meaning::asked::Typing;
 use super::meaning::equal;
-use super::meaning::fields::unspecified;
 use super::meaning::stages::data::is_zero;
-use super::meaning::stages::reads::match_by;
 use super::own::{zero_is, zero_value};
 use super::plans::{is_by_engine, is_filter_of, is_other_than};
 use crate::form::{Chosen as _, Value as _};
 use crate::form::{Op, Predicate, Term};
 
 use crate::made::{
-    Reads as _, dressed, each, lemma_dressed_term, lemma_plain_options, lemma_test, says,
+    Reads as _, dressed, each, lemma_dressed_term, lemma_plain_options, lemma_present_in,
+    lemma_test, put_later, says,
 };
 use crate::tested::lemma_yes;
 use crate::told::{alike, gives, lemma_each, tells, true_when, worth};
@@ -60,31 +54,16 @@ macro_rules! letters {
 verus! {
 
 /// Whether a value is one that the schema's type says, or none: that an event has it so is of the
-/// world. An enum has one of its names, so never an empty text, and its first says that it is
-/// unspecified.
+/// world. An enum has one of its names, so never an empty text.
 pub(super) open spec fn is_typed(v: Value, of: Typing) -> bool {
     v is Missing || match of {
         Typing::Text => v is Str,
         Typing::Int => v is Int,
         Typing::Real => v is Real,
         Typing::Bool => v is Bool,
-        Typing::Enum(names) => v is Str && v->Str_0.len() > 0 && names.len() > 0 && unspecified(
-            names[0],
-        ),
+        Typing::Enum(names) => v is Str && v->Str_0.len() > 0,
         _ => false,
     }
-}
-
-/// Whether no placeholder that `match` lists has an enum for its type of which the first listed
-/// value is a real one, as an entity's type has. Of such a one the filter that the lowering writes
-/// is a `present` test marked `from: engine`, which the module format refuses
-/// (<https://github.com/opentidehq/opentide/issues/6023>), so the theorems of whole rules leave it out.
-pub(super) open spec fn zeros_listed(l: Lowering, query: Query) -> bool {
-    forall|i: int|
-        0 <= i < match_by(query).len() ==> ((#[trigger] match_by(
-            query,
-        )[i]).is matches Kind::Variable(y) ==> !(l.placeholders.at(y@) matches Some(found) && (
-        found.zero matches Some(zero) && zero is EnumOpen)))
 }
 
 /// A power of 2 is above 0.
@@ -123,6 +102,7 @@ proof fn lemma_zero_key(w: World, v: Value, zero: Zero, of: Typing)
         is_typed(v, of),
         zero_is(zero, of),
         !(v is Missing),
+        !(zero is EnumOpen),
     ensures
         equal(v, zero_value(w, zero), Case::Exact) == is_zero(v, of),
         single(v),
@@ -235,6 +215,50 @@ proof fn lemma_read_as(
     assert(all[0] == value.formal());
 }
 
+/// The filter of an enum whose list has no zero value is true just where there is a value.
+#[verifier::spinoff_prover]
+proof fn lemma_there_filter(
+    l: Lowering,
+    name: Text,
+    zero: Zero,
+    bare: Term,
+    column: Term,
+    unmarked: Predicate,
+    filter: Predicate,
+    w: World,
+    at: Scope,
+    v: Value,
+)
+    requires
+        is_filter_of(l, name, zero, bare, column, unmarked, filter),
+        zero is EnumOpen,
+        v is Missing || v is Str,
+        worth(w, column, at, v),
+    ensures
+        true_when(w, filter, at, !(v is Missing)),
+{
+    letters!["match" "as" "elements" "negated" "both_missing" "from" "at" "via" "written"];
+    let j = filter.formal();
+    let first = crate::made::one("present"@, column.formal());
+    assert(unmarked.formal() == first);
+    assert forall|k: Seq<char>| !put_later(k) implies #[trigger] get(j, k) == get(first, k) by {
+        assert(get(j, k) == get(unmarked.formal(), k));
+    }
+    let holds = !(v is Missing);
+    assert forall|p: means::Predicate| #[trigger] says(j, p) implies tells(w, p, at, holds) by {
+        lemma_present_in(j, column.formal(), p);
+        let x = p->Present_0;
+        assert(gives(w, x, at, v));
+        reveal(tells);
+        reveal(gives);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(
+            said,
+        ) && (said is True <==> holds)) by {
+            lemma_pred(w, p, here);
+        }
+    }
+}
+
 /// The filter of a placeholder is true on a row just where what its column has there is no zero
 /// value of its type.
 #[verifier::spinoff_prover]
@@ -256,11 +280,15 @@ pub(super) proof fn lemma_zero_filter(
         l.profile.says().language == "yaral"@,
         zero_is(zero, of),
         is_typed(v, of),
-        !(zero is EnumOpen) && !(zero is Message) && !(zero is Open),
+        !(zero is Message) && !(zero is Open),
         worth(w, column, at, v),
     ensures
         true_when(w, filter, at, !is_zero(v, of)),
 {
+    if zero is EnumOpen {
+        lemma_there_filter(l, name, zero, bare, column, unmarked, filter, w, at, v);
+        return;
+    }
     letters!["negated" "from" "at" "via" "written"];
     let compared = choose|compared: Predicate| #[trigger]
         is_other_than(l, zero, column, compared, unmarked);

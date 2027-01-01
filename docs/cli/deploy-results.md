@@ -86,6 +86,7 @@ A `· skipped` line has one of these reasons:
 | `no <platform> tenant takes its status <STATUS> (<STRATEGY> strategy)` | No tenant accepts the status's strategy, often a status that promotion just wrote |
 | `its tenants list names no <platform> tenant that takes its status …` | The rule's `tenants` names only unconfigured tenants, or ones that do not accept the strategy |
 | `… are manual, and its tenants list does not name them` | A `manual` tenant takes a rule only when the rule names it |
+| `no carbon_black_cloud query` | The rule's Carbon Black Cloud block has no `query`, so there is no report to send. `opentide validate` refuses such a block |
 | `not attempted: tenant <name> failed` | The tenant failed, so the rule was never sent to it |
 | `not attempted after a failure` | The run stopped, on an interrupt or a failure of the run itself |
 

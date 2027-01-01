@@ -1566,7 +1566,7 @@ proof fn lemma_int_order(a: int, b: int)
     ));
 }
 
-proof fn lemma_positive(n: nat)
+pub(in crate::cql) proof fn lemma_positive(n: nat)
     ensures
         two_to(n) > 0,
     decreases n,
