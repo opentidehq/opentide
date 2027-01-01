@@ -9780,5 +9780,573 @@
     "rows": [
       {"dept": "none"}
     ]
+  },
+  {
+    "name": "join: a list is one text, as a key and as a value",
+    "query": "index=main kind=l | table id h | join h [search index=main kind=r | table h v]",
+    "covers": ["command::search", "command::table", "command::join"],
+    "says": "hand",
+    "source": "rows by hand, from what `join_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1", "h": "a"}},
+      {"fields": {"index": "main", "kind": "l", "id": "2", "h": ["a", "b"]}},
+      {"fields": {"index": "main", "kind": "l", "id": "3"}},
+      {"fields": {"index": "main", "kind": "l", "id": "4", "h": ["b", "a"]}},
+      {"fields": {"index": "main", "kind": "r", "h": ["a", "b"], "v": ["x", "y"]}},
+      {"fields": {"index": "main", "kind": "r", "h": "a", "v": "z"}},
+      {"fields": {"index": "main", "kind": "r", "h": "", "v": "n"}}
+    ],
+    "rows": [
+      {"id": "1", "h": "a", "v": "z"},
+      {"id": "2", "h": "a\nb", "v": "x\ny"},
+      {"id": "3", "h": "", "v": "n"}
+    ]
+  },
+  {
+    "name": "join: the list of a row stays with overwrite=f",
+    "query": "index=main kind=l | table id h v | join overwrite=f h [search index=main kind=r | table h v]",
+    "covers": ["command::search", "command::table", "command::join", "option::join:overwrite"],
+    "says": "hand",
+    "source": "rows by hand, from what `join_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1", "h": ["a", "b"], "v": ["p", "q"]}},
+      {"fields": {"index": "main", "kind": "l", "id": "2", "h": ["a", "b"]}},
+      {"fields": {"index": "main", "kind": "r", "h": ["a", "b"], "v": ["x", "y"]}}
+    ],
+    "rows": [
+      {"id": "1", "h": ["a", "b"], "v": ["p", "q"]},
+      {"id": "2", "h": ["a", "b"], "v": "x\ny"}
+    ]
+  },
+  {
+    "name": "join: by the time of the event",
+    "query": "index=main kind=l | table _time id | join _time [search index=main kind=r | table _time v] | table id v",
+    "covers": ["command::search", "command::table", "command::join"],
+    "says": "hand",
+    "source": "rows by hand, from what `join_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1"}, "time": "2026-01-01T00:00:00Z"},
+      {"fields": {"index": "main", "kind": "l", "id": "2"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "kind": "r", "v": "b"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "kind": "r", "v": "c"}, "time": "2026-01-01T00:00:02Z"}
+    ],
+    "rows": [
+      {"id": "2", "v": "b"}
+    ]
+  },
+  {
+    "name": "join: times beside a field of texts",
+    "query": "index=main kind=l | eval t=_time | table id h t | join type=left h [search index=main kind=r | table h t]",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table", "command::join", "option::join:type"],
+    "says": "hand",
+    "source": "rows by hand, from what `join_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1", "h": "a"}, "time": "2026-01-01T00:00:00Z"},
+      {"fields": {"index": "main", "kind": "l", "id": "2", "h": "b"}, "time": "2026-01-01T00:00:00Z"},
+      {"fields": {"index": "main", "kind": "r", "h": "a", "t": "late"}}
+    ],
+    "rows": [
+      {"id": "1", "h": "a", "t": "late"},
+      {"id": "2", "h": "b", "t": 1767225600.0}
+    ]
+  },
+  {
+    "name": "join: the first two of each key, and fields that begin with a line",
+    "query": "index=main kind=l | eval _x=\"mine\" | table id h _x | join type=left max=2 h [search index=main kind=r | sort 0 v | eval _x=\"theirs\", _y=1 | table h v _x _y] | eval x=_x, y=if(isnull(_y),\"none\",\"some\") | table id h v x y",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table", "command::sort", "command::join", "option::join:type", "option::join:max", "eval::if", "eval::isnull"],
+    "says": "hand",
+    "source": "rows by hand, from what `join_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1", "h": "a"}},
+      {"fields": {"index": "main", "kind": "l", "id": "2", "h": "b"}},
+      {"fields": {"index": "main", "kind": "r", "h": "a", "v": "3"}},
+      {"fields": {"index": "main", "kind": "r", "h": "a", "v": "1"}},
+      {"fields": {"index": "main", "kind": "r", "h": "a", "v": "2"}}
+    ],
+    "rows": [
+      {"id": "1", "h": "a", "v": "1", "x": "mine", "y": "none"},
+      {"id": "1", "h": "a", "v": "2", "x": "mine", "y": "none"},
+      {"id": "2", "h": "b", "x": "mine", "y": "none"}
+    ]
+  },
+  {
+    "name": "append: streamed events are one search, newest first",
+    "query": "index=main h=a | append [search index=main h!=a | eval more=\"yes\"] | head 3 | table id more",
+    "covers": ["command::search", "command::append", "command::eval", "option::eval:assignment", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `append_streams` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "a"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "b"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "a"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "b"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "b"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "a"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "7", "more": "yes"},
+      {"id": "6"},
+      {"id": "5", "more": "yes"}
+    ]
+  },
+  {
+    "name": "append: behind rows that do not stream come those of the subsearch",
+    "query": "index=main h=a | head 1 | append [search index=main h!=a | head 2] | table id",
+    "covers": ["command::search", "command::head", "command::append", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `append_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "a"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "b"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "a"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "b"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "b"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "a"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "6"},
+      {"id": "7"},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "append: times beside texts are their seconds",
+    "query": "index=main kind=l | eval t=_time | table id t | append [search index=main kind=r | table id t] | eval u=t.\"!\" | table id t u",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table", "command::append"],
+    "says": "hand",
+    "source": "rows by hand, from what `mixed_cols` and `same_field` of the meaning say",
+    "events": [
+      {"fields": {"index": "main", "kind": "l", "id": "1"}, "time": "2026-01-01T00:00:00Z"},
+      {"fields": {"index": "main", "kind": "r", "id": "2", "t": "late"}}
+    ],
+    "rows": [
+      {"id": "1", "t": 1767225600.0, "u": "1767225600!"},
+      {"id": "2", "t": "late", "u": "late!"}
+    ]
+  },
+  {
+    "name": "multisearch: three searches, newest first",
+    "query": "| multisearch [search index=main h=a] [search index=main h=b] [search index=main h=c] | head 3 | table id",
+    "covers": ["command::search", "command::multisearch", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `multisearch_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "b"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2", "h": "c"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3", "h": "a"}, "time": "2026-01-01T00:00:03Z"},
+      {"fields": {"index": "main", "id": "4", "h": "b"}, "time": "2026-01-01T00:00:04Z"},
+      {"fields": {"index": "main", "id": "5", "h": "c"}, "time": "2026-01-01T00:00:05Z"},
+      {"fields": {"index": "main", "id": "6", "h": "a"}, "time": "2026-01-01T00:00:06Z"},
+      {"fields": {"index": "main", "id": "7", "h": "b"}, "time": "2026-01-01T00:00:07Z"}
+    ],
+    "rows": [
+      {"id": "7"},
+      {"id": "6"},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "subsearch: a value is asked as written in quotes",
+    "query": "index=main kind=l [search index=main kind=r | table u] | table id",
+    "covers": ["command::search", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `some_row` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "r", "u": "a*"}},
+      {"fields": {"index": "main", "kind": "r", "u": "10.0.0.0/8"}},
+      {"fields": {"index": "main", "kind": "r", "u": "c\\d"}},
+      {"fields": {"index": "main", "kind": "r", "u": "10.9.0.0/33"}},
+      {"fields": {"index": "main", "kind": "r", "v": "none"}},
+      {"fields": {"index": "main", "kind": "l", "id": "1", "u": "ABC"}},
+      {"fields": {"index": "main", "kind": "l", "id": "2", "u": "xabc"}},
+      {"fields": {"index": "main", "kind": "l", "id": "3", "u": "10.1.2.3"}},
+      {"fields": {"index": "main", "kind": "l", "id": "4", "u": "11.1.2.3"}},
+      {"fields": {"index": "main", "kind": "l", "id": "5", "u": "c\\d"}},
+      {"fields": {"index": "main", "kind": "l", "id": "6", "u": "cd"}},
+      {"fields": {"index": "main", "kind": "l", "id": "7", "u": "10.0.0.0/8"}},
+      {"fields": {"index": "main", "kind": "l", "id": "8", "u": "10.9.0.1"}},
+      {"fields": {"index": "main", "kind": "l", "id": "9"}}
+    ],
+    "rows": [
+      {"id": "1"},
+      {"id": "3"},
+      {"id": "5"},
+      {"id": "7"},
+      {"id": "8"}
+    ]
+  },
+  {
+    "name": "subsearch: a row is all of its columns with a value",
+    "query": "index=main kind=l NOT [search index=main kind=r | table h u _x] | table id",
+    "covers": ["command::search", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `some_row` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "kind": "r", "h": "a", "u": "1", "_x": "no"}},
+      {"fields": {"index": "main", "kind": "r", "h": "b"}},
+      {"fields": {"index": "main", "kind": "r", "_x": "only"}},
+      {"fields": {"index": "main", "kind": "l", "id": "1", "h": "a", "u": "1"}},
+      {"fields": {"index": "main", "kind": "l", "id": "2", "h": "a", "u": "2"}},
+      {"fields": {"index": "main", "kind": "l", "id": "3", "h": "a"}},
+      {"fields": {"index": "main", "kind": "l", "id": "4", "h": "b", "u": "5"}},
+      {"fields": {"index": "main", "kind": "l", "id": "5", "u": "1"}}
+    ],
+    "rows": [
+      {"id": "2"},
+      {"id": "3"},
+      {"id": "5"}
+    ]
+  },
+  {
+    "name": "subsearch: columns that begin with _ alone hold of nothing",
+    "query": "index=main [search index=main | eval _x=\"v\" | table _x] | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `some_row` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_x": "v"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "subsearch: a time is asked as its seconds",
+    "query": "index=main | eval t=_time | search [search index=main id=2 | eval t=_time | table t] | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `some_row` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1"}, "time": "2026-01-01T00:00:01Z"},
+      {"fields": {"index": "main", "id": "2"}, "time": "2026-01-01T00:00:02Z"},
+      {"fields": {"index": "main", "id": "3"}, "time": "2026-01-01T00:00:03Z"}
+    ],
+    "rows": [
+      {"id": "2"}
+    ]
+  },
+  {
+    "name": "mvexpand: the values of one row stay together",
+    "query": "index=main | makemv delim=\",\" v | table k id v | sort 0 k | mvexpand v | head 5 | table id v",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::table", "command::sort", "command::mvexpand", "command::head"],
+    "says": "hand",
+    "source": "rows by hand, from what `mvexpand_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "k": "1", "id": "a", "v": "p,q,r"}},
+      {"fields": {"index": "main", "k": "1", "id": "a", "v": "p,q,r"}},
+      {"fields": {"index": "main", "k": "2", "id": "b", "v": "s"}}
+    ],
+    "rows": [
+      {"id": "a", "v": "p"},
+      {"id": "a", "v": "q"},
+      {"id": "a", "v": "r"},
+      {"id": "a", "v": "p"},
+      {"id": "a", "v": "q"}
+    ]
+  },
+  {
+    "name": "stats: the spreads of a field with a text, one value and none",
+    "query": "index=main | stats stdev(b) as s, var(b) as v, varp(b) as p by h",
+    "covers": ["command::search", "command::stats", "aggregate::stdev", "aggregate::var", "aggregate::varp", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `gives` of the meaning says of a spread: of the numbers, 0 of one, and no field of none",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a", "b": "1"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "b": "x"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "b": "9"}},
+      {"fields": {"index": "main", "i": "4", "h": "a", "b": "5"}},
+      {"fields": {"index": "main", "i": "5", "h": "b", "b": "3.5"}},
+      {"fields": {"index": "main", "i": "6", "h": "c", "b": "x"}}
+    ],
+    "rows": [
+      {"h": "a", "s": 4.0, "v": 16.0, "p": 10.666666666666666},
+      {"h": "b", "s": 0, "v": 0, "p": 0.0},
+      {"h": "c"}
+    ]
+  },
+  {
+    "name": "stats: the earliest and the latest value of a field",
+    "query": "index=main | stats earliest(b) as e, latest(b) as l by h",
+    "covers": ["command::search", "command::stats", "aggregate::earliest", "aggregate::latest", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `at_time` of the meaning says: by `_time`, of the rows that have the field; of a list, its first value",
+    "events": [
+      {"time": "2026-01-01T10:00:00Z", "fields": {"index": "main", "h": "a", "b": "10"}},
+      {"time": "2026-01-01T09:00:00Z", "fields": {"index": "main", "h": "a", "b": ["x", "y"]}},
+      {"time": "2026-01-01T11:00:00Z", "fields": {"index": "main", "h": "a"}},
+      {"time": "2026-01-01T08:00:00Z", "fields": {"index": "main", "h": "a"}},
+      {"time": "2026-01-01T09:30:00Z", "fields": {"index": "main", "h": "a", "b": "7"}},
+      {"time": "2026-01-01T10:00:00Z", "fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "e": "x", "l": "10"},
+      {"h": "b"}
+    ]
+  },
+  {
+    "name": "stats: how many rows some conditions are true of",
+    "query": "index=main | stats count(eval(n>5)) as more, count(eval(NOT like(u,\"a%\"))) as others, count(eval(isnull(u) OR n=1)) as either, count by h",
+    "covers": ["command::search", "command::stats", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `read_of` of the meaning says: a condition in `eval` gives 1 where it is true and nothing else",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a", "n": "1", "u": "ab"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "n": "7", "u": "bc"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "n": "9"}},
+      {"fields": {"index": "main", "i": "4", "h": "b", "u": "ad"}}
+    ],
+    "rows": [
+      {"h": "a", "more": 2, "others": 2, "either": 2, "count": 3},
+      {"h": "b", "more": 0, "others": 0, "either": 0, "count": 1}
+    ]
+  },
+  {
+    "name": "stats: the numbers of texts with blanks around them",
+    "query": "index=main | stats sum(n) as s, avg(n) as a, var(n) as v, range(n) as r, max(n) as m by h",
+    "covers": ["command::search", "command::stats", "aggregate::sum", "aggregate::avg", "aggregate::var", "aggregate::range", "aggregate::max", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `amount` of the meaning says: the number of a text is that of it without the blanks around it",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": " 7"}},
+      {"fields": {"index": "main", "h": "a", "n": ["8 ", "\t9\n"]}},
+      {"fields": {"index": "main", "h": "a", "n": "5 a"}},
+      {"fields": {"index": "main", "h": "a", "n": 4}},
+      {"fields": {"index": "main", "h": "b", "n": "1 000"}},
+      {"fields": {"index": "main", "h": "b", "n": " "}}
+    ],
+    "rows": [
+      {"h": "a", "s": 28, "a": 7.0, "v": 4.666666666666667, "r": 5.0, "m": 9.0},
+      {"h": "b", "m": "1 000"}
+    ]
+  },
+  {
+    "name": "chart: at the start of a search",
+    "query": "| chart count",
+    "covers": ["command::chart", "aggregate::count"],
+    "says": "hand",
+    "source": "no row by hand, from what `chart_command` of the meaning says: at the start of a search `chart` has no row, also `chart count`",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "stats: the last value of no row",
+    "query": "| stats last(h) as l, count",
+    "covers": ["command::stats", "aggregate::last", "aggregate::count"],
+    "says": "hand",
+    "source": "one row by hand, from what `grouped` of the meaning says: without rows a count is 0, and another function gives nothing",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}}
+    ],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "chart: without a field",
+    "query": "index=main | chart count, sum(n) as s",
+    "covers": ["command::search", "command::chart", "aggregate::count", "aggregate::sum"],
+    "says": "hand",
+    "source": "one row by hand, from what `chart_command` of the meaning says: without a field it is as `stats`",
+    "events": [
+      {"fields": {"index": "main", "n": "3"}},
+      {"fields": {"index": "main", "n": "4"}}
+    ],
+    "rows": [
+      {"count": 2, "s": 7}
+    ]
+  },
+  {
+    "name": "eventstats: over fields that the events have",
+    "query": "index=main | eventstats sum(n) as n, count as c by u",
+    "covers": ["command::search", "command::eventstats", "aggregate::sum", "aggregate::count", "option::eventstats:by"],
+    "says": "hand",
+    "source": "the rows by hand, from what `eventstats_command` of the meaning says: an aggregate that gives nothing, and each of a row without the key, leaves the field as it was",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "u": "bob", "n": "3", "c": "old"}},
+      {"fields": {"index": "main", "id": "2", "u": "bob", "n": "4"}},
+      {"fields": {"index": "main", "id": "3", "u": "eve", "n": "x", "c": "old"}},
+      {"fields": {"index": "main", "id": "4", "n": "9", "c": "old"}}
+    ],
+    "rows": [
+      {"index": "main", "id": "1", "u": "bob", "n": 7, "c": 2},
+      {"index": "main", "id": "2", "u": "bob", "n": 7, "c": 2},
+      {"index": "main", "id": "3", "u": "eve", "n": "x", "c": 1},
+      {"index": "main", "id": "4", "n": "9", "c": "old"}
+    ]
+  },
+  {
+    "name": "eventstats: the newest event of each key",
+    "query": "index=main | eventstats max(_time) as latest by u | where _time=latest | sort 0 id | table id",
+    "covers": ["command::search", "command::eventstats", "aggregate::max", "option::eventstats:by", "command::where", "command::sort", "command::table"],
+    "says": "hand",
+    "source": "the rows by hand, from what `eventstats_command` of the meaning says",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"time": "2026-12-24T16:00:00Z", "fields": {"index": "main", "id": "1", "u": "bob"}},
+      {"time": "2026-12-24T17:00:00Z", "fields": {"index": "main", "id": "2", "u": "bob"}},
+      {"time": "2026-12-24T18:00:00Z", "fields": {"index": "main", "id": "3", "u": "eve"}},
+      {"time": "2026-12-24T19:00:00Z", "fields": {"index": "main", "id": "4"}}
+    ],
+    "rows": [{"id": "2"}, {"id": "3"}]
+  },
+  {
+    "name": "streamstats: the seconds since the first event",
+    "query": "index=main | sort 0 _time | streamstats min(_time) as first by u | eval d=_time-first | sort 0 id | table id d",
+    "covers": ["command::search", "command::sort", "command::streamstats", "aggregate::min", "option::streamstats:by", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "the rows by hand, from what `streamstats_command` of the meaning says",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"time": "2026-12-24T16:00:00Z", "fields": {"index": "main", "id": "1", "u": "bob"}},
+      {"time": "2026-12-24T17:00:00Z", "fields": {"index": "main", "id": "2", "u": "bob"}},
+      {"time": "2026-12-24T18:00:00Z", "fields": {"index": "main", "id": "3", "u": "eve"}},
+      {"time": "2026-12-24T19:00:00Z", "fields": {"index": "main", "id": "4"}}
+    ],
+    "rows": [{"id": "1", "d": 0.0}, {"id": "2", "d": 3600.0}, {"id": "3", "d": 0.0}, {"id": "4"}]
+  },
+  {
+    "name": "eventstats: over the field that the rows stand by",
+    "query": "index=main | sort 0 - num(n) | eventstats min(n) as n | head 1 | table id n",
+    "covers": ["command::search", "command::sort", "command::eventstats", "aggregate::min", "command::head", "command::table"],
+    "says": "hand",
+    "source": "one row by hand, from what `eventstats_command` of the meaning says: each row stays where it was, also where the field that it was sorted by is written",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "n": "9"}},
+      {"fields": {"index": "main", "id": "3", "n": "4"}}
+    ],
+    "rows": [
+      {"id": "2", "n": 3.0}
+    ]
+  },
+  {
+    "name": "streamstats: over the field that the rows stand by",
+    "query": "index=main | sort 0 - num(n) | streamstats min(n) as n | head 2 | table id n",
+    "covers": ["command::search", "command::sort", "command::streamstats", "aggregate::min", "command::head", "command::table"],
+    "says": "hand",
+    "source": "two rows by hand, from what `streamstats_command` of the meaning says: each row stays where it was, also where the field that it was sorted by is written",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "n": "9"}},
+      {"fields": {"index": "main", "id": "3", "n": "4"}}
+    ],
+    "rows": [
+      {"id": "2", "n": 9.0},
+      {"id": "3", "n": 4.0}
+    ]
+  },
+  {
+    "name": "streamstats: over fields that the events have",
+    "query": "index=main | sort 0 id | streamstats sum(n) as s, count as c by u",
+    "covers": ["command::search", "command::sort", "command::streamstats", "aggregate::sum", "aggregate::count", "option::streamstats:by"],
+    "says": "hand",
+    "source": "the rows by hand, from what `streamstats_command` of the meaning says: an aggregate that gives nothing, and each of a row without the key, leaves the field as it was",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "u": "bob", "n": "x", "s": "old"}},
+      {"fields": {"index": "main", "id": "2", "u": "bob", "n": "4", "s": "old"}},
+      {"fields": {"index": "main", "id": "3", "n": "9", "c": "old"}}
+    ],
+    "rows": [
+      {"index": "main", "id": "1", "u": "bob", "n": "x", "s": "old", "c": 1},
+      {"index": "main", "id": "2", "u": "bob", "n": "4", "s": 4, "c": 2},
+      {"index": "main", "id": "3", "n": "9", "c": "old"}
+    ]
+  },
+  {
+    "name": "where: a field after the sum of two",
+    "query": "index=main | where n>a+b",
+    "covers": ["command::search", "command::where"],
+    "says": "hand",
+    "source": "one row by hand, from what `added` and `standing` of the meaning say: the sum of two fields that are numbers is a number that is computed, beside which a text is undecided",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "n": "x", "a": "1", "b": "2"}},
+      {"fields": {"index": "main", "id": "2", "n": "4", "a": "1", "b": "2"}},
+      {"fields": {"index": "main", "id": "3", "n": "3", "a": "1", "b": "2"}}
+    ],
+    "rows": [
+      {"index": "main", "id": "2", "n": "4", "a": "1", "b": "2"}
+    ]
+  },
+  {
+    "name": "rare: the least value is first among those as frequent",
+    "query": "index=main | rare limit=2 u | table u count",
+    "covers": ["command::search", "command::rare", "option::rare:limit", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rank_order` of the meaning says: the least first in `rare`",
+    "events": [
+      {"fields": {"index": "main", "u": "a"}},
+      {"fields": {"index": "main", "u": "c"}},
+      {"fields": {"index": "main", "u": "b"}},
+      {"fields": {"index": "main", "u": "d"}},
+      {"fields": {"index": "main", "u": "d"}}
+    ],
+    "rows": [
+      {"u": "a", "count": 1},
+      {"u": "b", "count": 1}
+    ]
+  },
+  {
+    "name": "top: no share, and the greatest value first",
+    "query": "index=main | top limit=2 showperc=f u",
+    "covers": ["command::search", "command::top", "option::top:limit", "option::top:showperc"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"u": "b", "count": 4},
+      {"u": "c", "count": 1}
+    ]
+  },
+  {
+    "name": "rare: no share, and the least value first",
+    "query": "index=main | rare limit=2 showperc=f countfield=n u",
+    "covers": ["command::search", "command::rare", "option::rare:limit", "option::rare:showperc", "option::rare:countfield"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"u": "a", "n": 1},
+      {"u": "c", "n": 1}
+    ]
+  },
+  {
+    "name": "top: all of each, no share",
+    "query": "index=main | top limit=0 showperc=f u BY h",
+    "covers": ["command::search", "command::top", "option::top:limit", "option::top:showperc", "option::top:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"h": "x", "u": "a", "count": 1},
+      {"h": "x", "u": "b", "count": 1},
+      {"h": "x", "u": "c", "count": 1},
+      {"h": "y", "u": "b", "count": 2}
+    ]
   }
 ]

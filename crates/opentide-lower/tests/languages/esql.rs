@@ -498,6 +498,35 @@ fn calls_inside_each_other_do_not_double() {
     }
 }
 
+/// A match of a value whose type only the mapping says writes it once where it is large: with
+/// such matches inside each other a query does not grow four times with each.
+#[test]
+fn matches_inside_each_other_do_not_double() {
+    for (open, close) in [
+        ("CASE(", " : \"1\", b, c)"),
+        ("ROUND(CASE(", " : \"1\", b, c))"),
+        ("GREATEST(CASE(", " : \"1\", b, c), d)"),
+        ("CASE(MATCH(", ", \"true\"), b, c)"),
+    ] {
+        let size = |levels: usize| {
+            let query = format!(
+                "FROM t | WHERE {}a{} : \"1\"",
+                open.repeat(levels),
+                close.repeat(levels)
+            );
+            lower(&query, Context::default())
+                .unwrap()
+                .module
+                .write()
+                .len()
+        };
+        for levels in [2, 4, 8, 40] {
+            let size = size(levels);
+            assert!(size < 60_000, "{levels} of {open}: {size} bytes");
+        }
+    }
+}
+
 /// Calls inside each other are no box up to about as many levels as a module has
 /// room for: a small argument is written out, and a held one that is itself a
 /// held result costs few levels more.

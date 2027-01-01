@@ -987,8 +987,9 @@ fn a_join_by_a_column_named_like_a_call() {
     let last = last_node("index=a | join sum(x) [ search index=b ]");
     assert_eq!(last["node"], "join", "{last}");
     let keys = &last["on"].as_array().unwrap()[0];
-    assert_eq!(keys[0]["args"][0]["field"], "sum(x)", "{last}");
-    assert_eq!(keys[1]["args"][0]["field"], "sum(x)", "{last}");
+    for side in [&keys[0], &keys[1]] {
+        assert_eq!(side["args"][0]["args"][0]["field"], "sum(x)", "{last}");
+    }
 }
 
 /// A macro or a subsearch may stand for any name, so what a command does is not known where one
