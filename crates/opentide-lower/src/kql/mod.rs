@@ -28,6 +28,8 @@ mod beside;
 mod calling;
 mod calls;
 #[cfg(verus_keep_ghost)]
+mod captured;
+#[cfg(verus_keep_ghost)]
 mod cast;
 mod choosing;
 #[cfg(verus_keep_ghost)]
@@ -75,6 +77,8 @@ mod own;
 mod paired;
 mod parse;
 mod parted;
+#[cfg(verus_keep_ghost)]
+mod patterned;
 #[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
