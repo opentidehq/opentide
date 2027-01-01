@@ -410,9 +410,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables
 [[row]]
 of = "section"
 names = ["dedup"]
-code = "One row for each value of the fields, in an order the engine picks."
+code = "One row for each value of the fields, in an order the engine picks. The pages let a search of events list no repeated field: the key of one is a box."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral"
 
 [[row]]
 of = "section"

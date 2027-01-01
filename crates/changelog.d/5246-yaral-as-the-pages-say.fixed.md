@@ -13,3 +13,4 @@
   - `arrays.min` and `arrays.max` give floats, of whole numbers too: `2.0`, where they gave `2`.
   - A grouped field beside a regular expression or a reference list is the tests of its fields, where it was a box.
   - The number of a variable of a data table is that of its rows, where it was a box.
+  - `dedup` on a repeated field is a box, where it was a `keep` for each list.

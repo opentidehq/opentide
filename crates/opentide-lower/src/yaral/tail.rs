@@ -26,14 +26,16 @@ use super::meaning::stages::after::sorts;
 #[cfg(verus_keep_ghost)]
 use super::page::{
     dedup_step, is_the_order, lemma_grows_aside, lemma_limits_on, lemma_one_key_more,
-    lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered, order_covered,
-    order_terms, sorted_parts, sorts_to, terms_worth,
+    lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered, no_repeated_key,
+    order_covered, order_terms, repeated_key, sorted_parts, sorts_to, terms_worth,
 };
 #[cfg(verus_keep_ghost)]
 use super::shows::{
     has_column_of, left_listed, lemma_set_from, lemma_set_more, names_column, names_known,
     one_list, set_listed, shows_step, terms_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::spelled::{all_said, said};
 #[cfg(verus_keep_ghost)]
 use super::steps::{
     is_over, is_step, keep_members, listed_names, map_members, names_of, set_members, texts_of,
@@ -520,7 +522,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(
         ensures
             proved_in(*old(self)) && parts.dedup@.len() == 1 && parts.dedup@[0].of@.len() > 0
-                && list_covered(parts.dedup@[0].of@) ==> {
+                && list_covered(parts.dedup@[0].of@) && no_repeated_key(*old(self), ctx, parts.dedup@[0].of@) ==> {
                 &&& grows(*old(self), *final(self))
                 &&& final(steps)@.len() == old(steps)@.len() + 1
                 &&& final(steps)@.take(old(steps)@.len() as int) == old(steps)@
@@ -539,13 +541,15 @@ impl Lowering<'_, '_> {
             let ghost first = *self;
             let ghost was = steps@;
             let ghost proved = proved_in(*self) && parts.dedup@.len() == 1
-                && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@);
+                && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@)
+                && no_repeated_key(*self, ctx, parts.dedup@[0].of@);
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= parts.dedup@.len(),
                 proved == (proved_in(first) && parts.dedup@.len() == 1
-                    && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@)),
+                    && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@)
+                    && no_repeated_key(first, ctx, parts.dedup@[0].of@)),
                 proved && n == 0 ==> *self == first && steps@ == was,
                 proved && n == 1 ==> grows(first, *self) && steps@.len() == was.len() + 1
                     && steps@.take(was.len() as int) == was
@@ -574,30 +578,42 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The keys that a section of `dedup` lists.
+    /// The keys that a section of `dedup` lists. "Any non-repeated, non-array, and
+    /// non-grouped event fields" (deduplication): of a repeated one it is a box.
     #[verus_spec(r =>
         ensures
-            proved_in(*old(self)) && list_covered(of@) ==> grows(*old(self), *final(self))
+            proved_in(*old(self)) && list_covered(of@) && no_repeated_key(*old(self), ctx, of@) ==> grows(*old(self), *final(self))
                 && terms_worth(*old(self), *final(self), ctx, r@, of@, true),
     )]
     fn keys_of(&mut self, of: &[Part], ctx: Ctx, place: ByteSpan) -> Vec<Term> {
         let mut per: Vec<Term> = Vec::with_capacity(of.len());
+        // Which are lists, before any of them is read.
+        let lists = self.repeated_keys(of, ctx);
         let mut i = 0;
         proof_decl! {
             let ghost first = *self;
-            let ghost proved = proved_in(*self) && list_covered(of@);
+            let ghost proved = proved_in(*self) && list_covered(of@) && no_repeated_key(*self, ctx, of@);
         }
         proof! { lemma_grows_aside(first, *self); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= of@.len(),
-                proved == (proved_in(first) && list_covered(of@)),
+                lists@.len() == of@.len(),
+                forall|k: int| 0 <= k < of@.len() && #[trigger] lists@[k] ==> repeated_key(first, ctx, of@[k]),
+                proved == (proved_in(first) && list_covered(of@) && no_repeated_key(first, ctx, of@)),
                 proved ==> grows(first, *self) && proved_in(*self)
                     && terms_worth(first, *self, ctx, per@, of@.take(i as int), true),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
             let e = &of[i];
+            if lists[i] {
+                proof! { assert(repeated_key(first, ctx, of@[i as int])); }
+                let boxed = self.boxed_deep(e, ctx);
+                per.push(boxed);
+                i += 1;
+                continue;
+            }
             proof_decl! { let ghost (was, terms) = (*self, per@); }
             let typed = self.typed(e);
             let term = self.value(e, ctx, 0);
@@ -618,6 +634,44 @@ impl Lowering<'_, '_> {
         }
         proof! { assert(of@.take(of@.len() as int) =~= of@); }
         per
+    }
+
+    /// Which of the parts are repeated fields of an event.
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            r@.len() == of@.len(),
+            forall|k: int| 0 <= k < of@.len() && #[trigger] r@[k] ==> repeated_key(*old(self), ctx, of@[k]),
+    )]
+    fn repeated_keys(&mut self, of: &[Part], ctx: Ctx) -> Vec<bool> {
+        let mut r = Vec::with_capacity(of.len());
+        proof_decl! { let ghost first = *self; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == first,
+                r@.len() <= of@.len(),
+                forall|k: int| 0 <= k < r@.len() && #[trigger] r@[k] ==> repeated_key(first, ctx, of@[k]),
+            decreases of@.len() - r@.len(),
+        ))]
+        while r.len() < of.len() {
+            let e = &of[r.len()];
+            let mut list = false;
+            if !matches!(ctx, Ctx::Grouped) && matches!(e.is, Kind::Field(_)) {
+                if let Some((_, path)) = self.locate(e) {
+                    list = path.repeats();
+                    proof! {
+                        if list {
+                            let k = choose|k: int|
+                                0 <= k < path.steps@.len() && ((#[trigger] path.steps@[k]) matches Step::Field { repeated, .. }
+                                    && repeated);
+                            assert(all_said(path.steps@)[k] == said(path.steps@[k]));
+                        }
+                    }
+                }
+            }
+            r.push(list);
+        }
+        r
     }
 
     /// `order` and `limit`. Gives the order that a `limit` cuts, or none.

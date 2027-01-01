@@ -8751,6 +8751,28 @@
     }
    }
   ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "1",
+        "principal.ip"
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "2",
+        "principal.ip"
+       ],
+       "gives": "2"
+      }
+     ]
+    }
+   }
+  },
   "ids": [
    "a",
    "b"
@@ -10147,7 +10169,7 @@
    "section::dedup"
   ],
   "says": "hand",
-  "source": "By hand: the page has no search that is deduplicated by a repeated field; each address is kept once, and each event is there once.",
+  "source": "By hand: the page lists \"non-repeated, non-array\" fields for a search, so that the key of a repeated one is the vendor's answer; here each address, and each event is there once.",
   "events": [
    {
     "fields": {
@@ -10168,6 +10190,42 @@
     }
    }
   ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "1",
+        "principal.ip"
+       ],
+       "gives": "1"
+      },
+      {
+       "args": [
+        "2",
+        "principal.ip"
+       ],
+       "gives": "2"
+      },
+      {
+       "args": [
+        "3",
+        "principal.ip"
+       ],
+       "gives": "3"
+      },
+      {
+       "args": [
+        "4",
+        "principal.ip"
+       ],
+       "gives": "4"
+      }
+     ]
+    }
+   }
+  },
   "ids": [
    "a",
    "b"
@@ -17818,6 +17876,91 @@
   "rows": [
    {
     "principal.port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "arrays.contains of two lists",
+  "query": "arrays.contains(principal.ip, target.ip)\nselect:\n  principal.port",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "target.ip": [
+      "2",
+      "3"
+     ],
+     "principal.port": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the key of a repeated field of dedup is the vendor's answer",
+  "query": "principal.hostname = \"h\"\ndedup:\n  principal.ip\nselect:\n  principal.hostname",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral (\"Any non-repeated, non-array, and non-grouped event fields\")",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "1",
+        "principal.ip"
+       ],
+       "gives": "k"
+      },
+      {
+       "args": [
+        "2",
+        "principal.ip"
+       ],
+       "gives": "k"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "principal.hostname": "h"
    }
   ],
   "quiet": true
