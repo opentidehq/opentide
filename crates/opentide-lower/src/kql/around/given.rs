@@ -7,7 +7,8 @@
 use opentide_semantics::env::{
     Fate, Scope, Site, Stop, Table as Tuples, Tuple, as_map, each_row, is_order,
 };
-use opentide_semantics::meaning::{World, table};
+use opentide_semantics::meaning::{World, table, term};
+use opentide_semantics::nodes::{self, staying};
 use opentide_semantics::module as means_as;
 use opentide_semantics::value::{Record, Text, Value, in_order, with};
 use vstd::prelude::*;
@@ -44,7 +45,10 @@ use crate::form::{Term, Value as _};
 use crate::esql::value::doubled;
 use crate::made::{says_plan, says_term};
 use crate::told::applied::{lemma_with_in_order, lemma_with_map};
-use crate::told::rows::{lemma_map_each, mapped};
+use crate::told::outcomes::{self, comes, worth_any};
+use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
+use crate::told::applied::less;
+use crate::told::{alike, lemma_each};
 
 verus! {
 
@@ -656,8 +660,64 @@ proof fn lemma_mapped_row(
         mapped(w, sets, None, drop, of, here) matches Ok(more) && more.len()
             == 1 && is_set(g, of.row, vals, more[0].row),
 {
-    admit();
-    arbitrary()
+    let row = of.row;
+    let fates = set_fates(w, sets, here);
+    assert forall|k: int| 0 <= k < g.sets.len() implies value(one, g.sets[k].1)(
+        #[trigger] fates[k],
+    ) && fates[k] is Ok by {
+        let there = here.part(k as nat);
+        assert(means_term(made[k], one, w, here, g.sets[k].1));
+        assert(worth_any(w, made[k].0, here, value(one, g.sets[k].1)));
+        assert(set[k].1 == made[k].0);
+        assert(sets[k].0 == set[k].0@);
+        assert(says_term(set[k].1.formal(), sets[k].1));
+        assert(comes(w, sets[k].1, here, value(one, g.sets[k].1)));
+        reveal(comes);
+        assert(alike(there, here));
+        assert(value(one, g.sets[k].1)(term(w, sets[k].1, there)));
+        if let Err(stop) = fates[k] {
+            assert(!value(one, g.sets[k].1)(Err(stop)));
+        }
+    }
+    let at = |i: int| fates[i];
+    lemma_each(fates.len(), at);
+    assert(outcomes::in_order(fates) == opentide_semantics::env::each(fates.len(), at));
+    assert forall|i: int| 0 <= i < fates.len() implies (#[trigger] at(i)) is Ok by {
+        assert(fates[i] is Ok);
+    }
+    let vals = outcomes::in_order(fates)->Ok_0;
+    assert forall|k: int| 0 <= k < g.sets.len() implies value(one, g.sets[k].1)(
+        Ok(#[trigger] vals[k]),
+    ) by {
+        assert(at(k) == Ok::<Value, Stop>(vals[k]));
+    }
+    let put = set_on(row, sets, None, drop, vals);
+    let names = hidden_names(g);
+    let keep: Option<means_as::Naming> = None;
+    let stays = |c: (Text, Value)|
+        !nodes::names_it(drop, c.0) && match keep {
+            Some(of) => nodes::names_it(of, c.0),
+            None => true,
+        };
+    let hidden = |c: Text| names.contains(c);
+    let left = |c: (Text, Value)| !hidden(c.0);
+    assert forall|c: (Text, Value)| #[trigger] stays(c) == left(c) by {
+        assert(drop.like =~= Seq::empty());
+    }
+    assert(stays =~= left);
+    assert(without(row, names) == less(row, hidden));
+    assert(less(row, hidden) == row.filter(left));
+    assert(staying(row, keep, drop) =~= without(row, names));
+    assert(Seq::new(sets.len(), |k: int| (sets[k].0, vals[k])) =~= Seq::new(
+        g.sets.len(),
+        |k: int| (g.sets[k].0, vals[k]),
+    )) by {
+        assert forall|k: int| 0 <= k < sets.len() implies (#[trigger] sets[k]).0 == g.sets[k].0 by {
+            assert(set[k].0@ == g.sets[k].0);
+        }
+    }
+    assert(is_set(g, row, vals, put));
+    vals
 }
 
 // ------------------------------------------------------------------ the columns
