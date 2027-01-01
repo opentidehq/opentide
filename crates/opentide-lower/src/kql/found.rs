@@ -18,13 +18,13 @@ use vstd::utf8::is_ascii_chars;
 
 use super::compared::lemma_yes;
 use super::listed::{
-    are_texts, are_worth, lemma_all_stop, lemma_all_values, lemma_members, lemma_texts_stand,
-    member_of, texts_come, texts_written,
+    are_texts, are_worth, come_as, is_list, lemma_all_stop, lemma_all_values, lemma_members_as,
+    lemma_texts_stand, lemma_tried_list, lemma_worth_as, list_of, member_as, members_as,
+    texts_come, written_as,
 };
 use super::meaning::Asked;
 use super::meaning::texts::{
-    Looked, Member, among, listed_members, needle_of, of_members, on_text as on_text_may,
-    spread_all,
+    Looked, Member, among, has_member, listed_members, of_members, on_text as on_text_may,
 };
 use super::meaning::values::{asks, converted as value_converted, read_constant};
 use super::own::constant_in;
@@ -47,11 +47,24 @@ pub(super) open spec fn are_plain(ss: Seq<Text>) -> bool {
     forall|i: int| 0 <= i < ss.len() ==> is_ascii_chars(#[trigger] ss[i]) && ss[i].len() > 0
 }
 
-/// Whether each value is written as such a text.
+/// Whether a value is such a text.
+pub(super) open spec fn is_plain_text(v: Value) -> bool {
+    v matches Value::Str(s) && is_ascii_chars(s) && s.len() > 0
+}
+
+/// Whether a constant is such a text, or a list of some and nothing else.
+pub(super) open spec fn writes_plain(c: Option<Value>) -> bool {
+    match c {
+        Some(Value::List(all)) => all.len() > 0 && forall|i: int|
+            0 <= i < all.len() ==> is_plain_text(#[trigger] all[i]),
+        Some(v) => is_plain_text(v),
+        None => false,
+    }
+}
+
+/// Whether each value is written as such a text, or as a list of them.
 pub(super) open spec fn all_plain_texts(values: Seq<Term>) -> bool {
-    forall|i: int|
-        0 <= i < values.len() ==> (constant_in(#[trigger] values[i]) matches Some(Value::Str(s))
-            && is_ascii_chars(s) && s.len() > 0)
+    forall|i: int| 0 <= i < values.len() ==> writes_plain(constant_in(#[trigger] values[i]))
 }
 
 /// The operator of how many of the texts have to be found.
@@ -70,6 +83,7 @@ pub(super) open spec fn found_texts(
     how: Quantor,
     a: Comes,
     lc: Option<Value>,
+    ty: Type,
     ss: Seq<Text>,
 ) -> May {
     among(
@@ -78,7 +92,7 @@ pub(super) open spec fn found_texts(
         a,
         Type::Str,
         lc,
-        listed_members(texts_come(ss), texts_written(ss)),
+        listed_members(come_as(ty, ss), written_as(ty, ss)),
     )
 }
 
@@ -114,7 +128,7 @@ pub(super) open spec fn found_says(
             w,
             r,
             at,
-            found_texts(q, how, a, constant_in(tested.0), ss),
+            found_texts(q, how, a, constant_in(tested.0), values[0].1, ss),
         )
 }
 
@@ -143,7 +157,7 @@ pub(super) proof fn lemma_found_says(
         are_plain(ss),
         texts_only(a),
     ensures
-        may_be(w, r, at, found_texts(q, how, a, constant_in(tested.0), ss)),
+        may_be(w, r, at, found_texts(q, how, a, constant_in(tested.0), values[0].1, ss)),
 {
     reveal(found_says);
 }
@@ -161,7 +175,8 @@ pub(super) proof fn lemma_found_unsaid(
     requires
         texts.len() == values.len(),
         forall|i: int|
-            0 <= i < texts.len() && values[i].1 == Type::Str ==> #[trigger] texts[i] == values[i].0,
+            0 <= i < texts.len() && (values[i].1 == Type::Str || values[i].1 == Type::Dyn)
+                ==> #[trigger] texts[i] == values[i].0,
         get(tested.0.formal(), "row"@) is Some || texts.len() == 0 || !all_plain_texts(texts),
     ensures
         found_says(rows, written, tested, values, how, r),
@@ -173,22 +188,51 @@ pub(super) proof fn lemma_found_unsaid(
     }
 }
 
+/// The texts that a constant of such texts has are not empty, and there are some.
+pub(super) proof fn lemma_plain_told(c: Option<Value>, texts: Seq<&str>)
+    requires
+        c matches Some(Value::Str(s)) ==> texts.len() == 1 && texts[0]@ == s,
+        c matches Some(Value::List(of)) ==> texts.len() == of.len() && forall|i: int|
+            0 <= i < of.len() ==> #[trigger] of[i] == Value::Str(texts[i]@),
+    ensures
+        writes_plain(c) ==> texts.len() > 0 && forall|k: int|
+            0 <= k < texts.len() ==> (#[trigger] texts[k])@.len() > 0 && is_ascii_chars(texts[k]@),
+{
+    if let Some(Value::List(of)) = c {
+        if writes_plain(c) {
+            assert forall|k: int| 0 <= k < texts.len() implies (#[trigger] texts[k])@.len() > 0
+                && is_ascii_chars(texts[k]@) by {
+                assert(is_plain_text(of[k]));
+            }
+        }
+    }
+}
+
 /// Texts that the query writes are written so in the terms made of them.
 pub(super) proof fn lemma_plain_written(values: Seq<(Term, Type)>, texts: Seq<Term>, ss: Seq<Text>)
     requires
         texts.len() == values.len(),
         forall|i: int|
-            0 <= i < texts.len() && values[i].1 == Type::Str ==> #[trigger] texts[i] == values[i].0,
+            0 <= i < texts.len() && (values[i].1 == Type::Str || values[i].1 == Type::Dyn)
+                ==> #[trigger] texts[i] == values[i].0,
         are_texts(values, ss),
         are_plain(ss),
     ensures
         all_plain_texts(texts),
         texts =~= values.map_values(|one: (Term, Type)| one.0),
 {
-    assert forall|i: int| 0 <= i < texts.len() implies #[trigger] texts[i] == values[i].0
-        && constant_in(texts[i]) == Some(Value::Str(ss[i])) && is_ascii_chars(ss[i]) && ss[i].len()
-        > 0 by {
-        assert(values[i].1 == Type::Str);
+    if is_list(values, ss) {
+        assert(texts[0] == values[0].0);
+        let vs = list_of(ss)->List_0;
+        assert forall|i: int| 0 <= i < vs.len() implies is_plain_text(#[trigger] vs[i]) by {
+            assert(vs[i] == Value::Str(ss[i]));
+        }
+    } else {
+        assert forall|i: int| 0 <= i < texts.len() implies #[trigger] texts[i] == values[i].0
+            && constant_in(texts[i]) == Some(Value::Str(ss[i])) && is_ascii_chars(ss[i])
+            && ss[i].len() > 0 by {
+            assert(values[i].1 == Type::Str);
+        }
     }
 }
 
@@ -302,10 +346,12 @@ proof fn lemma_among_found(
     how: Quantor,
     a: Comes,
     lc: Option<Value>,
+    ty: Type,
     ss: Seq<Text>,
     fates: Seq<Fate<Said>>,
 )
     requires
+        ty == Type::Str || ty == Type::Dyn,
         fates.len() == ss.len(),
         forall|i: int|
             0 <= i < ss.len() ==> on_text_may(
@@ -318,7 +364,7 @@ proof fn lemma_among_found(
                 Some(Value::Str(ss[i])),
             )(#[trigger] fates[i]),
     ensures
-        found_texts(q, how, a, lc, ss)(
+        found_texts(q, how, a, lc, ty, ss)(
             if how is Any {
                 joined_any(fates)
             } else {
@@ -332,21 +378,14 @@ proof fn lemma_among_found(
     reveal_strlit("!in~");
     reveal_strlit("has_any");
     reveal_strlit("has_all");
-    let values = Seq::new(ss.len(), |i: int| Ok::<Value, Stop>(Value::Str(ss[i])));
-    let list = ss.map_values(|s: Text| member_of(s));
-    let members = listed_members(texts_come(ss), texts_written(ss));
-    lemma_members(ss);
-    assert(spread_all(values, texts_written(ss), false) == Ok::<Seq<Member>, Stop>(list));
-    assert forall|i: int| 0 <= i < ss.len() implies (#[trigger] texts_come(ss)[i])(values[i]) by {}
-    assert(members(Ok(list)));
-    let has = |list: Seq<Member>|
-        list.map_values(
-            |m: Member| on_text_may(q, "has"@, a, Type::Str, just(m.value), m.ty, needle_of(m)),
-        );
+    let list = members_as(ss, ty);
+    let members = listed_members(come_as(ty, ss), written_as(ty, ss));
+    lemma_members_as(ty, ss);
+    let has = |list: Seq<Member>| list.map_values(|m: Member| has_member(q, a, Type::Str, m));
     let may = has(list);
     assert(drawn(may, fates)) by {
         assert forall|i: int| 0 <= i < may.len() implies may[i](#[trigger] fates[i]) by {
-            assert(list[i] == member_of(ss[i]));
+            assert(list[i] == member_as(ss[i], ty));
         }
     }
     if how is Any {
@@ -366,19 +405,24 @@ proof fn lemma_tried_several(
     how: Quantor,
     a: Comes,
     lc: Option<Value>,
+    ty: Type,
     ss: Seq<Text>,
     t: Fate<Said>,
 )
     requires
+        ty == Type::Str || ty == Type::Dyn,
         ss.len() > 0,
         are_plain(ss),
         texts_only(a),
-        tried(q.env, q.own, found_shape(how), a, texts_come(ss))(t),
+        tried(q.env, q.own, found_shape(how), a, come_as(ty, ss))(t),
     ensures
-        found_texts(q, how, a, lc, ss)(t),
+        found_texts(q, how, a, lc, ty, ss)(t),
 {
     reveal_strlit("has");
     let bs = texts_come(ss);
+    if ty != Type::Str {
+        lemma_tried_list(q.env, q.own, found_shape(how), a, ss, t);
+    }
     let (f, drawn_as) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
         #![trigger a(f), outcomes::drawn(bs, fates)]
         a(f) && outcomes::drawn(bs, fates) && t == compared(
@@ -430,7 +474,7 @@ proof fn lemma_tried_several(
             Truth::False,
         );
     }
-    lemma_among_found(q, how, a, lc, ss, fates);
+    lemma_among_found(q, how, a, lc, ty, ss, fates);
     match f {
         Err(stop) => {
             lemma_all_stop(ss.len(), |i: int| fates[i], stop);
@@ -500,8 +544,8 @@ pub(super) proof fn lemma_found(
     requires
         needles.len() == values.len(),
         forall|i: int|
-            0 <= i < needles.len() && values[i].1 == Type::Str ==> #[trigger] needles[i]
-                == values[i].0,
+            0 <= i < needles.len() && (values[i].1 == Type::Str || values[i].1 == Type::Dyn)
+                ==> #[trigger] needles[i] == values[i].0,
         all_plain_texts(needles) ==> is_a_word(op),
         forall|q: Asked, w: World, at: Scope, a: Comes|
             q.rows == rows && is_open_text(tested) && #[trigger] asks(q, w, at)
@@ -523,23 +567,23 @@ pub(super) proof fn lemma_found(
             a,
         ) && are_texts(values, ss) && are_worth(w, at, values, ss) && are_plain(ss) && texts_only(
             a,
-        ) implies may_be(w, r, at, found_texts(q, how, a, constant_in(tested.0), ss)) by {
+        ) implies may_be(
+        w,
+        r,
+        at,
+        found_texts(q, how, a, constant_in(tested.0), values[0].1, ss),
+    ) by {
         lemma_plain_written(values, needles, ss);
         lemma_reads_found(read, needles, how, op, first, second, r);
-        assert forall|i: int| 0 <= i < needles.len() implies worth_any(
-            w,
-            #[trigger] needles[i],
-            at,
-            texts_come(ss)[i],
-        ) by {
-            assert(needles[i] == values[i].0);
-        }
+        let ty = values[0].1;
+        let bs = come_as(ty, ss);
+        lemma_worth_as(w, at, values, needles, ss);
         let shaped = found_shape(how);
-        lemma_test_may_be(w, r, read, needles, shaped, at, a, texts_come(ss));
-        let out = tried(w.env, w.module.tokenizers, shaped, a, texts_come(ss));
-        let may = found_texts(q, how, a, constant_in(tested.0), ss);
+        lemma_test_may_be(w, r, read, needles, shaped, at, a, bs);
+        let out = tried(w.env, w.module.tokenizers, shaped, a, bs);
+        let may = found_texts(q, how, a, constant_in(tested.0), ty, ss);
         assert forall|t: Fate<Said>| #[trigger] out(t) implies may(t) by {
-            lemma_tried_several(q, how, a, constant_in(tested.0), ss, t);
+            lemma_tried_several(q, how, a, constant_in(tested.0), ty, ss, t);
         }
         lemma_wider_may_be(w, r, at, out, may);
     }

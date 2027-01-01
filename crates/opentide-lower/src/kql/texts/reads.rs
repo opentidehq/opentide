@@ -227,6 +227,23 @@ pub(in crate::kql) proof fn lemma_made_get(r: Term, args: Seq<Term>)
     }
 }
 
+/// A call of `to_json`.
+pub(in crate::kql) proof fn lemma_made_to_json(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("to_json"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::ToJson, args),
+{
+    each_reveal!();
+    lemma_calls("to_json"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::ToJson
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "to_json"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
 /// A call of `slice`.
 pub(in crate::kql) proof fn lemma_made_slice(r: Term, args: Seq<Term>)
     requires
@@ -294,6 +311,25 @@ pub(in crate::kql) proof fn lemma_made_coalesce(r: Term, args: Seq<Term>)
         let deep = lemma_called(r.formal(), "coalesce"@, each_written(args), x);
         reveal(form::function_form);
         reveal(form::coalesce_form);
+    }
+}
+
+/// A call of `concat`.
+pub(in crate::kql) proof fn lemma_made_concat(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("concat"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Concat { missing: means::Choice::Set("spread"@) }, args),
+{
+    each_reveal!();
+    lemma_calls("concat"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Concat {
+        missing: means::Choice::Set("spread"@),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "concat"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::concat_form);
     }
 }
 
