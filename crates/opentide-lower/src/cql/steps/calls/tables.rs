@@ -39,7 +39,7 @@ use super::super::super::stages::read::chain::{reads_chain, searched, step_means
 use super::super::super::stages::read::columns::{of_parameters, once_each};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::joins::{
-    braced, define_stage, defined_says, inner, inner_steps, piped, rows_tried, stage_tried,
+    braced, define_stage, defined_says, inner, inner_steps, piped, rows_tried, source_of, stage_tried,
     table_include, table_rows,
 };
 use super::super::super::steps::written::{each_once, given, names_written, text_written};
@@ -466,8 +466,7 @@ impl Lowerer<'_> {
                 assert(all[j] == of[j]);
             }
             let kept = table_include(args)->0;
-            let own = super::super::super::stages::read::joins::own_window(args);
-            let tabled = table_rows(query, own, read, kept);
+            let tabled = table_rows(source_of(query, args), read, kept);
             reveal_with_fuel(defined_says, 2);
             assert(!call.stray);
             assert(argument(args, "name"@) matches Some(a) && spelled(a) matches Some(n) && n.len() > 0);

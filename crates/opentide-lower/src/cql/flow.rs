@@ -111,6 +111,12 @@ pub mod folds_sum;
 #[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
+pub mod joins_all;
+#[cfg(verus_keep_ghost)]
+pub mod joins_pairs;
+#[cfg(verus_keep_ghost)]
+pub mod joins_right;
+#[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
 pub mod json_top;

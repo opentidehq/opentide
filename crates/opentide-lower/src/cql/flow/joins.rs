@@ -17,7 +17,7 @@ use super::super::stages::read::chain::searched;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::joins::{joined, source_of};
+use super::super::stages::read::joins::joined;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{self, Event, Events, in_any_order, joins};
 #[cfg(verus_keep_ghost)]
@@ -1181,7 +1181,7 @@ proof fn lemma_side(
 
 /// The stage of an inner join of one field.
 pub open spec fn inner_stage(query: Text, sub: Stage, field_: Text, by: Text) -> Stage {
-    joined(query, true, sub, seq![field_], seq![by], Seq::empty(), 1, 100000, false, false)
+    joined(searched(query, first_layout()), sub, seq![field_], seq![by], Seq::empty(), 1, 100000, false, false)
 }
 
 /// What the module's `join` node says.
@@ -1936,7 +1936,6 @@ proof fn lemma_stage(
         inner_stage(query, sub, field_, by)(g, before, after),
 {
     let under = |x: Events, y: Events| sub(g, x, y);
-    assert(source_of(query, true, g, source));
     assert(under(source, result));
     assert(joins::join(
         rows_asked(g),
