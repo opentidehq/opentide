@@ -417,6 +417,61 @@ pub(super) proof fn lemma_at_there<V>(of: Named<V>, name: Seq<char>)
     }
 }
 
+/// Where two have the same names, a name has the value of one entry in both, or none in either.
+pub(super) proof fn lemma_same_at<V>(a: Named<V>, b: Named<V>, name: Seq<char>)
+    requires
+        a.entries().len() == b.entries().len(),
+        forall|k: int|
+            0 <= k < a.entries().len() ==> (#[trigger] a.entries()[k]).0 == b.entries()[k].0,
+    ensures
+        a.at(name) is Some == b.at(name) is Some,
+        a.at(name) is Some ==> exists|k: int|
+            0 <= k < a.entries().len() && a.at(name) == Some((#[trigger] a.entries()[k]).1) && b.at(
+                name,
+            ) == Some(b.entries()[k].1),
+{
+    lemma_first_same(a.all@, b.all@, name);
+    if a.at(name) is Some {
+        let k = choose|k: int|
+            0 <= k < a.all@.len() && first(a.all@, name) == Some((#[trigger] a.all@[k]).1) && first(
+                b.all@,
+                name,
+            ) == Some(b.all@[k].1);
+        assert(a.entries()[k] == a.all@[k]);
+    }
+}
+
+proof fn lemma_first_same<V>(a: Seq<(String, V)>, b: Seq<(String, V)>, name: Seq<char>)
+    requires
+        a.len() == b.len(),
+        forall|k: int| 0 <= k < a.len() ==> (#[trigger] a[k]).0 == b[k].0,
+    ensures
+        first(a, name) is Some == first(b, name) is Some,
+        first(a, name) is Some ==> exists|k: int|
+            0 <= k < a.len() && first(a, name) == Some((#[trigger] a[k]).1) && first(b, name)
+                == Some(b[k].1),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(a[0].0 == b[0].0);
+        if a[0].0@ != name {
+            let (x, y) = (a.drop_first(), b.drop_first());
+            assert forall|k: int| 0 <= k < x.len() implies (#[trigger] x[k]).0 == y[k].0 by {
+                assert(a[k + 1].0 == b[k + 1].0);
+            }
+            lemma_first_same(x, y, name);
+            if first(x, name) is Some {
+                let k = choose|k: int|
+                    0 <= k < x.len() && first(x, name) == Some((#[trigger] x[k]).1) && first(
+                        y,
+                        name,
+                    ) == Some(y[k].1);
+                assert(a[k + 1] == x[k] && b[k + 1] == y[k]);
+            }
+        }
+    }
+}
+
 /// The name of an entry has a value.
 pub(super) proof fn lemma_at_some<V>(of: Named<V>, n: int)
     requires

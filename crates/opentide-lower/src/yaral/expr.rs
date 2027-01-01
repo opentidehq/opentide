@@ -67,7 +67,13 @@ use crate::told::{
 use crate::words::Truth;
 
 /// The parts of a chain of `and`, or the part itself where it is none.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r@ == match part.is {
+            Kind::And(parts) => parts@,
+            _ => seq![*part],
+        },
+)]
 pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
     match &part.is {
         Kind::And(parts) => parts,
@@ -905,11 +911,30 @@ impl Lowering<'_, '_> {
     }
 
     /// The value of a window's bound.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
+                if start { "window_start"@ } else { "window_end"@ },
+                None,
+            ),
+    )]
     fn bound(&self, expr: &Part, start: bool) -> Term {
         let name = if start { "window_start" } else { "window_end" };
-        Term::field(name, None).at(self.session.place(expr.at), self.session.via())
+        let made = Term::field(name, None);
+        let r = made
+            .again()
+            .at(self.session.place(expr.at), self.session.via());
+        proof! {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies x
+                == means::Term::Field(
+                if start { "window_start"@ } else { "window_end"@ },
+                None,
+            ) by {
+                lemma_dressed_term(r.formal(), made.formal(), x);
+            }
+        }
+        r
     }
 }
 
