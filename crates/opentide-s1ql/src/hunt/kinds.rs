@@ -4,6 +4,7 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use super::context::{Cx, Kind, Lists, MOST_ASSIGNED, is_among};
+use super::{Whole, Window};
 use crate::reading::{Against, Form, Function, Held, Literal, Math, Over, Part, Says, Sign, What};
 
 verus! {
@@ -449,6 +450,155 @@ pub(super) open spec fn capped(n: nat) -> u32 {
         n as u32
     } else {
         u32::MAX
+    }
+}
+
+/// What an aggregate of a group holds: one that picks a value holds what that value does.
+pub(super) open spec fn aggregate_holds(cx: Cx, name: Seq<char>, args: Seq<Part>) -> Option<Kind> {
+    if name == "min"@ || name == "max"@ || name == "any"@ || name == "first"@ || name == "last"@
+        || name == "newest"@ || name == "oldest"@ || name == "min_by"@ || name == "max_by"@ {
+        if args.len() > 0 {
+            kind_when(lists_in(cx, args[0]), kind_of_part(args[0]))
+        } else {
+            None
+        }
+    } else if name == "any_true"@ || name == "all_true"@ {
+        Some(Kind::Bool)
+    } else if name == "array_agg"@ || name == "array_agg_distinct"@ {
+        Some(Kind::List)
+    } else {
+        Some(Kind::Number)
+    }
+}
+
+/// The aggregates over the whole table that one column holds.
+pub(super) open spec fn whole_named(name: Seq<char>, count: nat) -> Option<(Whole, bool)> {
+    if count == 0 && name == "running_count"@ {
+        Some((Whole::Count, true))
+    } else if count == 0 && name == "overall_count"@ {
+        Some((Whole::Count, false))
+    } else if count != 1 {
+        None
+    } else if name == "running_sum"@ {
+        Some((Whole::Sum, true))
+    } else if name == "overall_sum"@ {
+        Some((Whole::Sum, false))
+    } else if name == "overall_min"@ {
+        Some((Whole::Min, false))
+    } else if name == "overall_max"@ {
+        Some((Whole::Max, false))
+    } else if name == "overall_avg"@ || name == "overall_mean"@ || name == "overall_average"@ {
+        Some((Whole::Mean, false))
+    } else {
+        None
+    }
+}
+
+/// The names of the percentages of a sum over the table.
+pub(super) open spec fn percent_name(name: Seq<char>) -> bool {
+    name == "percent_of_total"@ || name == "running_percent"@
+}
+
+/// One window more: of this name, giving this, so far or not, and the column that reads it by
+/// its name. Only a count is known to be a number.
+pub(super) open spec fn column_put(
+    before: Seq<Window>,
+    after: Seq<Window>,
+    name: Seq<char>,
+    gives: Whole,
+    so_far: bool,
+    says: Says,
+) -> bool {
+    &&& after.len() == before.len() + 1
+    &&& after.drop_last() == before
+    &&& after.last().name@ == name
+    &&& after.last().gives == gives
+    &&& after.last().so_far == so_far
+    &&& says matches Says::Column(column, held) && column == after.last().column && held == (Held {
+        what: if gives is Count {
+            Some(What::Number)
+        } else {
+            None
+        },
+        own: false,
+    })
+}
+
+/// A window is of the first argument, and of nothing where there is none.
+#[verifier::prophetic]
+pub(super) open spec fn of_first(of: Option<Part>, args: Seq<Part>) -> bool {
+    if args.len() == 0 {
+        of is None
+    } else {
+        of matches Some(of) && cloned(args[0], of)
+    }
+}
+
+/// `percent_of_total(x)` is `x` of the whole sum of `x`; `running_percent(x)` the running sum
+/// of it, which is put first.
+#[verifier::prophetic]
+pub(super) open spec fn percent_says(
+    before: Seq<Window>,
+    after: Seq<Window>,
+    name: Seq<char>,
+    at: ByteSpan,
+    args: Seq<Part>,
+    says: Says,
+) -> bool {
+    says matches Says::Call(function, called, parts) && function == Function::Percent && called@
+        == name && parts@.len() == 2 && parts@[1].at == at && if name == "running_percent"@ {
+        &&& parts@[0].at == at
+        &&& column_put(before, after.drop_last(), name, Whole::Sum, true, parts@[0].says)
+        &&& of_first(after.drop_last().last().of, args)
+        &&& column_put(after.drop_last(), after, name, Whole::Sum, false, parts@[1].says)
+        &&& of_first(after.last().of, args)
+    } else {
+        &&& cloned(args[0], parts@[0])
+        &&& column_put(before, after, name, Whole::Sum, false, parts@[1].says)
+        &&& of_first(after.last().of, args)
+    }
+}
+
+/// What a call of an aggregate over the table puts with the command, and what stands for it:
+/// nothing where the command takes none, where no such function has the name, or where it has
+/// other arguments.
+#[verifier::prophetic]
+pub(super) open spec fn window_put(
+    before: Cx,
+    after: Cx,
+    name: Seq<char>,
+    at: ByteSpan,
+    args: Seq<Part>,
+    says: Option<Says>,
+) -> bool {
+    if before.windows is None {
+        says is None && after == before
+    } else if whole_named(name, args.len()) is Some {
+        let (gives, so_far) = whole_named(name, args.len())->0;
+        &&& after == (Cx { windows: after.windows, ..before })
+        &&& after.windows is Some
+        &&& says matches Some(says) && column_put(
+            before.windows->0@,
+            after.windows->0@,
+            name,
+            gives,
+            so_far,
+            says,
+        )
+        &&& of_first(after.windows->0@.last().of, args)
+    } else if percent_name(name) && args.len() == 1 {
+        &&& after == (Cx { windows: after.windows, ..before })
+        &&& after.windows is Some
+        &&& says matches Some(says) && percent_says(
+            before.windows->0@,
+            after.windows->0@,
+            name,
+            at,
+            args,
+            says,
+        )
+    } else {
+        says is None && after == before
     }
 }
 

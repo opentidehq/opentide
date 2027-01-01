@@ -1050,3 +1050,22 @@ fn a_name_of_a_function_that_gives_a_list_is_told() {
         assert!(!super::calls::gives_list(name), "{name}");
     }
 }
+
+#[test]
+fn a_name_of_an_aggregate_of_a_group_is_told() {
+    for name in [
+        "count",
+        "sum",
+        "avg",
+        "pct",
+        "p999",
+        "array_agg",
+        "min_by",
+        "hacklist",
+    ] {
+        assert!(super::calls::is_aggregate(name), "{name}");
+    }
+    for name in ["len", "array_sum", "overall_sum", "p75"] {
+        assert!(!super::calls::is_aggregate(name), "{name}");
+    }
+}
