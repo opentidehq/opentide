@@ -420,7 +420,7 @@ proof fn lemma_last(
 )
     requires
         s.is == Does::Expand(x),
-        placed(t, x) == x,
+        placed(t, x, true) == x,
         covers_computed(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         reads_hidden(x, y),
@@ -498,7 +498,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
-        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x) == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
         are_computed(known(from.columns@), x),
         walks_terms(k, row0, after, row1, computed_values(x), made),
         row0.columns@ == from.columns@,
@@ -534,7 +534,7 @@ pub(in crate::kql) proof fn lemma_computed_stage(
         after_stage(q, t, s),
     ) by {
         let n = x.lists@.len();
-        assert(placed(t, x) == x);
+        assert(placed(t, x, true) == x);
         let u = expanded(q, t, s);
         assert(after_stage(q, t, s) == u);
         lemma_not_columns(t.columns, x);

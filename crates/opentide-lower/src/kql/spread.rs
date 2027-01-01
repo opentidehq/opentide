@@ -34,9 +34,10 @@ use super::frame::known;
 use super::hidden::{hidden, lemma_dropped, lemma_hidden_plain, lemma_none_listed};
 use super::limited::{asks_before, lemma_limit_tells};
 use super::meaning::tables::expanded::{
-    as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
-    expanded_row, expands, expansion, list_name, list_values, listed_columns, listed_row,
-    longest as longest_meant, placed, rows_expanded, typed_element, typed_somewhere, well_listed,
+    as_it_is, as_named, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
+    expanded_row, expands, expansion, is_unnamed, list_name, list_values, listed_columns,
+    listed_row, longest as longest_meant, names_once, own_name, placed, rows_expanded,
+    typed_element, typed_somewhere, well_listed,
 };
 use super::meaning::tables::rows::{has_column, picks, row_by_row, set_column, then};
 use super::meaning::tables::shapes::shape_step;
@@ -188,6 +189,26 @@ pub(in crate::kql) open spec fn texts_there(q: Asked, t: Tabled, x: Expand) -> b
         0 <= k < x.lists@.len() && x.lists@[k].1 == Some(Type::Str) ==> always_there(
             typed_element(on_row(q, t, row), Type::Str, el),
         )
+}
+
+/// Lists that are columns by their names, no two of one, have each a name of its own.
+pub(in crate::kql) proof fn lemma_lists_once(
+    columns: Seq<(Text, Type)>,
+    there: Seq<(Text, Type)>,
+    x: Expand,
+)
+    requires
+        some_lists(columns, x, x.lists@.len()),
+    ensures
+        names_once(there, x),
+{
+    reveal(names_once);
+    assert forall|k: int| 0 <= k < x.lists@.len() implies !is_unnamed(
+        there,
+        (#[trigger] x.lists@[k]).0,
+    ) && own_name(there, x.lists@[k].0) == Some(name_of(x.lists@[k].0)) by {
+        assert(is_list(columns, x.lists@[k]));
+    }
 }
 
 // ------------------------------------------------------------------ what the lowering makes
@@ -1116,8 +1137,10 @@ pub(in crate::kql) proof fn lemma_same_expand(
         }),
 {
     lemma_same_listed(was, before, x, x.lists@.len());
-    assert(placed(was, x) == placed(before, x));
-    lemma_same_listed(was, before, placed(before, x), x.lists@.len());
+    let named = as_named(before.columns, x, true);
+    lemma_same_listed(was, before, named, named.lists@.len());
+    assert(placed(was, x, true) == placed(before, x, true));
+    lemma_same_listed(was, before, placed(before, x, true), x.lists@.len());
 }
 
 // ------------------------------------------------------------------ all rows
@@ -1793,7 +1816,7 @@ pub(in crate::kql) proof fn lemma_expands(
 )
     requires
         expand_of(s) is Some,
-        placed(t, expand_of(s)->0) == expand_of(s)->0,
+        placed(t, expand_of(s)->0, s.is is Expand) == expand_of(s)->0,
         list_values(q, t, s, row, vs),
         expansion(q, t, expand_of(s)->0, row, vs, cs, g),
     ensures
@@ -1830,7 +1853,7 @@ proof fn lemma_lists_come(q: Asked, t: Tabled, s: Stage, x: Expand, row: Record)
 proof fn lemma_is(q: Asked, t: Tabled, s: Stage, x: Expand)
     requires
         s.is matches Does::Expand(of) && of == x,
-        placed(t, x) == x,
+        placed(t, x, true) == x,
         covers_expand(q, t, x),
     ensures
         well_listed(t, x),
@@ -1862,7 +1885,7 @@ proof fn lemma_held_meant(
 )
     requires
         s.is matches Does::Expand(of) && of == x,
-        placed(t, x) == x,
+        placed(t, x, true) == x,
         covers_expand(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         gives(r, named, q, held_table(q, t, x)),
@@ -2005,7 +2028,7 @@ proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
 pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expand, s: Stage)
     requires
         s.is matches Does::Expand(of) && of == x,
-        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x) == x,
+        forall|t: Tabled| t.columns == known(from.columns@) ==> #[trigger] placed(t, x, true) == x,
         are_lists(known(from.columns@), x),
         from.copies.keeps_none() && from.order@.len() == 0 ==> is_spread(
             from,
@@ -2027,7 +2050,7 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
         t,
         after_stage(q, t, s),
     ) by {
-        assert(placed(t, x) == x);
+        assert(placed(t, x, true) == x);
         let u = expanded(q, t, s);
         if super::computed::covers_computed(q, t, x) {
             super::computed_plan::lemma_not_columns(t.columns, x);

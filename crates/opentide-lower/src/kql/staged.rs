@@ -40,7 +40,7 @@ use super::frame::{
 use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
-use super::meaning::tables::expanded::placed;
+use super::meaning::tables::expanded::{names_once, placed};
 use super::meaning::tables::finds::text_alone;
 use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
@@ -771,9 +771,10 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
-        // Of the expand under the name that its number gets ([`placed`]).
-        Does::Expand(x) => {
-            let y = placed(t, x);
+        // Of lists each under a name of its own, and of the expand under the name that its
+        // number gets ([`placed`]).
+        Does::Expand(x) => names_once(t.columns, x) && {
+            let y = placed(t, x, true);
             covers_expand(q, t, y) || covers_computed(q, t, y)
         },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(

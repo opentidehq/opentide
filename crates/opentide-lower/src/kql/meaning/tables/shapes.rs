@@ -677,7 +677,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             Tabled {
                 columns: super::expanded::expanded_columns(
                     before,
-                    super::expanded::placed(before, x),
+                    super::expanded::placed(before, x, true),
                     x.lists@.len(),
                 ),
                 ..before
@@ -693,7 +693,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                 stages@.len(),
             );
             Tabled {
-                columns: super::expanded::applied_columns(before, x, shape),
+                columns: super::expanded::applied_columns(
+                    before,
+                    super::expanded::as_named(before.columns, x, false),
+                    shape,
+                ),
                 open: before.open || shape.open,
                 ..before
             }

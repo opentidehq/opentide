@@ -27,7 +27,7 @@ use super::extended::lemma_found_set;
 use super::frame::{had_room, known};
 use super::meaning::tables::expanded::{
     expand_at, expand_of, expand_rows, expanded, expanded_row, expands, expansion, list_name,
-    list_values, listed_columns, listed_row, longest, rows_expanded, well_listed,
+    list_values, listed_columns, listed_row, longest, names_once, rows_expanded, well_listed,
 };
 use super::meaning::tables::rows::{picks, row_by_row, set_column, then};
 use super::meaning::tables::{after, count_of, on_row};
@@ -222,6 +222,7 @@ proof fn lemma_row_dropped(
         ) =~= lists);
     }
     lemma_list_value(q, t, x, s, row, Ok(v));
+    reveal(names_once);
     lemma_expands(q, t, s, row, vs, cs, g);
 }
 
@@ -251,6 +252,7 @@ proof fn lemma_some_expansion(
             let cs = seq![Seq::<Fate<Value>>::empty()];
             let g = Err::<Seq<Record>, Stop>(stop);
             assert(expansion(q, t, x, row, vs, cs, g));
+            reveal(names_once);
             lemma_expands(q, t, s, row, vs, cs, g);
             g
         },
@@ -281,6 +283,7 @@ proof fn lemma_some_expansion(
             lemma_each_there(many, f);
             let g = each_row(many, f);
             assert(expansion(q, t, x, row, vs, cs, g));
+            reveal(names_once);
             lemma_expands(q, t, s, row, vs, cs, g);
             g
         },
@@ -432,6 +435,7 @@ proof fn lemma_applied_is(q: Asked, t: Tabled, x: Expand, s: Stage)
         expanded(q, t, s).given == t.given,
 {
     let name = list_of(x.lists@[0].0)->0;
+    reveal(names_once);
     assert(list_name(t, x.lists@[0].0) == Some(name));
     assert(well_listed(t, x));
     reveal_with_fuel(listed_columns, 2);

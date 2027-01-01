@@ -16,6 +16,8 @@ use crate::esql::value::stored;
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
+use crate::kql::beside::lemma_has_one_more;
+#[cfg(verus_keep_ghost)]
 use crate::kql::cast::{
     are_casts, casts, lemma_cast_row, lemma_cast_text, lemma_no_cast_more, lemma_one_cast_more,
 };
@@ -29,7 +31,9 @@ use crate::kql::limited::asks_before;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::expanded::index_name;
+use crate::kql::meaning::tables::expanded::{
+    index_name, lemma_names_until, names_until, texts_of_own, with_names,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::rows::has_column;
 #[cfg(verus_keep_ghost)]
@@ -441,6 +445,18 @@ pub(super) fn number_name(
 /// `columns`, the table's, have the name. Else it has the first of the name with 1, 2, …
 /// after it that no column, list or `index` has, and a list of no name the first such
 /// `Column`.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r@.len() == own@.len(),
+        forall|k: int| 0 <= k < own@.len() ==> (#[trigger] r@[k])@ == names_until(
+            known(columns@),
+            texts_of_own(own@),
+            text_of(index),
+            rewrites,
+            own@.len(),
+        ).0[k],
+))]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
 pub(super) fn list_names(
     columns: &[(String, Type)],
     own: &[Option<String>],
@@ -449,26 +465,155 @@ pub(super) fn list_names(
 ) -> Vec<String> {
     let none: &[(String, Type)] = &[];
     let mut taken = names_of(columns, none);
-    for name in own.iter().flatten().chain(index) {
-        add(&mut taken, name);
+    proof_decl! {
+        let ghost (table, texts) = (known(columns@), texts_of_own(own@));
+        let ghost mut after: Seq<(Seq<char>, Type)> = table;
+        assert(table + known(none@) =~= table);
+        assert(texts.take(0) =~= Seq::<Option<Seq<char>>>::empty());
     }
-    let mut names = Vec::new();
-    for (n, one) in own.iter().enumerate() {
-        let name = match one {
-            Some(name)
-                if !own[..n].contains(one) || rewrites && type_in(columns, name).is_some() =>
-            {
-                name.clone()
+    // The proof bounds the names that are taken by these.
+    let (_count, _width) = (own.len(), columns.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= own@.len(),
+            texts == texts_of_own(own@),
+            table == known(columns@),
+            after == with_names(table, texts.take(i as int)),
+            after.len() <= table.len() + i,
+            forall|name: Seq<char>| #[trigger] names_of_query(taken).contains(name) <==> has_column(
+                after,
+                name,
+            ),
+        decreases own@.len() - i,
+    ))]
+    while i < own.len() {
+        proof! {
+            assert(texts.take(i + 1).drop_last() =~= texts.take(i as int));
+            assert(texts.take(i + 1).last() == texts[i as int]);
+        }
+        if let Some(name) = &own[i] {
+            add(&mut taken, name);
+            proof! {
+                lemma_has_one_more(after, (name@, Type::Dyn));
+                after = after.push((name@, Type::Dyn));
             }
-            _ => {
-                let new = first_free(one.as_deref().unwrap_or("Column"), &taken);
+        }
+        i += 1;
+    }
+    proof! { assert(texts.take(i as int) =~= texts); }
+    if let Some(name) = index {
+        add(&mut taken, name);
+        proof! {
+            lemma_has_one_more(after, (name@, Type::Dyn));
+            after = after.push((name@, Type::Dyn));
+        }
+    }
+    let mut names: Vec<String> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= own@.len(),
+            names@.len() == n,
+            texts == texts_of_own(own@),
+            table == known(columns@),
+            _count == own@.len(),
+            _width == columns@.len(),
+            after == names_until(table, texts, text_of(index), rewrites, n as nat).1,
+            after.len() <= table.len() + own@.len() + 1 + n,
+            forall|name: Seq<char>| #[trigger] names_of_query(taken).contains(name) <==> has_column(
+                after,
+                name,
+            ),
+            forall|k: int| 0 <= k < n ==> (#[trigger] names@[k])@ == names_until(
+                table,
+                texts,
+                text_of(index),
+                rewrites,
+                n as nat,
+            ).0[k],
+        decreases own@.len() - n,
+    ))]
+    while n < own.len() {
+        proof_decl! {
+            let ghost before = names@;
+            let ghost was = names_until(table, texts, text_of(index), rewrites, n as nat);
+            assert(was.0.len() == n) by { lemma_names_until(table, texts, text_of(index), rewrites, n as nat); }
+        }
+        let kept = match &own[n] {
+            Some(name) => {
+                let first = is_first(own, n, name);
+                proof! { crate::kql::beside::lemma_found_has(table, name@); }
+                if first || (rewrites && type_in(columns, name).is_some()) {
+                    Some(name)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let name = match kept {
+            Some(name) => name.clone(),
+            None => {
+                let base = match &own[n] {
+                    Some(name) => name.as_str(),
+                    None => "Column",
+                };
+                let new = {
+                    proof_with! { Ghost(after) }
+                    first_free(base, &taken)
+                };
                 add(&mut taken, &new);
+                proof! {
+                    lemma_has_one_more(after, (new@, Type::Dyn));
+                    after = after.push((new@, Type::Dyn));
+                }
                 new
             }
         };
         names.push(name);
+        n += 1;
+        proof! {
+            let now = names_until(table, texts, text_of(index), rewrites, n as nat);
+            assert(now.0 =~= was.0.push(names@[n - 1]@));
+            assert forall|k: int| 0 <= k < n implies (#[trigger] names@[k])@ == now.0[k] by {
+                if k < n - 1 {
+                    assert(names@[k] == before[k]);
+                }
+            }
+        }
     }
     names
+}
+
+/// Whether no list before the `n`th is written as this name.
+#[verus_spec(r =>
+    requires
+        n < own@.len(),
+    ensures
+        r == !texts_of_own(own@).take(n as int).contains(Some(name@)),
+)]
+fn is_first(own: &[Option<String>], n: usize, name: &str) -> bool {
+    proof_decl! { let ghost texts = texts_of_own(own@); }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= n < own@.len(),
+            texts == texts_of_own(own@),
+            forall|k: int| 0 <= k < j ==> #[trigger] texts[k] != Some(name@),
+        decreases n - j,
+    ))]
+    while j < n {
+        match &own[j] {
+            Some(other) if other.as_str() == name => {
+                proof! { assert(texts.take(n as int)[j as int] == Some(name@)); }
+                return false;
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    true
 }
 
 /// A row for each element of these columns, and the number of each where the stage has a column

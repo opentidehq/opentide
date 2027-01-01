@@ -19,7 +19,7 @@ use super::applied_sparse::{dotless, lemma_gives_back, plain_columns};
 use super::meaning::tables::expanded::{
     applied, applied_columns, applied_stages, cells_at, elements, expanded, expanded_row, expands,
     expansion, given_back, is_listed, list_key, list_name, list_values, listed_columns, listed_row,
-    longest, merged, put_columns, rows_expanded, stages_of, sub_table, well_listed,
+    longest, merged, names_once, put_columns, rows_expanded, stages_of, sub_table, well_listed,
 };
 use super::meaning::tables::named::{items_of, made_names};
 use super::meaning::tables::rows::{Rows, alike_rows, exactly, has_column, set_column};
@@ -140,7 +140,7 @@ pub(in crate::kql) open spec fn listed_of(row: Record, name: Text, made: Record)
 /// derived from what `covers_where` and `covers_extend` promise.
 pub(in crate::kql) open spec fn covers_apply(q: Asked, t: Tabled, s: Stage) -> bool {
     s.is matches Does::Apply(x, stages, _) && {
-        &&& well_listed(t, x) && !x.as_arrays
+        &&& well_listed(t, x) && !x.as_arrays && names_once(t.columns, x) && x.index is None
         &&& adds_only(stages@) && plain_stages(q, t, x, stages@)
         &&& alone(q, t, x, stages@) && quiet(q, t, x, stages@) && lively(q, t, x, stages@)
         &&& quiet_lists(q, t, s)
@@ -354,7 +354,8 @@ proof fn lemma_sets_all(base: Seq<(Text, Type)>, more: Seq<(Text, Type)>, n: nat
 /// stages, and so are whether it is open and how its columns are stored.
 pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
     requires
-        s.is matches Does::Apply(x, stages, _) && well_listed(t, x) && adds_only(stages@),
+        s.is matches Does::Apply(x, stages, _) && well_listed(t, x) && adds_only(stages@)
+            && names_once(t.columns, x) && x.index is None,
         apart(t.columns),
     ensures
         s.is matches Does::Apply(_, stages, _) && ({
@@ -372,9 +373,6 @@ pub(in crate::kql) proof fn lemma_applied_columns(q: Asked, t: Tabled, s: Stage)
         let start = sub_table(t, x, Seq::empty());
         let from = expanded(q, t, s);
         lemma_listed_grow(t, x, x.lists@.len());
-        if let Some(index) = x.index {
-            lemma_set_grows(t.columns, listed_columns(t, x, x.lists@.len()), index@, Type::Long);
-        }
         assert forall|k: int| 0 <= k < n implies !((#[trigger] of[k]).is is Sort) by {
             assert(is_added(of[k]));
         }
@@ -544,6 +542,9 @@ proof fn lemma_plain_lists(
 {
     let p = |m: Record| listed_of(row, l, m);
     if let Does::Apply(x, ..) = s.is {
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
         let (vs, cs) = choose|vs: Seq<Fate<Value>>, cs: Seq<Seq<Fate<Value>>>|
             list_values(q, t, s, row, vs) && #[trigger] expansion(q, t, x, row, vs, cs, g);
         if let Gives::Unnamed(e) = x.lists@[0].0.gives {
@@ -585,6 +586,9 @@ proof fn check_where_fits(q: Asked, t: Tabled, s: Stage, b: Text, l: Text)
         let of = stages@;
         reveal_with_fuel(found, 3);
         assert(well_listed(t, x));
+        assert(names_once(t.columns, x)) by {
+            reveal(names_once);
+        }
         assert(list_name(t, x.lists@[0].0) == Some(l));
         assert forall|rows: Seq<Record>| #![auto] sub_table(t, x, rows).columns == t.columns by {
             reveal_with_fuel(listed_columns, 2);

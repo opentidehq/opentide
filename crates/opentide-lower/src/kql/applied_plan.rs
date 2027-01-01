@@ -32,7 +32,7 @@ use super::meaning::tables::expanded::{
     applied, expand_at, expand_of, expand_rows, expanded, expands, expansion, list_values,
 };
 use super::meaning::tables::expanded::{
-    applied_columns, is_listed as in_lists, sub_table, well_listed,
+    applied_columns, as_named, is_listed as in_lists, names_once, placed, sub_table, well_listed,
 };
 use super::meaning::tables::expanded::{list_name, listed_columns};
 use super::meaning::tables::named::items_of;
@@ -44,7 +44,7 @@ use super::sorted::order_is_read;
 use super::sourced::lemma_map_read;
 use super::sourced::names_of_query;
 use super::spread::{
-    are_lists, covers_expand, disagree, held, held_table, is_list, is_spread_plan, lemma_expands,
+    are_lists, covers_expand, held, held_table, is_list, is_spread_plan, lemma_expands,
     lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, some_lists, texts_there,
 };
 use super::staged::{
@@ -260,15 +260,7 @@ pub(in crate::kql) proof fn lemma_applied_second(
     assert(names_well(u, y));
     assert forall|rows: Seq<Record>, i: int|
         (u.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, u, rows) && 0 <= i
-            < rows.len() implies !disagree(y, #[trigger] rows[i]) && no_list_of_one(y, rows[i]) by {
-        if disagree(y, rows[i]) {
-            let a = choose|k: int|
-                0 <= k < y.lists@.len() && #[trigger] held(y, rows[i], k) is Missing;
-            let b = choose|k: int|
-                0 <= k < y.lists@.len() && !(#[trigger] held(y, rows[i], k) is Missing);
-            assert(a == b);
-        }
-    }
+            < rows.len() implies no_list_of_one(y, #[trigger] rows[i]) by {}
     assert(texts_there(q, u, y));
     assert(covers_expand(q, u, y));
     lemma_spread_plan(q, u, y, named, first, second);
@@ -473,6 +465,10 @@ pub(in crate::kql) proof fn lemma_same_lists(a: Tabled, b: Tabled, x: Expand)
 {
     assert forall|it: Item| #[trigger] list_name(a, it) == list_name(b, it) by {}
     lemma_same_listed(a, b, x, x.lists@.len());
+    let named = as_named(a.columns, x, false);
+    lemma_same_listed(a, b, named, named.lists@.len());
+    assert(placed(a, x, false) == placed(b, x, false));
+    lemma_same_listed(a, b, placed(a, x, false), x.lists@.len());
     if well_listed(a, x) {
         assert forall|k: int| 0 <= k < x.lists@.len() implies list_name(
             b,
@@ -873,6 +869,8 @@ proof fn lemma_expands_by(
     requires
         expand_of(of) == Some(x),
         expand_of(other) == Some(x),
+        names_once(t.columns, x),
+        x.index is None,
         expands(q, t, of, row, g),
     ensures
         expands(q, t, other, row, g),
@@ -897,6 +895,8 @@ pub(in crate::kql) proof fn lemma_expands_alike(
         s.is matches Does::Apply(of, _, _) && of == x,
         other.is == Does::Expand(x),
         !x.as_arrays,
+        names_once(t.columns, x),
+        x.index is None,
     ensures
         expanded(q, t, other) == expanded(q, t, s),
         after_stage(q, t, other) == expanded(q, t, s),
@@ -1170,18 +1170,7 @@ proof fn check_a_plain_apply_is_covered_in_place(q: Asked, t: Tabled, s: Stage, 
         assert(covers_expand(q, t, x)) by {
             assert forall|rows: Seq<Record>, i: int|
                 (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
-                    < rows.len() implies !disagree(x, #[trigger] rows[i]) && no_list_of_one(
-                x,
-                rows[i],
-            ) by {
-                if disagree(x, rows[i]) {
-                    let j = choose|k: int|
-                        0 <= k < x.lists@.len() && #[trigger] held(x, rows[i], k) is Missing;
-                    let k = choose|k: int|
-                        0 <= k < x.lists@.len() && !(#[trigger] held(x, rows[i], k) is Missing);
-                    assert(j == k);
-                }
-            }
+                    < rows.len() implies no_list_of_one(x, #[trigger] rows[i]) by {}
         }
         let u = expanded(q, t, s);
         assert(list_name(t, x.lists@[0].0) == Some(l));

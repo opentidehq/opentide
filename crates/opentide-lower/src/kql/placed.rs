@@ -22,7 +22,7 @@ use super::extended::lemma_found_set;
 use super::frame::walks_terms;
 use super::meaning::tables::expanded::{
     expand_at, expand_rows, expanded, expands, expansion, index_name, list_values, listed_columns,
-    placed, text_named,
+    names_once, placed, text_named,
 };
 use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{has_column, number_text};
@@ -101,7 +101,8 @@ proof fn lemma_listed_alone(t: Tabled, u: Tabled, x: Expand, y: Expand, k: nat)
     }
 }
 
-/// Where the lists make these columns of the tables that have those of `from`, the meaning
+/// Where the lists, each under a name of its own, make these columns of the tables that have
+/// those of `from`, the meaning
 /// places the expand as [`resolved`] does, and leaves the one that it then is.
 pub(in crate::kql) proof fn lemma_placed(
     from: Seq<(Text, Type)>,
@@ -110,24 +111,30 @@ pub(in crate::kql) proof fn lemma_placed(
     name: Option<String>,
 )
     requires
+        names_once(from, x),
         x.index is Some == name is Some,
         name matches Some(n) ==> n@ == index_name(columns, x.index->0@),
         forall|t: Tabled|
             t.columns == from ==> #[trigger] listed_columns(t, x, x.lists@.len()) == columns,
     ensures
-        forall|t: Tabled| t.columns == from ==> #[trigger] placed(t, x) == resolved(columns, x),
         forall|t: Tabled|
-            t.columns == from ==> #[trigger] placed(t, resolved(columns, x)) == resolved(
+            t.columns == from ==> #[trigger] placed(t, x, true) == resolved(columns, x),
+        forall|t: Tabled|
+            t.columns == from ==> #[trigger] placed(t, resolved(columns, x), true) == resolved(
                 columns,
                 x,
             ),
 {
     let z = resolved(columns, x);
     lemma_resolved(columns, x, name);
-    assert forall|t: Tabled| t.columns == from implies #[trigger] placed(t, x) == z by {
+    assert(names_once(from, z)) by {
+        reveal(names_once);
+        assert(z.lists == x.lists);
+    }
+    assert forall|t: Tabled| t.columns == from implies #[trigger] placed(t, x, true) == z by {
         assert(listed_columns(t, x, x.lists@.len()) == columns);
     }
-    assert forall|t: Tabled| t.columns == from implies #[trigger] placed(t, z) == z by {
+    assert forall|t: Tabled| t.columns == from implies #[trigger] placed(t, z, true) == z by {
         lemma_listed_alone(t, t, x, z, x.lists@.len());
         assert(listed_columns(t, x, x.lists@.len()) == columns);
     }
@@ -187,8 +194,8 @@ proof fn lemma_same_expands(
         s.is == Does::Expand(x),
         there.is == Does::Expand(z),
         z.lists == x.lists,
-        placed(t, x) == z,
-        placed(t, z) == z,
+        placed(t, x, true) == z,
+        placed(t, z, true) == z,
     ensures
         expands(q, t, there, row, g) == expands(q, t, s, row, g),
 {
@@ -211,8 +218,8 @@ proof fn lemma_same_meaning(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand)
     requires
         s.is == Does::Expand(x),
         z == (Expand { index: z.index, ..x }),
-        placed(t, x) == z,
-        placed(t, z) == z,
+        placed(t, x, true) == z,
+        placed(t, z, true) == z,
     ensures
         after_stage(q, t, Stage { is: Does::Expand(z), ..s }) == after_stage(q, t, s),
 {
@@ -236,8 +243,9 @@ proof fn lemma_same_meaning(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand)
 proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand)
     requires
         s.is == Does::Expand(x),
-        placed(t, x) == z,
-        placed(t, z) == z,
+        z.lists == x.lists,
+        placed(t, x, true) == z,
+        placed(t, z, true) == z,
     ensures
         covers_stage(q, t, Stage { is: Does::Expand(z), ..s }) == covers_stage(q, t, s),
 {
@@ -247,8 +255,11 @@ proof fn lemma_same_coverage(q: Asked, t: Tabled, s: Stage, x: Expand, z: Expand
     let there = Stage { is: Does::Expand(z), ..s };
     assert(there.is == Does::Expand(z));
     let covered = covers_expand(q, t, z) || covers_computed(q, t, z);
-    assert(covers_stage(q, t, s) == covered);
-    assert(covers_stage(q, t, there) == covered);
+    assert(names_once(t.columns, z) == names_once(t.columns, x)) by {
+        reveal(names_once);
+    }
+    assert(covers_stage(q, t, s) == (names_once(t.columns, x) && covered));
+    assert(covers_stage(q, t, there) == (names_once(t.columns, z) && covered));
 }
 
 /// What the walk of the placed expand promises, that of the stage does.
@@ -265,9 +276,9 @@ pub(in crate::kql) proof fn lemma_walks_placed(
         s.is matches Does::Expand(of) && of == x,
         z == (Expand { index: z.index, ..x }),
         forall|t: Tabled|
-            t.columns == super::frame::known(from.columns@) ==> #[trigger] placed(t, x) == z,
+            t.columns == super::frame::known(from.columns@) ==> #[trigger] placed(t, x, true) == z,
         forall|t: Tabled|
-            t.columns == super::frame::known(from.columns@) ==> #[trigger] placed(t, z) == z,
+            t.columns == super::frame::known(from.columns@) ==> #[trigger] placed(t, z, true) == z,
         walks_stage(k, from, after, to, Stage { is: Does::Expand(z), ..s }),
     ensures
         walks_stage(k, from, after, to, s),
@@ -284,7 +295,7 @@ pub(in crate::kql) proof fn lemma_walks_placed(
         t,
         after_stage(q, t, s),
     ) by {
-        assert(placed(t, x) == z && placed(t, z) == z);
+        assert(placed(t, x, true) == z && placed(t, z, true) == z);
         lemma_same_meaning(q, t, s, x, z);
         lemma_same_coverage(q, t, s, x, z);
         assert(covers_stage(q, t, there));
@@ -390,6 +401,7 @@ pub(in crate::kql) proof fn lemma_spread_placed(
     ) == columns by {
         lemma_columns(t, x, x.lists@.len());
     }
+    super::spread::lemma_lists_once(known, known, x);
     lemma_placed(known, columns, x, name);
     assert(are_lists(known, z));
     lemma_spread(k, from, to, z, Stage { is: Does::Expand(z), ..s });
@@ -456,6 +468,7 @@ pub(in crate::kql) proof fn lemma_computed_placed(
     ) == columns by {
         lemma_listed_columns(t, x, y, x.lists@.len());
     }
+    super::computed::lemma_computed_once(known, known, x);
     lemma_placed(known, columns, x, name);
     assert(reads_hidden(z, w));
     assert(computed_values(z) =~= computed_values(x));
@@ -511,11 +524,12 @@ proof fn check_a_taken_index_is_covered(
         plain_name(index),
         said@ == index_name(listed_columns(t, x, 1), index),
     ensures
-        placed(t, x).index matches Some(i) && i@ != index,
-        covers_expand(q, t, placed(t, x)),
+        placed(t, x, true).index matches Some(i) && i@ != index,
+        covers_expand(q, t, placed(t, x, true)),
 {
     assert(super::spread::is_list(t.columns, x.lists@[0]));
     assert(are_lists(t.columns, x));
+    super::spread::lemma_lists_once(t.columns, t.columns, x);
     lemma_columns(t, x, 1);
     let columns = spread_columns(t.columns, x, 1);
     assert(spread_columns(t.columns, x, 0) == t.columns);
@@ -524,7 +538,7 @@ proof fn check_a_taken_index_is_covered(
     lemma_found_has(columns, index);
     assert(has_column(columns, index));
     lemma_resolved(columns, x, Some(said));
-    let z = placed(t, x);
+    let z = placed(t, x, true);
     assert(z == resolved(columns, x));
     let n = lemma_some_free(columns, index, 1);
     assert(said@ == index + number_text(n));
