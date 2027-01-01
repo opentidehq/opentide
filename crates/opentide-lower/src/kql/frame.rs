@@ -3788,8 +3788,17 @@ pub(in crate::kql) proof fn lemma_a_typed_extract(
     let three = parts.take(3);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger asked(k, row0, q), asks(q, w, at)]
-        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(unbound(q), k, after) && row1
-        == row0 && (ready(q, w, k, after) ==> means(Expressed::Value(term, to), q, w, at, of)) by {
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_with(
+        unbound(q),
+        k,
+        after,
+    ) && row1 == row0 && (ready(q, w, k, after) ==> means(
+        Expressed::Value(term, to),
+        q,
+        w,
+        at,
+        of,
+    )) by {
         lemma_typed_covered(q, of, c, to);
         assert forall|i: int| 0 <= i < three.len() implies covered(q, #[trigger] three[i]) by {
             assert(c.args@[i] is Of);
