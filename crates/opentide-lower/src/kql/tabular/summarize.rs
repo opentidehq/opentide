@@ -6,7 +6,7 @@ use super::columns::{list_of, unnamed};
 use super::union::apart;
 use super::{Item, field_of, reads};
 use crate::form::{Aggregate, Frame, From, Keys, Limit, Order, Term, under};
-use crate::kql::aggregate::{Found, column_of, order_by};
+use crate::kql::aggregate::{Found, Given, column_of, order_by};
 use crate::kql::convert::{as_text, is_exact};
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Argument, Call, Gives};
@@ -52,6 +52,20 @@ struct Picking<'q> {
     names: Vec<&'q str>,
     before: &'q [tree::Item],
     after: &'q [tree::Item],
+}
+
+impl Picking<'_> {
+    /// The columns of the row under these names. A name goes to a place, which has to be known.
+    fn named(&self, mut given: Vec<Given>) -> Option<Vec<Given>> {
+        let placed = given.iter().take_while(|one| one.is_placed).count();
+        if self.names.len() > placed {
+            return None;
+        }
+        for (one, name) in given.iter_mut().zip(&self.names) {
+            (*name).clone_into(&mut one.name);
+        }
+        Some(given)
+    }
 }
 
 impl Kql<'_> {
@@ -230,12 +244,9 @@ impl Kql<'_> {
     ) -> Table {
         let mut row = Row::of(&table);
         let given = self.row_picked(of.call, grouped, &mut row);
-        let Some(mut given) = given.filter(|given| of.names.len() <= given.len()) else {
+        let Some(given) = given.and_then(|given| of.named(given)) else {
             return self.unlowered("summarize", at, table, BoxRows::Any);
         };
-        for (one, name) in given.iter_mut().zip(&of.names) {
-            (*name).clone_into(&mut one.name);
-        }
         let order = match of.call.name.as_str() {
             "take_any" => Order::default(),
             which => order_by(which, &given[0]),

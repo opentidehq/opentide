@@ -19,6 +19,7 @@ use crate::form::{
 };
 use crate::profile::Profile;
 use crate::words::{Dir, Method, Place, Truth};
+use std::collections::BTreeSet;
 
 /// The aggregates found in the expressions of a `summarize`.
 #[verus_verify]
@@ -248,7 +249,8 @@ impl Kql<'_> {
     /// the name that Kusto has for it. `None` for a call that it refuses.
     ///
     /// Beside a `*` a column is given once: `*` leaves out those before it and the `keys`, and a
-    /// column after it is one of its own. It also leaves out a column whose name begins with `$`.
+    /// column after it is one of its own, also where the table may have it and nobody knows. It
+    /// also leaves out a column whose name begins with `$`.
     // unproved(pending #5243)
     pub(super) fn row_picked(
         &mut self,
@@ -260,17 +262,23 @@ impl Kql<'_> {
         let star = call.args.iter().any(Argument::is_star);
         let mut given: Vec<Given> = Vec::new();
         let mut first = String::new();
+        // The columns that `*` leaves out, as they are given already or are keys.
+        let mut there: BTreeSet<String> = keys.iter().cloned().collect();
+        // Whether a `*` is before the argument, and gives columns that nobody can count.
+        let mut starred = false;
+        let mut uncounted = false;
         for argument in &call.args {
             if argument.is_star() {
                 if compares && given.is_empty() {
                     return None;
                 }
+                // A second `*` gives nothing.
+                if starred {
+                    continue;
+                }
+                (starred, uncounted) = (true, row.open);
                 for (column, ty) in row.columns {
-                    let is_there = |one: &Given| one.column.as_deref() == Some(column);
-                    if column.starts_with('$')
-                        || keys.contains(column)
-                        || given.iter().any(is_there)
-                    {
+                    if is_internal(column) || !there.insert(column.clone()) {
                         continue;
                     }
                     given.push(Given {
@@ -278,6 +286,7 @@ impl Kql<'_> {
                         term: Term::field(column, None),
                         ty: *ty,
                         column: Some(column.clone()),
+                        is_placed: !uncounted,
                     });
                 }
                 continue;
@@ -288,38 +297,39 @@ impl Kql<'_> {
                 _ => return None,
             };
             let (term, ty) = self.term(value, row);
-            let compared = compares && given.is_empty();
+            let is_first = compares && given.is_empty();
             // Kusto orders no `guid`.
-            if compared && ty == Type::Guid {
+            if is_first && ty == Type::Guid {
                 return None;
             }
             let column = column_of(value, (&term, ty), row).map(str::to_owned);
-            if star
-                && !compared
-                && let Some(column) = &column
-                && (keys.contains(column)
-                    || given.iter().any(|one| one.column.as_ref() == Some(column)))
-            {
-                continue;
+            if let Some(column) = &column {
+                let is_there = !there.insert(column.clone()) || (uncounted && !is_internal(column));
+                if star && !is_first && is_there {
+                    continue;
+                }
             }
             let own = said.or_else(|| self.title(value, row));
-            if compared {
+            // Its name is of its place, which nobody can tell.
+            if uncounted && own.is_none() {
+                return None;
+            }
+            if is_first {
                 first = own.clone().unwrap_or_default();
             }
+            // The older name has no number for the one value it gives.
+            let name = if own.is_none() && call.name == "any" && call.args.len() == 1 {
+                "any_".to_owned()
+            } else {
+                title_of(&call.name, own.as_deref(), &first, given.len())
+            };
             given.push(Given {
-                name: title_of(&call.name, own.as_deref(), &first, given.len()),
+                name,
                 term,
                 ty,
                 column,
+                is_placed: !uncounted,
             });
-        }
-        // The older name has no number for the one value it gives.
-        if let [one] = given.as_mut_slice()
-            && call.name == "any"
-            && !star
-            && one.name == "any_arg0"
-        {
-            "any_".clone_into(&mut one.name);
         }
         // Of a table whose columns are not all known, `*` gives those that nobody names too.
         let has_more = star && row.open;
@@ -445,6 +455,13 @@ pub(super) struct Given {
     pub(super) ty: Type,
     /// The column of the row that it is, if it is one.
     pub(super) column: Option<String>,
+    /// Whether its place is known: no `*` over columns that are not all known is before it.
+    pub(super) is_placed: bool,
+}
+
+/// Whether a column is one of the engine's own, which `*` leaves out.
+fn is_internal(column: &str) -> bool {
+    column.starts_with('$')
 }
 
 /// Whether an aggregate picks a row by its first argument.

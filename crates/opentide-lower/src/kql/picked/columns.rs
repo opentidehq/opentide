@@ -296,7 +296,9 @@ proof fn lemma_gets_any(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     let c = call_of(aggs);
     assert(c.args@.len() == 1 && arg_star(c.args@[0]));
     assert(gets_of(t, keys, c, 0) =~= Seq::empty());
-    let free = |name: Text| !is_key(keys, name) && !says_column(c, name, 0) && !is_internal(name);
+    assert(!has_star(c, 0));
+    let free = |name: Text|
+        !is_key(keys, name) && !says_column(c, name, 0) && !has_star(c, 0) && !is_internal(name);
     let told = |name: Text| !is_key(keys, name) && !says_column(c, name, 0);
     let kept = |name: Text| !by.contains(name);
     assert(by =~= keys.map_values(|it: Item| key_column(it)->0));
@@ -345,7 +347,9 @@ proof fn lemma_gets_all(t: Tabled, keys: Seq<Item>, aggs: Seq<Item>)
     assert(!has_star(c, 0));
     assert(gets_of(t, keys, c, 0) =~= Seq::empty());
     assert(gets_of(t, keys, c, 1) =~= seq![Gets::Arg(0)]);
-    let free = |name: Text| !is_key(keys, name) && !says_column(c, name, 1) && !is_internal(name);
+    assert(!has_star(c, 1));
+    let free = |name: Text|
+        !is_key(keys, name) && !says_column(c, name, 1) && !has_star(c, 1) && !is_internal(name);
     let told = |name: Text| !is_key(keys, name) && !says_column(c, name, 1);
     lemma_none_internal(t, free, told);
     let kept = |name: Text| !by.contains(name);

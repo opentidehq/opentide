@@ -666,7 +666,9 @@ pub(in crate::kql) open spec fn says_column(c: Call, name: Text, n: int) -> bool
         0 <= i < n && i < c.args@.len() && column_argument(#[trigger] c.args@[i]) == Some(name)
 }
 
-/// The column that an argument is, also under another name: `c`, `y=c`.
+/// The column that an argument is, also under another name: `c`, `y=c`. A
+/// conversion to the type the column has, `tolong(c)` of a `long`, is that
+/// column too, as measured; this does not say it, and no theorem reaches it.
 pub(in crate::kql) open spec fn column_argument(a: Argument) -> Option<Text> {
     match a {
         Argument::Of(e) => match e.says {
@@ -736,7 +738,9 @@ pub(in crate::kql) open spec fn gets_of(t: Tabled, keys: Seq<Item>, c: Call, n: 
         let a = c.args@[n - 1];
         if arg_star(a) {
             done + all_names(t).filter(
-                |x: Text| !is_key(keys, x) && !says_column(c, x, n - 1) && !is_internal(x),
+                |x: Text|
+                    !is_key(keys, x) && !says_column(c, x, n - 1) && !has_star(c, n - 1)
+                        && !is_internal(x),
             ).map_values(|x: Text| Gets::Column(x))
         } else {
             match column_argument(a) {
