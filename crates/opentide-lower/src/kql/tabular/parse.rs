@@ -18,12 +18,12 @@ use crate::kql::convert;
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
-use crate::kql::patterned::{all_plain, lemma_again, lemma_few_names, named, tests_fit};
-#[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::shapes::set_columns;
 use crate::kql::parse::Written;
 #[cfg(verus_keep_ghost)]
 use crate::kql::parse::names_texts;
+#[cfg(verus_keep_ghost)]
+use crate::kql::patterned::{all_plain, lemma_again, lemma_few_names, named, tests_fit};
 use crate::kql::scalar::Row;
 use crate::kql::tree::{Expr, Parse, Piece};
 use crate::kql::types::{Table, Type};

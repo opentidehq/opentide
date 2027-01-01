@@ -22,13 +22,13 @@ use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::meaning::tables::parsed::may_stop;
+#[cfg(verus_keep_ghost)]
 use super::patterned::{
     all_bits, all_plain, bit_of, fate, fitting, is_closed, is_plain, is_sought, lemma_closed_text,
     lemma_escaped_more, lemma_group_taken, lemma_last_piece, lemma_one_more_bit, lemma_test_fits,
     named, pattern_of, taken_of, takes_group, tests_fit, truth,
 };
-#[cfg(verus_keep_ghost)]
-use super::meaning::tables::parsed::may_stop;
 use super::tree::Piece;
 use super::types::Type;
 use crate::exabeam::glyphs;

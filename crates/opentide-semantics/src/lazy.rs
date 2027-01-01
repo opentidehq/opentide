@@ -2,10 +2,10 @@
 //! (specs/mir.md, "Regular expressions").
 //!
 //! Such a pattern is a list of [`Bit`]s. Its first match is a split of the text in as many
-//! parts ([`reaches`]), and of the splits there are the one whose first part is as short as
-//! can be, then the next ([`sooner`]): `.*?` prefers to stop. Languages say that of their own
+//! parts (`reaches`), and of the splits there are the one whose first part is as short as
+//! can be, then the next (`sooner`): `.*?` prefers to stop. Languages say that of their own
 //! patterns (KQL's `parse`), so a lowering that writes one as a regular expression is proved
-//! with [`lemma_captured`] and [`lemma_matched`].
+//! with `lemma_captured` and `lemma_matched`.
 
 use vstd::prelude::*;
 

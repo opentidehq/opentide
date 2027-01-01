@@ -23,10 +23,6 @@ use super::extended::{bared, lemma_bare_each, lemma_set_fits};
 use super::frame::{
     asked, covered, goes_on, had_room, is_converted, known, means_term, walks_term,
 };
-use super::patterned::{
-    all_plain, fate, fitting, holds_columns, lemma_captures, lemma_last_piece, lemma_tests, named,
-    pattern_of, taken, taken_of, takes_group, tests_fit, truth,
-};
 use super::meaning::tables::on_row;
 use super::meaning::tables::parsed::{
     as_declared, has_match, is_match, parse_at, parse_rows, parses, piece_columns, read_nothing,
@@ -39,6 +35,10 @@ use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled, constant, found, type_of, value};
 use super::narrowed::lemma_one_each;
 use super::parse::names_texts;
+use super::patterned::{
+    all_plain, fate, fitting, holds_columns, lemma_captures, lemma_last_piece, lemma_tests, named,
+    pattern_of, taken, taken_of, takes_group, tests_fit, truth,
+};
 use super::renamed::lemma_all_there;
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
