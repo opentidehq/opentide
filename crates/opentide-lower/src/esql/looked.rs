@@ -10,6 +10,8 @@ use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::decimal as decimal_text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
@@ -20,11 +22,12 @@ use super::expr::{Column, Lower};
 #[cfg(verus_keep_ghost)]
 use super::expr::{Columns as Listed, open_name};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, known_of};
+use super::fits::{cols_of, extends, known_of, lemma_extends_refl, lemma_extends_trans};
 #[cfg(verus_keep_ghost)]
 use super::looked_proof::{
     Looked, covers_lookup, is_answered, is_index, is_named, lemma_gives_lookup, lemma_index_read,
     lemma_join_read, lemma_lookup_read, looked_columns, lookup_id, lookup_read, lookup_wide,
+    under_names,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -116,6 +119,11 @@ pub(super) open spec fn reads_later(
         )
 }
 
+/// Whether one of these commands lists all columns that it gives.
+pub(super) open spec fn is_listed_by(rest: Seq<Step>) -> bool {
+    exists|i: int| 0 <= i < rest.len() && lists_all(#[trigger] rest[i].does)
+}
+
 /// Whether a command gives only columns that it lists: a `STATS`, or a `KEEP` without a pattern.
 pub(super) open spec fn lists_all(does: Does) -> bool {
     match does {
@@ -137,6 +145,7 @@ pub(super) open spec fn is_looked(
 ) -> bool {
     let cols = cols_of(before.env);
     &&& after == (Lower { env: after.env, named: after.named, ..before })
+    &&& after.env.series == before.env.series
     &&& cols_of(after.env) == looked_columns(cols, l)
     &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
         #![trigger gives(input, h, cols, series, turned(by, may))]
@@ -155,6 +164,11 @@ pub(super) open spec fn is_looked(
         ) && tidy(r, h, looked_columns(cols, l))
 }
 
+/// Whether a text is the mark of a join: `$lookup.`, a number and a dot.
+pub(super) open spec fn is_mark(mark: Text) -> bool {
+    exists|n: nat| mark == "$lookup."@ + #[trigger] decimal_text(n) + "."@
+}
+
 /// Whether this is how the lowering reads the join: its index and the columns of its `ON`, and
 /// what the later commands name.
 pub(super) open spec fn is_look_of(l: Looked, text: Text, join: Join, later: Seq<Text>) -> bool {
@@ -162,6 +176,7 @@ pub(super) open spec fn is_look_of(l: Looked, text: Text, join: Join, later: Seq
         && l.on == texts_in(lookup.on@)
     &&& reads_later(l.read, l.on, later)
     &&& "$lookup."@.is_prefix_of(l.mark)
+    &&& is_mark(l.mark)
 }
 
 /// The names that some commands write, of those of the query.
@@ -357,7 +372,6 @@ fn both(on: &[String], read: &[String]) -> Vec<String> {
 }
 
 /// Each name as a module has it.
-// unproved(pending #5242)
 #[verus_spec]
 fn all_stored(names: &[String]) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
@@ -385,6 +399,31 @@ fn marked(mark: &str, name: &str) -> String {
     own.push_str(name);
     proof! { assert(own@ =~= mark@ + name@); }
     own
+}
+
+/// The names that the columns of the index have under the mark.
+#[verus_spec(r =>
+    ensures
+        texts_in(r@) == texts_in(names@).map_values(|n: Text| mark@ + n),
+)]
+fn marked_names(names: &[String], mark: &str) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k])@ == mark@ + names@[k]@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        all.push(marked(mark, &names[i]));
+        i += 1;
+    }
+    proof! {
+        assert(texts_in(all@) =~= texts_in(names@).map_values(|n: Text| mark@ + n));
+    }
+    all
 }
 
 /// The columns of the index under the mark.
@@ -416,6 +455,7 @@ fn under_mark(names: &[String], mark: &str) -> Vec<(String, Term)> {
 #[verus_spec(r =>
     ensures
         "$lookup."@.is_prefix_of(r@),
+        is_mark(r@),
 )]
 fn mark_of(n: usize) -> String {
     let mut mark = String::new();
@@ -423,6 +463,8 @@ fn mark_of(n: usize) -> String {
     decimal(n as u64, &mut mark);
     mark.push('.');
     proof! {
+        reveal_strlit(".");
+        assert(mark@ =~= "$lookup."@ + decimal_text(n as u64 as nat) + "."@);
         let head = "$lookup."@;
         assert(mark@.take(head.len() as int) =~= head);
     }
@@ -507,6 +549,7 @@ impl Lower<'_> {
                 known: cols_of(final(self).env).known,
                 ..cols_of(old(self).env)
             }),
+            final(self).env.series == old(self).env.series,
     )]
     fn forget_types(&mut self, names: &[String]) {
         let mut i = 0;
@@ -529,6 +572,7 @@ impl Lower<'_> {
                     Map::new(texts_in(names@).take(i as int).to_set(), make),
                 ),
                 cols_of(self.env) == (meaning::Columns { known: cols_of(self.env).known, ..before }),
+                self.env.series == old(self).env.series,
             decreases names@.len() - i,
         ))]
         while i < names.len() {
@@ -590,7 +634,9 @@ impl Lower<'_> {
             };
         }
         let all = both(on, read);
-        let source = Plan::reference(index, all_stored(&all));
+        let stored = all_stored(&all);
+        proof_decl! { let ghost columns = crate::made::each(stored@); }
+        let source = Plan::reference(index, stored);
         proof_decl! { let ghost first = source.formal(); }
         let set = under_mark(&all, mark);
         proof_decl! { let ghost marks = set@; }
@@ -615,7 +661,10 @@ impl Lower<'_> {
         let set = self.read_either(index, read, mark);
         proof_decl! { let ghost sets = set@; }
         self.forget_types(read);
-        let r = joined.map(set);
+        let gone = marked_names(&all, mark);
+        proof! { assert(texts_in(gone@) =~= under_names(l)); }
+        proof_decl! { let ghost dropped = gone@; }
+        let r = joined.remapped(set, gone);
         proof! {
             assert(cols_of(self.env) == looked_columns(cols, l));
             lemma_join_node(input, second, bare, third, given, equal);
@@ -623,14 +672,14 @@ impl Lower<'_> {
                 lookup_read(p, input, cols, l) by {
                 assert forall|q: means::Plan| #[trigger] says_plan(second, q) implies
                     super::looked_proof::index_read(q, l) by {
-                    lemma_index_read(first, second, marks, l, q);
+                    lemma_index_read(first, columns, second, marks, l, q);
                 }
                 assert forall|q: means::Plan| #[trigger] says_plan(dressed, q) implies
                     super::looked_proof::join_read(q, input, cols, l) by {
                     crate::made::lemma_dressed_plan(dressed, third, q);
                     lemma_join_read(input, second, third, equal, cols, l, q);
                 }
-                lemma_lookup_read(dressed, r.formal(), sets, input, cols, l, p);
+                lemma_lookup_read(dressed, r.formal(), sets, dropped, input, cols, l, p);
             }
             assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                 #![trigger gives(input, h, cols, series, turned(by, may))]
@@ -649,7 +698,7 @@ impl Lower<'_> {
     /// of the index is named.
     #[verus_spec(r =>
         ensures
-            r == (exists|i: int| 0 <= i < rest@.len() && lists_all(#[trigger] rest@[i].does)),
+            r == is_listed_by(rest@),
     )]
     fn is_listed(rest: &[Step]) -> bool {
         let mut i = 0;
@@ -722,8 +771,13 @@ impl Lower<'_> {
     /// lists what it gives, or the join is on a condition, the engine is asked of the whole.
     #[verus_spec(r =>
         ensures
-            join.lookup is Some && (exists|i: int|
-                0 <= i < rest@.len() && lists_all(#[trigger] rest@[i].does)) ==> exists|l: Looked|
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            final(self).env.series == old(self).env.series,
+            old(self).aggs is None ==> final(self).aggs is None && final(self).carried == old(
+                self,
+            ).carried && final(self).last_cut == old(self).last_cut,
+            join.lookup is Some && is_listed_by(rest@) ==> exists|l: Looked|
                 is_look_of(l, old(self).text@, *join, names_of(texts_in(old(self).names@), rest@))
                     && #[trigger] is_looked(*old(self), *final(self), plan.formal(), r.formal(), l),
     )]
@@ -735,6 +789,9 @@ impl Lower<'_> {
             self.env.ecs = false;
             self.env.columns.forget();
             let args = self.given(&join.parts);
+            proof! {
+                broadcast use {lemma_extends_refl, lemma_extends_trans};
+            }
             return self.boxed_stage(at, &join.name, args, BoxRows::Any, vec![plan], None);
         };
         proof_decl! {
@@ -756,6 +813,8 @@ impl Lower<'_> {
         }
         let r = self.looked(plan, at, &index, &lookup.on, &read, &mark);
         proof! {
+            broadcast use {lemma_extends_refl, lemma_extends_trans};
+            assert(extends(before, named));
             assert(is_looked(named, *self, input, r.formal(), l));
             assert(is_looked(before, *self, input, r.formal(), l));
             assert(is_look_of(l, before.text@, *join, names_of(texts_in(before.names@), rest@)));

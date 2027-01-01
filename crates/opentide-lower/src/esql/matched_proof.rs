@@ -4,19 +4,24 @@
 use super::coded::{lemma_full_text, lemma_match_shape};
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
-    held, lemma_one_twice, lemma_read_constant, lemma_same_worth, lemma_text_value,
+    boolean_word, held, lemma_one_twice, lemma_read_constant, lemma_same_worth, lemma_text_value,
+    readings_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::condition_proof::lemma_stays_any;
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_as_value;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    calls, cols_of, covered, everywhere, fits, gives_call, gives_converted, gives_expr, keeps,
-    number_says, read_as_meant, steady, text_of, typed, written_only,
+    calls, cols_of, column_in, covered, everywhere, fits, gives_call, gives_converted, gives_expr,
+    keeps, mapping_of, number_says, proved, read_as_meant, steady, text_of, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+#[cfg(verus_keep_ghost)]
+use super::ordered_proof::lemma_stays_open;
 #[cfg(verus_keep_ghost)]
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
@@ -24,13 +29,17 @@ use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Constant, Op};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Predicate, Value as _};
+use crate::form::{Predicate, Unknown, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::indexed::{some_value, within};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::worded;
 #[cfg(verus_keep_ghost)]
 use crate::made::constant_says;
 #[cfg(verus_keep_ghost)]
-use crate::made::{plainly, says, says_term};
+use crate::made::{opens, plainly, says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::texts::time::instant_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::comes_to;
 #[cfg(verus_keep_ghost)]
@@ -42,7 +51,9 @@ use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 #[cfg(verus_keep_ghost)]
-use crate::told::{answer, lemma_tests_tell, one_meets, plain, second, tells, tests, worth};
+use crate::told::{
+    answer, lemma_tests_tell, one_meets, plain, second, tells, tests, true_when, worth,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Compare, Expr, Says};
 #[cfg(verus_keep_ghost)]
@@ -58,9 +69,9 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, in_network};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::read_number;
+use opentide_semantics::text::{digits_value, fits as fits_long, fold, leading, read_number};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::truth::Truth;
+use opentide_semantics::truth::{Truth, any};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
@@ -596,9 +607,215 @@ pub(super) open spec fn no_ip(raw: Value) -> bool {
     forall|i: int| 0 <= i < listed(raw).len() ==> !((#[trigger] listed(raw)[i]) is Ip)
 }
 
-/// A type that only the mapping says, whose match of a text is not proved: left out.
-pub(super) open spec fn read_as_type(t: Ty) -> bool {
-    t is Unknown
+/// Whether the lowering reads a text as a network (`10.0.0.0/8`), as `std` reads one.
+pub uninterp spec fn network_text(s: Text) -> bool;
+
+/// What a match of the text takes of a column whose type only the mapping says, beside what
+/// it takes of any (`read_as_meant`), where the lowering asks for the values that the text
+/// may stand for:
+///
+/// - the text is no network to the meaning that it is not to the lowering;
+/// - a time in the column is what the engine finds for a text that is no date exactly where
+///   the text is digits and the time is of their millisecond of the epoch, as its format
+///   `strict_date_optional_time||epoch_millis` has it (`moment_met`), from 1973 to 2262. For
+///   any other text it finds nothing: `indexedValueForSearch` is lenient in a match.
+pub(super) open spec fn agrees_direct(q: Asked, raw: Value, s: Text) -> bool {
+    &&& read_as_meant(s)
+    &&& !network_text(s) ==> !(opentide_semantics::address::read_network(s) matches Some(
+        (_, _, Some(_)),
+    ))
+    &&& meaning::dated(s) is None ==> forall|i: int|
+        0 <= i < listed(raw).len() && (#[trigger] listed(raw)[i]) is Time ==> meaning::equals_one(
+            q,
+            listed(raw)[i],
+            Value::Str(s),
+        ) == moment_met(q.env, q.own, listed(raw)[i], s)
+}
+
+/// The millisecond of the epoch that a text is beside a date, and the instant that digits
+/// behind a point name in it, both in nanoseconds: 19 digits at most, and 6 behind the point.
+/// A number before 1973 is taken for a number alone, and one after 2262 is no time.
+pub(super) open spec fn moment_of(s: Text) -> Option<(int, Option<int>)> {
+    let point = leading(s) as int;
+    let ms = digits_value(s.take(point)) as int;
+    let from = ms * 1_000_000;
+    let rest = s.skip(point);
+    let behind = rest.skip(1);
+    if point > 19 || ms < 100_000_000_000 || !fits_long(from) {
+        None
+    } else if rest.len() == 0 {
+        Some((from, None))
+    } else if rest[0] == '.' && behind.len() <= 6 && leading(behind) == behind.len() {
+        let at = from + digits_value(behind) as int * nanos_of(behind.len() as int);
+        if fits_long(at) {
+            Some((from, Some(at)))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// How many nanoseconds the last of so many digits behind a millisecond counts.
+pub(super) open spec fn nanos_of(digits: int) -> int {
+    if digits == 0 {
+        1_000_000
+    } else if digits == 1 {
+        100_000
+    } else if digits == 2 {
+        10_000
+    } else if digits == 3 {
+        1_000
+    } else if digits == 4 {
+        100
+    } else if digits == 5 {
+        10
+    } else {
+        1
+    }
+}
+
+/// Whether one of some values is a time of the millisecond that the text is: any in it, or,
+/// of a text with a point, its start (a `date` holds no more) or the very instant.
+pub(super) open spec fn moment_met(e: Env, own: Map<Text, Text>, v: Value, s: Text) -> bool {
+    match moment_of(s) {
+        None => false,
+        Some((from, None)) => some_value(
+            v,
+            within(
+                e,
+                own,
+                from,
+                if from + 1_000_000 > i64::MAX {
+                    i64::MAX as int
+                } else {
+                    from + 1_000_000
+                },
+            ),
+        ),
+        Some((from, Some(at))) => one_meets(
+            e,
+            own,
+            means::Op::Eq,
+            Case::Exact,
+            v,
+            seq![Value::Time(from), Value::Time(at)],
+        ),
+    }
+}
+
+/// The same as a truth value.
+pub(super) open spec fn moment_truth(w: World, v: Value, s: Text) -> Truth {
+    meaning::said(moment_met(w.env, w.module.tokenizers, v, s))
+}
+
+/// A test that says whether a field has a time of the text's millisecond.
+pub(super) open spec fn moment_made(r: Predicate, of: Term, s: Text) -> bool {
+    forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of, at, v), stays_truth(w, r, at, moment_truth(w, v, s))]
+        stays_worth(w, of, at, v) ==> stays_truth(w, r, at, moment_truth(w, v, s))
+}
+
+/// The test of digits alone: a time from the start of the millisecond to its end.
+pub(super) proof fn lemma_moment_within(
+    r: Predicate,
+    is: Predicate,
+    of: Term,
+    s: Text,
+    from: i64,
+    to: i64,
+)
+    requires
+        moment_of(s) == Some((from as int, None::<int>)),
+        to == if from + 1_000_000 > i64::MAX {
+            i64::MAX as int
+        } else {
+            from + 1_000_000
+        },
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(t) && says(
+                is.formal(),
+                *t,
+            )),
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            worth(w, of, at, v) ==> true_when(
+                w,
+                is,
+                at,
+                some_value(v, within(w.env, w.module.tokenizers, from as int, to as int)),
+            ),
+    ensures
+        moment_made(r, of, s),
+{
+    assert forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of, at, v), stays_truth(w, r, at, moment_truth(w, v, s))]
+        stays_worth(w, of, at, v) implies stays_truth(w, r, at, moment_truth(w, v, s)) by {
+        let h = moment_met(w.env, w.module.tokenizers, v, s);
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies may_be(
+            w,
+            r,
+            here,
+            only(meaning::said(h)),
+        ) by {
+            assert(worth(w, of, here, v));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+                w,
+                p,
+                here,
+                only(meaning::said(h)),
+            ) by {
+                let t = p->Settle_0;
+                assert(says(is.formal(), *t));
+                assert(tells(w, *t, here, h));
+                lemma_settle_exact(w, *t, here, h);
+                assert(as_known(h) == meaning::said(h));
+            }
+        }
+    }
+}
+
+/// The test of digits with a point: one of two times.
+pub(super) proof fn lemma_moment_either(
+    r: Predicate,
+    of: Term,
+    s: Text,
+    from: i64,
+    part: i64,
+    given: Seq<Term>,
+)
+    requires
+        moment_of(s) == Some((from as int, Some(part as int))),
+        given.len() == 2,
+        forall|x: means::Term| #[trigger]
+            says_term(given[0].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Time(from).says(),
+                v,
+            )),
+        forall|x: means::Term| #[trigger]
+            says_term(given[1].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Time(part).says(),
+                v,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(t) && tests(
+                *t,
+                of,
+                Op::Eq(None),
+                given,
+            )),
+    ensures
+        moment_made(r, of, s),
+{
+    hide(one_meets);
+    let vs = seq![Value::Time(from as int), Value::Time(part as int)];
+    assert forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of, at, v), stays_truth(w, r, at, moment_truth(w, v, s))]
+        stays_worth(w, of, at, v) implies stays_truth(w, r, at, moment_truth(w, v, s)) by {
+        lemma_read_constant(w, Constant::Time(from), given[0], at);
+        lemma_read_constant(w, Constant::Time(part), given[1], at);
+        lemma_any_says(w, r, of, Op::Eq(None), means::Op::Eq, given, at, v, vs);
+    }
 }
 
 /// What the lowering of `:`, `MATCH` and `MATCH_PHRASE` is told of the column, the
@@ -608,12 +825,11 @@ pub(super) open spec fn read_as_type(t: Ty) -> bool {
 /// - the field is no name of the index (`MATCH(TO_LOWER(title), "a")`): the engine
 ///   matches the value that the expression gives, and `meaning` has no rule of it;
 ///   a conversion (`title::keyword : "a b"`) is one;
-/// - the text is no text the query writes, or a list;
-/// - the field has a type that only the mapping says, which is not proved yet
-///   (#5242).
+/// - the text is no text the query writes, or a list.
 ///
 /// Held, by name: a column holds no list in a list, and a column typed as text, a
-/// number, an address or a time holds those; what the engine answers of a `MATCH` the lowering asks
+/// number, an address or a time holds those; of a column whose type only the mapping says,
+/// what `agrees_direct` says; what the engine answers of a `MATCH` the lowering asks
 /// of it is what `matched` says; ECS maps `text` and `match_only_text` fields as
 /// text (`ecs_text`), and a field of another type as no text, which the cases of
 /// `esql.json` with `:` hold; and the words that Kibana's KQL cuts a text into
@@ -631,7 +847,7 @@ pub(super) open spec fn agrees_matched(q: Asked, field: Expr, asked: Expr, phras
         meaning::matched(q, field, a, phrase),
     )
     &&& a is Str ==> meaning::text_literal(asked) is Some
-    &&& a is Str ==> !read_as_type(t)
+    &&& t is Unknown ==> (a matches Value::Str(s) ==> agrees_direct(q, raw, s))
     &&& !(a is Str) ==> !(a is Ip) && !(t is Ip) && no_ip(raw)
     &&& t is Text ==> only_texts(raw)
     &&& (t is Int || t is Long || t is Double) ==> only_numbers(raw)
@@ -640,7 +856,7 @@ pub(super) open spec fn agrees_matched(q: Asked, field: Expr, asked: Expr, phras
     &&& a matches Value::Str(s) ==> ((t is Ip || t is Time) ==> read_as_meant(s))
     &&& t is Text ==> (second(q.env, id) <==> (q.cols.ecs && (field.says matches Says::Name(Some(n))
         && ecs_text(n@))))
-    &&& (t is Text && second(q.env, id)) ==> (a matches Value::Str(s) ==> worded(
+    &&& ((t is Text || t is Unknown) && second(q.env, id)) ==> (a matches Value::Str(s) ==> worded(
         q.env,
         q.own,
         meaning::value(q, field),
@@ -806,8 +1022,709 @@ pub(super) proof fn lemma_branch_box(
     }
 }
 
-/// A match of a type that the lowering reads as that type is left out.
-pub(super) proof fn lemma_branch_left(
+/// A column is proved.
+pub(super) proof fn lemma_name_proved(of: Expr)
+    requires
+        of.says is Name,
+    ensures
+        proved(of),
+{
+    reveal_with_fuel(everywhere, 1);
+}
+
+/// A match that is the box of it.
+pub(super) open spec fn box_made(r: Predicate, of: Val, query: Val, phrase: bool) -> bool {
+    forall|w: World, at: Scope, a: Value, b: Value|
+        #![trigger stays_truth(w, r, at, match_box(w.env, phrase, a, b))]
+        admits(w.module, w.env) && held(w, at, of, a) && held(w, at, query, b) ==> stays_truth(
+            w,
+            r,
+            at,
+            match_box(w.env, phrase, a, b),
+        )
+}
+
+/// What a text may stand for in a match of a column whose type only the mapping says, where
+/// it is no date: the text, an address, a boolean where it is exactly one of the two words,
+/// and a number.
+pub(super) open spec fn match_readings(s: Text) -> Seq<Value> {
+    let ip = match meaning::addressed(s) {
+        Some(address) => seq![address],
+        None => Seq::empty(),
+    };
+    let truth = if s == "true"@ || s == "false"@ {
+        seq![Value::Bool(s == "true"@)]
+    } else {
+        Seq::empty()
+    };
+    let number = if read_number(s) is None {
+        Seq::empty()
+    } else {
+        seq![read_number(s)->0]
+    };
+    seq![Value::Str(s)] + ip + truth + number
+}
+
+/// What a match of a column of such a type says.
+pub(super) open spec fn either_said(w: World, id: Text, v: Value, s: Text, phrase: bool) -> Truth {
+    if second(w.env, id) {
+        as_known(worded(w.env, w.module.tokenizers, v, s, phrase))
+    } else {
+        meaning::said(
+            one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, v, match_readings(s))
+                || moment_met(w.env, w.module.tokenizers, v, s),
+        )
+    }
+}
+
+/// A match that is either of the two, where the text is no date.
+pub(super) open spec fn either_made(
+    r: Predicate,
+    id: Text,
+    of: Term,
+    query: Val,
+    s: Text,
+    phrase: bool,
+) -> bool {
+    forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of, at, v), stays_truth(w, r, at, either_said(w, id, v, s, phrase))]
+        admits(w.module, w.env) && stays_worth(w, of, at, v) && stays_worth(
+            w,
+            query.term,
+            at,
+            Value::Str(s),
+        ) && plainly(query.term.formal()) && read_as_meant(s) && meaning::dated(s) is None
+            ==> stays_truth(w, r, at, either_said(w, id, v, s, phrase))
+}
+
+/// What the lowering makes of a match of a text and a column of such a type.
+pub(super) open spec fn direct_made(
+    r: Predicate,
+    of: Val,
+    query: Val,
+    s: Text,
+    phrase: bool,
+) -> bool {
+    ||| box_made(r, of, query, phrase)
+    ||| !network_text(s) && instant_in(s) is None && either_made(
+        r,
+        mapping_of(of),
+        of.term,
+        query,
+        s,
+        phrase,
+    )
+}
+
+/// The terms of the readings of a text, without the boolean where it is no word of one in
+/// a match, and with the number, are worth [`match_readings`].
+#[verifier::spinoff_prover]
+proof fn lemma_match_readings(
+    w: World,
+    at: Scope,
+    s: Text,
+    read: Seq<Term>,
+    kept: Seq<Term>,
+    written: Option<Constant>,
+    given: Seq<Term>,
+)
+    requires
+        read_as_meant(s),
+        meaning::dated(s) is None,
+        read.len() == readings_of(s).len(),
+        forall|k: int|
+            0 <= k < read.len() ==> stays_worth(w, #[trigger] read[k], at, readings_of(s)[k]),
+        kept == if boolean_word(fold(Case::Ascii, s)) && !(s == "true"@ || s == "false"@) {
+            read.drop_last()
+        } else {
+            read
+        },
+        written is None ==> read_number(s) is None && given == kept,
+        written matches Some(c) ==> value_in(c) is Some && read_number(s) == value_in(c)
+            && given.len() == kept.len() + 1 && given.drop_last() == kept && stays_worth(
+            w,
+            given.last(),
+            at,
+            value_in(c)->0,
+        ),
+    ensures
+        given.len() == match_readings(s).len(),
+        forall|k: int|
+            0 <= k < given.len() ==> stays_worth(w, #[trigger] given[k], at, match_readings(s)[k]),
+        forall|k: int|
+            0 <= k < match_readings(s).len() ==> !((#[trigger] match_readings(s)[k]) is List),
+{
+    lemma_fold_words();
+    let (ip, truth) = (
+        match meaning::addressed(s) {
+            Some(address) => seq![address],
+            None => Seq::<Value>::empty(),
+        },
+        if boolean_word(fold(Case::Ascii, s)) {
+            seq![Value::Bool(fold(Case::Ascii, s) == "true"@)]
+        } else {
+            Seq::<Value>::empty()
+        },
+    );
+    assert(readings_of(s) =~= seq![Value::Str(s)] + ip + truth);
+    let all = match_readings(s);
+    assert forall|k: int|
+        #![trigger all[k]]
+        #![trigger kept[k]]
+        #![trigger read[k]]
+        0 <= k < kept.len() implies all[k] == readings_of(s)[k] && kept[k] == read[k] by {}
+    assert forall|k: int| 0 <= k < given.len() implies stays_worth(
+        w,
+        #[trigger] given[k],
+        at,
+        all[k],
+    ) by {
+        if k < kept.len() {
+            assert(given[k] == kept[k]);
+            assert(stays_worth(w, read[k], at, readings_of(s)[k]));
+        } else {
+            assert(given[k] == given.last());
+            assert(all[k] == read_number(s)->0);
+        }
+    }
+    assert forall|k: int| 0 <= k < all.len() implies !((#[trigger] all[k]) is List) by {
+        if k == 0 {
+        } else if k < 1 + ip.len() {
+            assert(all[k] == ip[0]);
+        } else if k < all.len() - 1 || read_number(s) is None {
+            assert(all[k] is Bool);
+        } else {
+            assert(all[k] == read_number(s)->0 || all[k] is Bool);
+        }
+    }
+}
+
+/// Lower-casing `true` and `false` leaves them as they are.
+#[verifier::spinoff_prover]
+proof fn lemma_fold_words()
+    ensures
+        fold(Case::Ascii, "false"@) == "false"@,
+        fold(Case::Ascii, "true"@) == "true"@,
+        "true"@ != "false"@,
+{
+    reveal_strlit("false");
+    reveal_strlit("true");
+    assert(fold(Case::Ascii, "false"@) =~= "false"@);
+    assert(fold(Case::Ascii, "true"@) =~= "true"@);
+    assert("true"@.len() != "false"@.len());
+}
+
+/// Either of two known truths.
+proof fn lemma_any_two(a: bool, b: bool)
+    ensures
+        any(seq![meaning::said(a), meaning::said(b)]) == meaning::said(a || b),
+{
+    let ts = seq![meaning::said(a), meaning::said(b)];
+    assert(ts[0] == meaning::said(a) && ts[1] == meaning::said(b));
+}
+
+/// The two that `either` makes, opened by what the mapping says.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_either(
+    r: Predicate,
+    why: Unknown,
+    usual: Predicate,
+    timed: Option<Predicate>,
+    equal: Predicate,
+    words: Predicate,
+    of: Val,
+    query: Val,
+    s: Text,
+    phrase: bool,
+    read: Seq<Term>,
+    kept: Seq<Term>,
+    written: Option<Constant>,
+    given: Seq<Term>,
+)
+    requires
+        text_of(query) == Some(s),
+        why.name() == super::expr::open_name("mapping"@, column_in(of.term)),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(o) && opens(
+                o,
+                why,
+                equal.formal(),
+                words.formal(),
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(usual.formal(), p) ==> (p matches means::Predicate::Settle(t) && tests(
+                *t,
+                of.term,
+                Op::Eq(None),
+                given,
+            )),
+        match timed {
+            None => moment_of(s) is None && equal == usual,
+            Some(other) => moment_made(other, of.term, s) && forall|p: means::Predicate| #[trigger]
+                says(equal.formal(), p) ==> (p matches means::Predicate::Any(ps)
+                    && crate::made::each_says(seq![usual, other], ps)),
+        },
+        forall|w: World, at: Scope, v: Value|
+            admits(w.module, w.env) && #[trigger] worth(w, of.term, at, v) ==> may_be(
+                w,
+                words,
+                at,
+                only(as_known(worded(w.env, w.module.tokenizers, v, s, phrase))),
+            ),
+        forall|w: World, at: Scope, t: Text|
+            #![trigger stays_worth(w, query.term, at, Value::Str(t))]
+            text_of(query) == Some(t) && stays_worth(w, query.term, at, Value::Str(t)) && plainly(
+                query.term.formal(),
+            ) && read_as_meant(t) ==> read.len() == readings_of(t).len() && forall|k: int|
+                0 <= k < read.len() ==> plainly((#[trigger] read[k]).formal()) && stays_worth(
+                    w,
+                    read[k],
+                    at,
+                    readings_of(t)[k],
+                ),
+        read.len() > 0 ==> kept == if boolean_word(fold(Case::Ascii, s)) && !(s == "true"@ || s
+            == "false"@) {
+            read.drop_last()
+        } else {
+            read
+        },
+        written is None ==> read_number(s) is None && given == kept,
+        written matches Some(c) ==> value_in(c) is Some && read_number(s) == value_in(c)
+            && given.len() == kept.len() + 1 && given.drop_last() == kept && (forall|x: means::Term|
+         #[trigger]
+            says_term(given.last().formal(), x) ==> (x matches means::Term::Const(v)
+                && constant_says(c.says(), v))),
+    ensures
+        either_made(r, mapping_of(of), of.term, query, s, phrase),
+{
+    hide(readings_of);
+    hide(match_readings);
+    hide(worded);
+    hide(one_meets);
+    let id = mapping_of(of);
+    assert(why.name() =~= id) by {
+        reveal_strlit("esql");
+        reveal_strlit("mapping");
+        reveal_strlit("esql:mapping");
+        reveal_strlit("esql:mapping:");
+    }
+    assert forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of.term, at, v), stays_truth(w, r, at, either_said(w, id, v, s, phrase))]
+        admits(w.module, w.env) && stays_worth(w, of.term, at, v) && stays_worth(
+            w,
+            query.term,
+            at,
+            Value::Str(s),
+        ) && plainly(query.term.formal()) && read_as_meant(s) && meaning::dated(
+            s,
+        ) is None implies stays_truth(w, r, at, either_said(w, id, v, s, phrase)) by {
+        let vs = match_readings(s);
+        if let Some(c) = written {
+            lemma_read_constant(w, c, given.last(), at);
+        }
+        assert(read.len() > 0) by {
+            reveal(readings_of);
+        }
+        lemma_match_readings(w, at, s, read, kept, written, given);
+        lemma_any_says(w, usual, of.term, Op::Eq(None), means::Op::Eq, given, at, v, vs);
+        let met = one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, v, vs);
+        let time = moment_met(w.env, w.module.tokenizers, v, s);
+        let t = meaning::said(met || time);
+        if let Some(other) = timed {
+            let ts = seq![meaning::said(met), meaning::said(time)];
+            assert(moment_truth(w, v, s) == meaning::said(time));
+            assert(stays_truth(w, other, at, moment_truth(w, v, s)));
+            lemma_stays_any(w, equal, seq![usual, other], at, ts);
+            lemma_any_two(met, time);
+        }
+        let u = as_known(worded(w.env, w.module.tokenizers, v, s, phrase));
+        assert(stays_truth(w, words, at, u)) by {
+            assert forall|here: Scope| #[trigger] elsewhere(here, at) implies may_be(
+                w,
+                words,
+                here,
+                only(u),
+            ) by {
+                assert(worth(w, of.term, here, v));
+            }
+        }
+        lemma_stays_open(w, r, why, equal, words, at, t, u);
+    }
+}
+
+/// What is no time is neither a time nor after one.
+#[verifier::spinoff_prover]
+proof fn lemma_beside_time(e: Env, own: Map<Text, Text>, item: Value, at: int)
+    requires
+        !(item is List),
+        !(item is Time),
+    ensures
+        !(compare(e, own, plain(means::Op::Eq, Case::Exact), item, Value::Time(at)) is True),
+        !(compare(e, own, plain(means::Op::Ge, Case::Exact), item, Value::Time(at)) is True),
+{
+}
+
+/// What is no time is of no millisecond.
+proof fn lemma_no_moment(e: Env, own: Map<Text, Text>, item: Value, s: Text)
+    requires
+        !(item is List),
+        !(item is Time),
+    ensures
+        !moment_met(e, own, item, s),
+{
+    hide(compare);
+    hide(moment_of);
+    if let Some((from, at)) = moment_of(s) {
+        lemma_beside_time(e, own, item, from);
+        if let Some(at) = at {
+            lemma_beside_time(e, own, item, at);
+        }
+    }
+    lemma_scalar(e, own, item, 0);
+}
+
+/// A list has a time of a millisecond where one of its values is one.
+#[verifier::spinoff_prover]
+proof fn lemma_moment_listed(e: Env, own: Map<Text, Text>, raw: Value, s: Text)
+    requires
+        flat(raw),
+    ensures
+        moment_met(e, own, one(raw), s) == exists|i: int|
+            0 <= i < listed(raw).len() && moment_met(e, own, #[trigger] listed(raw)[i], s),
+{
+    hide(compare);
+    hide(moment_of);
+    lemma_listed_one(raw);
+    let items = listed(raw);
+    assert(listed(one(one(raw))) == items);
+    if moment_met(e, own, one(raw), s) {
+        match moment_of(s) {
+            Some((from, None)) => {
+                let is = within(
+                    e,
+                    own,
+                    from,
+                    if from + 1_000_000 > i64::MAX {
+                        i64::MAX as int
+                    } else {
+                        from + 1_000_000
+                    },
+                );
+                let i = choose|i: int|
+                    0 <= i < listed(one(raw)).len() && is(#[trigger] listed(one(raw))[i]);
+                assert(is(items[i]));
+                lemma_scalar(e, own, items[i], from);
+                assert(listed(items[i])[0] == items[i]);
+                assert(moment_met(e, own, items[i], s));
+            },
+            Some((from, Some(at))) => {
+                let vs = seq![Value::Time(from), Value::Time(at)];
+                let p = plain(means::Op::Eq, Case::Exact);
+                let (i, j) = choose|i: int, j: int|
+                    0 <= i < items.len() && 0 <= j < vs.len() && #[trigger] compare(
+                        e,
+                        own,
+                        p,
+                        items[i],
+                        vs[j],
+                    ) is True;
+                lemma_scalar(e, own, items[i], vs[j]->Time_0);
+                assert(listed(one(items[i]))[0] == items[i]);
+                assert(compare(e, own, p, listed(one(items[i]))[0], vs[j]) is True);
+                assert(moment_met(e, own, items[i], s));
+            },
+            None => {},
+        }
+    }
+    if exists|i: int| 0 <= i < items.len() && moment_met(e, own, #[trigger] items[i], s) {
+        let i = choose|i: int| 0 <= i < items.len() && moment_met(e, own, #[trigger] items[i], s);
+        let x = items[i];
+        lemma_scalar(e, own, x, 0);
+        assert(listed(x).len() > 0 ==> listed(x)[0] == x);
+        match moment_of(s) {
+            Some((from, None)) => {
+                let is = within(
+                    e,
+                    own,
+                    from,
+                    if from + 1_000_000 > i64::MAX {
+                        i64::MAX as int
+                    } else {
+                        from + 1_000_000
+                    },
+                );
+                assert(is(x));
+                assert(is(listed(one(raw))[i]));
+            },
+            Some((from, Some(at))) => {
+                let vs = seq![Value::Time(from), Value::Time(at)];
+                let p = plain(means::Op::Eq, Case::Exact);
+                let (k, j) = choose|k: int, j: int|
+                    0 <= k < listed(one(x)).len() && 0 <= j < vs.len() && #[trigger] compare(
+                        e,
+                        own,
+                        p,
+                        listed(one(x))[k],
+                        vs[j],
+                    ) is True;
+                assert(compare(e, own, p, listed(one(one(raw)))[i], vs[j]) is True);
+            },
+            None => {},
+        }
+    }
+}
+
+/// A value that is no list is all of its values, and one that is missing beside a time is
+/// neither it nor after it.
+proof fn lemma_scalar(e: Env, own: Map<Text, Text>, x: Value, at: int)
+    ensures
+        !(x is List) ==> one(x) == x,
+        !(x is List) && !(x is Missing) ==> listed(x) == seq![x],
+        x is Missing ==> !(compare(
+            e,
+            own,
+            plain(means::Op::Eq, Case::Exact),
+            x,
+            Value::Time(at),
+        ) is True) && !(compare(
+            e,
+            own,
+            plain(means::Op::Ge, Case::Exact),
+            x,
+            Value::Time(at),
+        ) is True),
+{
+}
+
+/// A number is an `int` or a `real`.
+proof fn lemma_number_kind(s: Text)
+    ensures
+        read_number(s) matches Some(v) ==> v is Int || v is Real,
+{
+}
+
+/// One value of a column is what the text is asked as exactly where it has the key of one
+/// of the readings.
+#[verifier::spinoff_prover]
+proof fn lemma_direct_item(q: Asked, raw: Value, i: int, s: Text)
+    requires
+        0 <= i < listed(raw).len(),
+        !(listed(raw)[i] is Missing),
+        !(listed(raw)[i] is List),
+        agrees_direct(q, raw, s),
+        meaning::dated(s) is None,
+        !network_text(s),
+    ensures
+        meaning::equals_one(q, listed(raw)[i], Value::Str(s)) == ((exists|j: int|
+            0 <= j < match_readings(s).len() && #[trigger] compare(
+                q.env,
+                q.own,
+                plain(means::Op::Eq, Case::Exact),
+                listed(raw)[i],
+                match_readings(s)[j],
+            ) is True) || moment_met(q.env, q.own, listed(raw)[i], s)),
+{
+    hide(opentide_semantics::address::read_network);
+    hide(read_number);
+    hide(read_as_meant);
+    hide(moment_met);
+    let item = listed(raw)[i];
+    if !(item is Time) {
+        lemma_no_moment(q.env, q.own, item, s);
+    }
+    lemma_number_kind(s);
+    let vs = match_readings(s);
+    let p = plain(means::Op::Eq, Case::Exact);
+    let ip = match meaning::addressed(s) {
+        Some(address) => seq![address],
+        None => Seq::<Value>::empty(),
+    };
+    let exact = s == "true"@ || s == "false"@;
+    let met = exists|j: int|
+        0 <= j < vs.len() && #[trigger] compare(q.env, q.own, p, item, vs[j]) is True;
+    assert(vs[0] == Value::Str(s));
+    assert(meaning::addressed(s) is Some ==> vs[1] == ip[0]);
+    assert(exact ==> vs[1 + ip.len() as int] == Value::Bool(s == "true"@));
+    assert(read_number(s) is Some ==> vs[vs.len() - 1] == read_number(s)->0);
+    assert(read_number(s) is Some ==> read_number(s)->0 is Int || read_number(s)->0 is Real);
+    // Which reading has the kind of the value.
+    assert forall|j: int| 0 <= j < vs.len() implies {
+        ||| j == 0
+        ||| j == 1 && meaning::addressed(s) is Some && vs[j] is Ip
+        ||| exact && vs[j] == Value::Bool(s == "true"@)
+        ||| read_number(s) is Some && j == vs.len() - 1
+    } by {}
+    match item {
+        Value::Ip(..) => {
+            assert(met == (meaning::addressed(s) is Some && compare(
+                q.env,
+                q.own,
+                p,
+                item,
+                vs[1],
+            ) is True));
+            if let Some(n) = meaning::addressed(s) {
+                lemma_address_item(q, item, s, n);
+            } else {
+                assert(!(in_network(item, Value::Str(s)) is True));
+            }
+        },
+        Value::Time(_) => {
+            assert(!met);
+        },
+        Value::Bool(_) => {
+            assert(met == (exact && compare(
+                q.env,
+                q.own,
+                p,
+                item,
+                Value::Bool(s == "true"@),
+            ) is True)) by {
+                if exact {
+                    assert(vs[1 + ip.len() as int] == Value::Bool(s == "true"@));
+                }
+            }
+        },
+        Value::Int(_) | Value::Real(_) => {
+            assert(met == (read_number(s) is Some && compare(
+                q.env,
+                q.own,
+                p,
+                item,
+                read_number(s)->0,
+            ) is True)) by {
+                if read_number(s) is Some {
+                    assert(vs[vs.len() - 1] == read_number(s)->0);
+                }
+            }
+        },
+        _ => {
+            assert(met == (compare(q.env, q.own, p, item, vs[0]) is True));
+        },
+    }
+}
+
+/// A match of a text beside a column whose type only the mapping says, where that says it
+/// is no text, is the usual test of the readings.
+#[verifier::spinoff_prover]
+proof fn lemma_found_direct(q: Asked, raw: Value, id: Text, s: Text, phrase: bool)
+    requires
+        flat(raw),
+        !second(q.env, id),
+        agrees_direct(q, raw, s),
+        meaning::dated(s) is None,
+        !network_text(s),
+    ensures
+        meaning::found(q, raw, Ty::Unknown, id, Value::Str(s), phrase) == (one_meets(
+            q.env,
+            q.own,
+            means::Op::Eq,
+            Case::Exact,
+            one(raw),
+            match_readings(s),
+        ) || moment_met(q.env, q.own, one(raw), s)),
+{
+    hide(moment_met);
+    hide(compare);
+    hide(meaning::equals_one);
+    hide(match_readings);
+    hide(agrees_direct);
+    lemma_moment_listed(q.env, q.own, raw, s);
+    lemma_listed_one(raw);
+    let items = listed(raw);
+    let vs = match_readings(s);
+    let a = Value::Str(s);
+    let p = plain(means::Op::Eq, Case::Exact);
+    let found = meaning::found(q, raw, Ty::Unknown, id, a, phrase);
+    let met = one_meets(q.env, q.own, means::Op::Eq, Case::Exact, one(raw), vs);
+    assert(listed(one(one(raw))) == items);
+    if found {
+        let i = choose|i: int|
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing) && meaning::equals_one(
+                q,
+                items[i],
+                a,
+            );
+        lemma_direct_item(q, raw, i, s);
+        if !moment_met(q.env, q.own, items[i], s) {
+            let j = choose|j: int|
+                0 <= j < vs.len() && #[trigger] compare(q.env, q.own, p, items[i], vs[j]) is True;
+            assert(compare(q.env, q.own, p, listed(one(one(raw)))[i], vs[j]) is True);
+            assert(met);
+        }
+    }
+    if moment_met(q.env, q.own, one(raw), s) {
+        let i = choose|i: int|
+            0 <= i < items.len() && moment_met(q.env, q.own, #[trigger] items[i], s);
+        assert(!(items[i] is Missing)) by {
+            reveal(moment_met);
+            reveal(compare);
+        }
+        lemma_direct_item(q, raw, i, s);
+        assert(found);
+    }
+    if met {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(one(raw))).len() && 0 <= j < vs.len() && #[trigger] compare(
+                q.env,
+                q.own,
+                p,
+                listed(one(one(raw)))[i],
+                vs[j],
+            ) is True;
+        assert(!(items[i] is Missing)) by {
+            reveal(compare);
+        }
+        lemma_direct_item(q, raw, i, s);
+        assert(meaning::equals_one(q, items[i], a));
+        assert(found);
+    }
+}
+
+/// What the two tests say of such a column is what the meaning does.
+#[verifier::spinoff_prover]
+proof fn lemma_unknown_said(q: Asked, w: World, field: Expr, query: Expr, s: Text, phrase: bool)
+    requires
+        q.env == w.env,
+        q.own == w.module.tokenizers,
+        meaning::type_of(q.cols, field) is Unknown,
+        meaning::value(q, field) == one(raw_of(q, field)),
+        meaning::value(q, query) == Value::Str(s),
+        agrees_matched(q, field, query, phrase),
+        meaning::dated(s) is None,
+        !network_text(s),
+    ensures
+        either_said(w, meaning::mapping_id(q, field), meaning::value(q, field), s, phrase)
+            == meaning::said(meaning::matched(q, field, meaning::value(q, query), phrase)),
+{
+    hide(meaning::found);
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(meaning::mapping_id);
+    hide(match_box);
+    hide(raw_of);
+    hide(one_meets);
+    hide(moment_met);
+    hide(match_readings);
+    hide(worded);
+    hide(agrees_direct);
+    let id = meaning::mapping_id(q, field);
+    lemma_matched_found(q, field, Value::Str(s), phrase);
+    let v = meaning::value(q, field);
+    let found = meaning::found(q, raw_of(q, field), Ty::Unknown, id, Value::Str(s), phrase);
+    assert(meaning::type_of(q.cols, field) == Ty::Unknown);
+    if second(q.env, id) {
+        assert(worded(w.env, w.module.tokenizers, v, s, phrase) == found);
+        assert(as_known(found) == meaning::said(found));
+    } else {
+        assert(v == one(raw_of(q, field)));
+        lemma_found_direct(q, raw_of(q, field), id, s, phrase);
+    }
+}
+
+/// A match of a text beside a column whose type only the mapping says.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_branch_unknown(
     l: Lower<'_>,
     l2: Lower<'_>,
     r: Predicate,
@@ -817,16 +1734,30 @@ pub(super) proof fn lemma_branch_left(
     query: Expr,
     stands: Stands,
     phrase: bool,
+    text: Text,
 )
     requires
         gives_expr(l, of, field, stands),
         keeps(l, l2),
         gives_expr(l2, av, query, stands),
-        read_as_type(of.ty),
-        text_of(av) is Some,
+        of.ty is Unknown,
+        text_of(av) == Some(text),
+        field.says matches Says::Name(Some(_)) ==> direct_made(r, of, av, text, phrase),
     ensures
         truth_matched(l, r, field, query, phrase, stands),
 {
+    hide(one_meets);
+    hide(either_said);
+    hide(moment_met);
+    hide(moment_of);
+    hide(match_readings);
+    hide(worded);
+    hide(one_meets);
+    hide(agrees_direct);
+    if box_made(r, of, av, phrase) {
+        lemma_branch_box(l, l2, r, of, av, field, query, stands, phrase);
+        return;
+    }
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
             q,
@@ -845,9 +1776,20 @@ pub(super) proof fn lemma_branch_left(
     ) by {
         lemma_context(l, l2, of, av, field, query, stands, phrase, q, w, at);
         lemma_text_value(q, query);
-        assert(meaning::text_literal(query) is Some);
-        assert(meaning::value(q, query) is Str);
-        assert(false);
+        let a = meaning::value(q, query);
+        let v = meaning::value(q, field);
+        let id = meaning::mapping_id(q, field);
+        let raw = raw_of(q, field);
+        assert(a == Value::Str(text));
+        assert(super::fits::shaped(cols_of(l.env), of, field)) by {
+            assert(typed(q.cols, field));
+        }
+        assert(mapping_of(of) == id);
+        assert(read_as_meant(text) && meaning::dated(text) is None) by {
+            reveal(agrees_direct);
+        }
+        assert(stays_truth(w, r, at, either_said(w, id, v, text, phrase)));
+        lemma_unknown_said(q, w, field, query, text, phrase);
     }
 }
 

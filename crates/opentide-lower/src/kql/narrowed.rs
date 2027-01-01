@@ -24,7 +24,7 @@ use super::frame::known;
 use super::meaning::tables::named::same_but_nulls;
 use super::meaning::tables::rows::{exactly, has_column, names_of, only_columns, then};
 use super::meaning::tables::{
-    by_pattern, dropped, fewer, is_left, kept_alone, listed_names, names_among,
+    by_pattern, dropped, fewer, is_left, kept_alone, listed_names, moved, names_among, takes_name,
 };
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::projected::{has_text, lemma_held};
@@ -121,7 +121,7 @@ pub(in crate::kql) proof fn lemma_all_listed(names: Seq<String>, of: Seq<Column>
             let i = choose|i: int|
                 0 <= i < of.len() && match #[trigger] of[i] {
                     Column::Named(n) => n@ == c,
-                    Column::Like(p) => opentide_semantics::nodes::fits_name(p@, c),
+                    Column::Like(p) => takes_name(p@, c),
                 };
             assert(!(of[i] is Like));
             assert(has_text(names, c));
@@ -257,7 +257,7 @@ proof fn lemma_listed_names(of: Seq<Column>, name: Text)
         let i = choose|i: int|
             0 <= i < of.len() && match #[trigger] of[i] {
                 Column::Named(n) => n@ == name,
-                Column::Like(p) => opentide_semantics::nodes::fits_name(p@, name),
+                Column::Like(p) => takes_name(p@, name),
             };
         assert(!(of[i] is Like));
         assert(names[i] == name);
@@ -277,7 +277,7 @@ proof fn lemma_covered_name(t: Tabled, of: Seq<Column>, keep: bool, name: Text)
     let i = choose|i: int|
         0 <= i < of.len() && match #[trigger] of[i] {
             Column::Named(n) => n@ == name,
-            Column::Like(p) => opentide_semantics::nodes::fits_name(p@, name),
+            Column::Like(p) => takes_name(p@, name),
         };
     assert(!(of[i] is Like));
 }
@@ -571,21 +571,11 @@ proof fn lemma_rest_fits(q: Asked, t: Tabled, row: Record, of: Seq<Column>, keep
         as_map(made)[kept_as(u.stored, name)],
     ) is Missing) by {
         lemma_found_left(t.columns, of, keep, name);
-        let c = doubled(name);
-        assert(kept_as(t.stored, name) == c);
+        assert(kept_as(t.stored, name) == name);
         assert(found(t.columns, name) == Some(Type::Str));
-        assert(as_map(row).contains_key(c) && !(one(as_map(row)[c]) is Missing));
-        if c != name {
-            assert(doubled(c) != c);
-            if names_among(of, name) {
-                lemma_covered_name(t, of, keep, name);
-            }
-            if names_among(of, c) {
-                lemma_covered_name(t, of, keep, c);
-            }
-        }
-        assert(as_map(made).contains_key(c));
-        assert(as_map(made)[c] == as_map(row)[c]);
+        assert(as_map(row).contains_key(name) && !(one(as_map(row)[name]) is Missing));
+        assert(as_map(made).contains_key(name));
+        assert(as_map(made)[name] == as_map(row)[name]);
     }
 }
 
@@ -841,6 +831,151 @@ pub(in crate::kql) proof fn lemma_narrowed(
         assert(at_work(k, to, q, u));
         if stands(k, from, q, t) {
             lemma_narrowed_plan(q, t, of, keep, k.s.named(), from, to);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the order of the columns
+/// Whether each is a name of a column: the lowering puts those in the order of a
+/// `project-reorder` as the meaning does.
+pub(in crate::kql) open spec fn are_there(columns: Seq<(Text, Type)>, of: Seq<Column>) -> bool {
+    forall|i: int|
+        0 <= i < of.len() ==> ((#[trigger] of[i]) matches Column::Named(n) && found(
+            columns,
+            n@,
+        ) is Some)
+}
+
+/// One name alone.
+pub(in crate::kql) proof fn lemma_one_named(of: Column, name: Text)
+    ensures
+        names_among(seq![of], name) == match of {
+            Column::Named(n) => n@ == name,
+            Column::Like(p) => takes_name(p@, name),
+        },
+{
+    assert(seq![of][0] == of);
+}
+
+/// The type of a column among some and others after them.
+proof fn lemma_found_after(a: Seq<(Text, Type)>, b: Seq<(Text, Type)>, name: Text)
+    ensures
+        found(a + b, name) == match found(a, name) {
+            Some(ty) => Some(ty),
+            None => found(b, name),
+        },
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert((a + b)[0] == a[0]);
+        assert((a + b).drop_first() =~= a.drop_first() + b);
+        lemma_found_after(a.drop_first(), b, name);
+    } else {
+        assert(a + b =~= b);
+    }
+}
+
+/// A name has the type it had, whatever the order of the columns.
+pub(in crate::kql) proof fn lemma_found_moved(
+    columns: Seq<(Text, Type)>,
+    of: Seq<Column>,
+    name: Text,
+)
+    ensures
+        found(moved(columns, of), name) == found(columns, name),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let first = seq![of[0]];
+        let (come, stay) = (
+            columns.filter(is_left(first, true)),
+            columns.filter(is_left(first, false)),
+        );
+        lemma_found_left(columns, first, true, name);
+        lemma_found_left(columns, first, false, name);
+        lemma_found_moved(stay, of.drop_first(), name);
+        lemma_found_after(come, moved(stay, of.drop_first()), name);
+    }
+}
+
+/// The rows are what they were: a plan says nothing of the order of the columns.
+pub(in crate::kql) proof fn lemma_reordered(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Column>,
+    s: Stage,
+)
+    requires
+        s.is matches Does::Reorder(columns, _) && columns@ == of,
+        to == (Table { columns: to.columns, ..from }),
+        known(to.columns@) == moved(known(from.columns@), of),
+        super::frame::goes_on(k, after),
+    ensures
+        walks_stage(k, from, after, to, s),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && super::staged::covers_stage(
+            q,
+            t,
+            s,
+        ) implies carries(k, from, after, to, q, t, after_stage(q, t, s)) by {
+        let u = Tabled { columns: moved(t.columns, of), ..t };
+        assert(!by_pattern(of));
+        assert(after_stage(q, t, s) == u);
+        super::sourced::lemma_knows_on(k, after, q);
+        assert(at_work(after, to, q, u));
+        if stands(k, from, q, t) {
+            lemma_found_everywhere(q, t, u, from.plan.formal(), after.s.named(), of);
+        }
+    }
+}
+
+/// What a plan gives of a table is so of one whose columns are in another order.
+proof fn lemma_found_everywhere(
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    of: Seq<Column>,
+)
+    requires
+        u == (Tabled { columns: moved(t.columns, of), ..t }),
+        gives(j, named, q, t),
+    ensures
+        gives(j, named, q, u),
+{
+    reveal(gives);
+    assert forall|name: Text| #[trigger] found(u.columns, name) == found(t.columns, name) by {
+        lemma_found_moved(t.columns, of, name);
+    }
+    assert forall|row: Record| #[trigger] fits_row(q, t, row) implies fits_row(q, u, row) by {
+        assert forall|name: Text| #[trigger]
+            found(u.columns, name) == Some(Type::Str) && q.names.contains(name) implies as_map(
+            row,
+        ).contains_key(kept_as(u.stored, name)) && !(one(
+            as_map(row)[kept_as(u.stored, name)],
+        ) is Missing) by {
+            assert(found(t.columns, name) == Some(Type::Str));
+        }
+    }
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        q,
+        u,
+        w,
+        p,
+        at,
+    ) by {
+        assert(gives_so(q, t, w, p, at));
+        if let Ok(rows) = table(w, p, at) {
+            let all = bare_rows(rows);
+            assert forall|i: int| 0 <= i < all.len() implies fits_row(q, u, #[trigger] all[i]) by {
+                assert(fits_row(q, t, all[i]));
+            }
         }
     }
 }

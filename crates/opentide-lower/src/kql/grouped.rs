@@ -39,7 +39,9 @@ use super::meaning::tables::rows::{any_order, in_any_order, then};
 use super::meaning::tables::shapes::{shape_of, shape_step};
 use super::meaning::tables::step;
 use super::meaning::values::asks;
-use super::meaning::{self, Asked, Tabled, found, kept_as, own_function, test, type_of, value};
+use super::meaning::{
+    self, Asked, Tabled, found, kept_as, own_function, shown, test, type_of, value,
+};
 use super::projected::lemma_apart;
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
@@ -184,9 +186,9 @@ pub(in crate::kql) open spec fn name_with(c: Call, of: Text) -> Text {
             "any_arg0"@
         }
     } else if c.name@ == "percentile"@ && c.args@.len() == 2 {
-        "percentile_"@ + of + "_"@ + percent_name(c, 1)
+        "percentile_"@ + shown(of) + "_"@ + percent_name(c, 1)
     } else {
-        result_prefix(c.name@) + of
+        result_prefix(c.name@) + shown(of)
     }
 }
 

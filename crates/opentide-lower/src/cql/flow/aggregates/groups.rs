@@ -140,7 +140,7 @@ pub open spec fn group_row(fields: Seq<Text>, values: Seq<Value>, count: int, ro
 
 // ---- Rows
 /// A name that a record has once is where it stands.
-proof fn lemma_apart_at(r: Record, c: Text)
+pub(super) proof fn lemma_apart_at(r: Record, c: Text)
     requires
         forall|i: int, j: int| 0 <= i < j < r.len() ==> (#[trigger] r[i]).0 != (#[trigger] r[j]).0,
     ensures
@@ -1286,7 +1286,7 @@ pub(super) proof fn lemma_keys_held(
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_meant_grouping(
+pub(super) proof fn lemma_meant_grouping(
     g: Ground,
     s: Shape,
     fields: Seq<Text>,

@@ -587,6 +587,10 @@ impl<'a> Kql<'a> {
                     );
                     proof! { from = read; }
                     if gathers {
+                        // Its elements are read as one value each.
+                        if ty.is_loose() {
+                            more.top.push(name.clone());
+                        }
                         more.lists.push(name.clone());
                     }
                     let place = (self.s.place(asks.call.at), self.s.via());
@@ -658,7 +662,7 @@ impl<'a> Kql<'a> {
             let ghost typed = columns@;
             let ghost told = each_of@.map_values(|a: Aggregate| a.formal());
         }
-        let More { set, lists } = more;
+        let More { set, lists, top } = more;
         let dir = if greatest { Dir::Desc } else { Dir::Asc };
         proof_decl! {
             let ghost each_key = per@;
@@ -736,7 +740,7 @@ impl<'a> Kql<'a> {
             decreases lists@.len() - i,
         ))]
         while i < lists.len() {
-            r.copies.says(&lists[i], true);
+            r.copies.says_listed(&lists[i], &top);
             i += 1;
         }
         proof! {

@@ -24,6 +24,7 @@ use opentide_semantics::value::{
 };
 use vstd::prelude::*;
 
+use super::chained_proof::lemma_with_at;
 use super::fits::{named_type, said_single, singles_hold};
 use super::meaning::{Columns, read, stored};
 use super::sorted_proof::{
@@ -147,7 +148,97 @@ pub(super) open spec fn tidy(j: Json, h: How, cols: Columns) -> bool {
 
 /// The same of one row.
 pub(super) open spec fn tidy_row(cols: Columns, row: Record) -> bool {
-    flat_row(row) && no_other(cols, row)
+    flat_row(row) && no_other(cols, row) && unmarked(row)
+}
+
+/// Whether a row has no column under the mark of a join. A join drops its own when it is done.
+pub(super) open spec fn unmarked(row: Record) -> bool {
+    forall|c: Text| "$lookup."@.is_prefix_of(c) ==> #[trigger] value_at(row, c) is Missing
+}
+
+/// No name of a column of the query's, and none of a sort's or the event's, is under a mark.
+pub(super) proof fn lemma_unmarked_names()
+    ensures
+        forall|x: Text| !"$lookup."@.is_prefix_of(#[trigger] doubled(x)),
+        forall|s: Text| #[trigger] sort_column(s) ==> !"$lookup."@.is_prefix_of(s),
+{
+    letters!["$lookup." "$sort."];
+    let m = "$lookup."@;
+    assert forall|x: Text| !m.is_prefix_of(#[trigger] doubled(x)) by {
+        let d = doubled(x);
+        if m.is_prefix_of(d) {
+            assert(d.subrange(0, m.len() as int) == m);
+            assert(d[0] == m[0] && d[1] == m[1]);
+        }
+    }
+    assert forall|s: Text| #[trigger] sort_column(s) implies !m.is_prefix_of(s) by {
+        if m.is_prefix_of(s) {
+            assert(s.subrange(0, m.len() as int) == m);
+            assert(s.subrange(0, "$sort."@.len() as int) == "$sort."@);
+            assert(s[1] == m[1] && s[1] == "$sort."@[1]);
+        }
+    }
+}
+
+/// A row whose own columns are those of an unmarked row is unmarked.
+pub(super) proof fn lemma_own_unmarked(row: Record, made: Record)
+    requires
+        unmarked(row),
+        forall|s: Text| #[trigger] own(s) ==> value_at(made, s) == value_at(row, s),
+    ensures
+        unmarked(made),
+{
+    letters!["$lookup."];
+    let m = "$lookup."@;
+    assert forall|c: Text| m.is_prefix_of(c) implies #[trigger] value_at(made, c) is Missing by {
+        assert(c.subrange(0, m.len() as int) == m);
+        assert(c[0] == m[0] && c[1] == m[1]);
+        assert(own(c));
+    }
+}
+
+/// How a name under a mark begins.
+pub(super) proof fn lemma_mark_begins(name: Text)
+    ensures
+        "$lookup."@.is_prefix_of(name) ==> name.len() > 1 && name[0] == '$' && name[1] == 'l',
+{
+    letters!["$lookup."];
+    let m = "$lookup."@;
+    if m.is_prefix_of(name) {
+        assert(name.subrange(0, m.len() as int) == m);
+        assert(name[0] == m[0] && name[1] == m[1]);
+    }
+}
+
+/// A row with no column named under a mark is unmarked.
+pub(super) proof fn lemma_unnamed_unmarked(row: Record)
+    requires
+        forall|i: int| 0 <= i < row.len() ==> !"$lookup."@.is_prefix_of((#[trigger] row[i]).0),
+    ensures
+        unmarked(row),
+{
+    assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+        row,
+        c,
+    ) is Missing by {
+        lemma_place_named(row, c);
+    }
+}
+
+/// Setting a column that is under no mark keeps a row unmarked.
+pub(super) proof fn lemma_with_unmarked(row: Record, name: Text, v: Value)
+    requires
+        unmarked(row),
+        !"$lookup."@.is_prefix_of(name),
+    ensures
+        unmarked(opentide_semantics::value::with(row, name, v)),
+{
+    assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+        opentide_semantics::value::with(row, name, v),
+        c,
+    ) is Missing by {
+        lemma_with_at(row, name, v, c);
+    }
 }
 
 /// Whether the columns a sort put its keys in are named as it names them.
@@ -1364,6 +1455,7 @@ pub(super) proof fn lemma_drop_row(
         assert forall|s: Text| #[trigger] own(s) implies value_at(made, s) == value_at(row, s) by {
             lemma_moved_at(set, None, drop, row, s);
         }
+        lemma_own_unmarked(row, made);
         lemma_moved_at(set, None, drop, row, Seq::empty());
         assert forall|k: int| 0 <= k < by.len() implies value_at(made, (#[trigger] by[k]).0)
             == value_at(row, by[k].0) by {
@@ -1602,6 +1694,7 @@ pub(super) open spec fn kept_row(
     made: Record,
 ) -> bool {
     &&& flat_row(made)
+    &&& unmarked(made)
     &&& forall|name: Text|
         one(value_at(made, #[trigger] doubled(name))) == if matched_by(of, name) {
             one(value_at(row, stored(cols, name)))
@@ -1638,6 +1731,18 @@ pub(super) proof fn lemma_keep_made(
     let drop = no_names();
     let made = moved_row(set, keep, drop, row);
     lemma_moved_at(set, keep, drop, row, Seq::empty());
+    assert(unmarked(made)) by {
+        lemma_unmarked_names();
+        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+            made,
+            c,
+        ) is Missing by {
+            lemma_moved_at(set, keep, drop, row, c);
+            assert forall|k: int| 0 <= k < set.len() implies (#[trigger] set[k]).0 != c by {
+                assert(is_moved(cols, of, set[k]));
+            }
+        }
+    }
     assert forall|name: Text|
         one(value_at(made, #[trigger] doubled(name))) == if matched_by(of, name) {
             one(value_at(row, stored(cols, name)))

@@ -712,6 +712,15 @@ pub(in crate::kql) proof fn lemma_field_here(w: World, name: Text, at: Scope)
     reveal(term_gives);
 }
 
+/// The same of the column as the row has it.
+pub(in crate::kql) proof fn lemma_held_here(w: World, name: Text, at: Scope)
+    ensures
+        term_gives(w, means_as::Term::Held(name, None), at, column(Value::Map(at.row), name)),
+{
+    reveal(term);
+    reveal(term_gives);
+}
+
 /// The first column of a name says its type.
 pub(in crate::kql) proof fn lemma_first_type(columns: Seq<(Text, Type)>, c: int)
     requires

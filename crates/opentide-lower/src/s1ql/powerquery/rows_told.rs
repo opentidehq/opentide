@@ -508,6 +508,11 @@ proof fn lemma_own_word(what: Text, n: nat)
         == 'k'));
     assert(name[0] == what[0] && name[1] == what[1]);
     assert("$time"@[1] == 't' && "$table"@[1] == 't' && "$agg"@[1] == 'a' && "$value"@[1] == 'v');
+    reveal_strlit("$lookup");
+    assert("$lookup"@[1] == 'l');
+    if starts(name, "$lookup"@) {
+        assert(name.take("$lookup"@.len() as int)[1] == name[1]);
+    }
     if starts(name, "$table"@) {
         assert(name.take("$table"@.len() as int)[1] == name[1]);
     }
@@ -1287,7 +1292,7 @@ pub proof fn lemma_column_places(pieces: Seq<Piece>, n: nat)
         assert(b.filter(column).len() == less.len()) by {
             assert(column_names(b).len() == less.map_values(name).len());
         }
-        assert forall|j: int| 0 <= j < column_names(a).len() implies column_names(a)[j]
+        assert forall|j: int| 0 <= j < column_names(a).len() implies #[trigger] column_names(a)[j]
             == places.map_values(name)[j] by {
             if j < less.len() {
                 assert(column_names(b)[j] == less.map_values(name)[j]);

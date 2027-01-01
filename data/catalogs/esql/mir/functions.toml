@@ -976,9 +976,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["weighted_avg"]
 gives = "double"
-code = "The sum of value times weight, by the sum of all weights."
+code = "The sum of value times weight, by the sum of all weights. AVG where the weight is a constant that the engine folds first."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/weighted_avg and Elasticsearch 9.5.6: a row whose value is a list still adds its weight"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/weighted_avg and Elasticsearch 9.5.6: a row whose value is a list still adds its weight; a constant weight (`2`, `1 + 1`, `ABS(2)`) gives AVG, but not one with TO_INTEGER, TO_LONG, TO_IP or CLAMP in it, which it computes row by row"
 
 [[row]]
 of = "function"
