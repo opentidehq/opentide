@@ -85,9 +85,9 @@ use super::own::zero_value;
 use super::paired::{Link, spine};
 use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
-use super::parts::{children, lemma_child_below, pointed};
-#[cfg(verus_keep_ghost)]
 use super::parts::preorder;
+#[cfg(verus_keep_ghost)]
+use super::parts::{children, lemma_child_below, pointed};
 use super::query::{
     Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
