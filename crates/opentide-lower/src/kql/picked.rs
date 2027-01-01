@@ -24,6 +24,7 @@ use super::tree::{Argument, Expr, Gives, Item, Says, Stage};
 use super::types::Type;
 use crate::esql::value::doubled;
 
+pub(in crate::kql) mod beside;
 mod columns;
 mod rows;
 mod told;
