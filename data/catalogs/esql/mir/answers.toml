@@ -182,9 +182,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/fo
 [[row]]
 of = "command"
 names = ["grok"]
-code = "A `capture` for each name, where every pattern it uses is a plain one (DATA, GREEDYDATA, NOTSPACE, SPACE, WORD, INT, NUMBER, BASE10NUM, POSINT, NONNEGINT, USERNAME, USER) or a regular expression of its own. `:int` has 32 bits, and `:float` is a box, because it has 32 too. Else a box that answers row by row and sets the names."
+code = "A `capture` for each name, where every pattern it uses is a plain one (DATA, GREEDYDATA, NOTSPACE, SPACE, WORD, INT, NUMBER, BASE10NUM, POSINT, NONNEGINT, USERNAME, USER) or a regular expression of its own. `:int` has 32 bits, and `:float` is a box, because it has 32 too. Where a text is no number of its type, no name is set. Else a box that answers row by row and sets the names."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/grok and Elasticsearch 9.5.6: no match sets every name to null; \\w, \\d and \\s have only ASCII and \\b knows every letter; the patterns' text is what GET _ingest/processor/grok answers"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/grok and Elasticsearch 9.5.6: no match sets every name to null, and so does one text that is no number of its type (`5.0` and `1e3` are no `:int`); \\w, \\d and \\s have only ASCII and \\b knows every letter; the patterns' text is what GET _ingest/processor/grok answers"
 
 [[row]]
 of = "command"
