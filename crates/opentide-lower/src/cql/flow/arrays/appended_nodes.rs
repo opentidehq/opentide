@@ -9,11 +9,13 @@ use opentide_semantics::function::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, table};
+use opentide_semantics::meaning::{World, table, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, own, value_at};
+use opentide_semantics::nodes::staying;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Order, Record, Text, Value, over, own, texts, value_at, with};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -45,6 +47,12 @@ use super::appended::{at_place, lemma_appended, new_of, one_of};
 verus! {
 
 // ---- One node
+/// A node that sets only columns of the module's own and drops none leaves what of a row
+/// is not the module's own.
+pub open spec fn keeps_visible(of: Seq<(String, Term)>, drop: Seq<Text>) -> bool {
+    drop.len() == 0 && forall|k: int| 0 <= k < of.len() ==> own((#[trigger] of[k]).0@)
+}
+
 /// The rows behind a node are those before it, each with the columns that it sets and
 /// drops, in the same order and number.
 pub open spec fn stepped(
@@ -59,6 +67,7 @@ pub open spec fn stepped(
         0 <= i < rows.len() ==> {
             &&& (#[trigger] rows[i]) == (Tuple { row: rows[i].row, ..before[i] })
             &&& is_behind(before[i].row, rows[i].row, of, values(before[i].row), None, drop)
+            &&& keeps_visible(of, drop) ==> visible(rows[i].row) == visible(before[i].row)
         }
 }
 
@@ -150,10 +159,119 @@ pub proof fn lemma_map_step(
                     lemma_then_holds(row, set, columns, values(g, row), None, drop, c);
                 }
             }
+            if keeps_visible(of, drop) {
+                assert forall|i: int| 0 <= i < rows.len() implies visible((#[trigger] out[i]).row)
+                    == visible(rows[i].row) by {
+                    let row = rows[i].row;
+                    let given = Seq::new(set.len(), |k: int| (set[k].0, values(g, row)[k]));
+                    assert forall|k: int| 0 <= k < given.len() implies own(
+                        (#[trigger] given[k]).0,
+                    ) by {
+                        assert(set[k].0 == of[k].0@);
+                    }
+                    lemma_staying_all(row, keep, go);
+                    lemma_visible_over(row, given);
+                }
+            }
             assert(stepped(rows, out, of, now, drop));
         }
     }
     reveal(table_of);
+}
+
+/// A `map` that drops nothing and keeps all keeps every column.
+proof fn lemma_staying_all(row: Record, keep: Option<means::Naming>, drop: means::Naming)
+    requires
+        keep is None,
+        drop.names.len() == 0,
+        drop.like.len() == 0,
+    ensures
+        staying(row, keep, drop) == row,
+    decreases row.len(),
+{
+    reveal(Seq::filter);
+    if row.len() > 0 {
+        lemma_staying_all(row.drop_last(), keep, drop);
+        assert(!drop.names.contains(row.last().0));
+        assert(row.drop_last().push(row.last()) =~= row);
+    }
+}
+
+/// Texts that tie are one.
+proof fn lemma_tied(a: Text, b: Text)
+    requires
+        texts(a, b) is Tied,
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 {
+        assert(a[0] as int == b[0] as int);
+        lemma_tied(a.skip(1), b.skip(1));
+        assert(a =~= seq![a[0]] + a.skip(1));
+        assert(b =~= seq![b[0]] + b.skip(1));
+    } else {
+        assert(a =~= b);
+    }
+}
+
+/// A column of the module's own at the end of a row shows nothing.
+proof fn lemma_visible_push(r: Record, name: Text, v: Value)
+    requires
+        own(name),
+    ensures
+        visible(r.push((name, v))) == visible(r),
+{
+    reveal(Seq::filter);
+    assert(r.push((name, v)).drop_last() =~= r);
+}
+
+/// Setting a column of the module's own leaves what a row shows.
+proof fn lemma_visible_with(r: Record, name: Text, v: Value)
+    requires
+        own(name),
+    ensures
+        visible(with(r, name, v)) == visible(r),
+    decreases r.len(),
+{
+    reveal(Seq::filter);
+    if r.len() == 0 {
+        lemma_visible_push(r, name, v);
+        assert(r.push((name, v)) =~= seq![(name, v)]);
+    } else {
+        let less = r.drop_last();
+        assert(r =~= less.push(r.last()));
+        match texts(r.last().0, name) {
+            Order::Before => {
+                lemma_visible_push(r, name, v);
+            },
+            Order::Tied => {
+                lemma_tied(r.last().0, name);
+                lemma_visible_push(less, name, v);
+                lemma_visible_push(less, name, r.last().1);
+                assert(less.push((name, r.last().1)) =~= r);
+            },
+            Order::After => {
+                let made = with(less, name, v);
+                lemma_visible_with(less, name, v);
+                assert(made.push(r.last()).drop_last() =~= made);
+            },
+        }
+    }
+}
+
+/// The same of several.
+proof fn lemma_visible_over(r: Record, given: Record)
+    requires
+        forall|k: int| 0 <= k < given.len() ==> own((#[trigger] given[k]).0),
+    ensures
+        visible(over(r, given)) == visible(r),
+    decreases given.len(),
+{
+    if given.len() > 0 {
+        lemma_visible_over(r, given.drop_last());
+        lemma_visible_with(over(r, given.drop_last()), given.last().0, given.last().1);
+    }
 }
 
 // ---- What the first node counts
