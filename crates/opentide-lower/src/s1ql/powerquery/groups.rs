@@ -11,7 +11,13 @@ use super::flows::{
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
-    agg_read, conditions_are, drafted, fit_together, grouped_so, pushes, sets_values,
+    agg_read, conditions_are, drafted, fit_together, group_read, grouped_so, is_kept, pushes,
+    sets_values,
+};
+#[cfg(verus_keep_ghost)]
+use super::grouped_told::{
+    assigns, drafts, is_with, lemma_fit, lemma_group_names, lemma_grouped, lemma_no_drafts,
+    lemma_one_more_draft,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::groups::is_sure;
@@ -107,6 +113,25 @@ fn grouped(keys: Vec<(String, Term)>) -> Per<(String, Term)> {
     }
     Per::By(keys, MissingKey::Same.into(), Some(ListKey::Whole.into()))
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Whether no part of an aggregate of a `group` reads a column of the lowering's own.
+spec fn agg_read_all(of: Group) -> bool {
+    forall|a: int| 0 <= a < of.aggs@.len() ==> agg_read(#[trigger] of.aggs@[a])
+}
+
+/// Whether the column of each is one that a query gives or one that the reader makes.
+spec fn plain_columns(of: Group) -> bool {
+    forall|a: int|
+        0 <= a < of.aggs@.len() ==> is_plain((#[trigger] of.aggs@[a]).column@) || starts(
+            of.aggs@[a].column@,
+            "$agg"@,
+        )
+}
+
+} // verus!
 
 #[verus_verify]
 impl Making<'_, '_> {
@@ -223,8 +248,6 @@ impl Making<'_, '_> {
     }
 
     /// `group a = count() by b`.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             neat(knows(*old(known))),
@@ -266,16 +289,78 @@ impl Making<'_, '_> {
         let mut values = Vec::new();
         // The columns that an aggregate is made into after the `group`.
         let mut made = Vec::new();
+        proof_decl! {
+            let ghost group = *of;
+            let ghost names = names_of(*self);
+            let ghost hunt = hunting(*self);
+            let ghost terms = found@;
+            let ghost k0 = knows(*known);
+            let ghost mut d = lemma_no_drafts(names, hunt, terms, k0, group);
+        }
+        proof! { lemma_group_names(group); }
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                goes_on(*self, *old(self)),
+                names == names_of(*self),
+                hunt == hunting(*self),
+                terms == found@,
+                group == *of,
+                agg_read_all(group),
+                plain_columns(group),
+                neat(knows(*known)),
+                *known == *old(known),
+                k0 == knows(*known),
+                i <= of.aggs@.len(),
+                drafts(names, hunt, terms, k0, group, i as nat, values@, aggs@, made@, d),
+            decreases of.aggs@.len() - i,
+        ))]
         while i < of.aggs.len() {
+            proof_decl! { let ghost (v0, a0, m0) = (values@, aggs@, made@); }
+            proof! {
+                assert(agg_read(group.aggs@[i as int]));
+                assert(is_plain(group.aggs@[i as int].column@) || starts(
+                    group.aggs@[i as int].column@,
+                    "$agg"@,
+                ));
+            }
             let term = self.aggregate(&of.aggs[i], i, known, found, &mut values, &mut aggs);
+            proof_decl! { let ghost given = term; }
             if let Some(term) = term {
                 made.push((of.aggs[i].column.clone(), term));
             }
+            proof! {
+                if given is Some {
+                    assert(made@.drop_last() =~= m0);
+                }
+                d = lemma_one_more_draft(
+                    names, hunt, terms, k0, group, i as nat, v0, a0, m0, d, values@, aggs@, made@,
+                    given,
+                );
+            }
             i += 1;
         }
-        let mut after = Vec::with_capacity(of.after.len());
+        let mut after: Vec<(String, Term)> = Vec::with_capacity(of.after.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                goes_on(*self, *old(self)),
+                names == names_of(*self),
+                hunt == hunting(*self),
+                terms == found@,
+                group == *of,
+                i <= of.after@.len(),
+                after@.len() == i,
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] after@[k]).0@ == group.after@[k].name@ && is_kept(
+                        names,
+                        hunt,
+                        terms,
+                        after@[k].1,
+                        group.after@[k].value,
+                    ),
+            decreases of.after@.len() - i,
+        ))]
         while i < of.after.len() {
             after.push((
                 of.after[i].name.clone(),
@@ -284,9 +369,41 @@ impl Making<'_, '_> {
             i += 1;
         }
         let limited = !keys.is_empty() && !self.nolimit;
+        proof! {
+            lemma_fit(names, hunt, terms, k0, group, values@, aggs@, made@, d);
+            assert forall|b: int| 0 <= b < of.by@.len() implies reads_written(
+                (#[trigger] of.by@[b]).value,
+            ) by {
+                assert(group.by@[b] == of.by@[b]);
+            }
+        }
+        proof_decl! { let ghost (from, set, drafted_aggs) = (plan.formal(), values@, aggs@); }
         let plan = self.grouped_by(plan, known, stage, &of.by, keys, values, aggs, limited, found);
+        proof_decl! {
+            let ghost node = plan.formal();
+            let ghost k = knows(*known);
+            let ghost (mine, then) = (made@, after@);
+        }
         let plan = self.with(plan, made, at);
-        Ok(self.with(plan, after, at))
+        proof_decl! { let ghost mapped = plan.formal(); }
+        let r = self.with(plan, after, at);
+        proof! {
+            let most = if limited {
+                Some(100_000nat)
+            } else {
+                None::<nat>
+            };
+            assert(is_with(mapped, node, mine));
+            assert(is_with(r.formal(), mapped, then));
+            assert(assigns(names, hunt, terms, group, then));
+            lemma_grouped(
+                r.formal(), mapped, node, from, names, terms, hunt, *stage, group, k0, k, set,
+                drafted_aggs, most, mine, then, d,
+            );
+            let after_k = after_knows(k, stage.does);
+            assert(neat(after_k));
+        }
+        Ok(r)
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.

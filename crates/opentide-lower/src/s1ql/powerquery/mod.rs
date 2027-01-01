@@ -13,6 +13,8 @@ mod flows;
 mod found_told;
 #[cfg(verus_keep_ghost)]
 mod group_told;
+#[cfg(verus_keep_ghost)]
+mod grouped_told;
 mod groups;
 #[cfg(verus_keep_ghost)]
 mod groups_told;
