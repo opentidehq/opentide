@@ -156,6 +156,8 @@ mod united;
 #[cfg(verus_keep_ghost)]
 mod unnamed;
 #[cfg(verus_keep_ghost)]
+mod unnamed_stages;
+#[cfg(verus_keep_ghost)]
 mod unordered;
 #[cfg(verus_keep_ghost)]
 mod worded;
