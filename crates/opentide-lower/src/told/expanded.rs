@@ -802,4 +802,87 @@ proof fn lemma_example_stops(w: World, p: means::Plan, at: Scope, stop: Stop)
     lemma_expand_stops(w, p, at, stop);
 }
 
+// ------------------------------------------------------------------ the first rows of each
+/// The first rows that one row gives, no more than so many.
+pub open spec fn first_of(t: Tuple, o: Opening, n: nat) -> Table {
+    rows_of(t, o).take(
+        if count(t, o) < n {
+            count(t, o) as int
+        } else {
+            n as int
+        },
+    )
+}
+
+/// The first rows of each row, one row after another.
+pub open spec fn spread_first(rows: Table, o: Opening, n: nat) -> Table {
+    rows.map_values(|t: Tuple| first_of(t, o, n)).flatten()
+}
+
+/// Whether a test keeps what stands at a place before this one, and nothing else.
+pub open spec fn keeps_before(keeps: spec_fn(Tuple) -> bool, o: Opening, n: nat) -> bool {
+    forall|t: Tuple, i: int| 0 <= i < count(t, o) ==> keeps(#[trigger] row_at(t, o, i)) == (i < n)
+}
+
+/// Such a test keeps the first rows of a row.
+proof fn lemma_first_kept(t: Tuple, o: Opening, n: nat, keeps: spec_fn(Tuple) -> bool, k: nat)
+    requires
+        keeps_before(keeps, o, n),
+        k <= count(t, o),
+    ensures
+        rows_of(t, o).take(k as int).filter(keeps) == rows_of(t, o).take(
+            if k < n {
+                k as int
+            } else {
+                n as int
+            },
+        ),
+    decreases k,
+{
+    reveal(Seq::filter);
+    let all = rows_of(t, o);
+    if k == 0 {
+        assert(all.take(0).filter(keeps) =~= Seq::empty());
+        assert(all.take(0) =~= Seq::empty());
+    } else {
+        let m = (k - 1) as nat;
+        lemma_first_kept(t, o, n, keeps, m);
+        let now = all.take(k as int);
+        assert(now.drop_last() =~= all.take(m as int));
+        assert(now.last() == row_at(t, o, m as int));
+        if m < n {
+            assert(all.take(m as int).push(now.last()) =~= now);
+        }
+    }
+}
+
+/// What such a test keeps of an `expand` is the first rows of each row: a limit on the elements.
+pub proof fn lemma_spread_first(rows: Table, o: Opening, n: nat, keeps: spec_fn(Tuple) -> bool)
+    requires
+        keeps_before(keeps, o, n),
+    ensures
+        spread(rows, o).filter(keeps) == spread_first(rows, o, n),
+    decreases rows.len(),
+{
+    reveal(Seq::filter);
+    let f = |t: Tuple| first_of(t, o, n);
+    if rows.len() == 0 {
+        assert(rows =~= Seq::empty());
+        lemma_spread_none(o);
+        assert(rows.map_values(f) =~= Seq::<Table>::empty());
+        assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
+        assert(spread(rows, o).filter(keeps) =~= Seq::empty());
+    } else {
+        let (rest, t) = (rows.drop_last(), rows.last());
+        assert(rows =~= rest.push(t));
+        lemma_spread_first(rest, o, n, keeps);
+        lemma_spread_push(rest, o, t);
+        Seq::filter_distributes_over_add(spread(rest, o), rows_of(t, o), keeps);
+        lemma_first_kept(t, o, n, keeps, count(t, o));
+        assert(rows_of(t, o).take(count(t, o) as int) =~= rows_of(t, o));
+        assert(rows.map_values(f) =~= rest.map_values(f).push(first_of(t, o, n)));
+        rest.map_values(f).lemma_flatten_push(first_of(t, o, n));
+    }
+}
+
 } // verus!
