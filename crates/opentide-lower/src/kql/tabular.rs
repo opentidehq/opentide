@@ -51,6 +51,7 @@ mod join;
 mod lists;
 mod narrowed;
 mod parse;
+mod parse_regex;
 mod renamed;
 mod sources;
 mod summarize;
