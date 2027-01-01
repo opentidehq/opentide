@@ -20,7 +20,7 @@ use super::computed::{
     listed_at, listed_so, listed_table, lists_come, may_keep, reads_hidden, values_covered,
     with_lists,
 };
-use super::extended::{bared, lemma_bare_each, lemma_one_fate, lemma_set_fits, lemma_stays};
+use super::extended::{bared, lemma_bare_each, lemma_set_fits, lemma_stays};
 use super::frame::{asked, covered, goes_on, had_room, known, means_term, walks_terms};
 use super::meaning::tables::expanded::{expanded, list_name, listed_columns};
 use super::meaning::tables::on_row;
@@ -43,7 +43,9 @@ use crate::esql::value::doubled;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{each, each_pair, says_plan, says_term};
+use crate::told::alike;
 use crate::told::outcomes;
+use crate::told::outcomes::{comes, worth_any};
 use crate::told::rows::{lemma_map_each, mapped, set_fates, set_on};
 
 verus! {
@@ -138,7 +140,7 @@ proof fn lemma_hidden_fits(q: Asked, t: Tabled, x: Expand, row: Record, values: 
 }
 
 /// What a `map` that sets them gives of one row.
-proof fn lemma_one_listed(
+pub(in crate::kql) proof fn lemma_one_listed(
     q: Asked,
     t: Tabled,
     x: Expand,
@@ -166,12 +168,11 @@ proof fn lemma_one_listed(
                 sets[k].1,
             ),
         forall|k: int|
-            0 <= k < made.len() ==> means_term(
-                #[trigger] made[k],
-                on_row(q, t, rows[i].row),
+            0 <= k < made.len() ==> worth_any(
                 w,
+                (#[trigger] made[k]).0,
                 here,
-                list_value(x, k),
+                super::meaning::value(on_row(q, t, rows[i].row), list_value(x, k)),
             ),
     ensures
         listed_so(q, t, x, rows[i].row, bared(mapped(w, sets, keep, drop, rows[i], here))),
@@ -188,8 +189,11 @@ proof fn lemma_one_listed(
             list_value(x, k),
         )(#[trigger] vs[k]) by {
             assert(sets[k].0 == hides_as(x, k));
-            assert(means_term(made[k], one, w, here, list_value(x, k)));
-            lemma_one_fate(made[k], sets[k].1, list_value(x, k), one, w, here, k as nat);
+            let may = super::meaning::value(one, list_value(x, k));
+            assert(worth_any(w, made[k].0, here, may));
+            assert(comes(w, sets[k].1, here, may));
+            reveal(comes);
+            assert(alike(here.part(k as nat), here));
         }
     }
     let g = bared(mapped(w, sets, keep, drop, rows[i], here));
@@ -206,7 +210,7 @@ proof fn lemma_one_listed(
 }
 
 /// What it gives of all rows, at one place.
-proof fn lemma_listed_here(
+pub(in crate::kql) proof fn lemma_listed_here(
     q: Asked,
     t: Tabled,
     x: Expand,
@@ -227,12 +231,11 @@ proof fn lemma_listed_here(
                     set[k].1,
                 )
             &&& table(w, *input, at.part(0)) matches Ok(rows) ==> forall|i: int, k: int|
-                0 <= i < rows.len() && 0 <= k < made.len() ==> means_term(
-                    #[trigger] made[k],
-                    on_row(q, t, (#[trigger] rows[i]).row),
+                0 <= i < rows.len() && 0 <= k < made.len() ==> worth_any(
                     w,
-                    at.part(9).on(i as nat, rows[i].row),
-                    list_value(x, k),
+                    (#[trigger] made[k]).0,
+                    at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+                    super::meaning::value(on_row(q, t, rows[i].row), list_value(x, k)),
                 )
         },
     ensures
@@ -383,12 +386,11 @@ proof fn lemma_first(
             if let Ok(rows) = table(w, *input, at.part(0)) {
                 let all = bare_rows(rows);
                 assert forall|i: int, n: int|
-                    0 <= i < rows.len() && 0 <= n < made.len() implies means_term(
-                    #[trigger] made[n],
-                    on_row(q, t, (#[trigger] rows[i]).row),
+                    0 <= i < rows.len() && 0 <= n < made.len() implies worth_any(
                     w,
-                    at.part(9).on(i as nat, rows[i].row),
-                    list_value(x, n),
+                    (#[trigger] made[n]).0,
+                    at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+                    super::meaning::value(on_row(q, t, rows[i].row), list_value(x, n)),
                 ) by {
                     let here = at.part(9).on(i as nat, rows[i].row);
                     assert(all[i] == rows[i].row);
@@ -396,6 +398,7 @@ proof fn lemma_first(
                     assert(values_covered(q, t, x, all[i]));
                     assert(asks(on_row(q, t, all[i]), w, here));
                     lemma_values_mean(k, row0, after, row1, x, made, q, t, all[i], w, here);
+                    assert(means_term(made[n], on_row(q, t, all[i]), w, here, list_value(x, n)));
                 }
             }
             lemma_listed_here(q, t, x, made, w, p, at);
