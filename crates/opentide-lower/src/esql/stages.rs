@@ -44,6 +44,8 @@
 //! - A column of one name that two parts of a `FORK` or of a `FROM` with
 //!   subqueries store under two names, as `@timestamp` after a `STATS` in one of
 //!   them only: two columns here.
+//! - A column that two parts of a `FROM` with subqueries give two types: null to the
+//!   engine, and here the values of both (#6052).
 //! - Columns of an index that is joined or enriched which no query names: their
 //!   names are the mapping's.
 //! - The first `STATS` of a `TS`, `TOP` with an output column (but where it
