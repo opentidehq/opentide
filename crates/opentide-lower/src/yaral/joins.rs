@@ -48,6 +48,8 @@ use super::page::keeps_case;
 use super::paired::join_on;
 #[cfg(verus_keep_ghost)]
 use super::paired::{Link, joins, spine};
+#[cfg(verus_keep_ghost)]
+use super::plans::either_said;
 use super::plans::places;
 #[cfg(verus_keep_ghost)]
 use super::plans::zeros_set;
@@ -1467,6 +1469,7 @@ impl Lowering<'_, '_> {
                 right ==> stand_apart(*self, joins@) && none_alone(*self) && !is_full(*self)
                     && plans@.len() == self.inputs@.len() && (forall|i: int| 0 <= i < plans@.len() ==> plan_of(
                         *self, *events, of, i, (#[trigger] plans@[i]).formal())),
+                result is Some ==> taken@.len() > 0,
                 right ==> taken@ == taken_at(joins@, g as int),
                 right ==> (g == 0 ==> result is None) && (g > 0 ==> result is Some
                     && apart_upto(*self, *events, of, joins@, result->0.formal(), apart, g - 1)),
@@ -1567,7 +1570,10 @@ impl Lowering<'_, '_> {
     /// filter of [`Self::keeps`] for its number ([`are_kept`], [`keeps_said`]); one alone as it
     /// is, several as a `union` in their order, and `result` where there is none.
     #[verus_spec(r =>
+        requires
+            result is Some ==> taken@.len() > 0,
         ensures
+            r is Some ==> result is Some || exists|n: int| 0 <= n < chains@.len() && (#[trigger] chains@[n])@.len() > 0,
             exists|got: Seq<Option<formal::Json>>, tests: Seq<Predicate>, parts: Seq<Plan>|
                 #![trigger are_kept(parts, got, tests)]
                 {
@@ -1615,6 +1621,8 @@ impl Lowering<'_, '_> {
                 got.len() == n,
                 tests.len() == n,
                 of == window_of(window),
+                result is Some ==> taken@.len() > 0,
+                made@.len() > 0 ==> result is Some || exists|m: int| 0 <= m < chains@.len() && (#[trigger] chains@[m])@.len() > 0,
                 sized == (none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len()),
                 sized ==> forall|m: int| 0 <= m < n ==> chain_ran(
                     *self, *events, of, plans@, chains@[m]@, taken@, rows_in(result), #[trigger] got[m]),
@@ -1833,6 +1841,8 @@ impl Lowering<'_, '_> {
 
     /// The rows so far with one input more.
     #[verus_spec(r =>
+        requires
+            taken@.len() > 0,
         ensures
             none_alone(*self) && !is_full(*self) && input < self.inputs@.len() ==> exists|link: Link| #[trigger] joined_by(
                 *self, *events, window_of(window), input, given@, taken@, (r.formal(), left.formal(), plan.formal()), link),
@@ -1888,7 +1898,10 @@ impl Lowering<'_, '_> {
     /// The rows so far with each input of a chain joined to them, one after the other
     /// ([`chain_ran`]).
     #[verus_spec(r =>
+        requires
+            result is Some ==> taken@.len() > 0,
         ensures
+            r is Some ==> result is Some || chain@.len() > 0,
             none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len() ==> chain_ran(
                 *self, *events, window_of(window), plans@, chain@, taken@, rows_in(result), rows_in(r)),
             result is None && taken@.len() == 0 && none_alone(*self) && !is_full(*self) && chain@.len() > 0
@@ -1928,6 +1941,8 @@ impl Lowering<'_, '_> {
             invariant
                 i <= chain@.len(),
                 of == window_of(window),
+                result is Some ==> taken@.len() > 0,
+                result is Some ==> start is Some || chain@.len() > 0,
                 sized == (none_alone(*self) && !is_full(*self) && plans@.len() == self.inputs@.len()),
                 sized ==> taken@ == taken_after(had, chain@.take(i as int), plans@.len() as int),
                 sized ==> chain_ran(*self, *events, of, plans@, chain@.take(i as int), had, rows_in(start), rows_in(result)),
@@ -2065,6 +2080,8 @@ impl Lowering<'_, '_> {
     /// The rows of a join with an event that may be absent, or that events may lack: the window
     /// of either side, or what a variable without events reads, which is its zero.
     #[verus_spec(r =>
+        requires
+            taken@.len() > 0,
         ensures
             btree_set_inv(&self.optional) && !is_full(*self) && input < self.inputs@.len()
                 ==> zeros_set(r.formal(), joined.formal(), self.inputs@[input as int]),
@@ -2084,9 +2101,14 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The window of either side, where every event may be absent.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    /// The window of either side, where every event may be absent: what
+    /// [`Self::either_window`] gives for the first input taken and this one.
+    #[verus_spec(r =>
+        requires
+            taken@.len() > 0,
+        ensures
+            either_said(*self, taken@[0], input, window_of(window), r.formal(), joined.formal()),
+    )]
     fn beside_either(
         &self,
         joined: Plan,
@@ -2103,6 +2125,8 @@ impl Lowering<'_, '_> {
 #[verus_spec(
     ensures
         chains@.len() == 1 ==> final(taken)@ == old(taken)@ + inputs_of(chains@[0]@, chains@[0]@.len() as int),
+        final(taken)@.len() >= old(taken)@.len(),
+        (exists|n: int| 0 <= n < chains@.len() && (#[trigger] chains@[n])@.len() > 0) ==> final(taken)@.len() > 0,
 )]
 fn add_inputs(taken: &mut Vec<usize>, chains: &[Chain]) {
     proof_decl! { let ghost had = taken@; }
@@ -2110,6 +2134,8 @@ fn add_inputs(taken: &mut Vec<usize>, chains: &[Chain]) {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= chains@.len(),
+            taken@.len() >= had.len(),
+            (exists|m: int| 0 <= m < n && (#[trigger] chains@[m])@.len() > 0) ==> taken@.len() > 0,
             n == 0 ==> taken@ == had,
             n == 1 ==> taken@ == had + inputs_of(chains@[0]@, chains@[0]@.len() as int),
         decreases chains@.len() - n,
@@ -2121,6 +2147,7 @@ fn add_inputs(taken: &mut Vec<usize>, chains: &[Chain]) {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= chain@.len(),
+                chain@ == chains@[n as int]@,
                 taken@ == before + inputs_of(chain@, i as int),
             decreases chain@.len() - i,
         ))]
