@@ -949,8 +949,7 @@ impl Lowerer<'_> {
     #[verus_spec(
         ensures
             forall|w: World, p: means::Plan|
-                #![trigger says_plan(final(flow).plan.formal(), p), numbers_groups(w, p, total@)]
-                says_plan(final(flow).plan.formal(), p) ==> numbers_groups(w, p, total@)
+                #[trigger] says_plan(final(flow).plan.formal(), p) ==> numbers_groups(w, p, total@)
                     && says_plan(old(flow).plan.formal(), *p->Window_input),
     )]
     pub(super) fn top_numbered(&self, flow: &mut Flow, at: ByteSpan, total: &str) {
@@ -981,8 +980,7 @@ impl Lowerer<'_> {
                 ("aggs"@, formal::Json::List(seq![counted])),
             ]);
             assert forall|w: World, p: means::Plan|
-                #![trigger says_plan(flow.plan.formal(), p), numbers_groups(w, p, total@)]
-                says_plan(flow.plan.formal(), p) implies numbers_groups(w, p, total@) && says_plan(
+                #[trigger] says_plan(flow.plan.formal(), p) implies numbers_groups(w, p, total@) && says_plan(
                 old(flow).plan.formal(),
                 *p->Window_input,
             ) by {
