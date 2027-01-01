@@ -27,6 +27,8 @@ mod groups;
 #[cfg(verus_keep_ghost)]
 mod groups_told;
 #[cfg(verus_keep_ghost)]
+mod join_told;
+#[cfg(verus_keep_ghost)]
 mod lookup_arms_told;
 #[cfg(verus_keep_ghost)]
 mod lookup_body_told;
@@ -45,6 +47,8 @@ mod node_told;
 mod order;
 #[cfg(verus_keep_ghost)]
 mod order_told;
+#[cfg(verus_keep_ghost)]
+mod picked_told;
 mod rows;
 #[cfg(verus_keep_ghost)]
 mod rows_told;
@@ -52,6 +56,8 @@ mod rows_told;
 mod tests;
 #[cfg(verus_keep_ghost)]
 mod said_told;
+#[cfg(verus_keep_ghost)]
+mod union_told;
 #[cfg(verus_keep_ghost)]
 mod whole;
 #[cfg(verus_keep_ghost)]

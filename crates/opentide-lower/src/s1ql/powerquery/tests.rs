@@ -699,3 +699,73 @@ fn an_equals_key_of_a_text_has_the_open_test() {
         assert!(made.contains(part), "{part}: {made}");
     }
 }
+
+/// A query of a `join` or a `union` gives the columns that its list says and no others, also of
+/// a table that a command made.
+#[test]
+fn a_query_of_a_union_gives_only_its_columns() {
+    let q = "| union (| columns a), (| columns b)";
+    let mut first = branch(q, "| columns a", "a");
+    let Does::Columns(sets) = &mut first.hunt.stages[0].does else {
+        panic!("a `columns`");
+    };
+    sets.push(set("more", field(q, "b")));
+    let hunt = Hunt {
+        at: ByteSpan::new(0, q.len()),
+        start: Start::Union(
+            span(q, "union (| columns a), (| columns b)"),
+            vec![first, branch(q, "| columns b", "b")],
+        ),
+        unlimited: true,
+        stages: Vec::new(),
+    };
+    let plans = plans(&made(q, &hunt));
+    let union = &plans["main"];
+    assert_eq!(union["node"], "union", "{plans}");
+    let one = &union["inputs"][0];
+    assert_eq!(one["keep"], serde_json::json!([]), "{plans}");
+    assert_eq!(one["set"].as_array().map(Vec::len), Some(1), "{plans}");
+    assert_eq!(one["set"][0][0], "a", "{plans}");
+}
+
+/// No page says what a `join` does with a key that a query does not give, with more keys for
+/// one query than for another, or with a column without a name.
+#[test]
+fn a_join_whose_queries_do_not_give_its_keys_is_a_box() {
+    let q = "| join (| columns a), (| columns  a) on a";
+    for (keys, name, boxed) in [
+        (vec!["a"], "c", false),
+        (vec!["z"], "c", true),
+        (vec!["a", "a"], "c", true),
+        (vec!["a"], "$a", true),
+        (vec!["a"], "", true),
+    ] {
+        let mut second = branch(q, "| columns  a", "a");
+        second.columns.push(Given {
+            from: "a".to_owned(),
+            name: name.to_owned(),
+            counted: false,
+        });
+        let hunt = Hunt {
+            at: ByteSpan::new(0, q.len()),
+            start: Start::Join(Join {
+                at: span(q, q.trim_start_matches("| ")),
+                keeps: Keeps::None,
+                every: false,
+                queries: vec![branch(q, "| columns a", "a"), second],
+                on: vec![
+                    vec!["a".to_owned()],
+                    keys.iter().map(|key| (*key).to_owned()).collect(),
+                ],
+            }),
+            unlimited: false,
+            stages: Vec::new(),
+        };
+        let plans = plans(&made(q, &hunt)).to_string();
+        assert_eq!(
+            plans.contains(r#""box":"#),
+            boxed,
+            "{keys:?} {name}: {plans}"
+        );
+    }
+}

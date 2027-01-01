@@ -15,6 +15,8 @@ mod calls;
 mod combine;
 mod context;
 mod read;
+#[doc(hidden)]
+pub mod seen_to;
 #[cfg(test)]
 mod tests;
 

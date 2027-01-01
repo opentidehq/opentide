@@ -6,7 +6,10 @@
 //! ([`carries`]).
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_s1ql::hunt::{Branch, Does, Hunt, Stage, Start, Within};
+pub use opentide_s1ql::hunt::seen_to::{
+    read_branches, read_hunt, read_stage, read_start, read_within,
+};
+use opentide_s1ql::hunt::{Does, Hunt, Stage, Start, Within};
 use opentide_s1ql::reading::Part;
 use opentide_semantics::env::{Scope, Table as Tuples};
 use opentide_semantics::equation::{source_is, write_is};
@@ -38,56 +41,6 @@ use crate::told::plans::{Names, ground, lemma_node};
 use crate::told::true_when;
 
 verus! {
-
-// ---- What the reader of a hunt sees to
-/// Whether a query is as the reader makes them, with each query inside.
-pub open spec fn read_hunt(of: Hunt) -> bool
-    decreases of, 3nat,
-{
-    &&& read_start(of.start)
-    &&& forall|i: int| 0 <= i < of.stages@.len() ==> read_stage(#[trigger] of.stages@[i])
-}
-
-/// The same of where its rows come from.
-pub open spec fn read_start(of: Start) -> bool
-    decreases of, 3nat,
-{
-    match of {
-        Start::Events(_, within) => read_within(within@),
-        Start::Join(join) => read_branches(join.queries@),
-        Start::Union(_, queries) => read_branches(queries@),
-        _ => true,
-    }
-}
-
-/// The same of a command.
-pub open spec fn read_stage(of: Stage) -> bool
-    decreases of, 3nat,
-{
-    &&& windows_read(of.windows@)
-    &&& read_within(of.within@)
-    &&& match of.does {
-        Does::Sort(keys) => forall|i: int|
-            0 <= i < keys@.len() ==> reads_written((#[trigger] keys@[i]).0),
-        Does::Group(group) => group_read(group),
-        Does::Top(top) => top_read(top),
-        _ => true,
-    }
-}
-
-/// The same of subqueries.
-pub open spec fn read_within(of: Seq<Within>) -> bool
-    decreases of, 2nat,
-{
-    forall|i: int| 0 <= i < of.len() ==> read_hunt((#[trigger] of[i]).hunt)
-}
-
-/// The same of the queries of a `join` or a `union`.
-pub open spec fn read_branches(of: Seq<Branch>) -> bool
-    decreases of, 2nat,
-{
-    forall|i: int| 0 <= i < of.len() ==> read_hunt((#[trigger] of[i]).hunt)
-}
 
 // ---- What may come of a part of a hunt
 /// Any table: what a box gives.

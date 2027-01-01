@@ -18,6 +18,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+pub use opentide_s1ql::hunt::seen_to::{is_column, is_key, is_named, is_set_after};
+#[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Agg, Gives, Group, Set, Top};
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::reading::Part;
@@ -671,26 +673,6 @@ pub open spec fn of_group(
             rows,
             v,
         )
-}
-
-/// Whether a `by` field has this name.
-pub open spec fn is_key(by: Seq<Set>, name: Text) -> bool {
-    exists|b: int| 0 <= b < by.len() && (#[trigger] by[b]).name@ == name
-}
-
-/// Whether an aggregate's column has this name.
-pub open spec fn is_column(aggs: Seq<Agg>, name: Text) -> bool {
-    exists|a: int| 0 <= a < aggs.len() && (#[trigger] aggs[a]).column@ == name
-}
-
-/// Whether an assignment that reads the aggregates has this name.
-pub open spec fn is_set_after(after: Seq<Set>, name: Text) -> bool {
-    exists|k: int| 0 <= k < after.len() && (#[trigger] after[k]).name@ == name
-}
-
-/// Whether one of the names is this one.
-pub open spec fn is_named(names: Seq<String>, name: Text) -> bool {
-    exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name
 }
 
 /// Whether the column of this name is that of an aggregate that the table does not allow.

@@ -1,5 +1,6 @@
 use opentide_parse::ast::AstNode;
 
+use super::seen_to::seen_to;
 use super::*;
 use crate::reading::{Against, Held, Literal, Part, Says, What};
 
@@ -1216,4 +1217,195 @@ fn a_top_of_no_group_is_unread() {
             closed: false
         })
     );
+}
+
+#[test]
+fn a_name_that_begins_with_a_dollar_is_no_column() {
+    // An escape writes it, and a module has columns of its own with such names.
+    check(
+        last,
+        &[
+            (r"| filter \$sort0 = 1", "(Eq Refused 1)"),
+            (
+                r"| group c = count() | filter \$table0 > c",
+                "(Gt Refused ~c:Number)",
+            ),
+            (r"| filter \$time = 1", "(Eq Refused 1)"),
+        ],
+    );
+    let boxed = |query: &str, n: usize| match stage_of(query, n).does {
+        Does::Unread(of) => of.name,
+        does => panic!("{query}: {does:?}"),
+    };
+    assert_eq!(boxed(r"| let \$sort0 = 1", 0), "let");
+    assert_eq!(boxed(r"| columns \$table1 = a", 0), "columns");
+    assert_eq!(
+        boxed(r"| group \$agg1 = count(), b = count() + 1 by c", 0),
+        "group"
+    );
+    assert_eq!(boxed(r"| group a = count() by \$met0 = c", 0), "group");
+    assert_eq!(boxed(r"| lookup \$lookup0 = a from t by b", 0), "lookup");
+    // Its rows are then a table of which nothing is known.
+    assert_eq!(last(r"| let \$sort0 = 1 | filter a = 1"), "(Eq ~a 1)");
+}
+
+#[test]
+fn a_group_keeps_a_column_that_it_names_without_an_aggregate() {
+    let Does::Group(group) = stage_of("| let x = 1 | group x, c = count() by y", 1).does else {
+        panic!("no group")
+    };
+    assert_eq!(group.names, ["y", "x", "c"]);
+    assert_eq!(sets(&group.after), "x=~x:Number");
+    assert_eq!(group.aggs.len(), 1);
+}
+
+#[test]
+fn a_width_of_timebucket_is_told_from_what_is_none() {
+    for unit in ["1h", "h", " 5 minutes ", "30sec", "2 d", "9223372036s"] {
+        assert!(super::context::is_width(unit), "{unit}");
+    }
+    let none = [
+        "",
+        "5",
+        "0s",
+        "1w",
+        "-1h",
+        "1.5h",
+        "h1",
+        // The number, the seconds and the nanoseconds each past an `i64`.
+        "99999999999999999999s",
+        "9223372036854775807d",
+        "9223372037s",
+    ];
+    for unit in none {
+        assert!(!super::context::is_width(unit), "{unit}");
+    }
+}
+
+#[test]
+fn a_name_of_a_function_that_gives_a_list_is_told() {
+    for name in [
+        "array",
+        "array_from_json",
+        "array_agg",
+        "split",
+        "array_split",
+        "sort",
+        "map",
+    ] {
+        assert!(super::calls::gives_list(name), "{name}");
+    }
+    for name in ["array_len", "array_get", "count", "from_json", "agg", "len"] {
+        assert!(!super::calls::gives_list(name), "{name}");
+    }
+}
+
+#[test]
+fn a_name_of_an_aggregate_of_a_group_is_told() {
+    for name in [
+        "count",
+        "sum",
+        "avg",
+        "pct",
+        "p999",
+        "array_agg",
+        "min_by",
+        "hacklist",
+    ] {
+        assert!(super::calls::is_aggregate(name), "{name}");
+    }
+    for name in ["len", "array_sum", "overall_sum", "p75"] {
+        assert!(!super::calls::is_aggregate(name), "{name}");
+    }
+}
+
+/// Whether `read` gave the hunt it read, and not the one it gives of a hunt it does not see to.
+fn is_seen_to(of: &Hunt) -> bool {
+    let refused = matches!(&of.start, Start::Unread(unread, _) if unread.name == "query");
+    !refused && seen_to(of)
+}
+
+#[test]
+fn every_hunt_that_is_read_is_seen_to() {
+    for query in [
+        "| filter src.process.name = 'x'",
+        "a = 1 | filter #md5 = 'x'",
+        "| let a = src.process.name | let b = a | filter b = 'x'",
+        "| let a = 1, b = a",
+        "| filter a == null",
+        "| filter len(array_map(func(x) -> lower(x), a)) > 1",
+        "| filter match_all(a, func(x) -> match_any(x, func(y) -> y = 1))",
+        "| let a = split(x, ','), b = a.expand()",
+        "| let a = percent_of_total(x), b = running_percent(x), c = overall_count()",
+        "| let x = overall_sum(overall_max(a) + timestamp)",
+        "| filter overall_min(a) < overall_avg(a)",
+        "| group a = count() by b = overall_count()",
+        "| group a = sum(tgt.file.size), b = min(timestamp) by c, d",
+        "| group c = count() + 1, d = max(x) - min(x) by a",
+        "| group x = count(tgt.file.size = '1'), y = array_agg_distinct(a, 5) by b",
+        "| group count() by timestamp",
+        "| group timestamp = max(timestamp) by a",
+        "| let x = 1 | group x, c = count() by y",
+        "| top 3 count() by a",
+        "| top 3 count() by rank",
+        "| top 5 sum(x) by y",
+        "| top 5 max(x) by y, z",
+        "| sort a, -b | limit 5",
+        "| parse '$a$ $c=digits$' from x",
+        "| lookup n=name, level from t by id =:anycase src.process.user, key",
+        "| columns a, b = c | savelookup 'x'",
+        "| dataset 'd' | filter a = 1 | columns b",
+        "| join (s = 'a' | columns k), (s = 'b' | columns k) on k",
+        "| join a = (| columns k = 1), b = (| columns j = 2) on a.k = b.j",
+        "| sql outer join (| columns k = 1), (| group n = count() by k) on k",
+        "| union (a = 1 | let x = 2), (| columns timestamp = 3) | filter timestamp > x",
+        "a in (| group c = count() by a | sort -c | columns a)",
+        "| filter a in (| union (| columns b = 1), (| top 1 count() by b | columns b))",
+        "a = 1 | filter b in (c = 1 | nolimit | columns b)",
+        r"| filter \$sort0 = 1 | let \$table0 = 1",
+        "| transpose a | filter timestamp == null",
+    ] {
+        assert!(is_seen_to(&hunt(query)), "{query}");
+    }
+}
+
+#[test]
+fn a_hunt_that_the_reader_does_not_make_is_not_seen_to() {
+    let changed = |query: &str, change: fn(&mut Does, &mut Vec<Window>)| {
+        let mut made = hunt(query);
+        assert!(is_seen_to(&made), "{query}");
+        let stage = &mut made.stages[0];
+        change(&mut stage.does, &mut stage.windows);
+        assert!(!seen_to(&made), "{query}");
+    };
+    // A window that stands after the one that reads it.
+    changed("| let x = overall_sum(overall_max(a))", |_, windows| {
+        windows.reverse();
+    });
+    changed("| sort a", |does, _| {
+        let Does::Sort(keys) = does else {
+            panic!("{does:?}")
+        };
+        keys[0].0.says = Says::Field("$sort0".to_owned());
+    });
+    changed("| group c = count() + 1 by a", |does, _| {
+        let Does::Group(group) = does else {
+            panic!("{does:?}")
+        };
+        group.after.clear();
+    });
+    changed("| group c = count() by a", |does, _| {
+        let Does::Group(group) = does else {
+            panic!("{does:?}")
+        };
+        group.aggs.push(group.aggs[0].clone());
+    });
+    for query in ["| top 3 count() by a", "| top 3 min(x) by a"] {
+        changed(query, |does, _| {
+            let Does::Top(top) = does else {
+                panic!("{does:?}")
+            };
+            top.estimated = !top.estimated;
+        });
+    }
 }

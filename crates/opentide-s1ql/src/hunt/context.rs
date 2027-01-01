@@ -250,6 +250,10 @@ impl Cx {
         if !self.hunt {
             return Says::Field(name);
         }
+        // `\$sort0`: a module has columns of its own with such names.
+        if name.starts_with('$') {
+            return Says::Refused;
+        }
         if self.params.contains(&name) {
             return Says::Element(name);
         }
@@ -314,7 +318,8 @@ impl Cx {
             return false;
         };
         crate::reading::field_name(field).is_some_and(|name| {
-            !self.assigned.contains_key(&name)
+            !name.starts_with('$')
+                && !self.assigned.contains_key(&name)
                 && (self.scope.raw(&name) || self.scope.copied.contains(&name))
         })
     }
@@ -652,7 +657,7 @@ fn bucketed(args: &[Part]) -> bool {
 
 /// Whether a text names a length of `timebucket`: `1h`, `5 minutes`.
 // unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn is_width(unit: &str) -> bool {
+pub(super) fn is_width(unit: &str) -> bool {
     let unit = unit.trim();
     let word = unit.trim_start_matches(|c: char| c.is_ascii_digit());
     let digits = unit.len() - word.len();
