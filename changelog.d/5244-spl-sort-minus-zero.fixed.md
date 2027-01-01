@@ -1,0 +1,1 @@
+- **SPL's `sort` by texts that start with `-00x`** puts them where Splunk does beside a text that starts with no number: `-00x5` comes before `-:` and `/` ([#5244](https://github.com/opentidehq/opentide/issues/5244)).

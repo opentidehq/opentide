@@ -13,6 +13,8 @@
 //! Measured on Splunk 10.6.1, of each two of 40 texts and of some 34,000 pairs more, both ways. The
 //! columns in `tests/cases/spl.json` are of those.
 
+use vstd::prelude::*;
+
 use super::expression::lines::in_lines;
 use super::expression::{is, matches};
 use super::headed::{count_of, limit_of, limited};
@@ -29,23 +31,38 @@ use crate::words::{
 };
 
 /// A text that is a number and nothing else.
-const ALONE: &str = r"^[\t-\r ]*[+-]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\z";
+#[verus_verify]
+pub(in crate::spl) const ALONE: &str =
+    r"^[\t-\r ]*[+-]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\z";
 
 /// A hexadecimal number at the start of a text: its sign and its digits.
-const HEX: &str = r"^[\t-\r ]*([+-]?)0[xX]([0-9a-fA-F]+)";
+#[verus_verify]
+pub(in crate::spl) const HEX: &str = r"^[\t-\r ]*([+-]?)0[xX]([0-9a-fA-F]+)";
 
 /// An address: four numbers, of any size (a version such as 10.0.19041.1 is one to Splunk).
-const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
+#[verus_verify]
+pub(in crate::spl) const ADDRESS: &str = r"^(\d+)\.(\d+)\.(\d+)\.(\d+)\z";
 
 /// A whole number as it is mostly written, or no text at all: they go together with every other.
-const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
+#[verus_verify]
+pub(in crate::spl) const PLAIN: &str = r"^(?:0|-?[1-9]\d*)?\z";
+
+/// Digits and nothing else.
+#[verus_verify]
+pub(in crate::spl) const DIGITS: &str = r"^\d+\z";
+
+/// The start of an address whose first number has a zero before it.
+#[verus_verify]
+pub(in crate::spl) const PADDED: &str = r"^0\d";
 
 /// What a number that is less than 0 starts with.
-const NEGATIVE: &str = r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]0*[1-9a-fA-F])";
+#[verus_verify]
+pub(in crate::spl) const NEGATIVE: &str = r"^[\t-\r ]*-(?:0*(?:\.0*)?[1-9]|0[xX]0*[1-9a-fA-F])";
 
 /// A number that is too large for a double, which Splunk has as infinite: `1e400`, and a hash that
 /// starts with `7e8901`.
-const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,})";
+#[verus_verify]
+pub(in crate::spl) const HUGE: &str = r"^[\t-\r ]*\+?(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,})";
 
 /// A text that starts as the word for an infinite number, which `num()` reads as one.
 const INFINITE: &str = r"^[iI][nN][fF]";
@@ -54,21 +71,25 @@ const INFINITE: &str = r"^[iI][nN][fF]";
 const SPELLED: [&str; 5] = ["inf", "INF", "Inf", "Infinity", "INFINITY"];
 
 /// Another spelling of it.
-const MISSPELLED: &str =
+#[verus_verify]
+pub(in crate::spl) const MISSPELLED: &str =
     r"^(?!(?:inf|INF|Inf|Infinity|INFINITY)\z)[iI][nN][fF](?:[iI][nN][iI][tT][yY])?\z";
 
 /// A start that puts a text before the same number in [`PLAIN`] digits: a blank, a sign, a point or
 /// a 0. `0.0.1` starts with the number 0, so it has none.
-const EARLY: &str = r"^(?:[\t-\r +.]|-[0.]|0(?:0*(?:\.0*)?[1-9]|[xX]0*[1-9a-fA-F]))";
+#[verus_verify]
+pub(in crate::spl) const EARLY: &str =
+    r"^(?:[\t-\r +.]|-[0.]|0(?:0*(?:\.0*)?[1-9]|[xX]0*[1-9a-fA-F]))";
 
 /// The start of a number that a text without one may stand beside: a blank, a plus or a point, and a
 /// zero with a minus.
-const SIGNED: &str =
-    r"^(?:[\t-\r +.]|-\.|-0+(?:\z|[^0-9xX.]|\.0*(?:\z|[^0-9])|[xX]0*(?:\z|[^0-9a-fA-F])))";
+#[verus_verify]
+pub(in crate::spl) const SIGNED: &str = r"^(?:[\t-\r +.]|-(?:\.|0+(?:\z|[^0-9xX.]|\.0*(?:\z|[^0-9]))|00+[xX]|0[xX]0*(?:\z|[^0-9a-fA-F])))";
 
 /// A number that is not read here: hexadecimal with a point or a power (`0x1p3` is 8), infinite or none
 /// with a sign or a blank before it (`-info`, `+nan`), and one too large below 0.
-const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
+#[verus_verify]
+pub(in crate::spl) const UNREAD: &str = r"^(?:[\t-\r ]*[+-]?0[xX](?:[0-9a-fA-F]+(?:\.|[pP][+-]?\d)|\.[0-9a-fA-F])|(?:[\t-\r ]+[+-]?|[+-])(?:[iI][nN][fF]|[nN][aA][nN])|[\t-\r ]*-(?:0*[1-9]\d*\.?\d*|0*\.0*[1-9]\d*)[eE]\+?0*(?:309|3[1-9]\d|[4-9]\d\d|[1-9]\d{3,}))";
 
 /// A part of a text that a pattern finds.
 fn part(of: &Term, pattern: &str, group: u32) -> Term {
@@ -142,7 +163,7 @@ fn kind(of: &Term) -> Term {
     let spelled =
         Predicate::test(of.again(), Op::Eq(None), words, Truth::False).with("case", Case::Exact);
     let whole = Term::choose(vec![(has(PLAIN), a("whole"))], Some(a("number")));
-    let padded = vec![(has(r"^0\d"), a("padded address"))];
+    let padded = vec![(has(PADDED), a("padded address"))];
     let address = Term::choose(padded, Some(a("address")));
     let started = Term::choose(
         vec![
@@ -154,7 +175,7 @@ fn kind(of: &Term) -> Term {
     );
     Term::choose(
         vec![
-            (has(r"^\d+\z"), whole),
+            (has(DIGITS), whole),
             (has(PLAIN), Term::constant(Constant::Missing)),
             (has(UNREAD), a("unread")),
             (has(MISSPELLED), a("unread")),
