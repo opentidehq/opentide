@@ -57,6 +57,8 @@ use super::columns_proof::texts_in;
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{project_step, standing, tidy};
 #[cfg(verus_keep_ghost)]
+use super::columns_proof::{row_stands, stands_for};
+#[cfg(verus_keep_ghost)]
 use super::evaluated_proof::chained;
 #[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{cols_at, named_by};
@@ -73,11 +75,18 @@ use super::fits::{cols_of, extends, whole_literal};
 #[cfg(verus_keep_ghost)]
 use super::fits_call::agrees_call_types;
 #[cfg(verus_keep_ghost)]
-use super::forked::{is_forked, kept_behind};
+use super::forked::{
+    Before, Branch, branch_asks, branch_start, fork_ready, fork_rel, forked_of, is_forked,
+    kept_behind, kept_so, lemma_once_may, ran_branch, read_table, reorders, started_so,
+};
+#[cfg(verus_keep_ghost)]
+use super::forked_proof::{fork_step, leaves_fork, outs_of};
 #[cfg(verus_keep_ghost)]
 use super::limited_proof::limit_by_step;
 #[cfg(verus_keep_ghost)]
 use super::looked::{is_one_name, names_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::kept;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Columns, column_name};
 #[cfg(verus_keep_ghost)]
@@ -90,6 +99,8 @@ use super::sorted::is_limit_by;
 #[cfg(verus_keep_ghost)]
 use super::sorted::{is_limit, last_cut};
 #[cfg(verus_keep_ghost)]
+use super::sorted_proof::lemma_gives_weaker;
+#[cfg(verus_keep_ghost)]
 use super::sorted_proof::{Turns, at_most_rows, first_step, lemma_limit_number, turned};
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::{allowed, in_turn, unsorted};
@@ -98,15 +109,23 @@ use super::sorts_proof::mixed_step;
 #[cfg(verus_keep_ghost)]
 use super::sources_proof::{from_columns, from_may, metadata_of, reads_well};
 #[cfg(verus_keep_ghost)]
+use super::staged::once_of;
+#[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then, where_step};
 #[cfg(verus_keep_ghost)]
 use super::staged::{covers, gives_so, is_read, row_covered, rows_covered};
+#[cfg(verus_keep_ghost)]
+use super::stages::asked;
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, Told, limited_by, picks, renamed_by};
 #[cfg(verus_keep_ghost)]
 use super::stages::{
     all_named, all_read, closed, given_columns, given_fields, key_columns, last_named, matched_by,
     piece_texts, title,
+};
+#[cfg(verus_keep_ghost)]
+use super::stages::{
+    branch_rows, fork_union, forked, rows_of, set_column, taken_first, union_columns,
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_named;
@@ -129,9 +148,15 @@ use super::steps::{
 #[cfg(verus_keep_ghost)]
 use super::steps::{cols_go, is_ready, source_of, source_series, source_start};
 #[cfg(verus_keep_ghost)]
+use super::steps::{is_sortless, start_flags};
+#[cfg(verus_keep_ghost)]
 use super::turned_proof::sort_step;
 #[cfg(verus_keep_ghost)]
+use super::united_proof::{alike, of_one_shape};
+#[cfg(verus_keep_ghost)]
 use super::unsorted_proof::events_mind_no_sort;
+#[cfg(verus_keep_ghost)]
+use super::value::Ty;
 #[cfg(verus_keep_ghost)]
 use super::{
     evaluated_proof::{field_cols, field_static},
@@ -1412,6 +1437,473 @@ proof fn lemma_where_answers(
     assert(all_ready(t, 1, steps, been, last));
     assert(pinned(t, source_start(first, None, of), of.steps@, been, last, cols_of(now.env)));
     assert(cols_of(now.env) == cols);
+}
+
+// A `FORK` of two `WHERE`s gives only rows that one of them keeps ------------------------------
+/// The columns behind a `FORK` of two branches that leave `cols`.
+spec fn both_cols(cols: Columns) -> Columns {
+    set_column(union_columns(seq![cols, cols]), "_fork"@, Ty::Text, true)
+}
+
+/// Whether `row`, of a table with the columns `got`, is a row of the source that `a` or `b`
+/// keeps, with the name of that branch in `_fork`.
+spec fn from_branch(
+    t: Told,
+    source: Source,
+    cols: Columns,
+    a: Expr,
+    b: Expr,
+    got: Columns,
+    row: Record,
+) -> bool {
+    exists|s: Record, i: int, y: Record|
+        #![trigger row_stands(both_cols(cols), forked(s, i), got, y)]
+        {
+            &&& from_row(t, source, cols, unsorted(s))
+            &&& i == 0 && kept(asked(t, cols, unsorted(s)), a) || i == 1 && kept(
+                asked(t, cols, unsorted(s)),
+                b,
+            )
+            &&& row_stands(both_cols(cols), forked(s, i), got, y)
+            &&& unsorted(row) == unsorted(y)
+        }
+}
+
+spec fn only_branches(t: Told, source: Source, cols: Columns, a: Expr, b: Expr) -> spec_fn(
+    Flow,
+) -> bool {
+    |f: Flow|
+        forall|j: int|
+            0 <= j < f.rows.len() ==> from_branch(
+                t,
+                source,
+                cols,
+                a,
+                b,
+                f.cols,
+                (#[trigger] f.rows[j]).row,
+            )
+}
+
+/// What is asked of a condition of a branch and of the source's rows.
+spec fn asks_where(t: Told, source: Source, cols: Columns, cond: Expr) -> bool {
+    &&& proved(cond) || tests_casing(cond)
+    &&& !written_only(cond)
+    &&& events_mind_no_sort(t, cols, cond)
+    &&& forall|row: Record|
+        from_row(t, source, cols, unsorted(row)) ==> #[trigger] row_covered(t, cols, cond, row)
+}
+
+/// Whether the branch is one `WHERE`.
+spec fn is_where(of: Pipeline, cond: Expr) -> bool {
+    of.steps@.len() == 1 && of.steps@[0].does == Does::Where(cond)
+}
+
+/// A branch of one `WHERE` is ready whatever its walk was, and gives what the `WHERE` keeps.
+proof fn lemma_where_branch(
+    before: Before<'_>,
+    of: Seq<Pipeline>,
+    runs: Seq<Branch<'_>>,
+    i: int,
+    t: Told,
+    source: Source,
+    cols: Columns,
+    cond: Expr,
+)
+    requires
+        0 <= i < runs.len(),
+        ran_branch(before, of, runs, i),
+        started_so(before, of, runs, i, t),
+        branch_asks(before, of, runs.take(i), t),
+        cols == cols_of(before.first.env),
+        !cols.known.contains_key("_ignored"@),
+        is_where(of[i], cond),
+        asks_where(t, source, cols, cond),
+        forall|m: int|
+            0 <= m < read_table(before, t).rows.len() ==> from_row(
+                t,
+                source,
+                cols,
+                unsorted((#[trigger] read_table(before, t).rows[m]).row),
+            ),
+    ensures
+        all_ready(t, 0, of[i].steps@, runs[i].been, of[i].steps@.len()),
+        cols_of(runs[i].after.env) == cols,
+        runs[i].pipe.turns().len() == 0,
+{
+    let run = runs[i];
+    let steps = of[i].steps@;
+    let start = branch_start(before, of, runs.take(i));
+    let read = read_table(before, t);
+    assert(kept_so(before, run.before));
+    assert(is_for(t, run.before, start));
+    assert(all_ready(t, 0, steps, run.been, 0));
+    assert(has_been(run.before, start, steps, run.been, 0));
+    let one = run.been[0];
+    let h = How { t, named: one.l.s.named() };
+    let series = before.first.env.series;
+    assert(cols_of(one.l.env) == cols);
+    assert(!is_serial(series, 0, steps, 0) ==> !series);
+    let may = turned(one.turns, led_by(begins(t, start, run.been), 0, t, steps, run.been, 0));
+    assert(led_by(begins(t, start, run.been), 0, t, steps, run.been, 0) == reorders(read));
+    assert(gives(one.input, h, cols, series, turned(one.turns, reorders(read))));
+    assert(covers(one.input, h, cols, cond)) by {
+        reveal(gives);
+        reveal(covers);
+        assert forall|p: means::Plan, w: World, at: Scope|
+            #![trigger table(w, p, at)]
+            says_plan(one.input, p) && is_read(h, w) implies (table(w, p, at) matches Ok(rows)
+            ==> rows_covered(h.t, cols, cond, rows)) by {
+            assert(gives_so(p, h, w, at, cols, series, turned(one.turns, reorders(read))));
+            let rows = table(w, p, at)->Ok_0;
+            let found = lemma_some_order(one.turns, rows);
+            let got = Flow { cols, rows, series };
+            assert(turned(one.turns, reorders(read))(got));
+            assert(allowed(one.turns, got.rows, found));
+            let there = Flow { rows: in_turn(got.rows, found), ..got };
+            assert(reorders(read)(there));
+            let order = choose|order: Seq<int>| #[trigger]
+                is_order(order, read.rows.len()) && there == (Flow {
+                    rows: in_turn(read.rows, order),
+                    ..read
+                });
+            assert forall|k: int| 0 <= k < rows.len() implies #[trigger] row_covered(
+                t,
+                cols,
+                cond,
+                rows[k].row,
+            ) by {
+                let m = lemma_has_place(found, rows.len(), k);
+                assert(there.rows.len() == rows.len());
+                assert(there.rows[m].row == unsorted(rows[k].row));
+                assert(there.rows[m].row == unsorted(read.rows[order[m]].row));
+                assert(from_row(t, source, cols, unsorted(read.rows[order[m]].row)));
+            }
+        }
+    }
+    assert(is_ready(one.l, steps[0], one.input, h, one.way));
+    assert(one_ready(t, steps, one, 0));
+    assert(all_ready(t, 0, steps, run.been, 1)) by {
+        assert forall|k: int| 0 <= k < 1 implies one_ready(
+            t,
+            steps,
+            #[trigger] run.been[k],
+            k,
+        ) by {}
+    }
+    assert(is_sortless(0, steps, 1));
+    assert(pinned(t, start, steps, run.been, 1, cols_of(run.after.env)));
+}
+
+/// A row that a `WHERE` of a branch gives is a row of the source that the condition keeps.
+proof fn lemma_branch_row(
+    t: Told,
+    source: Source,
+    cond: Expr,
+    turns: Turns,
+    before: Flow,
+    out: Flow,
+    k: int,
+)
+    requires
+        turned(Seq::empty(), then(reorders(before), where_step(t, cond)))(out),
+        0 <= k < out.rows.len(),
+        forall|m: int|
+            0 <= m < before.rows.len() ==> from_row(
+                t,
+                source,
+                before.cols,
+                unsorted((#[trigger] before.rows[m]).row),
+            ),
+    ensures
+        from_row(t, source, before.cols, unsorted(out.rows[k].row)),
+        kept(asked(t, before.cols, unsorted(out.rows[k].row)), cond),
+        out.cols == before.cols,
+{
+    let found = lemma_some_order(Seq::empty(), out.rows);
+    let there = Flow { rows: in_turn(out.rows, found), ..out };
+    assert(then(reorders(before), where_step(t, cond))(there));
+    let read = choose|read: Flow| #[trigger]
+        reorders(before)(read) && where_step(t, cond)(read, there);
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, before.rows.len()) && read == (Flow {
+            rows: in_turn(before.rows, order),
+            ..before
+        });
+    let m = lemma_has_place(found, out.rows.len(), k);
+    assert(there.rows[m].row == unsorted(out.rows[k].row));
+    let keeps = |r: Tuple| kept(asked(t, read.cols, r.row), cond);
+    assert(there.rows == read.rows.filter(keeps));
+    read.rows.lemma_filter_pred(keeps, m);
+    assert(there.rows.contains(there.rows[m]));
+    read.rows.lemma_filter_contains_rev(keeps, there.rows[m]);
+    let j = choose|j: int| 0 <= j < read.rows.len() && read.rows[j] == there.rows[m];
+    assert(read.rows[j].row == unsorted(before.rows[order[j]].row));
+}
+
+/// **A `FROM` and a `FORK` of two `WHERE`s.** From [`answers_forked`], whatever its parts are,
+/// every row of the answer is a row of the source that `a` or `b` keeps. What is asked is of
+/// the query, of the `FROM`'s own rows, and that the engine evaluates the plan that the
+/// branches share.
+proof fn lemma_forked_where_answers(
+    first: Lower<'_>,
+    of: Pipeline,
+    cut: int,
+    parts: Parts<'_>,
+    been: Seq<Been<'_>>,
+    turns: Turns,
+    now: Lower<'_>,
+    r: Json,
+    t: Told,
+    w: World,
+    source: Source,
+    a: Expr,
+    b: Expr,
+)
+    requires
+        answers_forked(first, of, cut, 1, parts, been, turns, now, r),
+        of.steps@.len() == 2,
+        of.steps@[0].does == Does::From(source),
+        fork_branches(of.steps@[1].does).len() == 2,
+        is_where(fork_branches(of.steps@[1].does)[0], a),
+        is_where(fork_branches(of.steps@[1].does)[1], b),
+        !source.is_series,
+        t.text == first.text@,
+        reads_well(t, source, first.env.ecs),
+        once_of(t, parts.name) is Some,
+        is_read(How { t, named: parts.mid.s.named().push((parts.name, parts.input)) }, w),
+        !metadata_of(source.metadata@).contains("_ignored"@),
+        leaves_fork(
+            seq![
+                from_columns(metadata_of(source.metadata@), first.env.ecs),
+                from_columns(metadata_of(source.metadata@), first.env.ecs),
+            ],
+        ),
+        asks_where(t, source, from_columns(metadata_of(source.metadata@), first.env.ecs), a),
+        asks_where(t, source, from_columns(metadata_of(source.metadata@), first.env.ecs), b),
+    ensures
+        gives(
+            r,
+            How { t, named: now.s.named() },
+            cols_of(now.env),
+            false,
+            only_branches(
+                t,
+                source,
+                from_columns(metadata_of(source.metadata@), first.env.ecs),
+                a,
+                b,
+            ),
+        ),
+{
+    let cols = from_columns(metadata_of(source.metadata@), first.env.ecs);
+    let (steps, mid) = (of.steps@, parts.mid);
+    let of_branches = fork_branches(steps[1].does);
+    let runs = parts.runs;
+    let before = forked_from(parts);
+    let first_start = source_start(first, None, of);
+    assert(source_of(of) == source);
+    assert(source_series(of) == source.is_series);
+    assert(is_for(t, first, first_start));
+    assert(all_ready(t, 1, steps, parts.been, 1));
+    assert(cols_of(mid.env) == cols);
+    assert(is_serial(source_series(of), 1, steps, 1) == source.is_series);
+    assert(!mid.env.series);
+    assert(is_steady(mid, parts.pipe.turns()));
+    assert(begins(t, first_start, parts.been) == from_may(t, source));
+    assert(led_by(from_may(t, source), 1, t, steps, parts.been, 1) == from_may(t, source));
+    let h0 = How { t, named: mid.s.named() };
+    let may = turned(parts.pipe.turns(), from_may(t, source));
+    assert(gives(parts.input, h0, cols, false, may));
+    assert(tidy(parts.input, h0, cols));
+    let more = How { t, named: mid.s.named().push((parts.name, parts.input)) };
+    assert(more.named.is_prefix_of(more.named)) by {
+        assert(more.named.subrange(0, more.named.len() as int) =~= more.named);
+    }
+    lemma_once_may(before, t, more, may, w);
+    let read = read_table(before, t);
+    assert forall|m: int| 0 <= m < read.rows.len() implies from_row(
+        t,
+        source,
+        cols,
+        unsorted((#[trigger] read.rows[m]).row),
+    ) by {
+        let found = lemma_some_order(parts.pipe.turns(), read.rows);
+        assert(may(read));
+        assert(allowed(parts.pipe.turns(), read.rows, found));
+        let there = Flow { rows: in_turn(read.rows, found), ..read };
+        assert(from_may(t, source)(there));
+        let k = lemma_has_place(found, read.rows.len(), m);
+        assert(there.rows[k].row == unsorted(read.rows[m].row));
+    }
+    let any = |f: Flow| true;
+    lemma_gives_weaker(parts.input, h0, cols, false, may, any);
+    assert(branch_asks(before, of_branches, runs.take(0), t));
+    assert(runs.len() == 2);
+    assert(ran_branch(before, of_branches, runs, 0));
+    assert(started_so(before, of_branches, runs, 0, t));
+    lemma_where_branch(before, of_branches, runs, 0, t, source, cols, a);
+    assert(branch_asks(before, of_branches, runs.take(1), t)) by {
+        assert forall|j: int| 0 <= j < runs.take(1).len() implies all_ready(
+            t,
+            0,
+            of_branches[j].steps@,
+            (#[trigger] runs.take(1)[j]).been,
+            of_branches[j].steps@.len(),
+        ) by {
+            assert(runs.take(1)[j] == runs[0]);
+        }
+    }
+    assert(ran_branch(before, of_branches, runs, 1));
+    assert(started_so(before, of_branches, runs, 1, t));
+    lemma_where_branch(before, of_branches, runs, 1, t, source, cols, b);
+    assert(branch_asks(before, of_branches, runs, t)) by {
+        assert forall|j: int| 0 <= j < runs.len() implies all_ready(
+            t,
+            0,
+            of_branches[j].steps@,
+            (#[trigger] runs[j]).been,
+            of_branches[j].steps@.len(),
+        ) by {
+            assert(j == 0 || j == 1);
+        }
+    }
+    let after_cols = Seq::new(runs.len(), |i: int| cols_of(runs[i].after.env));
+    assert(after_cols =~= seq![cols, cols]);
+    assert(of_one_shape(after_cols)) by {
+        assert forall|i: int| 0 <= i < after_cols.len() implies alike(
+            #[trigger] after_cols[i],
+            after_cols[0],
+        ) by {
+            assert(after_cols[i] == after_cols[0]);
+        }
+    }
+    assert(fork_ready(before, of_branches, runs, t)) by {
+        assert forall|i: int| 0 <= i < runs.len() implies (#[trigger] runs[i]).pipe.turns().len()
+            == 0 by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    assert(kept_behind(before, parts.after));
+    let start = fork_start(first, None, of, 1, parts);
+    assert(is_for(t, parts.after, start));
+    assert(all_ready(t, 2, steps, been, 2));
+    let x = (start.may)(t, start_flags(start, been));
+    assert(led_by(begins(t, start, been), 2, t, steps, been, 2) == x);
+    assert(!is_serial(false, 2, steps, 2));
+    let whole = turned(turns, then(x, first_step(cut)));
+    let h = How { t, named: now.s.named() };
+    assert(gives(r, h, cols_of(now.env), false, whole));
+    let only = only_branches(t, source, cols, a, b);
+    assert forall|f: Flow|
+        f.cols == cols_of(now.env) && f.series == false && whole(f) implies #[trigger] only(f) by {
+        assert forall|j: int| 0 <= j < f.rows.len() implies from_branch(
+            t,
+            source,
+            cols,
+            a,
+            b,
+            f.cols,
+            (#[trigger] f.rows[j]).row,
+        ) by {
+            let found = lemma_some_order(turns, f.rows);
+            let cut_to = Flow { rows: in_turn(f.rows, found), ..f };
+            assert(then(x, first_step(cut))(cut_to));
+            let stirred_to = choose|s: Flow| #[trigger] x(s) && first_step(cut)(s, cut_to);
+            let m = lemma_has_place(found, f.rows.len(), j);
+            assert(cut_to.rows[m].row == unsorted(f.rows[j].row));
+            assert(cut_to.rows == taken_first(stirred_to.rows, cut));
+            assert(cut_to.rows.len() == f.rows.len());
+            assert(cut_to.rows.len() <= stirred_to.rows.len());
+            assert(stirred_to.rows[m] == cut_to.rows[m]);
+            let a_of = turned(parts.pipe.turns(), from_may(t, source));
+            let union = then(a_of, standing(fork_rel(t, of_branches, runs)));
+            assert(then(union, stirred())(stirred_to));
+            let u = choose|u: Flow| #[trigger] union(u) && stirred()(u, stirred_to);
+            let order = choose|order: Seq<int>| #[trigger]
+                is_order(order, u.rows.len()) && stirred_to == (Flow {
+                    rows: in_turn(u.rows, order),
+                    ..u
+                });
+            let p = order[m];
+            assert(stirred_to.rows[m].row == unsorted(u.rows[p].row));
+            let start_of = choose|s: Flow| #[trigger]
+                a_of(s) && standing(fork_rel(t, of_branches, runs))(s, u);
+            let meant = choose|meant: Flow| #[trigger]
+                fork_rel(t, of_branches, runs)(start_of, meant) && stands_for(meant, u);
+            let forked_by = forked_of(t, of_branches, runs, start_of);
+            let outs = choose|outs: Seq<Flow>| #[trigger]
+                outs_of(forked_by, start_of, outs) && fork_union(start_of, outs, meant);
+            assert(outs.len() == 2);
+            assert(forked_by.cols[0] == cols && forked_by.cols[1] == cols);
+            assert(outs.map_values(|o: Flow| o.cols) =~= seq![cols, cols]);
+            assert(meant.cols == both_cols(cols));
+            let n0 = outs[0].rows.len();
+            let parts_rows = branch_rows(outs);
+            assert(outs.drop_last().drop_last() =~= Seq::<Flow>::empty());
+            assert(outs.drop_last().last() == outs[0]);
+            assert(branch_rows(outs.drop_last().drop_last()) =~= Seq::<(int, Tuple)>::empty());
+            reveal_with_fuel(branch_rows, 3);
+            assert(parts_rows.len() == n0 + outs[1].rows.len());
+            let places = choose|places: Seq<int>| #[trigger]
+                picks(rows_of(parts_rows), meant.rows, places) && (forall|i: int, j: int|
+                    0 <= i < j < places.len() && parts_rows[#[trigger] places[i]].0
+                        == parts_rows[#[trigger] places[j]].0 ==> places[i] < places[j]);
+            assert(row_stands(meant.cols, meant.rows[p].row, u.cols, u.rows[p].row));
+            let q = places[p];
+            let which: int = if q < n0 {
+                0
+            } else {
+                1
+            };
+            let at = if q < n0 {
+                q
+            } else {
+                q - n0
+            };
+            assert(meant.rows[p] == parts_rows[q].1);
+            assert(parts_rows[q].1.row == forked(outs[which].rows[at].row, which));
+            let cond = if which == 0 {
+                a
+            } else {
+                b
+            };
+            assert((forked_by.steps[which])(start_of, outs[which]));
+            assert(outs_of(forked_by, start_of, outs));
+            assert(outs[which].cols == cols);
+            assert(outs[which].cols == start_of.cols) by {
+                let some = lemma_some_order(Seq::empty(), outs[which].rows);
+                let (bs, rn) = (of_branches[which].steps@, runs[which]);
+                reveal_with_fuel(led_by, 2);
+                assert(led_by(reorders(start_of), 0, t, bs, rn.been, bs.len()) == then(
+                    reorders(start_of),
+                    where_step(t, cond),
+                ));
+            }
+            assert(start_of.cols == cols);
+            assert forall|m: int| 0 <= m < start_of.rows.len() implies from_row(
+                t,
+                source,
+                start_of.cols,
+                unsorted((#[trigger] start_of.rows[m]).row),
+            ) by {
+                let found = lemma_some_order(parts.pipe.turns(), start_of.rows);
+                assert(allowed(parts.pipe.turns(), start_of.rows, found));
+                let there = Flow { rows: in_turn(start_of.rows, found), ..start_of };
+                assert(from_may(t, source)(there));
+                let k = lemma_has_place(found, start_of.rows.len(), m);
+                assert(there.rows[k].row == unsorted(start_of.rows[m].row));
+            }
+            assert(turned(Seq::empty(), then(reorders(start_of), where_step(t, cond)))(outs[which]))
+                by {
+                reveal_with_fuel(led_by, 2);
+            }
+            lemma_branch_row(t, source, cond, Seq::empty(), start_of, outs[which], at);
+            let s = outs[which].rows[at].row;
+            assert(from_row(t, source, cols, unsorted(s)));
+        }
+    }
+    lemma_gives_weaker(r, h, cols_of(now.env), false, whole, only);
 }
 
 // A later command whose premise reads the marks ------------------------------------------

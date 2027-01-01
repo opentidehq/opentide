@@ -470,6 +470,7 @@ pub(super) open spec fn moves(
     &&& extends(before, after)
     &&& next.most == most_after(pipe.most, step.does)
     &&& is_steady(after, next.turns())
+    &&& !(step.does is Sort) && pipe.turns().len() == 0 ==> next.turns().len() == 0
     &&& way.left == is_left(step.does, rest, pipe.most, before.last_cut)
     &&& step.does matches Does::Stats(of) ==> stats_named::kept_so(before.text@, of, way.kept)
     &&& way.turns == pipe.turns()
@@ -845,6 +846,11 @@ pub(super) open spec fn has_grown(
         ) ==> extends(been[i as int].l, next)
 }
 
+/// Whether no command from `from` on, of the first `n`, is a `SORT`.
+pub(super) open spec fn is_sortless(from: nat, steps: Seq<Step>, n: int) -> bool {
+    forall|k: int| from <= k < n ==> !((#[trigger] steps[k]).does is Sort)
+}
+
 /// What the plan of the first `n` commands gives, and that `been` is how it came to be:
 /// what [`all_ready`] asks is asked of plans that give what the commands before say.
 pub(super) open spec fn leads_by(
@@ -862,7 +868,8 @@ pub(super) open spec fn leads_by(
     &&& stands(first, start, steps, been, n, now, pipe.turns(), r)
     &&& forall|t: Told| #[trigger]
         all_ready(t, start.from, steps, been, n) && is_for(t, first, start) ==> now.last_cut
-            == first.last_cut && pipe.most == most_by(start.most, start.from, steps, n)
+            == first.last_cut && pipe.most == most_by(start.most, start.from, steps, n) && (
+        is_sortless(start.from, steps, n as int) ==> pipe.turns().len() == 0)
     &&& forall|i: nat| start.from <= i < n ==> #[trigger] has_been(first, start, steps, been, i)
     &&& forall|i: nat|
         start.from <= i < n ==> #[trigger] has_grown(first, start, steps, been, i, now)
@@ -1346,7 +1353,15 @@ proof fn lemma_leads_on(
         &&& tidy(r, h, cols_of(now.env))
         &&& now.last_cut == first.last_cut
         &&& next.most == most_by(start.most, from, steps, (n + 1) as nat)
+        &&& is_sortless(from, steps, (n + 1) as int) ==> next.turns().len() == 0
     } by {
+        if is_sortless(from, steps, (n + 1) as int) {
+            assert(is_sortless(from, steps, n as int)) by {
+                assert forall|k: int| from <= k < n implies !((
+                #[trigger] steps[k]).does is Sort) by {}
+            }
+            assert(!(steps[n as int].does is Sort));
+        }
         let h = How { t, named: before.s.named() };
         let mid = How { t, named: after.s.named() };
         let may = led_by(begins(t, start, more), from, t, steps, been, n);

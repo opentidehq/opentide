@@ -264,6 +264,18 @@ pub(super) open spec fn fork_ready(
     &&& of_one_shape(cols)
 }
 
+/// Where the branches before branch `i` are ready, its walk started from the lowering before
+/// the `FORK`: its text, its names and the plans that it had.
+pub(super) open spec fn started_so(
+    b: Before<'_>,
+    of: Seq<Pipeline>,
+    runs: Seq<Branch<'_>>,
+    i: int,
+    t: Told,
+) -> bool {
+    branch_asks(b, of, runs.take(i), t) ==> kept_so(b, runs[i].before)
+}
+
 /// What the lowering keeps of itself across a `FORK`, where it is ready.
 pub(super) open spec fn kept_behind(b: Before<'_>, now: Lower<'_>) -> bool {
     &&& now.text@ == b.first.text@
@@ -274,18 +286,15 @@ pub(super) open spec fn kept_behind(b: Before<'_>, now: Lower<'_>) -> bool {
     &&& !now.env.series
 }
 
-/// What the lowering of a `FORK` says.
-pub(super) open spec fn is_forked(
+/// What the plan of a `FORK` gives where it is ready, of whatever the plan before it gives.
+pub(super) open spec fn claims_union(
     b: Before<'_>,
     of: Seq<Pipeline>,
     runs: Seq<Branch<'_>>,
     now: Lower<'_>,
     r: Json,
 ) -> bool {
-    &&& runs.len() == of.len()
-    &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of, runs, i)
-    &&& forall|t: Told| #[trigger] fork_ready(b, of, runs, t) ==> kept_behind(b, now)
-    &&& forall|t: Told, may: spec_fn(Flow) -> bool|
+    forall|t: Told, may: spec_fn(Flow) -> bool|
         #![trigger fork_ready(b, of, runs, t), then(may, standing(fork_rel(t, of, runs)))]
         {
             let h = How { t, named: b.first.s.named() };
@@ -304,6 +313,21 @@ pub(super) open spec fn is_forked(
                 then(may, standing(fork_rel(t, of, runs))),
             ) && tidy(r, more, cols_of(now.env))
         }
+}
+
+/// What the lowering of a `FORK` says.
+pub(super) open spec fn is_forked(
+    b: Before<'_>,
+    of: Seq<Pipeline>,
+    runs: Seq<Branch<'_>>,
+    now: Lower<'_>,
+    r: Json,
+) -> bool {
+    &&& runs.len() == of.len()
+    &&& forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of, runs, i)
+    &&& forall|t: Told| #[trigger] fork_ready(b, of, runs, t) ==> kept_behind(b, now)
+    &&& forall|i: int, t: Told| 0 <= i < runs.len() ==> #[trigger] started_so(b, of, runs, i, t)
+    &&& claims_union(b, of, runs, now, r)
 }
 
 /// What holds of the lowering behind the branches `runs`, where they are ready: its text, its
@@ -371,7 +395,13 @@ proof fn lemma_branch_given(
 
 /// In every run that reads the plans of a lowering behind the `FORK`, the table that the name
 /// stands for is one that the plan before it may give.
-proof fn lemma_once_may(b: Before<'_>, t: Told, more: How, may: spec_fn(Flow) -> bool, w: World)
+pub(super) proof fn lemma_once_may(
+    b: Before<'_>,
+    t: Told,
+    more: How,
+    may: spec_fn(Flow) -> bool,
+    w: World,
+)
     requires
         more.t == t,
         b.first.s.named().push((b.name, b.input)).is_prefix_of(more.named),
@@ -705,6 +735,7 @@ impl Lower<'_> {
                     && self.s.named() == first.s.named().push((name@, input)),
                 is_mine ==> forall|t: Told| #[trigger] branch_asks(b, of@, runs, t) ==> kept_so(b, *self),
                 is_mine ==> forall|i: int| 0 <= i < n ==> #[trigger] ran_branch(b, of@, runs, i),
+                forall|i: int, t: Told| 0 <= i < n ==> #[trigger] started_so(b, of@, runs, i, t),
                 is_mine ==> forall|i: int, t: Told|
                     0 <= i < n ==> #[trigger] branch_kept(b, of@, runs, i, *self, t),
                 forall|i: int| 0 <= i < n ==> {
@@ -765,6 +796,15 @@ impl Lower<'_> {
                     let run = Branch { before, after: mid, pipe: own, been, made: bare };
                     runs = had.push(run);
                     assert(runs.take(n as int) =~= had);
+                    assert forall|i: int, t: Told| 0 <= i <= n implies #[trigger] started_so(b, of@, runs, i, t) by {
+                        if i < n {
+                            assert(started_so(b, of@, had, i, t));
+                            assert(runs.take(i) =~= had.take(i));
+                            assert(runs[i] == had[i]);
+                        } else if branch_asks(b, of@, had, t) {
+                            assert(kept_so(b, before));
+                        }
+                    }
                     assert forall|i: int| 0 <= i <= n implies #[trigger] ran_branch(b, of@, runs, i) by {
                         assert(runs.take(i) =~= had.take(i));
                         if i < n {
@@ -908,6 +948,7 @@ impl Lower<'_> {
                 assert(runs.len() == of@.len());
                 assert(forall|i: int| 0 <= i < runs.len() ==> #[trigger] ran_branch(b, of@, runs, i));
                 assert(forall|t: Told| #[trigger] fork_ready(b, of@, runs, t) ==> kept_behind(b, now));
+                assert(claims_union(b, of@, runs, now, r.formal()));
                 assert(is_forked(b, of@, runs, now, r.formal()));
             }
         }
