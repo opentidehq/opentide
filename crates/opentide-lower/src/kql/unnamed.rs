@@ -4,16 +4,18 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::{Fate, Scope};
+use opentide_semantics::env::{Fate, Scope, Stop};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
 use super::meaning::tables::grouped;
-use super::meaning::texts;
-use super::meaning::values::{self, Rowed, row_for};
-use crate::told::exact::May;
+use super::meaning::texts::{self, Looked};
+use super::meaning::values::{self, Rowed, row_for, test_of};
+use crate::told::exact::{May, only};
+use opentide_semantics::truth::Truth;
+use opentide_semantics::test::said;
 use crate::told::outcomes::{Comes, just};
 use super::meaning::{
     Asked, adds_whole, argument, argument_type, arguments, call, constants, parsed_again, reread, type_named, writtens, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
@@ -493,6 +495,243 @@ proof fn lemma_compared(a: Asked, b: Asked, op: Text, x: Comes, tx: Type, y: Com
     assert(values::compared(a, op, x, tx, y, ty) =~= values::compared(b, op, x, tx, y, ty));
 }
 
+proof fn lemma_compared_to(
+    a: Asked,
+    b: Asked,
+    op: Text,
+    x: Comes,
+    tx: Type,
+    y: Comes,
+    ty: Type,
+    c: Option<Value>,
+)
+    requires
+        same_world(a, b),
+    ensures
+        values::compared_to(a, op, x, tx, y, ty, c) == values::compared_to(b, op, x, tx, y, ty, c),
+{
+    assert forall|p: Comes, tp: Type, r: Comes, tr: Type| #[trigger]
+        values::compared(a, op, p, tp, r, tr) == values::compared(b, op, p, tp, r, tr) by {
+        lemma_compared(a, b, op, p, tp, r, tr);
+    }
+    assert(values::typed_constant(a, op, x, tx, y, ty, c) =~= values::typed_constant(
+        b,
+        op,
+        x,
+        tx,
+        y,
+        ty,
+        c,
+    ));
+    assert(values::compared_to(a, op, x, tx, y, ty, c) =~= values::compared_to(
+        b,
+        op,
+        x,
+        tx,
+        y,
+        ty,
+        c,
+    ));
+}
+
+// ------------------------------------------------------------------ operators on texts
+proof fn lemma_of_needle(
+    a: Asked,
+    b: Asked,
+    looked: Looked,
+    cs: bool,
+    written: bool,
+    x: Comes,
+    y: Comes,
+)
+    requires
+        same_world(a, b),
+    ensures
+        texts::of_needle(a, looked, cs, written, x, y) == texts::of_needle(
+            b,
+            looked,
+            cs,
+            written,
+            x,
+            y,
+        ),
+{
+    assert forall|s: Text, v: Text| #[trigger]
+        texts::cased(a, looked, cs, s, v) == texts::cased(b, looked, cs, s, v) by {
+        assert(texts::made_small(a, looked, s, v) =~= texts::made_small(b, looked, s, v));
+        assert(texts::cased(a, looked, cs, s, v) =~= texts::cased(b, looked, cs, s, v));
+    }
+    assert forall|s: Text, v: Text| #[trigger]
+        texts::any_folding(a, looked, s, v) == texts::any_folding(b, looked, s, v) by {
+        assert(texts::made_small(a, looked, s, v) =~= texts::made_small(b, looked, s, v));
+        assert(texts::any_folding(a, looked, s, v) =~= texts::any_folding(b, looked, s, v));
+    }
+    let f = |u: Value, w: Value| texts::cased(a, looked, cs, texts::text_of(u), texts::text_of(w));
+    let g = |u: Value, w: Value| texts::cased(b, looked, cs, texts::text_of(u), texts::text_of(w));
+    assert(f =~= g);
+    let h = |u: Value, w: Value|
+        texts::any_folding(a, looked, texts::text_of(u), texts::text_of(w));
+    let k = |u: Value, w: Value|
+        texts::any_folding(b, looked, texts::text_of(u), texts::text_of(w));
+    assert(h =~= k);
+    assert(texts::of_texts(a, looked, cs, x, y) =~= texts::of_texts(b, looked, cs, x, y));
+    assert(texts::of_needle(a, looked, cs, written, x, y) =~= texts::of_needle(
+        b,
+        looked,
+        cs,
+        written,
+        x,
+        y,
+    ));
+}
+
+proof fn lemma_text_test(
+    a: Asked,
+    b: Asked,
+    looked: Looked,
+    cs: bool,
+    left: Comes,
+    tl: Type,
+    right: Comes,
+    tr: Type,
+    needle: Option<Value>,
+)
+    requires
+        same_world(a, b),
+    ensures
+        texts::text_test(a, looked, cs, left, tl, right, tr, needle) == texts::text_test(
+            b,
+            looked,
+            cs,
+            left,
+            tl,
+            right,
+            tr,
+            needle,
+        ),
+{
+    lemma_converted(a, b, right, tr, Type::Str);
+    lemma_converted(a, b, left, tl, Type::Str);
+    assert forall|x: Comes| #[trigger]
+        texts::read_loose(a, x, looked, needle) == texts::read_loose(b, x, looked, needle) by {
+        lemma_by_row(a, b, "conversion"@, "dynamic::search::other"@, seq![x]);
+        lemma_by_row(a, b, "conversion"@, "dynamic::search::each"@, seq![x]);
+        lemma_converted(a, b, x, Type::Dyn, Type::Str);
+    }
+    assert forall|written: bool, x: Comes, y: Comes| #[trigger]
+        texts::of_needle(a, looked, cs, written, x, y) == texts::of_needle(
+            b,
+            looked,
+            cs,
+            written,
+            x,
+            y,
+        ) by {
+        lemma_of_needle(a, b, looked, cs, written, x, y);
+    }
+    let wanted = values::converted(a, right, tr, Type::Str);
+    let f = |x: Value|
+        |t: Fate<Truth>|
+            {
+                let read = texts::of_needle(
+                    a,
+                    looked,
+                    cs,
+                    needle is Some,
+                    texts::read_loose(a, just(x), looked, needle),
+                    wanted,
+                );
+                if one(x) is Missing && texts::absent_dynamic(looked) is Some {
+                    ||| t == Ok::<Truth, Stop>(said(texts::absent_dynamic(looked)->0))
+                    ||| cs && needle is None && looked is Word && test_of(
+                        wanted,
+                        |w: Value| only(said(texts::text_of(w).len() == 0)),
+                    )(t)
+                    ||| tl == Type::Unknown && texts::of_needle(
+                        a,
+                        looked,
+                        cs,
+                        needle is Some,
+                        just(Value::Str(Seq::empty())),
+                        wanted,
+                    )(t)
+                } else {
+                    read(t)
+                }
+            };
+    let g = |x: Value|
+        |t: Fate<Truth>|
+            {
+                let read = texts::of_needle(
+                    b,
+                    looked,
+                    cs,
+                    needle is Some,
+                    texts::read_loose(b, just(x), looked, needle),
+                    wanted,
+                );
+                if one(x) is Missing && texts::absent_dynamic(looked) is Some {
+                    ||| t == Ok::<Truth, Stop>(said(texts::absent_dynamic(looked)->0))
+                    ||| cs && needle is None && looked is Word && test_of(
+                        wanted,
+                        |w: Value| only(said(texts::text_of(w).len() == 0)),
+                    )(t)
+                    ||| tl == Type::Unknown && texts::of_needle(
+                        b,
+                        looked,
+                        cs,
+                        needle is Some,
+                        just(Value::Str(Seq::empty())),
+                        wanted,
+                    )(t)
+                } else {
+                    read(t)
+                }
+            };
+    assert forall|x: Value| #[trigger] f(x) == g(x) by {
+        assert(f(x) =~= g(x));
+    }
+    assert(f =~= g);
+    assert(texts::text_test(a, looked, cs, left, tl, right, tr, needle) =~= texts::text_test(
+        b,
+        looked,
+        cs,
+        left,
+        tl,
+        right,
+        tr,
+        needle,
+    ));
+}
+
+proof fn lemma_on_text(
+    a: Asked,
+    b: Asked,
+    op: Text,
+    left: Comes,
+    tl: Type,
+    right: Comes,
+    tr: Type,
+    needle: Option<Value>,
+)
+    requires
+        same_world(a, b),
+    ensures
+        texts::on_text(a, op, left, tl, right, tr, needle) == texts::on_text(
+            b,
+            op,
+            left,
+            tl,
+            right,
+            tr,
+            needle,
+        ),
+{
+    if let Some((looked, cs, _)) = texts::text_operator(op) {
+        lemma_text_test(a, b, looked, cs, left, tl, right, tr, needle);
+    }
+}
+
 proof fn lemma_compared_sides(
     a: Asked,
     b: Asked,
@@ -570,8 +809,7 @@ proof fn lemma_sum(
 }
 
 // ------------------------------------------------------------------ values
-/// The expressions whose values are said here: no set (`in`), no call, no
-/// operator on texts. A call is of a function of KQL that reads no other row, and no aggregate.
+/// The expressions whose values are said here: no set (`in`). A call is of a function of KQL that reads no other row, and no aggregate.
 /// Nor a chain of `+` and `-` alone, whose sum past 64 bits ([`long_sum`]) is not shown to be
 /// the same.
 pub(in crate::kql) open spec fn valued(e: Expr) -> bool
