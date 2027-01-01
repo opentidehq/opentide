@@ -21,8 +21,12 @@ pub ghost enum Member {
     /// A class, such as `[:alpha:]`.
     Class(Named),
     /// What is not said here: a character of more than one byte, a range that
-    /// goes down, an unknown class, or an element of a collation (`[.a.]`).
+    /// goes down.
     Beyond,
+    /// An element that is not read: an unknown class, an element of a collation
+    /// (`[.a.]`), or another `[` that may start one. Where it stands in a
+    /// bracket that does not end, that bracket is not read either.
+    Unsaid,
 }
 
 /// A part of a glob.
@@ -35,6 +39,9 @@ pub ghost enum Part {
     One,
     /// `[...]`: one byte, of the members or, negated, of none of them.
     Of(bool, Seq<Member>),
+    /// The `[` of a bracket that stops behind the `-` of a range: a `[` that is a
+    /// character only where the members before that range have it.
+    Dangling(Seq<Member>),
 }
 
 /// What is read behind a `[`.
@@ -43,6 +50,11 @@ pub ghost enum Bracket {
     Open,
     /// The members, and the text behind the `]`.
     Ends(Seq<Member>, Text),
+    /// It does not end, and the C library does not take its `[` as a character:
+    /// the text stops right behind the `-` of a range (`[0-`). It compares the
+    /// members as it reads them, so one of these that is the byte ends the
+    /// reading before the `-`, and the `[` is a character after all (`[[a-`).
+    Never(Seq<Member>),
 }
 
 /// Where the first `:]` of a text is.
@@ -65,14 +77,19 @@ pub open spec fn class_end(p: Text) -> Option<nat>
 pub open spec fn class_named(name: Text) -> Member {
     match posix_named(name) {
         Some(of) if name != "word"@ => Member::Class(of),
-        _ => Member::Beyond,
+        _ => Member::Unsaid,
     }
 }
 
 /// With one member more before the others.
 pub open spec fn and(one: Member, behind: Bracket) -> Bracket {
     match behind {
-        Bracket::Open => Bracket::Open,
+        Bracket::Open => if one is Unsaid {
+            Bracket::Never(Seq::empty())
+        } else {
+            Bracket::Open
+        },
+        Bracket::Never(more) => Bracket::Never(seq![one] + more),
         Bracket::Ends(more, rest) => Bracket::Ends(seq![one] + more, rest),
     }
 }
@@ -103,7 +120,7 @@ pub open spec fn members(p: Text, first: bool) -> Bracket
             Bracket::Open
         }
     } else if p[0] == '[' && p.len() > 1 && (p[1] == ':' || p[1] == '.' || p[1] == '=') {
-        and(Member::Beyond, members(p.skip(1), false))
+        and(Member::Unsaid, members(p.skip(1), false))
     } else if p[0] == '\\' {
         if p.len() < 2 {
             Bracket::Open
@@ -120,7 +137,9 @@ pub open spec fn members(p: Text, first: bool) -> Bracket
 pub open spec fn ranged(low: char, p: Text) -> Bracket
     decreases p.len(), 1nat,
 {
-    if p.len() < 2 || p[0] != '-' || p[1] == ']' {
+    if p.len() == 1 && p[0] == '-' {
+        and(range(low, low), Bracket::Never(Seq::empty()))
+    } else if p.len() < 2 || p[0] != '-' || p[1] == ']' {
         and(range(low, low), members(p, false))
     } else if p[1] == '\\' {
         if p.len() < 3 {
@@ -129,7 +148,7 @@ pub open spec fn ranged(low: char, p: Text) -> Bracket
             and(range(low, p[2]), members(p.skip(3), false))
         }
     } else if p[1] == '[' {
-        and(Member::Beyond, members(p.skip(2), false))
+        and(Member::Unsaid, members(p.skip(2), false))
     } else {
         and(range(low, p[1]), members(p.skip(2), false))
     }
@@ -167,6 +186,7 @@ pub open spec fn parts(p: Text) -> Option<Seq<Part>>
                 Part::Of(negated, of),
                 parts(rest),
             ),
+            Bracket::Never(of) => before(Part::Dangling(of), parts(p.skip(1))),
             _ => before(Part::Is('['), parts(p.skip(1))),
         }
     } else {
@@ -202,7 +222,7 @@ pub open spec fn has(of: Member, b: u8, folds: bool) -> bool {
             low <= b as char <= high
         },
         Member::Class(of) => b < 0x80 && among(of, b as char),
-        Member::Beyond => false,
+        Member::Beyond | Member::Unsaid => false,
     }
 }
 
@@ -228,6 +248,12 @@ pub open spec fn finds(of: Seq<Part>, b: Seq<u8>, folds: bool) -> bool
                 &&& b.len() > 0
                 &&& (exists|i: int|
                     0 <= i < members.len() && has(#[trigger] members[i], b[0], folds)) != negated
+                &&& finds(of.skip(1), b.skip(1), folds)
+            },
+            Part::Dangling(members) => {
+                &&& b.len() > 0
+                &&& b[0] == 0x5b
+                &&& exists|i: int| 0 <= i < members.len() && has(#[trigger] members[i], b[0], folds)
                 &&& finds(of.skip(1), b.skip(1), folds)
             },
         }
