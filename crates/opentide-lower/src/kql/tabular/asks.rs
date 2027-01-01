@@ -562,6 +562,8 @@ pub(in crate::kql) struct More {
     pub(in crate::kql) set: Vec<(String, Term)>,
     /// The columns that have a list as it came.
     pub(in crate::kql) lists: Vec<String>,
+    /// Those of them whose elements may have lost their own lists.
+    pub(in crate::kql) top: Vec<String>,
 }
 
 #[verus_verify]
@@ -575,6 +577,7 @@ impl More {
         Self {
             set: Vec::new(),
             lists: Vec::new(),
+            top: Vec::new(),
         }
     }
 
@@ -592,6 +595,7 @@ impl More {
     ) -> (Aggregate, Type) {
         let value = value.unwrap_or_else(|| (Term::row(), Type::Unknown));
         let most = Some(limited(asks.most, asks.stated));
+        let loose_value = value.1.is_loose();
         let (agg, term, ty) = made_of(
             profile,
             (asks.which, asks.percent),
@@ -602,6 +606,10 @@ impl More {
         );
         if under(term.draft(), "field").is_some() {
             if matches!(asks.which, Which::List | Which::Set) {
+                // Its elements are read as one value each.
+                if loose_value {
+                    self.top.push(column.to_owned());
+                }
                 self.lists.push(column.to_owned());
             }
             return (agg, ty);

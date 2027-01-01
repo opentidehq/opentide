@@ -494,18 +494,20 @@ fn an_expand_reads_its_lists_by_their_columns() {
     assert!(!made.contains("\"node\":\"map\""), "{made}");
 }
 
-/// A column that is a copy of another is spread from the one that it is a copy of.
+/// A column set to another as the row has it has the lists itself, and is spread from its own
+/// value.
 #[test]
-fn an_expand_of_a_copy_reads_what_it_is_a_copy_of() {
+fn an_expand_of_a_copy_reads_the_lists_that_the_copy_has() {
     for copy in [
         "extend b = ConditionalAccessPolicies",
         "project b = ConditionalAccessPolicies, ConditionalAccessPolicies",
     ] {
         let made = module(&format!("SigninLogs | {copy} | mv-expand b"));
         assert!(
-            made.contains("\"columns\":[[\"ConditionalAccessPolicies\",\"b\"]]"),
+            made.contains(r#"["b",{"held":"ConditionalAccessPolicies""#),
             "{made}"
         );
+        assert!(made.contains(r#""columns":[["b","b"]]"#), "{made}");
     }
 }
 
@@ -750,16 +752,18 @@ fn a_hidden_list_keeps_the_place_and_takes_no_column() {
     assert!(!taken.contains(r#""drop":["list::n"]"#), "{taken}");
 }
 
-/// A list of `mv-apply` that may be a copy is read from what it copies, which is kept for it: so
-/// `mark_copied` and `wanted` see an `mv-apply` as they do an `mv-expand`.
+/// `mv-apply` reads a copy as `mv-expand` does.
 #[test]
-fn an_apply_over_a_copy_reads_what_it_copies() {
+fn an_apply_over_a_copy_reads_the_lists_that_the_copy_has() {
     let stages = "mv-apply c on (where isnotempty(c))";
     let copy = module(&format!(
         "SigninLogs | extend c = ConditionalAccessPolicies | {stages}"
     ));
-    let reads = r#""columns":[["ConditionalAccessPolicies","c"]]"#;
-    assert!(copy.contains(reads), "{copy}");
+    assert!(
+        copy.contains(r#"["c",{"held":"ConditionalAccessPolicies""#),
+        "{copy}"
+    );
+    assert!(copy.contains(r#""columns":[["c","c"]]"#), "{copy}");
 }
 
 /// A computed list is set in `list::` and its name for a while, and a column of the table that

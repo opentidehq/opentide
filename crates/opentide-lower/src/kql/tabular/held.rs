@@ -74,14 +74,15 @@ pub(super) fn where_wanted(
     }
 }
 
-/// An element stands in its column as it is, a list of one as a list: what a later
-/// stage makes rows of is read of that column, also one of a table that a `join`
-/// brings.
+/// An element that a later stage makes rows of stands in its column as it is, a list of one as
+/// a list: it is read of that column, also one of a table that a `join` brings. Of any other
+/// element a list of one is its element.
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
 fn elements_stand(table: &mut Table, of: &Expand) {
     for name in element_names(of) {
-        if table.find(name).is_some() && table.copies.source(name) == name {
+        let later = of.later.iter().any(|later| later == name);
+        if later && table.find(name).is_some() && table.copies.source(name) == name {
             table.copies.says(name, true);
         }
     }
@@ -313,7 +314,7 @@ pub(super) fn with_lists(term: Term, copies: &Copies) -> (Term, bool) {
 // unproved(no-decision): it builds one term
 #[verus_verify(external_body)]
 pub(super) fn elements_back(column: &str) -> Term {
-    let list = Term::held(column);
+    let list = Term::held(column, None);
     let is_list = Predicate::test(
         Term::call("type_of", vec![list.again()]),
         Op::Eq(None),
@@ -330,7 +331,7 @@ pub(super) fn elements_back(column: &str) -> Term {
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
 pub(super) fn element(name: &str, kept: &str, index: &str) -> (String, Term) {
-    let list = Term::held(kept);
+    let list = Term::held(kept, None);
     let is_list = Predicate::test(
         Term::call("type_of", vec![list.again()]),
         Op::Eq(None),
@@ -338,7 +339,7 @@ pub(super) fn element(name: &str, kept: &str, index: &str) -> (String, Term) {
         Truth::False,
     );
     let get = Term::call("get", vec![list, Term::field(index, None)]);
-    let made = Term::choose(vec![(is_list, get)], Some(Term::held(name)));
+    let made = Term::choose(vec![(is_list, get)], Some(Term::held(name, None)));
     (name.to_owned(), made)
 }
 

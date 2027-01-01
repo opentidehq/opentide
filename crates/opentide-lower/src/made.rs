@@ -562,7 +562,7 @@ macro_rules! term_reads {
                 $($means)*,
         {
             letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
-                "box" "open" $($name)*];
+                "box" "open" "held" $($name)*];
             let of = seq![$(($key@, $($value)*)),+];
             let deep = lemma_read_term(formal::Json::Object(of), $x);
             lemma_absent(of);
@@ -589,9 +589,13 @@ term_reads! {
     lemma_field_of(name: Seq<char>, side: Seq<char>)
         ["field" (formal::Json::Str(name)), "of" (formal::Json::Str(side))] []
         |x| { x == means::Term::Field(name, Some(side)) };
-    /// A column read as it stands, by its name.
-    lemma_held(name: Seq<char>) ["held" (formal::Json::Str(name))] ["held" "of"]
+    /// A column as the row has it is read by its name.
+    lemma_held(name: Seq<char>) ["held" (formal::Json::Str(name))] ["of"]
         |x| { x == means::Term::Held(name, None) };
+    /// One of another side by both names.
+    lemma_held_of(name: Seq<char>, side: Seq<char>)
+        ["held" (formal::Json::Str(name)), "of" (formal::Json::Str(side))] []
+        |x| { x == means::Term::Held(name, Some(side)) };
     /// A constant without a type is the value its JSON is.
     lemma_constant(of: formal::Json) ["const" (of)] ["type"]
         |x| { x == means::Term::Const(formal::value_of(of)) };

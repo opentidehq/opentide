@@ -172,7 +172,7 @@ impl Kql<'_> {
                     let ghost (k1, row1, sofar, before) = (*self, row, made, kept);
                     let ghost (set0, stay0) = (set@, stay@);
                 }
-                let (term, ty) = self.term(value, &mut row);
+                let (term, ty) = self.stored(value, &mut row, false);
                 proof! {
                     assert(values_in(of@)[i as int] == *value);
                     lemma_one_more_term(*old(self), row0, k1, row1, *self, row, values_in(of@), i as int, sofar, (term, ty));

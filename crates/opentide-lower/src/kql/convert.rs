@@ -1592,6 +1592,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 )]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
+        || under(term.draft(), "held").is_some()
         || under(term.draft(), "const").is_some()
         || under(term.draft(), "row").is_some()
 }
