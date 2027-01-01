@@ -277,8 +277,12 @@ proof fn lemma_last_kept(of: Seq<(String, Json)>, r: Seq<(String, Json)>, key: S
     } else if i == r.len() - 1 {
         assert(r.drop_last() =~= of.drop_last());
     } else {
-        lemma_last_kept(of.drop_last(), r.drop_last(), key, i);
+        let (had, now) = (of.drop_last(), r.drop_last());
+        lemma_last_kept(had, now, key, i);
         assert(r.last() == of.last());
+        assert forall|k: Seq<char>| k != key implies #[trigger] last_in(r, k) == last_in(of, k) by {
+            assert(last_in(now, k) == last_in(had, k));
+        }
     }
 }
 
