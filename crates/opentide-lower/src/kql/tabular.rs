@@ -89,9 +89,13 @@ pub(super) struct Item {
     pub(super) plain: bool,
 }
 
-/// The column of a `search` that says which table a row is of.
+/// The column of a `search` that says which table a row is of: `$table`, which its result has.
 #[verus_verify]
-pub(super) const TABLE: &str = "$table";
+pub(super) const TABLE: &str = "$$table";
+
+/// The same while the rows are still looked through, and for a `find`, which gives it under
+/// another name: a column of the module's own, in which no search of a whole row looks.
+pub(super) const SEARCHED: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
 pub(super) fn field_of(term: &Term) -> Option<&str> {

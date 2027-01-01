@@ -7,9 +7,6 @@ use vstd::prelude::*;
 
 use super::cut::count_written;
 #[cfg(verus_keep_ghost)]
-use crate::esql::value::doubled;
-use crate::esql::value::stored;
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
@@ -150,7 +147,7 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
             j += 1;
         }
         proof_decl! { let ghost before = pairs@; }
-        pairs.push((stored(column), name.clone()));
+        pairs.push((column.clone(), name.clone()));
         proof! {
             assert forall|k: int| 0 <= k < i + 1 implies makes(#[trigger] pairs@[k], of.lists@[k].0) by {
                 if k < i {

@@ -70,6 +70,7 @@ use super::meaning::texts::text_of as meant;
 use super::meaning::times::{delimiter, stamp};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{anything, bind, mapped};
+use super::reparsed;
 use super::rows::{given, made};
 #[cfg(verus_keep_ghost)]
 use super::rows::{lemma_call_is_no_constant, no_constant};
@@ -964,7 +965,7 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
     if steps.len() > super::DEEPEST {
         return None;
     }
-    let mut of = Term::call("parse_json", vec![of]);
+    let mut of = reparsed::opened(profile, of);
     for step in steps {
         of = if matches!(step, Constant::Text(_)) {
             member(of, Term::constant(step))

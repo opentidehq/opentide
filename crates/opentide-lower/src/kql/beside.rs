@@ -60,7 +60,6 @@ pub(in crate::kql) proof fn lemma_plain(name: Text)
         plain_name(name),
     ensures
         !own(name),
-        kept_as(Map::empty(), name) == name,
 {
     if name.len() > 0 && name[0] == '$' {
         assert(doubled(name).len() == name.len() + 1);
