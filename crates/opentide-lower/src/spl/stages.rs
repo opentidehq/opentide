@@ -79,6 +79,10 @@ impl Lowering<'_> {
             first ==> (of.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *of, asks)),
             first ==> (is_boxed(*of) ==> boxed_so(*old(self), *final(self), r.table, *of)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "an arm for each command")
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {
             reveal(super::beside_rows::told_besides);
