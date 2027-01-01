@@ -6,10 +6,9 @@
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term};
-use crate::words::{Case, Dialect, Span, Truth};
+use crate::words::Truth;
 
 use super::filter::RAW;
-use super::filter::text_test;
 use super::kv_build::{Pairs, literal};
 use super::names::Names;
 use super::{Flow, Lowerer, wide};
@@ -22,17 +21,6 @@ const COLUMNS: usize = 64;
 const PARTS: &str = "$parts";
 
 impl Lowerer<'_> {
-    /// Whether a part of a text matches an expression.
-    pub(super) fn found(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
-        let test = text_test(
-            value,
-            Op::Regex(Case::Exact.into(), Dialect::Java, "", Span::Part),
-            vec![self.at(Term::text(pattern), at)],
-            Truth::False,
-        );
-        self.at(test, at)
-    }
-
     /// `parseCsv()`: a column for each part of a line. Whether it is lowered.
     pub(super) fn parse_csv(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let columns: Option<Vec<String>> = call
@@ -270,38 +258,5 @@ impl Lowerer<'_> {
         }
         wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
         true
-    }
-
-    /// What `kvParse()` gives for one key of a text, open where the text is
-    /// not of the forms that leave no doubt.
-    fn kv_value(
-        &self,
-        text: &Term,
-        key: &str,
-        first: bool,
-        no_empty: bool,
-        pairs: &Pairs,
-        at: ByteSpan,
-    ) -> Term {
-        let pattern = pairs.pattern(key, first);
-        let groups = (1..=pairs.groups)
-            .map(|group| {
-                let taken = Term::call("capture", vec![text.again()])
-                    .with("pattern", pattern.as_str())
-                    .with("dialect", "java")
-                    .with("group", group)
-                    .with("case", "exact");
-                self.at(taken, at)
-            })
-            .collect();
-        let mut parsed = Term::call("coalesce", groups);
-        if no_empty {
-            parsed = parsed.with("empty", true);
-        }
-        let plain = self.found(text.again(), &pairs.text, at);
-        let other = self.at(Predicate::present(text.again()), at);
-        let unsaid = self.at(Term::any(&self.profile.unknown("kv_form")), at);
-        let cases = vec![(plain, self.at(parsed, at)), (other, unsaid)];
-        self.at(Term::choose(cases, None), at)
     }
 }

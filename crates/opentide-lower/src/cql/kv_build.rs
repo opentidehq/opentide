@@ -665,6 +665,7 @@ impl Pairs {
     #[verus_spec(r =>
         ensures
             spaced && !no_empty ==> defaults(r),
+            r.groups == 3 || r.groups == 4,
     )]
     pub(super) fn new(spaced: bool, no_empty: bool) -> Self {
         let (start, sign, bare, empty) = if spaced {
