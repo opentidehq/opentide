@@ -422,6 +422,7 @@ proof fn lemma_one_type(q: Asked, t: Tabled, keys: Seq<Item>, e: Expr, c: Call)
 }
 
 /// The types of the aggregates are those of the ones before and its own.
+#[verifier::spinoff_prover]
 proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
     requires
         s.is is Summarize,
@@ -611,6 +612,7 @@ proof fn lemma_columns_are(q: Asked, t: Tabled, s: Stage)
     reveal(aggregate_types);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_columns(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
