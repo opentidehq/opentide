@@ -100,7 +100,7 @@ use super::super::{Columns, Lowerer, names::chars_of};
 #[cfg(verus_keep_ghost)]
 use super::epochs::{lemma_given, lemma_said, lemma_value};
 use super::pattern::translated;
-use super::places::places;
+use super::places::{Places, places};
 #[cfg(verus_keep_ghost)]
 use super::places::{is_day, is_month, placed};
 use super::stamps::holds_stamps;
@@ -113,6 +113,11 @@ macro_rules! letters {
 }
 
 verus! {
+
+/// What is read of a call of a pattern alone.
+struct Zoneless {
+    name: String,
+}
 
 /// What is read of a call of a pattern and a zone.
 struct Zoned {
@@ -498,6 +503,91 @@ proof fn lemma_less(e: Env, n: Value, less: int)
             assert(arithmetic(Operation::Subtract, args[0], args[1]) == out);
         }
         reveal(call);
+    }
+}
+
+// ---- Without a `timezone`
+/// A call of a pattern alone.
+#[verifier::opaque]
+spec fn reads_zoneless(call: Call, name: Text, java: Text) -> bool {
+    &&& !call.stray
+    &&& !call.negated
+    &&& call.name@ == "parseTimestamp"@
+    &&& takes(call.name@, args_of(call))
+    &&& argument(args_of(call), "addErrors"@) is None
+    &&& argument(args_of(call), "timezoneAs"@) is None
+    &&& argument(args_of(call), "timezoneField"@) is None
+    &&& argument(args_of(call), "timezone"@) is None
+    &&& java != default_format()
+    &&& !is_special(java.map_values(|c: char| ascii_lower(c)))
+    &&& forall|q: Asked| #[trigger] field_of(q, args_of(call), "field"@) == Some(name)
+    &&& forall|q: Asked| #[trigger] flag(q, args_of(call), "caseSensitive"@, true) == Some(true)
+    &&& forall|q: Asked| #[trigger] says(q, args_of(call), java)
+    &&& java_formats(java) matches Some(of) && of.len() == 1 && dates(of[0]) && !has_piece(
+        of[0],
+        Piece::Offset,
+    )
+}
+
+/// Such a call of that field, whatever its pattern.
+spec fn zoneless_read(call: Call, name: Text) -> bool {
+    exists|java: Text| #[trigger] reads_zoneless(call, name, java)
+}
+
+/// The module's value of such a call is the call's: no time where the event has no
+/// field `@timezone`, and else the call's box.
+proof fn lemma_zoneless(
+    of: Place,
+    made: Term,
+    call: Call,
+    depth: nat,
+    name: Text,
+    java: Text,
+    boxed: Term,
+)
+    requires
+        depth < DEPTH,
+        reads_zoneless(call, name, java),
+        forall|q: Asked| #[trigger] named_as(q, args_of(call)),
+        !reads_stamps(of.query),
+        has_value(of, boxed, Ty::Any, vendors_worth(call, depth)),
+        forall|q: Asked, w: World, s: Scope, v0: Value|
+            #![trigger of.sees(q, w, s), worth(w, boxed, s, v0)]
+            of.sees(q, w, s) && worth(w, boxed, s, v0) ==> worth(
+                w,
+                made,
+                s,
+                if there(field(q, "@timezone"@)) {
+                    v0
+                } else {
+                    Value::Missing
+                },
+            ),
+    ensures
+        has_value(of, made, Ty::Any, |q: Asked| call_value(q, call, depth)),
+{
+    reveal(reads_zoneless);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies worth(
+        w,
+        made,
+        s,
+        call_value(q, call, depth),
+    ) && one_string(call_value(q, call, depth)) by {
+        let v0 = vendors_worth(call, depth)(q);
+        assert(worth(w, boxed, s, v0) && one_string(v0));
+        assert(named_as(q, args_of(call)));
+        lemma_value(q, call, depth);
+        lemma_said(q, args_of(call), depth);
+        let args = args_of(call);
+        let v = field(q, name);
+        assert(field_of(q, args, "field"@) == Some(name));
+        assert(flag(q, args, "caseSensitive"@, true) == Some(true));
+        assert(says(q, args, java));
+        assert(parse_timestamp_given(q, args) == custom_time(q, args, java, v));
+        let formats = java_formats(java)->0;
+        assert forall|i: int| 0 <= i < formats.len() implies dates(#[trigger] formats[i]) by {}
+        assert(!(exists|i: int|
+            0 <= i < formats.len() && has_piece(#[trigger] formats[i], Piece::Offset)));
     }
 }
 
@@ -1080,6 +1170,63 @@ impl Lowerer<'_> {
         r
     }
 
+    /// No time where the event has no field `@timezone`, and else the box.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope, v0: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, *boxed, s, v0)]
+                self.place(*cols).sees(q, w, s) && worth(w, *boxed, s, v0) ==> worth(w, r, s,
+                    if there(field(q, "@timezone"@)) { v0 } else { Value::Missing }),
+    )]
+    fn unless_named(&self, boxed: &Term, cols: &Columns, at: ByteSpan) -> Term {
+        let nothing = term(&self.s, Term::constant(Constant::Missing), at);
+        proof_decl! { let ghost gone = nothing; }
+        let r = self.unless_zoned(nothing, boxed, cols, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope, v0: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, *boxed, s, v0)]
+                self.place(*cols).sees(q, w, s) && worth(w, *boxed, s, v0) implies worth(w, r, s,
+                    if there(field(q, "@timezone"@)) { v0 } else { Value::Missing }) by {
+                lemma_constant_worth(w, Constant::Missing, gone, s);
+                assert(worth(w, gone, s, Value::Missing));
+            }
+        }
+        r
+    }
+
+    /// `parseTimestamp()` of a pattern without a `timezone`: "the timestamp will not be
+    /// parsed" unless the field `@timezone` names one, which only the vendor reads.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            !call.stray,
+            !call.negated,
+            forall|q: Asked| #[trigger] named_as(q, args_of(*call)),
+                    ensures
+            final(self).as_before(*old(self)),
+            r matches Some(v) ==> has_value(old(self).place(*cols), v.0, v.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 5nat,
+    )]
+    pub(in crate::cql) fn zoneless_stamp(
+        &mut self,
+        call: &Call,
+        cols: &Columns,
+    ) -> Option<(Term, Ty)> {
+        if self.stamp_read || holds_stamps(self.query) {
+            return None;
+        }
+        let _field = zoneless_call(call)?.name;
+        let boxed = self.boxed_worth(call, cols);
+        proof_decl! { let ghost other = boxed; }
+        let made = self.unless_named(&boxed, cols, call.at);
+        proof! {
+            let java = choose|j: Text| #[trigger] reads_zoneless(*call, _field@, j);
+            lemma_zoneless(old(self).place(*cols), made, *call, old(self).depth as nat, _field@, java, other);
+        }
+        Some((made, Ty::Any))
+    }
+
     /// `parseTimestamp()` of a pattern with a `timezone`. `None` for a call that is not
     /// proved here.
     #[verus_spec(r =>
@@ -1242,16 +1389,16 @@ fn zone_written(call: &Call) -> Option<String> {
     Some(zone)
 }
 
-/// The format of a pattern that is proved, and the characters before its year.
+/// A pattern that tells a date, in the letters of `strftime`, and what those say.
 #[verus_spec(r =>
     ensures
-        r matches Some((format, year)) ==> java_formats(java@) == Some(seq![format@]) && dates(
+        r matches Some((format, of)) ==> java_formats(java@) == Some(seq![format@]) && dates(
             format@,
         ) && !has_piece(format@, Piece::Offset) && is_read_format(format@) && (pieces(format@) matches Some(
             ps,
-        ) && year_stands(ps, year)) && in_range(year),
+        ) && placed(ps, of)) && (of.before matches Some(b) ==> b <= 10_000 || of.after is None || true),
 )]
-fn format_of(java: &str) -> Option<(String, Spot)> {
+fn dated_format(java: &str) -> Option<(String, Places)> {
     let format = translated(java)?;
     let all = chars_of(format.as_str());
     if all.len() > 1024 {
@@ -1261,11 +1408,6 @@ fn format_of(java: &str) -> Option<(String, Spot)> {
     if of.day && !of.month {
         return None;
     }
-    let year = match (of.before, of.after) {
-        (Some(before), _) if before <= 10_000 => Spot::Start(before),
-        (None, Some(after)) if after <= 10_000 => Spot::End(after),
-        _ => return None,
-    };
     proof! {
         reveal(is_read_format);
         assert(all@.skip(0) =~= format@);
@@ -1299,7 +1441,71 @@ fn format_of(java: &str) -> Option<(String, Spot)> {
             }
         }
     }
+    Some((format, of))
+}
+
+/// The format of a pattern that is proved with a zone, and where its year stands.
+#[verus_spec(r =>
+    ensures
+        r matches Some((format, year)) ==> java_formats(java@) == Some(seq![format@]) && dates(
+            format@,
+        ) && !has_piece(format@, Piece::Offset) && is_read_format(format@) && (pieces(format@) matches Some(
+            ps,
+        ) && year_stands(ps, year)) && in_range(year),
+)]
+fn format_of(java: &str) -> Option<(String, Spot)> {
+    let (format, of) = dated_format(java)?;
+    let year = match (of.before, of.after) {
+        (Some(before), _) if before <= 10_000 => Spot::Start(before),
+        (None, Some(after)) if after <= 10_000 => Spot::End(after),
+        _ => return None,
+    };
     Some((format, year))
+}
+
+/// The field of a call of a pattern alone that is proved here.
+#[expect(
+    clippy::manual_let_else,
+    reason = "Verus has no `let … else` in code that it runs"
+)]
+#[verus_spec(r =>
+    requires
+        !call.stray,
+        !call.negated,
+    ensures
+        r matches Some(read) ==> zoneless_read(*call, read.name@),
+)]
+fn zoneless_call(call: &Call) -> Option<Zoneless> {
+    let names = ["field", "format", "timezone", "caseSensitive", "as"];
+    if call.name.as_str() != "parseTimestamp"
+        || !call.only(&names)
+        || call.get("timezone").is_some()
+    {
+        return None;
+    }
+    let case = turned_on(call, "caseSensitive", true);
+    if !matches!(case, Some(true)) {
+        return None;
+    }
+    let java = pattern_of(call)?;
+    let _ = dated_format(java.as_str())?;
+    let name = match named(call, "field") {
+        Named::Field(name) => name,
+        _ => return None,
+    };
+    let read = Zoneless { name };
+    proof! {
+        let n = names@;
+        assert(n[0]@ == "field"@ && n[1]@ == "format"@ && n[2]@ == "timezone"@
+            && n[3]@ == "caseSensitive"@ && n[4]@ == "as"@);
+        lemma_given(*call, n);
+        lemma_argument(call.args@, "format"@);
+        lemma_argument(call.args@, "timezone"@);
+        reveal(reads_zoneless);
+        assert(reads_zoneless(*call, read.name@, java@));
+        assert(zoneless_read(*call, read.name@));
+    }
+    Some(read)
 }
 
 /// A call of a pattern and a zone that is proved here.

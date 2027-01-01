@@ -1,0 +1,1 @@
+- **CQL `parseTimestamp()` of a pattern without a `timezone` is no time where the event has no `@timezone`.** It asked the vendor for every event; only an event that has the field does now.
