@@ -77,6 +77,16 @@
 //!   handed to the index (beside `LENGTH(s) > 100` in an `OR`, after a `LIMIT`, of
 //!   a `CONCAT`): the engine folds every letter there, and this file those of
 //!   ASCII: for the Kelvin sign and the long s.
+//! - That `LIKE` in the `WHERE` of an aggregate, where the engine hands the condition to
+//!   the index: every aggregate of the `STATS` has the same `WHERE`, there is no `BY` and
+//!   no `LIMIT` before it. There it folds the letters of ASCII only, and this file every
+//!   letter, which is right of each other `STATS`. Measured on 9.5.6: `STATS c = COUNT(*)
+//!   WHERE TO_LOWER(s) LIKE "k*"` does not count the Kelvin sign: for the Kelvin sign and
+//!   the long s.
+//! - A network of `CIDR_MATCH` that the query computes, of IPv6 and around addresses of
+//!   IPv4, or of IPv4 beside an event that writes `::ffff:10.0.0.1`: the engine finds the
+//!   address, and this file, which reads what is written, does not. Measured on 9.5.6:
+//!   `CIDR_MATCH(a, CONCAT("::/0", ""))` holds of `10.0.0.1`.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
 //!   one: for a null, under a `NOT`. (`EVAL f = false | WHERE TO_LOWER(s) IN

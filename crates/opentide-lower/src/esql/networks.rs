@@ -3,7 +3,9 @@
 //! An event may hold an IPv4 address as the IPv6 one that it maps to, which Elasticsearch
 //! keeps as the IPv4 one. So the lowering asks of more networks than the query writes
 //! ([`blocks_of`]), and the theorem is about addresses of which the two say the same
-//! ([`agrees_networks`]): every address but one that is written so.
+//! ([`agrees_networks`]): every address but one that is written so, and, where the query writes
+//! a network of IPv6 that has addresses of IPv4 (`::/0`, `::ffff:0:0/96`), every address but
+//! those of IPv4.
 
 use opentide_esql::reading::Expr;
 #[cfg(verus_keep_ghost)]
@@ -100,7 +102,8 @@ pub open spec fn asks_networks(name: Text, args: nat) -> bool {
 /// What the proof of `CIDR_MATCH` takes of the address: it is in one of the networks that the
 /// query writes exactly when it is in one of those that the lowering asks for. An address that
 /// an event writes as `::ffff:10.0.0.1` is left out: the engine keeps it as `10.0.0.1`, which
-/// the lowering says and the row that the meaning reads does not. And the engine that is asked
+/// the lowering says and the row that the meaning reads does not. So is an address of IPv4
+/// where the query writes a network of IPv6 around it (`::/0`), for the same reason. And the engine that is asked
 /// for the function itself, for a network that only it reads (`fe80::1%eth0`), answers what
 /// the row gives.
 #[verifier::opaque]
