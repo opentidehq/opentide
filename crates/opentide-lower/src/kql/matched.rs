@@ -1,7 +1,8 @@
 //! `join` (#5243): the plan that the lowering makes of one that keeps the rows of one side
 //! that have a match on the other, or have none, gives those rows.
 //!
-//! Covered are `leftsemi`, `leftanti`, `rightsemi` and `rightanti` ([`keeps_one`]), where each
+//! Covered here are `leftsemi`, `leftanti`, `rightsemi` and `rightanti` ([`keeps_one`]); the
+//! other kinds, with the columns of both sides, are [`super::abreast`]'s. Of every kind each
 //! part of the `on` compares two columns of one type ([`compares`]). A `string` that the query
 //! does not name may be absent in a module where KQL has `""`, so each `string` that is
 //! compared is one that it names. Where both sides may stop, a module stops as one of them
@@ -21,16 +22,19 @@ use opentide_semantics::words::ListKey;
 use vstd::prelude::*;
 
 use super::Kql;
+use super::abreast::{abreast, is_abreast, lemma_abreast};
 use super::distinct::{is_field, lemma_field_here};
 use super::frame::{had_room, known, reads_alike};
 use super::meaning::tables::joined::{
-    Kind, every, join_columns, join_gives, join_of, join_open, join_rows, join_stored, key_value,
-    kind_of, left_alone, matches, pair_of, pairs_of, pairs_of_all, right_alone,
+    Kind, every, join_columns, join_gives, join_of, join_open, join_rows, join_stored, keeps_one,
+    key_value, kind_of, left_alone, matches, pair_of, pairs_of, pairs_of_all, right_alone,
 };
 use super::meaning::tables::rows::{in_any_order, in_order_of, reorders};
 use super::meaning::tables::shapes::{shape_source, shape_step};
 use super::meaning::tables::{after, source, step};
 use super::meaning::{Asked, Tabled, found, kept_as, loose, outside};
+use super::naming::{gone_names, lemma_names_beside, named_until, new_names, texts_of};
+use super::paired::covers_beside;
 use super::sourced::{
     covers_source, knows, lemma_gives_outside, lemma_knows_on, makes, same_columns, walks_source,
 };
@@ -57,12 +61,7 @@ macro_rules! letters {
 verus! {
 
 // ------------------------------------------------------------------ what is covered
-/// Whether a kind keeps rows of one side as they are.
-pub(in crate::kql) open spec fn keeps_one(kind: Kind) -> bool {
-    kind is LeftSemi || kind is LeftAnti || kind is RightSemi || kind is RightAnti
-}
-
-/// Whether that is the right side.
+/// Whether a kind that keeps the rows of one side keeps those of the right.
 pub(in crate::kql) open spec fn keeps_right(kind: Kind) -> bool {
     kind is RightSemi || kind is RightAnti
 }
@@ -128,8 +127,8 @@ pub(in crate::kql) open spec fn stop_alike(a: Tabled, b: Tabled) -> bool {
         (a.may)(Err::<Seq<Record>, Stop>(x)) && (b.may)(Err::<Seq<Record>, Stop>(y)) ==> x == y
 }
 
-/// Whether it covers the `join` of a table with another by these pairs.
-pub(in crate::kql) open spec fn covers_sides(
+/// Whether it covers the pairs by which a table is joined with another.
+pub(in crate::kql) open spec fn covers_keys(
     q: Asked,
     t: Tabled,
     u: Tabled,
@@ -140,7 +139,16 @@ pub(in crate::kql) open spec fn covers_sides(
     &&& all_compare(t.columns, u.columns, pairs)
     &&& pairs matches Some(of) && of.len() > 0 && forall|k: int|
         0 <= k < of.len() ==> covers_pair(q, t.columns, #[trigger] of[k])
-    &&& stop_alike(t, u)
+}
+
+/// Whether it covers a `join` by them that keeps the rows of one side.
+pub(in crate::kql) open spec fn covers_sides(
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+    pairs: Option<Seq<(Text, Text)>>,
+) -> bool {
+    covers_keys(q, t, u, pairs) && stop_alike(t, u)
 }
 
 /// Whether it covers a `join` after this table.
@@ -149,9 +157,12 @@ pub(in crate::kql) open spec fn covers_join(q: Asked, t: Tabled, of: Join) -> bo
 {
     match (of.right, of.on, kind_of(of)) {
         (Some(right), Some(on), Some(kind)) => {
-            &&& keeps_one(kind)
             &&& covers_source(q, right)
-            &&& covers_sides(q, t, source(q, right), pairs_of(on@))
+            &&& if keeps_one(kind) {
+                covers_sides(q, t, source(q, right), pairs_of(on@))
+            } else {
+                covers_beside(q, t, source(q, right), pairs_of(on@))
+            }
         },
         _ => false,
     }
@@ -159,6 +170,7 @@ pub(in crate::kql) open spec fn covers_join(q: Asked, t: Tabled, of: Join) -> bo
 
 /// What such a `join` makes of two tables.
 pub(in crate::kql) open spec fn matched(
+    q: Asked,
     t: Tabled,
     u: Tabled,
     pairs: Seq<(Text, Text)>,
@@ -168,14 +180,14 @@ pub(in crate::kql) open spec fn matched(
         columns: join_columns(t, u, pairs, false, kind),
         open: join_open(t, u, kind),
         stored: join_stored(t, u, kind),
-        may: in_any_order(join_rows(t, u, pairs, false, kind)),
+        may: in_any_order(join_rows(q.names, t, u, pairs, false, kind)),
         given: u.given,
     }
 }
 
 /// The same of a `join` as it is written.
 pub(in crate::kql) open spec fn matched_as(q: Asked, t: Tabled, of: Join) -> Tabled {
-    matched(t, source(q, of.right->0), pairs_of(of.on->0@)->0, kind_of(of)->0)
+    abreast(q, t, source(q, of.right->0), pairs_of(of.on->0@)->0, of.looks_up, kind_of(of)->0)
 }
 
 /// What the walk of a `join` promises.
@@ -263,6 +275,21 @@ pub(in crate::kql) proof fn lemma_pairs_lost(
             assert((done + p)[done.len() + k] == p[k]);
             assert(!compares(left, right, (done + p)[done.len() + k]));
         }
+    }
+}
+
+/// A part that pairs no columns makes the whole none.
+pub(in crate::kql) proof fn lemma_no_pairs(on: Seq<Expr>, i: int, n: nat)
+    requires
+        0 <= i < n <= on.len(),
+        pair_of(on[i]) is None,
+    ensures
+        pairs_of(on.take(n as int)) is None,
+    decreases n,
+{
+    lemma_pairs_next(on, n - 1);
+    if i < n - 1 {
+        lemma_no_pairs(on, i, (n - 1) as nat);
     }
 }
 
@@ -367,7 +394,7 @@ pub(in crate::kql) open spec fn side_of_pairs(pairs: Seq<(Text, Text)>, right: b
 }
 
 /// What a column of a pair holds is what its row has there.
-proof fn lemma_key_value(q: Asked, t: Tabled, row: Record, name: Text)
+pub(in crate::kql) proof fn lemma_key_value(q: Asked, t: Tabled, row: Record, name: Text)
     requires
         fits_row(q, t, row),
         t.stored == Map::<Text, Text>::empty(),
@@ -383,7 +410,7 @@ proof fn lemma_key_value(q: Asked, t: Tabled, row: Record, name: Text)
 }
 
 /// A row of each side match where a module's `join` pairs them.
-proof fn lemma_matches(
+pub(in crate::kql) proof fn lemma_matches(
     q: Asked,
     t: Tabled,
     u: Tabled,
@@ -392,7 +419,7 @@ proof fn lemma_matches(
     r: Record,
 )
     requires
-        covers_sides(q, t, u, Some(pairs)),
+        covers_keys(q, t, u, Some(pairs)),
         fits_row(q, t, l),
         fits_row(q, u, r),
     ensures
@@ -432,7 +459,7 @@ proof fn lemma_matches(
 }
 
 /// The rows that a table keeps are those of its rows, and each fits as it did.
-proof fn lemma_kept_rows(
+pub(in crate::kql) proof fn lemma_kept_rows(
     q: Asked,
     t: Tabled,
     rows: Tuples,
@@ -569,6 +596,7 @@ proof fn lemma_matched_read(
 
 /// Rows in the order they come are ones in some order.
 proof fn lemma_as_they_are(
+    q: Asked,
     t: Tabled,
     u: Tabled,
     pairs: Seq<(Text, Text)>,
@@ -578,11 +606,11 @@ proof fn lemma_as_they_are(
     f: Fate<Seq<Record>>,
 )
     requires
-        join_of(t, u, pairs, false, kind, a, b, f),
+        join_of(q.names, t, u, pairs, false, kind, a, b, f),
     ensures
-        (matched(t, u, pairs, kind).may)(f),
+        (matched(q, t, u, pairs, kind).may)(f),
 {
-    let may = join_rows(t, u, pairs, false, kind);
+    let may = join_rows(q.names, t, u, pairs, false, kind);
     assert(may(f));
     match f {
         Err(_) => {
@@ -632,7 +660,7 @@ proof fn lemma_rows_match(
         }),
     ensures
         join_gives(t, u, pairs, false, kind, bare_rows(ls), bare_rows(rs), bare_rows(out)),
-        all_fit(q, matched(t, u, pairs, kind), bare_rows(out)),
+        all_fit(q, matched(q, t, u, pairs, kind), bare_rows(out)),
 {
     let right = keeps_right(kind);
     let semi = word_of_kind(kind) is Semi;
@@ -640,7 +668,7 @@ proof fn lemma_rows_match(
     let (a, b) = (bare_rows(ls), bare_rows(rs));
     let has = |row: Record, of: Tuples|
         crate::told::joined::has_pair(MissingKey::Same, x(row), of, y);
-    let v = matched(t, u, pairs, kind);
+    let v = matched(q, t, u, pairs, kind);
     if right {
         let same = |r: Record|
             (exists|i: int| 0 <= i < a.len() && matches(t, u, pairs, #[trigger] a[i], r)) == semi;
@@ -759,7 +787,7 @@ proof fn lemma_matched_here(
             &&& condition is None
         },
     ensures
-        gives_so(q, matched(t, u, pairs, kind), w, p, at),
+        gives_so(q, matched(q, t, u, pairs, kind), w, p, at),
 {
     let right = keeps_right(kind);
     let (m, n) = (side_of_pairs(pairs, right), side_of_pairs(pairs, !right));
@@ -808,8 +836,8 @@ proof fn lemma_matched_here(
             };
             lemma_rows_match(q, t, u, pairs, kind, ls, rs, table(w, p, at)->Ok_0);
         }
-        assert(join_of(t, u, pairs, false, kind, a, b, f));
-        lemma_as_they_are(t, u, pairs, kind, a, b, f);
+        assert(join_of(q.names, t, u, pairs, false, kind, a, b, f));
+        lemma_as_they_are(q, t, u, pairs, kind, a, b, f);
     }
 }
 
@@ -838,10 +866,10 @@ proof fn lemma_matched(
             is_matched(j, kind, left, right, keys)
         },
     ensures
-        gives(j, named, q, matched(t, u, pairs, kind)),
+        gives(j, named, q, matched(q, t, u, pairs, kind)),
 {
     reveal(gives);
-    let v = matched(t, u, pairs, kind);
+    let v = matched(q, t, u, pairs, kind);
     let (a, b) = if keeps_right(kind) {
         (right, left)
     } else {
@@ -874,7 +902,7 @@ proof fn lemma_matched(
 /// One of which nothing is covered, by its words alone.
 pub(in crate::kql) proof fn lemma_no_join(k: Kql, from: Table, after: Kql, r: Table, of: Join)
     requires
-        of.right is None || of.on is None || !(kind_of(of) matches Some(kind) && keeps_one(kind)),
+        of.right is None || of.on is None || kind_of(of) is None,
     ensures
         walks_join(k, from, after, r, of),
 {
@@ -1004,7 +1032,8 @@ pub(in crate::kql) proof fn lemma_join_open(
         now.work < super::MOST_WORK,
         after.s.large().len() >= now.s.large().len(),
         from.order@.len() == 0 && from.copies.keeps_none() && right.order@.len() == 0
-            && right.copies.keeps_none() ==> !has_pairs(from, right, of.on),
+            && right.copies.keeps_none() ==> !has_pairs(from, right, of.on) || (from.open
+            || right.open) && !keeps_one(kind_of(of)->0),
     ensures
         walks_join(k, from, after, r, of),
 {
@@ -1024,6 +1053,7 @@ pub(in crate::kql) proof fn lemma_join_open(
             if now.s.large().len() == k.s.large().len() {
                 assert(at_work(now, right, q, source(q, of.right->0)));
                 assert(has_pairs(from, right, of.on));
+                assert(from.open == t.open && right.open == source(q, of.right->0).open);
             }
         }
     }
@@ -1089,7 +1119,7 @@ pub(in crate::kql) proof fn lemma_joined(
         lemma_right_walked(k, from, clean, done, right, now, of.right->0, q, w, t);
         if now.s.large().len() == k.s.large().len() && now.work < super::MOST_WORK {
             assert(keeps_by(from, right, r, kind, keys));
-            assert(at_work(now, r, q, matched(t, u, pairs, kind)));
+            assert(at_work(now, r, q, matched(q, t, u, pairs, kind)));
             if stands(k, from, q, t) {
                 lemma_matched(
                     q,
@@ -1098,6 +1128,137 @@ pub(in crate::kql) proof fn lemma_joined(
                     pairs,
                     kind,
                     keys,
+                    from.plan.formal(),
+                    right.plan.formal(),
+                    r.plan.formal(),
+                    now.s.named(),
+                );
+            }
+        }
+    }
+}
+
+/// Whether a table is two others side by side, with the columns that the meaning gives.
+pub(in crate::kql) open spec fn is_both(
+    k: Kql,
+    from: Table,
+    right: Table,
+    r: Table,
+    looks_up: bool,
+    kind: Kind,
+    keys: Seq<(Term, Term)>,
+    pairs: Seq<(Text, Text)>,
+) -> bool {
+    let (a, b) = (known(from.columns@), known(right.columns@));
+    &&& !r.open
+    &&& r.order@.len() == 0
+    &&& r.split@.len() == 0
+    &&& r.copies.keeps_none()
+    &&& known(r.columns@) == a + named_until(a, b, pairs, looks_up, b.len())
+    &&& exists|names: Seq<(String, String)>, gone: Seq<String>|
+        {
+            &&& #[trigger] is_abreast(
+                k.names,
+                r.plan.formal(),
+                kind,
+                from.plan.formal(),
+                right.plan.formal(),
+                keys,
+                names,
+                gone,
+                known(r.columns@),
+            )
+            &&& texts_of(names) == new_names(a, b, pairs, looks_up, b.len())
+            &&& gone.map_values(|n: String| n@) == gone_names(a, b, pairs, looks_up, b.len())
+        }
+}
+
+/// The `join` with the columns of both sides.
+pub(in crate::kql) proof fn lemma_both_joined(
+    k: Kql,
+    from: Table,
+    clean: Kql,
+    done: Kql,
+    right: Table,
+    now: Kql,
+    after: Kql,
+    r: Table,
+    of: Join,
+    kind: Kind,
+    keys: Seq<(Term, Term)>,
+)
+    requires
+        of.right matches Some(source) && right_walked(k, clean, done, right, now, source),
+        kind_of(of) == Some(kind),
+        !keeps_one(kind),
+        of.looks_up ==> !(kind is RightOuter) && !(kind is FullOuter),
+        of.on matches Some(on) && pairs_of(on@) matches Some(pairs) && keys_say(keys, pairs, false),
+        after == (Kql { work: after.work, ..now }),
+        after.work >= now.work,
+        after.work < super::MOST_WORK && from.order@.len() == 0 && from.copies.keeps_none()
+            && right.order@.len() == 0 && right.copies.keeps_none() && !from.open && !right.open
+            ==> is_both(now, from, right, r, of.looks_up, kind, keys, pairs_of(of.on->0@)->0),
+    ensures
+        walks_join(k, from, after, r, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_join(q, t, of) implies carries(
+        k,
+        from,
+        after,
+        r,
+        q,
+        t,
+        matched_as(q, t, of),
+    ) by {
+        let u = source(q, of.right->0);
+        let pairs = pairs_of(of.on->0@)->0;
+        lemma_right_walked(k, from, clean, done, right, now, of.right->0, q, w, t);
+        if now.s.large().len() == k.s.large().len() && after.work < super::MOST_WORK {
+            lemma_knows_on(now, after, q);
+            assert(is_both(now, from, right, r, of.looks_up, kind, keys, pairs));
+            let (a, b) = (t.columns, u.columns);
+            let (names, gone) = choose|names: Seq<(String, String)>, gone: Seq<String>|
+                {
+                    &&& #[trigger] is_abreast(
+                        now.names,
+                        r.plan.formal(),
+                        kind,
+                        from.plan.formal(),
+                        right.plan.formal(),
+                        keys,
+                        names,
+                        gone,
+                        known(r.columns@),
+                    )
+                    &&& texts_of(names) == new_names(a, b, pairs, of.looks_up, b.len())
+                    &&& gone.map_values(|n: String| n@) == gone_names(
+                        a,
+                        b,
+                        pairs,
+                        of.looks_up,
+                        b.len(),
+                    )
+                };
+            super::naming::lemma_kept_of(t.columns, u, pairs, of.looks_up);
+            assert(at_work(after, r, q, matched_as(q, t, of)));
+            if stands(k, from, q, t) {
+                let texts = gone.map_values(|n: String| n@);
+                if names.len() == 0 || super::abreast::names_read(names) {
+                    lemma_names_beside(t, u, pairs, of.looks_up, names, texts);
+                }
+                lemma_abreast(
+                    q,
+                    now.names,
+                    t,
+                    u,
+                    pairs,
+                    of.looks_up,
+                    kind,
+                    keys,
+                    names,
+                    gone,
                     from.plan.formal(),
                     right.plan.formal(),
                     r.plan.formal(),
@@ -1129,7 +1290,6 @@ pub(in crate::kql) proof fn lemma_join_step(q: Asked, was: Tabled, before: Table
         let o = outside(q);
         assert(after(q, before) == o);
         assert(after(q, was) == o);
-        assert(!j.looks_up);
         let made = matched_as(o, before, j);
         assert(step(q, before, s) == made);
         assert(same_columns(shape_step(q, before, s), made));

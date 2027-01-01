@@ -24,7 +24,9 @@ use super::{Kept, after, as_kql_has, source};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Record, Text, Value, column, key, one, over, own, with};
+use opentide_semantics::value::{
+    Key, Record, Text, Value, column, holds, in_order, key, one, over, own, value_at, with,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -892,6 +894,16 @@ pub(in crate::kql) open spec fn same_left(
         )
 }
 
+/// Whether one of some left rows has the keys of another.
+pub(in crate::kql) open spec fn has_same_left(
+    left: Tabled,
+    pairs: Seq<(Text, Text)>,
+    kept: Seq<Record>,
+    l: Record,
+) -> bool {
+    exists|i: int| 0 <= i < kept.len() && same_left(left, pairs, #[trigger] kept[i], l)
+}
+
 /// Whether `kept` is one row of `ls` for each key of them, as the engine
 /// picks it: what `innerunique` keeps of the left.
 pub(in crate::kql) open spec fn one_of_each(
@@ -901,9 +913,7 @@ pub(in crate::kql) open spec fn one_of_each(
     kept: Seq<Record>,
 ) -> bool {
     &&& forall|i: int| 0 <= i < kept.len() ==> ls.contains(#[trigger] kept[i])
-    &&& forall|j: int|
-        0 <= j < ls.len() ==> exists|i: int|
-            0 <= i < kept.len() && same_left(left, pairs, #[trigger] kept[i], #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> has_same_left(left, pairs, kept, #[trigger] ls[j])
     &&& forall|i: int, k: int|
         0 <= i < k < kept.len() ==> !same_left(left, pairs, #[trigger] kept[i], #[trigger] kept[k])
 }
@@ -1004,6 +1014,45 @@ pub(in crate::kql) open spec fn join_gives(
     }
 }
 
+/// Whether a kind gives rows of one side as they are.
+pub(in crate::kql) open spec fn keeps_one(kind: Kind) -> bool {
+    kind is LeftSemi || kind is LeftAnti || kind is RightSemi || kind is RightAnti
+}
+
+/// Whether a row says what another does to KQL: each column holds the same, where one that is
+/// null and one that the row lacks are the same, and so are a list of one and its element.
+/// The module's own columns, which no query reads, are their own matter. A column with a `.`
+/// in its name has to be there, as in [`same_but_nulls`].
+pub(in crate::kql) open spec fn says_alike(out: Record, want: Record) -> bool {
+    &&& in_order(out)
+    &&& forall|c: Text|
+        !own(c) ==> one(#[trigger] value_at(out, c)) == one(value_at(want, c)) && (c.contains('.')
+            ==> holds(out, c) == holds(want, c))
+}
+
+/// Whether `out` is the row `made` of a `join` with these columns: with each text that the
+/// query names there, "" where neither side has it.
+pub(in crate::kql) open spec fn is_join_row(
+    names: vstd::set::Set<Text>,
+    columns: Seq<(Text, Type)>,
+    made: Record,
+    out: Record,
+) -> bool {
+    says_alike(out, as_kql_has(texts_among(names, columns, columns.len()), made))
+}
+
+/// Whether these are the rows `made`, each as [`is_join_row`] says.
+pub(in crate::kql) open spec fn are_join_rows(
+    names: vstd::set::Set<Text>,
+    columns: Seq<(Text, Type)>,
+    made: Seq<Record>,
+    out: Seq<Record>,
+) -> bool {
+    &&& made.len() == out.len()
+    &&& forall|i: int|
+        0 <= i < out.len() ==> is_join_row(names, columns, made[i], #[trigger] out[i])
+}
+
 /// The columns of a `join` of these kind and sides.
 pub(in crate::kql) open spec fn join_columns(
     before: Tabled,
@@ -1055,7 +1104,9 @@ pub(in crate::kql) open spec fn joined(q: Asked, before: Tabled, s: Stage) -> Ta
                         columns: join_columns(before, right, pairs, j.looks_up, kind),
                         open: join_open(before, right, kind),
                         stored: join_stored(before, right, kind),
-                        may: in_any_order(join_rows(before, right, pairs, j.looks_up, kind)),
+                        may: in_any_order(
+                            join_rows(q.names, before, right, pairs, j.looks_up, kind),
+                        ),
                         given: right.given,
                     }
                 },
@@ -1072,6 +1123,7 @@ pub(in crate::kql) open spec fn joined(q: Asked, before: Tabled, s: Stage) -> Ta
 
 /// The rows of a `join` of any outcomes of the two sides, before any order.
 pub(in crate::kql) open spec fn join_rows(
+    names: vstd::set::Set<Text>,
     left: Tabled,
     right: Tabled,
     pairs: Seq<(Text, Text)>,
@@ -1080,11 +1132,38 @@ pub(in crate::kql) open spec fn join_rows(
 ) -> Rows {
     |f: Fate<Seq<Record>>|
         exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-            join_of(left, right, pairs, looks_up, kind, a, b, f)
+            join_of(names, left, right, pairs, looks_up, kind, a, b, f)
+}
+
+/// Whether `out` is the rows of a `join` of rows `ls` and `rs`: of a kind that keeps those of
+/// one side, these as they are; else each as [`is_join_row`] says.
+pub(in crate::kql) open spec fn are_joined(
+    names: vstd::set::Set<Text>,
+    left: Tabled,
+    right: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+    ls: Seq<Record>,
+    rs: Seq<Record>,
+    out: Seq<Record>,
+) -> bool {
+    if keeps_one(kind) {
+        join_gives(left, right, pairs, looks_up, kind, ls, rs, out)
+    } else {
+        exists|made: Seq<Record>| #[trigger]
+            join_gives(left, right, pairs, looks_up, kind, ls, rs, made) && are_join_rows(
+                names,
+                join_columns(left, right, pairs, looks_up, kind),
+                made,
+                out,
+            )
+    }
 }
 
 /// Whether `f` is a `join` of outcomes `a` and `b` of the two sides.
 pub(in crate::kql) open spec fn join_of(
+    names: vstd::set::Set<Text>,
     left: Tabled,
     right: Tabled,
     pairs: Seq<(Text, Text)>,
@@ -1099,7 +1178,8 @@ pub(in crate::kql) open spec fn join_of(
     &&& match (a, b) {
         (Err(stop), _) => f == Err::<Seq<Record>, Stop>(stop),
         (_, Err(stop)) => f == Err::<Seq<Record>, Stop>(stop),
-        (Ok(ls), Ok(rs)) => f matches Ok(out) && join_gives(
+        (Ok(ls), Ok(rs)) => f matches Ok(out) && are_joined(
+            names,
             left,
             right,
             pairs,

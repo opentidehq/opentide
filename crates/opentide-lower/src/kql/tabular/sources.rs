@@ -259,7 +259,7 @@ fn made_of_table(plan: String, table: &Table) -> Made {
     ensures
         r == names_of_query(*names).contains(name@),
 )]
-fn writes(names: &BTreeSet<String>, name: &str) -> bool {
+pub(super) fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
 }
 
@@ -578,7 +578,7 @@ impl Kql<'_> {
     }
 
     /// Every other table that a pipeline begins with.
-    // unproved(pending #5243): tables of `let`s and calls, `union`, `datatable`, `search`
+    // unproved(pending #5243): tables of `let`s and calls, `datatable`, `search`
     #[verus_verify(external_body)]
     fn other_primary(&mut self, of: &Source) -> Table {
         let at = of.at;

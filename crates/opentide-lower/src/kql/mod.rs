@@ -19,8 +19,12 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+mod abreast;
 mod aggregate;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod beside;
 mod calling;
 mod calls;
 mod choosing;
@@ -54,9 +58,13 @@ mod member;
 #[cfg(verus_keep_ghost)]
 mod minus;
 #[cfg(verus_keep_ghost)]
+mod naming;
+#[cfg(verus_keep_ghost)]
 mod narrowed;
 mod outline;
 mod own;
+#[cfg(verus_keep_ghost)]
+mod paired;
 mod parse;
 #[cfg(verus_keep_ghost)]
 mod projected;

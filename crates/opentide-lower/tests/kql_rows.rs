@@ -264,8 +264,7 @@ fn a_join_keeps_the_rows_of_the_side_that_its_kind_says() {
     }
 }
 
-/// A `join` with no right side is a box over the rows before it, and one whose `on` compares other
-/// than by equality is a box over both sides.
+/// A `join` whose `on` compares other than by equality is a box over both sides.
 #[test]
 fn a_join_that_pairs_no_columns_is_a_box() {
     let made = module(
@@ -285,5 +284,15 @@ fn a_let_that_is_read_twice_is_one_plan() {
         2,
         "{made}"
     );
+    assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
+}
+
+/// The table of a `materialize` is made once too, wherever its name is read.
+#[test]
+fn a_materialize_that_is_read_twice_is_one_plan() {
+    let made =
+        module("let a = materialize(SigninLogs | project AppId); a | where AppId == 'x' | union a");
+    let reads = |plan: &str| made.matches(&format!("\"plan\":\"{plan}\"")).count();
+    assert_eq!((reads("let::a"), reads("materialize::1")), (2, 1), "{made}");
     assert_eq!(made.matches("\"node\":\"source\"").count(), 1, "{made}");
 }

@@ -2050,7 +2050,7 @@ impl<'a> Pass<'a> {
             self.expression(condition.syntax(), ctx, scope, made_by.span, None);
         }
         let mut out = match kind.as_str() {
-            "leftsemi" | "leftanti" | "leftantisemi" => left.clone(),
+            "leftsemi" | "leftanti" | "anti" | "leftantisemi" => left.clone(),
             "rightsemi" | "rightanti" | "rightantisemi" => right.clone(),
             _ => {
                 let mut out = left.clone();

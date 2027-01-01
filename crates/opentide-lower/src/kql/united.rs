@@ -33,6 +33,7 @@ use super::meaning::tables::rows::{in_order_of, names_of, reorders};
 use super::meaning::tables::shapes::{shape_legs, shape_source, shape_source_legs, shape_step};
 use super::meaning::tables::{Kept, after, as_kql_has, kept_value, source, step};
 use super::meaning::{Asked, Tabled, found, kept_as, outside};
+use super::paired::all_declared;
 use super::sourced::{
     covers_source, covers_workspace, knows, lemma_as_map_last, lemma_found_there,
     lemma_gives_outside, lemma_knows_on, lemma_leg_shapes, lemma_map_read, lemma_remembers_outside,
@@ -57,12 +58,13 @@ verus! {
 
 // ------------------------------------------------------------------ what is covered
 /// Whether the proof covers the `union` of some tables: each keeps its columns under their
-/// names, and no name is of two types.
+/// names, no name is of two types, and no row has a column that its table does not declare:
+/// where another table declares it, the `union` would take the row's own for it.
 pub(in crate::kql) open spec fn unites(q: Asked, all: Seq<Tabled>) -> bool {
     &&& all.len() > 0
     &&& forall|i: int|
         0 <= i < all.len() ==> (#[trigger] all[i]).stored == Map::<Text, Text>::empty()
-            && all[i].given == q.given
+            && all[i].given == q.given && all_declared(all[i])
     &&& forall|name: Text| !#[trigger] clashes(columns_in(all), name)
     &&& plain_names(union_columns(columns_in(all), false))
 }
@@ -867,7 +869,7 @@ proof fn lemma_one_table(rows: Seq<Record>)
 }
 
 /// The one element of a value is asked for once.
-proof fn lemma_one_twice(v: Value)
+pub(in crate::kql) proof fn lemma_one_twice(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,
@@ -881,7 +883,11 @@ proof fn lemma_one_twice(v: Value)
 
 /// The texts that a `union` sets: each is one of its columns that the query names, and each
 /// such column is set.
-proof fn lemma_texts_among(names: vstd::set::Set<Text>, columns: Seq<(Text, Type)>, n: nat)
+pub(in crate::kql) proof fn lemma_texts_among(
+    names: vstd::set::Set<Text>,
+    columns: Seq<(Text, Type)>,
+    n: nat,
+)
     requires
         n <= columns.len(),
     ensures
@@ -935,7 +941,7 @@ pub(in crate::kql) open spec fn set_of(kept: Seq<Kept>, row: Record) -> Record {
 }
 
 /// What the last of the columns set to a name has is what each of them has.
-proof fn lemma_set_has(kept: Seq<Kept>, row: Record, name: Text, n: nat)
+pub(in crate::kql) proof fn lemma_set_has(kept: Seq<Kept>, row: Record, name: Text, n: nat)
     requires
         n <= kept.len(),
         forall|i: int|
@@ -968,7 +974,7 @@ proof fn lemma_set_has(kept: Seq<Kept>, row: Record, name: Text, n: nat)
 }
 
 /// A row with the texts of a `union` set has them.
-proof fn lemma_texts_fit(q: Asked, u: Tabled, row: Record)
+pub(in crate::kql) proof fn lemma_texts_fit(q: Asked, u: Tabled, row: Record)
     requires
         in_order(row),
         u.stored == Map::<Text, Text>::empty(),
@@ -1351,7 +1357,7 @@ proof fn lemma_together_here(
 }
 
 /// What a plan that sets columns gives: what the plan below it does, with them set.
-proof fn lemma_kept_over(
+pub(in crate::kql) proof fn lemma_kept_over(
     w: World,
     p: means_as::Plan,
     at: Scope,
@@ -2058,6 +2064,7 @@ proof fn check_two_tables_are_covered(q: Asked, t: Tabled, s: Stage, name: Text,
         t.given == q.given,
         t.stored == Map::<Text, Text>::empty(),
         all == seq![t, super::meaning::tables::workspace(outside(q), name)],
+        forall|i: int| 0 <= i < all.len() ==> all_declared(#[trigger] all[i]),
         forall|c: Text| !#[trigger] clashes(columns_in(all), c),
         plain_names(union_columns(columns_in(all), false)),
     ensures

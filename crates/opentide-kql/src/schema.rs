@@ -2447,6 +2447,15 @@ pub(crate) mod tests {
                     compared <= 3 * n,
                     "{n} `{prefix}` columns: {compared} names compared"
                 );
+                let mut left = schema(n, "c");
+                NAMES_COMPARED.with(|c| c.set(0));
+                left.push_right(&schema(n, prefix), &crate::HashSet::default());
+                let compared = NAMES_COMPARED.with(std::cell::Cell::get);
+                assert_eq!(left.columns.len(), 2 * n);
+                assert!(
+                    compared <= 3 * n,
+                    "{n} `{prefix}` columns of a right side: {compared} names compared"
+                );
             }
         }
     }

@@ -35,6 +35,7 @@ use crate::form::{Term, under};
 use crate::words::BoxRows;
 
 mod added;
+mod beside;
 mod chosen;
 mod columns;
 mod cut;
@@ -391,7 +392,7 @@ impl Kql<'_> {
     }
 
     /// Every stage that is not proved yet.
-    // unproved(pending #5243): the stages that aggregate or join, and what is not covered of the rest
+    // unproved(pending #5243): the stages that aggregate or spread, and what is not covered of the rest
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
