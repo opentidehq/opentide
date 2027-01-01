@@ -25,6 +25,7 @@ use opentide_semantics::value::{Order, Record, Text, Value, one, value_at, with}
 use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
+use super::among_proof::tests_casing;
 use super::columns_proof::{
     apart, cols_stand, flat, flat_row, known_to, lemma_flat_reads, lemma_same_keys,
     lemma_same_turns, lemma_sort_own, lemma_stored_kinds, lemma_unsorted_at, lemma_with_flat,
@@ -572,13 +573,14 @@ spec fn minds_no_sort(t: Told, cols: Columns, cond: Expr) -> bool {
 proof fn lemma_minds_no_sort(t: Told, cols: Columns, cond: Expr)
     requires
         apart(cols),
-        proved(cond),
+        proved(cond) || tests_casing(cond),
         events_mind_no_sort(t, cols, cond),
     ensures
         minds_no_sort(t, cols, cond),
 {
     hide(super::meaning::kept);
     hide(proved);
+    hide(tests_casing);
     assert forall|row: Record| tidy_row(cols, row) implies #[trigger] keeps_row(t, cols, cond, row)
         == keeps_row(t, cols, cond, unsorted(row)) by {
         lemma_same_kept(t, cols, cond, row);
@@ -695,7 +697,7 @@ pub(super) proof fn lemma_where_turned(
     requires
         gives(node, h, cols, series, then(tidied(turned(by, may), cols), where_step(h.t, cond))),
         apart(cols),
-        proved(cond),
+        proved(cond) || tests_casing(cond),
         events_mind_no_sort(h.t, cols, cond),
     ensures
         gives(node, h, cols, series, turned(by, then(may, where_step(h.t, cond)))),

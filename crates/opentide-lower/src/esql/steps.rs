@@ -30,6 +30,8 @@ use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
+use super::among_proof::tests_casing;
+#[cfg(verus_keep_ghost)]
 use super::asked_proof::{
     answers_some, covers_parts, is_told, other_step, readable, sample_step, sets_columns, told_of,
 };
@@ -116,7 +118,7 @@ pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
 /// what each of these leaves out.
 pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
     match does {
-        Does::Where(c) => proved(c) && !knows_ignored(l),
+        Does::Where(c) => (proved(c) || tests_casing(c)) && !knows_ignored(l),
         Does::Eval(_) | Does::Sort(_) => true,
         Does::Keep(of) => all_read(of@) && (l.env.open ==> says_all(of@)),
         Does::Drop(of) => all_read(of@) && (l.env.open ==> says_all(of@)),
@@ -168,7 +170,7 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
 /// of a `STATS` does not of those it gives, and the `STATS` itself.
 pub(super) open spec fn is_sayable_after(l: Lower<'_>, does: Does) -> bool {
     match does {
-        Does::Where(c) => proved(c) && !knows_ignored(l),
+        Does::Where(c) => (proved(c) || tests_casing(c)) && !knows_ignored(l),
         Does::Eval(_) => true,
         Does::Limit(c, keys) => keys@.len() == 0 && is_limit(l, c, keys@),
         Does::Stats(of) => !of.is_inline && !l.env.series && !knows_ignored(l)
@@ -1216,7 +1218,7 @@ impl Lower<'_> {
             Does::Where(condition) => {
                 let r = self.where_stage(plan, condition);
                 proof! {
-                    if before.aggs is None && proved(*condition) {
+                    if before.aggs is None && (proved(*condition) || tests_casing(*condition)) {
                         assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                             #![trigger gives(input, h, cols, series, turned(turns, may))]
                             h.t.text == before.text@ && h.named == before.s.named()
