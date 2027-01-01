@@ -80,10 +80,11 @@ use super::matched::matched;
 use super::meaning::asked::Asked;
 use super::meaning::fields::{field_value, path_type, seen};
 use super::meaning::stages::conditions::may_lack;
-use super::meaning::stages::copies::groups_read;
+use super::meaning::stages::copies::{Copy, copies_of, groups_read, unnested};
 use super::meaning::stages::data::Source;
 use super::meaning::stages::events::{
-    Bound, Ctx, Held, Picks, asked_at, asked_of, joined, none_held,
+    Bound, Ctx, Held, Picks, asked_at, asked_of, excluded, joined, none_held, options,
+    rows_of, source_of,
 };
 use super::meaning::stages::groups::{Span, keeps, nanos, spans_of};
 use super::meaning::stages::reads::variables;
@@ -447,8 +448,113 @@ pub(super) open spec fn zero_told(ctx: Ctx, v: Text, f: Fed, g: int, y: Text) ->
             (f.hold)(g, b),
         )
     &&& forall|p: Picks| #[trigger]
-        all_given(ctx, p) && p.contains_key(v) && one_value(ctx, p, y) ==> (f.hold)(g, p[v])
-            == !zero_held(member_of(ctx, p).held, y)
+        all_given(ctx, p) && p.contains_key(v) && is_choice(ctx, p) && one_value(ctx, p, y) ==> (
+        f.hold)(g, p[v]) == !zero_held(member_of(ctx, p).held, y)
+}
+
+/// Whether each variable that has something in `p` has one of its source's events and copies.
+pub(super) open spec fn is_choice(ctx: Ctx, p: Picks) -> bool {
+    forall|v: Text| #[trigger]
+        p.dom().contains(v) ==> options_of(ctx, any_row())(v).contains(p[v])
+}
+
+/// What lists have together is what one of them has.
+pub(super) proof fn lemma_in_flat<T>(lists: Seq<Seq<T>>, x: T)
+    ensures
+        lists.flatten().contains(x) <==> exists|n: int|
+            0 <= n < lists.len() && (#[trigger] lists[n]).contains(x),
+    decreases lists.len(),
+{
+    if lists.len() > 0 {
+        let rest = lists.drop_first();
+        lemma_in_flat(rest, x);
+        let (a, b) = (lists.first(), rest.flatten());
+        assert(lists.flatten() == a + b);
+        if a.contains(x) {
+            let i = a.index_of(x);
+            assert((a + b)[i] == x);
+            assert(lists[0].contains(x));
+        }
+        if b.contains(x) {
+            let i = b.index_of(x);
+            assert((a + b)[a.len() + i] == x);
+            let n = choose|n: int| 0 <= n < rest.len() && (#[trigger] rest[n]).contains(x);
+            assert(lists[n + 1] == rest[n]);
+        }
+        if (a + b).contains(x) {
+            let i = (a + b).index_of(x);
+            if i < a.len() {
+                assert(a[i] == x);
+            } else {
+                assert(b[i - a.len()] == x);
+            }
+        }
+        if exists|n: int| 0 <= n < lists.len() && (#[trigger] lists[n]).contains(x) {
+            let n = choose|n: int| 0 <= n < lists.len() && (#[trigger] lists[n]).contains(x);
+            if n > 0 {
+                assert(rest[n - 1] == lists[n]);
+            }
+        }
+    }
+}
+
+/// An event and copy that is one of those that are kept is one of all.
+pub(super) proof fn lemma_options_wider(
+    ctx: Ctx,
+    v: Text,
+    keep: spec_fn(Text, Source) -> bool,
+    b: Bound,
+)
+    requires
+        options_of(ctx, keep)(v).contains(b),
+    ensures
+        options_of(ctx, any_row())(v).contains(b),
+{
+    let rows = rows_of(ctx, v);
+    let of = |kept: spec_fn(Text, Source) -> bool|
+        Seq::new(
+            rows.len(),
+            |i: int|
+                if kept(v, rows[i]) {
+                    copies_of(source_of(ctx, v), rows[i].record, unnested(ctx.query, v)).filter(
+                        |c: Copy| !excluded(ctx, v, rows[i].record, c),
+                    ).map_values(|c: Copy| Bound { row: i as nat, copy: c })
+                } else {
+                    Seq::empty()
+                },
+        );
+    let (some, all) = (of(keep), of(any_row()));
+    assert(options(ctx, v, keep) =~= some.flatten());
+    assert(options(ctx, v, any_row()) =~= all.flatten());
+    lemma_in_flat(some, b);
+    lemma_in_flat(all, b);
+    let n = choose|n: int| 0 <= n < some.len() && (#[trigger] some[n]).contains(b);
+    assert(any_row()(v, rows[n]));
+    assert(all[n] == some[n]);
+}
+
+/// So each way to give every variable one of them is a choice.
+proof fn lemma_picked_choice(
+    ctx: Ctx,
+    vars: Seq<Text>,
+    keep: spec_fn(Text, Source) -> bool,
+    k: int,
+)
+    requires
+        0 <= k < all_picks(vars, options_of(ctx, keep)).len(),
+    ensures
+        is_choice(ctx, all_picks(vars, options_of(ctx, keep))[k]),
+{
+    let of = options_of(ctx, keep);
+    let q = all_picks(vars, of)[k];
+    lemma_picks_named(vars, of, k);
+    assert forall|v: Text| #[trigger] q.dom().contains(v) implies options_of(ctx, any_row())(
+        v,
+    ).contains(q[v]) by {
+        assert(vars.to_set().contains(v));
+        assert(vars.contains(v));
+        lemma_options_wider(ctx, v, keep, q[v]);
+    }
 }
 
 /// Where no zero value is asked for, nothing is to be said of them.
@@ -1308,6 +1414,7 @@ proof fn lemma_zero_says(
     requires
         zeros_right(m, ctx, chain, vars, feds, zeros),
         all_given(ctx, p),
+        is_choice(ctx, p),
         0 <= a < chain.len(),
         p.contains_key(vars[a]),
         m.by.filters[chain[a].0 as int].len() <= m.now.filters@[chain[a].0 as int]@.len() <= g
@@ -1358,6 +1465,7 @@ pub(super) proof fn lemma_handed(
         zeros_right(m, ctx, chain, vars, feds, zeros),
         x.held == held_of(l, feds),
         all_given(ctx, p),
+        is_choice(ctx, p),
         forall|a: int| 0 <= a < vars.len() ==> p.contains_key(#[trigger] vars[a]),
     ensures
         handed(l, m.last, ctx, chain, vars, feds, x, lines_from(m, l, chain, zeros), p),
@@ -1697,6 +1805,7 @@ pub(super) proof fn lemma_all_handed(
     hide(held_of);
     hide(all_picks);
     hide(lines_from);
+    hide(is_choice);
     let every = all_picks(vars, options_of(ctx, keep));
     let of = lines_from(m, l, chain, zeros);
     assert forall|q: Picks| #[trigger] every.contains(q) implies all_given(ctx, q) && handed(
@@ -1716,6 +1825,7 @@ pub(super) proof fn lemma_all_handed(
             assert(vars.to_set().contains(vars[a]));
             assert(q.dom().contains(vars[a]));
         }
+        lemma_picked_choice(ctx, vars, keep, k);
         lemma_handed(m, ctx, l, chain, vars, feds, zeros, x, q);
     }
 }

@@ -23,18 +23,26 @@ use vstd::prelude::*;
 use super::Lowering;
 use super::fits::{fits, lemma_input_named, read_typing};
 use super::given::{Side, says_side, side_right};
+use super::fed::{input_right, source_told};
 use super::handing::{lemma_given_own, lemma_side_defines, own_value};
+use super::laid::{layout_of, lemma_input_meant, message_at};
+use super::meaning::stages::copies::{Copy, copies_of, unnested};
+use super::members::options_of;
+use super::event_rows::laid;
+use super::node_rows::{copies_by, made_as};
+use super::read_rows::{Reads, all_bounds, lemma_options, made_for, made_of};
+use super::windowed::any_row;
 use super::linked::Chained;
 use super::meaning::asked::Typing;
 use super::meaning::fields::path_type;
-use super::meaning::stages::data::is_zero;
+use super::meaning::stages::data::{Source, is_zero};
 use super::meaning::stages::events::Bound;
-use super::meaning::stages::events::{Ctx, Picks};
+use super::meaning::stages::events::{Ctx, Picks, events_of};
 use super::meaning::stages::groups::{filters_zero, from_function};
-use super::meaning::stages::reads::{match_by, parts_of, sides};
+use super::meaning::stages::reads::{match_by, parts_of, sides, variables};
 use super::members::member_of;
 use super::ordinary::{
-    Made, cols_of, fed_of, lemma_col_named, lemma_own_held, lemma_step_line, made_right, only,
+    Made, cols_of, fed_of, is_choice, lemma_col_named, lemma_in_flat, lemma_options_wider, lemma_own_held, lemma_step_line, made_right, only,
     own_ask, own_held, rows_fit, var_of, zero_told, zeros_right,
 };
 use super::own::names_only;
@@ -45,7 +53,7 @@ use super::read_rows::{bare_row, row_is};
 use super::sifted::pairs_with;
 use super::spelled::{below_root, without_graph};
 use super::stood::{
-    all_given, asks_zero, assigns, defined, defines, holds_of, is_line, is_test, keeps_case,
+    all_given, asks_zero, bare_ask, assigns, defined, defines, holds_of, is_line, is_test, keeps_case,
     lemma_defined, lemma_lines_hold, line_at, one_value, plain_lines, sorts_query, type_by,
     zero_held,
 };
@@ -162,7 +170,8 @@ pub(super) open spec fn plain_path(path: opentide_yaral::reading::Path) -> bool 
 pub(super) open spec fn zeros_plain(ctx: Ctx) -> bool {
     &&& super::meaning::stages::groups::allows_zero(ctx.query) == zeros_kept(ctx.query)
     &&& forall|y: Text, a: int| #[trigger]
-        defines(ctx.query, a, y) && in_match(ctx.query, y) ==> plain_path(path_of(ctx.query, a))
+        defines(ctx.query, a, y) && in_match(ctx.query, y) ==> path_of(ctx.query, a).known
+            && plain_path(path_of(ctx.query, a))
     &&& forall|y: Text, a: int, p: Picks| #[trigger]
         typed_line(ctx, p, a, y) ==> !(type_by(ctx, p, a) is Message) && !(type_by(
             ctx,
@@ -180,7 +189,9 @@ pub(super) open spec fn zeros_plain(ctx: Ctx) -> bool {
 
 /// A line of a placeholder of `match`, with a choice of events to type it by.
 pub(super) open spec fn typed_line(ctx: Ctx, p: Picks, a: int, y: Text) -> bool {
-    defines(ctx.query, a, y) && in_match(ctx.query, y)
+    defines(ctx.query, a, y) && in_match(ctx.query, y) && p.contains_key(
+        path_of(ctx.query, a).of@,
+    )
 }
 
 /// What is asked of the events: a field of a placeholder of `match` has a value of the type that
@@ -188,7 +199,7 @@ pub(super) open spec fn typed_line(ctx: Ctx, p: Picks, a: int, y: Text) -> bool 
 pub(super) open spec fn zeros_typed(ctx: Ctx) -> bool {
     forall|y: Text, a: int, p: Picks|
         #![trigger typed_line(ctx, p, a, y)]
-        typed_line(ctx, p, a, y) && p.contains_key(path_of(ctx.query, a).of@) ==> is_typed(
+        typed_line(ctx, p, a, y) && is_choice(ctx, p) ==> is_typed(
             super::stood::given_by(ctx, p, a),
             type_by(ctx, p, a),
         )
@@ -218,6 +229,7 @@ pub(super) proof fn lemma_zero_meant(ctx: Ctx, p: Picks, v: Text, y: Text, cols:
         defines(ctx.query, cols[g], y),
         all_given(ctx, p),
         p.contains_key(v),
+        is_choice(ctx, p),
         one_value(ctx, p, y),
     ensures
         zero_held(own_held(ctx, v, p[v], cols, cols.len() as int), y) == zero_held(
@@ -238,12 +250,14 @@ pub(super) proof fn lemma_zero_meant(ctx: Ctx, p: Picks, v: Text, y: Text, cols:
     let c = cols[k];
     assert(defines(ctx.query, c, y));
     let of = type_by(ctx, p, c);
+    lemma_has_event(ctx, p, c, y);
+    assert(path_of(ctx.query, c).of@ == v);
     assert(typed_line(ctx, p, c, y) && typed_line(ctx, only(v, b), c, y));
     assert(type_by(ctx, only(v, b), c) == of);
     assert forall|j: int| #[trigger] defines(ctx.query, j, y) implies type_by(ctx, p, j) == of && !(
     super::stood::given_by(ctx, p, j) is List) by {
-        assert(typed_line(ctx, p, j, y) && typed_line(ctx, p, c, y));
         lemma_has_event(ctx, p, j, y);
+        assert(typed_line(ctx, p, j, y) && typed_line(ctx, p, c, y));
     }
     lemma_zero_one_event(ctx, p, v, y, c, of);
 }
@@ -338,6 +352,7 @@ pub(super) proof fn lemma_zero_row(
     l: Lowering,
     i: int,
     f: super::fed::Fed,
+    keep: spec_fn(Text, Source) -> bool,
     g: int,
     t: Tuple,
     b: Bound,
@@ -358,6 +373,8 @@ pub(super) proof fn lemma_zero_row(
         0 <= i < m.now.filters@.len(),
         m.now.filters@[i]@.len() <= g < m.last.filters@[i]@.len(),
         row_is(f.reads, t, b),
+        source_told(ctx, keep, var_of(m, i), f.reads),
+        input_right(ctx, var_of(m, i), f.reads),
     ensures
         true_when(
             f.reads.world,
@@ -415,6 +432,8 @@ pub(super) proof fn lemma_zero_row(
     assert(typed_line(ctx, p, c, y));
     let of = type_by(ctx, p, c);
     assert(p.contains_key(path_of(ctx.query, c).of@));
+    lemma_row_choice(ctx, keep, v, r, t, b);
+    assert(is_choice(ctx, p));
     lemma_given_own(ctx, p, v, c);
     let value = own_value(ctx, v, b, c);
     assert(is_typed(value, of));
@@ -443,8 +462,11 @@ pub(super) proof fn lemma_zero_row(
     assert(side.other.is == Kind::Field(path)) by {
         lemma_side_field(line_at(ctx.query, e), side.name@, *side.other);
     }
-    assert(typed_line(ctx, p, e, y));
+    let p2 = only(path.of@, b);
+    assert(typed_line(ctx, p2, e, y));
     assert(plain_path(path));
+    lemma_type_free(ctx, p, p2, path);
+    assert(type_by(ctx, p2, e) == of);
     assert(type_by(ctx, p, e) == of);
     assert(path_type(q, path) == type_by(ctx, p, e));
     assert(super::fits::input_of(m.was, path.of@) is Some);
@@ -501,6 +523,94 @@ pub(super) proof fn lemma_zero_row(
     lemma_zero_named(l, other, filter, said);
     assert(zero is Text || zero is Int || zero is Real || zero is Bool || zero is Enum);
     lemma_put_zero_true(l, y, of, filter, said, r.world, s, value);
+}
+
+/// The type of a path does not depend on the choice of events.
+proof fn lemma_type_free(ctx: Ctx, p: Picks, q: Picks, path: opentide_yaral::reading::Path)
+    ensures
+        path_type(bare_ask(ctx, p), path) == path_type(bare_ask(ctx, q), path),
+{
+    lemma_from_free(ctx, variables(ctx.query), p, q, path.of@);
+}
+
+/// Nor does the source of a variable.
+proof fn lemma_from_free(ctx: Ctx, vars: Seq<Text>, p: Picks, q: Picks, v: Text)
+    ensures
+        events_of(ctx, vars, p).contains_key(v) == events_of(ctx, vars, q).contains_key(v),
+        events_of(ctx, vars, p).contains_key(v) ==> events_of(ctx, vars, p)[v].from == events_of(
+            ctx,
+            vars,
+            q,
+        )[v].from,
+    decreases vars.len(),
+{
+    if vars.len() > 0 {
+        lemma_from_free(ctx, vars.drop_last(), p, q, v);
+    }
+}
+
+/// The event and copy of a row of an input is a choice for its variable.
+proof fn lemma_row_choice(
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    v: Text,
+    r: Reads,
+    t: Tuple,
+    b: Bound,
+)
+    requires
+        source_told(ctx, keep, v, r),
+        input_right(ctx, v, r),
+        row_is(r, t, b),
+    ensures
+        is_choice(ctx, only(v, b)),
+{
+    let bare = choose|bare: Tuple| #[trigger]
+        bare_row(r, bare, b) && t == (Tuple {
+            row: over(bare.row, pairs_with(r.bound, (r.values)(b))),
+            ..bare
+        });
+    let read = unnested(ctx.query, v);
+    let e = r.events[b.row as int];
+    let l = layout_of(r.input);
+    assert(made_for(r, bare, e, b.copy));
+    let i = choose|i: int|
+        0 <= i < made_of(r, e).len() && i < copies_by(l, e.row).len() && #[trigger] made_of(
+            r,
+            e,
+        )[i] == bare && copies_by(l, e.row)[i] == b.copy;
+    assert(l.of == message_at(r.input.source) && laid(l) && made_as(r.input.depths@, l));
+    lemma_input_meant(r.input, r.came, read, e.row);
+    assert(copies_by(l, e.row).contains(b.copy));
+    copies_by(l, e.row).to_multiset_ensures();
+    copies_of(r.came, e.row, read).to_multiset_ensures();
+    assert(copies_by(l, e.row).to_multiset().count(b.copy) > 0);
+    assert(copies_of(r.came, e.row, read).to_multiset().count(b.copy) > 0);
+    assert(copies_of(r.came, e.row, read).contains(b.copy));
+    lemma_options(ctx, v, r.events, keep);
+    let each = Seq::new(
+        r.events.len(),
+        |k: int|
+            copies_of(r.came, r.events[k].row, read).map_values(
+                |c: Copy| Bound { row: k as nat, copy: c },
+            ),
+    );
+    assert(all_bounds(r.came, r.events, read) =~= each.flatten());
+    let n = b.row as int;
+    let h = choose|h: int|
+        0 <= h < copies_of(r.came, e.row, read).len() && copies_of(r.came, e.row, read)[h]
+            == b.copy;
+    assert(each[n][h] == b);
+    assert(each[n].contains(b));
+    lemma_in_flat(each, b);
+    assert(options_of(ctx, keep)(v).contains(b));
+    lemma_options_wider(ctx, v, keep, b);
+    assert forall|x: Text| #[trigger] only(v, b).dom().contains(x) implies options_of(
+        ctx,
+        any_row(),
+    )(x).contains(only(v, b)[x]) by {
+        assert(x == v);
+    }
 }
 
 /// What a side of a line that assigns has for its other part is the field.
