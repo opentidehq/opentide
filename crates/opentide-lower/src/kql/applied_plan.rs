@@ -546,6 +546,12 @@ pub(in crate::kql) proof fn lemma_same_lists(a: Tabled, b: Tabled, x: Expand)
         well_listed(a, x) == well_listed(b, x),
         sub_table(a, x, Seq::empty()).columns == sub_table(b, x, Seq::empty()).columns,
         forall|sub: Tabled| #[trigger] applied_columns(a, x, sub) == applied_columns(b, x, sub),
+        forall|sub: Tabled| #[trigger]
+            applied_columns(a, as_named(a.columns, x, false), sub) == applied_columns(
+                b,
+                as_named(a.columns, x, false),
+                sub,
+            ),
 {
     assert forall|it: Item| #[trigger] list_name(a, it) == list_name(b, it) by {}
     lemma_same_listed(a, b, x, x.lists@.len());
@@ -569,6 +575,17 @@ pub(in crate::kql) proof fn lemma_same_lists(a: Tabled, b: Tabled, x: Expand)
             assert(list_name(b, x.lists@[k].0) is Some);
         }
     }
+    lemma_applied_alike(a, b, x);
+    lemma_applied_alike(a, b, named);
+}
+
+/// The columns after an `mv-apply` read of its table the columns alone.
+proof fn lemma_applied_alike(a: Tabled, b: Tabled, x: Expand)
+    requires
+        a.columns == b.columns,
+    ensures
+        forall|sub: Tabled| #[trigger] applied_columns(a, x, sub) == applied_columns(b, x, sub),
+{
     assert forall|sub: Tabled| #[trigger]
         applied_columns(a, x, sub) == applied_columns(b, x, sub) by {
         let one = |c: (Text, Type)| !in_lists(a, x, c.0) || has_column(sub.columns, c.0);
@@ -712,7 +729,7 @@ pub(in crate::kql) proof fn lemma_apply_same(q: Asked, was: Tabled, before: Tabl
         lemma_shape_alike(q, start, other, of, stages@, stages@.len());
         lemma_columns_alike(
             before,
-            x,
+            as_named(before.columns, x, false),
             shape_applied(q, other, of, stages@.len()),
             shape_applied(q, start, of, stages@.len()),
         );

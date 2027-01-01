@@ -27,7 +27,7 @@ use vstd::prelude::*;
 use super::Kql;
 use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::captured::{covers_parse, walks_parse};
-use super::computed::{are_computed, covers_computed, hides_as};
+use super::computed::{are_computed, covers_computed, hides_as, lists_apart, some_computed};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
@@ -58,11 +58,11 @@ use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
-use super::spread::{are_lists, covers_expand};
+use super::spread::{are_lists, covers_expand, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
-use super::tree::{Does, Expr, Item, Stage};
+use super::tree::{Does, Expand, Expr, Item, Stage};
 use super::types::{Table, Type};
 use super::united::covers_union;
 use crate::form::{Plan, Predicate, Value as _};
@@ -1076,6 +1076,40 @@ proof fn lemma_open_items(q: Asked, t: Tabled, items: Seq<Item>)
 {
 }
 
+/// Lists that the lowering does not take for columns or for computed ones are not covered,
+/// under whatever name their number goes.
+proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
+    requires
+        names_once(t.columns, x),
+    ensures
+        ({
+            let y = placed(t, x, true);
+            &&& covers_expand(q, t, y) ==> are_lists(t.columns, x)
+            &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
+                0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
+        }),
+{
+    let y = placed(t, x, true);
+    assert(y.lists == x.lists && y.limit == x.limit);
+    if covers_expand(q, t, y) {
+        assert(some_lists(t.columns, x, x.lists@.len())) by {
+            assert(some_lists(t.columns, y, y.lists@.len()));
+        }
+    }
+    if covers_computed(q, t, y) {
+        assert(some_computed(t.columns, x, x.lists@.len())) by {
+            assert(some_computed(t.columns, y, y.lists@.len()));
+        }
+        assert(lists_apart(t, y));
+        assert forall|k: int| 0 <= k < x.lists@.len() implies !has_column(
+            t.columns,
+            #[trigger] hides_as(x, k),
+        ) by {
+            assert(hides_as(y, k) == hides_as(x, k));
+        }
+    }
+}
+
 /// Such a stage is not covered.
 proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stage)
     requires
@@ -1091,6 +1125,9 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Extend(items) => lemma_open_items(q, t, items@),
         Does::Project(items) => lemma_open_items(q, t, items@),
         Does::Rename(pairs) => lemma_refused(from.columns@, pairs@),
+        Does::Expand(x) => if names_once(t.columns, x) {
+            lemma_open_expand(q, t, x);
+        },
         Does::Summarize(..) => {
             if forall|i: int|
                 0 <= i < t.columns.len() ==> crate::esql::value::doubled(
