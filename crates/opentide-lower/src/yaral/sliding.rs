@@ -1,12 +1,9 @@
 //! The window of a pivot event: the test that holds the time of another event to it.
 //!
 //! What is proved ([`slides`]): the test is true of the times that `in_reach` has, from the
-//! pivot's time for `after` and up to it for `before`, with the far end by what is open
-//! (`window_edges`). For `after` those are the times that `stages::groups::anchored_at` has in
-//! the window of the pivot, and for `before` they are where the first of the two is taken
-//! ([`lemma_reach`]). Where the second is, the lowering has the start of a window `before` and
-//! not its end, and the meaning the end, which is the pivot's time, and not the start
-//! ([`lemma_reach_differs`]).
+//! pivot's time for `after` and up to it for `before`, both with the pivot's time itself, and with
+//! the far end by what is open (`window_edges`). Those are the times that
+//! `stages::groups::anchored_at` has in the window of the pivot ([`lemma_reach`]).
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -44,7 +41,7 @@ use crate::words::Truth;
         Ghost(sign): Ghost<Sign>,
     requires
         op == super::compare::op_of(sign, None),
-        sign is Ge || sign is Le || sign is Lt,
+        sign is Ge || sign is Gt || sign is Le || sign is Lt,
     ensures
         forall|w: World, s: Scope, t: int, b: int|
             #![trigger worth(w, *time, s, Value::Time(t)), worth(w, *bound, s, Value::Time(b))]
@@ -99,15 +96,20 @@ fn on_side(time: &Term, op: Op, bound: &Term, at: ByteSpan) -> Predicate {
     r
 }
 
-/// Whether a time is between two others, the first of which it may be.
+/// Whether a time is between two others, each of which it may be or not.
 #[verus_spec(r =>
     ensures
-        between(r, *time, *low, *high, inclusive),
+        between(r, *time, *low, *high, ends),
 )]
-fn bounds(time: &Term, low: &Term, high: &Term, inclusive: bool, at: ByteSpan) -> Predicate {
-    proof_with!(Ghost(Sign::Ge));
-    let from = on_side(time, Op::Ge, low, at);
-    let to = if inclusive {
+fn bounds(time: &Term, low: &Term, high: &Term, ends: (bool, bool), at: ByteSpan) -> Predicate {
+    let from = if ends.0 {
+        proof_with!(Ghost(Sign::Ge));
+        on_side(time, Op::Ge, low, at)
+    } else {
+        proof_with!(Ghost(Sign::Gt));
+        on_side(time, Op::Gt, low, at)
+    };
+    let to = if ends.1 {
         proof_with!(Ghost(Sign::Le));
         on_side(time, Op::Le, high, at)
     } else {
@@ -124,15 +126,15 @@ fn bounds(time: &Term, low: &Term, high: &Term, inclusive: bool, at: ByteSpan) -
         assert forall|w: World, s: Scope, t: int, a: int, b: int|
             #![trigger worth(w, *time, s, Value::Time(t)), worth(w, *low, s, Value::Time(a)), worth(w, *high, s, Value::Time(b))]
             worth(w, *time, s, Value::Time(t)) && worth(w, *low, s, Value::Time(a)) && worth(w, *high, s, Value::Time(b))
-            implies true_when(w, r, s, a <= t && (t < b || (inclusive && t == b))) by {
-            let hold = seq![a <= t, t < b || (inclusive && t == b)];
+            implies true_when(w, r, s, is_between(t, a, b, ends)) by {
+            let hold = seq![a < t || (ends.0 && t == a), t < b || (ends.1 && t == b)];
             assert(true_when(w, of[0], s, hold[0]));
             assert(true_when(w, of[1], s, hold[1]));
             assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
                 w,
                 p,
                 s,
-                a <= t && (t < b || (inclusive && t == b)),
+                is_between(t, a, b, ends),
             ) by {
                 lemma_dressed(r.formal(), first, p);
                 let ps = p->All_0;
@@ -214,8 +216,8 @@ pub(super) fn slides(
     } else {
         (end, pivot.again())
     };
-    let one = bounds(time, &low, &high, true, at);
-    let other = bounds(time, &low, &high, false, at);
+    let one = bounds(time, &low, &high, (true, true), at);
+    let other = bounds(time, &low, &high, (after, !after), at);
     proof_decl! { let ghost (a, b) = (one, other); }
     let bare = Predicate::open(why, one, other);
     proof_decl! { let ghost first = bare.formal(); }
@@ -234,8 +236,8 @@ pub(super) fn slides(
             let (from, to) = if after { (p, p + size) } else { (p - size, p) };
             assert(worth(w, end, s, Value::Time(far(p, size, after))));
             assert(worth(w, low, s, Value::Time(from)) && worth(w, high, s, Value::Time(to)));
-            assert(true_when(w, a, s, from <= t && (t < to || t == to)));
-            assert(true_when(w, b, s, from <= t && t < to));
+            assert(true_when(w, a, s, is_between(t, from, to, (true, true))));
+            assert(true_when(w, b, s, is_between(t, from, to, (after, !after))));
             assert forall|q: means::Predicate| #[trigger] says(r.formal(), q) implies tells(
                 w,
                 q,
@@ -243,7 +245,7 @@ pub(super) fn slides(
                 in_reach(w.env, p, t, size, after, why.name()),
             ) by {
                 lemma_dressed(r.formal(), first, q);
-                lemma_open_tells(w, q->Open_0, s, from <= t && (t < to || t == to), from <= t && t < to);
+                lemma_open_tells(w, q->Open_0, s, is_between(t, from, to, (true, true)), is_between(t, from, to, (after, !after)));
             }
         }
     }
@@ -256,13 +258,19 @@ verus! {
 spec fn beside(sign: Sign, t: int, b: int) -> bool {
     match sign {
         Sign::Ge => b <= t,
+        Sign::Gt => b < t,
         Sign::Le => t <= b,
         _ => t < b,
     }
 }
 
-/// Whether a test is true of a time between two, by whether it may be the second.
-spec fn between(r: Predicate, time: Term, low: Term, high: Term, inclusive: bool) -> bool {
+/// Whether a time is between two others, by whether it may be the first and the second.
+pub(super) open spec fn is_between(t: int, a: int, b: int, ends: (bool, bool)) -> bool {
+    (a < t || (ends.0 && t == a)) && (t < b || (ends.1 && t == b))
+}
+
+/// Whether a test is true of a time between two, by whether it may be the first and the second.
+spec fn between(r: Predicate, time: Term, low: Term, high: Term, ends: (bool, bool)) -> bool {
     forall|w: World, s: Scope, t: int, a: int, b: int|
         #![trigger worth(w, time, s, Value::Time(t)), worth(w, low, s, Value::Time(a)), worth(w, high, s, Value::Time(b))]
         worth(w, time, s, Value::Time(t)) && worth(w, low, s, Value::Time(a)) && worth(
@@ -270,7 +278,7 @@ spec fn between(r: Predicate, time: Term, low: Term, high: Term, inclusive: bool
             high,
             s,
             Value::Time(b),
-        ) ==> true_when(w, r, s, a <= t && (t < b || (inclusive && t == b)))
+        ) ==> true_when(w, r, s, is_between(t, a, b, ends))
 }
 
 /// The time so long after another, or before it.
@@ -303,8 +311,8 @@ pub(super) open spec fn moved(r: Term, from: Term, after: bool, by: int) -> bool
         )
 }
 
-/// The times that the lowering holds to the window of a pivot's: with the end that is later
-/// where the first of what is open is taken, and without it where the second is.
+/// The times that the lowering holds to the window of a pivot's: with the pivot's time, and with
+/// the end far from it where the first of what is open is taken.
 pub(super) open spec fn in_reach(
     e: Env,
     pivot: int,
@@ -318,7 +326,8 @@ pub(super) open spec fn in_reach(
     } else {
         (pivot - size, pivot)
     };
-    low <= t && (t < high || (!second(e, id) && t == high))
+    let far = !second(e, id);
+    is_between(t, low, high, (after || far, !after || far))
 }
 
 /// Whether a test is true where the time of an event is in reach of a pivot's.
@@ -345,32 +354,16 @@ pub(super) open spec fn slid(
         )
 }
 
-/// The times in reach are those that the window of the pivot has, but for `before` where the
-/// second of what is open is taken.
+/// The times in reach are those that the window of the pivot has.
 pub(super) proof fn lemma_reach(e: Env, pivot: int, t: int, size: int, after: bool)
     requires
         0 < size,
-        after || !second(e, "yaral:window_edges"@),
     ensures
         in_reach(e, pivot, t, size, after, "yaral:window_edges"@) == meets(
             anchored_at(e, pivot, size, !after),
             t,
             t,
         ),
-{
-}
-
-/// There the two differ at the ends of the window, and nowhere else.
-pub(super) proof fn lemma_reach_differs(e: Env, pivot: int, t: int, size: int)
-    requires
-        0 < size,
-        second(e, "yaral:window_edges"@),
-    ensures
-        in_reach(e, pivot, t, size, false, "yaral:window_edges"@) != meets(
-            anchored_at(e, pivot, size, true),
-            t,
-            t,
-        ) <==> t == pivot || t == pivot - size,
 {
 }
 

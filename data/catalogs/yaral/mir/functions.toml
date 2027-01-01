@@ -55,7 +55,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-
 [[row]]
 of = "function"
 names = ["earliest", "latest"]
-code = "The `min` or `max` of the times."
+code = "The `min` or `max` of the times, at the resolution of a microsecond. Whether it is cut or rounded to it is open."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
 
@@ -174,14 +174,14 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["arrays.max"]
-term = '{"call": "coalesce", "args": [{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": -1}]}, {"const": 0}]}'
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": -1}]}], "to": "real"}, {"const": 0.0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
 names = ["arrays.min"]
-code = "The first element of the sorted list, without the zeros where asked."
+code = "The first element of the sorted list as a float, without the zeros where asked."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

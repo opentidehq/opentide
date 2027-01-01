@@ -12,8 +12,10 @@
 //!   table are joined" (data tables): a table is one variable, so one row meets every line.
 //! - "A UDM event will be correlated with an entity context record only when the timestamp of the
 //!   UDM event falls within the time interval of the entity context record" (context-aware
-//!   analytics). Whether its ends are in it is open (`interval_edges`), and whether an entity is
-//!   held to an event of the row that no line joins it with is open (`interval_events`).
+//!   analytics). The interval is "a Timestamp start (inclusive) and a Timestamp end (exclusive)",
+//!   and "when both start and end are unspecified, the interval matches any time" (the API's
+//!   `Interval`). Whether an entity is held to an event of the row that no line joins it with is
+//!   open (`interval_events`).
 //! - "`graph_exclude`: Remove the rows in the entity graph that match the `join` condition"
 //!   (data tables).
 //! - A variable that the condition lets have no event is there only where none joins
@@ -43,7 +45,7 @@ use super::copies::{
     Copy, copies_from, copies_of, group_copies, groups_read, unnested, unnested_of,
 };
 #[cfg(verus_keep_ghost)]
-use super::data::{Data, Source, time_in};
+use super::data::{Data, Source};
 #[cfg(verus_keep_ghost)]
 use super::groups::passes_zero;
 #[cfg(verus_keep_ghost)]
@@ -300,21 +302,21 @@ pub open spec fn lines_hold(ctx: Ctx, m: Member) -> bool {
         }
 }
 
-/// When an entity's interval starts or ends: `metadata.interval.start_time` and `end_time`.
+/// When an entity's interval starts or ends: `metadata.interval.start_time` and `end_time`, each a
+/// time, or a message of `seconds` and `nanos` as a detection's may be.
 pub open spec fn interval_end(entity: Record, end: Text) -> Option<int> {
-    time_in(looked(Value::Map(entity), "metadata.interval."@ + end))
+    super::groups::instant_of(looked(Value::Map(entity), "metadata.interval."@ + end))
 }
 
-/// Whether an entity applies at a time. Whether its ends are in it is open (`interval_edges`:
-/// the first candidate has them, the second not); an end that is not there bounds nothing.
-pub open spec fn applies_at(env: Env, entity: Record, at: int) -> bool {
-    let open = second(env, "yaral:interval_edges"@);
+/// Whether an entity applies at a time: "a Timestamp start (inclusive) and a Timestamp end
+/// (exclusive)", each of which bounds it "if specified" (the API's `Interval`).
+pub open spec fn applies_at(entity: Record, at: int) -> bool {
     &&& match interval_end(entity, "start_time"@) {
-        Some(start) => start < at || (!open && start == at),
+        Some(start) => start <= at,
         None => true,
     }
     &&& match interval_end(entity, "end_time"@) {
-        Some(end) => at < end || (!open && at == end),
+        Some(end) => at < end,
         None => true,
     }
 }
@@ -337,11 +339,7 @@ pub open spec fn times_fit(ctx: Ctx, picks: Picks) -> bool {
             ctx,
             vars[e],
         ).len() ==> match rows_of(ctx, vars[e])[picks[vars[e]].row as int].time {
-            Some(at) => applies_at(
-                ctx.base.env,
-                rows_of(ctx, vars[g])[picks[vars[g]].row as int].record,
-                at,
-            ),
+            Some(at) => applies_at(rows_of(ctx, vars[g])[picks[vars[g]].row as int].record, at),
             None => true,
         }
 }
@@ -467,18 +465,16 @@ pub open spec fn picks_of(vars: Seq<Text>, of: spec_fn(Text) -> Seq<Bound>, lack
     }
 }
 
-/// Whether two variables of some picks have one event: one row of one source that is no data
-/// table and no stage.
+/// Whether two variables of some picks have one event: one row of the events, or of the
+/// detections. What the pages count are combinations of events (`same_event`), so two variables of
+/// the entity graph may have one entity.
 pub open spec fn one_event(ctx: Ctx, picks: Picks, a: Text, b: Text) -> bool {
     &&& a != b
     &&& picks.contains_key(a)
     &&& picks.contains_key(b)
     &&& picks[a].row == picks[b].row
     &&& source_of(ctx, a) == source_of(ctx, b)
-    &&& (source_of(ctx, a) is Events || source_of(ctx, a) is Graph || source_of(
-        ctx,
-        a,
-    ) is Detections)
+    &&& (source_of(ctx, a) is Events || source_of(ctx, a) is Detections)
 }
 
 /// Whether some picks may stand: where `same_event` takes its second candidate, no event is the
