@@ -241,9 +241,16 @@ pub open spec fn exact_sums(xs: Seq<Value>) -> bool {
 /// any way of adding them gives the exact sum, the one answer. Elsewhere the exact sum
 /// rounded once, or another double that adding them one by one in some order makes. Where
 /// the values are past 2^1022 in all, no value too: adding them in some order may leave
-/// the range of a double, and no page says what is given then.
+/// the range of a double, and no page says what is given then. Whole numbers whose sum is
+/// past 64 bits have one too: the page names no limit (#6033).
 pub open spec fn summed(xs: Seq<Value>, x: Value) -> bool {
-    x == total(xs) || (!exact_sums(xs) && (x is Real || (x is Missing && past_doubles(xs))))
+    ||| x == total(xs) && !(x is Missing && whole_numbers(xs))
+    ||| !exact_sums(xs) && (x is Real || (x is Missing && past_doubles(xs)))
+}
+
+/// Whether all of some values are whole numbers.
+pub open spec fn whole_numbers(xs: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Int
 }
 
 /// How far the numbers are from 0 in all, in units of 2^-1074.

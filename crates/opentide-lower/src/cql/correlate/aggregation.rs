@@ -9,6 +9,7 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Arg, Call, Expr, Given, Kind, Stage};
 
+use crate::esql::value::stored;
 use crate::form::{Agg, Aggregate, Constant, Duration, Frame, Keys, Op, Plan, Predicate, Term};
 use crate::words::{MissingKey, Truth};
 
@@ -313,7 +314,7 @@ impl Lowerer<'_> {
             let set = made
                 .iter()
                 .map(|(name, _)| {
-                    let value = self.at(Term::field(name, None), aggregation.aggregate);
+                    let value = self.at(Term::field(&stored(name), None), aggregation.aggregate);
                     (format!("{}.{name}", aggregation.name), value)
                 })
                 .collect();
