@@ -375,7 +375,7 @@ pub struct Join {
     pub at: ByteSpan,
     /// Which rows without a match stay.
     pub keeps: Keeps,
-    /// Whether a row takes every match (`sql`) or the first.
+    /// Whether a row takes every match (`sql`) or the first. Without keys it takes the first.
     pub every: bool,
     /// Its queries.
     pub queries: Vec<Branch>,

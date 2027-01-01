@@ -650,6 +650,19 @@ fn a_nolimit_lifts_the_most_rows_and_groups() {
     }
 }
 
+/// "PowerQuery results are limited to 100,000 rows", also those that an `expand` makes of fewer.
+#[test]
+fn an_expand_after_a_limit_gives_no_more_than_the_most_rows() {
+    let spread = "let e = array_expand(t)";
+    let most = |query: &str| lowered(query).contains("100000");
+    assert!(most(&format!("| limit 5 | {spread}")));
+    assert!(!most(&format!("| nolimit | limit 5 | {spread}")));
+    // One before the `limit` is within it, and one without a `limit` gives the first 1,000.
+    assert!(!most(&format!("| {spread} | limit 5")));
+    assert!(!most(&format!("| {spread}")));
+    assert!(lowered(&format!("| {spread}")).contains("1000"));
+}
+
 /// `oldest` and `newest` read the time of an event, which these tables no longer have.
 #[test]
 fn an_oldest_of_a_table_without_the_time_is_a_box() {

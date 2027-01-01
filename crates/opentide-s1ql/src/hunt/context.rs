@@ -506,6 +506,10 @@ pub(super) struct Collected {
     /// The columns of the aggregates that give a number, and never `NaN`.
     pub(super) sure: Vec<String>,
     pub(super) made: usize,
+    /// What is known of the names that the aggregates of a `group` read, which are those of the
+    /// table before it: what its assignments read beside them is the new table. `None` where
+    /// the command reads one table.
+    pub(super) before: Option<Scope>,
 }
 
 #[verus_verify]

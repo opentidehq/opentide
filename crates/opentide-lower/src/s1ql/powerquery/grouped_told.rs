@@ -26,8 +26,9 @@ use super::group_told::{
 };
 use super::meaning::groups::{
     allowed, computed_at, copied_at, covered, every_group, gives, group_rank, group_ways, grouped,
-    inner_row, is_column, is_key, is_partial, is_set_after, key_value, meets, members, of_group,
-    one_of_each, outer_row, reads_row, rows_of_groups, shown_key, times_at, together, unknown,
+    has_keys, inner_row, is_column, is_key, is_partial, is_set_after, key_value, meets, members,
+    of_engine, of_group, one_of_each, outer_row, reads_row, rows_of_groups, shown_key, times_at,
+    together, unsaid,
 };
 use super::meaning::rows::{set_names, unusable, widened};
 use super::meaning::{Flow, Hunted, Row, a_table, is_box, on, seen};
@@ -1458,6 +1459,7 @@ pub open spec fn comes_to(
         read_rows(s, of.when@, found, flow_of(s, k, mid), subs[j]),
         v,
     )
+    &&& !allowed(flow_of(s, k, mid), of) ==> unsaid(s, of, node[j].row, v)
 }
 
 /// There is such a value.
@@ -1535,7 +1537,7 @@ proof fn lemma_comes_to(
             flow_of(s, k0, mid),
             read_rows(s, group.aggs@[a].when@, found, flow_of(s, k0, mid), members),
             v,
-        ));
+        )) && (!allowed(flow_of(s, k0, mid), group.aggs@[a]) ==> unsaid(s, group.aggs@[a], row, v));
     assert(comes_to(w, s, k0, group, found, d, mid, subs, node, a, j, v));
 }
 
@@ -1813,6 +1815,11 @@ proof fn lemma_inner(
                 ),
                 #[trigger] comes(a),
             ),
+        forall|a: int|
+            0 <= a < group.aggs@.len() && !allowed(
+                flow_of(hunted(ground(w), of), k0, mid),
+                group.aggs@[a],
+            ) ==> unsaid(hunted(ground(w), of), group.aggs@[a], row, #[trigger] comes(a)),
     ensures
         inner_row(
             hunted(ground(w), of),
@@ -1872,6 +1879,33 @@ proof fn lemma_inner(
         lemma_members(w, s, group.by@, agg.when@, found, k0, k, mid, partial, rep, sub);
         lemma_gives_put(s, agg, found, k0, k, mid, some, v);
         assert(members(s, group.by@, agg.when@, found, wide, partial, rep, some));
+    }
+    assert forall|a: int| 0 <= a < n && !allowed(wide, #[trigger] group.aggs@[a]) implies of_engine(
+        s,
+        group.by@,
+        group.aggs@[a],
+        found,
+        wide,
+        rep,
+        value_at(less, group.aggs@[a].column@),
+    ) by {
+        let agg = group.aggs@[a];
+        lemma_agg_column(agg.column@);
+        let v = comes(a);
+        assert(value_at(one_row, agg.column@) == v);
+        assert(value_at(less, agg.column@) == v);
+        assert(!allowed(flow_of(s, k0, mid), agg));
+        assert(has_keys(s, group.by@, found, wide, rep, row)) by {
+            assert forall|b: int| 0 <= b < group.by@.len() implies value_at(
+                row,
+                (#[trigger] group.by@[b]).name@,
+            ) == shown_key(s, found, wide, rep, group.by@[b]) by {
+                let name = group.by@[b].name@;
+                assert(set_names(group.by@)[b] == name);
+                assert(wide.rows[rep].cols == mid[rep].row);
+            }
+        }
+        assert(unsaid(s, agg, row, v));
     }
     assert forall|name: Text|
         !is_key(group.by@, name) && !is_column(group.aggs@, name) implies #[trigger] value_at(
@@ -1976,11 +2010,10 @@ proof fn lemma_outer(
         assert(super::rows_told::of_row(on(s, one_row, found), less) == on(s, less, found));
     }
     assert forall|i: int|
-        0 <= i < group.names@.len() && !is_set_after(group.after@, (#[trigger] group.names@[i])@)
-            && !unknown(wide, group.aggs@, group.names@[i]@) implies value_at(
-        full,
-        group.names@[i]@,
-    ) == value_at(less, group.names@[i]@) by {
+        0 <= i < group.names@.len() && !is_set_after(
+            group.after@,
+            (#[trigger] group.names@[i])@,
+        ) implies value_at(full, group.names@[i]@) == value_at(less, group.names@[i]@) by {
         let name = group.names@[i]@;
         assert(has_named(group.names@, name));
         assert(!is_ours(name));
@@ -2458,6 +2491,16 @@ proof fn lemma_row_values(
                 ),
                 #[trigger] here_value(a),
             ),
+        forall|a: int|
+            0 <= a < group.aggs@.len() && !allowed(
+                flow_of(hunted(ground(w), of), k0, mid),
+                group.aggs@[a],
+            ) ==> unsaid(
+                hunted(ground(w), of),
+                group.aggs@[a],
+                nodes[j].row,
+                #[trigger] here_value(a),
+            ),
 {
     hide(drafts);
     hide(gives);
@@ -2525,6 +2568,15 @@ proof fn lemma_row_values(
         found,
         flow_of(s, k0, mid),
         read_rows(s, group.aggs@[a].when@, found, flow_of(s, k0, mid), subs[j]),
+        #[trigger] here_value(a),
+    ) by {
+        assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));
+    }
+    assert forall|a: int|
+        0 <= a < group.aggs@.len() && !allowed(flow_of(s, k0, mid), group.aggs@[a]) implies unsaid(
+        s,
+        group.aggs@[a],
+        row,
         #[trigger] here_value(a),
     ) by {
         assert(comes_to(w, s, k0, group, found, d, mid, subs, nodes, a, j, here_value(a)));

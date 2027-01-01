@@ -1274,8 +1274,44 @@ fn a_group_keeps_a_column_that_it_names_without_an_aggregate() {
         panic!("no group")
     };
     assert_eq!(group.names, ["y", "x", "c"]);
-    assert_eq!(sets(&group.after), "x=~x:Number");
+    // It is read of the new table, where what was known of the old one's `x` is not.
+    assert_eq!(sets(&group.after), "x=~x");
     assert_eq!(group.aggs.len(), 1);
+}
+
+/// "timestamp" in an aggregate is the event's time, and beside one the key.
+#[test]
+fn a_group_reads_its_keys_beside_its_aggregates() {
+    let of = |query| match stage_of(query, 0).does {
+        Does::Group(group) => group,
+        _ => panic!("no group"),
+    };
+    let group = of("| group late = timestamp - min(timestamp) by timestamp");
+    assert!(
+        sets(&group.after).contains("~timestamp"),
+        "{}",
+        sets(&group.after)
+    );
+    assert!(
+        !sets(&group.after).contains("$time"),
+        "{}",
+        sets(&group.after)
+    );
+    assert!(format!("{:?}", group.aggs[0].gives).contains("$time"));
+    let group = of("| group s = max(status) by status = timestamp");
+    assert!(!format!("{:?}", group.aggs[0].gives).contains("Time"));
+}
+
+/// "If not set, each row in the first query joins with the first row in the remaining queries".
+#[test]
+fn a_join_without_keys_takes_the_first_row() {
+    for (on, every) in [("", false), (" on k", true)] {
+        let query = format!("| sql join a = (s = 'a' | columns k), b = (s = 'b' | columns k){on}");
+        let Start::Join(join) = hunt(&query).start else {
+            panic!("no join")
+        };
+        assert_eq!(join.every, every, "{query}");
+    }
 }
 
 #[test]

@@ -877,7 +877,6 @@ pub(super) fn join(
         .filter(|token| token.kind() == K::JOIN_KIND)
         .map(|token| token.text().to_ascii_lowercase())
         .collect();
-    let every = words.iter().any(|word| word == "sql");
     let mut kinds = words.iter().filter(|word| *word != "sql");
     let keeps = match (kinds.next().map(String::as_str), kinds.next()) {
         (None | Some("inner"), None) => Keeps::None,
@@ -912,6 +911,9 @@ pub(super) fn join(
     cx.scope.new_table(agreed(&queries));
     cx.scope.nulls = true;
     cx.scope.capped = true;
+    // "If not set, each row in the first query joins with the first row in the remaining queries",
+    // whatever the kind of the join.
+    let every = words.iter().any(|word| word == "sql") && on.iter().any(|keys| !keys.is_empty());
     Ok(Join {
         at,
         keeps,

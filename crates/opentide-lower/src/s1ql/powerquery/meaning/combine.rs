@@ -7,6 +7,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_network;
@@ -163,9 +165,15 @@ pub open spec fn holds_rows(after: Flow, rows: Seq<Record>, which: Seq<int>) -> 
 /// `dataset 'name'`, of which the query reads these columns: "a reference to the table as the
 /// source", whose rows have no column where a field is null. A new table with the rows of the
 /// table, all their columns; with no name, a box.
-pub open spec fn dataset(s: Hunted, name: Text, columns: Seq<String>, after: Flow) -> bool {
+pub open spec fn dataset(
+    s: Hunted,
+    name: Text,
+    at: ByteSpan,
+    columns: Seq<String>,
+    after: Flow,
+) -> bool {
     if name.len() == 0 {
-        boxed(after)
+        boxed(s, at, Seq::empty(), after)
     } else {
         &&& is_new(after)
         &&& exists|which: Seq<int>| #[trigger] holds_rows(after, (s.env.references)(name), which)

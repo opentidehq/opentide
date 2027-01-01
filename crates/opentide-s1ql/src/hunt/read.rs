@@ -8,7 +8,7 @@ use vstd::prelude::*;
 use vstd::string::StrSliceExecFns;
 
 use super::combine::{join, lookup, named, read_columns, source_text, union};
-use super::context::{Collected, Cx, Kind};
+use super::context::{Collected, Cx, Kind, Scope};
 #[cfg(verus_keep_ghost)]
 use super::seen_to::read_hunt;
 use super::seen_to::seen_to;
@@ -460,7 +460,16 @@ fn group(
     let keys = of.by_clause().into_iter().flat_map(|by| by.assignments());
     let by = sets(cx, keys, &mut kinds);
     let mut names: Vec<String> = by.iter().map(|set| set.name.clone()).collect();
-    cx.group = Some(Collected::default());
+    // The assignments read the new table, and the aggregates in them the one before it: a key
+    // `timestamp` is a column beside them, and the event's time inside of them.
+    let mut table = Scope::default();
+    table.new_table(kinds.clone());
+    table.nulls = cx.scope.nulls;
+    table.capped = true;
+    cx.group = Some(Collected {
+        before: Some(std::mem::replace(&mut cx.scope, table)),
+        ..Collected::default()
+    });
     let mut after = Vec::new();
     for one in of.assignments() {
         let name = assigned_name(&one);
@@ -481,7 +490,10 @@ fn group(
             after.push(Set { name, value });
         }
     }
-    let collected = cx.group.take().unwrap_or_default();
+    let mut collected = cx.group.take().unwrap_or_default();
+    if let Some(before) = collected.before.take() {
+        cx.scope = before;
+    }
     if !named_once(&names) {
         return Err(unsupported("group"));
     }

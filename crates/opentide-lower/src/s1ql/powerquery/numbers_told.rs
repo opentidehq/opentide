@@ -397,7 +397,7 @@ pub open spec fn told_by(
     forall|w: World, found: Seq<Value>, here: Scope|
         #![trigger found_at(w, terms, found), has_set(w, set, here.row), plain(here)]
         carries(w, names) && found_at(w, terms, found) && plain(here) && has_set(w, set, here.row)
-            ==> text_at(
+            ==> source_at(
             w,
             text,
             here,
@@ -406,7 +406,7 @@ pub open spec fn told_by(
 }
 
 /// The same of one value in one place.
-pub open spec fn text_at(w: World, text: Term, here: Scope, v: Value) -> bool {
+pub open spec fn source_at(w: World, text: Term, here: Scope, v: Value) -> bool {
     exists|u: Value| #[trigger] worth(w, text, here, u) && (u is Str <==> v is Str)
 }
 
@@ -485,7 +485,7 @@ pub proof fn lemma_told_read(
             w,
             set,
             here.row,
-        ) implies text_at(
+        ) implies source_at(
         w,
         text,
         here,
@@ -529,7 +529,7 @@ pub proof fn lemma_told_set(
             w,
             set,
             here.row,
-        ) implies text_at(
+        ) implies source_at(
         w,
         text,
         here,
@@ -594,7 +594,7 @@ pub proof fn lemma_told_greatest(
             w,
             set,
             here.row,
-        ) implies text_at(
+        ) implies source_at(
         w,
         text,
         here,
@@ -619,7 +619,7 @@ pub proof fn lemma_told_greatest(
             seq![v],
             greatest_alone(v),
         );
-        assert(text_at(w, text, here, one(v)));
+        assert(source_at(w, text, here, one(v)));
     }
 }
 
@@ -736,7 +736,7 @@ proof fn lemma_texts(
             assert(all[i] == conditions[i]);
             assert(true_when_of(w, conditions[i], here, found, of, when[i]));
         } else {
-            assert(text_at(w, text, here, one(value(here.row))));
+            assert(source_at(w, text, here, one(value(here.row))));
             let u = choose|u: Value| #[trigger]
                 worth(w, text, here, u) && (u is Str <==> one(value(here.row)) is Str);
             assert(true_when(w, p, here, u is Str));

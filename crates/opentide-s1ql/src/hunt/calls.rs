@@ -148,6 +148,10 @@ impl Cx {
             return Says::Other(Form::Broken);
         };
         let strict = std::mem::replace(&mut self.strict, true);
+        let after = group
+            .before
+            .take()
+            .map(|before| std::mem::replace(&mut self.scope, before));
         let mut args: Vec<Part> = on(levels, self).into_iter().collect();
         for of in written {
             args.push(part(of, levels, self));
@@ -174,6 +178,9 @@ impl Cx {
             gives,
             when,
         });
+        if let Some(after) = after {
+            group.before = Some(std::mem::replace(&mut self.scope, after));
+        }
         self.group = Some(group);
         let held = Held {
             what: kind.and_then(Kind::what),

@@ -278,8 +278,8 @@ impl Making<'_, '_> {
     /// the columns that the query reads of it.
     #[verus_spec(r =>
         ensures
-            forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@ && all@
-                == columns@ ==> #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
+            forall|start: Start| start matches Start::Table(of, there, all) && of@ == name@ && there == at
+                && all@ == columns@ ==> #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
                 new_table(true), from_start(start)),
     )]
     pub(super) fn table(&self, name: &str, columns: &[String], at: ByteSpan) -> Plan {
@@ -287,13 +287,13 @@ impl Making<'_, '_> {
         if name.is_empty() {
             let r = self.boxed_source("dataset", Why::Unresolved, at);
             proof! {
-                assert forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@
-                    && all@ == columns@ implies #[trigger] flows(r.formal(), names_of(*self),
+                assert forall|start: Start| start matches Start::Table(of, there, all) && of@ == name@
+                    && there == at && all@ == columns@ implies #[trigger] flows(r.formal(), names_of(*self),
                     hunting(*self), new_table(true), from_start(start)) by {
                     assert(name@.len() == 0);
                     lemma_less(
                         r.formal(), names_of(*self), hunting(*self), new_table(true),
-                        from_box(), from_start(start),
+                        from_box(at), from_start(start),
                     );
                 }
             }
@@ -318,8 +318,8 @@ impl Making<'_, '_> {
         let r = node.at(self.session.place(at), self.session.via());
         proof! {
             assert(read.len() > 0);
-            assert forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@
-                && all@ == columns@ implies #[trigger] flows(r.formal(), names_of(*self),
+            assert forall|start: Start| start matches Start::Table(of, there, all) && of@ == name@
+                && there == at && all@ == columns@ implies #[trigger] flows(r.formal(), names_of(*self),
                 hunting(*self), new_table(true), from_start(start)) by {
                 let (names, of) = (names_of(*self), hunting(*self));
                 lemma_dataset(bare, read, listed, names, of, start);
@@ -510,7 +510,7 @@ impl Making<'_, '_> {
         ensures
             grows(*final(self), *old(self)),
             neat(knows(*final(known))),
-            forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
+            forall|start: Start| start matches Start::Union(there, of) && there == at && of@ == queries@
                 ==> #[trigger] flows(r.formal(), names_of(*final(self)), hunting(*final(self)),
                 knows(*final(known)), from_start(start)),
         decreases queries@, 5nat,
@@ -530,11 +530,11 @@ impl Making<'_, '_> {
             let r = self.boxed_stage(source, known, "union", Why::Unsupported, at);
             proof! {
                 assert(flows(before, names, hunt, k, from_events()));
-                assert forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
+                assert forall|start: Start| start matches Start::Union(there, of) && there == at && of@ == queries@
                     implies #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
                     knows(*known), from_start(start)) by {
                     lemma_less(r.formal(), names_of(*self), hunting(*self), new_table(true),
-                        box_after(from_events()), from_start(start));
+                        box_after(at, from_events()), from_start(start));
                 }
             }
             return r;
@@ -576,7 +576,7 @@ impl Making<'_, '_> {
         let r = node.at(self.session.place(at), self.session.via());
         proof! {
             assert(knows(*known) == new_table(true));
-            assert forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
+            assert forall|start: Start| start matches Start::Union(there, of) && there == at && of@ == queries@
                 implies #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
                 knows(*known), from_start(start)) by {
                 lemma_union(r.formal(), bare, listed, names_of(*self), hunting(*self), queries@,
@@ -612,10 +612,10 @@ impl Making<'_, '_> {
             proof! {
                 assert(flows(from, names, hunt, before, from_events()));
                 assert(join_is_box(*of));
-                assert forall|s: Hunted, f: Flow| #[trigger] box_after(from_events())(s, f)
+                assert forall|s: Hunted, f: Flow| #[trigger] box_after(at, from_events())(s, f)
                     implies from_start(Start::Join(*of))(s, f) by {}
                 lemma_less(r.formal(), names_of(*self), hunting(*self), new_table(true),
-                    box_after(from_events()), from_start(Start::Join(*of)));
+                    box_after(at, from_events()), from_start(Start::Join(*of)));
             }
             return r;
         }

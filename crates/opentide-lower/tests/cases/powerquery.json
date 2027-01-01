@@ -5116,6 +5116,84 @@
     ]
   },
   {
+    "name": "group-reads-its-key-timestamp",
+    "query": "| group n = count(), late = timestamp > querystart(), last = max(timestamp) == timestamp by timestamp | columns n, late, last",
+    "covers": [
+      "command::group"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#group",
+    "events": [
+      {
+        "time": "2026-01-01T00:01:00Z",
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "time": "2026-01-01T00:01:00Z",
+        "fields": {
+          "v": 2
+        }
+      }
+    ],
+    "window": "4m",
+    "now": "2026-01-01T00:04:00Z",
+    "rows": [
+      {
+        "n": 2,
+        "late": true,
+        "last": true
+      }
+    ]
+  },
+  {
+    "name": "sql-join-without-on-takes-the-first",
+    "query": "| sql join a = (s = 'a' | columns x = v), b = (s = 'b' | columns y = v) | group n = count()",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join (If not set, each row in the first query joins with the first row in the remaining queries)",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "a",
+          "v": 2
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 10
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 20
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "v": 30
+        }
+      }
+    ],
+    "rows": [
+      {
+        "n": 2
+      }
+    ]
+  },
+  {
     "name": "sql-join-every-match",
     "query": "| sql inner join a = (s = 'a' | columns k, x = v), b = (s = 'b' | columns k, y = v) on k | group n = count()",
     "covers": [

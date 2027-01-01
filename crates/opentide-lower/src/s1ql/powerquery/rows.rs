@@ -75,7 +75,7 @@ use vstd::prelude::*;
 
 /// The most rows a query gives, whatever its `limit`.
 #[verus_verify]
-const MOST_RESULTS: u32 = 100_000;
+pub(super) const MOST_RESULTS: u32 = 100_000;
 
 /// The rows `limit` with no number keeps.
 #[verus_verify]

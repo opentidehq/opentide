@@ -13,10 +13,10 @@ use opentide_semantics::value::{Record, Text, Value};
 use opentide_semantics::words::{Depends, OnFailure, Repeats};
 use vstd::prelude::*;
 
-use super::super::meaning::steady;
+use super::super::meaning::{source_at, steady};
 use super::flows::{Hunting, Knows, carries, flow_of, found_at, given_of, hunted, plain, replies};
 use super::group_told::{aggs_named, aggs_say, all_set, becomes, drafted, read_off, says_agg};
-use super::meaning::groups::allowed;
+use super::meaning::groups::{allowed, asks_of, unsaid};
 use crate::form::{Aggregate, Argument, Boxed, Term, Value as _};
 use crate::made::{argument_says, box_says, dressed, lemma_dressed_term, plainly, says_term};
 use crate::told::plans::{Names, ground};
@@ -24,15 +24,30 @@ use crate::told::{alike, gives as term_gives, lemma_each, lemma_plain_gives, wor
 
 verus! {
 
-/// The value that a box has on a row.
-pub open spec fn boxed_value(w: World, of: Term, row: Record) -> Value {
-    choose|v: Value| #[trigger] becomes(w, Some(of), Seq::empty(), row, v)
+/// Whether a value is what the engine answers when it is asked a text on a row.
+pub open spec fn answers(w: World, text: Text, row: Record, v: Value) -> bool {
+    exists|a: Ask|
+        a.args == seq![Value::Str(text), Value::Map(visible(row))] && a.inputs == Seq::<
+            Tuples,
+        >::empty() && #[trigger] (w.env.boxes)(a) == Reply::Gives(v)
 }
 
-/// Whether a term has one value on each row, which nothing else is said of.
-pub open spec fn has_one(names: Names, of: Term) -> bool {
+/// The value that the box of a text has on a row.
+pub open spec fn boxed_value(w: World, of: Term, text: Text, row: Record) -> Value {
+    choose|v: Value| #[trigger]
+        becomes(w, Some(of), Seq::empty(), row, v) && answers(w, text, row, v)
+}
+
+/// Whether a term has one value on each row: what the engine answers of this text.
+pub open spec fn has_one(names: Names, of: Term, text: Text) -> bool {
     forall|w: World, column: Text, row: Record|
-        carries(w, names) ==> #[trigger] becomes(w, Some(of), column, row, boxed_value(w, of, row))
+        carries(w, names) ==> #[trigger] becomes(
+            w,
+            Some(of),
+            column,
+            row,
+            boxed_value(w, of, text, row),
+        ) && answers(w, text, row, boxed_value(w, of, text, row))
 }
 
 /// Whether an argument is a text, if the definition reads it.
@@ -117,6 +132,28 @@ proof fn lemma_said_of(w: World, call: means::Opaque, text: Text, at: Scope)
     }
 }
 
+/// That is an answer of the engine's.
+proof fn lemma_answers(w: World, name: Text, text: Text, row: Record)
+    requires
+        replies(w.env),
+    ensures
+        answers(w, text, row, said_of(w, name, text, row)),
+{
+    let call = means::Opaque {
+        name,
+        args: Seq::empty(),
+        reads: Depends::Outside,
+        repeats: Repeats::Never,
+        on_failure: None::<OnFailure>,
+        holds: None,
+    };
+    let site = Site { run: RunId::Nth(0), way: Seq::empty() };
+    let args = seq![Value::Str(text), Value::Map(visible(row))];
+    let a = Ask { call, args, inputs: Seq::empty(), site };
+    assert(!((w.env.boxes)(a) is Fails));
+    assert((w.env.boxes)(a) == Reply::Gives(said_of(w, name, text, row)));
+}
+
 /// So the box of an aggregate has one value on each row.
 pub proof fn lemma_has_one(
     names: Names,
@@ -140,17 +177,18 @@ pub proof fn lemma_has_one(
         of.on_failure is None,
         is_text(arg, text),
     ensures
-        has_one(names, r),
+        has_one(names, r, text),
 {
     assert forall|w: World, column: Text, row: Record| carries(w, names) implies #[trigger] becomes(
         w,
         Some(r),
         column,
         row,
-        boxed_value(w, r, row),
-    ) by {
+        boxed_value(w, r, text, row),
+    ) && answers(w, text, row, boxed_value(w, r, text, row)) by {
         assert((names.given)(ground(w)));
         let v = said_of(w, of.name@, text, row);
+        lemma_answers(w, of.name@, text, row);
         assert forall|here: Scope| plain(here) && here.row == row implies #[trigger] worth(
             w,
             r,
@@ -172,7 +210,7 @@ pub proof fn lemma_has_one(
             }
         }
         assert(becomes(w, Some(r), Seq::empty(), row, v));
-        assert(becomes(w, Some(r), Seq::empty(), row, boxed_value(w, r, row)));
+        assert(becomes(w, Some(r), Seq::empty(), row, boxed_value(w, r, text, row)));
     }
 }
 
@@ -187,7 +225,7 @@ pub proof fn lemma_drafted_box(
     r: Term,
 )
     requires
-        has_one(names, r),
+        has_one(names, r, source_at(of.query, agg.at)),
         !(agg.gives is Count || agg.gives is Sum),
         forall|w: World, rows: Tuples|
             !#[trigger] allowed(flow_of(hunted(ground(w), of), k, rows), agg),
@@ -214,9 +252,16 @@ pub proof fn lemma_drafted_box(
             becomes(w, Some(r), agg.column@, row, v) && !allowed(
                 flow_of(hunted(ground(w), of), k, rows),
                 agg,
-            ) by {
-            assert(becomes(w, Some(r), agg.column@, row, boxed_value(w, r, row)));
+            ) && unsaid(hunted(ground(w), of), agg, row, v) by {
+            let text = source_at(of.query, agg.at);
+            let v = boxed_value(w, r, text, row);
+            assert(becomes(w, Some(r), agg.column@, row, v));
             assert(!allowed(flow_of(hunted(ground(w), of), k, rows), agg));
+            let a = choose|a: Ask|
+                a.args == seq![Value::Str(text), Value::Map(visible(row))] && a.inputs == Seq::<
+                    Tuples,
+                >::empty() && #[trigger] (w.env.boxes)(a) == Reply::Gives(v);
+            assert(asks_of(hunted(ground(w), of), agg, row, a));
         }
     }
 }

@@ -1058,7 +1058,7 @@ pub open spec fn one_command(
     after: Flow,
 ) -> bool {
     if is_box(stage, before) {
-        boxed(after)
+        boxed(s, stage.at, seq![before], after)
     } else {
         exists|wide: Flow| #[trigger]
             a_table(wide) && widened(s, stage.windows@, found, before, wide) && does(

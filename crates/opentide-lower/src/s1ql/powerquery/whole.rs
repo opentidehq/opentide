@@ -6,6 +6,7 @@
 //! ([`carries`]).
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_core::ByteSpan;
 pub use opentide_s1ql::hunt::seen_to::{
     read_branches, read_hunt, read_stage, read_start, read_within,
 };
@@ -30,8 +31,8 @@ use super::flows::{
 };
 use super::group_told::{group_read, top_read};
 use super::meaning::{
-    Flow, Hunted, a_table, all_found, boxed, command, first_rows, is_box, is_nested, of_events, on,
-    pipeline, says_how_many, some_values, start,
+    Flow, Hunted, a_table, all_found, boxed, command, first_rows, is_box, is_nested, most_rows,
+    of_events, on, pipeline, some_values, start,
 };
 use super::order_told::{firsts, lemma_limit};
 use crate::form::{Predicate, Term, Value as _};
@@ -43,14 +44,18 @@ use crate::told::true_when;
 verus! {
 
 // ---- What may come of a part of a hunt
-/// Any table: what a box gives.
-pub open spec fn from_box() -> spec_fn(Hunted, Flow) -> bool {
-    |s: Hunted, f: Flow| boxed(f)
+/// What the engine answers of the text at a place, over no table.
+pub open spec fn from_box(at: ByteSpan) -> spec_fn(Hunted, Flow) -> bool {
+    |s: Hunted, f: Flow| boxed(s, at, Seq::empty(), f)
 }
 
-/// The same where there is a table before it, as the box of a command has.
-pub open spec fn box_after(may: spec_fn(Hunted, Flow) -> bool) -> spec_fn(Hunted, Flow) -> bool {
-    |s: Hunted, f: Flow| boxed(f) && exists|before: Flow| #[trigger] may(s, before)
+/// The same over the table before it, as the box of a command has.
+pub open spec fn box_after(at: ByteSpan, may: spec_fn(Hunted, Flow) -> bool) -> spec_fn(
+    Hunted,
+    Flow,
+) -> bool {
+    |s: Hunted, f: Flow|
+        exists|before: Flow| #[trigger] may(s, before) && boxed(s, at, seq![before], f)
 }
 
 /// The events.
@@ -164,7 +169,7 @@ pub proof fn lemma_stage(
     lemma_made(to, from, names, of, terms, does, k, l, may, more, found);
 }
 
-/// A command that is a box gives any table, whatever its subqueries found.
+/// A command that is a box gives what the engine answers, whatever its subqueries found.
 pub proof fn lemma_boxed_stage(
     j: formal::Json,
     names: Names,
@@ -174,19 +179,21 @@ pub proof fn lemma_boxed_stage(
     may: spec_fn(Hunted, Flow) -> bool,
 )
     requires
-        flows(j, names, of, known, box_after(may)),
+        flows(j, names, of, known, box_after(stage.at, may)),
         forall|before: Flow| is_box(stage, before),
     ensures
         flows(j, names, of, known, then_stage(may, stage)),
 {
-    assert forall|s: Hunted, f: Flow| #[trigger] box_after(may)(s, f) implies then_stage(
+    let at = stage.at;
+    assert forall|s: Hunted, f: Flow| #[trigger] box_after(at, may)(s, f) implies then_stage(
         may,
         stage,
     )(s, f) by {
-        let before = choose|before: Flow| #[trigger] may(s, before);
+        let before = choose|before: Flow| #[trigger]
+            may(s, before) && boxed(s, at, seq![before], f);
         assert(command(s, stage, before, f));
     }
-    lemma_less(j, names, of, known, box_after(may), then_stage(may, stage));
+    lemma_less(j, names, of, known, box_after(at, may), then_stage(may, stage));
 }
 
 /// The next command of a query.
@@ -367,8 +374,9 @@ pub open spec fn first_tests(
         )
 }
 
-/// "A query with no limit and no group clause gives its first 1,000 rows".
-pub proof fn lemma_first_thousand(
+/// "A query with no limit and no group clause gives its first 1,000 rows", and no query more than
+/// 100,000.
+pub proof fn lemma_most_rows(
     to: formal::Json,
     wide: formal::Json,
     from: formal::Json,
@@ -377,23 +385,25 @@ pub proof fn lemma_first_thousand(
     k: Knows,
     l: Knows,
     hunt: Hunt,
+    n: u32,
 )
     requires
         flows(from, names, of, k, from_run(hunt, hunt.stages@.len())),
         makes(wide, from, names, Seq::empty(), puts_beside(of, k, l)),
-        makes(to, wide, names, Seq::empty(), firsts(of, l, 1_000)),
+        makes(to, wide, names, Seq::empty(), firsts(of, l, n as nat)),
         l == put_in_order(k),
         !is_nested(hunt),
-        !says_how_many(hunt),
+        most_rows(hunt) == Some(n as nat),
+        n <= 100_000,
         !of.nolimit,
     ensures
         flows(to, names, of, l, from_query(hunt, false)),
 {
-    let limit = Does::Limit(Some(1_000u32));
+    let limit = Does::Limit(Some(n));
     let does = does_so(of, limit, k, after_knows(l, limit));
     let any = |s: Hunted, values: Seq<Value>| true;
     let may = from_run(hunt, hunt.stages@.len());
-    lemma_limit(to, wide, from, names, Seq::empty(), of, k, l, Some(1_000u32), 1_000);
+    lemma_limit(to, wide, from, names, Seq::empty(), of, k, l, Some(n), n as nat);
     assert forall|w: World| #[trigger] carries(w, names) implies exists|values: Seq<Value>|
      #[trigger]
         found_at(w, Seq::empty(), values) && any(hunted(ground(w), of), values) by {
@@ -419,7 +429,7 @@ pub proof fn lemma_first_thousand(
             }
         }
         assert(after == Flow { events: all.events, ..given });
-        assert(first_rows(all, 1_000, after));
+        assert(first_rows(all, n as nat, after));
         assert(a_table(all));
     }
     lemma_made(to, from, names, of, Seq::empty(), does, k, l, may, from_query(hunt, false), any);
@@ -436,7 +446,7 @@ pub proof fn lemma_all_rows(
 )
     requires
         flows(j, names, of, known, from_run(hunt, hunt.stages@.len())),
-        whole || of.nolimit || says_how_many(hunt),
+        whole || of.nolimit || most_rows(hunt) is None,
         !is_nested(hunt),
     ensures
         flows(j, names, of, known, from_query(hunt, whole)),

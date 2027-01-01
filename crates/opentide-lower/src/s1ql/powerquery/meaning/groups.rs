@@ -26,11 +26,13 @@ use opentide_s1ql::reading::Part;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{deviation, mean, percentile_at, summed, total};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Site, is_order};
+use opentide_semantics::env::{Ask, Reply, Site, Table as Tuples, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{different, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::with_ints;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -45,7 +47,7 @@ use vstd::prelude::*;
 use super::super::super::kind::Kind;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    core, holds, is_number, kept, kind_of, maybe_nan, value, written_number,
+    core, holds, is_number, kept, kind_of, maybe_nan, source_at, value, written_number,
 };
 #[cfg(verus_keep_ghost)]
 use super::rows::{null_place, set_names, unusable};
@@ -99,14 +101,26 @@ pub open spec fn top_is_box(of: Top) -> bool {
 /// ([`unsaid_aggregate`]). "first and last: the value of the first
 /// or last row in the order of a sort before; without one a box", and so of a `sort` that names no
 /// key, which only a query with errors has; "newest and oldest:
-/// after a group, sort or limit a box". The value of one that is not allowed is not
-/// known.
+/// after a group, sort or limit a box". The value of one that is not allowed is the engine's
+/// answer ([`unsaid`]).
 pub open spec fn allowed(wide: Flow, of: Agg) -> bool {
     !unsaid_aggregate(of) && match of.gives {
         Gives::First(_) | Gives::Last(_) => wide.sorted && wide.ways.len() > 0,
         Gives::Oldest(_) | Gives::Newest(_) => wide.events,
         _ => true,
     }
+}
+
+/// Whether the engine is asked the text of an aggregate, on a row.
+pub open spec fn asks_of(s: Hunted, of: Agg, row: Record, a: Ask) -> bool {
+    &&& a.args == seq![Value::Str(source_at(s.query, of.at)), Value::Map(visible(row))]
+    &&& a.inputs == Seq::<Tuples>::empty()
+}
+
+/// Whether a value is what the engine answers of an aggregate that is not allowed, asked on a
+/// row that has the keys of the group.
+pub open spec fn unsaid(s: Hunted, of: Agg, row: Record, v: Value) -> bool {
+    exists|a: Ask| #[trigger] asks_of(s, of, row, a) && (s.env.boxes)(a) == Reply::Gives(v)
 }
 
 // ---- What an aggregate reads
@@ -706,15 +720,41 @@ pub open spec fn of_group(
         )
 }
 
-/// Whether the column of this name is that of an aggregate that the table does not allow.
-pub open spec fn unknown(wide: Flow, aggs: Seq<Agg>, name: Text) -> bool {
-    exists|a: int|
-        0 <= a < aggs.len() && (#[trigger] aggs[a]).column@ == name && !allowed(wide, aggs[a])
+/// Whether a row has the keys of the group of `rep`.
+pub open spec fn has_keys(
+    s: Hunted,
+    by: Seq<Set>,
+    found: Seq<Value>,
+    wide: Flow,
+    rep: int,
+    row: Record,
+) -> bool {
+    forall|b: int|
+        0 <= b < by.len() ==> value_at(row, (#[trigger] by[b]).name@) == shown_key(
+            s,
+            found,
+            wide,
+            rep,
+            by[b],
+        )
+}
+
+/// Whether the engine may answer this of an aggregate that is not allowed, for the group of `rep`.
+pub open spec fn of_engine(
+    s: Hunted,
+    by: Seq<Set>,
+    agg: Agg,
+    found: Seq<Value>,
+    wide: Flow,
+    rep: int,
+    v: Value,
+) -> bool {
+    exists|row: Record| #[trigger] has_keys(s, by, found, wide, rep, row) && unsaid(s, agg, row, v)
 }
 
 /// The row that the assignments after the aggregates read: "the by columns and the
 /// aggregates' columns", and no other. What a column of an aggregate that is not allowed
-/// holds is not said.
+/// holds is the engine's answer.
 pub open spec fn inner_row(
     s: Hunted,
     of: Group,
@@ -724,14 +764,7 @@ pub open spec fn inner_row(
     rep: int,
     row: Record,
 ) -> bool {
-    &&& forall|b: int|
-        0 <= b < of.by@.len() ==> value_at(row, (#[trigger] of.by@[b]).name@) == shown_key(
-            s,
-            found,
-            wide,
-            rep,
-            of.by@[b],
-        )
+    &&& has_keys(s, of.by@, found, wide, rep, row)
     &&& forall|a: int|
         0 <= a < of.aggs@.len() && allowed(wide, #[trigger] of.aggs@[a]) ==> of_group(
             s,
@@ -740,6 +773,16 @@ pub open spec fn inner_row(
             found,
             wide,
             partial,
+            rep,
+            value_at(row, of.aggs@[a].column@),
+        )
+    &&& forall|a: int|
+        0 <= a < of.aggs@.len() && !allowed(wide, #[trigger] of.aggs@[a]) ==> of_engine(
+            s,
+            of.by@,
+            of.aggs@[a],
+            found,
+            wide,
             rep,
             value_at(row, of.aggs@[a].column@),
         )
@@ -767,10 +810,7 @@ pub open spec fn outer_row(
         )
     &&& forall|i: int|
         0 <= i < of.names@.len() && !is_set_after(of.after@, (#[trigger] of.names@[i])@)
-            && !unknown(wide, of.aggs@, of.names@[i]@) ==> value_at(row, of.names@[i]@) == value_at(
-            inner,
-            of.names@[i]@,
-        )
+            ==> value_at(row, of.names@[i]@) == value_at(inner, of.names@[i]@)
     &&& forall|name: Text|
         seen(name) && !is_named(of.names@, name) ==> #[trigger] value_at(row, name) is Missing
 }
@@ -1195,7 +1235,6 @@ mod checks {
         assert(rows.len() == 2);
         assert(outer_row(s, of, found, wide, mid[0], after.rows[0].cols));
         assert(!is_set_after(of.after@, of.names@[0]@));
-        assert(!unknown(wide, of.aggs@, of.names@[0]@));
     }
 
     /// "0 where there is no value and NaN where one is a text".

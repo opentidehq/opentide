@@ -26,7 +26,7 @@ use super::flows::{
     Hunting, Knows, carries, each_reads_written, flow_of, found_at, hunted, hunting, names_of,
     nth_name, plain, reads_written, starts,
 };
-use super::meaning::groups::{allowed, gives, is_column, is_key, is_set_after, meets, nan};
+use super::meaning::groups::{allowed, gives, is_column, is_key, is_set_after, meets, nan, unsaid};
 use super::meaning::rows::{set_names, widened};
 use super::meaning::{Flow, Hunted, on};
 use crate::form::{Aggregate, Predicate, Term, Value as _};
@@ -400,7 +400,7 @@ pub open spec fn says_agg(
                 flow_of(s, k, rows),
                 read_rows(s, of.when@, found, flow_of(s, k, rows), members),
                 v,
-            ))
+            )) && (!allowed(flow_of(s, k, rows), of) ==> unsaid(s, of, row, v))
 }
 
 /// Whether two rows differ in one column alone, which both have.

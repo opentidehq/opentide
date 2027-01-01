@@ -501,6 +501,7 @@ proof fn lemma_scaled(c: int, unit: int)
 proof fn lemma_count_meets(w: World, t: means::Test, c: int, all: bool)
     requires
         t.case == means::Choice::Set(opentide_semantics::words::Case::Exact),
+        t.convert is None,
         if all {
             t.op is Eq
         } else {
