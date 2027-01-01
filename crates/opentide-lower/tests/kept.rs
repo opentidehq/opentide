@@ -1785,6 +1785,22 @@ fn spl_leaves_out_an_option_it_has_no_reading_of() {
     }
 }
 
+/// Splunk keeps a row without `v` after `where NOT v<3`, which the meaning does not say: left out.
+#[test]
+fn spl_leaves_out_a_file_s_rows_that_are_not_in_an_order() {
+    for (terms, boxed) in [
+        ("NOT v<3", true),
+        ("NOT (k=a OR v>=3)", true),
+        ("k=a NOT (NOT v>3)", true),
+        ("NOT v=3", false),
+        ("v<3 NOT k=a", false),
+    ] {
+        let lowered = lower("spl", &format!("| inputlookup f.csv where {terms}"));
+        let module = lowered.module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{terms}: {module}");
+    }
+}
+
 /// A command that orders or changes rows is kept whole with thousands of keys or fields, and an
 /// order that is turned round again and again does not grow without end.
 #[test]
