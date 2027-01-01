@@ -9,61 +9,50 @@ use opentide_semantics::value::{Text, Value, column, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::by_window::{all_panes, one_pane};
+#[cfg(verus_keep_ghost)]
+use super::carried::is_carried;
+#[cfg(verus_keep_ghost)]
+use super::carried::{above, carried_row};
+#[cfg(verus_keep_ghost)]
+use super::entire::own_in;
+#[cfg(verus_keep_ghost)]
+use super::fed::{Fed, input_right};
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, fits, fits_groups, fits_own, fits_paths, fits_stages, fits_tables,
     fits_variables, has, has_own, input_of, lemma_input_named, path_fits, path_value,
     placeholder_column, placeholder_input, read_term, result_column, stage_fits,
 };
 #[cfg(verus_keep_ghost)]
-use super::carried::is_carried;
-#[cfg(verus_keep_ghost)]
 use super::gathering::{
     all_of, gathers_fields, group_column, group_fits, group_ready, path_at, path_ready,
 };
 #[cfg(verus_keep_ghost)]
-use super::joint::of_placeholder;
-#[cfg(verus_keep_ghost)]
-use super::meaning::asked::Asked;
-#[cfg(verus_keep_ghost)]
-use super::meaning::fields::{
-    reached,
-    column_value, field_value, looked, or_zero, record, repeats, root_of, rootless, seen, start,
-    steps_of, typed_after, whole,
-};
-#[cfg(verus_keep_ghost)]
-use super::meaning::functions::{group, group_values};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::listed;
-#[cfg(verus_keep_ghost)]
-use super::meaning::held;
-#[cfg(verus_keep_ghost)]
-use super::{Ctx, Lowering};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::spelled::lemma_field;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Record;
-#[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Call, Path as WrittenPath};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
-#[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, lemma_plain_gives};
-#[cfg(verus_keep_ghost)]
-use super::carried::{carried_row, above};
-#[cfg(verus_keep_ghost)]
-use super::fed::{Fed, input_right};
-#[cfg(verus_keep_ghost)]
 use super::handing::lemma_seen_own;
 #[cfg(verus_keep_ghost)]
-use super::paired::joint;
+use super::joint::of_placeholder;
 #[cfg(verus_keep_ghost)]
 use super::joint::{has_all, lemma_joint_rows, named_apart, row_of_pick, rows_apart};
 #[cfg(verus_keep_ghost)]
 use super::linked::{Chained, inputs_at};
 #[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::fields::{
+    column_value, field_value, looked, or_zero, reached, record, repeats, root_of, rootless, seen,
+    start, steps_of, typed_after, whole,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::functions::{group, group_values};
+#[cfg(verus_keep_ghost)]
+use super::meaning::held;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::events::Member;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::events::{Bound, Ctx as Pages, Picks, asked_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::groups::Span;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::reads::variables;
 #[cfg(verus_keep_ghost)]
@@ -73,29 +62,39 @@ use super::ordinary::{Made, cols_of, only, own_ask, row_at, rows_fit, var_of};
 #[cfg(verus_keep_ghost)]
 use super::own_rows::{lemma_found, lemma_one_once};
 #[cfg(verus_keep_ghost)]
+use super::paired::joint;
+#[cfg(verus_keep_ghost)]
 use super::read_rows::{bare_row, row_is};
 #[cfg(verus_keep_ghost)]
-use super::sifted::pairs_with;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Tuple;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{below, holds, value_at};
-#[cfg(verus_keep_ghost)]
-use super::by_window::{all_panes, one_pane};
-#[cfg(verus_keep_ghost)]
-use super::entire::own_in;
-#[cfg(verus_keep_ghost)]
 use super::row_keys::is_of;
+#[cfg(verus_keep_ghost)]
+use super::sifted::pairs_with;
 #[cfg(verus_keep_ghost)]
 use super::spans::Lie;
 #[cfg(verus_keep_ghost)]
 use super::windowed::{paned_in_some, paned_row, under_window};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::events::{Member};
+use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::groups::Span;
+use crate::told::{alike, gives, lemma_plain_gives};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Tuple;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::kept_columns::lemma_with;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_field;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::listed;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{below, holds, value_at};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::{Call, Path as WrittenPath};
 
 verus! {
 
