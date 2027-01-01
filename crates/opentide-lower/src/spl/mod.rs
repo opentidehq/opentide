@@ -64,6 +64,8 @@ mod covers_order;
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
 mod covers_stats;
+#[cfg(verus_keep_ghost)]
+mod covers_whole;
 mod cuts;
 mod deduped;
 mod expression;
