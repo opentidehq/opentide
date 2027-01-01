@@ -103,11 +103,17 @@ pub(super) ghost struct Way {
     pub kept: Stats,
 }
 
+/// Whether the query knows `_ignored`, of which a `WHERE` may be asked of the engine
+/// ([`Lower::reads_index`]).
+pub(super) open spec fn knows_ignored(l: Lower<'_>) -> bool {
+    cols_of(l.env).known.contains_key("_ignored"@)
+}
+
 /// Whether a command is one of those that are proved, as it is written: its own proof says
 /// what each of these leaves out.
 pub(super) open spec fn is_sayable(l: Lower<'_>, does: Does) -> bool {
     match does {
-        Does::Where(c) => proved(c),
+        Does::Where(c) => proved(c) && !knows_ignored(l),
         Does::Eval(_) | Does::Sort(_) => true,
         Does::Keep(of) => all_read(of@) && (l.env.open ==> says_all(of@)),
         Does::Drop(of) => all_read(of@) && (l.env.open ==> says_all(of@)),
@@ -159,7 +165,7 @@ pub(super) open spec fn is_ready(l: Lower<'_>, step: Step, input: Json, h: How, 
 /// of a `STATS` does not of those it gives, and the `STATS` itself.
 pub(super) open spec fn is_sayable_after(l: Lower<'_>, does: Does) -> bool {
     match does {
-        Does::Where(c) => proved(c),
+        Does::Where(c) => proved(c) && !knows_ignored(l),
         Does::Eval(_) => true,
         Does::Limit(c, keys) => keys@.len() == 0 && is_limit(l, c, keys@),
         Does::Stats(of) => !of.is_inline && !l.env.series && stats_named::all_named(l.text@, of),
@@ -1195,6 +1201,9 @@ impl Lower<'_> {
             }
         }
         let r = match &step.does {
+            Does::Where(condition) if self.reads_index(condition, pipe) => {
+                self.where_asked(plan, condition)
+            }
             Does::Where(condition) => {
                 let r = self.where_stage(plan, condition);
                 proof! {
