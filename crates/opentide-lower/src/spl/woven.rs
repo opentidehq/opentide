@@ -214,8 +214,7 @@ pub(in crate::spl) open spec fn weaves(before: Flow, sub: Flow, after: Flow) -> 
     let both = seq![before, sub];
     &&& mixed_cols(seq![before.cols, sub.cols], after)
     &&& after.cols.clock is Own ==> is_newest_first(after.rows)
-    &&& exists|whence: Seq<(int, int)>| #[trigger]
-        is_woven(both, after.cols, after.rows, whence)
+    &&& exists|whence: Seq<(int, int)>| #[trigger] is_woven(both, after.cols, after.rows, whence)
 }
 
 /// The tables that are so of two that are allowed.
@@ -342,8 +341,7 @@ proof fn lemma_ranks(s: Seq<int>, f: spec_fn(int) -> bool)
         forall|k: int, l: int|
             0 <= k < l < s.len() && f(#[trigger] s[k]) && f(#[trigger] s[l]) ==> rank(s, f, k)
                 < rank(s, f, l),
-        forall|r: int|
-            0 <= r < s.filter(f).len() ==> is_ranked(s, f, #[trigger] s.filter(f)[r], r),
+        forall|r: int| 0 <= r < s.filter(f).len() ==> is_ranked(s, f, #[trigger] s.filter(f)[r], r),
     decreases s.len(),
 {
     reveal(Seq::filter);
@@ -467,9 +465,8 @@ proof fn lemma_side(
     assert(own =~= kept.map_values(|i: int| i - off));
     lemma_side_order(found, f, rows.len() as int, off, (a + b).len());
     assert(is_sorted(rows, own, by, values)) by {
-        assert forall|r: int, q: int|
-            #![trigger own[r], own[q]]
-            0 <= r < q < own.len() implies !(stands(
+        assert forall|r: int, q: int| #![trigger own[r], own[q]] 0 <= r < q < own.len() implies !(
+        stands(
             by,
             as_keys(values(rows[own[r]].row)),
             as_keys(values(rows[own[q]].row)),
@@ -482,7 +479,10 @@ proof fn lemma_side(
 }
 
 /// Two numbers that are kept stand in their order.
-proof fn lemma_two_kept(found: Seq<int>, f: spec_fn(int) -> bool, r: int, q: int) -> (at: (int, int))
+proof fn lemma_two_kept(found: Seq<int>, f: spec_fn(int) -> bool, r: int, q: int) -> (at: (
+    int,
+    int,
+))
     requires
         0 <= r < q < found.filter(f).len(),
     ensures
@@ -528,7 +528,8 @@ proof fn lemma_side_order(found: Seq<int>, f: spec_fn(int) -> bool, n: int, off:
             ) == r;
         assert(f(found[k]));
     }
-    assert forall|r: int, q: int| 0 <= r < q < own.len() implies #[trigger] own[r] != #[trigger] own[q] by {
+    assert forall|r: int, q: int| 0 <= r < q < own.len() implies #[trigger] own[r]
+        != #[trigger] own[q] by {
         let (k, l) = lemma_two_kept(found, f, r, q);
         assert(found[k] != found[l]);
     }
@@ -608,8 +609,8 @@ proof fn lemma_whence(a: Tuples, b: Tuples, ca: Layout, cb: Layout, cols: Layout
         }
     }
     assert forall|k: int, l: int|
-        0 <= k < l < whence.len() && (#[trigger] whence[k]).0 == (#[trigger] whence[l]).0 implies whence[k].1
-        < whence[l].1 by {
+        0 <= k < l < whence.len() && (#[trigger] whence[k]).0 == (
+        #[trigger] whence[l]).0 implies whence[k].1 < whence[l].1 by {
         if found[k] < n {
             assert(of_first(n)(found[k]) && of_first(n)(found[l]));
         } else {
@@ -820,10 +821,11 @@ proof fn lemma_woven_run(
         }
     }
     if to.order is By {
-        assert forall|found: Seq<int>| #[trigger] may_run(g, to.order, t, all, found) implies woven_from(
-            x,
-            y,
-        )(g, flow_in(cols, all, found)) by {
+        assert forall|found: Seq<int>| #[trigger]
+            may_run(g, to.order, t, all, found) implies woven_from(x, y)(
+            g,
+            flow_in(cols, all, found),
+        ) by {
             lemma_timed_run(me, w, a, b, to, x, y, u, v, first, then, found);
         }
     } else {
@@ -960,10 +962,10 @@ proof fn lemma_behind_woven(
 /// The rows run by the value of `$time`.
 proof fn lemma_time_known(me: Lowering, order: Running)
     requires
-        order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1
-            && super::table::reads(keys@[0].0, "$time"@) && keys@[0].0.formal() == field_json(
+        order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && super::table::reads(
+            keys@[0].0,
             "$time"@,
-        ),
+        ) && keys@[0].0.formal() == field_json("$time"@),
     ensures
         order_known(names(me), order, times()),
 {
@@ -995,8 +997,8 @@ proof fn lemma_woven(
         flows(me, b, y),
         is_mix(cols_of(a), cols_of(b), cols_of(to)),
         to.order matches Running::By(keys) ==> by_time(a.order) && by_time(b.order) && keys@.len()
-            == 1 && keys@[0].1 && super::table::reads(keys@[0].0, "$time"@)
-            && keys@[0].0.formal() == field_json("$time"@),
+            == 1 && keys@[0].1 && super::table::reads(keys@[0].0, "$time"@) && keys@[0].0.formal()
+            == field_json("$time"@),
         to.order is By || !(cols_of(a).clock is Own),
         is_node(to.plan.formal(), "union"@, seq![("inputs"@, each(seq![a.plan, b.plan]))]),
     ensures

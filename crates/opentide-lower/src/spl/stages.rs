@@ -25,6 +25,7 @@ use crate::words::{BoxRows, Case, Dialect, DropKeep, Maps, OnEmpty, Truth};
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
+#[verus_verify]
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
 /// `limits.conf`, `[join] subsearch_maxout`, and `append`'s `maxout`.
 const MOST_OF_A_JOIN: u32 = 50_000;
