@@ -510,3 +510,17 @@ fn an_expand_reads_every_list_before_it_types_one() {
     let (list, _) = before.split_once("]]").expect("the end of the list");
     assert!(list.contains("\"box\":\"tostring\""), "{made}");
 }
+
+/// Where only a limit asks for the number of each element, it is taken away again, and where the
+/// query names it, it stays.
+#[test]
+fn a_limit_of_an_expand_leaves_no_number_behind() {
+    let hidden = module("T | mv-expand a to typeof(long) limit 2");
+    assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
+    assert!(hidden.contains("\"drop\":[\"index::1\"]"), "{hidden}");
+    let named = module("T | mv-expand with_itemindex=i a limit 2");
+    assert!(named.contains("\"index\":\"i\""), "{named}");
+    assert!(!named.contains("index::1"), "{named}");
+    let all = module("T | mv-expand a");
+    assert!(!all.contains("index::1"), "{all}");
+}

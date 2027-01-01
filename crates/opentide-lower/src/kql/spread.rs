@@ -2,7 +2,8 @@
 //! as KQL's meaning says.
 //!
 //! Covered are `dynamic` columns of the table by their names, each under its own name or a new
-//! one, with a column for the number of each element or none. None of them may be a copy of
+//! one, with a column for the number of each element or none, and no more elements of each row
+//! than a limit that the query writes. None of them may be a copy of
 //! another column ([`super::copies::mark_copied`]): the lowering then reads the list of that
 //! one. Of several lists in one row, either none is null or not every other is empty
 //! ([`disagree`]).
@@ -16,11 +17,12 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means_as;
 use opentide_semantics::nodes::longest;
-use opentide_semantics::value::{Record, Text, Value, column, one, over, with};
+use opentide_semantics::value::{Record, Text, Value, column, holds, one, over, with};
 use opentide_semantics::words::{DropKeep, Maps};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::abreast::{fate_of, lemma_drop_here};
 use super::cast::{
     are_casts, cast_names, cast_row, casts, casts_in, cells_cast, column_cast, from, index_apart,
     is_cast, is_cast_of, lemma_cast_row_is, lemma_element_there, lemma_in_two, lemma_name_at,
@@ -29,6 +31,7 @@ use super::cast::{
 use super::cut::{keeps_so_many, lemma_written_count, written_count};
 use super::extended::{always_there, bared, lemma_bare_each, lemma_set_fits, lemma_stays};
 use super::frame::known;
+use super::hidden::{hidden, lemma_dropped, lemma_hidden_plain, lemma_none_listed};
 use super::limited::{asks_before, lemma_limit_tells};
 use super::meaning::tables::expanded::{
     as_it_is, elements, expand_at, expand_of, expand_rows, expanded, expanded_columns,
@@ -48,10 +51,11 @@ use super::staged::{
 };
 use super::tree::{Does, Expand, Expr, Gives, Item, Says, Stage, Stands};
 use super::types::{Table, Type};
+use crate::cql::flow::maps::lemma_drops;
 use crate::esql::value::doubled;
 use crate::form::{Predicate, Term, Value as _};
 use crate::made::nodes::{each_two, is_node, lemma_expand_says, lemma_two_names};
-use crate::made::{Reads as _, each_pair, says, says_plan, says_term};
+use crate::made::{Reads as _, each, each_pair, says, says_plan, says_term};
 use crate::profile::RowsSay;
 use crate::told::alike;
 use crate::told::expanded::{
@@ -171,6 +175,23 @@ pub(in crate::kql) open spec fn covers_expand(q: Asked, t: Tabled, x: Expand) ->
         (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
             ==> !disagree(x, #[trigger] rows[i]) && no_list_of_one(x, rows[i])
     &&& texts_there(q, t, x)
+    &&& hides(x) ==> none_hidden(t, x)
+}
+
+/// Whether the lowering numbers the elements for the limit alone.
+pub(in crate::kql) open spec fn hides(x: Expand) -> bool {
+    x.limit is Some && x.index is None
+}
+
+/// Whether nothing has the name under which it does, neither a column nor a row.
+pub(in crate::kql) open spec fn none_hidden(t: Tabled, x: Expand) -> bool {
+    &&& !has_column(t.columns, hidden())
+    &&& forall|k: int| 0 <= k < x.lists@.len() ==> name_of((#[trigger] x.lists@[k]).0) != hidden()
+    &&& forall|rows: Seq<Record>, i: int|
+        (t.may)(Ok::<Seq<Record>, Stop>(rows)) && 0 <= i < rows.len() ==> !holds(
+            #[trigger] rows[i],
+            hidden(),
+        )
 }
 
 /// Whether an element that is asked as a `string` is always there.
@@ -304,6 +325,48 @@ pub(in crate::kql) open spec fn spreads(
     }
 }
 
+/// Whether a plan is that for some pairs and some casts.
+pub(in crate::kql) open spec fn is_planned(
+    from: formal::Json,
+    to: formal::Json,
+    x: Expand,
+    rows: RowsSay,
+) -> bool {
+    exists|pairs: Seq<(String, String)>, then: Seq<(String, Term)>| #[trigger]
+        are_pairs(pairs, x) && #[trigger] are_casts(then, x, rows, x.lists@.len()) && spreads(
+            from,
+            to,
+            pairs,
+            then,
+            x,
+        )
+}
+
+/// The stage with a column for the number of each element.
+pub(in crate::kql) open spec fn with_number(x: Expand, index: String) -> Expand {
+    Expand { index: Some(index), ..x }
+}
+
+/// Whether a plan is the lowering of the stage over another: where only a limit needs the number
+/// of each element, that has a column of its own, which is taken away again.
+pub(in crate::kql) open spec fn is_spread_plan(
+    from: formal::Json,
+    to: formal::Json,
+    x: Expand,
+    rows: RowsSay,
+) -> bool {
+    if hides(x) {
+        exists|all: formal::Json, h: String| #[trigger]
+            is_planned(from, all, with_number(x, h), rows) && h@ == hidden() && is_node(
+                to,
+                "map"@,
+                seq![("input"@, all), ("set"@, each_pair(Seq::empty())), ("drop"@, each(seq![h]))],
+            )
+    } else {
+        is_planned(from, to, x, rows)
+    }
+}
+
 /// Whether a table has a row for each element of the lists of another.
 pub(in crate::kql) open spec fn is_spread(
     from: Table,
@@ -323,14 +386,7 @@ pub(in crate::kql) open spec fn is_spread(
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
     &&& to.split == from.split
-    &&& exists|pairs: Seq<(String, String)>, then: Seq<(String, Term)>| #[trigger]
-        are_pairs(pairs, x) && #[trigger] are_casts(then, x, rows, x.lists@.len()) && spreads(
-            from.plan.formal(),
-            to.plan.formal(),
-            pairs,
-            then,
-            x,
-        )
+    &&& is_spread_plan(from.plan.formal(), to.plan.formal(), x, rows)
 }
 
 // ------------------------------------------------------------------ the node
@@ -1677,26 +1733,26 @@ proof fn lemma_read_all(
 }
 
 /// The plan of such a table gives what the stage allows.
-proof fn lemma_spread_plan(
+proof fn lemma_planned(
     q: Asked,
     t: Tabled,
     s: Stage,
     x: Expand,
     named: Seq<(Text, formal::Json)>,
-    from: Table,
-    to: Table,
+    j: formal::Json,
+    r: formal::Json,
 )
     requires
         s.is matches Does::Expand(of) && of == x,
         covers_expand(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
-        is_spread(from, to, x, q.rows),
-        gives(from.plan.formal(), named, q, t),
+        !hides(x),
+        is_planned(j, r, x, q.rows),
+        gives(j, named, q, t),
     ensures
-        gives(to.plan.formal(), named, q, expanded(q, t, s)),
+        gives(r, named, q, expanded(q, t, s)),
 {
     reveal(gives);
-    let (j, r) = (from.plan.formal(), to.plan.formal());
     let (pairs, then) = choose|pairs: Seq<(String, String)>, then: Seq<(String, Term)>| #[trigger]
         are_pairs(pairs, x) && #[trigger] are_casts(then, x, q.rows, x.lists@.len()) && spreads(
             j,
@@ -1732,6 +1788,158 @@ proof fn lemma_spread_plan(
     }
 }
 
+/// The same where the number is taken away again.
+proof fn lemma_spread_plan(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    x: Expand,
+    named: Seq<(Text, formal::Json)>,
+    j: formal::Json,
+    r: formal::Json,
+)
+    requires
+        s.is matches Does::Expand(of) && of == x,
+        covers_expand(q, t, x),
+        t.stored == Map::<Text, Text>::empty(),
+        is_spread_plan(j, r, x, q.rows),
+        gives(j, named, q, t),
+    ensures
+        gives(r, named, q, expanded(q, t, s)),
+{
+    if !hides(x) {
+        lemma_planned(q, t, s, x, named, j, r);
+    } else {
+        let (all, h) = choose|all: formal::Json, h: String| #[trigger]
+            is_planned(j, all, with_number(x, h), q.rows) && h@ == hidden() && is_node(
+                r,
+                "map"@,
+                seq![("input"@, all), ("set"@, each_pair(Seq::empty())), ("drop"@, each(seq![h]))],
+            );
+        let y = with_number(x, h);
+        let z = Stage { is: Does::Expand(y), ..s };
+        lemma_with_number(q, t, x, h);
+        lemma_planned(q, t, z, y, named, j, all);
+        lemma_apart(t, x);
+        lemma_apart(t, y);
+        lemma_hidden_plain();
+        lemma_none_listed(t, x, hidden(), x.lists@.len());
+        assert(well_listed(t, x)) by {
+            assert forall|k: int| 0 <= k < x.lists@.len() implies list_name(
+                t,
+                (#[trigger] x.lists@[k]).0,
+            ) is Some by {}
+        }
+        let gone = seq![h].map_values(|n: String| n@);
+        assert(gone =~= seq![hidden()]);
+        reveal(gives);
+        assert forall|w: World, p: means_as::Plan, at: Scope|
+            says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            q,
+            expanded(q, t, s),
+            w,
+            p,
+            at,
+        ) by {
+            lemma_drops(r, all, seq![h], p);
+            lemma_drop_here(w, p, at, gone);
+            let under = *p->Map_input;
+            assert(gives_so(q, expanded(q, t, z), w, under, at.part(0)));
+            lemma_dropped(q, t, s, z, x, y, hidden(), fate_of(table(w, under, at.part(0))));
+        }
+    }
+}
+
+/// The stage with the number is covered where the one without is.
+proof fn lemma_with_number(q: Asked, t: Tabled, x: Expand, h: String)
+    requires
+        hides(x),
+        h@ == hidden(),
+        covers_expand(q, t, x),
+    ensures
+        covers_expand(q, t, with_number(x, h)),
+{
+    let y = with_number(x, h);
+    lemma_hidden_plain();
+    lemma_same_lists(t.columns, x, y, x.lists@.len());
+    assert forall|rows: Seq<Record>, i: int|
+        (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
+            < rows.len() implies !disagree(y, #[trigger] rows[i]) && no_list_of_one(y, rows[i]) by {
+        assert(!disagree(x, rows[i]) && no_list_of_one(x, rows[i]));
+        lemma_same_held(x, y, rows[i]);
+    }
+    assert(texts_there(q, t, y)) by {
+        assert forall|k: int, row: Record, el: Value|
+            #![trigger y.lists@[k], typed_element(on_row(q, t, row), Type::Str, el)]
+            0 <= k < y.lists@.len() && y.lists@[k].1 == Some(Type::Str) implies always_there(
+            typed_element(on_row(q, t, row), Type::Str, el),
+        ) by {
+            assert(x.lists@[k] == y.lists@[k]);
+        }
+    }
+}
+
+/// The name that is there, if one is.
+pub(in crate::kql) open spec fn text_of(name: Option<&String>) -> Option<Text> {
+    match name {
+        Some(name) => Some(name@),
+        None => None,
+    }
+}
+
+/// What says the lists says nothing else of the stage.
+pub(in crate::kql) proof fn lemma_lists_alone(
+    x: Expand,
+    y: Expand,
+    pairs: Seq<(String, String)>,
+    then: Seq<(String, Term)>,
+    rows: RowsSay,
+)
+    requires
+        x.lists == y.lists,
+        are_pairs(pairs, x),
+        are_casts(then, x, rows, x.lists@.len()),
+    ensures
+        are_pairs(pairs, y),
+        are_casts(then, y, rows, y.lists@.len()),
+{
+    super::cast::lemma_casts_in_alone(x, y, x.lists@.len());
+    assert forall|k: int|
+        0 <= k < y.lists@.len() && super::cast::is_cast(
+            #[trigger] y.lists@[k],
+        ) implies super::cast::is_cast_of(
+        then[casts_in(y, k as nat) as int],
+        y.lists@[k],
+        rows,
+    ) by {
+        assert(x.lists@[k] == y.lists@[k]);
+        super::cast::lemma_casts_in_alone(x, y, k as nat);
+    }
+}
+
+/// The lists are the same.
+proof fn lemma_same_lists(columns: Seq<(Text, Type)>, x: Expand, y: Expand, n: nat)
+    requires
+        x.lists == y.lists,
+    ensures
+        some_lists(columns, x, n) == some_lists(columns, y, n),
+{
+}
+
+/// And so is what a row has of them.
+proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
+    requires
+        x.lists == y.lists,
+    ensures
+        disagree(x, row) == disagree(y, row),
+        no_list_of_one(x, row) == no_list_of_one(y, row),
+{
+    assert(forall|k: int|
+        #![trigger held(x, row, k)]
+        #![trigger held(y, row, k)]
+        held(x, row, k) == held(y, row, k));
+}
+
 /// What the lowering of `mv-expand` makes is such a plan of the table it had.
 pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expand, s: Stage)
     requires
@@ -1762,7 +1970,7 @@ pub(in crate::kql) proof fn lemma_spread(k: Kql, from: Table, to: Table, x: Expa
         assert(after_stage(q, t, s) == u);
         assert(at_work(k, to, q, u));
         if stands(k, from, q, t) {
-            lemma_spread_plan(q, t, s, x, k.s.named(), from, to);
+            lemma_spread_plan(q, t, s, x, k.s.named(), from.plan.formal(), to.plan.formal());
         }
     }
 }

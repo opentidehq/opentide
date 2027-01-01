@@ -31,6 +31,36 @@ pub(in crate::kql) open spec fn hidden() -> Text {
     "index::1"@
 }
 
+/// A module has that name as it is.
+pub(in crate::kql) proof fn lemma_hidden_plain()
+    ensures
+        crate::esql::value::doubled(hidden()) == hidden(),
+{
+    reveal_strlit("index::1");
+}
+
+/// A name that is neither a column's nor a list's is none of what the lists make.
+pub(in crate::kql) proof fn lemma_none_listed(t: Tabled, x: Expand, h: Text, k: nat)
+    requires
+        names_apart(t, x),
+        k <= x.lists@.len(),
+        !has_column(t.columns, h),
+        forall|k: int| 0 <= k < x.lists@.len() ==> name_of((#[trigger] x.lists@[k]).0) != h,
+    ensures
+        !has_column(listed_columns(t, x, k), h),
+    decreases k,
+{
+    if k > 0 {
+        let m = (k - 1) as nat;
+        lemma_none_listed(t, x, h, m);
+        let before = listed_columns(t, x, m);
+        let one = x.lists@[m as int];
+        lemma_found_has(before, h);
+        lemma_found_has(listed_columns(t, x, k), h);
+        lemma_found_set(before, name_of(one.0), super::spread::asked_as(one.1), h);
+    }
+}
+
 /// The same rows without one column, or the same stop.
 pub(in crate::kql) open spec fn dropped(h: Text, f: Fate<Seq<Record>>) -> Fate<Seq<Record>> {
     match f {

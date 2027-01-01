@@ -54,6 +54,19 @@ pub(in crate::kql) open spec fn casts_in(x: Expand, k: nat) -> nat
     }
 }
 
+/// That is said of the lists alone.
+pub(in crate::kql) proof fn lemma_casts_in_alone(x: Expand, y: Expand, k: nat)
+    requires
+        x.lists == y.lists,
+    ensures
+        casts_in(x, k) == casts_in(y, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_casts_in_alone(x, y, (k - 1) as nat);
+    }
+}
+
 /// Whether a term makes the element under a name what the type asks of it. The name reads a list
 /// of one as its element, so it is said of what that comes to.
 pub(in crate::kql) open spec fn casts(rows: RowsSay, of: Term, name: Text, to: Type) -> bool {
