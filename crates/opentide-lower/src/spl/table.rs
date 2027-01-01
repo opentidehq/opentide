@@ -295,6 +295,7 @@ impl Table {
         };
         proof! {
             let name = choose|name: opentide_semantics::json::Json|
+                #![trigger seq![("name"@, name)]]
                 is_node(self.plan.formal(), "source"@, seq![("name"@, name)]);
             assert forall|p: means::Plan, q: means::Plan|
                 says_plan(r.plan.formal(), p) && says_plan(self.plan.formal(), q) implies {

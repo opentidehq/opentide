@@ -66,12 +66,6 @@ use crate::words::{Case, Depends, Dialect, Span, Truth};
 #[cfg(verus_keep_ghost)]
 use crate::words::{Kind as Type, TextUnit};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The whole number that an argument is as written.
 #[verus_spec(r =>
     ensures
@@ -297,7 +291,7 @@ fn as_text(terms: &[Term]) -> Term {
     proof_decl! { let ghost before = first; }
     let made = first.with("to", "string");
     proof! {
-        spelled!["string"];
+        letters!["string"];
         assert forall|w: World, here: Scope, vs: Seq<Value>|
             #[trigger] all_worth(w, terms@, here, vs)
             implies worth(w, made, here, meaning::core(w.env, casting(Type::Str), vs)) by {
@@ -330,7 +324,7 @@ pub(super) fn as_whole(of: &Term) -> Term {
     proof_decl! { let ghost before = first; }
     let made = first.with("to", "int");
     proof! {
-        spelled!["int"];
+        letters!["int"];
         assert forall|w: World, here: Scope, v: Value|
             #[trigger] worth(w, *of, here, v)
             implies worth(w, made, here, meaning::core(w.env, casting(Type::Int), seq![v])) by {
@@ -869,7 +863,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost made = call; }
         let r = term(self.s, call, at);
         proof! {
-            spelled!["least" "greatest"];
+            letters!["least" "greatest"];
             assert forall|w: World, here: Scope, u: Value, v: Value|
                 #![trigger worth(w, *a, here, u), worth(w, *b, here, v)]
                 worth(w, *a, here, u) && worth(w, *b, here, v)
@@ -1042,7 +1036,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost before = first; }
         let made = first.with("unit", unit);
         proof! {
-            spelled!["utf16" "char"];
+            letters!["utf16" "char"];
             assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
                 #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
@@ -1129,7 +1123,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost after_case = cased; }
         let made = cased.with("first", false);
         proof! {
-            spelled!["re2"];
+            letters!["re2"];
             assert forall|q: Asked, w: World, here: Scope, v: Value|
                 #![trigger self.fits(q, w, here), worth(w, *of, here, v)]
                 self.fits(q, w, here) && worth(w, *of, here, v)
@@ -1197,7 +1191,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost picked = chosen; }
         let r = self.unshare(of_shared, chosen, at);
         proof! {
-            spelled!["real"];
+            letters!["real"];
             assert forall|q: Asked, w: World, here: Scope, v: Value|
                 #![trigger self.fits(q, w, here), worth(w, *of, here, v)]
                 self.fits(q, w, here) && worth(w, *of, here, v)
@@ -1258,7 +1252,7 @@ impl Lower<'_, '_> {
             return None;
         }
         proof! {
-            spelled!["length" "lower" "upper"];
+            letters!["length" "lower" "upper"];
         }
         match f {
             Function::Abs
@@ -1312,7 +1306,7 @@ impl Lower<'_, '_> {
     )]
     fn of_numbers(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         proof! {
-            spelled!["abs" "ceil" "floor" "sqrt" "exp" "log" "pow" "least" "greatest"];
+            letters!["abs" "ceil" "floor" "sqrt" "exp" "log" "pow" "least" "greatest"];
         }
         match f {
             Function::Abs => of_count("abs", 1, args, terms),
@@ -1366,7 +1360,7 @@ impl Lower<'_, '_> {
     )]
     fn of_text(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         proof! {
-            spelled!["substring" "both" "start" "end"];
+            letters!["substring" "both" "start" "end"];
             assert(side_word(TextSide::Both) == "both"@ && side_word(TextSide::Start) == "start"@
                 && side_word(TextSide::End) == "end"@);
         }
@@ -1754,7 +1748,7 @@ pub(super) proof fn lemma_names()
         named("split"@) == Some(means::Function::Split),
         named("slice"@) == Some(means::Function::Slice),
 {
-    spelled!["abs" "floor" "ceil" "sqrt" "exp" "log" "pow" "least" "greatest" "subtract" "multiply" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "get" "to_json" "parse_json" "join" "split" "slice"];
+    letters!["abs" "floor" "ceil" "sqrt" "exp" "log" "pow" "least" "greatest" "subtract" "multiply" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "get" "to_json" "parse_json" "join" "split" "slice"];
     assert("list"@.len() == 4 && "size"@[0] == 's' && "sqrt"@[0] == 's' && "join"@[0] == 'j');
     assert("list_sort"@[5] != "list_sum"@[6] || "list_sort"@.len() != "list_sum"@.len());
 }
@@ -1768,7 +1762,7 @@ pub(super) proof fn lemma_named(name: Text, args: formal::Json, f: means::Functi
         Some(f) == named(name),
 {
     lemma_names();
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "base" "exp" "coalesce" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "get" "to_json" "parse_json" "slice"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "base" "exp" "coalesce" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "get" "to_json" "parse_json" "slice"];
     lemma_calls(name, args);
     reveal(says_function);
     reveal(form::function_form);
@@ -1803,7 +1797,7 @@ proof fn lemma_unit_made(
          #[trigger]
             same(e, f, counting(name, unit_taken(e, why.name()))),
 {
-    spelled!["lower" "upper" "length" "substring" "unit" "utf16" "char" "call" "args" "lists" "field" "const"];
+    letters!["lower" "upper" "length" "substring" "unit" "utf16" "char" "call" "args" "lists" "field" "const"];
     let option = open_json(
         why,
         formal::Json::List(seq![formal::Json::Str("utf16"@), formal::Json::Str("char"@)]),
@@ -1843,7 +1837,7 @@ proof fn lemma_mapping_made(
          #[trigger]
             same(e, f, mapping_by(name, case_taken(e, why.name()))),
 {
-    spelled!["lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const"];
+    letters!["lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const"];
     let option = open_json(
         why,
         formal::Json::List(seq![Case::Simple.formal(), Case::Full.formal()]),
@@ -1884,7 +1878,7 @@ proof fn lemma_replace_made(
             first: means::Choice::Set(false),
         }),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "dialect" "flags" "case" "first" "re2" "call" "args" "lists" "field" "const"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "dialect" "flags" "case" "first" "re2" "call" "args" "lists" "field" "const"];
     lemma_calls("replace"@, args);
     lemma_option(first, "replace"@, args, "dialect"@, formal::Json::Str("re2"@), with_dialect);
     lemma_option(with_dialect, "replace"@, args, "case"@, case, with_case);
@@ -1914,7 +1908,7 @@ pub(super) proof fn lemma_cast_made(
     ensures
         x matches means::Term::Call(f, xs, false) && terms_say(args, xs) && f == casting(to),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "to" "on_fail" "unit" "fraction" "open" "call" "args" "lists" "field" "const"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "to" "on_fail" "unit" "fraction" "open" "call" "args" "lists" "field" "const"];
     lemma_calls("cast"@, args);
     lemma_option(first, "cast"@, args, "to"@, to.formal(), r);
     let deep = lemma_called(r, "cast"@, args, x);
@@ -1949,7 +1943,7 @@ proof fn lemma_trim_made(
         x matches means::Term::Call(f, xs, false) && terms_say(args, xs) && f == (
         means::Function::Trim { chars, side: means::Choice::Set(side) }),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "side" "chars" "both" "start" "end" "call" "args" "lists" "field" "const" "open"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "side" "chars" "both" "start" "end" "call" "args" "lists" "field" "const" "open"];
     lemma_calls("trim"@, args);
     let word = formal::Json::Str(side_word(side));
     lemma_option(call_json("trim"@, args), "trim"@, args, "side"@, word, first);
@@ -1982,7 +1976,7 @@ proof fn lemma_bin_made(
             width.0 as int,
         ),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "width" "origin" "from" "open" "call" "args" "lists" "field" "const"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "width" "origin" "from" "open" "call" "args" "lists" "field" "const"];
     lemma_calls("bin"@, args);
     lemma_option(first, "bin"@, args, "width"@, width.formal(), r);
     let deep = lemma_called(r, "bin"@, args, x);
@@ -2019,7 +2013,7 @@ proof fn lemma_log_made(
         x matches means::Term::Call(f, xs, false) && terms_say(args, xs) && f == (
         means::Function::Log { base: Some(Value::Int(base)) }),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "base" "call" "args" "lists" "field" "const"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "base" "call" "args" "lists" "field" "const"];
     lemma_calls("log"@, args);
     lemma_option(first, "log"@, args, "base"@, formal::Json::Int(base), r);
     let deep = lemma_called(r, "log"@, args, x);

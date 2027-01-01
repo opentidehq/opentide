@@ -61,12 +61,6 @@ use opentide_semantics::value::{Value, lemma_one_is_settled, one};
 use opentide_semantics::words::TextUnit;
 use vstd::prelude::*;
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What the meaning says ------------------------------------------------------

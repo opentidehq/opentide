@@ -53,12 +53,6 @@ use crate::told::{
 use crate::words::Case;
 use crate::words::{As, Elements, Truth};
 
-/// The names of keys, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// A bound of a value.
 #[verus_verify]
 pub struct Bound {

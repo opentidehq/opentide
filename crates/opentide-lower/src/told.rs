@@ -146,12 +146,6 @@ pub mod windowed;
 #[cfg(verus_keep_ghost)]
 pub mod windows;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether the same can be read in two places of a module.

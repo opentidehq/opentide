@@ -76,12 +76,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Value, listed, one};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether an expression is a call of this function on these arguments.

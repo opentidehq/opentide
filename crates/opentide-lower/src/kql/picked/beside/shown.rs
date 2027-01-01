@@ -123,7 +123,8 @@ proof fn lemma_flat_among(w: Seq<Value>, mine: Seq<Value>, p: int, lists: Seq<Se
 {
     let one = |v: Value| seq![v];
     let (a, b) = (w.take(p).map_values(one), w.skip(p).map_values(one));
-    assert forall|k: int| 0 <= k < lists.len() implies lists[k] == (a + seq![mine] + b)[k] by {}
+    assert forall|k: int| 0 <= k < lists.len() implies #[trigger] lists[k] == (a + seq![mine]
+        + b)[k] by {}
     assert(lists =~= a + seq![mine] + b);
     vstd::seq_lib::lemma_flatten_concat(a + seq![mine], b);
     vstd::seq_lib::lemma_flatten_concat(a, seq![mine]);

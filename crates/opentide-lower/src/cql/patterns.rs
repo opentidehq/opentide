@@ -366,7 +366,7 @@ fn named_groups(s: &[char], from: usize) -> (Option<String>, Vec<(String, u32)>)
         let ghost mut n: nat = 0;
     }
     proof! {
-        assert forall|t: Text| behind(Seq::empty(), Some(t)) == Some(t) by {
+        assert forall|t: Text| #[trigger] behind(Seq::empty(), Some(t)) == Some(t) by {
             assert(Seq::<char>::empty() + t =~= t);
         }
         assert(had + numbered(whole, 0, 0) =~= numbered(whole, 0, 0));

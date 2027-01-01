@@ -61,10 +61,6 @@ use crate::told::groups::{counted, is_grouped, keys_by};
 use crate::told::rows::{lemma_map_on, set_on, within};
 use crate::told::{gives as term_gives, lemma_plain_gives, second};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether an aggregate of the node is the one of a field.

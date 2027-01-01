@@ -429,7 +429,7 @@ pub(super) proof fn lemma_reached_through(
             ));
             assert forall|lists: Seq<Seq<Value>>|
                 lists.len() == items.len() && (forall|i: int|
-                    0 <= i < items.len() ==> lists[i] == reached(
+                    0 <= i < items.len() ==> #[trigger] lists[i] == reached(
                         next,
                         items[i],
                         Seq::empty(),

@@ -1920,7 +1920,8 @@ proof fn lemma_lookup_command(
     let names = asks.outputs@.map_values(|p: (String, String)| pair(p).1);
     assert(names =~= into);
     lemma_texts_after(before.cols, into);
-    assert forall|n: Text| into.contains(n) implies super::meaning::stages::statistics::honest(
+    assert forall|n: Text| #[trigger]
+        into.contains(n) implies super::meaning::stages::statistics::honest(
         super::table::any_text(),
         false,
         known_of(before.cols, n).evaluated,

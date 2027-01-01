@@ -277,7 +277,7 @@ pub(super) open spec fn at_key(
     keys: Seq<&Named>,
     g: int,
 ) -> int {
-    choose|j: int| 0 <= j < keys.len() && keys[j].text@ == of.group_by@[g].text@
+    choose|j: int| 0 <= j < keys.len() && (#[trigger] keys[j]).text@ == of.group_by@[g].text@
 }
 
 /// Each key is a name of the correlation and each name a key.

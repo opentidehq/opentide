@@ -1089,7 +1089,7 @@ pub(in crate::spl) proof fn lemma_texts_after(cols: Layout, names: Seq<Text>)
         }
         let to = texts_after(cols, names);
         assert(to.known.dom() =~= cols.known.dom().union(names.to_set())) by {
-            assert forall|n: Text|
+            assert forall|n: Text| #[trigger]
                 to.known.dom().contains(n) <==> cols.known.dom().union(names.to_set()).contains(
                     n,
                 ) by {

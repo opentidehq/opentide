@@ -47,12 +47,6 @@ use crate::told::{
 use crate::words::Case;
 use crate::words::Truth;
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The value as a list.
 #[verus_spec(r =>
     ensures
@@ -231,7 +225,7 @@ proof fn lemma_filter_call(
         let g = |i: int| inner(i, listed(v)[i]);
         lemma_each(items.len(), g);
         if let Ok(all) = each_fate(items.len(), g) {
-            assert forall|i: int| 0 <= i < all.len() implies all[i] == Value::Bool(
+            assert forall|i: int| 0 <= i < all.len() implies #[trigger] all[i] == Value::Bool(
                 hold(items[i]),
             ) by {
                 assert(g(i) == Ok::<Value, Stop>(all[i]));

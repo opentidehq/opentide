@@ -59,12 +59,6 @@ use opentide_semantics::text::{digits_value, find, leading, read_number, split};
 use opentide_semantics::value::{Value, listed, one};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A field, a text, a number and a macro nobody gave are covered, whatever they are.
