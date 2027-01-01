@@ -1314,6 +1314,11 @@ fn glued(a: &str, b: &str, c: &str) -> String {
 
 verus! {
 
+/// Whether some texts have one.
+pub(super) open spec fn has_text(all: Seq<String>, text: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < all.len() && (#[trigger] all[k])@ == text
+}
+
 /// Whether a step is a repeated field of which no element is picked.
 pub(super) open spec fn is_a_list(step: Step) -> bool {
     step matches Step::Field { repeated, .. } && repeated
@@ -3012,14 +3017,92 @@ impl Input {
     }
 
     /// The columns this input made, which a join has to carry.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            forall|name: Seq<char>| #[trigger]
+                self.sets(name) <==> exists|k: int| 0 <= k < r@.len() && (#[trigger] r@[k])@ == name,
+    )]
     pub(super) fn columns(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut seen = BTreeSet::new();
-        for (set, _) in &self.depths {
-            for (name, _) in set {
-                if seen.insert(name) {
-                    out.push(name.clone());
+        let mut out: Vec<String> = Vec::new();
+        let mut d = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                d <= self.depths@.len(),
+                forall|a: int, b: int|
+                    0 <= a < d && 0 <= b < self.depths@[a].0@.len() ==> has_text(
+                        out@,
+                        (#[trigger] self.depths@[a].0@[b]).0@,
+                    ),
+                forall|k: int| 0 <= k < out@.len() ==> self.sets((#[trigger] out@[k])@),
+            decreases self.depths@.len() - d,
+        ))]
+        while d < self.depths.len() {
+            let set = &self.depths[d].0;
+            let mut c = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    d < self.depths@.len(),
+                    *set == self.depths@[d as int].0,
+                    c <= set@.len(),
+                    forall|a: int, b: int|
+                        0 <= a < d && 0 <= b < self.depths@[a].0@.len() ==> has_text(
+                            out@,
+                            (#[trigger] self.depths@[a].0@[b]).0@,
+                        ),
+                    forall|b: int| 0 <= b < c ==> has_text(out@, (#[trigger] set@[b]).0@),
+                    forall|k: int| 0 <= k < out@.len() ==> self.sets((#[trigger] out@[k])@),
+                decreases set@.len() - c,
+            ))]
+            while c < set.len() {
+                let name = &set[c].0;
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= out@.len(),
+                        forall|k: int| 0 <= k < i ==> (#[trigger] out@[k])@ != name@,
+                    invariant_except_break
+                        true,
+                    ensures
+                        i <= out@.len(),
+                        i < out@.len() ==> out@[i as int]@ == name@,
+                        i == out@.len() ==> forall|k: int| 0 <= k < out@.len() ==> (#[trigger] out@[k])@ != name@,
+                    decreases out@.len() - i,
+                ))]
+                while i < out.len() {
+                    if out[i].as_str() == name.as_str() {
+                        break;
+                    }
+                    i += 1;
                 }
+                if i == out.len() {
+                    proof_decl! { let ghost before = out@; }
+                    out.push(name.clone());
+                    proof! {
+                        assert(out@[before.len() as int]@ == set@[c as int].0@);
+                        assert(self.depths@[d as int].0@[c as int].0@ == name@);
+                        assert forall|text: Seq<char>| #[trigger] has_text(before, text) implies has_text(out@, text) by {
+                            let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k])@ == text;
+                            assert(out@[k] == before[k]);
+                        }
+                    }
+                } else {
+                    proof! { assert(out@[i as int]@ == set@[c as int].0@); }
+                }
+                c += 1;
+            }
+            d += 1;
+        }
+        proof! {
+            assert forall|name: Seq<char>| #[trigger] self.sets(name) implies has_text(out@, name) by {
+                let (a, b) = choose|a: int, b: int|
+                    0 <= a < self.depths@.len() && 0 <= b < self.depths@[a].0@.len()
+                        && (#[trigger] self.depths@[a].0@[b]).0@ == name;
+                assert(has_text(out@, self.depths@[a].0@[b].0@));
+            }
+            assert forall|name: Seq<char>| has_text(out@, name) implies #[trigger] self.sets(name) by {
+                let k = choose|k: int| 0 <= k < out@.len() && (#[trigger] out@[k])@ == name;
+                assert(self.sets(out@[k]@));
             }
         }
         out
