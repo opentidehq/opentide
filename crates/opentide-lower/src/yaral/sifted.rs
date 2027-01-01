@@ -448,7 +448,10 @@ pub(super) proof fn lemma_terms_read(
 }
 
 /// Whether a term reads a column by this name, as [`super::shape::reads`] finds it.
-pub(super) uninterp spec fn reads_name(term: formal::Json, name: Text) -> bool;
+#[verifier::opaque]
+pub(super) open spec fn reads_name(term: formal::Json, name: Text) -> bool {
+    super::shape::reads_field(term, name)
+}
 
 /// Whether no column from `b` on is read by one behind it.
 pub(super) open spec fn unread(columns: Seq<(String, Term)>, b: int) -> bool {
