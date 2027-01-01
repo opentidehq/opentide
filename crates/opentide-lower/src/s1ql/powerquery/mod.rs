@@ -65,6 +65,10 @@ mod tests;
 #[cfg(verus_keep_ghost)]
 mod said_told;
 #[cfg(verus_keep_ghost)]
+mod top_told;
+#[cfg(verus_keep_ghost)]
+mod scored_told;
+#[cfg(verus_keep_ghost)]
 mod union_told;
 #[cfg(verus_keep_ghost)]
 mod whole;

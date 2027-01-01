@@ -567,6 +567,248 @@ proof fn lemma_both_read(
     lemma_where(w, j, all, m, hold, any_row(), only);
 }
 
+/// The value that is copied and the value that orders are worth what the query's parts are.
+#[verifier::spinoff_prover]
+proof fn lemma_copied_worth(
+    w: World,
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    found: Seq<Value>,
+    x: Part,
+    value: Term,
+)
+    requires
+        gives_kept(me, terms, value, x),
+        carries(w, names_of(me)),
+        found_at(w, terms, found),
+    ensures
+        forall|here: Scope|
+            plain(here) ==> #[trigger] worth(
+                w,
+                value,
+                here,
+                copied(hunted(ground(w), hunting(me)), found, x)(here.row),
+            ),
+{
+    let s = hunted(ground(w), hunting(me));
+    let val = copied(s, found, x);
+    assert forall|here: Scope| plain(here) implies #[trigger] worth(
+        w,
+        value,
+        here,
+        val(here.row),
+    ) by {
+        assert(worth(
+            w,
+            value,
+            here,
+            super::super::meaning::kept(
+                meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+                x,
+            ),
+        ));
+    }
+}
+
+/// The order of that aggregate is read as one key, which each row stands by as the meaning says.
+#[verifier::spinoff_prover]
+proof fn lemma_by_keys(
+    w: World,
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    found: Seq<Value>,
+    y: Part,
+    least: bool,
+    by: Term,
+    order: Order,
+    o: means::Choice<Seq<means::OrderKey>>,
+)
+    requires
+        gives_kept(me, terms, by, y),
+        order.0@.len() == 1,
+        order.0@[0].0 == by,
+        forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
+            #![trigger carries(w, names_of(me)), says_order(order.formal(), o)]
+            carries(w, names_of(me)) && says_order(order.formal(), o) ==> (
+            o matches means::Choice::Set(at) && directions(w.env, at) == asked_ways(
+                hunted(ground(w), hunting(me)),
+                seq![
+                    (
+                        by,
+                        if least {
+                            Dir::Asc
+                        } else {
+                            Dir::Desc
+                        },
+                    ),
+                ],
+            )),
+        carries(w, names_of(me)),
+        found_at(w, terms, found),
+        says_order(order.formal(), o),
+    ensures
+        o matches means::Choice::Set(at) && at.len() == 1 && directions(w.env, at) == seq![
+            (
+                if least {
+                    Dir::Asc
+                } else {
+                    Dir::Desc
+                },
+                super::meaning::rows::null_place(
+                    hunted(ground(w), hunting(me)),
+                    if least {
+                        Dir::Asc
+                    } else {
+                        Dir::Desc
+                    },
+                ),
+            ),
+        ],
+        forall|here: Scope, v: Value, i: int|
+            plain(here) && any_row()(here.row) && 0 <= i < o->Set_0.len()
+                ==> #[trigger] crate::told::gives(
+                w,
+                o->Set_0[i].by,
+                here.element(0, "value"@, v),
+                by_rank(hunted(ground(w), hunting(me)), found, y)(here.row)[i],
+            ),
+{
+    hide(gives_kept);
+    let s = hunted(ground(w), hunting(me));
+    lemma_order(order, o);
+    let at = o->Set_0;
+    let dir = if least {
+        Dir::Asc
+    } else {
+        Dir::Desc
+    };
+    let place = super::meaning::rows::null_place(s, dir);
+    assert(asked_ways(s, seq![(by, dir)]) =~= seq![(dir, place)]);
+    let other = copied(s, found, y);
+    let spot = by_rank(s, found, y);
+    lemma_copied_worth(w, me, terms, found, y, by);
+    assert forall|here: Scope, v: Value, i: int|
+        plain(here) && any_row()(here.row) && 0 <= i < at.len() implies #[trigger] crate::told::gives(
+        w,
+        at[i].by,
+        here.element(0, "value"@, v),
+        spot(here.row)[i],
+    ) by {
+        let there = here.element(0, "value"@, v);
+        assert(there.row == here.row);
+        lemma_order_key(order.0@[i], at[i]);
+        assert(worth(w, by, there, other(there.row)));
+    }
+}
+
+/// One reading of that aggregate says what is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_one_by(
+    w: World,
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    agg: hunt::Agg,
+    x: Part,
+    y: Part,
+    least: bool,
+    value: Term,
+    by: Term,
+    order: Order,
+    of: Agg,
+    conditions: Seq<Predicate>,
+    first: Predicate,
+    then: Predicate,
+    j: formal::Json,
+    m: means::Aggregate,
+)
+    requires
+        agg.gives == if least {
+            Gives::MinBy(x, y)
+        } else {
+            Gives::MaxBy(x, y)
+        },
+        conditions_are(me, terms, conditions, agg.when@),
+        gives_kept(me, terms, value, x),
+        gives_kept(me, terms, by, y),
+        says_there(first, value),
+        says_there(then, by),
+        order.0@.len() == 1,
+        order.0@[0].0 == by,
+        forall|w: World, o: means::Choice<Seq<means::OrderKey>>|
+            #![trigger carries(w, names_of(me)), says_order(order.formal(), o)]
+            carries(w, names_of(me)) && says_order(order.formal(), o) ==> (
+            o matches means::Choice::Set(at) && directions(w.env, at) == asked_ways(
+                hunted(ground(w), hunting(me)),
+                seq![
+                    (
+                        by,
+                        if least {
+                            Dir::Asc
+                        } else {
+                            Dir::Desc
+                        },
+                    ),
+                ],
+            )),
+        of matches Agg::First(v, c) && v == value && c.formal() == order.formal(),
+        is_draft(j, agg.column@, of, conditions.push(first).push(then)),
+        says_aggregate(j, m),
+        carries(w, names_of(me)),
+        found_at(w, terms, found),
+    ensures
+        m.name == agg.column@,
+        says_agg(
+            w,
+            hunted(ground(w), hunting(me)),
+            k,
+            agg,
+            found,
+            Seq::empty(),
+            seq![m],
+            None,
+        ),
+{
+    hide(picks);
+    hide(says_agg);
+    hide(says_there);
+    hide(conditions_are);
+    hide(gives_kept);
+    hide(is_draft);
+    let all = conditions.push(first).push(then);
+    let s = hunted(ground(w), hunting(me));
+    lemma_first_reads(j, agg.column@, value, of, order.formal(), all, m);
+    let o = m.order->Some_0;
+    lemma_by_keys(w, me, terms, found, y, least, by, order, o);
+    let at = o->Set_0;
+    let dir = if least {
+        Dir::Asc
+    } else {
+        Dir::Desc
+    };
+    let place = super::meaning::rows::null_place(s, dir);
+    let val = copied(s, found, x);
+    let other = copied(s, found, y);
+    let only = met_both(s, agg.when@, found, x, y);
+    let spot = by_rank(s, found, y);
+    lemma_copied_worth(w, me, terms, found, x, value);
+    lemma_copied_worth(w, me, terms, found, y, by);
+    lemma_both_read(
+        w, me, terms, agg, found, x, y, value, by, conditions, first, then, j, m,
+    );
+    let e = m.of->Some_0;
+    assert forall|here: Scope| plain(here) && any_row()(
+        here.row,
+    ) implies #[trigger] crate::told::gives(w, e, here, val(here.row)) by {
+        assert(worth(w, value, here, val(here.row)));
+    }
+    assert(picks(w, m, at, val, only, spot, any_row())) by {
+        reveal(picks);
+    }
+    lemma_said_by(w, s, k, agg, found, m, at, x, y, least, place);
+}
+
 /// The one aggregate that `min_by` or `max_by` puts is what [`drafted`] says.
 #[verifier::spinoff_prover]
 pub(in crate::s1ql) proof fn lemma_pushes_by(
@@ -642,80 +884,12 @@ pub(in crate::s1ql) proof fn lemma_pushes_by(
         &&& aggs_named(ms).contains(agg.column@)
         &&& says_agg(w, hunted(ground(w), hunting(me)), k, agg, found, set, ms, None)
     } by {
-        let s = hunted(ground(w), hunting(me));
         let m = ms[0];
         assert(says_aggregate(tail[0].formal(), m));
-        lemma_first_reads(j, agg.column@, value, of, order.formal(), all, m);
-        let o = m.order->Some_0;
-        assert(carries(w, names_of(me)) && says_order(order.formal(), o));
-        lemma_order(order, o);
-        let at = o->Set_0;
-        let dir = if least {
-            Dir::Asc
-        } else {
-            Dir::Desc
-        };
-        let place = super::meaning::rows::null_place(s, dir);
-        assert(asked_ways(s, seq![(by, dir)]) =~= seq![(dir, place)]);
-        let val = copied(s, found, x);
-        let other = copied(s, found, y);
-        let only = met_both(s, agg.when@, found, x, y);
-        let spot = by_rank(s, found, y);
-        assert forall|here: Scope| plain(here) implies #[trigger] worth(
-            w,
-            value,
-            here,
-            val(here.row),
-        ) by {
-            assert(worth(
-                w,
-                value,
-                here,
-                super::super::meaning::kept(
-                    meaning::on(hunted(ground(w), hunting(me)), here.row, found),
-                    x,
-                ),
-            ));
-        }
-        assert forall|here: Scope| plain(here) implies #[trigger] worth(
-            w,
-            by,
-            here,
-            other(here.row),
-        ) by {
-            assert(worth(
-                w,
-                by,
-                here,
-                super::super::meaning::kept(
-                    meaning::on(hunted(ground(w), hunting(me)), here.row, found),
-                    y,
-                ),
-            ));
-        }
-        lemma_both_read(
-            w, me, terms, agg, found, x, y, value, by, conditions, first, then, j, m,
+        lemma_one_by(
+            w, me, terms, k, found, agg, x, y, least, value, by, order, of, conditions, first, then,
+            j, m,
         );
-        let e = m.of->Some_0;
-        assert forall|here: Scope| plain(here) && any_row()(
-            here.row,
-        ) implies #[trigger] crate::told::gives(w, e, here, val(here.row)) by {
-            assert(worth(w, value, here, val(here.row)));
-        }
-        assert forall|here: Scope, v: Value, i: int|
-            plain(here) && any_row()(here.row) && 0 <= i < at.len() implies #[trigger] crate::told::gives(
-            w,
-            at[i].by,
-            here.element(0, "value"@, v),
-            spot(here.row)[i],
-        ) by {
-            let there = here.element(0, "value"@, v);
-            assert(there.row == here.row);
-            lemma_order_key(order.0@[i], at[i]);
-            assert(worth(w, by, there, other(there.row)));
-        }
-        assert(picks(w, m, at, val, only, spot, any_row()));
-        lemma_said_by(w, s, k, agg, found, m, at, x, y, least, place);
         assert(ms =~= seq![m]);
         assert(aggs_named(ms) =~= seq![agg.column@]);
         assert(aggs_named(ms)[0] == agg.column@);

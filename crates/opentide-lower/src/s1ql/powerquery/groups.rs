@@ -26,12 +26,13 @@ use super::boxed_told::lemma_drafted_box;
 use super::by_told::{lemma_pushes_by, says_there};
 #[cfg(verus_keep_ghost)]
 use super::distinct_told::{
-    adds_null, lemma_estimated, lemma_pushes_distinct, lemma_says_nothing, one_more, says_nothing,
+    adds_null, lemma_estimated, lemma_meets_again, lemma_pushes_distinct, lemma_says_nothing,
+    one_more, says_nothing,
 };
 #[cfg(verus_keep_ghost)]
 use super::draft_told::{lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
 #[cfg(verus_keep_ghost)]
-use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time};
+use super::ends_told::{lemma_pushes_end, lemma_stands_by, lemma_stands_in_time, stands_by};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     Knows, Ordering, after_knows, carries, commands, found_at, gives_kept, goes_on, hunted,
@@ -1617,9 +1618,11 @@ impl Making<'_, '_> {
         proof_decl! { let ghost given = value; }
         let column = numbered("$distinct", n);
         let absent = numbered("$null", n);
-        let none = self.without(value.again(), at);
+        let same = value.again();
+        proof_decl! { let ghost twice = same; }
+        let none = self.without(same, at);
         proof_decl! { let ghost nothing = none; }
-        let mut without = Vec::with_capacity(conditions.len() + 1);
+        let mut without: Vec<Predicate> = Vec::with_capacity(conditions.len());
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -1662,6 +1665,14 @@ impl Making<'_, '_> {
                     #[trigger] again[c], of.when@[c], false) by {
                     assert(meets(*self, found@, read[c], of.when@[c], false));
                     assert(again[c].formal() == read[c].formal());
+                    lemma_meets_again(*self, found@, read[c], again[c], of.when@[c]);
+                }
+            }
+            assert(says_nothing(nothing, given)) by {
+                assert forall|w: World, here: Scope, v: Means|
+                    #![trigger worth(w, given, here, v), true_when(w, nothing, here, v is Missing)]
+                    worth(w, given, here, v) implies true_when(w, nothing, here, v is Missing) by {
+                    assert(worth(w, twice, here, v));
                 }
             }
             lemma_pushes_distinct(*self, found@, knows(*known), *of, n as nat, *x, given, read,
@@ -1699,9 +1710,9 @@ impl Making<'_, '_> {
         let zero = self.term_at(constant, at);
         let constant = Term::constant(Constant::Int(1));
         proof_decl! { let ghost bare_one = constant; }
-        let one = self.term_at(constant, at);
-        proof_decl! { let ghost (nulls, none, single) = (some, zero, one); }
-        let cases = vec![(some, one)];
+        let first = self.term_at(constant, at);
+        proof_decl! { let ghost (nulls, none, single) = (some, zero, first); }
+        let cases = vec![(some, first)];
         proof_decl! { let ghost said = cases@; }
         let choice = Term::choose(cases, Some(zero));
         proof_decl! { let ghost chosen = choice; }
@@ -1739,7 +1750,7 @@ impl Making<'_, '_> {
                 let (v, c) = (one(cell(here.row, column@)), one(cell(here.row, absent@)));
                 let above = counted_above(c);
                 let more = Means::Int(if above { 1 } else { 0 });
-                assert(true_when(w, nulls, here, above));
+                assert(true_when(w, nulls, here, counted_above(one(cell(here.row, absent@)))));
                 lemma_constant_worth(w, naught, none, here);
                 lemma_constant_worth(w, unit, single, here);
                 lemma_chosen_worth(w, chosen, said, none, here, above, Means::Int(1),
@@ -1956,6 +1967,8 @@ impl Making<'_, '_> {
         }
         let order = self.order_of(keys);
         proof_decl! { let ghost by = order; }
+        proof! { lemma_stands_in_time(*self, by, clock, knows(*known)); }
+        proof_decl! { let ghost (names, hunt) = (names_of(*self), hunting(*self)); }
         let value = self.kept(x, found);
         proof_decl! { let ghost taken = value; }
         let made = self.end(value, order, oldest);
@@ -1968,7 +1981,8 @@ impl Making<'_, '_> {
         proof_decl! { let ghost whole = agg.formal(); }
         self.push(aggs, agg, of);
         proof! {
-            lemma_stands_in_time(*self, by, clock, knows(*known));
+            assert(names_of(*self) == names && hunting(*self) == hunt);
+            assert(stands_by(*self, by, knows(*known), true));
             lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !oldest, true, taken,
                 by, gives, by.formal(), read, why, drawn, whole, before, aggs@);
         }

@@ -846,12 +846,18 @@ pub open spec fn ranks_before(s: Hunted, a: Value, b: Value) -> bool {
     stands(score_ways(s), keys_of(seq![a]), keys_of(seq![b]), 1) is Before
 }
 
+/// Whether a score is what the engine gives at some site for the value of an aggregate. A list of one
+/// value is that value.
+pub open spec fn scored_at(s: Hunted, site: Site, of: Value, exact: Value, v: Value) -> bool {
+    one(of) == one(exact) && one(v) == one((s.env.estimates)(site, of))
+}
+
 /// Whether a score is an estimate of an aggregate. `NaN`, which says that there is a text, is none.
 pub open spec fn is_score(s: Hunted, exact: Value, v: Value) -> bool {
     if exact == nan() {
         v == nan()
     } else {
-        is_estimate(s, exact, v)
+        v == exact || exists|site: Site, of: Value| #[trigger] scored_at(s, site, of, exact, v)
     }
 }
 

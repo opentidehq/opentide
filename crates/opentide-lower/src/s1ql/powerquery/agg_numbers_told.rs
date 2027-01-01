@@ -92,6 +92,20 @@ pub open spec fn is_draft(
     &&& where_is(j, conditions)
 }
 
+/// A draft says nothing of an estimate.
+pub proof fn lemma_draft_exact(j: formal::Json, name: Text, of: Agg, conditions: Seq<Predicate>)
+    requires
+        is_draft(j, name, of, conditions),
+        of is Rows || of is Sum || of is Avg || of is Min || of is Max || of is Stdev
+            || of is Percentile || of is Any,
+    ensures
+        get(j, "estimate"@) is None,
+{
+    lemma_not_put();
+    lemma_members(name, of);
+    assert(get(j, "estimate"@) == get(aggregate_json(name, of), "estimate"@));
+}
+
 /// Where a draft is written says nothing of what it is, nor does what one value gives.
 pub proof fn lemma_draft_kept(
     r: formal::Json,
@@ -1221,7 +1235,7 @@ pub open spec fn one_says(
         &&& m.estimate is None
         &&& passes_on(w, set, seq![m], term, of.column@)
         &&& forall|rows: Tuples, members: Seq<int>, v: Value|
-            all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> !(v is Str) && (
+            all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> !(one(v) is Str) && (
             of.gives is Count ==> !(v is Missing))
     }
 }
@@ -1273,7 +1287,10 @@ pub proof fn lemma_drafted_one(
         aggs.len() == 1,
         own_column(n, agg.column@, name),
         term is None ==> name == agg.column@,
-        agg.gives is Count || agg.gives is Sum ==> name == agg.column@,
+        agg.gives is Count || agg.gives is Sum ==> name == agg.column@ && get(
+            aggs[0].formal(),
+            "estimate"@,
+        ) is None,
         forall|w: World, found: Seq<Value>, m: means::Aggregate|
             carries(w, names) && found_at(w, terms, found) && says_aggregate(aggs[0].formal(), m)
                 ==> #[trigger] one_says(
@@ -1303,7 +1320,7 @@ pub proof fn lemma_drafted_one(
             &&& passes_on(w, set, ms, term, agg.column@)
             &&& forall|rows: Tuples, members: Seq<int>, v: Value|
                 all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
-                v is Str) && (agg.gives is Count ==> !(v is Missing))
+                one(v) is Str) && (agg.gives is Count ==> !(v is Missing))
         }
     } by {
         let s = hunted(ground(w), of);
@@ -1421,7 +1438,7 @@ pub proof fn lemma_one_count(
     }
     lemma_passes_on(w, set, seq![m], name);
     assert forall|rows: Tuples, members: Seq<int>, v: Value|
-        all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies !(v is Str) && !(
+        all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies !(one(v) is Str) && !(
     v is Missing) by {
     }
 }

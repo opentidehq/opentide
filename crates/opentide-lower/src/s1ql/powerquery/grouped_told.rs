@@ -1482,7 +1482,7 @@ proof fn lemma_comes_to(
 }
 
 /// The rows that an aggregate reads of a group are as the meaning says.
-proof fn lemma_members(
+pub proof fn lemma_members(
     w: World,
     s: Hunted,
     by: Seq<Set>,
@@ -1547,7 +1547,7 @@ proof fn lemma_members(
 
 // ---- One row of the result
 /// A term that is read is worth one value on a row.
-proof fn lemma_one_worth(
+pub proof fn lemma_one_worth(
     w: World,
     term: Term,
     x: means::Term,
@@ -2214,7 +2214,7 @@ proof fn lemma_becomes_worth(
 }
 
 /// What a node gives of the group at `j`.
-proof fn lemma_gave_group(
+pub proof fn lemma_gave_group(
     w: World,
     names: Seq<Text>,
     values: spec_fn(Record) -> Seq<Value>,

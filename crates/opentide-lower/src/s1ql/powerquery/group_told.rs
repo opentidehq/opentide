@@ -12,6 +12,7 @@ pub use opentide_s1ql::hunt::seen_to::{
 use opentide_s1ql::hunt::{self, Gives, Group, Set, Window};
 use opentide_s1ql::reading::Part;
 use opentide_semantics::aggregate::aggregate;
+use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Scope, Site, Table as Tuples};
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::with_ints;
@@ -402,9 +403,9 @@ pub open spec fn says_agg(
             ))
 }
 
-/// Whether two rows differ in one column alone, which has a value in both.
+/// Whether two rows differ in one column alone, which both have.
 pub open spec fn but_for(a: Record, b: Record, name: Text) -> bool {
-    &&& !(value_at(a, name) is Missing) && !(value_at(b, name) is Missing)
+    &&& opentide_semantics::value::holds(a, name) && opentide_semantics::value::holds(b, name)
     &&& forall|other: Text| other != name ==> #[trigger] value_at(a, other) == value_at(b, other)
 }
 
@@ -468,7 +469,10 @@ pub open spec fn drafted(
         terms,
         set[0].1,
     )
-    &&& agg.gives is Count || agg.gives is Sum ==> aggs.len() > 0
+    &&& agg.gives is Count || agg.gives is Sum ==> aggs.len() > 0 && get(
+        aggs[0].formal(),
+        "estimate"@,
+    ) is None
     &&& forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
         #![trigger found_at(w, terms, found), aggs_say(aggs, ms)]
         carries(w, names) && found_at(w, terms, found) && aggs_say(aggs, ms) ==> {
@@ -483,7 +487,7 @@ pub open spec fn drafted(
                 &&& passes_on(w, set, ms, term, agg.column@)
                 &&& forall|rows: Tuples, members: Seq<int>, v: Value|
                     all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
-                    v is Str) && (agg.gives is Count ==> !(v is Missing))
+                    one(v) is Str) && (agg.gives is Count ==> !(v is Missing))
             }
         }
 }

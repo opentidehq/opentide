@@ -296,6 +296,9 @@ pub(in crate::s1ql) open spec fn stands_by(
     k: Knows,
     timed: bool,
 ) -> bool {
+    &&& forall|w: World, row: Record|
+        (#[trigger] end_rank(hunted(ground(w), hunting(me)), k, timed)(row)).len()
+            == order.0@.len()
     &&& forall|w: World, here: Scope, i: int|
         carries(w, names_of(me)) && 0 <= i < order.0@.len() ==> #[trigger] worth(
             w,
@@ -363,6 +366,133 @@ pub(in crate::s1ql) proof fn lemma_stands_in_time(
         let s = hunted(ground(w), hunting(me));
         assert(asked_ways(s, seq![(time, Dir::Asc)]) =~= time_ways(s));
     }
+}
+
+/// One reading of that aggregate says what is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_one_end(
+    w: World,
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    agg: hunt::Agg,
+    x: Part,
+    last: bool,
+    timed: bool,
+    value: Term,
+    order: Order,
+    of: Agg,
+    ordered: formal::Json,
+    conditions: Seq<Predicate>,
+    why: Unknown,
+    j0: formal::Json,
+    j1: formal::Json,
+    j: formal::Json,
+    m: means::Aggregate,
+)
+    requires
+        takes_end(agg.gives, x, last, timed),
+        conditions_are(me, terms, conditions, agg.when@),
+        gives_kept(me, terms, value, x),
+        stands_by(me, order, k, timed),
+        if last {
+            of matches Agg::Last(v, c) && v == value && c.formal() == order.formal()
+        } else {
+            of matches Agg::First(v, c) && v == value && c.formal() == order.formal()
+        },
+        ordered == order.formal(),
+        why.name() == me.session.speaks() + seq![':'] + "null-as-end"@,
+        is_draft(j0, agg.column@, of, conditions),
+        put_in(
+            j0,
+            "skip_missing"@,
+            open_json(
+                why,
+                formal::Json::List(seq![formal::Json::Bool(true), formal::Json::Bool(false)]),
+            ),
+            j1,
+        ),
+        dressed(j, j1),
+        says_aggregate(j, m),
+        carries(w, names_of(me)),
+        found_at(w, terms, found),
+    ensures
+        m.name == agg.column@,
+        super::group_told::says_agg(
+            w,
+            hunted(ground(w), hunting(me)),
+            k,
+            agg,
+            found,
+            Seq::empty(),
+            seq![m],
+            None,
+        ),
+{
+    hide(picks);
+    hide(super::group_told::says_agg);
+    hide(conditions_are);
+    let s = hunted(ground(w), hunting(me));
+    let skips = open_json(
+        why,
+        formal::Json::List(seq![formal::Json::Bool(true), formal::Json::Bool(false)]),
+    );
+    lemma_end_reads(
+        j0,
+        j1,
+        j,
+        agg.column@,
+        of,
+        value,
+        ordered,
+        conditions,
+        skips,
+        m,
+    );
+    lemma_end_skips(w, me, why, m);
+    let o = m.order->Some_0;
+    assert(carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o));
+    lemma_order(order, o);
+    let keys = o->Set_0;
+    let spot = end_rank(s, k, timed);
+    let only = met(s, agg.when@, found);
+    let val = copied(s, found, x);
+    lemma_read_where(w, me, terms, conditions, agg, found, j0, m);
+    let e = m.of->Some_0;
+    assert forall|here: Scope| plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
+        w,
+        e,
+        here,
+        val(here.row),
+    ) by {
+        assert(found_at(w, terms, found));
+        assert(worth(
+            w,
+            value,
+            here,
+            super::super::meaning::kept(
+                meaning::on(hunted(ground(w), hunting(me)), here.row, found),
+                x,
+            ),
+        ));
+    }
+    assert forall|here: Scope, v: Value, i: int|
+        plain(here) && any_row()(here.row) && 0 <= i < keys.len() implies #[trigger] crate::told::gives(
+        w,
+        keys[i].by,
+        here.element(0, "value"@, v),
+        spot(here.row)[i],
+    ) by {
+        let there = here.element(0, "value"@, v);
+        assert(there.row == here.row);
+        lemma_order_key(order.0@[i], keys[i]);
+        assert(worth(w, order.0@[i].0, there, spot(there.row)[i]));
+    }
+    assert(picks(w, m, keys, val, only, spot, any_row())) by {
+        reveal(picks);
+    }
+    lemma_said_end(w, s, k, agg, found, m, keys, x, last, timed);
 }
 
 /// The one aggregate that a `first` or a `last` in the order of a table, and an `oldest` or a
@@ -437,66 +567,12 @@ pub(in crate::s1ql) proof fn lemma_pushes_end(
             None,
         )
     } by {
-        let s = hunted(ground(w), hunting(me));
         let m = ms[0];
-        let skips = open_json(
-            why,
-            formal::Json::List(seq![formal::Json::Bool(true), formal::Json::Bool(false)]),
-        );
         assert(says_aggregate(tail[0].formal(), m));
-        lemma_end_reads(
-            j0,
-            j1,
-            after.last().formal(),
-            agg.column@,
-            of,
-            value,
-            ordered,
-            conditions,
-            skips,
-            m,
+        lemma_one_end(
+            w, me, terms, k, found, agg, x, last, timed, value, order, of, ordered, conditions, why,
+            j0, j1, after.last().formal(), m,
         );
-        lemma_end_skips(w, me, why, m);
-        let o = m.order->Some_0;
-        assert(carries(w, names_of(me)) && crate::made::nodes::says_order(order.formal(), o));
-        lemma_order(order, o);
-        let keys = o->Set_0;
-        let spot = end_rank(s, k, timed);
-        let only = met(s, agg.when@, found);
-        let val = copied(s, found, x);
-        lemma_read_where(w, me, terms, conditions, agg, found, j0, m);
-        let e = m.of->Some_0;
-        assert forall|here: Scope| plain(here) && any_row()(here.row) implies #[trigger] crate::told::gives(
-            w,
-            e,
-            here,
-            val(here.row),
-        ) by {
-            assert(found_at(w, terms, found));
-            assert(worth(
-                w,
-                value,
-                here,
-                super::super::meaning::kept(
-                    meaning::on(hunted(ground(w), hunting(me)), here.row, found),
-                    x,
-                ),
-            ));
-        }
-        assert forall|here: Scope, v: Value, i: int|
-            plain(here) && any_row()(here.row) && 0 <= i < keys.len() implies #[trigger] crate::told::gives(
-            w,
-            keys[i].by,
-            here.element(0, "value"@, v),
-            spot(here.row)[i],
-        ) by {
-            let there = here.element(0, "value"@, v);
-            assert(there.row == here.row);
-            lemma_order_key(order.0@[i], keys[i]);
-            assert(worth(w, order.0@[i].0, there, spot(there.row)[i]));
-        }
-        assert(picks(w, m, keys, val, only, spot, any_row()));
-        lemma_said_end(w, s, k, agg, found, m, keys, x, last, timed);
         assert(ms =~= seq![m]);
         assert(aggs_named(ms) =~= seq![agg.column@]);
         assert(aggs_named(ms)[0] == agg.column@);

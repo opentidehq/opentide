@@ -53,6 +53,40 @@ pub open spec fn says_nothing(p: Predicate, of: Term) -> bool {
         worth(w, of, here, v) ==> true_when(w, p, here, v is Missing)
 }
 
+/// The same condition once more is met by the same rows.
+pub(in crate::s1ql) proof fn lemma_meets_again(
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    one: Predicate,
+    again: Predicate,
+    of: Part,
+)
+    requires
+        flows::meets(me, terms, one, of, false),
+        again.formal() == one.formal(),
+    ensures
+        flows::meets(me, terms, again, of, false),
+{
+    assert forall|w: World, here: Scope, found: Seq<Value>|
+        carries(w, names_of(me)) && plain(here) && #[trigger] found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] true_when(
+        w,
+        again,
+        here,
+        holds(on(hunted(ground(w), hunting(me)), here.row, found), of, false),
+    ) by {
+        assert(true_when(
+            w,
+            one,
+            here,
+            holds(on(hunted(ground(w), hunting(me)), here.row, found), of, false),
+        ));
+    }
+}
+
 /// `not` of the settled test for a value does.
 pub proof fn lemma_says_nothing(
     of: Term,
@@ -341,23 +375,21 @@ proof fn lemma_estimates(
     }
 }
 
-/// The count beside it says whether there is a null.
+/// Its conditions are read as the rows that the aggregate reads and that have no value.
 #[verifier::spinoff_prover]
-proof fn lemma_nulls(
+proof fn lemma_nulls_where(
     w: World,
     me: Making<'_, '_>,
     terms: Seq<Term>,
-    k: Knows,
     found: Seq<Value>,
     agg: hunt::Agg,
     x: Part,
     value: Term,
     conditions: Seq<Predicate>,
     p: Predicate,
-    name: Text,
     j: formal::Json,
     m: means::Aggregate,
-    rows: Tuples,
+    only: spec_fn(Record) -> bool,
 )
     requires
         carries(w, names_of(me)),
@@ -365,32 +397,35 @@ proof fn lemma_nulls(
         conditions_are(me, terms, conditions, agg.when@),
         gives_value(me, terms, value, x),
         says_nothing(p, value),
-        is_draft(j, name, Agg::Rows, conditions.push(p)),
-        says_aggregate(j, m),
-    ensures
-        m.name == name,
-        always_gives(w, m, rows),
-        forall|members: Seq<int>, v: Value|
-            are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> tells_null(
+        where_is(j, conditions.push(p)),
+        match get(j, "where"@) {
+            Some(v) => m.condition matches Some(c) && says(v, c),
+            None => m.condition is None,
+        },
+        forall|row: Record| #[trigger]
+            only(row) <==> met(hunted(ground(w), hunting(me)), agg.when@, found)(row) && reckoned(
                 hunted(ground(w), hunting(me)),
-                k,
-                agg,
                 found,
                 x,
-                rows,
-                members,
-                v,
-            ),
+            )(row) is Missing,
+    ensures
+        match m.condition {
+            Some(c) => forall|here: Scope|
+                plain(here) && any_row()(here.row) ==> #[trigger] crate::told::tells(
+                    w,
+                    c,
+                    here,
+                    only(here.row),
+                ),
+            None => forall|row: Record| any_row()(row) ==> #[trigger] only(row),
+        },
 {
     let s = hunted(ground(w), hunting(me));
     let when = agg.when@;
     let all = conditions.push(p);
-    lemma_draft_reads(j, name, Agg::Rows, all, m);
-    lemma_agg_plain(j, m.agg, "count"@);
     let val = reckoned(s, found, x);
     let holding = met(s, when, found);
     let nothing = |row: Record| val(row) is Missing;
-    let only = |row: Record| holding(row) && nothing(row);
     let hold = |i: int, row: Record|
         if i < when.len() {
             holds(on(s, row, found), when[i], false)
@@ -447,6 +482,64 @@ proof fn lemma_nulls(
         }
     }
     lemma_where(w, j, all, m, hold, any_row(), only);
+}
+
+/// Whether an aggregate reads a row and finds no value there.
+pub open spec fn lacks(s: Hunted, agg: hunt::Agg, found: Seq<Value>, x: Part) -> spec_fn(
+    Record,
+) -> bool {
+    |row: Record| met(s, agg.when@, found)(row) && reckoned(s, found, x)(row) is Missing
+}
+
+/// The count beside it says whether there is a null.
+#[verifier::spinoff_prover]
+proof fn lemma_nulls(
+    w: World,
+    me: Making<'_, '_>,
+    terms: Seq<Term>,
+    k: Knows,
+    found: Seq<Value>,
+    agg: hunt::Agg,
+    x: Part,
+    value: Term,
+    conditions: Seq<Predicate>,
+    p: Predicate,
+    name: Text,
+    j: formal::Json,
+    m: means::Aggregate,
+    rows: Tuples,
+)
+    requires
+        carries(w, names_of(me)),
+        found_at(w, terms, found),
+        conditions_are(me, terms, conditions, agg.when@),
+        gives_value(me, terms, value, x),
+        says_nothing(p, value),
+        is_draft(j, name, Agg::Rows, conditions.push(p)),
+        says_aggregate(j, m),
+    ensures
+        m.name == name,
+        always_gives(w, m, rows),
+        forall|members: Seq<int>, v: Value|
+            are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) ==> tells_null(
+                hunted(ground(w), hunting(me)),
+                k,
+                agg,
+                found,
+                x,
+                rows,
+                members,
+                v,
+            ),
+{
+    hide(tells_null);
+    hide(conditions_are);
+    let s = hunted(ground(w), hunting(me));
+    let all = conditions.push(p);
+    lemma_draft_reads(j, name, Agg::Rows, all, m);
+    lemma_agg_plain(j, m.agg, "count"@);
+    let only = lacks(s, agg, found, x);
+    lemma_nulls_where(w, me, terms, found, agg, x, value, conditions, p, j, m, only);
     let none = |row: Record| Value::Missing;
     assert(reads(w, m, none, only, any_row()));
     lemma_gave(w, m, rows, none, only, any_row());
@@ -465,23 +558,52 @@ proof fn lemma_nulls(
         let mine = values_read(rows, counted, none);
         assert(says_of(w.env, m, mine, v));
         assert(v == Value::Int(counted.len() as int));
-        lemma_read(s, k, when, found, rows, members, x);
-        let read = rows_read(rows, members, holding);
-        let values = values_read(rows, read, val);
-        let a = |i: int| holding(rows[i].row);
-        let b = |i: int| nothing(rows[i].row);
-        let both = |i: int| only(rows[i].row);
-        assert(read == members.filter(a));
-        assert(counted == members.filter(both));
-        lemma_some_left(members, a, b, both);
-        if exists|q: int| 0 <= q < read.len() && b(#[trigger] read[q]) {
-            let q = choose|q: int| 0 <= q < read.len() && b(#[trigger] read[q]);
-            assert(values[q] is Missing);
-        }
-        if exists|q: int| 0 <= q < values.len() && (#[trigger] values[q]) is Missing {
-            let q = choose|q: int| 0 <= q < values.len() && (#[trigger] values[q]) is Missing;
-            assert(b(read[q]));
-        }
+        lemma_nulls_counted(s, k, agg, found, x, rows, members, v);
+    }
+}
+
+/// The number of rows that an aggregate reads and that have no value says whether it reads a null.
+#[verifier::spinoff_prover]
+proof fn lemma_nulls_counted(
+    s: Hunted,
+    k: Knows,
+    agg: hunt::Agg,
+    found: Seq<Value>,
+    x: Part,
+    rows: Tuples,
+    members: Seq<int>,
+    v: Value,
+)
+    requires
+        are_rows(members, rows.len()),
+        v == Value::Int(
+            rows_read(rows, members, lacks(s, agg, found, x)).len() as int,
+        ),
+    ensures
+        tells_null(s, k, agg, found, x, rows, members, v),
+{
+    let when = agg.when@;
+    let val = reckoned(s, found, x);
+    let holding = met(s, when, found);
+    let nothing = |row: Record| val(row) is Missing;
+    let only = lacks(s, agg, found, x);
+    let counted = rows_read(rows, members, only);
+    lemma_read(s, k, when, found, rows, members, x);
+    let read = rows_read(rows, members, holding);
+    let values = values_read(rows, read, val);
+    let a = |i: int| holding(rows[i].row);
+    let b = |i: int| nothing(rows[i].row);
+    let both = |i: int| only(rows[i].row);
+    assert(read == members.filter(a));
+    assert(counted == members.filter(both));
+    lemma_some_left(members, a, b, both);
+    if exists|q: int| 0 <= q < read.len() && b(#[trigger] read[q]) {
+        let q = choose|q: int| 0 <= q < read.len() && b(#[trigger] read[q]);
+        assert(values[q] is Missing);
+    }
+    if exists|q: int| 0 <= q < values.len() && (#[trigger] values[q]) is Missing {
+        let q = choose|q: int| 0 <= q < values.len() && (#[trigger] values[q]) is Missing;
+        assert(b(read[q]));
     }
 }
 

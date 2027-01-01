@@ -1,0 +1,629 @@
+//! What a `top` comes to once its groups have a score: the rows in the order of the score, the first
+//! of them, and the place of each, which is what the meaning calls [`topped`].
+//!
+//! Only ghost code: a normal build has none of it.
+use opentide_s1ql::hunt::{Does, Stage, Top, Window};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Scope, Table as Tuples, is_order};
+use opentide_semantics::json as formal;
+use opentide_semantics::kept_columns::lemma_with;
+use opentide_semantics::keys::as_keys;
+use opentide_semantics::meaning::{World, table as gives_table};
+use opentide_semantics::module as means;
+use opentide_semantics::value::{
+    Record, Text, Value, holds as has_name, key, lemma_one_is_the_same_key, one, turned, value_at,
+    with,
+};
+use opentide_semantics::words::{Dir, Place};
+use vstd::prelude::*;
+
+use super::agg_numbers_told::lemma_cell_one;
+use super::flows::{
+    Hunting, Knows, after_knows, carries, commands, flow_of, found_at, hunted, lemma_then, made_at,
+    makes, orders, plain, rank_of, ways_of,
+};
+use super::meaning::groups::{
+    covered, every_group, is_key, is_partial, one_of_each, ranking, ranks_before, rows_of_ranking,
+    score_ways, scores, shown_key, together, top_is_box, top_names, top_row, topped,
+};
+use super::meaning::rows::{unusable, widened};
+use super::meaning::{Flow, Hunted, a_table, cell, is_box, keys_of, seen};
+use super::order_told::{firsts_as_they_are, takes_first, turned_so};
+use crate::form::{Agg, Aggregate, Frame, Order, Term, Value as _};
+use crate::made::nodes::{
+    aggregate_json, is_node, lemma_agg_plain, lemma_aggregate_says, lemma_order, lemma_order_key,
+    lemma_window_says, says_aggregate,
+};
+use crate::made::{dressed, each, lemma_dressed_plan, says_plan};
+use crate::told::groups::lemma_order_has;
+use crate::told::plans::{Names, ground, lemma_node};
+use crate::told::rows::{directions, is_sorted, lemma_stands_order, stands, within};
+use crate::told::windows::{lemma_numbered_on, numbered};
+use crate::told::{first_in, gives, worth};
+
+verus! {
+
+// ---- A table of groups with their scores
+/// The row of a group: its keys, its score, and nothing else that a query can name.
+pub open spec fn scored_row(
+    s: Hunted,
+    of: Top,
+    found: Seq<Value>,
+    wide: Flow,
+    partial: bool,
+    rep: int,
+    row: Record,
+) -> bool {
+    &&& forall|b: int|
+        0 <= b < of.by@.len() ==> value_at(row, (#[trigger] of.by@[b]).name@) == shown_key(
+            s,
+            found,
+            wide,
+            rep,
+            of.by@[b],
+        )
+    &&& scores(s, of, found, wide, partial, rep, value_at(row, of.score.column@))
+    &&& has_name(row, of.score.column@)
+    &&& forall|name: Text|
+        seen(name) && !is_key(of.by@, name) && name != of.score.column@ ==> #[trigger] value_at(
+            row,
+            name,
+        ) is Missing
+}
+
+/// Whether a table has such a row for each of some groups of `wide`.
+pub open spec fn has_scores(
+    s: Hunted,
+    windows: Seq<Window>,
+    of: Top,
+    found: Seq<Value>,
+    before: Flow,
+    wide: Flow,
+    reps: Seq<int>,
+    out: Tuples,
+) -> bool {
+    &&& widened(s, windows, found, before, wide)
+    &&& one_of_each(s, of.by@, found, wide, reps)
+    &&& !s.nolimit ==> reps.len() <= 100_000
+    &&& s.nolimit || reps.len() < 100_000 ==> every_group(s, of.by@, found, wide, reps)
+    &&& out.len() == reps.len()
+    &&& forall|j: int|
+        0 <= j < out.len() ==> scored_row(
+            s,
+            of,
+            found,
+            wide,
+            is_partial(s, of.by@, found, wide, reps),
+            reps[j],
+            (#[trigger] out[j]).row,
+        )
+}
+
+/// What a plan gives that has the groups of a `top`, each with its score.
+pub open spec fn scored(of: Hunting, windows: Seq<Window>, top: Top, k0: Knows) -> spec_fn(
+    World,
+    Seq<Value>,
+    Tuples,
+    Tuples,
+) -> bool {
+    |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+        exists|wide: Flow, reps: Seq<int>| #[trigger]
+            has_scores(
+                hunted(ground(w), of),
+                windows,
+                top,
+                found,
+                flow_of(hunted(ground(w), of), k0, rows),
+                wide,
+                reps,
+                out,
+            )
+}
+
+// ---- The place of each row
+/// Whether `out` is the rows of a table in an order that goes by what they stand by, each with its
+/// place in it.
+pub open spec fn ranks(s: Hunted, k: Knows, rows: Tuples, out: Tuples) -> bool {
+    exists|turn: Seq<int>| #[trigger]
+        turned_so(s, k, rows, turn) && out == Seq::new(
+            rows.len(),
+            |i: int| numbered(rows[turn[i]], "rank"@, i),
+        )
+}
+
+/// The same of what a plan gives.
+pub open spec fn ranked(of: Hunting, k: Knows) -> spec_fn(
+    World,
+    Seq<Value>,
+    Tuples,
+    Tuples,
+) -> bool {
+    |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+        ranks(hunted(ground(w), of), k, rows, out)
+}
+
+/// The `window` that gives them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ranked(
+    to: formal::Json,
+    bare: formal::Json,
+    mid: formal::Json,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    k: Knows,
+    order: Order,
+    rank: Aggregate,
+)
+    requires
+        dressed(to, bare),
+        is_node(
+            bare,
+            "window"@,
+            seq![
+                ("input"@, mid),
+                ("partition"@, each(Seq::<Term>::empty())),
+                ("order"@, order.formal()),
+                ("frame"@, Frame::All.formal()),
+                ("aggs"@, each(seq![rank])),
+            ],
+        ),
+        rank.formal() == aggregate_json("rank"@, Agg::RowNumber),
+        orders(order, names, of, k),
+    ensures
+        makes(to, mid, names, terms, ranked(of, k)),
+{
+    reveal(makes);
+    let does = ranked(of, k);
+    assert forall|w: World, p: means::Plan, at: Scope, found: Seq<Value>|
+        carries(w, names) && plain(at) && says_plan(to, p) && found_at(
+            w,
+            terms,
+            found,
+        ) implies #[trigger] made_at(w, p, at, mid, found, does) by {
+        reveal_strlit("node");
+        reveal_strlit("window");
+        reveal_strlit("input");
+        reveal_strlit("partition");
+        reveal_strlit("order");
+        reveal_strlit("frame");
+        reveal_strlit("aggs");
+        reveal_strlit("reset");
+        let s = hunted(ground(w), of);
+        lemma_dressed_plan(to, bare, p);
+        let aggs = seq![rank];
+        let members = seq![
+            ("input"@, mid),
+            ("partition"@, each(Seq::<Term>::empty())),
+            ("order"@, order.formal()),
+            ("frame"@, Frame::All.formal()),
+            ("aggs"@, each(aggs)),
+        ];
+        lemma_node(bare, "window"@, members);
+        assert(members[0].0 == "input"@ && members[1].0 == "partition"@ && members[2].0 == "order"@
+            && members[3].0 == "frame"@ && members[4].0 == "aggs"@);
+        assert(get(bare, "input"@) == Some(mid));
+        assert(get(bare, "partition"@) == Some(each(Seq::<Term>::empty())));
+        assert(get(bare, "order"@) == Some(order.formal()));
+        assert(get(bare, "aggs"@) == Some(each(aggs)));
+        assert(get(bare, "reset"@) is None);
+        lemma_window_says(bare, p);
+        if let means::Plan::Window {
+            input,
+            partition,
+            order: ordering,
+            frame: reach,
+            before,
+            after,
+            aggs: list,
+        } = p {
+            let here = at.part(0);
+            lemma_order(order, ordering);
+            let keys = ordering->Set_0;
+            assert(directions(w.env, keys) == ways_of(s, k));
+            let values = |row: Record| rank_of(s, k, row);
+            let good = |row: Record| true;
+            assert forall|there: Scope, i: int|
+                within(there, at) && good(there.row) && 0 <= i < keys.len() implies #[trigger] gives(
+                w,
+                keys[i].by,
+                there,
+                values(there.row)[i],
+            ) by {
+                lemma_order_key(order.0@[i], keys[i]);
+                assert(worth(w, order.0@[i].0, there, rank_of(s, k, there.row)[i]));
+            }
+            let said = each(aggs);
+            assert(said->List_0[0] == rank.formal());
+            assert(list.len() == 1 && says_aggregate(rank.formal(), list[0]));
+            lemma_rank_reads(rank.formal(), list[0]);
+            lemma_numbered_on(w, p, at, values, good);
+            if let Ok(rows) = gives_table(w, *input, here) {
+                let out = gives_table(w, p, at)->Ok_0;
+                let turn = choose|turn: Seq<int>| #[trigger]
+                    is_order(turn, rows.len()) && is_sorted(
+                        rows,
+                        turn,
+                        directions(w.env, keys),
+                        values,
+                    ) && out == Seq::new(
+                        rows.len(),
+                        |i: int| numbered(rows[turn[i]], list[0].name, i),
+                    );
+                assert(turned_so(s, k, rows, turn));
+                assert(out =~= Seq::new(rows.len(), |i: int| numbered(rows[turn[i]], "rank"@, i)));
+                assert(ranks(s, k, rows, out));
+            }
+            assert(says_plan(mid, *input) && plain(here) && gives_table(w, *input, here)
+                == gives_table(w, *input, here));
+        }
+    }
+}
+
+/// The number of a row is read as that, under its name.
+proof fn lemma_rank_reads(j: formal::Json, m: means::Aggregate)
+    requires
+        j == aggregate_json("rank"@, Agg::RowNumber),
+        says_aggregate(j, m),
+    ensures
+        m.name == "rank"@,
+        m.agg is RowNumber,
+{
+    reveal_strlit("name");
+    reveal_strlit("agg");
+    assert("name"@.len() == 4 && "agg"@.len() == 3);
+    lemma_aggregate_says(j, m);
+    let all = j->Object_0;
+    crate::made::lemma_there(all, 0);
+    crate::made::lemma_there(all, 1);
+    assert(all[0] == ("name"@, formal::Json::Str("rank"@)));
+    assert(all[1] == ("agg"@, formal::Json::Str("row_number"@)));
+    lemma_agg_plain(j, m.agg, "row_number"@);
+}
+
+// ---- The ranking
+/// The order of all the groups: those that stay in the order of their place, then the others.
+proof fn lemma_two_turns(one: Seq<int>, two: Seq<int>, all: nat, some: nat) -> (turn: Seq<int>)
+    requires
+        is_order(one, all),
+        is_order(two, some),
+        some <= all,
+    ensures
+        is_order(turn, all),
+        forall|i: int| 0 <= i < some ==> #[trigger] turn[i] == one[two[i]],
+        forall|i: int| some <= i < all ==> #[trigger] turn[i] == one[i],
+{
+    let at = |i: int|
+        if i < some {
+            two[i]
+        } else {
+            i
+        };
+    let turn = Seq::new(all, |i: int| one[at(i)]);
+    assert forall|i: int| 0 <= i < all implies 0 <= #[trigger] at(i) < all by {
+        if i < some {
+            assert(0 <= two[i] < some);
+        }
+    }
+    assert forall|i: int| 0 <= i < all implies 0 <= #[trigger] turn[i] < all by {
+        assert(0 <= at(i) < all);
+        assert(0 <= one[at(i)] < all);
+    }
+    assert forall|i: int, j: int| 0 <= i < j < all implies #[trigger] turn[i] != #[trigger] turn[j] by {
+        assert(0 <= at(i) < all && 0 <= at(j) < all);
+        assert(at(i) != at(j)) by {
+            if i < some {
+                assert(0 <= two[i] < some);
+            }
+            if j < some {
+                assert(0 <= two[j] < some);
+                assert(two[i] != two[j]);
+            }
+        }
+        if at(i) < at(j) {
+            assert(one[at(i)] != one[at(j)]);
+        } else {
+            assert(one[at(j)] != one[at(i)]);
+        }
+    }
+    turn
+}
+
+/// Some groups in another order are the same groups.
+proof fn lemma_groups_turned(
+    s: Hunted,
+    by: Seq<opentide_s1ql::hunt::Set>,
+    found: Seq<Value>,
+    wide: Flow,
+    reps: Seq<int>,
+    turn: Seq<int>,
+    turned_reps: Seq<int>,
+)
+    requires
+        one_of_each(s, by, found, wide, reps),
+        is_order(turn, reps.len()),
+        turned_reps == Seq::new(reps.len(), |j: int| reps[turn[j]]),
+    ensures
+        one_of_each(s, by, found, wide, turned_reps),
+        every_group(s, by, found, wide, turned_reps) == every_group(s, by, found, wide, reps),
+        is_partial(s, by, found, wide, turned_reps) == is_partial(s, by, found, wide, reps),
+{
+    assert forall|j: int| 0 <= j < turned_reps.len() implies 0 <= #[trigger] turned_reps[j]
+        < wide.rows.len() by {
+        assert(0 <= turn[j] < reps.len());
+        assert(0 <= reps[turn[j]] < wide.rows.len());
+    }
+    assert forall|j: int, k: int| 0 <= j < k < turned_reps.len() implies !together(
+        s,
+        by,
+        found,
+        wide,
+        #[trigger] turned_reps[j],
+        #[trigger] turned_reps[k],
+    ) by {
+        let (a, b) = (turn[j], turn[k]);
+        assert(0 <= a < reps.len() && 0 <= b < reps.len() && a != b);
+        if together(s, by, found, wide, reps[a], reps[b]) {
+            assert(together(s, by, found, wide, reps[b], reps[a]));
+            if a < b {
+                assert(!together(s, by, found, wide, reps[a], reps[b]));
+            } else {
+                assert(!together(s, by, found, wide, reps[b], reps[a]));
+            }
+        }
+    }
+    assert forall|i: int| #[trigger]
+        covered(s, by, found, wide, turned_reps, i) == covered(s, by, found, wide, reps, i) by {
+        if covered(s, by, found, wide, turned_reps, i) {
+            let j = choose|j: int|
+                0 <= j < turned_reps.len() && together(
+                    s,
+                    by,
+                    found,
+                    wide,
+                    i,
+                    #[trigger] turned_reps[j],
+                );
+            assert(0 <= turn[j] < reps.len());
+            assert(together(s, by, found, wide, i, reps[turn[j]]));
+        }
+        if covered(s, by, found, wide, reps, i) {
+            let j = choose|j: int|
+                0 <= j < reps.len() && together(s, by, found, wide, i, #[trigger] reps[j]);
+            lemma_order_has(turn, reps.len(), j);
+            let x = choose|x: int| 0 <= x < turn.len() && turn[x] == j;
+            assert(turned_reps[x] == reps[j]);
+        }
+    }
+    if every_group(s, by, found, wide, turned_reps) {
+        assert forall|i: int| 0 <= i < wide.rows.len() implies #[trigger] covered(
+            s,
+            by,
+            found,
+            wide,
+            reps,
+            i,
+        ) by {
+            assert(covered(s, by, found, wide, turned_reps, i));
+        }
+    }
+    if every_group(s, by, found, wide, reps) {
+        assert forall|i: int| 0 <= i < wide.rows.len() implies #[trigger] covered(
+            s,
+            by,
+            found,
+            wide,
+            turned_reps,
+            i,
+        ) by {
+            assert(covered(s, by, found, wide, reps, i));
+        }
+    }
+}
+
+/// What is known of the table of a `top`.
+pub open spec fn top_knows(of: Top) -> Knows {
+    after_knows(arbitrary(), Does::Top(of))
+}
+
+/// A row that stands no later than another does not score less.
+proof fn lemma_no_later(s: Hunted, of: Top, a: Record, b: Record)
+    requires
+        has_name(a, of.score.column@),
+        has_name(b, of.score.column@),
+        !(stands(
+            ways_of(s, top_knows(of)),
+            as_keys(rank_of(s, top_knows(of), a)),
+            as_keys(rank_of(s, top_knows(of), b)),
+            1,
+        ) is After),
+    ensures
+        !ranks_before(s, value_at(b, of.score.column@), value_at(a, of.score.column@)),
+{
+    let column = of.score.column@;
+    let k = top_knows(of);
+    let (x, y) = (value_at(a, column), value_at(b, column));
+    assert(ways_of(s, k) =~= score_ways(s));
+    assert forall|row: Record| has_name(row, column) implies #[trigger] as_keys(
+        rank_of(s, k, row),
+    ) =~= keys_of(seq![value_at(row, column)]) by {
+        lemma_cell_one(row, column);
+        lemma_one_is_the_same_key(cell(row, column));
+        lemma_one_is_the_same_key(value_at(row, column));
+        opentide_semantics::value::lemma_one_is_settled(cell(row, column));
+    }
+    let (p, q) = (keys_of(seq![x]), keys_of(seq![y]));
+    assert(as_keys(rank_of(s, k, a)) == p && as_keys(rank_of(s, k, b)) == q);
+    lemma_stands_order(score_ways(s), p, q, q);
+}
+
+/// The first rows by the score, each with its place among them, are a `top`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_topped(
+    s: Hunted,
+    windows: Seq<Window>,
+    of: Top,
+    found: Seq<Value>,
+    before: Flow,
+    wide: Flow,
+    reps: Seq<int>,
+    all: Tuples,
+    some: Tuples,
+    out: Tuples,
+)
+    requires
+        has_scores(s, windows, of, found, before, wide, reps, all),
+        takes_first(s, top_knows(of), all, of.n as nat, some),
+        ranks(s, top_knows(of), some, out),
+        !top_is_box(of),
+    ensures
+        topped(s, of, found, wide, flow_of(s, top_knows(of), out)),
+{
+    let k = top_knows(of);
+    let column = of.score.column@;
+    let one_turn = choose|turn: Seq<int>| #[trigger]
+        turned_so(s, k, all, turn) && some == first_in(all, turn, of.n as nat);
+    let two_turn = choose|turn: Seq<int>| #[trigger]
+        turned_so(s, k, some, turn) && out == Seq::new(
+            some.len(),
+            |i: int| numbered(some[turn[i]], "rank"@, i),
+        );
+    let (many, few) = (all.len(), some.len());
+    let turn = lemma_two_turns(one_turn, two_turn, many, few);
+    let order = Seq::new(many, |j: int| reps[turn[j]]);
+    let score_of = Seq::new(many, |j: int| value_at(all[turn[j]].row, column));
+    let which = Seq::new(few, |i: int| i);
+    lemma_groups_turned(s, of.by@, found, wide, reps, turn, order);
+    let partial = is_partial(s, of.by@, found, wide, reps);
+    assert forall|j: int| 0 <= j < order.len() implies scores(
+        s,
+        of,
+        found,
+        wide,
+        partial,
+        order[j],
+        #[trigger] score_of[j],
+    ) by {
+        assert(0 <= turn[j] < many);
+        assert(scored_row(s, of, found, wide, partial, reps[turn[j]], all[turn[j]].row));
+    }
+    assert(ways_of(s, k).len() == 1);
+    assert forall|j: int, l: int| 0 <= j < l < order.len() implies !ranks_before(
+        s,
+        #[trigger] score_of[l],
+        #[trigger] score_of[j],
+    ) by {
+        let (a, b) = (all[turn[j]].row, all[turn[l]].row);
+        assert(0 <= turn[j] < many && 0 <= turn[l] < many);
+        assert(scored_row(s, of, found, wide, partial, reps[turn[j]], all[turn[j]].row));
+        assert(scored_row(s, of, found, wide, partial, reps[turn[l]], all[turn[l]].row));
+        if l < few {
+            let (x, y) = (two_turn[j], two_turn[l]);
+            assert(0 <= x < few && 0 <= y < few);
+            assert(some[x] == all[one_turn[x]] && some[y] == all[one_turn[y]]);
+        } else if j < few {
+            let x = two_turn[j];
+            assert(0 <= x < few);
+            assert(one_turn[x] == turn[j] && one_turn[l] == turn[l]);
+        } else {
+            assert(one_turn[j] == turn[j] && one_turn[l] == turn[l]);
+        }
+        lemma_no_later(s, of, a, b);
+    }
+    assert(ranking(s, of, found, wide, order, score_of));
+    let after = flow_of(s, k, out);
+    let names = top_names(of);
+    assert(names[names.len() - 1] == "rank"@ && names[names.len() - 2] == column);
+    assert forall|i: int| 0 <= i < after.rows.len() implies top_row(
+        s,
+        of,
+        found,
+        wide,
+        which[i],
+        order[which[i]],
+        score_of[which[i]],
+        #[trigger] after.rows[i],
+    ) by {
+        let x = two_turn[i];
+        assert(0 <= x < few);
+        let row = some[x].row;
+        assert(some[x] == all[one_turn[x]] && turn[i] == one_turn[x]);
+        assert(0 <= turn[i] < many);
+        assert(scored_row(s, of, found, wide, partial, reps[turn[i]], all[turn[i]].row));
+        let full = with(row, "rank"@, Value::Int(i + 1));
+        assert(after.rows[i].cols == full);
+        assert forall|name: Text| #[trigger]
+            value_at(full, name) == if name == "rank"@ {
+                Value::Int(i + 1)
+            } else {
+                value_at(row, name)
+            } by {
+            lemma_with(row, "rank"@, Value::Int(i + 1), name);
+        }
+        lemma_with(row, "rank"@, Value::Int(i + 1), column);
+        assert(names[names.len() - 2] != names[names.len() - 1]);
+        assert forall|b: int| 0 <= b < of.by@.len() implies (#[trigger] of.by@[b]).name@
+            != "rank"@ by {
+            assert(names[b] == of.by@[b].name@);
+            assert(names[b] != names[names.len() - 1]);
+        }
+        lemma_cell_one(full, column);
+        assert(rank_of(s, k, full) =~= seq![one(value_at(row, column))]);
+        assert(after.rows[i].rank == seq![one(score_of[i])]);
+    }
+    assert(rows_of_ranking(s, of, found, wide, order, score_of, which, after.rows));
+    assert(after.ways =~= score_ways(s));
+}
+
+/// The plan of a `top`, from that of its groups.
+pub proof fn lemma_top_makes(
+    to: formal::Json,
+    kept: formal::Json,
+    groups: formal::Json,
+    from: formal::Json,
+    names: Names,
+    of: Hunting,
+    terms: Seq<Term>,
+    stage: Stage,
+    top: Top,
+    k0: Knows,
+    k: Knows,
+)
+    requires
+        makes(groups, from, names, terms, scored(of, stage.windows@, top, k0)),
+        makes(kept, groups, names, terms, firsts_as_they_are(of, top_knows(top), top.n as nat)),
+        makes(to, kept, names, terms, ranked(of, top_knows(top))),
+        stage.does == Does::Top(top),
+        !top_is_box(top),
+    ensures
+        makes(to, from, names, terms, commands(of, stage, k0, after_knows(k, Does::Top(top)))),
+{
+    let first = scored(of, stage.windows@, top, k0);
+    let then = firsts_as_they_are(of, top_knows(top), top.n as nat);
+    let last = ranked(of, top_knows(top));
+    let few = |w: World, found: Seq<Value>, rows: Tuples, out: Tuples|
+        exists|all: Tuples| #[trigger] first(w, found, rows, all) && then(w, found, all, out);
+    let does = commands(of, stage, k0, after_knows(k, Does::Top(top)));
+    assert(after_knows(k, Does::Top(top)) == top_knows(top));
+    lemma_then(kept, groups, from, names, terms, first, then, few);
+    assert forall|w: World, found: Seq<Value>, rows: Tuples, some: Tuples, out: Tuples|
+        carries(w, names) && #[trigger] few(w, found, rows, some) && #[trigger] last(
+            w,
+            found,
+            some,
+            out,
+        ) implies does(w, found, rows, out) by {
+        let s = hunted(ground(w), of);
+        let all = choose|all: Tuples| #[trigger]
+            first(w, found, rows, all) && then(w, found, all, some);
+        let before = flow_of(s, k0, rows);
+        let (wide, reps) = choose|wide: Flow, reps: Seq<int>| #[trigger]
+            has_scores(s, stage.windows@, top, found, before, wide, reps, all);
+        lemma_topped(s, stage.windows@, top, found, before, wide, reps, all, some, out);
+        assert(a_table(wide));
+        assert(!is_box(stage, before));
+    }
+    lemma_then(to, kept, from, names, terms, few, last, does);
+}
+
+} // verus!

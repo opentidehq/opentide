@@ -875,12 +875,13 @@ pub proof fn lemma_drafted_sure(
             lemma_passes_on(w, set, seq![m], name);
             assert forall|rows: Tuples, members: Seq<int>, v: Value|
                 all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, m, rows, members, v) implies !(
-            v is Str) by {
+            one(v) is Str) by {
                 assert(number_says(w, s, k, found, agg, x, rows, members, v));
                 reveal(number_says);
             }
         }
     }
+    super::agg_numbers_told::lemma_draft_exact(aggs[0].formal(), name, draft, conditions);
     lemma_drafted_one(names, of, terms, k, agg, n, set, aggs, term, name);
 }
 
@@ -1006,6 +1007,7 @@ pub proof fn lemma_drafted_unsure(
     assert(agg.gives is Count ==> false) by {
         reveal(draws);
     }
+    super::agg_numbers_told::lemma_draft_exact(aggs[0].formal(), name, draft, conditions);
     assert forall|w: World, found: Seq<Value>, ms: Seq<means::Aggregate>|
         #![trigger found_at(w, terms, found), aggs_say(aggs, ms)]
         carries(w, names) && found_at(w, terms, found) && aggs_say(aggs, ms) implies {
@@ -1018,7 +1020,7 @@ pub proof fn lemma_drafted_unsure(
             &&& passes_on(w, set, ms, Some(term), name)
             &&& forall|rows: Tuples, members: Seq<int>, v: Value|
                 all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) ==> !(
-                v is Str)
+                one(v) is Str)
         }
     } by {
         let s = hunted(ground(w), of);
@@ -1114,7 +1116,7 @@ pub proof fn lemma_drafted_unsure(
             }
             assert forall|rows: Tuples, members: Seq<int>, v: Value|
                 all_set(w, set, rows) && are_rows(members, rows.len()) && #[trigger] gave(w, ms[0], rows, members, v) implies !(
-            v is Str) by {
+            one(v) is Str) by {
                 assert(number_says(w, s, k, found, agg, x, rows, members, v));
                 reveal(number_says);
             }
@@ -1370,6 +1372,12 @@ pub(in crate::s1ql) proof fn lemma_pushes_rows(
             w, names, of, terms, k, found, agg, conditions, tail[0].formal(), m,
         );
     }
+    super::agg_numbers_told::lemma_draft_exact(
+        tail[0].formal(),
+        agg.column@,
+        Agg::Rows,
+        conditions,
+    );
     lemma_drafted_one(names, of, terms, k, agg, n, Seq::empty(), tail, None, agg.column@);
 }
 
