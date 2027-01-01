@@ -913,50 +913,93 @@ pub(in crate::kql) proof fn lemma_none(parts: Seq<Piece>, s: Text)
 {
     if has_match(s, parts, false) {
         let (pre, of) = choose|p: Text, o: Seq<Text>| #[trigger] is_match(s, parts, false, p, o);
-        let closed = is_closed(parts);
-        let all = pre + of.flatten();
-        assert(of.take(0) =~= Seq::empty());
-        assert(of.take(0).flatten() =~= Seq::empty());
-        assert(starts_at(pre, of, 0) == pre.len());
-        if is_sought(parts) {
-            let tail = lemma_rest_to_bits(parts, s, pre, of, 0);
-            assert(pre =~= s.subrange(0, pre.len() as int)) by {
-                assert(pre =~= all.take(pre.len() as int));
-            }
-            lemma_cons(Bit::Any, bits_from(parts, 0), closed, s, 0, pre, tail);
-            assert(reaches(scan_bits(parts), closed, s, 0, seq![pre] + tail));
-        } else if pre.len() == 0 {
-            let tail = lemma_rest_to_bits(parts, s, pre, of, 0);
-            assert(reaches(scan_bits(parts), closed, s, 0, tail));
+        let r = if is_sought(parts) || pre.len() == 0 {
+            lemma_match_at_start(parts, s, pre, of)
         } else {
-            // What stands before the match is the first piece's, which is no typed column.
-            assert(!is_scanned(parts, 0, false));
-            assert(!is_typed(parts, 0));
-            let tail = lemma_rest_to_bits(parts, s, pre, of, 1);
-            let joined = pre + of[0];
-            assert(of.take(1) =~= seq![of[0]]);
-            lemma_one_text(of[0]);
-            assert(starts_at(pre, of, 1) == joined.len());
-            assert(of =~= seq![of[0]] + of.skip(1));
-            lemma_joins(seq![of[0]], of.skip(1));
-            assert(all =~= joined + of.skip(1).flatten());
-            assert(joined =~= all.take(joined.len() as int));
-            assert(joined =~= s.subrange(0, joined.len() as int));
-            assert(!(parts[0] is Text));
-            assert(allowed_there(parts, 0, of[0]));
-            assert(allowed_there(parts, 0, joined)) by {
-                if has_no_space_character(of[0]) {
-                    let k = choose|k: int| 0 <= k < of[0].len() && #[trigger] of[0][k] != ' ';
-                    assert(joined[pre.len() + k] == of[0][k]);
-                }
-                if ends_in_no_space_character(of[0]) {
-                    assert(joined.last() == of[0].last());
-                }
-            }
-            assert(taken_there(parts, 0, s, 0, joined));
-            let head = lemma_piece_to_bits(parts, 0, closed, s, 0, joined, tail);
-            assert(reaches(scan_bits(parts), closed, s, 0, head + tail));
+            lemma_match_within(parts, s, pre, of)
+        };
+        assert(reaches(scan_bits(parts), is_closed(parts), s, 0, r));
+    }
+}
+
+/// A match with nothing before it that the first piece takes is one that the bits reach.
+proof fn lemma_match_at_start(parts: Seq<Piece>, s: Text, pre: Text, of: Seq<Text>) -> (r: Seq<
+    Text,
+>)
+    requires
+        parts.len() > 0,
+        all_scannable(parts),
+        is_match(s, parts, false, pre, of),
+        is_sought(parts) || pre.len() == 0,
+    ensures
+        reaches(scan_bits(parts), is_closed(parts), s, 0, r),
+{
+    let closed = is_closed(parts);
+    let all = pre + of.flatten();
+    assert(of.take(0) =~= Seq::empty());
+    assert(of.take(0).flatten() =~= Seq::empty());
+    assert(starts_at(pre, of, 0) == pre.len());
+    let tail = lemma_rest_to_bits(parts, s, pre, of, 0);
+    if is_sought(parts) {
+        assert(pre =~= s.subrange(0, pre.len() as int)) by {
+            assert(pre =~= all.take(pre.len() as int));
         }
+        lemma_cons(Bit::Any, bits_from(parts, 0), closed, s, 0, pre, tail);
+        seq![pre] + tail
+    } else {
+        tail
+    }
+}
+
+/// What stands before the match is the first piece's, which is no typed column.
+proof fn lemma_match_within(parts: Seq<Piece>, s: Text, pre: Text, of: Seq<Text>) -> (r: Seq<Text>)
+    requires
+        parts.len() > 0,
+        all_scannable(parts),
+        is_match(s, parts, false, pre, of),
+        !is_sought(parts),
+        pre.len() > 0,
+    ensures
+        reaches(scan_bits(parts), is_closed(parts), s, 0, r),
+{
+    let all = pre + of.flatten();
+    assert(!is_scanned(parts, 0, false));
+    assert(!is_typed(parts, 0));
+    let tail = lemma_rest_to_bits(parts, s, pre, of, 1);
+    let joined = pre + of[0];
+    assert(of.take(1) =~= seq![of[0]]);
+    lemma_one_text(of[0]);
+    assert(starts_at(pre, of, 1) == joined.len());
+    assert(of =~= seq![of[0]] + of.skip(1));
+    lemma_joins(seq![of[0]], of.skip(1));
+    assert(all =~= joined + of.skip(1).flatten());
+    assert(joined =~= all.take(joined.len() as int));
+    assert(joined =~= s.subrange(0, joined.len() as int));
+    assert(!(parts[0] is Text));
+    assert(allowed_there(parts, 0, of[0]));
+    lemma_allowed_longer(parts, pre, of[0]);
+    assert(taken_there(parts, 0, s, 0, joined));
+    let head = lemma_piece_to_bits(parts, 0, is_closed(parts), s, 0, joined, tail);
+    head + tail
+}
+
+/// What the first piece may take it may take with more before it.
+proof fn lemma_allowed_longer(parts: Seq<Piece>, pre: Text, of: Text)
+    requires
+        parts.len() > 0,
+        !(parts[0] is Text),
+        !is_typed(parts, 0),
+        allowed_there(parts, 0, of),
+    ensures
+        allowed_there(parts, 0, pre + of),
+{
+    let joined = pre + of;
+    if has_no_space_character(of) {
+        let k = choose|k: int| 0 <= k < of.len() && #[trigger] of[k] != ' ';
+        assert(joined[pre.len() + k] == of[k]);
+    }
+    if ends_in_no_space_character(of) {
+        assert(joined.last() == of.last());
     }
 }
 
