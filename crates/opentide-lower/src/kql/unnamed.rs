@@ -4,16 +4,16 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::env::{Fate, Stop};
-use opentide_semantics::value::{Record, Text, Value, column};
+use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
-use super::meaning::values::{self, Rowed};
+use super::meaning::texts;
+use super::meaning::values::{self, Rowed, row_for};
 use crate::told::exact::May;
-use crate::told::outcomes::Comes;
+use crate::told::outcomes::{Comes, just};
 use super::meaning::{
     Asked, adds_whole, argument_type, argument_types, call_type, calls, chain, chain_type, constant, constant_argument, declared, found,
-    guessed, is_test, kept_as, long_sum, outside, overflows, own_function, plain, read, shaped,
+    guessed, is_test, kept_as, outside, own_function, plain, read, shaped,
     test, tests, type_of, unsure, unsure_after, value, written_here,
 };
 use super::tree::{Argument, Call, Expr, Function, Of, Primary, Says, Set, Sign, Stands};
@@ -29,8 +29,8 @@ pub(in crate::kql) open spec fn writes(e: Expr, n: vstd::set::Set<Text>) -> bool
 {
     match e.says {
         Says::Name(m) => n.contains(m.text@),
-        Says::All(of) | Says::Any(of) => forall|i: int|
-            0 <= i < of@.len() ==> writes(#[trigger] of@[i], n),
+        Says::All(of) => forall|i: int| 0 <= i < of@.len() ==> writes(#[trigger] of@[i], n),
+        Says::Any(of) => forall|i: int| 0 <= i < of@.len() ==> writes(#[trigger] of@[i], n),
         Says::Not(c) => writes_args(c, n),
         Says::Compare(_, l, r) => writes(*l, n) && writes(*r, n),
         Says::Among(_, l, set) => writes(*l, n) && match set {
@@ -377,6 +377,527 @@ proof fn lemma_unsure_after(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::S
         },
         _ => {},
     }
+}
+
+// ------------------------------------------------------------------ what asks of no row
+/// Whether two askings have the same environment, profile and time.
+pub(in crate::kql) open spec fn same_world(a: Asked, b: Asked) -> bool {
+    &&& a.env == b.env
+    &&& a.own == b.own
+    &&& a.rows == b.rows
+    &&& a.now == b.now
+    &&& told_alike(a, b)
+}
+
+proof fn lemma_by_box(a: Asked, b: Asked, name: Text, args: Seq<Comes>)
+    requires
+        same_world(a, b),
+    ensures
+        values::by_box(a, name, args) == values::by_box(b, name, args),
+{
+    assert(values::by_box(a, name, args) =~= values::by_box(b, name, args));
+}
+
+proof fn lemma_by_row(a: Asked, b: Asked, kind: Text, name: Text, args: Seq<Comes>)
+    requires
+        same_world(a, b),
+    ensures
+        values::by_row(a, kind, name, args) == values::by_row(b, kind, name, args),
+{
+    lemma_by_box(a, b, name, args);
+    if let Some(row) = row_for(a.rows, kind, name, args.len()) {
+        assert(values::expressed(a, row, args) == values::expressed(b, row, args));
+    }
+}
+
+proof fn lemma_converted(a: Asked, b: Asked, v: Comes, from: Type, to: Type)
+    requires
+        same_world(a, b),
+    ensures
+        values::converted(a, v, from, to) == values::converted(b, v, from, to),
+{
+    let name = values::type_name(from) + "::"@ + values::type_name(to);
+    let long = values::type_name(Type::Long) + "::"@ + values::type_name(to);
+    lemma_by_box(a, b, name, seq![v]);
+    lemma_by_box(a, b, "tostring"@, seq![v]);
+    lemma_by_row(a, b, "conversion"@, name, seq![v]);
+    lemma_by_row(a, b, "conversion"@, long, seq![v]);
+}
+
+proof fn lemma_compared(a: Asked, b: Asked, op: Text, x: Comes, tx: Type, y: Comes, ty: Type)
+    requires
+        same_world(a, b),
+    ensures
+        values::compared(a, op, x, tx, y, ty) == values::compared(b, op, x, tx, y, ty),
+{
+    let ha = |u: Value, w: Value| values::related(a, op, one(u), one(w));
+    let hb = |u: Value, w: Value| values::related(b, op, one(u), one(w));
+    assert forall|u: Value, w: Value| #[trigger] ha(u, w) == hb(u, w) by {
+        assert(values::related(a, op, one(u), one(w)) =~= values::related(b, op, one(u), one(w)));
+    }
+    assert(ha =~= hb);
+    lemma_converted(a, b, x, tx, values::met(ty));
+    lemma_converted(a, b, y, ty, values::met(tx));
+    lemma_converted(a, b, x, Type::Bool, Type::Long);
+    lemma_converted(a, b, y, Type::Bool, Type::Long);
+    lemma_converted(a, b, y, ty, tx);
+    lemma_converted(a, b, x, tx, ty);
+    lemma_converted(a, b, y, ty, Type::Long);
+    lemma_by_box(a, b, op, seq![x, y]);
+    assert(values::brought(a, values::equality(op), x, tx, y, ty) == values::brought(
+        b,
+        values::equality(op),
+        x,
+        tx,
+        y,
+        ty,
+    ));
+    assert(values::compared(a, op, x, tx, y, ty) =~= values::compared(b, op, x, tx, y, ty));
+}
+
+proof fn lemma_compared_sides(
+    a: Asked,
+    b: Asked,
+    op: Text,
+    x: Comes,
+    tx: Type,
+    cx: Option<Value>,
+    y: Comes,
+    ty: Type,
+    cy: Option<Value>,
+)
+    requires
+        same_world(a, b),
+    ensures
+        values::compared_sides(a, op, x, tx, cx, y, ty, cy) == values::compared_sides(
+            b,
+            op,
+            x,
+            tx,
+            cx,
+            y,
+            ty,
+            cy,
+        ),
+{
+    assert forall|p: Comes, tp: Type, r: Comes, tr: Type| #[trigger]
+        values::compared(a, op, p, tp, r, tr) == values::compared(b, op, p, tp, r, tr) by {
+        lemma_compared(a, b, op, p, tp, r, tr);
+    }
+    assert(values::compared_sides(a, op, x, tx, cx, y, ty, cy) =~= values::compared_sides(
+        b,
+        op,
+        x,
+        tx,
+        cx,
+        y,
+        ty,
+        cy,
+    ));
+}
+
+proof fn lemma_sum(
+    a: Asked,
+    b: Asked,
+    sign: Sign,
+    x: Comes,
+    tx: Type,
+    y: Comes,
+    ty: Type,
+    divisor: Option<Value>,
+)
+    requires
+        same_world(a, b),
+    ensures
+        values::sum(a, sign, x, tx, y, ty, divisor) == values::sum(b, sign, x, tx, y, ty, divisor),
+{
+    assert forall|v: Comes, from: Type, to: Type| #[trigger]
+        values::converted(a, v, from, to) == values::converted(b, v, from, to) by {
+        lemma_converted(a, b, v, from, to);
+    }
+    assert forall|kind: Text, name: Text, args: Seq<Comes>| #[trigger]
+        values::by_row(a, kind, name, args) == values::by_row(b, kind, name, args) by {
+        lemma_by_row(a, b, kind, name, args);
+    }
+    lemma_by_box(a, b, values::sign_name(sign), seq![x, y]);
+    assert(values::by_types(a, sign, x, tx, y, ty, divisor) == values::by_types(
+        b,
+        sign,
+        x,
+        tx,
+        y,
+        ty,
+        divisor,
+    ));
+}
+
+// ------------------------------------------------------------------ values
+/// The expressions whose values are said here: no set (`in`), no call, no
+/// operator on texts.
+/// Nor a chain of `+` and `-` alone, whose sum past 64 bits ([`long_sum`]) is not shown to be
+/// the same.
+pub(in crate::kql) open spec fn valued(e: Expr) -> bool
+    decreases e,
+{
+    match e.says {
+        Says::All(of) => forall|i: int| 0 <= i < of@.len() ==> valued(#[trigger] of@[i]),
+        Says::Any(of) => forall|i: int| 0 <= i < of@.len() ==> valued(#[trigger] of@[i]),
+        Says::Not(c) => c.args@.len() == 1 ==> match c.args@[0] {
+            Argument::Of(of) => valued(of),
+            _ => true,
+        },
+        Says::Compare(op, l, r) => !(l.says is Star) && !(r.says is Star) && op@ != "matches regex"@
+            && texts::text_operator(op@) is None && valued(*l) && valued(*r),
+        Says::Among(..) | Says::Call(_) => false,
+        Says::Between(_, of, low, high) => valued(*of) && valued(*low) && valued(*high),
+        Says::Chain(first, rest) => !adds_whole(e) && valued(*first) && forall|i: int|
+            0 <= i < rest@.len() ==> valued((#[trigger] rest@[i]).1),
+        Says::Minus(a) => valued(*a),
+        Says::Plus(a) => valued(*a),
+        Says::Member(a, _) => valued(*a),
+        Says::Index(a, at) => valued(*a) && valued(*at),
+        _ => true,
+    }
+}
+
+proof fn lemma_read(a: Asked, b: Asked, name: Text, ty: Type)
+    requires
+        column(Value::Map(a.row), kept_as(a.stored, name)) == column(
+            Value::Map(b.row),
+            kept_as(b.stored, name),
+        ),
+    ensures
+        read(a, name, ty) == read(b, name, ty),
+{
+    assert(read(a, name, ty) =~= read(b, name, ty));
+}
+
+pub(in crate::kql) proof fn lemma_value(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+    ensures
+        value(a, e) == value(b, e),
+    decreases e, 2nat, 0nat,
+{
+    if is_test(e) {
+        lemma_shaped(a, b, e, n);
+    } else {
+        lemma_plain(a, b, e, n);
+    }
+    assert(value(a, e) =~= value(b, e));
+}
+
+pub(in crate::kql) proof fn lemma_test(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+    ensures
+        test(a, e) == test(b, e),
+    decreases e, 2nat, 0nat,
+{
+    if is_test(e) {
+        lemma_shaped(a, b, e, n);
+    } else {
+        lemma_plain(a, b, e, n);
+        lemma_type(a, b, e, n);
+        lemma_converted(a, b, plain(a, e), type_of(a, e), Type::Bool);
+    }
+    assert(test(a, e) =~= test(b, e));
+}
+
+proof fn lemma_connected(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is All,
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 0nat, 7nat,
+{
+    reveal_with_fuel(writes, 2);
+    reveal_with_fuel(valued, 2);
+    assert(writes(e, n));
+    assert(valued(e));
+    if let Says::All(of) = e.says {
+        let x = tests(a, e);
+        let y = tests(b, e);
+        assert(x.len() == y.len());
+        assert forall|i: int| 0 <= i < x.len() implies #[trigger] x[i] == y[i] by {
+            assert(writes(of@[i], n));
+            assert(valued(of@[i]));
+            lemma_test(a, b, of@[i], n);
+        }
+        assert(x =~= y);
+    }
+    assert(shaped(a, e) =~= shaped(b, e));
+}
+
+proof fn lemma_alternatives(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is Any,
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 0nat, 7nat,
+{
+    reveal_with_fuel(writes, 2);
+    reveal_with_fuel(valued, 2);
+    assert(writes(e, n));
+    assert(valued(e));
+    if let Says::Any(of) = e.says {
+        let x = tests(a, e);
+        let y = tests(b, e);
+        assert(x.len() == y.len());
+        assert forall|i: int| 0 <= i < x.len() implies #[trigger] x[i] == y[i] by {
+            assert(writes(of@[i], n));
+            assert(valued(of@[i]));
+            lemma_test(a, b, of@[i], n);
+        }
+        assert(x =~= y);
+    }
+    assert(shaped(a, e) =~= shaped(b, e));
+}
+
+proof fn lemma_negation(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is Not,
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 0nat, 7nat,
+{
+    if let Says::Not(c) = e.says {
+        if c.args@.len() == 1 {
+            match c.args@[0] {
+                Argument::Of(of) => {
+                    reveal_with_fuel(writes_args, 2);
+                    assert(writes_args(c, n));
+                    assert(match c.args@[0] {
+                        Argument::Of(v) => writes(v, n),
+                        _ => true,
+                    });
+                    lemma_test(a, b, of, n);
+                },
+                _ => {},
+            }
+        }
+    }
+    assert(shaped(a, e) =~= shaped(b, e));
+}
+
+proof fn lemma_comparison(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is Compare,
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 0nat, 7nat,
+{
+    if let Says::Compare(op, l, r) = e.says {
+        lemma_value(a, b, *l, n);
+        lemma_value(a, b, *r, n);
+        lemma_type(a, b, *l, n);
+        lemma_type(a, b, *r, n);
+        lemma_constant(a, b, *l, n);
+        lemma_constant(a, b, *r, n);
+        lemma_unsure(a, b, *l, n);
+        lemma_compared_sides(
+            a,
+            b,
+            op@,
+            value(a, *l),
+            type_of(a, *l),
+            constant(a, *l),
+            value(a, *r),
+            type_of(a, *r),
+            constant(a, *r),
+        );
+        lemma_compared(a, b, op@, value(a, *l), Type::Unknown, value(a, *r), type_of(a, *r));
+    }
+    assert(shaped(a, e) =~= shaped(b, e));
+}
+
+proof fn lemma_range(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+        e.says is Between,
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 0nat, 7nat,
+{
+    if let Says::Between(_, of, low, high) = e.says {
+        lemma_value(a, b, *of, n);
+        lemma_value(a, b, *low, n);
+        lemma_value(a, b, *high, n);
+        lemma_type(a, b, *of, n);
+        lemma_type(a, b, *low, n);
+        lemma_type(a, b, *high, n);
+        lemma_constant(a, b, *of, n);
+        lemma_constant(a, b, *low, n);
+        lemma_constant(a, b, *high, n);
+        let (x, tx, cx) = (value(a, *of), type_of(a, *of), constant(a, *of));
+        let (lo, tlo) = (value(a, *low), type_of(a, *low));
+        lemma_sum(a, b, Sign::Plus, lo, tlo, value(a, *high), Type::Span, None);
+        lemma_compared_sides(a, b, ">="@, x, tx, cx, lo, tlo, constant(a, *low));
+        let hi = values::sum(a, Sign::Plus, lo, tlo, value(a, *high), Type::Span, None);
+        lemma_compared_sides(a, b, "<="@, x, tx, cx, hi, Type::Time, None);
+        lemma_compared_sides(
+            a,
+            b,
+            "<="@,
+            x,
+            tx,
+            cx,
+            value(a, *high),
+            type_of(a, *high),
+            constant(a, *high),
+        );
+    }
+    assert(shaped(a, e) =~= shaped(b, e));
+}
+
+proof fn lemma_shaped(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        is_test(e),
+        like_for(a, b, n),
+    ensures
+        shaped(a, e) == shaped(b, e),
+    decreases e, 1nat, 0nat,
+{
+    match e.says {
+        Says::All(_) => lemma_connected(a, b, e, n),
+        Says::Any(_) => lemma_alternatives(a, b, e, n),
+        Says::Not(_) => lemma_negation(a, b, e, n),
+        Says::Compare(..) => lemma_comparison(a, b, e, n),
+        Says::Between(..) => lemma_range(a, b, e, n),
+        _ => {},
+    }
+}
+
+proof fn lemma_plain(a: Asked, b: Asked, e: Expr, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        !is_test(e),
+        like_for(a, b, n),
+    ensures
+        plain(a, e) == plain(b, e),
+    decreases e, 1nat, 0nat,
+{
+    lemma_outside(a, b, n);
+    match e.says {
+        Says::Chain(first, rest) => {
+            lemma_chain(a, b, e, rest@.len(), n);
+        },
+        Says::Minus(x) => {
+            lemma_value(a, b, *x, n);
+            lemma_type(a, b, *x, n);
+        },
+        Says::Plus(x) => lemma_value(a, b, *x, n),
+        Says::Member(x, _) => {
+            lemma_value(a, b, *x, n);
+            lemma_type(a, b, *x, n);
+            lemma_written_here(a, b, *x, n);
+        },
+        Says::Side(left, name) => if a.sides.dom().contains(left) {
+            let side = a.sides[left];
+            let at_a = Asked {
+                row: side.row,
+                columns: side.columns,
+                open: side.open,
+                stored: side.stored,
+                ..a
+            };
+            let at_b = Asked {
+                row: side.row,
+                columns: side.columns,
+                open: side.open,
+                stored: side.stored,
+                ..b
+            };
+            lemma_read(at_a, at_b, name@, Type::Unknown);
+            if let Some(ty) = found(side.columns, name@) {
+                lemma_read(at_a, at_b, name@, ty);
+            }
+        },
+        Says::Index(x, at) => {
+            lemma_value(a, b, *x, n);
+            lemma_value(a, b, *at, n);
+            lemma_type(a, b, *x, n);
+            lemma_type(a, b, *at, n);
+            lemma_written_here(a, b, *x, n);
+            lemma_by_box(a, b, "[]"@, seq![value(a, *x), value(a, *at)]);
+        },
+        Says::Name(m) => {
+            assert(n.contains(m.text@));
+            lemma_by_box(a, b, m.text@, Seq::empty());
+            lemma_read(a, b, m.text@, Type::Unknown);
+            if let Some(ty) = found(a.columns, m.text@) {
+                lemma_read(a, b, m.text@, ty);
+            }
+        },
+        Says::Literal(literal) => lemma_by_box(
+            a,
+            b,
+            "literal"@,
+            seq![just(Value::Str(literal.strings@))],
+        ),
+        Says::Dynamic(_) => lemma_by_box(a, b, "dynamic"@, Seq::empty()),
+        Says::Unread(name) => lemma_by_box(a, b, name@, Seq::empty()),
+        _ => {},
+    }
+    assert(plain(a, e) =~= plain(b, e));
+}
+
+proof fn lemma_chain(a: Asked, b: Asked, e: Expr, k: nat, n: vstd::set::Set<Text>)
+    requires
+        writes(e, n),
+        valued(e),
+        like_for(a, b, n),
+    ensures
+        chain(a, e, k) == chain(b, e, k),
+    decreases e, 0nat, k + 2,
+{
+    match e.says {
+        Says::Chain(first, rest) => if 0 < k <= rest@.len() {
+            let x = rest@[k - 1].1;
+            assert(writes(x, n));
+            assert(valued(x));
+            lemma_chain(a, b, e, (k - 1) as nat, n);
+            lemma_chain_type(a, b, e, (k - 1) as nat, n);
+            lemma_value(a, b, x, n);
+            lemma_type(a, b, x, n);
+            lemma_constant(a, b, x, n);
+            lemma_sum(
+                a,
+                b,
+                rest@[k - 1].0,
+                chain(a, e, (k - 1) as nat),
+                chain_type(a, e, (k - 1) as nat),
+                value(a, x),
+                type_of(a, x),
+                constant(a, x),
+            );
+        } else {
+            lemma_value(a, b, *first, n);
+        },
+        _ => {},
+    }
+    assert(chain(a, e, k) =~= chain(b, e, k));
 }
 
 } // verus!
