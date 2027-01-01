@@ -2836,6 +2836,33 @@ proof fn lemma_groups_command(
     hide(group_values);
     hide(given_columns);
     hide(super::stages::key_columns);
+    let rows = before.rows;
+    assert forall|g: int| 0 <= g < groups.len() implies {
+        &&& (#[trigger] to.rows[g]).behind == opentide_semantics::env::behind(
+            opentide_semantics::keys::those(rows, groups[g].rows),
+        )
+        &&& exists|values: Seq<Value>|
+            {
+                &&& #[trigger] group_values(t, before.cols, rows, by, gives, groups[g], values)
+                &&& to.rows[g].row == put_all(
+                    put_all(Seq::empty(), titles(t, by), groups[g].values),
+                    titles(t, gives),
+                    values,
+                )
+            }
+    } by {
+        let values = choose|values: Seq<Value>|
+            {
+                &&& #[trigger] group_values(t, cols, rows, by, gives, groups[g], values)
+                &&& to.rows[g].row == put_all(
+                    put_all(Seq::empty(), titles(t, by), groups[g].values),
+                    titles(t, gives),
+                    values,
+                )
+            };
+        assert(group_values(t, before.cols, rows, by, gives, groups[g], values));
+    }
+    assert(stats_groups(t, before.cols, rows, by, gives, groups));
 }
 
 /// The aggregates and then the `EVAL` give what the `STATS` says.
