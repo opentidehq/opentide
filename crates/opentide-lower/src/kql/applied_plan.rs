@@ -274,8 +274,8 @@ pub(in crate::kql) proof fn lemma_applied_second(
     lemma_spread_plan(q, u, y, named, first, second);
 }
 
-/// A plain example meets it: a table of one `dynamic` column `l`, whose rows hold lists of two
-/// elements, and `mv-apply l on (…)`.
+/// A plain example meets it: a table of one `dynamic` column `l`, whose rows hold lists of one
+/// bag, as a rule's `modifiedProperties` mostly are, and `mv-apply l on (…)`.
 proof fn check_a_plain_list_is_covered(q: Asked, t: Tabled, x: Expand, rows: Seq<Record>)
     requires
         x.lists@.len() == 1 && x.lists@[0].0.gives is Unnamed && x.lists@[0].1 is None,
@@ -286,7 +286,7 @@ proof fn check_a_plain_list_is_covered(q: Asked, t: Tabled, x: Expand, rows: Seq
         t.may == (|f: Fate<Seq<Record>>| f == Ok::<Seq<Record>, Stop>(rows)),
         forall|i: int|
             0 <= i < rows.len() ==> #[trigger] rows[i] == seq![
-                ("l"@, Value::List(seq![Value::Int(1), Value::Int(2)])),
+                ("l"@, Value::List(seq![Value::Map(seq![("a"@, Value::Int(1))])])),
             ],
     ensures
         covers_applied_list(q, t, x),
@@ -305,7 +305,7 @@ proof fn check_a_plain_list_is_covered(q: Asked, t: Tabled, x: Expand, rows: Seq
         && !holds(got[i], as_list(name)) by {
         assert(got == rows);
         let row = rows[i];
-        let v = Value::List(seq![Value::Int(1), Value::Int(2)]);
+        let v = Value::List(seq![Value::Map(seq![("a"@, Value::Int(1))])]);
         assert(row == seq![(name, v)]);
         assert(row.drop_last() =~= Seq::empty());
         assert(place(row, name) == 0);
