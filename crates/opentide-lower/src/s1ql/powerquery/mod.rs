@@ -3,27 +3,75 @@
 //! expressions are lowered as a rule body's are.
 
 mod combine;
+#[cfg(verus_keep_ghost)]
+mod flows;
 mod groups;
+#[cfg(verus_keep_ghost)]
+mod groups_told;
+pub mod meaning;
 mod order;
+#[cfg(verus_keep_ghost)]
+mod order_told;
 mod rows;
+#[cfg(verus_keep_ghost)]
+mod rows_told;
 #[cfg(test)]
 mod tests;
+#[cfg(verus_keep_ghost)]
+mod whole;
+#[cfg(verus_keep_ghost)]
+mod windows_told;
 
 use opentide_core::ByteSpan;
-use opentide_s1ql::hunt::{Does, Hunt, Stage, Start, Unread};
+use opentide_s1ql::hunt::{Does, Hunt, Stage, Start};
+use vstd::prelude::*;
 
 use crate::form::{Argument, Boxed, From, Keys as Per, Limit, Plan, Predicate, Term, Why};
-use crate::session::Session;
+use crate::session::{Lowered, Refused as NotLowered, Session};
 use crate::words::{BoxRows, Dir};
 
 use super::kind::{Kind, kind_of};
 use super::{SOURCE, aside, place};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::session::{is_named, refers};
+#[cfg(verus_keep_ghost)]
+use flows::{
+    Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting, knows,
+    lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names, names_of, neat,
+    neat_key, new_table, nth_name, session_of,
+};
+#[cfg(verus_keep_ghost)]
+use meaning::rows::set_names;
+#[cfg(verus_keep_ghost)]
+use meaning::{Flow, Hunted, is_nested, lemma_none_yet, limits, says_how_many};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use order_told::{
+    firsts, lemma_count_set, lemma_defined, lemma_kept_in_order, lemma_named, lemma_union, named,
+    ordering_of,
+};
+#[cfg(verus_keep_ghost)]
+use whole::{
+    box_after, from_box, from_events, from_query, from_run, from_start, grows, hunts,
+    lemma_all_rows, lemma_boxed_stage, lemma_events, lemma_first_filter, lemma_first_thousand,
+    lemma_hunts, lemma_less, lemma_next, lemma_stage, lemma_written, read_hunt, read_stage,
+    read_start, sole, then_stage,
+};
 use order::{carried_keys, has};
 
 /// The rows a query with no `limit` and no `group` gives.
+#[verus_verify]
 const MOST_ROWS: u32 = 1_000;
 
 /// The keys of the order of a table.
+#[verus_verify]
 pub(super) enum Keys {
     /// Columns, and whether each descends; none where the table has no order.
     Columns(Vec<(String, Dir)>),
@@ -32,6 +80,7 @@ pub(super) enum Keys {
 }
 
 /// What is known of the table that the commands have made so far.
+#[verus_verify]
 pub(super) struct Known {
     /// A command made the table: no column of it is the event's.
     pub fresh: bool,
@@ -45,73 +94,171 @@ pub(super) struct Known {
     pub capped: bool,
 }
 
+#[verus_verify]
 impl Known {
     /// The table of the events.
+    #[verus_spec(r =>
+        ensures
+            knows(r) == (Knows {
+                fresh: false,
+                defined: Set::empty(),
+                keys: Ordering::By(Seq::empty()),
+                sorted: false,
+                capped: false,
+            }),
+    )]
     fn events() -> Self {
-        Self {
+        let r = Self {
             fresh: false,
             defined: Vec::new(),
             keys: Keys::Columns(Vec::new()),
             sorted: false,
             capped: false,
+        };
+        proof! {
+            assert(knows(r).defined =~= Set::empty());
+            assert(knows(r).keys->By_0 =~= Seq::empty());
         }
+        r
     }
 
     /// The column that a table of this query holds under a name: an event's
     /// `timestamp` is its time.
-    // unproved(pending #5731): a hunt's stages come next
+    #[verus_spec(r =>
+        ensures
+            r@ == if name@ == "timestamp"@ && !knows(*self).fresh && !knows(*self).defined.contains(
+                "timestamp"@,
+            ) {
+                "$time"@
+            } else {
+                name@
+            },
+    )]
     pub(super) fn column(&self, name: &str) -> String {
+        proof! { lemma_named(self.defined@, name@); }
         if name == "timestamp" && !self.fresh && !has(&self.defined, name) {
-            return "$time".to_owned();
+            return "$time".to_string();
         }
-        name.to_owned()
+        name.to_string()
     }
 
     /// The columns that a command made are all there are.
-    // unproved(no-decision): each fact of a new table
+    #[verus_spec(
+        ensures
+            knows(*final(self)) == new_table(old(self).capped),
+    )]
     fn new_table(&mut self) {
         self.fresh = true;
         self.defined.clear();
         self.keys = Keys::Columns(Vec::new());
         self.sorted = false;
+        proof! {
+            assert(knows(*self).defined =~= Set::empty());
+            assert(knows(*self).keys->By_0 =~= Seq::empty());
+        }
     }
 
     /// The rows are no longer the events', and nothing is known of their columns.
-    // unproved(no-decision): each fact of it
+    #[verus_spec(
+        ensures
+            knows(*final(self)) == new_table(true),
+    )]
     fn opaque(&mut self) {
         self.new_table();
         self.capped = true;
     }
 
     /// The names that a command sets beside the others.
-    // unproved(pending #5731): a hunt's stages come next
+    #[verus_spec(
+        ensures
+            knows(*final(self)) == (Knows {
+                defined: knows(*old(self)).defined.union(
+                    names@.map_values(|n: String| n@).to_set(),
+                ),
+                ..knows(*old(self))
+            }),
+    )]
     fn define(&mut self, names: Vec<String>) {
+        proof_decl! {
+            let ghost given = names@;
+            let ghost old_names = self.defined@;
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == given,
+                self.fresh == old(self).fresh,
+                self.keys == old(self).keys,
+                self.sorted == old(self).sorted,
+                self.capped == old(self).capped,
+                forall|t: Text| #[trigger] named(self.defined@, t) <==> named(old_names, t)
+                    || named(
+                    given.take(iter.index()),
+                    t,
+                ),
+        ))]
         for name in names {
+            proof_decl! { let ghost (before, done) = (self.defined@, iter.index()); }
             if !has(&self.defined, &name) {
                 self.defined.push(name);
             }
+            proof! { lemma_defined(before, self.defined@, old_names, given, done); }
+        }
+        proof! {
+            assert(given.take(given.len() as int) =~= given);
+            lemma_union(self.defined@, old_names, given);
         }
     }
 }
 
 /// What is known after a command that is lowered.
-// unproved(pending #5731): a hunt's stages come next
-pub(super) fn after(mut known: Known, stage: &Stage) -> Known {
+#[verus_spec(r =>
+    requires
+        neat(knows(known)),
+    ensures
+        knows(r) == after_knows(knows(known), stage.does),
+)]
+pub(super) fn after(known: Known, stage: &Stage) -> Known {
+    let mut known = known;
+    proof_decl! { let ghost was = knows(known); }
     match &stage.does {
         Does::Filter(_) | Does::Unlimited => {}
         Does::Columns(sets) => {
+            proof! {
+                if let Keys::Columns(columns) = &known.keys {
+                    assert forall|n: int| 0 <= n < columns@.len() implies neat_key(
+                        (#[trigger] columns@[n]).0@,
+                        n,
+                    ) by {
+                        assert(neat_key(was.keys->By_0[n].0, n));
+                    }
+                }
+                assert(ordering_of(known.keys) == was.keys);
+            }
             let keys = carried_keys(&known.keys);
             let sorted = known.sorted;
             known.new_table();
             known.keys = Keys::Columns(keys);
             known.sorted = sorted;
+            proof_decl! { let ghost made = knows(known); }
             known.define(rows::names(sets));
+            proof! {
+                assert(made.keys->By_0 =~= carried(was.keys));
+                assert(knows(known).defined =~= set_names(sets@).to_set());
+            }
         }
         Does::Let(sets, _) => known.define(rows::names(sets)),
         Does::Group(group) => {
             known.new_table();
-            let mut keys = Vec::with_capacity(group.by.len());
+            let mut keys: Vec<(String, Option<Kind>)> = Vec::with_capacity(group.by.len());
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= group.by@.len(),
+                    keys@.len() == i,
+                    forall|n: int| 0 <= n < i ==> (#[trigger] keys@[n]).0@ == group.by@[n].name@
+                        && keys@[n].1 == crate::s1ql::meaning::kind_of(group.by@[n].value),
+                decreases group.by@.len() - i,
+            ))]
             while i < group.by.len() {
                 let key = &group.by[i];
                 keys.push((key.name.clone(), kind_of(&key.value)));
@@ -119,33 +266,71 @@ pub(super) fn after(mut known: Known, stage: &Stage) -> Known {
             }
             known.keys = Keys::Grouped(keys);
             known.capped = true;
+            proof! {
+                assert(knows(known).keys->Grouped_0 =~= after_knows(
+                    was,
+                    stage.does,
+                ).keys->Grouped_0);
+            }
         }
         Does::Top(top) => {
             known.new_table();
             known.keys = Keys::Columns(vec![(top.score.column.clone(), Dir::Desc)]);
             known.sorted = true;
             known.capped = true;
+            proof! {
+                assert(knows(known).keys->By_0 =~= seq![(top.score.column@, Dir::Desc)]);
+            }
         }
         Does::Sort(keys) => {
-            let mut columns = Vec::with_capacity(keys.len());
+            let mut columns: Vec<(String, Dir)> = Vec::with_capacity(keys.len());
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= keys@.len(),
+                    columns@.len() == i,
+                    forall|n: int| 0 <= n < i ==> (#[trigger] columns@[n]).0@ == nth_name(
+                        "$sort"@,
+                        n as nat,
+                    ) && columns@[n].1 == if keys@[n].1 {
+                        Dir::Desc
+                    } else {
+                        Dir::Asc
+                    },
+                decreases keys@.len() - i,
+            ))]
             while i < keys.len() {
                 let dir = if keys[i].1 { Dir::Desc } else { Dir::Asc };
-                columns.push((format!("$sort{i}"), dir));
+                columns.push((order::numbered("$sort", i), dir));
                 i += 1;
             }
             known.keys = Keys::Columns(columns);
             known.sorted = true;
             known.capped = true;
+            proof! {
+                assert(knows(known).keys->By_0 =~= after_knows(was, stage.does).keys->By_0);
+            }
         }
         Does::Limit(_) => known.capped = true,
         Does::Parse(_, pieces) => known.define(rows::captured(pieces)),
         Does::Lookup(lookup) => {
-            let mut names = Vec::with_capacity(lookup.taken.len());
+            let mut names: Vec<String> = Vec::with_capacity(lookup.taken.len());
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= lookup.taken@.len(),
+                    names@.len() == i,
+                    forall|n: int| 0 <= n < i ==> (#[trigger] names@[n])@ == lookup.taken@[n].1@,
+                decreases lookup.taken@.len() - i,
+            ))]
             while i < lookup.taken.len() {
                 names.push(lookup.taken[i].1.clone());
                 i += 1;
+            }
+            proof! {
+                assert(names@.map_values(|n: String| n@) =~= lookup.taken@.map_values(
+                    |x: (String, String)| x.1@,
+                ));
             }
             known.define(names);
         }
@@ -154,26 +339,84 @@ pub(super) fn after(mut known: Known, stage: &Stage) -> Known {
     known
 }
 
-/// The plan of a hunt.
-// unproved(pending #5731): a hunt's stages come next
-pub(super) fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -> Plan {
+/// The module of a hunt that is read: in every run its plan gives a table that the meaning
+/// allows the query to give.
+#[verus_spec(r =>
+    requires
+        read_hunt(*hunt),
+        session.named().len() == 0,
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && session.speaks()
+            == "powerquery"@ ==> hunts(it.module@, query@, *hunt),
+)]
+pub(super) fn module<'q>(
+    mut session: Session<'q>,
+    query: &'q str,
+    hunt: &Hunt,
+) -> Result<Lowered, NotLowered> {
+    proof_decl! { let ghost of = Hunting { query: query@, nolimit: hunt.unlimited }; }
+    let (main, known) = plan(&mut session, query, hunt);
+    proof_decl! {
+        let ghost names = names(session);
+        let ghost (j, k) = (main.formal(), knows(known));
+        let ghost named = session.named();
+    }
+    let r = session.finish_boxing(main);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 && names.given
+            == given_of("powerquery"@) {
+            lemma_hunts(r->Ok_0.module@, named, j, names, of, k, *hunt);
+        }
+    }
+    r
+}
+
+/// The plan of a hunt, in a session that has the plans it refers to.
+#[verus_spec(r =>
+    requires
+        read_hunt(*hunt),
+    ensures
+        final(session).speaks() == old(session).speaks(),
+        sole(old(session).named()) ==> sole(final(session).named()),
+        flows(r.0.formal(), names(*final(session)),
+            Hunting { query: query@, nolimit: hunt.unlimited }, knows(r.1),
+            from_query(*hunt, false)),
+)]
+fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -> (Plan, Known) {
     let mut making = Making {
         session,
         query,
         nolimit: hunt.unlimited,
     };
-    making.pipeline(hunt, false).0
+    making.pipeline(hunt, false)
 }
 
 /// Whether the rows of a query are few without the default limit: it says a
 /// `limit`, a `group` or a `top`, also one that a module does not say.
-// unproved(pending #5731): a hunt's stages come next
+#[verus_spec(r =>
+    ensures
+        r == exists|k: int| 0 <= k < stages@.len() && limits(#[trigger] stages@[k]),
+)]
 fn limited(stages: &[Stage]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= stages@.len(),
+            forall|k: int| 0 <= k < i ==> !limits(#[trigger] stages@[k]),
+        decreases stages@.len() - i,
+    ))]
     while i < stages.len() {
         match &stages[i].does {
-            Does::Limit(_) | Does::Group(_) | Does::Top(_) => return true,
-            Does::Unread(of) if matches!(of.name, "limit" | "group" | "top") => return true,
+            Does::Limit(_) | Does::Group(_) | Does::Top(_) => {
+                proof! { assert(limits(stages@[i as int])); }
+                return true;
+            }
+            Does::Unread(of) => {
+                if of.name == "limit" || of.name == "group" || of.name == "top" {
+                    proof! { assert(limits(stages@[i as int])); }
+                    return true;
+                }
+            }
             _ => {}
         }
         i += 1;
@@ -182,6 +425,7 @@ fn limited(stages: &[Stage]) -> bool {
 }
 
 /// What makes the plans of one hunt.
+#[verus_verify]
 pub(super) struct Making<'s, 'q> {
     pub session: &'s mut Session<'q>,
     /// The text of the query.
@@ -190,8 +434,16 @@ pub(super) struct Making<'s, 'q> {
     pub nolimit: bool,
 }
 
+#[verus_verify]
 impl<'q> Making<'_, 'q> {
     /// What lowers an expression of a command, whose subqueries found these.
+    #[verus_spec(r =>
+        ensures
+            *r.s == session_of(*self),
+            r.query@ == self.query@,
+            r.language@ == "powerquery"@,
+            r.found@ == found@,
+    )]
     pub(super) fn lower<'l>(&'l self, found: &'l [Term]) -> place::Lower<'l, 'q> {
         place::Lower {
             s: &*self.session,
@@ -201,33 +453,49 @@ impl<'q> Making<'_, 'q> {
         }
     }
 
+    /// Says where a part is in the query.
+    #[verus_spec(r => ensures dressed(r.formal(), of.formal()))]
     pub(super) fn term_at(&self, of: Term, at: ByteSpan) -> Term {
         of.at(self.session.place(at), self.session.via())
     }
 
+    /// Says where a part is in the query.
+    #[verus_spec(r => ensures dressed(r.formal(), of.formal()))]
     pub(super) fn pred_at(&self, of: Predicate, at: ByteSpan) -> Predicate {
         of.at(self.session.place(at), self.session.via())
     }
 
     /// The text at a place.
+    #[verus_verify(external_body)] // TEMP
     pub(super) fn text_of(&self, at: ByteSpan) -> &'q str {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
     /// The text at a place, as the argument of a box.
+    #[verus_verify(external_body)] // TEMP
     pub(super) fn argument(&self, at: ByteSpan) -> Argument {
         Argument::Of(self.term_at(Term::text(self.text_of(at)), at))
     }
 
     /// A box for what is at a place, as a value.
     // unproved(no-decision): a box of the text of a place
+    #[verus_verify(external_body)] // TEMP
     pub(super) fn box_term(&self, name: &str, why: Why, at: ByteSpan) -> Term {
         let args = vec![Argument::Of(Term::text(self.text_of(at)))];
         self.term_at(Term::boxed(Boxed::new(name, why, args)), at)
     }
 
     /// A command that is not lowered: any rows, made from the table before it.
-    // unproved(no-decision): a box of the text of a command
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        ensures
+            goes_on(*final(self), *old(self)),
+            knows(*final(known)) == new_table(true),
+            forall|k: Knows, may: spec_fn(Hunted, Flow) -> bool| #[trigger]
+                flows(plan.formal(), names_of(*old(self)), hunting(*old(self)), k, may)
+                    ==> flows(r.formal(), names_of(*final(self)), hunting(*final(self)),
+                        new_table(true), box_after(may)),
+    )]
     pub(super) fn boxed_stage(
         &mut self,
         plan: Plan,
@@ -242,14 +510,29 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// Rows that no table gives: any rows.
-    // unproved(no-decision): a box of the text of a place
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        ensures
+            flows(r.formal(), names_of(*self), hunting(*self), new_table(true), from_box()),
+    )]
     fn boxed_source(&self, name: &str, why: Why, at: ByteSpan) -> Plan {
         let boxed = Boxed::new(name, why, vec![self.argument(at)]);
         Plan::boxed(boxed, Vec::new(), BoxRows::Any).at(self.session.place(at), self.session.via())
     }
 
     /// A plan under a name of its own, which is evaluated once.
-    // unproved(pending #5731): a hunt's stages come next
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        ensures
+            *final(final(self).session) == *final(old(self).session),
+            final(self).query == old(self).query,
+            final(self).nolimit == old(self).nolimit,
+            final(self).session.speaks() == old(self).session.speaks(),
+            exists|name: Text| !is_named(old(self).session.named(), name) && name != "main"@
+                && final(self).session.named() == old(self).session.named().push(
+                    (name, plan.formal())) && final(self).session.alone()
+                == old(self).session.alone().push(name) && #[trigger] refers(r.formal(), name),
+    )]
     pub(super) fn shared(&mut self, what: &str, plan: Plan) -> Plan {
         let mut index: usize = 1;
         let mut name = format!("{what}::{index}");
@@ -262,55 +545,154 @@ impl<'q> Making<'_, 'q> {
 
     /// One query: where its rows come from, and its commands in turn. `whole` is a
     /// query whose rows SentinelOne gives all of.
-    // unproved(pending #5731): a hunt's stages come next
+    #[verifier::spinoff_prover]
+    #[verus_spec(r =>
+        requires
+            read_hunt(*hunt),
+        ensures
+            grows(*final(self), *old(self)),
+            neat(knows(r.1)),
+            flows(r.0.formal(), names_of(*final(self)), hunting(*final(self)), knows(r.1),
+                from_query(*hunt, whole)),
+        decreases hunt, 4nat,
+    )]
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
         // One that is inside of too many gives any rows, all of them.
-        if let Start::Unread(
-            Unread {
-                name: "nesting", ..
-            },
-            _,
-        ) = hunt.start
-        {
-            let mut known = Known::events();
-            known.opaque();
-            return (
-                self.boxed_source("nesting", Why::Unsupported, hunt.at),
-                known,
-            );
+        if let Start::Unread(of, _) = &hunt.start {
+            if of.name == "nesting" {
+                let mut known = Known::events();
+                known.opaque();
+                let plan = self.boxed_source("nesting", Why::Unsupported, hunt.at);
+                proof! {
+                    assert(is_nested(*hunt));
+                    lemma_less(
+                        plan.formal(), names_of(*self), hunting(*self), new_table(true),
+                        from_box(), from_query(*hunt, whole),
+                    );
+                }
+                return (plan, known);
+            }
         }
         let (mut plan, mut known) = self.start(&hunt.start);
+        proof! {
+            assert(!is_nested(*hunt));
+            assert forall|s: Hunted, f: Flow| #[trigger] from_start(hunt.start)(s, f)
+                implies from_run(*hunt, 0)(s, f) by {
+                lemma_none_yet(s, *hunt, f);
+            }
+            lemma_less(
+                plan.formal(), names_of(*self), hunting(*self), knows(known),
+                from_start(hunt.start), from_run(*hunt, 0),
+            );
+        }
         let mut i = 0;
+        #[verus_spec(
+            invariant
+                i <= hunt.stages@.len(),
+                read_hunt(*hunt),
+                grows(*self, *old(self)),
+                neat(knows(known)),
+                flows(plan.formal(), names_of(*self), hunting(*self), knows(known),
+                    from_run(*hunt, i as nat)),
+            decreases hunt.stages@.len() - i,
+        )]
         while i < hunt.stages.len() {
-            (plan, known) = self.stage(plan, known, &hunt.stages[i]);
+            proof_decl! { let ghost may = from_run(*hunt, i as nat); }
+            let (made, next) = self.stage(plan, known, &hunt.stages[i]);
+            plan = made;
+            known = next;
+            proof! {
+                lemma_next(
+                    plan.formal(), names_of(*self), hunting(*self), knows(known), *hunt, i as nat,
+                );
+            }
+            proof_decl! { let ghost (from, was) = (plan.formal(), *self.session); }
             plan = self.session.eased(plan);
+            proof! {
+                lemma_eased(
+                    from, plan.formal(), was, *self.session, hunting(*self), knows(known),
+                    from_run(*hunt, (i + 1) as nat),
+                );
+            }
             i += 1;
         }
         if !whole && !self.nolimit && !limited(&hunt.stages) {
+            proof! { assert(!says_how_many(*hunt)); }
+            proof_decl! { let ghost (from, k) = (plan.formal(), knows(known)); }
             let at = hunt.at;
             plan = self.ordered(plan, &mut known, at);
+            proof_decl! { let ghost (wide, l) = (plan.formal(), knows(known)); }
             let order = self.order(&known, at);
-            plan = plan
-                .keep(Limit::by(From::Default, MOST_ROWS), Per::None, order)
-                .at(self.session.place(at), self.session.via());
+            proof_decl! { let ghost by = order; }
+            let first = Limit::by(From::Default, MOST_ROWS);
+            proof_decl! { let ghost count = first.formal(); }
+            let node = plan.keep(first, Per::None, order);
+            proof_decl! { let ghost bare = node.formal(); }
+            plan = node.at(self.session.place(at), self.session.via());
+            proof! {
+                lemma_count_set(MOST_ROWS, From::Default, count);
+                let (names, of, n) = (names_of(*self), hunting(*self), MOST_ROWS as nat);
+                lemma_kept_in_order(bare, wide, names, of, l, count, n, by);
+                lemma_placed(
+                    plan.formal(), bare, wide, names, Seq::empty(), firsts(of, l, n),
+                );
+                lemma_first_thousand(plan.formal(), wide, from, names, of, k, l, *hunt);
+            }
+        } else {
+            proof! {
+                assert(whole || self.nolimit || says_how_many(*hunt));
+                lemma_all_rows(
+                    plan.formal(), names_of(*self), hunting(*self), knows(known), *hunt, whole,
+                );
+            }
         }
         (plan, known)
     }
 
     /// Where the rows of a query come from.
-    // unproved(pending #5731): a hunt's stages come next
+    #[verus_spec(r =>
+        requires
+            read_start(*start),
+            !(start matches Start::Unread(of, _) && of.name@ == "nesting"@),
+        ensures
+            grows(*final(self), *old(self)),
+            neat(knows(r.1)),
+            flows(r.0.formal(), names_of(*final(self)), hunting(*final(self)), knows(r.1),
+                from_start(*start)),
+        decreases start, 3nat,
+    )]
     fn start(&mut self, start: &Start) -> (Plan, Known) {
         let mut known = Known::events();
         let source = Plan::source(&[SOURCE.to_owned()]);
+        proof! {
+            lemma_events(source.formal(), names_of(*self), hunting(*self), knows(known));
+        }
         let plan = match start {
-            Start::Events(None, _) => return (source, known),
+            Start::Events(None, _) => {
+                proof! {
+                    lemma_less(
+                        source.formal(), names_of(*self), hunting(*self), knows(known),
+                        from_events(), from_start(*start),
+                    );
+                }
+                return (source, known);
+            }
             Start::Events(Some(part), within) => {
+                proof_decl! { let ghost (from, was) = (source.formal(), names_of(*self)); }
                 let found = self.found(within);
-                aside(part, self.session);
-                let meets = self.lower(&found).holds(part, true);
-                let plan = source
-                    .filter(meets)
-                    .at(self.session.place(part.at), self.session.via());
+                let meets = self.condition(part, true, &found);
+                proof_decl! { let ghost test = meets; }
+                let made = source.filter(meets);
+                proof_decl! { let ghost bare = made.formal(); }
+                let plan = made.at(self.session.place(part.at), self.session.via());
+                proof! {
+                    let (names, of, k) = (names_of(*self), hunting(*self), knows(known));
+                    lemma_more_flows(from, was, names, of, k, from_events());
+                    lemma_first_filter(
+                        plan.formal(), bare, from, names, of, found@, test, *part, within@,
+                        *start, k,
+                    );
+                }
                 return (plan, known);
             }
             Start::Table(name, at, columns) => {
@@ -319,54 +701,147 @@ impl<'q> Making<'_, 'q> {
             }
             Start::Join(join) => self.join(source, &mut known, join),
             Start::Union(at, queries) => self.union(source, &mut known, queries, *at),
-            Start::Unread(Unread { name, closed }, at) => {
-                let why = why(*closed);
-                if *name == "datasource" {
+            Start::Unread(of, at) => {
+                let why = why(of.closed);
+                let plan = if of.name == "datasource" {
                     known.opaque();
-                    self.boxed_source(name, why, *at)
+                    self.boxed_source(of.name, why, *at)
                 } else {
-                    self.boxed_stage(source, &mut known, name, why, *at)
+                    proof_decl! { let ghost (k, n, h) = (knows(known), names_of(*self), hunting(*self)); }
+                    let plan = self.boxed_stage(source, &mut known, of.name, why, *at);
+                    proof! {
+                        assert(flows(source.formal(), n, h, k, from_events()));
+                        lemma_less(
+                            plan.formal(), names_of(*self), h, new_table(true),
+                            box_after(from_events()), from_box(),
+                        );
+                    }
+                    plan
+                };
+                proof! {
+                    lemma_less(
+                        plan.formal(), names_of(*self), hunting(*self), new_table(true),
+                        from_box(), from_start(*start),
+                    );
                 }
+                plan
             }
         };
-        (self.session.eased(plan), known)
+        proof_decl! { let ghost (from, was) = (plan.formal(), *self.session); }
+        let plan = self.session.eased(plan);
+        proof! {
+            lemma_eased(
+                from, plan.formal(), was, *self.session, hunting(*self), knows(known),
+                from_start(*start),
+            );
+        }
+        (plan, known)
     }
 
     /// One command.
-    // unproved(pending #5731): a hunt's stages come next
+    #[verifier::spinoff_prover]
+    #[verus_spec(r =>
+        requires
+            read_stage(*stage),
+            neat(knows(known)),
+        ensures
+            grows(*final(self), *old(self)),
+            neat(knows(r.1)),
+            forall|may: spec_fn(Hunted, Flow) -> bool| #[trigger]
+                flows(plan.formal(), names_of(*old(self)), hunting(*old(self)), knows(known), may)
+                    ==> flows(r.0.formal(), names_of(*final(self)), hunting(*final(self)),
+                        knows(r.1), then_stage(may, *stage)),
+        decreases stage, 3nat,
+    )]
     fn stage(&mut self, plan: Plan, mut known: Known, stage: &Stage) -> (Plan, Known) {
         let at = stage.at;
+        proof_decl! { let ghost (from, k, less) = (plan.formal(), knows(known), names_of(*self)); }
         let found = self.found(&stage.within);
+        proof_decl! { let ghost (names, of) = (names_of(*self), hunting(*self)); }
         let made = match &stage.does {
             Does::Filter(part) => Ok(self.filter(plan, &mut known, stage, part, &found)),
             Does::Columns(sets) => self.columns(plan, &mut known, stage, sets, &found),
             Does::Let(sets, expand) => self.assign(plan, &mut known, stage, sets, expand, &found),
             Does::Group(group) => self.group(plan, &mut known, stage, group, &found),
-            Does::Top(top) => Ok(self.top(plan, &mut known, stage, top, &found)),
+            Does::Top(top) => self.top(plan, &mut known, stage, top, &found),
             Does::Sort(keys) => Ok(self.sort(plan, &mut known, stage, keys, &found)),
-            Does::Limit(number) => Ok(self.limit(plan, &mut known, *number, at)),
+            Does::Limit(number) => {
+                let plan = self.windowed(plan, &mut known, stage, &found);
+                proof_decl! { let ghost (wide, l) = (plan.formal(), knows(known)); }
+                let made = self.limit(plan, &mut known, *number, at);
+                proof! {
+                    assert(stage.does == Does::Limit(*number));
+                    assert(names_of(*self) == names && hunting(*self) == of);
+                    lemma_commands(
+                        made.formal(), wide, from, names, found@, of, *stage, k, l,
+                        after_knows(knows(known), stage.does),
+                    );
+                }
+                Ok(made)
+            }
             Does::Unlimited => {
                 self.session
                     .leave_out(at, "nolimit only raises the limits of the query");
+                let plan = self.windowed(plan, &mut known, stage, &found);
+                proof! {
+                    let l = knows(known);
+                    lemma_itself(plan.formal(), names, found@, does_so(of, stage.does, l, l));
+                    lemma_commands(
+                        plan.formal(), plan.formal(), from, names, found@, of, *stage, k, l, l,
+                    );
+                }
                 Ok(plan)
             }
             Does::Parse(source, pieces) => {
                 self.parse(plan, &mut known, stage, source, pieces, &found)
             }
-            Does::Lookup(lookup) => Ok(self.lookup(plan, &mut known, stage, lookup, &found)),
+            Does::Lookup(lookup) => self.lookup(plan, &mut known, stage, lookup, &found),
             Does::Save(name) => {
-                let plan = plan
-                    .write(name)
-                    .at(self.session.place(at), self.session.via());
+                let made = plan.write(name);
+                proof_decl! { let ghost bare = made.formal(); }
+                let plan = made.at(self.session.place(at), self.session.via());
+                proof! {
+                    lemma_written(
+                        from, bare, plan.formal(), opentide_semantics::json::Json::Str(name@),
+                        names, of, k,
+                    );
+                }
                 // It returns a row of its own that says what it saved.
-                Ok(self.boxed_stage(plan, &mut known, "savelookup", Why::Closed, at))
+                Err((plan, "savelookup", Why::Closed))
             }
-            Does::Unread(of) => Ok(self.boxed_stage(plan, &mut known, of.name, why(of.closed), at)),
+            Does::Unread(of) => Err((plan, of.name, why(of.closed))),
         };
         match made {
-            Ok(plan) => (plan, after(known, stage)),
+            Ok(plan) => {
+                let r = after(known, stage);
+                proof! {
+                    assert forall|may: spec_fn(Hunted, Flow) -> bool| #[trigger]
+                        flows(from, less, of, k, may) implies flows(plan.formal(), names, of,
+                        knows(r), then_stage(may, *stage)) by {
+                        lemma_more_flows(from, less, names, of, k, may);
+                        lemma_stage(
+                            plan.formal(), from, names, of, found@, *stage, k, knows(r), may,
+                        );
+                    }
+                }
+                (plan, r)
+            }
             Err((plan, name, why)) => {
+                proof_decl! { let ghost same = plan.formal(); }
+                proof! { assert(names_of(*self) == names && hunting(*self) == of); }
                 let plan = self.boxed_stage(plan, &mut known, name, why, at);
+                proof! {
+                    assert(names_of(*self) == names && hunting(*self) == of);
+                    assert forall|may: spec_fn(Hunted, Flow) -> bool| #[trigger]
+                        flows(from, less, of, k, may) implies flows(plan.formal(), names, of,
+                        new_table(true), then_stage(may, *stage)) by {
+                        lemma_more_flows(from, less, names, of, k, may);
+                        assert(flows(same, names, of, k, may));
+                        lemma_boxed_stage(
+                            plan.formal(), names, of, new_table(true), *stage, may,
+                        );
+                    }
+                }
                 (plan, known)
             }
         }
@@ -378,7 +853,7 @@ impl<'q> Making<'_, 'q> {
 pub(super) type Refused = (Plan, &'static str, Why);
 
 /// Why a command that is not said is not.
-// unproved(no-decision): the two reasons
+#[verus_spec]
 const fn why(closed: bool) -> Why {
     if closed {
         Why::Closed

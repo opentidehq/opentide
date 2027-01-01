@@ -77,7 +77,7 @@ fn events(query: &str, stages: Vec<Stage>) -> Hunt {
 
 fn made(query: &str, hunt: &Hunt) -> Lowered {
     let mut session = Session::new(search_profile().unwrap(), query);
-    let plan = super::plan(&mut session, query, hunt);
+    let plan = super::plan(&mut session, query, hunt).0;
     let lowered = session.finish_boxing(plan).unwrap();
     assert_eq!(lowered.gave_up, None, "{query}");
     assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
@@ -559,6 +559,13 @@ fn a_large_value_is_a_column_that_a_command_reads() {
         assert!(!made.contains("\"box\":\"sort\""), "{query}: {made}");
         assert!(!made.contains("\"box\":\"average\""), "{query}: {made}");
     }
+}
+
+/// A name that begins with `$` is the module's own: a command that gives one to a column
+/// is a box, which writes over no column of the order.
+#[test]
+fn a_name_of_the_modules_own_is_a_box() {
+    assert_eq!(boxes("| sort a | let \"$sort0\" = b | limit 5"), ["let"]);
 }
 
 /// `nolimit` raises the default limits also from inside a command that is a box.
