@@ -303,6 +303,8 @@ unverified = [
 # `spl` took 20 minutes once more: its tallies, its charts and what it counts by a time have a part of their own (#5244).
 # The two longest took 22 and 23 minutes, and are two each: what `esql`'s conditions come to, and SPL's meaning with
 # its ranks and percentiles, have parts of their own (#5237). `esql`'s arithmetic and calls went to its operands.
+# `yaral` took 28 minutes and `kql` 22, half of it before the first module: the rows and groups that a YARA-L rule's
+# matches come to, and what KQL means with its `mv-apply`, have parts of their own (#5237).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -465,6 +467,49 @@ opentide-lower = [
     "spl::spread_read",
     "spl::spread_said",
     "spl::spread_told",
+  ],
+  [
+    "yaral::above",
+    "yaral::aboved",
+    "yaral::absent_rows",
+    "yaral::absently",
+    "yaral::by_window",
+    "yaral::depths",
+    "yaral::event_row",
+    "yaral::event_rows",
+    "yaral::found",
+    "yaral::found_events",
+    "yaral::found_groups",
+    "yaral::group_row",
+    "yaral::grouped",
+    "yaral::headed",
+    "yaral::kept_once",
+    "yaral::match_held",
+    "yaral::node_rows",
+    "yaral::opened",
+    "yaral::own_rows",
+    "yaral::read_rows",
+    "yaral::row_keys",
+    "yaral::rule_met",
+    "yaral::single",
+    "yaral::stood",
+    "yaral::totalled",
+    "yaral::totals",
+    "yaral::uncounted",
+    "yaral::windowed",
+    "yaral::zero",
+    "yaral::zeroed",
+  ],
+  [
+    "kql::applied_last",
+    "kql::applied_list",
+    "kql::applied_plan",
+    "kql::applied_rows",
+    "kql::applied_sparse",
+    "kql::applied_term",
+    "kql::applied_where",
+    "kql::captured",
+    "kql::meaning",
   ],
 ]
 
