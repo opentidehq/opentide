@@ -30,7 +30,7 @@ use super::several_proof::{
     Run, are_parts, count_main, in_line, is_led, is_main, is_several, lemma_is_several,
     named_before, ran, starts_several,
 };
-use super::sorted::Pipe;
+use super::sorted::{Pipe, left_out};
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::turned;
 #[cfg(verus_keep_ghost)]
@@ -303,6 +303,8 @@ impl Lower<'_> {
             });
         }
         let last_cut = self.last_cut;
+        let is_read = !of.indices.is_empty() && left_out(rest, None, last_cut).is_none()
+            || of.indices.is_empty() && self.reads_branches(&of.subqueries, None, rest);
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -323,8 +325,8 @@ impl Lower<'_> {
         while n < of.subqueries.len() {
             proof_decl! { let ghost (before, had) = (*self, runs); }
             let sub = &of.subqueries[n];
-            // What a subquery gives is not what a result shows: no `SORT` is left out for that.
-            self.last_cut = 0;
+            // As in a branch of a `FORK`.
+            self.last_cut = if is_read { 0 } else { last_cut };
             let (plan, own) = self.subquery(sub);
             proof! {
                 if is_mine {
@@ -377,7 +379,11 @@ impl Lower<'_> {
             n += 1;
         }
         self.last_cut = last_cut;
-        let inputs = self.in_order(inputs, &pipes, "subquery", rest, pipe);
+        let inputs = if is_read {
+            self.in_order(inputs, &pipes, "subquery", at, pipe)
+        } else {
+            inputs
+        };
         proof_decl! { let ghost all = inputs@; }
         let r = self.united(inputs, false);
         proof! {

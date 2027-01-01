@@ -13,6 +13,7 @@
 //! `steps` reads this contract of a query with one `FORK`
 //! (`steps::leads_forked`).
 
+use opentide_core::ByteSpan;
 use opentide_esql::reading::{Pipeline, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Table, is_order};
@@ -272,8 +273,8 @@ pub(super) open spec fn fork_ready(
 }
 
 /// Where the branches before branch `i` are ready, its walk started from the lowering before
-/// the `FORK`: its text, its names and the plans that it had. No cut of the result is known
-/// there, so no `SORT` of a branch is left out because its rows are fewer.
+/// the `FORK`: its text, its names and the plans that it had. Where the order behind the
+/// `FORK` is read, the walk knows of no cut at the end.
 pub(super) open spec fn started_so(
     b: Before<'_>,
     of: Seq<Pipeline>,
@@ -281,8 +282,8 @@ pub(super) open spec fn started_so(
     i: int,
     t: Told,
 ) -> bool {
-    branch_asks(b, of, runs.take(i), t) ==> kept_so(b, runs[i].before) && runs[i].before.last_cut
-        == 0
+    branch_asks(b, of, runs.take(i), t) ==> kept_so(b, runs[i].before) && (runs[i].before.last_cut
+        == 0 || runs[i].before.last_cut == b.first.last_cut)
 }
 
 /// What the lowering keeps of itself across a `FORK`, where it is ready.
@@ -726,6 +727,7 @@ impl Lower<'_> {
     pub(super) fn fork(
         &mut self,
         plan: Plan,
+        at: ByteSpan,
         of: &[Pipeline],
         rest: &[Step],
         pipe: &mut Pipe,
@@ -742,6 +744,7 @@ impl Lower<'_> {
         let carried = self.carried.clone();
         let order = pipe.order.clone();
         let last_cut = self.last_cut;
+        let is_read = self.reads_branches(of, pipe.most, rest);
         pipe.order.clear();
         pipe.most = None;
         self.named = self.named.wrapping_add(1);
@@ -799,8 +802,9 @@ impl Lower<'_> {
             {
                 self.carried = carried.clone();
             }
-            // What a branch gives is not what a result shows: no `SORT` is left out for that.
-            self.last_cut = 0;
+            // Where its order is read behind the `FORK`, no `SORT` of a branch is left out
+            // because a result shows all of its rows.
+            self.last_cut = if is_read { 0 } else { last_cut };
             proof_decl! {
                 let ghost before = *self;
                 let ghost had = runs;
@@ -924,7 +928,11 @@ impl Lower<'_> {
         proof_decl! { let ghost exit = *self; }
         self.carried.clear();
         self.last_cut = last_cut;
-        let branches = self.in_order(branches, &pipes, "fork", rest, pipe);
+        let branches = if is_read {
+            self.in_order(branches, &pipes, "fork", at, pipe)
+        } else {
+            branches
+        };
         proof_decl! {
             let ghost all = branches@;
             let ghost mid = *self;

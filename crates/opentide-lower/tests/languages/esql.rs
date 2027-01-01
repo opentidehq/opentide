@@ -925,7 +925,7 @@ fn a_part_that_reads_no_row_names_no_column() {
 fn the_first_branch_is_open_only_where_the_order_is_read() {
     let asks = |query: &str| {
         let module = lower(query, Context::default()).unwrap().module.write();
-        module.contains("esql:fork:2") || module.contains("esql:subquery:2")
+        module.contains("esql:fork:") || module.contains("esql:subquery:")
     };
     for (query, is_open) in [
         ("FROM t | FORK (SORT a) (SORT b)", true),
@@ -949,6 +949,10 @@ fn the_first_branch_is_open_only_where_the_order_is_read() {
         ("FROM t | FORK (LIMIT 5 | SORT a) (WHERE b > 1)", true),
         (
             "FROM t | SORT a | FORK (STATS c = COUNT(*)) (STATS d = MAX(b))",
+            false,
+        ),
+        (
+            "FROM t | SORT a | LIMIT 3 | FORK (EVAL b = 1) (EVAL c = 1)",
             false,
         ),
         ("FROM (FROM t | SORT a), (FROM u) | LIMIT 2", true),

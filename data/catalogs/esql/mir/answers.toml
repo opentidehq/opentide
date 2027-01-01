@@ -87,7 +87,7 @@ reason = "Elasticsearch runs the branches of a FORK at once, and which of them g
 
 [[open]]
 name = "subquery"
-reason = "Elasticsearch runs the subqueries of a FROM at once, and which of them gives its rows first changes from run to run."
+reason = "Elasticsearch runs the subqueries of a FROM, and the indices beside them, at once, and which of them gives its rows first changes from run to run."
 
 [[open]]
 name = "union"
@@ -175,7 +175,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/mv
 [[row]]
 of = "command"
 names = ["fork"]
-code = "A `union` of the branches over one named plan, each with its `_fork`. A SORT before the FORK orders the rows of every branch. Where the order behind it counts, each branch's rows have the keys of its last SORT in columns of their own, behind the branch's place, which is open."
+code = "A `union` of the branches over one named plan, each with its `_fork`. A SORT before the FORK orders the rows of every branch, where one reads the order or keeps it. Where the order behind it counts, each branch's rows have the keys of its last SORT in columns of their own, behind the branch's place, which is open."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/fork and Elasticsearch 9.5.6: `_fork` is fork1, fork2; no limit of its own is put on a branch; its rows keep the order of its last SORT, or of the SORT before the FORK, and the branches come in any order"
 

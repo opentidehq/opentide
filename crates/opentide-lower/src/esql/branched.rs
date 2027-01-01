@@ -12,20 +12,25 @@
 //! have. So no key of one branch orders the rows of another.
 //!
 //! Of the orders that keep each branch's own (`stages::mixed`) the columns give those where no
-//! branch has rows between two of another's. An order where they are interleaved has no columns
-//! that say it. Of the others, each branch can be the first.
+//! branch has rows between two of another's, and some where they are mixed. No columns say every
+//! order where the rows are interleaved.
 //!
 //! What is proved is that rows of branches without an order are left as they are. The claim
 //! of `FORK` (`forked`) and that of several subqueries (`several_proof`) speak of no other.
 
-use opentide_esql::reading::Step;
+use opentide_core::ByteSpan;
+use opentide_esql::reading::{Pipeline, Step};
 use vstd::prelude::*;
 
 use super::expr::{Env, Lower};
-use super::sorted::{Pipe, left_out};
+use super::sorted::{Pipe, left_out, most_behind};
 use crate::eql::value::decimal;
 use crate::form::{Constant, Plan, Term};
 use crate::words::{Dir, Place};
+
+/// The most branches that Elasticsearch takes.
+#[verus_verify]
+const MOST_BRANCHES: u32 = 8;
 
 /// Whether a branch ends with an order.
 #[verus_verify]
@@ -51,52 +56,96 @@ fn is_ordered(pipes: &[Pipe]) -> bool {
     false
 }
 
-/// The most rows that branches can have together.
+/// The most rows that branches can have together, where each starts with at most `most`.
 #[verus_verify]
 #[verus_spec]
-fn most_of(pipes: &[Pipe]) -> Option<u32> {
-    let mut most: u32 = 0;
+fn most_of(branches: &[Pipeline], most: Option<u32>) -> Option<u32> {
+    let mut all: u32 = 0;
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= pipes@.len(),
-        decreases pipes@.len() - i,
+            i <= branches@.len(),
+        decreases branches@.len() - i,
     ))]
-    while i < pipes.len() {
-        most = most.checked_add(pipes[i].most?)?;
+    while i < branches.len() {
+        all = all.checked_add(most_behind(&branches[i].steps, most)?)?;
         i += 1;
     }
-    Some(most)
+    Some(all)
+}
+
+/// The name of an open place: where the command starts, and the number of the branch from 1.
+/// A query may have more than one `FORK`, each in a query of its own after `IN`.
+#[verus_spec]
+fn place_name(at: ByteSpan, n: usize) -> String {
+    let mut name = String::new();
+    decimal(at.start as u64, &mut name);
+    name.push(':');
+    decimal((n as u64).saturating_add(1), &mut name);
+    name
+}
+
+/// The places that branch `n` of `all` may have, of which the first is 0. Every order of the
+/// branches is there. Where two have one place their rows are mixed, and still in the order of
+/// each. Elasticsearch takes no more than eight branches; of more, each can be the first.
+#[verus_spec]
+fn places(n: u32, all: u32) -> Vec<Term> {
+    let of = i64::from(n);
+    let mut made = vec![
+        Term::constant(Constant::Int(of)),
+        Term::constant(Constant::Int(-of)),
+    ];
+    if all > MOST_BRANCHES {
+        return made;
+    }
+    let mut i: u32 = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all <= MOST_BRANCHES,
+            1 <= i,
+        decreases MOST_BRANCHES + 1 - i,
+    ))]
+    while i < all {
+        if i != n {
+            let other = i64::from(i);
+            made.push(Term::constant(Constant::Int(other)));
+            made.push(Term::constant(Constant::Int(-other)));
+        }
+        i += 1;
+    }
+    made
 }
 
 #[verus_verify]
 impl Lower<'_> {
-    /// The place of a branch among the others: the first one's is 0, and every other one's is
-    /// before or behind it. So each of them can be the first.
+    /// Whether something in `rest`, or the end of the query, reads the order of the rows that
+    /// these branches give together, each of which starts with at most `most`.
     #[verus_spec]
-    fn place_of(&self, of: &str, n: usize) -> Term {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a place is less than 1,000 here"
-        )]
-        let place: u32 = if n < 1_000 { n as u32 } else { 1_000 };
-        let behind = Term::constant(Constant::Int(i64::from(place)));
-        if place == 0 {
-            return behind;
-        }
-        let mut number = String::new();
-        decimal(u64::from(place) + 1, &mut number);
-        let why = self.unknown(of, Some(&number));
-        Term::open(
-            &why,
-            behind,
-            Term::constant(Constant::Int(-i64::from(place))),
-        )
+    pub(super) fn reads_branches(
+        &self,
+        branches: &[Pipeline],
+        most: Option<u32>,
+        rest: &[Step],
+    ) -> bool {
+        left_out(rest, most_of(branches, most), self.last_cut).is_none()
     }
 
-    /// The branches of a `FORK` or the parts of a `FROM`, as `of` says, with the columns that
-    /// order the rows behind it, where a command in `rest` or the end of the query reads that
-    /// order. `pipe` has it then.
+    /// The place of branch `n` of `all` among the others, which is open of every one but the
+    /// first.
+    #[verus_spec]
+    fn place_of(&self, of: &str, at: ByteSpan, n: usize, all: usize) -> Term {
+        let (Ok(place), Ok(all)) = (u32::try_from(n), u32::try_from(all)) else {
+            return Term::constant(Constant::Int(0));
+        };
+        if place == 0 {
+            return Term::constant(Constant::Int(0));
+        }
+        let why = self.unknown(of, Some(&place_name(at, n)));
+        Term::one_of(&why, places(place, all))
+    }
+
+    /// The branches of a `FORK` or the parts of a `FROM`, as `of` says, which starts at `at`,
+    /// with the columns that order the rows behind it. `pipe` has that order then.
     #[verus_spec(r =>
         ensures
             final(pipe).most == old(pipe).most,
@@ -116,15 +165,16 @@ impl Lower<'_> {
         branches: Vec<(Plan, Env)>,
         pipes: &[Pipe],
         of: &str,
-        rest: &[Step],
+        at: ByteSpan,
         pipe: &mut Pipe,
     ) -> Vec<(Plan, Env)> {
-        if !is_ordered(pipes) || left_out(rest, most_of(pipes), self.last_cut).is_some() {
+        if !is_ordered(pipes) {
             return branches;
         }
         let (turn, _) = self.sort_names(&[]);
         self.carried.push(turn.clone());
         pipe.order.push((turn.clone(), Dir::Asc, Place::Last));
+        let all = branches.len();
         let mut branches = branches;
         let mut back: Vec<(Plan, Env)> = Vec::new();
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -135,7 +185,7 @@ impl Lower<'_> {
         ))]
         while let Some((plan, env)) = branches.pop() {
             let n = branches.len();
-            let mut set = vec![(turn.clone(), self.place_of(of, n))];
+            let mut set = vec![(turn.clone(), self.place_of(of, at, n, all))];
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant

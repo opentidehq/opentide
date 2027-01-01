@@ -2312,7 +2312,7 @@ impl Lower<'_> {
                 }
                 r
             }
-            Does::Fork(branches) => self.fork(plan, branches, rest, pipe),
+            Does::Fork(branches) => self.fork(plan, step.at, branches, rest, pipe),
             _ => self.command_open(plan, step, pipe),
         };
         proof! {
