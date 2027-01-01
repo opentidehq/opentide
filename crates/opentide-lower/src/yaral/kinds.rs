@@ -986,6 +986,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             without_letters(pattern@) ==> r is None,
+            !nocase && !self.search ==> r is None,
             !without_letters(pattern@) && self.profile.says().language == "yaral"@ ==> goes_by(r, None, self.search, nocase),
     )]
     pub(super) fn case_of_letters(&self, pattern: &str, nocase: bool) -> Option<Choice<Case>> {
