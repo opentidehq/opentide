@@ -43,6 +43,8 @@ mod first;
 mod found;
 #[cfg(verus_keep_ghost)]
 mod frame;
+#[cfg(verus_keep_ghost)]
+mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod listed;

@@ -87,6 +87,13 @@ pub(in crate::kql) open spec fn in_order_of(rows: Seq<Record>, order: Seq<int>) 
     order.map_values(|i: int| rows[i])
 }
 
+/// Whether the rows of a table may come in any order: "rows have no order" before a `sort`.
+pub(in crate::kql) open spec fn any_order(t: Tabled) -> bool {
+    forall|rows: Seq<Record>, order: Seq<int>|
+        #![trigger in_order_of(rows, order)]
+        (t.may)(Ok(rows)) && is_order(order, rows.len()) ==> (t.may)(Ok(in_order_of(rows, order)))
+}
+
 /// Whether `f` is an outcome of `may` in some order.
 pub(in crate::kql) open spec fn reorders(
     may: Rows,

@@ -21,7 +21,8 @@ fn a_count_reads_no_more_than_it_has() {
     let rows = module("T | summarize countif()");
     assert!(rows.contains(r#""agg":"count","at""#), "{rows}");
     let of = module("T | summarize count(a)");
-    assert!(of.contains(r#""agg":"count","of":{"field":"a""#), "{of}");
+    // It counts rows: Kusto counts those where `a` is null too.
+    assert!(of.contains(r#""agg":"count","at""#), "{of}");
     assert!(!boxed("T | summarize sumif(a)", "sumif"));
     assert!(boxed("T | summarize count(a, b)", "count"));
     assert!(!boxed("T | summarize percentile(a, 50)", "percentile"));

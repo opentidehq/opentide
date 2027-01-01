@@ -6,13 +6,18 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, From, Keys, Limit, Op,
+    Order, Plan, Predicate, Reach, Term, Why,
 };
-use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
+use crate::words::{
+    Case, Clash, Depends, Dir, JoinKind, MissingKey, OnEmpty, OnFailure, Place, Repeats, Truth,
+    Wildcards,
+};
 
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
+use super::texts::chosen_if;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
@@ -27,6 +32,9 @@ const KEYS: u32 = 20_000;
 
 /// The most that it may be told to keep: "Minimum 1", "Variable default: 1,000,000".
 const MOST_KEYS: u32 = 1_000_000;
+
+/// The column of the number of a table's rows that an event's key has.
+const MATCHED: &str = "$matches";
 
 /// The rows of a table one event can match with `nrows=max`.
 const MATCHES: u32 = 500;
@@ -653,21 +661,24 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The mode of a `match()`, and how many rows an event can match.
-    fn match_rows(&self, call: &Call) -> Option<(String, Limit<u32>)> {
+    /// The mode of a `match()`, how many rows an event can match, and that number.
+    fn match_rows(&self, call: &Call) -> Option<(String, Limit<u32>, u32)> {
         let mode = match call.get("mode") {
             None => "string".to_owned(),
             Some(mode) => mode.literal()?.to_ascii_lowercase(),
         };
-        let rows = match call.get("nrows") {
-            None => Limit::by(From::Default, 1),
-            Some(n) => match n.literal()?.as_str() {
-                "max" => Limit::stated(MATCHES),
-                n => Limit::stated(count_up_to(n, MATCHES)?),
-            },
+        let (rows, most) = match call.get("nrows") {
+            None => (Limit::by(From::Default, 1), 1),
+            Some(n) => {
+                let most = match n.literal()?.as_str() {
+                    "max" => MATCHES,
+                    n => count_up_to(n, MATCHES)?,
+                };
+                (Limit::stated(most), most)
+            }
         };
         let known = matches!(mode.as_str(), "string" | "glob" | "cidr");
-        known.then_some((mode, rows))
+        known.then_some((mode, rows, most))
     }
 
     fn matched(
@@ -713,7 +724,7 @@ impl Lowerer<'_> {
         if unnamed || fields.is_empty() || fields.len() != columns.len() || (negated && !strict) {
             return false;
         }
-        let Some((mode, rows)) = self.match_rows(call) else {
+        let Some((mode, rows, most)) = self.match_rows(call) else {
             return false;
         };
         // Without `include` every column but those of the key is added.
@@ -748,19 +759,18 @@ impl Lowerer<'_> {
             1 => tests.remove(0),
             _ => self.at(Predicate::all(tests), at),
         };
+        // "The last matching row in the file" is used of exact matches, and the
+        // rows of a table have no place. So where a key has more rows than are
+        // taken, the columns they give are the box's.
+        let counted = !negated && mode == "string" && !include.is_empty();
         let mut found = Flow::new(table);
         self.node(&mut found, at, |plan| plan.filter(test));
+        if counted {
+            self.count_matched(&mut found, at);
+        }
         let order = self.match_order(&mode, &columns, at);
         self.node(&mut found, at, |plan| plan.keep(rows, Keys::None, order));
-        let set: Vec<(String, Term)> = if negated {
-            let hit = self.at(Term::constant(Constant::Bool(true)), at);
-            vec![("$hit".to_owned(), hit)]
-        } else {
-            include
-                .iter()
-                .map(|c| (c.clone(), self.at(Term::field(c, None), at)))
-                .collect()
-        };
+        let set = self.matched_columns(&include, negated, counted, at);
         self.node(&mut found, at, |plan| plan.project(set, Vec::new()));
         let inner = found.plan;
         self.node(flow, at, |plan| {
@@ -769,6 +779,9 @@ impl Lowerer<'_> {
         if let Some(written) = written {
             self.none_found(flow, at, call.at, written);
         } else {
+            if counted {
+                self.one_row_or_box(call, flow, &fields, &include, most, at);
+            }
             for name in &include {
                 flow.cols.set(name, false);
             }
@@ -781,5 +794,91 @@ impl Lowerer<'_> {
             }
         }
         true
+    }
+
+    /// The number of the rows found, on each of them.
+    fn count_matched(&self, found: &mut Flow, at: ByteSpan) {
+        let rows_of_key = self.at(Aggregate::new(MATCHED, Agg::Rows), at);
+        self.node(found, at, |plan| {
+            plan.window(Keys::None, Order::default(), Frame::All, vec![rows_of_key])
+        });
+    }
+
+    /// What a row of the table gives the event: its columns, under names of
+    /// their own where the number of the key's rows decides what they are.
+    fn matched_columns(
+        &self,
+        include: &[String],
+        negated: bool,
+        counted: bool,
+        at: ByteSpan,
+    ) -> Vec<(String, Term)> {
+        if negated {
+            let hit = self.at(Term::constant(Constant::Bool(true)), at);
+            return vec![("$hit".to_owned(), hit)];
+        }
+        let mut set = Vec::new();
+        for (i, column) in include.iter().enumerate() {
+            let name = if counted {
+                format!("$m{i}")
+            } else {
+                column.clone()
+            };
+            set.push((name, self.at(Term::field(column, None), at)));
+        }
+        if counted {
+            set.push((MATCHED.to_owned(), self.at(Term::field(MATCHED, None), at)));
+        }
+        set
+    }
+
+    /// Each column `match()` adds: the row's, unless its key has more rows than
+    /// `most`, where LogScale is asked which the event gets. An event without a
+    /// row, and a row without the column, keep what the event had.
+    fn one_row_or_box(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        fields: &[String],
+        include: &[String],
+        most: u32,
+        at: ByteSpan,
+    ) {
+        let mut set = Vec::new();
+        let mut held = vec![MATCHED.to_owned()];
+        for (i, column) in include.iter().enumerate() {
+            let column = column.clone();
+            let row = format!("$m{i}");
+            // The row it takes depends on the call, the column and the
+            // event's keys, and on nothing else that the event holds.
+            let text = self
+                .query
+                .get(call.at.start..call.at.end)
+                .unwrap_or_default();
+            let text = self.at(Term::text(text), at);
+            let named = self.at(Term::text(&column), at);
+            let mut args = vec![Argument::Of(text), Argument::Of(named)];
+            for field in fields {
+                args.push(Argument::Of(self.read(field, &flow.cols, at).0));
+            }
+            let mut of = Boxed::new("match row", Why::Unsupported, args);
+            of.reads = Some(Depends::Args);
+            // Where several rows are taken, the events they make hold the same
+            // keys and each gets its own row, so the answers may differ.
+            of.same_answer = (most == 1).then_some(Repeats::Always);
+            of.on_failure = Some(OnFailure::Missing);
+            let asked = self.at(Term::boxed(of), call.at);
+            let count = self.at(Term::field(MATCHED, None), at);
+            let limit = self.whole(i64::from(most), at);
+            let more = self.holds(count, Op::Gt, limit, at);
+            let value = self.at(Term::field(&row, None), at);
+            let there = self.at(Predicate::present(value), at);
+            let value = self.at(Term::field(&row, None), at);
+            let old = self.at(Term::field(&column, None), at);
+            let value = self.at(chosen_if(there, value, old), at);
+            set.push((column, self.at(chosen_if(more, asked, value), at)));
+            held.push(row);
+        }
+        self.node(flow, at, |plan| plan.map(set).without(held));
     }
 }

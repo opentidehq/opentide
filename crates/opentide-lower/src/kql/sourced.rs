@@ -1435,6 +1435,7 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
         Does::Distinct(star, items) => {
             super::distinct::lemma_same_distinct(q, was, before, stage, star, items@);
         },
+        Does::Summarize(..) => super::grouped::lemma_same_groups(q, was, before, stage),
         _ => lemma_same_others(q, was, before, stage),
     }
 }

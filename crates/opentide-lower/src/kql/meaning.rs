@@ -63,6 +63,10 @@
 //!   some run of consecutive terms of a sum of whole numbers leaves 64 bits,
 //!   whatever grouping a module adds in, and so is KQL's wrapped sum
 //!   (`long_sum`);
+//! - so it is with the `sum` of a group's whole numbers, and the `sum` of a
+//!   `real` is either the exact sum rounded once, null past the greatest double,
+//!   or KQL's, which adds one double after another and may come to an infinity
+//!   (`tables::grouped::one_value`);
 //! - KQL's `==` and `!=` with an `int` on the left read a `long` or a `dynamic`
 //!   at the right by its low 32 bits (`int(5) == 4294967301` is true), where a
 //!   module may compare the whole number (`values::compared`); `in` beside an
