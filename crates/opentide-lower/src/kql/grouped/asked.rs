@@ -710,18 +710,24 @@ pub(super) open spec fn is_covered(
 }
 
 /// What a test comes to at a row, where that is one outcome.
-pub(super) open spec fn truth_at(q: Asked, t: Tabled, p: Expr, row: Record) -> Truth {
+pub(in crate::kql) open spec fn truth_at(q: Asked, t: Tabled, p: Expr, row: Record) -> Truth {
     choose|b: Truth| #[trigger] settles_on(test(on_row(q, t, row), p), b)
 }
 
 /// What a value comes to at a row, where that is one.
-pub(super) open spec fn value_at(q: Asked, t: Tabled, which: Which, x: Expr, row: Record) -> Value {
+pub(in crate::kql) open spec fn value_at(
+    q: Asked,
+    t: Tabled,
+    which: Which,
+    x: Expr,
+    row: Record,
+) -> Value {
     choose|v: Value| #[trigger]
         gives_one(which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v)
 }
 
 /// The rows that an aggregate reads, where it has a test: those that it is true of.
-pub(super) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
+pub(in crate::kql) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
     spec_fn(Record) -> bool,
 > {
     match tested(e) {
@@ -731,17 +737,17 @@ pub(super) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
 }
 
 /// The type of what an aggregate reads, by the columns alone.
-pub(super) open spec fn reads_ty(q: Asked, t: Tabled, e: Expr) -> Type {
+pub(in crate::kql) open spec fn reads_ty(q: Asked, t: Tabled, e: Expr) -> Type {
     read_type(on_row(q, t, Seq::empty()), e)
 }
 
 /// What is made after the group of what a module's aggregate gives for such an expression.
-pub(super) open spec fn finish_of(q: Asked, t: Tabled, e: Expr, v: Value) -> Value {
+pub(in crate::kql) open spec fn finish_of(q: Asked, t: Tabled, e: Expr, v: Value) -> Value {
     finished(said(e)->0.which, reads_ty(q, t, e), v)
 }
 
 /// A value as it reads it: the least of texts passes over the empty ones.
-pub(super) open spec fn read_as(which: Which, ty: Type, v: Value) -> Value {
+pub(in crate::kql) open spec fn read_as(which: Which, ty: Type, v: Value) -> Value {
     if skips(which, ty) {
         no_empty(v)
     } else {
@@ -750,7 +756,7 @@ pub(super) open spec fn read_as(which: Which, ty: Type, v: Value) -> Value {
 }
 
 /// What it reads of each.
-pub(super) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
+pub(in crate::kql) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
     spec_fn(Record) -> Value,
 > {
     match read_of(e) {
@@ -767,7 +773,7 @@ pub(super) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
 }
 
 /// Whether its test and its value may come to those at a row: each may come to something at all.
-pub(super) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -> bool {
+pub(in crate::kql) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -> bool {
     &&& tested(e) matches Some(p) ==> test(on_row(q, t, row), p)(
         Ok::<Truth, Stop>(truth_at(q, t, p, row)),
     )
@@ -783,7 +789,7 @@ pub(super) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -
 }
 
 /// A walk of covered aggregates at such a row.
-pub(super) proof fn lemma_calls_mean(
+pub(in crate::kql) proof fn lemma_calls_mean(
     k: Kql,
     row0: Row,
     after: Kql,
@@ -829,7 +835,7 @@ pub(super) proof fn lemma_calls_mean(
 }
 
 /// What the module asks of a row is whether the test is true of it.
-pub(super) proof fn lemma_test_tells(
+pub(in crate::kql) proof fn lemma_test_tells(
     q: Asked,
     t: Tabled,
     e: Expr,
@@ -868,7 +874,7 @@ pub(super) proof fn lemma_test_tells(
 }
 
 /// What the module reads of a row is its value.
-pub(super) proof fn lemma_value_given(
+pub(in crate::kql) proof fn lemma_value_given(
     q: Asked,
     t: Tabled,
     e: Expr,
@@ -1132,7 +1138,7 @@ pub(in crate::kql) open spec fn are_aggs(
 }
 
 /// What such an aggregate is read as.
-pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> bool {
+pub(in crate::kql) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> bool {
     let s = said(e)->0;
     &&& !a.each
     &&& a.order is None
@@ -1246,7 +1252,7 @@ proof fn lemma_base_has(column: Text, agg: Agg)
 }
 
 /// What such an aggregate is read as.
-pub(super) proof fn lemma_agg_read(
+pub(in crate::kql) proof fn lemma_agg_read(
     j: formal::Json,
     column: Text,
     e: Expr,
