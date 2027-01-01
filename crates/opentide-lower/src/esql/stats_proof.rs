@@ -47,8 +47,8 @@ use super::stages::{
     title, titles, unfolded, within as part_of,
 };
 use super::stats_values::{
-    flat, is_plain, lemma_extreme_taken, lemma_present_taken, lemma_read_rows,
-    lemma_values_arranged,
+    flat, is_plain, lemma_extreme_taken, lemma_plain_whole, lemma_present_taken, lemma_read_rows,
+    lemma_values_arranged, whole_value,
 };
 use super::value::{Ty, doubled};
 use crate::told::applied::{lemma_keys, lemma_over_in_order, lemma_with_in_order, lemma_with_map};
@@ -1794,6 +1794,7 @@ proof fn lemma_agg_values(
     ensures
         super::stages::in_any_order(different(read_values(each)), one(v)),
         is_flat(v),
+        whole_value(v),
 {
     hide(stats_row_ok);
     hide(on);
@@ -1833,6 +1834,14 @@ proof fn lemma_agg_values(
         assert(!(found[0] is List));
     }
     assert(one(v) == super::stages::shaped(found));
+    super::stats_values::lemma_different_of(there);
+    assert forall|i: int| 0 <= i < found.len() implies !((#[trigger] found[i]) is Missing) by {
+        assert(there.contains(found[i]));
+        let k = choose|k: int| 0 <= k < there.len() && there[k] == found[i];
+        broadcast use vstd::seq_lib::group_filter_ensures;
+
+        assert(every.filter(|v: Value| !(v is Missing)).contains(there[k]));
+    }
 }
 
 /// What the other aggregates give: the number of the values, the least or the greatest of
@@ -2055,6 +2064,7 @@ proof fn lemma_end_call(
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
+        whole_value(v),
 {
     hide(stats_row_ok);
     hide(field_ready);
@@ -2123,10 +2133,12 @@ proof fn lemma_agg_call(
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
+        whole_value(v),
         flags(call_in(of.gives@[i].value)) ==> v is Int,
 {
     hide(is_flat);
     hide(flat);
+    hide(whole_value);
     hide(written_alike);
     hide(covered);
     hide(steady);
@@ -2178,6 +2190,7 @@ proof fn lemma_agg_call(
         if differs(c) {
             lemma_read_rows(rows, read, value, each);
             lemma_agg_differs(t, cols, of, rows, e, a, i, read, v);
+            lemma_plain_whole(v);
             assert(!row_free(x));
             return;
         }
@@ -2187,6 +2200,7 @@ proof fn lemma_agg_call(
             }
             assert(a.each);
             lemma_agg_splits(t, cols, of, rows, e, a, i, read, each, v);
+            lemma_plain_whole(v);
             assert(!row_free(x));
             if c.name@ == "percentile"@ {
                 lemma_percent_constant(t, c.args@[1]);
@@ -2203,9 +2217,13 @@ proof fn lemma_agg_call(
         if ranks(c) {
             lemma_own_order(t, cols, of, rows, i);
         }
+        assert(!(v is Map)) by {
+            reveal(is_flat);
+        }
     } else {
         reveal(is_flat);
     }
+    lemma_plain_whole(v);
 }
 
 /// The elements of a value that is no list with a list in it are no lists.
@@ -2215,6 +2233,7 @@ proof fn lemma_flat_one(v: Value, e: Value)
         listed(one(v)).contains(e),
     ensures
         is_plain(e),
+        e is Missing ==> v is Missing || v == Value::List(seq![Value::Missing]),
 {
     let k = choose|k: int| 0 <= k < listed(one(v)).len() && listed(one(v))[k] == e;
     reveal_with_fuel(one, 2);
@@ -2270,6 +2289,7 @@ pub(super) proof fn lemma_field_is(
         ),
         v is List ==> !gives_one(cols, call_in(of.gives@[i].value)),
         is_flat(v),
+        whole_value(v),
         flags(call_in(of.gives@[i].value)) ==> v is Int,
 {
     let kc = rows_cols(t, cols, of);

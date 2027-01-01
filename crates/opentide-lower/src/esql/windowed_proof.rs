@@ -46,12 +46,14 @@ use crate::told::rows::set_on;
 use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
 
+pub(super) mod tables;
+
 verus! {
 
 // Without the keys of a sort ------------------------------------------------------------
 /// The keys of a `STATS` are worth the same on a row with and without the keys of a `SORT`.
 #[verifier::spinoff_prover]
-proof fn lemma_keys_unsorted(t: Told, cols: Columns, of: Stats, row: Record)
+pub(super) proof fn lemma_keys_unsorted(t: Told, cols: Columns, of: Stats, row: Record)
     requires
         apart(cols),
         tidy_row(cols, row),
@@ -1035,7 +1037,7 @@ pub(super) proof fn lemma_window_singles(
 }
 
 /// The names of the keys and of the fields are apart, also as they are stored.
-proof fn lemma_names_apart(t: Told, cols: Columns, of: Stats)
+pub(super) proof fn lemma_names_apart(t: Told, cols: Columns, of: Stats)
     requires
         stats_ready(t, cols, of),
     ensures

@@ -42,6 +42,7 @@ use super::stats_proof::{
     lemma_field_is, lemma_groups, only_of, reads_one, rendered, rows_cols, shown, stats_ready,
     stats_row_ok, value_of,
 };
+use super::stats_values::whole_value;
 use super::stats_whole::wide::{is_of_field, lemma_wide_reads};
 use super::stats_whole::{
     all_ready, covers_stats, kept_beside, key_made, keys_made, keys_proved, lemma_key_reads,
@@ -203,9 +204,11 @@ pub(super) open spec fn window_ready(h: How, l: Lower<'_>, input: Json, of: Stat
 }
 
 /// What an aggregate of a field says: no map and no list in a list, a list only where the
-/// field's column is not said to hold none, and a number of what is compared with 0.
+/// field's column is not said to hold none, none of nothing and none with a null in it, and a
+/// number of what is compared with 0.
 pub(super) open spec fn said_well(cols: Columns, c: Call, v: Value) -> bool {
     &&& flat(v)
+    &&& whole_value(v)
     &&& v is List ==> !gives_one(cols, c)
     &&& flags(c) ==> v is Int
 }

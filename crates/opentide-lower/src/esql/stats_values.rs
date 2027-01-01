@@ -30,9 +30,24 @@ pub(super) open spec fn flat(v: Value) -> bool {
         0 <= i < items.len() ==> !((#[trigger] items[i]) is Missing) && is_plain(items[i])
 }
 
+/// The same, and it is no list of nothing, which no column of Elasticsearch holds: a field
+/// without a value is missing.
+pub(super) open spec fn whole_value(v: Value) -> bool {
+    flat(v) && v != Value::List(Seq::empty())
+}
+
 /// Whether a value is no list and no map.
 pub(super) open spec fn is_plain(v: Value) -> bool {
     !(v is List) && !(v is Map)
+}
+
+/// Such a value is one of a column.
+pub(super) proof fn lemma_plain_whole(v: Value)
+    requires
+        is_plain(v),
+    ensures
+        whole_value(v),
+{
 }
 
 // The order of the values ----------------------------------------------------------
@@ -661,7 +676,7 @@ pub(super) proof fn lemma_different_taken(a: Seq<Value>, b: Seq<Value>)
 }
 
 /// The different ones of some values are among them.
-proof fn lemma_different_of(of: Seq<Value>)
+pub(super) proof fn lemma_different_of(of: Seq<Value>)
     ensures
         forall|i: int| 0 <= i < different(of).len() ==> of.contains(#[trigger] different(of)[i]),
     decreases of.len(),

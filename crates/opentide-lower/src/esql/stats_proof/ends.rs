@@ -28,7 +28,7 @@ use super::super::stages::{
     Told, as_sorted, asked, choosable, compared_values, is_first, keyed_row, none_past, on,
     ordered_pairs,
 };
-use super::super::stats_values::flat;
+use super::super::stats_values::{flat, whole_value};
 use super::{call_in, counts_rows, differs, gathers, rows_cols, stats_row_ok};
 use crate::told::groups::each::{is_end, is_past, is_ranked, is_told, pair_in, pairs_of};
 use crate::told::there;
@@ -102,7 +102,7 @@ pub(in crate::esql) open spec fn end_ok(
     )
     // A row holds `@timestamp` itself, not below another name.
     &&& stamped(c) ==> one(column(Value::Map(row), stored(cols, "@timestamp"@))) == b
-    &&& one(v) == v && is_flat(v) && (single(cols, x) ==> !(v is List))
+    &&& one(v) == v && is_flat(v) && whole_value(v) && (single(cols, x) ==> !(v is List))
     &&& on(t, rows_cols(t, cols, of), keyed, x) == v
     &&& one(b) == b && flat(b) && fits_64(listed(b).len() as int)
     &&& forall|e: Value| #[trigger] listed(b).contains(e) ==> as_sorted(e) == e
@@ -347,7 +347,7 @@ pub(in crate::esql) proof fn lemma_agg_ends(
                 one(v),
             )
             &&& v is List ==> !single(cols, c.args@[0])
-            &&& is_flat(v)
+            &&& is_flat(v) && whole_value(v)
         }),
 {
     hide(own_key);
