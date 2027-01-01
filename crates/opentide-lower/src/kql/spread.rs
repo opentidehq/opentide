@@ -1248,7 +1248,7 @@ proof fn lemma_made_rows(
     assert forall|k: int| 0 <= k < spread(rows, o).len() implies (#[trigger] g(k) matches Ok(more)
         ==> all_fit(q, held_table(q, t, x), more)) by {
         assert(node::from_one(rows, o, k));
-        let (i, j) = choose|i: int, j: int|
+        let (i, j) = choose|i: int, j: int| #[trigger]
             node::comes_from(rows, o, rows.len() as int, k, i, j) && spread(rows, o)[k] == row_at(
                 rows[i],
                 o,

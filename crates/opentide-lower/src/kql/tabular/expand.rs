@@ -125,7 +125,7 @@ fn each_kept(
     } else {
         let lists = kept
             .iter()
-            .map(|(list, name)| (list.clone(), Term::held(name)));
+            .map(|(list, name)| (list.clone(), Term::held(name, None)));
         plan.map(lists.collect())
     };
     let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
@@ -226,6 +226,7 @@ impl Kql<'_> {
     fn read_lists(
         &mut self,
         table: &Table,
+        copies: &Copies,
         of: &Expand,
         rewrites: bool,
     ) -> Vec<(Option<Item>, Option<Type>)> {
@@ -237,7 +238,9 @@ impl Kql<'_> {
                 Gives::Unnamed(of) => self.title(of, &Row::of(table)),
                 Gives::Several(..) => None,
             });
-            read.push((self.items([item], &mut Row::of(table)).pop(), *to));
+            let mut row = Row::of(table);
+            row.copies = Some(copies);
+            read.push((self.items([item], &mut row).pop(), *to));
         }
         let columns = self.with_told(table, of, own.iter().flatten());
         let names = list_names(&columns, &own, of.index.as_ref(), rewrites);
@@ -282,7 +285,7 @@ impl Kql<'_> {
         let mut copies = std::mem::take(&mut table.copies);
         // And each is read of the row as it came: the type that one is given is that
         // of its elements, not of the list that another names.
-        let read = self.read_lists(&table, of, stage == "mv-expand");
+        let read = self.read_lists(&table, &copies, of, stage == "mv-expand");
         // One plain column of lists of a closed table: the expansion that is proved.
         if stage == "mv-apply"
             && let Some((Some(made), _)) = read.first()
@@ -388,7 +391,8 @@ impl Kql<'_> {
             match &stage.is {
                 // `*` finds nothing in the list itself, which stands beside the element.
                 Does::Where(Some(of)) if reads_all(of) => return false,
-                Does::Where(_) => {}
+                // That a list is asked for later changes no row.
+                Does::Where(_) | Does::Listed(_) => {}
                 // A column without a name takes `Column1`, whatever the row has.
                 Does::Extend(items) | Does::Project(items)
                     if !items.iter().all(|item| self.is_titled(item, table)) =>
@@ -501,7 +505,7 @@ impl Kql<'_> {
         // elements that tell a list of one.
         let mut read = Vec::new();
         let mut exact = Vec::new();
-        for (made, to) in self.read_lists(&table, of, false) {
+        for (made, to) in self.read_lists(&table, &table.copies, of, false) {
             let Some(made) = made else { continue };
             if table.find(&made.name).is_some() || made.plain {
                 gone.push(made.name.clone());
@@ -527,6 +531,8 @@ impl Kql<'_> {
             .map(|one| one.text.as_str())
             .filter(|name| !columns.iter().any(|(n, _)| n == name))
             .collect();
+        // The columns of the row that the pipeline has with their lists.
+        let mut whole = Vec::new();
         for name in mentioned {
             let ty = table.find(name).unwrap_or(Type::Unknown);
             let param = format!("row::{name}");
@@ -540,6 +546,7 @@ impl Kql<'_> {
             };
             if held {
                 read.push(param.clone());
+                whole.push(name);
             }
             params.push((param, term));
             columns.push((name.to_owned(), ty));
@@ -551,6 +558,9 @@ impl Kql<'_> {
         // The lists whose elements the pipeline makes rows of again, or that are asked as a type.
         let mut kept = Vec::new();
         let mut rows = one;
+        for name in whole {
+            rows.copies.says(name, true);
+        }
         for (name, to) in &lists {
             let is_later = of.later.contains(name);
             let from = if is_later || is_asked(*to) {
@@ -609,7 +619,7 @@ impl Kql<'_> {
                 let term = if exact.contains(param) {
                     held::elements_back(&column)
                 } else if read.contains(param) {
-                    Term::held(&column)
+                    Term::held(&column, None)
                 } else {
                     Term::field(&column, None)
                 };
@@ -617,7 +627,12 @@ impl Kql<'_> {
             })
             .collect();
         let mut columns = table.columns;
+        // The columns of the row stand as they stood, and those of the pipeline as it made them.
+        let mut copies = table.copies;
         for (name, ty) in made.columns {
+            copies.forget(&name);
+            let own = made.copies.source(&name) == name;
+            copies.says(&name, own && made.copies.has_list(&name));
             match columns.iter_mut().find(|(n, _)| *n == name) {
                 Some(column) => column.1 = ty,
                 None => columns.push((name, ty)),
@@ -627,6 +642,7 @@ impl Kql<'_> {
         // Each row has its elements where it stands, so the order of the rows is the outer one.
         Table {
             order: table.order,
+            copies,
             ..Table::new(plan, columns, table.open || made.open)
         }
     }

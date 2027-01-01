@@ -58,11 +58,6 @@ use crate::words::{DropKeep, Maps, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The name of a list's column after the stage, and the column of the table that it is, where
 /// the query writes no more than that.
 #[verus_spec(r =>
@@ -214,7 +209,7 @@ pub(super) fn element_as(profile: &Profile, name: &str, to: Type) -> Term {
         return Term::field(name, None);
     }
     // As it stands: a list of one is no number, and as a text it is a list.
-    let element = Term::held(name);
+    let element = Term::held(name, None);
     proof_decl! { let ghost field = element; }
     if to.is(Type::Str) {
         let r = converted(profile, element, Type::Dyn, to);
