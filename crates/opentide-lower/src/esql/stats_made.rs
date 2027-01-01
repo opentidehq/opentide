@@ -75,6 +75,7 @@ use super::texts_proof::lemma_two_to;
 use super::value::doubled;
 use super::value::{Ty, Val, stored};
 #[cfg(verus_keep_ghost)]
+use crate::eql::value::decimal;
 use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Order, Predicate, Term, Unknown, Why, int, under,
@@ -249,7 +250,8 @@ pub(super) open spec fn name_in(of: Written) -> Option<Text> {
 pub(super) open spec fn names_apart(made: Seq<Aggregate>) -> bool {
     &&& forall|a: int|
         #![trigger made[a]]
-        0 <= a < made.len() ==> (name_in(made[a].formal()) matches Some(name) && own(name))
+        0 <= a < made.len() ==> (name_in(made[a].formal()) matches Some(name) && own(name)
+            && "$agg."@.is_prefix_of(name))
     &&& forall|a: int, b: int|
         0 <= a < b < made.len() ==> name_in((#[trigger] made[a]).formal()) != name_in(
             (#[trigger] made[b]).formal(),
@@ -1641,6 +1643,7 @@ proof fn lemma_apart_more(before: Seq<Aggregate>, after: Seq<Aggregate>, name: T
         after.take(before.len() as int) == before,
         name_in(after.last().formal()) == Some(name),
         own(name),
+        "$agg."@.is_prefix_of(name),
         forall|k: int|
             0 <= k < before.len() ==> name_in((#[trigger] before[k]).formal()) != Some(name),
     ensures
@@ -1652,7 +1655,7 @@ proof fn lemma_apart_more(before: Seq<Aggregate>, after: Seq<Aggregate>, name: T
     if names_apart(before) {
         assert forall|a: int| 0 <= a < after.len() implies (name_in(
             (#[trigger] after[a]).formal(),
-        ) matches Some(n) && own(n)) by {
+        ) matches Some(n) && own(n) && "$agg."@.is_prefix_of(n)) by {
             if a < before.len() {
                 assert(after[a] == before[a]);
             }
@@ -1716,14 +1719,24 @@ fn percent_of(of: &Expr) -> Option<i64> {
     }
 }
 
-/// The name of an aggregate, by `format!`: it is one of the module's own.
-#[verus_verify(external_body)]
+/// The name of an aggregate: it is one of the module's own, and no column of another has it.
+#[verus_verify]
 #[verus_spec(r =>
     ensures
         own(r@),
+        "$agg."@.is_prefix_of(r@),
 )]
 fn agg_name(n: usize) -> String {
-    format!("$agg.{n}")
+    let mut name = String::new();
+    name.push_str("$agg.");
+    decimal(n as u64, &mut name);
+    proof! {
+        let head = "$agg."@;
+        assert(name@.take(head.len() as int) =~= head);
+        reveal_strlit("$agg.");
+        assert(name@[0] == head[0] && name@[1] == head[1]);
+    }
+    name
 }
 
 #[cfg(verus_keep_ghost)]
@@ -2103,6 +2116,7 @@ impl Lower<'_> {
             final(self).s == old(self).s,
             final(self).names == old(self).names,
             own(r@),
+            "$agg."@.is_prefix_of(r@),
             old(self).aggs matches Some(a) ==> forall|k: int| 0 <= k < a.made@.len()
                 ==> name_in((#[trigger] a.made@[k]).formal()) != Some(r@),
     )]

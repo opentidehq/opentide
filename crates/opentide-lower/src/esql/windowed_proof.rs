@@ -46,6 +46,7 @@ use crate::told::rows::set_on;
 use crate::told::windowed::{lemma_one_key, lemma_whole_ways, ones};
 use crate::words::{ListKey, MissingKey};
 
+pub(super) mod gives;
 pub(super) mod tables;
 
 verus! {

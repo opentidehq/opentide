@@ -1706,6 +1706,7 @@ pub(super) proof fn lemma_window_terms(
         r.1.len() == aggs.len(),
         r.2.len() == aggs.len(),
         r.0.len() == of.gives@.len(),
+        exists|owner: Seq<int>| #[trigger] wide_so(l, made, terms, of.gives@, r.0, owner),
         read_each(w, aggs, at, r.1, r.2, among(rows)),
         forall|i: int|
             0 <= i < r.0.len() ==> is_of_field(

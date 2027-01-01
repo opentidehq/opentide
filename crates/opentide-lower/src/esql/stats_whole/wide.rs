@@ -385,7 +385,7 @@ proof fn lemma_wide_row(
 
 // The columns that the `map` keeps ------------------------------------------------------
 /// What stands under a name of some columns that have different names.
-proof fn lemma_named_once(of: Record, n: int)
+pub(in crate::esql) proof fn lemma_named_once(of: Record, n: int)
     requires
         0 <= n < of.len(),
         forall|a: int, b: int|
@@ -478,7 +478,13 @@ pub(in crate::esql) open spec fn takes_column(e: Env, x: means::Term, c: Call, n
 }
 
 /// Such a term is worth the column.
-proof fn lemma_takes_gives(w: World, x: means::Term, c: Call, name: Text, at: Scope)
+pub(in crate::esql) proof fn lemma_takes_gives(
+    w: World,
+    x: means::Term,
+    c: Call,
+    name: Text,
+    at: Scope,
+)
     requires
         takes_column(w.env, x, c, name),
         flags(c) ==> column(Value::Map(at.row), name) is Int,
@@ -1136,13 +1142,14 @@ proof fn lemma_field_reads(
 }
 
 /// The names of the aggregates, as they are read.
-proof fn lemma_names_read(made: Seq<Aggregate>, aggs: Seq<means::Aggregate>)
+pub(in crate::esql) proof fn lemma_names_read(made: Seq<Aggregate>, aggs: Seq<means::Aggregate>)
     requires
         names_apart(made),
         aggs.len() == made.len(),
         forall|k: int| 0 <= k < made.len() ==> says_aggregate(made[k].formal(), #[trigger] aggs[k]),
     ensures
         apart(aggs),
+        forall|k: int| 0 <= k < made.len() ==> "$agg."@.is_prefix_of((#[trigger] aggs[k]).name),
         forall|k: int|
             0 <= k < made.len() ==> name_in(made[k].formal()) == Some((#[trigger] aggs[k]).name),
 {
@@ -1155,7 +1162,8 @@ proof fn lemma_names_read(made: Seq<Aggregate>, aggs: Seq<means::Aggregate>)
     #[trigger] aggs[b]).name by {
         assert(name_in(made[a].formal()) != name_in(made[b].formal()));
     }
-    assert forall|a: int| 0 <= a < aggs.len() implies own((#[trigger] aggs[a]).name) by {
+    assert forall|a: int| 0 <= a < aggs.len() implies own((#[trigger] aggs[a]).name)
+        && "$agg."@.is_prefix_of(aggs[a].name) by {
         assert(name_in(made[a].formal()) == Some(aggs[a].name));
     }
 }

@@ -93,7 +93,7 @@ proof fn lemma_key_flat(t: Told, cols: Columns, of: Stats, row: Record, b: int)
 /// A row of the table and what the aggregates say of its group are what
 /// [`row_ready`] asks.
 #[verifier::spinoff_prover]
-proof fn lemma_row_ready(
+pub(in crate::esql) proof fn lemma_row_ready(
     t: Told,
     cols: Columns,
     of: Stats,
