@@ -60,12 +60,6 @@ use crate::texts::groups::lemma_match_groups;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What the evaluator says of how many groups a pattern has.

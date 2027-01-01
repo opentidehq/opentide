@@ -149,7 +149,7 @@ pub open spec fn asks_itself(of: Part, side: Option<Text>, column: Text) -> bool
 /// Whether a part asks, by itself, for the whole of it.
 pub open spec fn asks_whole(of: Part, side: Option<Text>) -> bool {
     match of {
-        Part::Term(Term::Row) => side is None,
+        Part::Term(Term::Row | Term::Columns) => side is None,
         Part::Term(Term::Opaque(call)) => side is None && exists|i: int|
             0 <= i < call.args.len() && #[trigger] call.args[i] is Row,
         // Its plan may read the sides anywhere.

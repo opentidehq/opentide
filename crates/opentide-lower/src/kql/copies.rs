@@ -974,14 +974,14 @@ fn read_by_source(
 
 /// Whether a value may be no more than a column that is a copy of another one after these
 /// stages: its name, or a call that is given it. A `split` and a `dynamic([…])` make a list of
-/// their own.
+/// their own, and a member or an element of a `dynamic` is read as it is.
 fn reads_copy(source: &Source, before: &[Stage], of: &Expr) -> bool {
     match &of.says {
         Says::Name(name) => {
             !matches!(name.stands, Stands::Nothing) || may_copy(source, before, &name.text)
         }
         Says::Plus(of) => reads_copy(source, before, of),
-        Says::Dynamic(_) => false,
+        Says::Dynamic(_) | Says::Member(..) | Says::Index(..) => false,
         Says::Call(call) => {
             if !matches!(call.stands, Stands::Nothing)
                 || call.args.is_empty()

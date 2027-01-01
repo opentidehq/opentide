@@ -21,6 +21,13 @@
 //! Nothing here speaks of a module, and the lowering is proved to say the same.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use opentide_falco::exceptions::{Exception, Item, Strs};
 #[cfg(verus_keep_ghost)]
@@ -54,6 +61,10 @@ use super::Definitions;
 #[cfg(verus_keep_ghost)]
 use super::field::{Many, Transformer, Ty};
 #[cfg(verus_keep_ghost)]
+pub use super::fnmatch::is_globbed;
+#[cfg(verus_keep_ghost)]
+pub use super::globbed::{beyond_glob, glob_regex, under_regex};
+#[cfg(verus_keep_ghost)]
 use super::operator::{Join, Operator, Sign};
 #[cfg(verus_keep_ghost)]
 use crate::called::{after_last, how_many, in_case, over_each, per_text, together};
@@ -82,7 +93,9 @@ pub ghost struct Asked {
 
 /// The text a condition is written in, and how far on its places are.
 pub ghost struct Page {
+    /// The condition as it is written.
     pub text: Text,
+    /// How far the places of the parsed condition are past those in the text.
     pub shift: nat,
 }
 
@@ -203,13 +216,17 @@ pub open spec fn type_of(name: Text) -> Ty {
 
 /// What libsinsp knows of a side of a comparison when it loads the rule.
 pub ghost struct Sort {
+    /// The type, which says how a value is read.
     pub ty: Ty,
     /// libsinsp's name for the type, which two fields have to share.
     pub declared: Text,
+    /// How many values it has, and how a comparison reads them.
     pub many: Many,
     /// `fd.types` can be an empty list, which exists and is in every set.
     pub may_be_empty: bool,
+    /// Whether it cannot be on the right of a comparison.
     pub no_rhs: bool,
+    /// Whether no transformer takes it.
     pub no_transformer: bool,
     /// Its name as it is written, where it is a field.
     pub field: Option<Text>,
@@ -226,13 +243,17 @@ pub ghost enum Side {
     /// Falco reads it, and what it gives is not said here, by the name of what
     /// is not. The host answers for the test.
     Beyond(Beyond),
+    /// Falco reads it, and this is what libsinsp knows of it.
     Known(Sort),
 }
 
 /// What only the host can answer, and what its answer depends on.
 pub ghost struct Beyond {
+    /// The name the host is asked by.
     pub name: Text,
+    /// What the answer depends on.
     pub reads: Depends,
+    /// Whether equal inputs give equal answers.
     pub repeats: Repeats,
 }
 
@@ -762,6 +783,7 @@ pub ghost enum Reading {
     TooGreat,
     /// It may be the name of a list that nobody gave.
     AList,
+    /// The value it is read as.
     Is(Value),
 }
 
@@ -877,6 +899,7 @@ pub open spec fn reading(e: Env, d: Definitions, ty: Ty, s: Text) -> Reading {
 pub ghost enum Right {
     /// A name that no list has, where there may be one that nobody gave.
     Unresolved(Text),
+    /// Constants: one text, or the items of a list.
     Texts(Seq<Text>),
     /// A field.
     Of(Expr),
@@ -984,10 +1007,12 @@ pub open spec fn takes_list(op: Operator) -> bool {
     op.modifier is Some || op.sign is In || op.sign is Intersects || op.sign is Under
 }
 
+/// Whether an operator asks for equality or membership: `=`, `!=`, `in` or `intersects`.
 pub open spec fn is_equality(of: Sign) -> bool {
     of is Eq || of is Ne || of is In || of is Intersects
 }
 
+/// Whether an operator compares by order: `<`, `<=`, `>` or `>=`.
 pub open spec fn is_order(of: Sign) -> bool {
     of is Lt || of is Le || of is Gt || of is Ge
 }
@@ -1020,11 +1045,9 @@ pub open spec fn allowed(op: Operator, sort: Sort) -> bool {
 }
 
 // Patterns. Each is what its operator matches, written for the regular
-// expressions or the globs of a module by functions that are trusted to.
-/// Whether a glob has a part that a module's globs do not: a bracket, or a `?`,
-/// which is one byte for Falco.
-pub uninterp spec fn beyond_glob(pattern: Text) -> bool;
-
+// expressions or the globs of a module. What a glob and a path are written as
+// is in `globbed`. `found` proves that it finds what `fnmatch` and `is_under` say,
+// so that [`how`] asks a glob and a path for what the C library and `pmatch` do.
 /// Whether a glob has a `\` that a module's globs and `fnmatch` read two ways.
 /// Both read one before `\`, `*` or `?` as that character. Before any other
 /// character `fnmatch` reads the character alone and a module's globs keep the
@@ -1048,12 +1071,6 @@ pub open spec fn needs_a_regex(pattern: Text) -> bool {
     beyond_glob(pattern) || odd_escape(pattern)
 }
 
-/// Whether a path of `pmatch` has a glob character.
-pub open spec fn is_globbed(path: Text) -> bool {
-    exists|i: int|
-        0 <= i < path.len() && (#[trigger] path[i] == '*' || path[i] == '?' || path[i] == '[')
-}
-
 /// Whether two of the paths of a `pmatch` have a glob. libsinsp keeps such
 /// components of the paths in a hash table, and once one of them fits, compares
 /// the next one of the table with the component after it
@@ -1066,17 +1083,30 @@ pub open spec fn two_globbed(paths: Seq<Text>) -> bool {
         )
 }
 
-/// A glob as a regular expression over the whole text (`fnmatch` in the C locale).
-pub uninterp spec fn glob_regex(pattern: Text) -> Option<Text>;
-
-/// A POSIX regular expression as RE2 writes it; `None` where RE2 refuses it.
-pub uninterp spec fn posix_regex(pattern: Text) -> Option<Text>;
-
-/// What matches the paths under one, component by component.
-pub uninterp spec fn under_regex(path: Text) -> Option<Text>;
+/// A `regex` of Falco, which RE2 reads in its POSIX mode, as a module writes it
+/// for the default mode; `None` where the POSIX mode refuses what the default
+/// one takes. What both refuse, such as a count over 1,000 or `[b-a]`, is
+/// written through, and the module's pattern is then one that is not read. The
+/// two modes read a quantifier after a quantifier differently: `x+?` is `(x+)?`
+/// in the POSIX mode, which is how a POSIX pattern is meant, and a lazy `+` in
+/// the default one. So what is written is each item with its first quantifier,
+/// and each one more joined or put around `(?:...)`
+/// ([`posix::item`](super::posix::item)).
+pub open spec fn posix_regex(pattern: Text) -> Option<Text> {
+    match super::posix::level(pattern) {
+        Some((written, rest)) => if rest.len() == 0 {
+            Some(written)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
 
 /// Whether a path has no component, so that every path is under it.
-pub uninterp spec fn is_root(path: Text) -> bool;
+pub open spec fn is_root(path: Text) -> bool {
+    forall|i: int| 0 <= i < path.len() ==> #[trigger] path[i] == '/'
+}
 
 /// The text whose bytes some hexadecimal digits say.
 pub ghost enum Bytes {
@@ -1084,6 +1114,7 @@ pub ghost enum Bytes {
     Refused,
     /// The bytes are no text.
     NoText,
+    /// The text the digits say.
     Text(Text),
 }
 
@@ -1092,7 +1123,9 @@ pub uninterp spec fn bytes_in(digits: Text) -> Bytes;
 
 /// How one value is compared with one constant.
 pub ghost struct Test {
+    /// The operator of a module that compares.
     pub op: means::Op,
+    /// How letter case counts.
     pub case: Case,
     /// What both are read as first.
     pub to: Option<As>,
@@ -1114,11 +1147,13 @@ pub open spec fn regex(flags: Text) -> means::Op {
 
 /// How an operator compares, and what its constants say.
 pub ghost enum How {
+    /// Falco refuses the rule.
     Refused,
     /// What it asks is not said here.
     Beyond,
     /// Every value of the field meets one of the constants.
     Always,
+    /// A module's operator, how letter case counts, and the constants it takes.
     Test(means::Op, Case, Seq<Text>),
 }
 
@@ -1161,10 +1196,11 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
                 case_of(folds),
                 texts,
             )
-        } else if exists|i: int| 0 <= i < texts.len() && glob_regex(#[trigger] texts[i]) is None {
+        } else if exists|i: int|
+            0 <= i < texts.len() && glob_regex(#[trigger] texts[i], folds) is None {
             How::Beyond
         } else {
-            How::Test(regex("s"@), case_of(folds), each(|s: Text| glob_regex(s)))
+            How::Test(regex("s"@), case_of(folds), each(|s: Text| glob_regex(s, folds)))
         },
         // `^` and `$` also match at line breaks.
         Sign::Regex => if exists|i: int|
@@ -1326,10 +1362,13 @@ pub open spec fn is_dns(sort: Sort) -> bool {
 
 /// The constants of a comparison, read by the type of the field.
 pub ghost enum Constants {
+    /// A constant does not fit its field, so Falco refuses the rule.
     Refused,
+    /// A constant is a number that a module has no room for.
     TooGreat,
     /// The name of a list that nobody gave.
     AList(Text),
+    /// The values that all of them are read as.
     Are(Seq<Value>),
 }
 
@@ -1432,6 +1471,7 @@ pub ghost enum Says {
     Refused,
     /// What the host answers for these values.
     Host(Beyond, Seq<Value>),
+    /// Whether the test holds.
     Is(bool),
 }
 
@@ -1676,6 +1716,7 @@ pub open spec fn may_say(q: Asked, says: Says, b: bool) -> bool {
 /// How deep the macros of a rule may nest. What needs more has no
 /// meaning here, so nothing that is proved holds of it by accident.
 pub ghost struct Room {
+    /// How many more macros may nest one in another.
     pub macros: nat,
 }
 
@@ -1742,6 +1783,7 @@ pub ghost enum Wrote {
     Refused,
     /// It adds values to an exception that nobody gave.
     NotGiven,
+    /// The text of the condition it writes.
     Text(Text),
 }
 

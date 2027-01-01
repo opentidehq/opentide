@@ -16,6 +16,7 @@ mod group_functions;
 mod groups;
 mod included;
 mod joined;
+mod kv_step;
 mod latest;
 mod lists;
 mod matched;
@@ -24,6 +25,8 @@ pub(in crate::cql) mod passed;
 mod pending;
 mod sums;
 mod tables;
+mod to_list;
+mod tops;
 mod ungrouped;
 mod unmatched;
 mod usual_words;
@@ -1605,7 +1608,8 @@ proof fn lemma_none_pass(g: Ground, query: Text, cols: Layout, before: Events, a
     if after.len() > 0 {
         let holds = |e: Event| (|q: Asked| false)(asked(g, query, cols, row_of(e)));
         assert(after =~= before.filter(holds));
-        before.filter_lemma(holds);
+        broadcast use vstd::seq_lib::group_filter_ensures;
+
         assert(holds(after[0]));
     }
 }

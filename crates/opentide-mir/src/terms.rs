@@ -41,7 +41,7 @@ use crate::budget::deeper;
 use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{fits_arity, is_ready, left_of};
-use crate::columns::{column_of_row, columns, field_value, held_value, leaves};
+use crate::columns::{column_of_row, columns, each_value, field_value, held_value, leaves};
 use crate::family::both;
 #[cfg(verus_keep_ghost)]
 use crate::family::{
@@ -233,6 +233,7 @@ fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         Term::Param(name) => Ok(named(at.params, name.as_str())),
         Term::Element(name) => Ok(named(at.elements, name.as_str())),
         Term::Row => Ok(Value::List(leaves(&Value::Map(columns(at.row, false))))),
+        Term::Columns => Ok(Value::List(each_value(&columns(at.row, true)))),
         Term::Opaque(ask) => answer(w, ask, at),
         Term::Open(open) => open_term(w, open, at),
     }

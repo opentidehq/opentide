@@ -14,11 +14,6 @@ use vstd::prelude::*;
 
 use crate::told::lemma_each;
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a key holds terms or predicates, in an object that a function or a

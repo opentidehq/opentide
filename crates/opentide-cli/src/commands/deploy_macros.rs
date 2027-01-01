@@ -10,7 +10,9 @@
 //!   or `--file`) reconciles each tenant it opens with the file: an enabled
 //!   entry is created or updated, and a macro the state file records that the
 //!   file no longer holds for the tenant is reported retirable, or retired
-//!   when the run retires definitions, after the saved searches.
+//!   when the run retires definitions, after the saved searches. One that
+//!   another workspace of the repository names on the same backend stays,
+//!   and a record alone does not overwrite it (#6106).
 //! - **A narrowed run** writes only the macros the rules it selects call on
 //!   the tenant, transitively ([`macros_sent_with_rule`]), and never retires.
 //! - Per tenant, a macro goes after the macros of the file it calls, and a
@@ -41,6 +43,7 @@ use opentide_workspace::state::inflight::MacrosRecord;
 use opentide_workspace::{OsFs, Workspace};
 
 use super::deploy_order::after_needs;
+use super::deploy_retire::others::Neighbours;
 use crate::env::Env;
 use crate::json::Json;
 
@@ -74,6 +77,10 @@ pub(crate) struct Item {
     /// Whether another tenant of the backend binds it, not this one: drift
     /// compares it on that tenant.
     pub elsewhere: bool,
+    /// Why an inflight record that names the macro does not bind it: another
+    /// workspace of the repository has it on the backend, or whether one does
+    /// cannot be read (#6106).
+    pub holder: Option<String>,
     /// Why the run leaves an entry it would delete to the production run
     /// ([`Ownership::keeps_removed`](crate::commands::deploy_send::Ownership::keeps_removed)).
     pub kept: Option<String>,
@@ -380,6 +387,7 @@ fn owned_by_record(
             owned.entry(identity).or_insert(Bound {
                 recorded,
                 elsewhere: false,
+                record: true,
             });
         }
     }
@@ -388,6 +396,7 @@ fn owned_by_record(
             let bound = Bound {
                 recorded: entry,
                 elsewhere: true,
+                record: false,
             };
             owned.entry(bound.recorded.identity()).or_insert(bound);
         }
@@ -398,6 +407,7 @@ fn owned_by_record(
                 owned.entry(identity).or_insert(Bound {
                     recorded,
                     elsewhere: true,
+                    record: true,
                 });
             }
         }
@@ -410,6 +420,8 @@ struct Bound {
     recorded: StateEntry,
     /// Whether another tenant's file says so.
     elsewhere: bool,
+    /// Whether an inflight record says so, not a state file.
+    record: bool,
 }
 
 /// Whether *tenant* accepts `RELEASE`.
@@ -418,20 +430,63 @@ fn releases(search: &Search<'_>, tenant: &str) -> bool {
     crate::commands::deploy_send::accepts_release(tables, tenant)
 }
 
-/// Why the run leaves the macro *item*, which left the file, to the
-/// production run (deployment-state 1.46); `None` when it retires it, or only
-/// reports it.
-fn kept(search: &Search<'_>, item: &Item) -> Option<String> {
+/// Whether the state file of *tenant* of the workspace at *root* names the
+/// macro *identity*.
+///
+/// # Errors
+///
+/// The file does not read.
+pub(super) fn state_names(
+    fs: &dyn opentide_workspace::FileSystem,
+    root: &std::path::Path,
+    tenant: &str,
+    identity: &Identity,
+) -> Result<bool, String> {
+    wire::load_state(fs, root, tenant)
+        .map(|state| state.get(identity).is_some())
+        .map_err(|error| error.to_string())
+}
+
+/// Why another workspace of the repository has the macro *identity* of
+/// *tenant*, or why that cannot be read; `None` when none has it.
+fn holder(
+    search: &Search<'_>,
+    neighbours: &Neighbours<'_>,
+    tenant: &str,
+    identity: &Identity,
+) -> Option<String> {
+    let fs = search.workspace.fs().as_ref();
+    neighbours.holder(&search.owned.config, (PLATFORM, tenant), |root, peer| {
+        state_names(fs, root, peer, identity)
+    })
+}
+
+/// Why the run leaves the macro *item*, which left the file: to the
+/// production run (deployment-state 1.46), or because another workspace of
+/// the repository has it (#6106). `None` when it retires it, or only reports
+/// it.
+fn kept(search: &Search<'_>, neighbours: &Neighbours<'_>, item: &Item) -> Option<String> {
     if item.action(search.retire)? != "retire" {
         return None;
     }
     let tenant = item.tenant.as_str();
-    let why = search.ownership.keeps_removed(
+    let production = search.ownership.keeps_removed(
         releases(search, tenant),
         (&search.owned.config, search.env),
         (PLATFORM, tenant),
         true,
-    )?;
+    );
+    let why = match production {
+        Some(why) => why,
+        None => {
+            let holder = holder(search, neighbours, tenant, &item.identity)?;
+            format!(
+                "{holder}, so it is not retired there: nothing was sent. When the macro is that \
+                 workspace's alone, remove it from .opentide/states/splunk-macros/{tenant}.json \
+                 of this workspace to end this warning."
+            )
+        }
+    };
     Some(format!(
         "the macro {} left {}, and the state file of tenant {tenant:?} names it; {why}",
         item.identity,
@@ -614,6 +669,7 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
         return run;
     }
     run.resolver = resolver(&read, &tenants);
+    let neighbours = Neighbours::of(workspace, search.env);
     let mut items: Vec<Item> = Vec::new();
     for (plan_tenant, tenant) in &tenants {
         if !opened(full, plan_tenant, search) {
@@ -662,24 +718,16 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
             {
                 continue;
             }
-            // The state file wins over the record for the same identity.
-            let held = state.get(&identity);
-            let from_record = held.is_none() && owned.contains_key(&identity);
-            let bound = owned.get(&identity).filter(|_| from_record);
-            let elsewhere = bound.is_some_and(|bound| bound.elsewhere);
-            let recorded = held.or(bound.map(|bound| &bound.recorded)).cloned();
-            items.push(Item {
-                tenant: tenant.name.clone(),
-                recorded,
-                from_record,
-                elsewhere,
-                kept: None,
-                identity,
-                want: Some(want),
-            });
+            items.push(written(
+                search,
+                &neighbours,
+                &tenant.name,
+                want,
+                (&state, &owned),
+            ));
         }
         if full {
-            left_the_file(search, &mut items, &tenant.name, &state);
+            left_the_file(search, &neighbours, &mut items, &tenant.name, &state);
         }
     }
     let snapshots = snapshot_calls(workspace, &items);
@@ -687,9 +735,51 @@ pub(crate) fn plan(search: &Search<'_>) -> Run {
     run
 }
 
+/// The run's item for the entry *want* of *tenant*: what the state file
+/// records for it, else what binds it beside (*owned*).
+fn written(
+    search: &Search<'_>,
+    neighbours: &Neighbours<'_>,
+    tenant: &str,
+    want: wire::Macro,
+    (state, owned): (&MacroState, &BTreeMap<Identity, Bound>),
+) -> Item {
+    let identity = want.identity();
+    // The state file wins over the record for the same identity.
+    let held = state.get(&identity);
+    let mut bound = owned.get(&identity).filter(|_| held.is_none());
+    // A record alone does not overwrite what another workspace has: the
+    // macro may be gone and made again by it (#6106).
+    let holder = bound
+        .filter(|bound| bound.record)
+        .and_then(|_| holder(search, neighbours, tenant, &identity));
+    if holder.is_some() {
+        bound = None;
+    }
+    let from_record = bound.is_some();
+    let elsewhere = bound.is_some_and(|bound| bound.elsewhere);
+    let recorded = held.or(bound.map(|bound| &bound.recorded)).cloned();
+    Item {
+        tenant: tenant.to_owned(),
+        recorded,
+        from_record,
+        elsewhere,
+        holder,
+        kept: None,
+        identity,
+        want: Some(want),
+    }
+}
+
 /// A full run's items for the macros the state file records on *tenant* and
 /// the file no longer holds for it: to retire, or to report retirable.
-fn left_the_file(search: &Search<'_>, items: &mut Vec<Item>, tenant: &str, state: &MacroState) {
+fn left_the_file(
+    search: &Search<'_>,
+    neighbours: &Neighbours<'_>,
+    items: &mut Vec<Item>,
+    tenant: &str,
+    state: &MacroState,
+) {
     for recorded in &state.entries {
         let identity = recorded.identity();
         if items
@@ -705,9 +795,10 @@ fn left_the_file(search: &Search<'_>, items: &mut Vec<Item>, tenant: &str, state
             recorded: Some(recorded.clone()),
             from_record: false,
             elsewhere: false,
+            holder: None,
             kept: None,
         };
-        item.kept = kept(search, &item);
+        item.kept = kept(search, neighbours, &item);
         items.push(item);
     }
 }
@@ -1172,16 +1263,26 @@ pub(crate) fn names_taken(run: &Run, workspace: &Workspace) -> Vec<Issue> {
         .iter()
         .filter(|item| item.writes() && item.recorded.is_none())
         .filter(|item| snapshot_stanza(workspace, &item.tenant, &item.identity).is_some())
-        .map(|item| Issue {
-            code: wire::NAME_TAKEN,
-            message: format!(
-                "the macro {} is on tenant {} (its snapshot holds it) and the state file does \
-                 not record it: it is someone else's, an app's own or one made in Splunk Web. \
-                 Rename the entry, or adopt the macro by recording it in {}",
-                item.identity,
-                item.tenant,
-                wire::state_path(std::path::Path::new(""), &item.tenant).display()
-            ),
+        .map(|item| {
+            let state = wire::state_path(std::path::Path::new(""), &item.tenant);
+            let whose = item.holder.as_ref().map_or_else(
+                || {
+                    format!(
+                        "it is someone else's, an app's own or one made in Splunk Web. Rename \
+                         the entry, or adopt the macro by recording it in {}",
+                        state.display()
+                    )
+                },
+                |holder| format!("{holder}. Rename the entry"),
+            );
+            Issue {
+                code: wire::NAME_TAKEN,
+                message: format!(
+                    "the macro {} is on tenant {} (its snapshot holds it) and the state file \
+                     does not record it: {whose}",
+                    item.identity, item.tenant,
+                ),
+            }
         })
         .collect()
 }

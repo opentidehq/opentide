@@ -25,7 +25,7 @@ use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::super::values::{anything, either};
 #[cfg(verus_keep_ghost)]
-use super::super::{Asked, Tabled, constant, found, kept_as, test, type_of, value};
+use super::super::{Asked, Tabled, constant, found, kept_as, shown, test, type_of, value};
 #[cfg(verus_keep_ghost)]
 use super::named::{
     apart, argument_name, column_n, first_names, free_number, last_number, name_by, untyped,
@@ -833,7 +833,7 @@ pub(in crate::kql) open spec fn agg_names(t: Tabled, keys: Seq<Item>, c: Call) -
     if name == "percentiles"@ {
         Seq::new(
             (c.args@.len() - 1) as nat,
-            |i: int| "percentile_"@ + first_name(t, c) + "_"@ + percent_name(c, i + 1),
+            |i: int| "percentile_"@ + shown(first_name(t, c)) + "_"@ + percent_name(c, i + 1),
         )
     } else {
         let gets = gets_of(t, keys, c, c.args@.len());
@@ -859,20 +859,20 @@ pub(in crate::kql) open spec fn gets_name(t: Tabled, c: Call, get: Gets, m: int)
             Some(x) => if !older {
                 x
             } else if m == 0 {
-                most + x
+                most + shown(x)
             } else {
-                most + first_name(t, c) + "_"@ + x
+                most + shown(first_name(t, c)) + "_"@ + shown(x)
             },
             None => if m == 0 {
                 most
             } else {
-                most + first_name(t, c) + "_arg"@ + number_text(m as nat)
+                most + shown(first_name(t, c)) + "_arg"@ + number_text(m as nat)
             },
         }
     } else {
         match own {
             Some(x) => if name == "any"@ {
-                "any_"@ + x
+                "any_"@ + shown(x)
             } else {
                 x
             },
@@ -1131,15 +1131,15 @@ pub(in crate::kql) open spec fn one_name(t: Tabled, c: Call) -> Text {
         && named {
         of
     } else if name == "percentile"@ && c.args@.len() == 2 {
-        "percentile_"@ + of + "_"@ + percent_name(c, 1)
+        "percentile_"@ + shown(of) + "_"@ + percent_name(c, 1)
     } else if (name == "covariance"@ || name == "covariancep"@ || name == "covarianceif"@ || name
         == "covariancepif"@) && c.args@.len() > 1 {
-        name + "_"@ + of + "_"@ + match argument_name(t.columns, c, 1) {
-            Some(x) => x,
+        name + "_"@ + shown(of) + "_"@ + match argument_name(t.columns, c, 1) {
+            Some(x) => shown(x),
             None => Seq::empty(),
         }
     } else {
-        result_prefix(name) + of
+        result_prefix(name) + shown(of)
     }
 }
 
@@ -1266,7 +1266,9 @@ pub(in crate::kql) open spec fn keys_at(
 /// Whether two rows' keys are one: "keys keep a null as a value of its own".
 pub(in crate::kql) open spec fn same_keys(a: Seq<Fate<Value>>, b: Seq<Fate<Value>>) -> bool {
     a.len() == b.len() && forall|j: int|
-        0 <= j < a.len() ==> key(#[trigger] a[j]->Ok_0) == key(b[j]->Ok_0)
+        #![trigger a[j]]
+        #![trigger b[j]]
+        0 <= j < a.len() ==> key(a[j]->Ok_0) == key(b[j]->Ok_0)
 }
 
 /// Whether some group has this row.

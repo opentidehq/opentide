@@ -50,6 +50,8 @@ const DEEP: usize = 16;
 
 /// What a lowering leaves out of its module, and why that changes no alert.
 #[verus_verify]
+// It holds a `&'static str`, which Verus gives no `Clone` spec; no proof clones one.
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftOut {
     /// Where the query writes it.

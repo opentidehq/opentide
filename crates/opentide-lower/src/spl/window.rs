@@ -438,6 +438,7 @@ fn reach_of(table: Table, from: Option<Term>, to: Option<Term>) -> Table {
         (None, None) => {
             proof! {
                 let name = choose|name: formal::Json|
+                    #![trigger seq![("name"@, name)]]
                     is_node(table.plan.formal(), "source"@, seq![("name"@, name)]);
                 assert forall|p: means::Plan, q: means::Plan|
                     #![trigger says_plan(table.plan.formal(), p), says_plan(table.plan.formal(), q)]
@@ -1115,7 +1116,7 @@ impl Lowering<'_> {
                 &&& p is Filter
                 &&& says_plan(table.plan.formal(), *p->Filter_input)
                 &&& forall|on: On, w: World, at: Scope|
-                    old(self).fits(table, on, w, at) && window_asked(*old(self), on, w, *of)
+                    #[trigger] old(self).fits(table, on, w, at) && window_asked(*old(self), on, w, *of)
                         && index_bounds(on, *of) ==> tells(
                         w,
                         p->Filter_condition,
@@ -1145,7 +1146,7 @@ impl Lowering<'_> {
                 &&& p is Filter
                 &&& says_plan(table.plan.formal(), *p->Filter_input)
                 &&& forall|on: On, w: World, at: Scope|
-                    me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(on, *of)
+                    #[trigger] me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(on, *of)
                         ==> tells(w, p->Filter_condition, at, terms::indexed_within(on, of.times@))
             } by {
                 assert(says(said.formal(), p->Filter_condition));
@@ -1192,7 +1193,7 @@ impl Lowering<'_> {
             has_index(*of) ==> forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> {
                 &&& p is Filter
                 &&& forall|on: On, w: World, at: Scope|
-                    old(self).fits(table, on, w, at) && window_asked(*old(self), on, w, *of)
+                    #[trigger] old(self).fits(table, on, w, at) && window_asked(*old(self), on, w, *of)
                         && index_bounds(on, *of) ==> tells(
                         w,
                         p->Filter_condition,
@@ -1294,13 +1295,13 @@ impl Lowering<'_> {
                 implies {
                 &&& p is Filter
                 &&& forall|on: On, w: World, at: Scope|
-                    me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(
+                    #[trigger] me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(
                         on,
                         *of,
                     ) ==> tells(w, p->Filter_condition, at, terms::indexed_within(on, of.times@))
             } by {
                 assert forall|on: On, w: World, at: Scope|
-                    me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(
+                    #[trigger] me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(
                         on,
                         *of,
                     ) implies tells(

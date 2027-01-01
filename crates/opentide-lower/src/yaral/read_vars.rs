@@ -741,7 +741,7 @@ pub(super) proof fn lemma_all_vars(query: Query, lines: Lines, join: Joining)
     let inputs = lines.was.inputs@;
     let vars = vars_of(join.links);
     let some = choose|v: Text| #[trigger] names_input(query, v);
-    assert forall|v: Text| vars.contains(v) == variables(query).contains(v) by {
+    assert forall|v: Text| #[trigger] vars.contains(v) == variables(query).contains(v) by {
         lemma_names_variables(query, v);
         if vars.contains(v) {
             let a = choose|a: int| 0 <= a < vars.len() && vars[a] == v;

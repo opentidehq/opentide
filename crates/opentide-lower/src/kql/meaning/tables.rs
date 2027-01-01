@@ -72,6 +72,8 @@ pub(in crate::kql) mod grouped;
 #[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod joined;
 #[cfg(verus_keep_ghost)]
+pub(in crate::kql) mod keyed;
+#[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod named;
 #[cfg(verus_keep_ghost)]
 pub(in crate::kql) mod parsed;
@@ -892,7 +894,7 @@ pub(in crate::kql) open spec fn search_tag(sr: Search) -> Text {
         None => if sr.finds {
             "source_"@
         } else {
-            "$table"@
+            "$$table"@
         },
     }
 }
@@ -1183,6 +1185,12 @@ pub(in crate::kql) open spec fn projected(q: Asked, before: Tabled, s: Stage) ->
 }
 
 // ------------------------------------------------------------------ fewer columns
+/// Whether a pattern with `*` takes a column of this name. As measured, none takes one whose name
+/// begins with `$`, `*` and `$a*` neither (#6120).
+pub(in crate::kql) open spec fn takes_name(pattern: Text, name: Text) -> bool {
+    !(name.len() > 0 && name[0] == '$') && fits_name(pattern, name)
+}
+
 /// Whether a column is among those `project-away` or `project-keep` names, by
 /// its name or a pattern with `*`.
 pub(in crate::kql) open spec fn names_among(
@@ -1192,7 +1200,7 @@ pub(in crate::kql) open spec fn names_among(
     exists|i: int|
         0 <= i < of.len() && match #[trigger] of[i] {
             super::super::tree::Column::Named(n) => n@ == name,
-            super::super::tree::Column::Like(p) => fits_name(p@, name),
+            super::super::tree::Column::Like(p) => takes_name(p@, name),
         }
 }
 
@@ -1860,11 +1868,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Parse(_) => parsed::parsed(q, before, s),
         // "`parse-kv`": what it reads of each row no page here says: a box,
         // row by row, of its columns.
-        Does::ParseKv(columns) => Tabled {
-            columns: before.columns + columns_of(columns@),
-            may: then(before.may, |rows: Seq<Record>| boxed_each(q, "parse-kv"@, rows)),
-            ..before
-        },
+        Does::ParseKv(columns) => keyed::keyed(q, before, columns_of(columns@)),
         Does::Search(..) => finds::searched(q, before, s, Some("search_arg0"@)),
         // "`invoke f()`": the rows of `f`, the rows before it its first
         // argument.

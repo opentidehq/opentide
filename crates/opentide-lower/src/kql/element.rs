@@ -327,7 +327,7 @@ proof fn lemma_number(of: Term, n: int)
 }
 
 /// What has a constant is read as it, or not at all.
-proof fn lemma_read_as_constant(j: formal::Json, x: means::Term)
+pub(in crate::kql) proof fn lemma_read_as_constant(j: formal::Json, x: means::Term)
     requires
         get(j, "const"@) is Some,
         says_term(j, x),
@@ -373,7 +373,7 @@ pub(in crate::kql) proof fn lemma_number_worth(w: World, of: Term, at: Scope, n:
 
 // ------------------------------------------------------------------ a list, or nothing
 /// Whether the JSON of a value begins as a list's does.
-spec fn bracketed(v: Value) -> bool {
+pub(in crate::kql) open spec fn bracketed(v: Value) -> bool {
     starts(json_text(shown(v)), "["@)
 }
 
@@ -387,7 +387,7 @@ spec fn of_list(v: Value, n: int) -> Value {
 }
 
 /// A list's does.
-proof fn lemma_list_is_bracketed(v: Value)
+pub(in crate::kql) proof fn lemma_list_is_bracketed(v: Value)
     requires
         v is List,
     ensures
@@ -675,7 +675,7 @@ proof fn lemma_shown_worth(w: World, r: Term, of: Term, at: Scope, v: Value)
 }
 
 /// Whether a text begins with the bracket, as the test of a module asks it.
-proof fn lemma_begins(w: World, op: means::Op, v: Text)
+pub(in crate::kql) proof fn lemma_begins(w: World, op: means::Op, v: Text)
     requires
         op is Prefix,
     ensures

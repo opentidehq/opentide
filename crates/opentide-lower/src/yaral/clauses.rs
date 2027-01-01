@@ -57,6 +57,7 @@ use super::spelled::written_of_path;
 #[cfg(verus_keep_ghost)]
 use super::started::{keys_told, same_kind, window_kept};
 use super::{Ctx, Lowering};
+use crate::eql::value::decimal;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};
@@ -445,7 +446,8 @@ impl Lowering<'_, '_> {
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
-    // unproved(pending #5246): `aggregates_in` has no contract of what aggregates
+    // unproved(pending #5246): it differs from `outcomes::is_aggregated`, which counts every `window.*`,
+    // as `window.mode`, while `aggs::AGGREGATES` does not.
     #[verus_verify(external_body)]
     pub(super) fn aggregates(&self, parts: &Query) -> bool {
         let aggregates = parts
@@ -492,7 +494,11 @@ impl Lowering<'_, '_> {
                 }
             }
             proof! {
-                assert forall|c: int| 0 <= c < before.len() implies of[c] == before[c] && keys@[c] == had[c] by {}
+                assert forall|c: int|
+                    #![trigger of[c]]
+                    #![trigger before[c]]
+                    #![trigger had[c]]
+                    0 <= c < before.len() implies of[c] == before[c] && keys@[c] == had[c] by {}
                 assert forall|i: int| 0 <= i < input + 1 && has_own((#[trigger] self.inputs@[i]).source) implies of.contains(i) by {
                     if i < input {
                         let c = choose|c: int| 0 <= c < before.len() && before[c] == i;
@@ -539,10 +545,14 @@ pub(super) open spec fn reads_an_outcome(l: Lowering, expr: Part) -> bool {
 } // verus!
 
 /// The name of the column of an input's id.
-// unproved(pending #5246): Verus does not read the text that `format!` writes
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == "$id."@ + opentide_semantics::text::decimal(input as nat),
+)]
 fn id_column(input: usize) -> String {
-    format!("$id.{input}")
+    let mut name = "$id.".to_owned();
+    decimal(input as u64, &mut name);
+    name
 }
 
 #[verus_verify]

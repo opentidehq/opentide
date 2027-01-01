@@ -53,7 +53,7 @@ use super::super::{Columns, Lowerer};
 verus! {
 
 /// The parts of a value's text, nothing for a missing one.
-spec fn parts_of(v: Value, by: Text) -> Value {
+pub(in crate::cql) open spec fn parts_of(v: Value, by: Text) -> Value {
     match as_text(v) {
         None => Value::Missing,
         Some(s) => Value::List(split(s, by).map_values(|part: Text| Value::Str(part))),
@@ -76,7 +76,7 @@ proof fn lemma_a_part(s: Text, by: Text)
 }
 
 /// `split` of a string by a text.
-proof fn lemma_split_out(e: Env, v: Value, by: Text)
+pub(in crate::cql) proof fn lemma_split_out(e: Env, v: Value, by: Text)
     requires
         one_string(v),
     ensures

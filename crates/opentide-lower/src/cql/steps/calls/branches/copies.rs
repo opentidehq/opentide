@@ -39,7 +39,9 @@ use super::super::super::super::stages::read::filters::{genuine, row_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
-use super::{flow, of_event, set_ok, steady};
+use super::{of_event, set_ok, steady};
+#[cfg(verus_keep_ghost)]
+use crate::cql::flow;
 #[cfg(verus_keep_ghost)]
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]

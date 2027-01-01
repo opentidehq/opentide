@@ -39,7 +39,9 @@ use super::meaning::tables::rows::{any_order, in_any_order, then};
 use super::meaning::tables::shapes::{shape_of, shape_step};
 use super::meaning::tables::step;
 use super::meaning::values::asks;
-use super::meaning::{self, Asked, Tabled, found, kept_as, own_function, test, type_of, value};
+use super::meaning::{
+    self, Asked, Tabled, found, kept_as, own_function, shown, test, type_of, value,
+};
 use super::projected::lemma_apart;
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
@@ -58,11 +60,6 @@ use crate::told::exact::{May, may_be};
 use crate::told::keyed::{lemma_by_node, lemma_no_key_node};
 use crate::told::outcomes::{Comes, comes};
 use crate::told::windowed::ones;
-
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
 
 mod asked;
 mod ended;
@@ -189,9 +186,9 @@ pub(in crate::kql) open spec fn name_with(c: Call, of: Text) -> Text {
             "any_arg0"@
         }
     } else if c.name@ == "percentile"@ && c.args@.len() == 2 {
-        "percentile_"@ + of + "_"@ + percent_name(c, 1)
+        "percentile_"@ + shown(of) + "_"@ + percent_name(c, 1)
     } else {
-        result_prefix(c.name@) + of
+        result_prefix(c.name@) + shown(of)
     }
 }
 

@@ -6,7 +6,9 @@
 use vstd::prelude::*;
 
 use super::cut::count_written;
-use super::lists::{casts_of, spread};
+#[cfg(verus_keep_ghost)]
+use super::lists::_VERUS_VERIFIED_number_name;
+use super::lists::{casts_of, number_name, spread};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
@@ -14,31 +16,41 @@ use crate::form::Value as _;
 use crate::form::{Constant, Term};
 use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
+use crate::kql::applied_plan::is_whole_value;
+#[cfg(verus_keep_ghost)]
+use crate::kql::beside::lemma_found_has;
+#[cfg(verus_keep_ghost)]
 use crate::kql::computed::{
     all_hidden, are_computed as meant_computed, as_list, hides_as, is_computed, lemma_as_list,
     may_keep as may, reads_hidden, some_computed,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kql::computed_plan::{computed_values, is_listed, lemma_computed_stage, sets_lists};
+use crate::kql::computed_plan::{computed_values, is_listed, sets_lists};
 #[cfg(verus_keep_ghost)]
 use crate::kql::cut::{keeps_so_many, written_count};
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::rows::has_column;
+#[cfg(verus_keep_ghost)]
+use crate::kql::placed::{lemma_computed_placed, lemma_resolved, lemma_spread_names, resolved};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
-use crate::kql::spread::{are_pairs, index_of, limit_of, list_of, makes, name_of};
+use crate::kql::spread::{
+    are_pairs, index_of, is_spread, limit_of, list_of, makes, name_of, spread_columns,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::walks_stage;
-use crate::kql::tree::{Argument, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
+use crate::kql::tree::{Argument, Call, Expand, Expr, Gives, Item, Literal, Name, Says, Stands};
 #[cfg(verus_keep_ghost)]
 use crate::kql::tree::{Does, Stage};
 use crate::kql::types::{Table, Type};
 
 /// Whether an expression may come to a column that has lists: a name, or a call that is given
 /// one, but for `split`, which makes a list of its own. Set in another column, a list of one in
-/// it would be its element.
+/// it would be its element. A member or an element of a `dynamic` is no column.
 #[verus_spec(r =>
     ensures
         r == may(known(table.columns@), *of),
@@ -73,7 +85,9 @@ fn may_keep(table: &Table, of: &Expr) -> bool {
         | Says::Compare(..)
         | Says::Between(..)
         | Says::Chain(..)
-        | Says::Minus(_) => false,
+        | Says::Minus(_)
+        | Says::Member(..)
+        | Says::Index(..) => false,
         _ => true,
     }
 }
@@ -177,6 +191,105 @@ pub(super) fn are_computed(table: &Table, of: &Expand) -> bool {
                 return false;
             }
             j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether the one list of an `mv-apply` is a value that stands for all of it, which is then
+/// expanded as `mv-expand` expands a computed list ([`is_whole_value`]).
+#[verus_spec(r =>
+    ensures
+        r == (meant_computed(known(table.columns@), *of) && is_whole_value(
+            known(table.columns@),
+            *of,
+        ) && !table.open),
+)]
+pub(super) fn whole_value(table: &Table, of: &Expand) -> bool {
+    if table.open || of.lists.len() != 1 || of.lists[0].1.is_some() {
+        return false;
+    }
+    if of.index.is_some() || of.limit.is_some() || !are_computed(table, of) {
+        return false;
+    }
+    let Some((name, value)) = named_value(&of.lists[0].0) else {
+        return false;
+    };
+    let is_whole = match &value.says {
+        Says::Member(..) | Says::Index(..) => true,
+        Says::Call(call) => {
+            matches!(call.stands, Stands::Nothing)
+                && (call.name.as_str() == "split" || reads_a_text(table, call))
+        }
+        _ => false,
+    };
+    let hidden = as_hidden(name);
+    let taken = table.find(&hidden).is_some();
+    proof! { lemma_found_has(known(table.columns@), as_list(name@)); }
+    is_whole && !taken
+}
+
+/// Whether a call reads one `string` column, by its name, as JSON.
+#[verus_spec(r =>
+    ensures
+        r == ({
+            &&& call.name@ == "parse_json"@ || call.name@ == "todynamic"@ || call.name@
+                == "parsejson"@
+            &&& call.args@.len() == 1
+            &&& call.args@[0] matches Argument::Of(a) && a.says matches Says::Name(n)
+                && n.stands is Nothing && found(known(table.columns@), n.text@) == Some(Type::Str)
+        }),
+)]
+fn reads_a_text(table: &Table, call: &Call) -> bool {
+    let is_parse = call.name.as_str() == "parse_json"
+        || call.name.as_str() == "todynamic"
+        || call.name.as_str() == "parsejson";
+    if !is_parse || call.args.len() != 1 {
+        return false;
+    }
+    let Argument::Of(value) = &call.args[0] else {
+        return false;
+    };
+    let Says::Name(one) = &value.says else {
+        return false;
+    };
+    matches!(one.stands, Stands::Nothing) && matches!(table.find(&one.text), Some(Type::Str))
+}
+
+/// Whether they are such lists, and no column is called as one that a list is set in, which
+/// would go with it.
+#[verus_spec(r =>
+    ensures
+        r ==> meant_computed(known(table.columns@), *of),
+        meant_computed(known(table.columns@), *of) && (forall|k: int|
+            0 <= k < of.lists@.len() ==> !has_column(
+                known(table.columns@),
+                #[trigger] hides_as(*of, k),
+            )) ==> r,
+)]
+pub(super) fn are_computed_apart(table: &Table, of: &Expand) -> bool {
+    if !are_computed(table, of) {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.lists@.len(),
+            meant_computed(known(table.columns@), *of),
+        decreases of.lists@.len() - i,
+    ))]
+    while i < of.lists.len() {
+        proof! { assert(is_computed(known(table.columns@), of.lists@[i as int])); }
+        if let Some((name, _)) = named_value(&of.lists[i].0) {
+            let hidden = as_hidden(name);
+            proof! {
+                lemma_found_has(known(table.columns@), as_list(name@));
+                assert(hides_as(*of, i as int) == as_list(name@));
+            }
+            if table.find(&hidden).is_some() {
+                return false;
+            }
         }
         i += 1;
     }
@@ -400,17 +513,30 @@ impl Kql<'_> {
         let then = casts_of(self.s.followed(), &over, &pairs);
         let plan = table.plan.map(set);
         let table = Table { plan, ..table };
-        proof_decl! { let ghost (first, names) = (table.plan.formal(), gone@); }
-        let table = spread(table, &over, pairs, then);
-        proof_decl! { let ghost second = table.plan.formal(); }
+        // The number's name is found over the columns as the lists leave them.
+        proof_decl! { let ghost listed = spread_columns(columns, over, of.lists@.len()); }
+        proof! {
+            lemma_spread_names(columns, over, pairs@);
+            vstd::std_specs::vec::axiom_spec_len(&table.columns);
+            vstd::std_specs::vec::axiom_spec_len(&pairs);
+        }
+        let number = {
+            proof_with! { Ghost(listed) }
+            number_name(&table.columns, &pairs, of.index.as_ref())
+        };
+        proof_decl! { let ghost (listing, first, names) = (table, table.plan.formal(), gone@); }
+        let table = spread(table, &over, pairs, then, number.as_ref());
+        proof_decl! { let ghost (spread_out, second) = (table, table.plan.formal()); }
         let plan = table.plan.without(gone);
         let r = Table { plan, ..table };
         proof! {
+            lemma_resolved(listed, over, number);
             if was.copies.keeps_none() && was.order@.len() == 0 {
-                assert(is_listed(was, r, *of, over, sets, names, first, second, self.s.follows().says().rows));
+                assert(is_spread(listing, spread_out, resolved(listed, over), self.s.follows().says().rows));
+                assert(is_listed(was, r, *of, resolved(listed, over), sets, names, first, second, self.s.follows().says().rows));
             }
             assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of) implies #[trigger] walks_stage(*old(self), was, *self, r, s) by {
-                lemma_computed_stage(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second);
+                lemma_computed_placed(*old(self), was, row0, *self, row1, r, s, *of, over, sets, made, names, first, second, number);
             }
         }
         r
@@ -419,7 +545,131 @@ impl Kql<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::as_hidden;
+    use opentide_core::ByteSpan;
+
+    use super::{are_computed_apart, as_hidden, whole_value};
+    use crate::form::Plan;
+    use crate::kql::tree::{Argument, Call, Expand, Expr, Gives, Item, Name, Reach, Says, Stands};
+    use crate::kql::types::{Table, Type};
+
+    fn expr(says: Says) -> Expr {
+        let at = ByteSpan::new(0, 0);
+        Expr {
+            at,
+            outer: at,
+            says,
+        }
+    }
+
+    fn name(text: &str) -> Expr {
+        expr(Says::Name(Name {
+            text: text.to_owned(),
+            at: ByteSpan::new(0, 0),
+            stands: Stands::Nothing,
+        }))
+    }
+
+    fn call(function: &str, args: Vec<Expr>) -> Expr {
+        expr(Says::Call(Call {
+            at: ByteSpan::new(0, 0),
+            name: function.to_owned(),
+            stands: Stands::Nothing,
+            args: args.into_iter().map(Argument::Of).collect(),
+            reach: Reach::default(),
+        }))
+    }
+
+    /// `mv-apply x = <value>`.
+    fn of(value: Expr) -> Expand {
+        let item = Item {
+            at: ByteSpan::new(0, 0),
+            gives: Gives::Named("x".to_owned(), Some(value)),
+        };
+        Expand {
+            as_arrays: false,
+            index: None,
+            lists: vec![(item, None)],
+            limit: None,
+            copied: false,
+            later: Vec::new(),
+        }
+    }
+
+    fn table(columns: &[(&str, Type)], open: bool) -> Table {
+        let columns: Vec<_> = columns
+            .iter()
+            .map(|&(name, ty)| (name.to_owned(), ty))
+            .collect();
+        let names = columns.iter().map(|(name, _)| name.clone()).collect();
+        Table::new(Plan::reference("T", names), columns, open)
+    }
+
+    const COLUMNS: [(&str, Type); 2] = [("d", Type::Dyn), ("s", Type::Str)];
+
+    fn member() -> Expr {
+        expr(Says::Member(Box::new(name("d")), "a".to_owned()))
+    }
+
+    /// A member, an element, a `split` and a text column read as JSON stand for all of a list.
+    #[test]
+    fn a_value_that_stands_for_all_of_a_list_is_taken() {
+        let element = expr(Says::Index(Box::new(name("d")), Box::new(name("s"))));
+        let parsed = ["parse_json", "todynamic", "parsejson"];
+        let mut values = vec![member(), element, call("split", vec![name("s"), name("s")])];
+        values.extend(parsed.map(|one| call(one, vec![name("s")])));
+        let table = table(&COLUMNS, false);
+        for (i, value) in values.into_iter().enumerate() {
+            assert!(whole_value(&table, &of(value)), "{i}");
+        }
+    }
+
+    /// A column, a call that may give one back, and a parse of anything but a text column are
+    /// not.
+    #[test]
+    fn a_value_that_may_be_a_column_is_not_taken() {
+        let values = vec![
+            name("d"),
+            name("s"),
+            call("iff", vec![name("s"), name("d"), name("d")]),
+            call("parse_json", vec![call("tostring", vec![name("d")])]),
+            call("parse_json", vec![name("d")]),
+            call("parse_json", vec![name("s"), name("s")]),
+        ];
+        let table = table(&COLUMNS, false);
+        for (i, value) in values.into_iter().enumerate() {
+            assert!(!whole_value(&table, &of(value)), "{i}");
+        }
+    }
+
+    /// Nor a list with a type, a number or a limit, one of two, or one of a table that is open
+    /// or has the column that the list is set in.
+    #[test]
+    fn more_than_the_one_value_is_not_taken() {
+        let closed = table(&COLUMNS, false);
+        let mut typed = of(member());
+        typed.lists[0].1 = Some(Type::Str);
+        assert!(!whole_value(&closed, &typed));
+        let mut numbered = of(member());
+        numbered.index = Some("i".to_owned());
+        assert!(!whole_value(&closed, &numbered));
+        let mut limited = of(member());
+        limited.limit = Some(name("s"));
+        assert!(!whole_value(&closed, &limited));
+        let mut two = of(member());
+        two.lists.extend(of(member()).lists);
+        assert!(!whole_value(&closed, &two));
+        let taken = [COLUMNS[0], COLUMNS[1], ("list::x", Type::Long)];
+        assert!(!whole_value(&table(&taken, false), &of(member())));
+        assert!(!whole_value(&table(&COLUMNS, true), &of(member())));
+    }
+
+    /// A column called as the one that a list would be set in keeps the list out of it.
+    #[test]
+    fn a_column_of_the_tables_is_not_set_over() {
+        assert!(are_computed_apart(&table(&COLUMNS, false), &of(member())));
+        let taken = [COLUMNS[0], ("list::x", Type::Long)];
+        assert!(!are_computed_apart(&table(&taken, false), &of(member())));
+    }
 
     #[test]
     fn a_list_has_a_column_of_the_lowerings_own() {

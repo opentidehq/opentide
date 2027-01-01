@@ -37,10 +37,13 @@ verus! {
 
 /// A word or a pair of a text.
 pub ghost struct Token {
+    /// Where the word or the pair begins in the text.
     pub start: nat,
+    /// The place behind the word, or behind the pair's value.
     pub end: nat,
     /// Where the key ends, of a pair.
     pub key_end: nat,
+    /// Whether it is a pair, a key with `=` and a value; else it is a word.
     pub pair: bool,
 }
 
@@ -939,6 +942,7 @@ proof fn lemma_dead_at(k: Classes, m: More, name: Text, last: Place, once: bool,
 }
 
 // ---- The whole
+/// Where each token begins and ends.
 pub open spec fn places(t: Seq<Token>) -> Seq<(nat, nat)> {
     t.map_values(|x: Token| (x.start, x.end))
 }

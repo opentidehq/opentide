@@ -93,14 +93,9 @@ use crate::told::rows::within;
 use crate::told::{alike, gives as term_gives, tells, worth};
 use crate::words::{Dir, Place};
 
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 /// Whether a lowering is that of the rows that the aggregates of another read.
 pub(super) open spec fn of_rows(beside: Lower<'_>, rows: Lower<'_>) -> bool {
@@ -1685,6 +1680,7 @@ impl Lower<'_> {
             final(self).text == old(self).text,
             final(self).aggs == old(self).aggs,
             final(self).s == old(self).s,
+            final(self).names == old(self).names,
             own(r@),
             old(self).aggs matches Some(a) ==> forall|k: int| 0 <= k < a.made@.len()
                 ==> name_in((#[trigger] a.made@[k]).formal()) != Some(r@),
@@ -1697,6 +1693,7 @@ impl Lower<'_> {
                 self.text == start.text,
                 self.aggs == start.aggs,
                 self.s == start.s,
+                self.names == start.names,
         ))]
         loop {
             self.named = self.named.wrapping_add(1);

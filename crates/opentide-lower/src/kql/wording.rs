@@ -11,23 +11,25 @@ use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{types_said, values_said};
 #[cfg(verus_keep_ghost)]
 use super::compared::lemma_const_str;
-use super::convert::{converted, text_of, whole_of};
+use super::convert::{self, converted, text_of, whole_of};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    asked, covered, is_part, lemma_settled_value, means_term, reads_alike, ready, values_of,
-    walks_terms,
+    asked, covered, is_converted, is_part, lemma_settled_value, means_term, reads_alike, ready,
+    values_of, walks_terms,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    all_values, delimiting, extracted, replaced_pattern, split_text, swapped_all,
+    all_values, delimiting, extracted, extracted_all, extracted_dynamic, grouped, replaced_pattern,
+    split_text, swapped_all,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{as_written, asks, converted as value_converted, of_all};
+use super::meaning::values::{as_written, asks, by_row, converted as value_converted, of_all};
 #[cfg(verus_keep_ghost)]
 use super::own::{constant_in, constant_int, constant_text, is_counted};
 use super::parted;
+use super::reparsed;
 #[cfg(verus_keep_ghost)]
 use super::rows::{lemma_call_is_no_constant, no_constant};
 use super::scalar::{Expressed, Row};
@@ -35,7 +37,7 @@ use super::scalar::{Expressed, Row};
 use super::texts::reads::{lemma_made_concat, texts as all_texts};
 use super::texts::{self, or_empty};
 #[cfg(verus_keep_ghost)]
-use super::texts::{cut, is_the_cut, mapped_text};
+use super::texts::{cut, flagged, is_the_cut, mapped_text};
 use super::told_calls;
 use super::tree::Argument;
 #[cfg(verus_keep_ghost)]
@@ -45,9 +47,9 @@ use super::types::Type;
 use super::worded::{
     are_read, are_settled, constants_said, fits_word, is_the_word, lemma_concat, lemma_gives_text,
     lemma_text_stays, said_text, takes_so_many, texts_said, the_count, the_number, the_text,
-    walks_word, word_named, word_type, word_value,
+    walks_typed, walks_word, word_named, word_type, word_value,
 };
-use super::{Kql, leave_unread};
+use super::{Kql, json_path, leave_unread, list_slice};
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -92,6 +94,14 @@ pub(super) enum Wording {
     Trim(bool, bool),
     /// `extract(pattern, group, s)`.
     Extract,
+    /// `extract(pattern, group, s, typeof(dynamic))`, of its first three.
+    Held,
+    /// `extract_all(pattern, s)`.
+    ExtractAll,
+    /// `extract_json(path, s)`.
+    ExtractJson,
+    /// `array_slice(list, from, to)`.
+    Slice,
 }
 
 /// What is made of a call's values.
@@ -135,6 +145,12 @@ pub(super) fn wording_of(name: &str, count: usize) -> Option<Wording> {
         Some(Wording::Trim(false, true))
     } else if count == 3 && name == "extract" {
         Some(Wording::Extract)
+    } else if count == 2 && (name == "extract_all" || name == "extractall") {
+        Some(Wording::ExtractAll)
+    } else if count == 2 && (name == "extract_json" || name == "extractjson") {
+        Some(Wording::ExtractJson)
+    } else if count == 3 && name == "array_slice" {
+        Some(Wording::Slice)
     } else {
         None
     }
@@ -151,7 +167,7 @@ spec fn two_and(a: (Term, Type), b: (Term, Type), c: Option<(Term, Type)>) -> Se
 }
 
 /// Whether a term is a value read as a text.
-spec fn is_text_of(rows: RowsSay, one: (Term, Type), r: Term) -> bool {
+pub(in crate::kql) open spec fn is_text_of(rows: RowsSay, one: (Term, Type), r: Term) -> bool {
     &&& plainly(r.formal())
     &&& one.1 == Type::Str ==> r == one.0
     &&& forall|q: Asked, w: World, at: Scope, may: Comes|
@@ -204,7 +220,7 @@ proof fn lemma_texts_of(
 }
 
 /// A text that the query writes is the constant of its term.
-proof fn lemma_written_text(one: (Term, Type), r: Term)
+pub(in crate::kql) proof fn lemma_written_text(one: (Term, Type), r: Term)
     requires
         one.1 == Type::Str ==> r == one.0,
     ensures
@@ -216,7 +232,7 @@ proof fn lemma_written_text(one: (Term, Type), r: Term)
 }
 
 /// And a whole number.
-proof fn lemma_written_number(of: Term, n: int)
+pub(in crate::kql) proof fn lemma_written_number(of: Term, n: int)
     requires
         constant_in(of) == Some(Value::Int(n)),
     ensures
@@ -634,6 +650,126 @@ fn taken_out(
     Worded::Is(r)
 }
 
+/// `extract(pattern, group, of, typeof(dynamic))`.
+#[verus_spec(r =>
+    requires
+        plainly(what.0.formal()),
+        plainly(group.0.formal()),
+        plainly(of.0.formal()),
+    ensures
+        is_the_word(profile.says().rows, Wording::Held, seq![what, group, of], r),
+)]
+fn held_out(
+    profile: &Profile,
+    what: (Term, Type),
+    group: (Term, Type),
+    of: (Term, Type),
+) -> Worded {
+    proof_decl! { let ghost (whole, word) = (seq![what, group, of], Wording::Held); }
+    let pattern = as_text(profile, what);
+    let text = as_text(profile, of);
+    proof! {
+        lemma_written_text(what, pattern);
+        if let Some(n) = the_number(group.1, constant_in(group.0)) {
+            lemma_written_number(group.0, n);
+        }
+        assert(whole[0] == what && whole[1] == group && whole[2] == of);
+    }
+    let Some(written) = text_of(&pattern) else {
+        return Worded::Not;
+    };
+    let Some(number) = whole_of(&group.0) else {
+        return Worded::Not;
+    };
+    if texts::past_groups(written, number) {
+        let because = "the pattern has no such group, whatever the text is";
+        return Worded::Without(texts::nothing_of(Type::Dyn), 2, text, because);
+    }
+    proof_decl! { let ghost was = text; }
+    let r = dynamic_group(profile, written, number, text);
+    proof! { lemma_a_held_group(profile.says().rows, whole, was, written@, number, r); }
+    Worded::Is(r)
+}
+
+/// A group as a `dynamic`: over rows its text, and of a text that the query writes what
+/// `parse_json` reads in it.
+#[verus_spec(r =>
+    requires
+        plainly(text.formal()),
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        group >= 0 ==> forall|q: Asked, w: World, at: Scope, s: Comes|
+            #![trigger asks(q, w, at), worth_any(w, text, at, s)]
+            q.rows == profile.says().rows && asks(q, w, at) && all_texts(s) && worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, extracted_dynamic(q, s, pattern@, group as nat)),
+)]
+pub(super) fn dynamic_group(profile: &Profile, pattern: &str, group: i64, text: Term) -> Term {
+    proof_decl! { let ghost was = text; }
+    if text.as_constant().is_none() {
+        let r = texts::captured_or_none(pattern, group, text);
+        proof! {
+            if group >= 0 {
+                assert forall|q: Asked, w: World, at: Scope, s: Comes|
+                    #![trigger asks(q, w, at), worth_any(w, was, at, s)]
+                    q.rows == profile.says().rows && asks(q, w, at) && all_texts(s) && worth_any(w, was, at, s)
+                        implies worth_any(w, r, at, extracted_dynamic(q, s, pattern@, group as nat)) by {
+                    lemma_wider_worth_any(
+                        w, r, at, grouped(s, pattern@, group as nat),
+                        extracted_dynamic(q, s, pattern@, group as nat),
+                    );
+                }
+            }
+        }
+        return r;
+    }
+    let found = texts::captured(pattern, group, text);
+    proof_decl! { let ghost made = found; }
+    let r = reparsed::read(profile, found);
+    proof! {
+        if group >= 0 {
+            assert forall|q: Asked, w: World, at: Scope, s: Comes|
+                #![trigger asks(q, w, at), worth_any(w, was, at, s)]
+                q.rows == profile.says().rows && asks(q, w, at) && all_texts(s) && worth_any(w, was, at, s)
+                    implies worth_any(w, r, at, extracted_dynamic(q, s, pattern@, group as nat)) by {
+                let may = extracted(s, pattern@, group as nat);
+                assert(worth_any(w, made, at, may));
+                lemma_wider_worth_any(
+                    w, r, at, by_row(q, "function"@, "parse_json"@, seq![may]),
+                    extracted_dynamic(q, s, pattern@, group as nat),
+                );
+            }
+        }
+    }
+    r
+}
+
+/// `extract_all(pattern, of)`.
+#[verus_spec(r =>
+    requires
+        plainly(what.0.formal()),
+        plainly(of.0.formal()),
+    ensures
+        is_the_word(profile.says().rows, Wording::ExtractAll, seq![what, of], r),
+)]
+fn all_taken(profile: &Profile, what: (Term, Type), of: (Term, Type)) -> Worded {
+    proof_decl! { let ghost (whole, word) = (seq![what, of], Wording::ExtractAll); }
+    let pattern = as_text(profile, what);
+    let text = as_text(profile, of);
+    proof! {
+        lemma_written_text(what, pattern);
+        assert(whole[0] == what && whole[1] == of);
+    }
+    proof_decl! { let ghost (asked, read) = (pattern, text); }
+    match texts::extract_all(&pattern, text) {
+        Some(x) => {
+            proof! { lemma_all_taken(profile.says().rows, whole, asked, read, x); }
+            Worded::Is(x)
+        }
+        None => Worded::Not,
+    }
+}
+
 /// What a call makes of its values.
 #[verus_spec(r =>
     requires
@@ -667,6 +803,10 @@ fn worded(profile: &Profile, word: Wording, name: &str, all: Vec<(Term, Type)>) 
         (Wording::ReplaceRegex, Some(third)) => rewritten(profile, first, second, third),
         (Wording::Replace, Some(third)) => rewritten(profile, third, first, second),
         (Wording::Extract, Some(third)) => taken_out(profile, first, second, third),
+        (Wording::Held, Some(third)) => held_out(profile, first, second, third),
+        (Wording::ExtractAll, None) => all_taken(profile, first, second),
+        (Wording::ExtractJson, None) => json_path::at_a_path(profile, first, second),
+        (Wording::Slice, Some(third)) => list_slice::cut_of(profile, first, second, third),
         _ => Worded::Not,
     }
 }
@@ -940,6 +1080,51 @@ proof fn lemma_a_rewrite(
     }
 }
 
+/// What `extract_all` makes is the groups.
+proof fn lemma_all_taken(rows: RowsSay, all: Seq<(Term, Type)>, pattern: Term, text: Term, r: Term)
+    requires
+        all.len() == 2,
+        is_text_of(rows, all[1], text),
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        the_text(all[0].1, constant_in(all[0].0)) matches Some(s) ==> constant_text(pattern)
+            == Some(s),
+        constant_text(pattern) matches Some(p) && (!flagged(p) ==> forall|
+            w: World,
+            at: Scope,
+            s: Comes,
+        |
+            all_texts(s) && #[trigger] worth_any(w, text, at, s) ==> worth_any(
+                w,
+                r,
+                at,
+                extracted_all(s, p),
+            )),
+    ensures
+        is_the_word(rows, Wording::ExtractAll, all, Worded::Is(r)),
+{
+    let word = Wording::ExtractAll;
+    let (types, consts) = (types_in(all), constants_in(all));
+    assert(types[0] == all[0].1 && consts[0] == constant_in(all[0].0));
+    assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+        #![trigger asks(q, w, at), all_worth(w, at, all, vs)]
+        q.rows == rows && asks(q, w, at) && all_worth(w, at, all, vs) && fits_word(
+            q,
+            word,
+            vs,
+            types,
+            consts,
+        ) && are_settled(vs, consts) && are_read(all) implies worth_any(
+        w,
+        r,
+        at,
+        word_value(q, word, vs, types, consts),
+    ) by {
+        assert(worth_any(w, all[1].0, at, vs[1]));
+        assert(worth_any(w, text, at, texts_said(q, vs, types, consts)[1]));
+    }
+}
+
 /// What `extract` makes is the group.
 proof fn lemma_a_group(
     rows: RowsSay,
@@ -968,6 +1153,53 @@ proof fn lemma_a_group(
         is_the_word(rows, Wording::Extract, all, Worded::Is(r)),
 {
     let word = Wording::Extract;
+    let (types, consts) = (types_in(all), constants_in(all));
+    assert(types[0] == all[0].1 && consts[0] == constant_in(all[0].0));
+    assert(types[1] == all[1].1 && consts[1] == constant_in(all[1].0));
+    assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+        #![trigger asks(q, w, at), all_worth(w, at, all, vs)]
+        q.rows == rows && asks(q, w, at) && all_worth(w, at, all, vs) && fits_word(
+            q,
+            word,
+            vs,
+            types,
+            consts,
+        ) && are_settled(vs, consts) && are_read(all) implies worth_any(
+        w,
+        r,
+        at,
+        word_value(q, word, vs, types, consts),
+    ) by {
+        assert(worth_any(w, all[2].0, at, vs[2]));
+        assert(worth_any(w, text, at, texts_said(q, vs, types, consts)[2]));
+    }
+}
+
+/// What `extract` of a `dynamic` makes is that.
+proof fn lemma_a_held_group(
+    rows: RowsSay,
+    all: Seq<(Term, Type)>,
+    text: Term,
+    pattern: Text,
+    group: i64,
+    r: Term,
+)
+    requires
+        all.len() == 3,
+        is_text_of(rows, all[2], text),
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        the_text(all[0].1, constant_in(all[0].0)) matches Some(s) ==> s == pattern,
+        is_counted(all[1].0) ==> (the_number(all[1].1, constant_in(all[1].0)) matches Some(n) ==> n
+            == group),
+        group >= 0 ==> forall|q: Asked, w: World, at: Scope, s: Comes|
+            #![trigger asks(q, w, at), worth_any(w, text, at, s)]
+            q.rows == rows && asks(q, w, at) && all_texts(s) && worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, extracted_dynamic(q, s, pattern, group as nat)),
+    ensures
+        is_the_word(rows, Wording::Held, all, Worded::Is(r)),
+{
+    let word = Wording::Held;
     let (types, consts) = (types_in(all), constants_in(all));
     assert(types[0] == all[0].1 && consts[0] == constant_in(all[0].0));
     assert(types[1] == all[1].1 && consts[1] == constant_in(all[1].0));
@@ -1091,6 +1323,87 @@ proof fn lemma_word_made(
 
 #[verus_verify]
 impl Kql<'_> {
+    /// `extract(pattern, number, text, typeof(T))`: the group, made a `T`.
+    #[verus_spec(r =>
+        requires
+            all_values(args@),
+            args@.len() == 4,
+        ensures
+            is_part(r),
+            exists|inner: Expressed, term: Term| {
+                &&& r == Expressed::Value(term, to)
+                &&& walks_typed(*old(self), *old(row), *final(self), *final(row),
+                    values_of(args@).take(3), to, inner, term)
+            },
+        decreases args@, 1nat,
+    )]
+    pub(super) fn extracted_as(
+        &mut self,
+        name: &str,
+        args: &[Argument],
+        to: Type,
+        row: &mut Row<'_>,
+    ) -> Expressed {
+        proof_decl! { let ghost (k, row0) = (*self, *row); }
+        let three = vstd::slice::slice_subrange(args, 0, 3);
+        proof! {
+            assert(three@ =~= args@.take(3));
+            assert(values_of(three@) =~= values_of(args@).take(3));
+        }
+        // The rows that the conversion is read from are those before the walk.
+        let rows = self.s.followed();
+        let all = self.arguments(three, row);
+        proof_decl! { let ghost (k1, terms) = (*self, all@); }
+        let profile = self.s.followed();
+        let is_held = to.is(Type::Dyn);
+        let word = if is_held {
+            Wording::Held
+        } else {
+            Wording::Extract
+        };
+        let made = worded(profile, word, name, all);
+        proof_decl! {
+            let ghost as_made = made;
+            let ghost inner = match as_made {
+                Worded::Is(t) => Expressed::Value(t, word_type(word)),
+                // Nothing fits: the walk promises nothing, as of no value.
+                _ => Expressed::Test(arbitrary()),
+            };
+            let ghost told = match as_made {
+                Worded::Is(_) => as_made,
+                _ => Worded::Not,
+            };
+        }
+        let term = match made {
+            Worded::Is(term) if is_held => term,
+            Worded::Is(term) => convert::converted(rows, term, Type::Str, to),
+            Worded::Without(_, _, value, because) => {
+                if let Argument::Of(of) = &args[2] {
+                    leave_unread(&mut self.ignored, of, &value, because);
+                }
+                texts::nothing_of(to)
+            }
+            // A literal pattern and number are read.
+            Worded::Not => texts::nothing_of(to),
+        };
+        proof! {
+            lemma_word_made(
+                k,
+                row0,
+                k1,
+                *self,
+                *row,
+                word,
+                values_of(three@),
+                terms,
+                told,
+                inner,
+            );
+            assert(walks_typed(k, row0, *self, *row, values_of(args@).take(3), to, inner, term));
+        }
+        Expressed::Value(term, to)
+    }
+
     /// A call that makes a text of its values or takes one apart.
     #[verus_spec(r =>
         requires
@@ -1147,7 +1460,10 @@ impl Kql<'_> {
         r == word_type(word),
 )]
 fn type_made(word: Wording) -> Type {
-    if matches!(word, Wording::Split | Wording::Part) {
+    if matches!(
+        word,
+        Wording::Split | Wording::Part | Wording::ExtractAll | Wording::Held | Wording::Slice
+    ) {
         Type::Dyn
     } else {
         Type::Str
@@ -1201,6 +1517,125 @@ mod tests {
         worded(profile().unwrap(), word, name, all.collect())
     }
 
+    /// `extract_all` is worded: the module is the one the other path wrote.
+    #[test]
+    fn extract_all_writes_what_it_wrote() {
+        let written = |of: &str| {
+            let query = format!("SecurityEvent | extend x = {of}");
+            let lowered = lower(&query, Dialect::Sentinel);
+            lowered.map(|l| l.module.write()).unwrap_or_default()
+        };
+        let all = r#""dialect":"kusto","case":"exact","group":1,"all":true"#;
+        for name in ["extract_all", "extractall"] {
+            let made = written(&format!(r#"{name}("(a+)", CommandLine)"#));
+            assert!(made.contains(all), "{made}");
+        }
+        for pattern in ["a+", "(a)(b)", "(a)?b", "(("] {
+            let made = written(&format!(r#"extract_all("{pattern}", CommandLine)"#));
+            let boxed = r#""box":"extract_all","args":[{"const":""#;
+            assert!(made.contains(boxed) && !made.contains(all), "{made}");
+        }
+    }
+
+    /// The expression that a query writes into `x`, and its own part of the module.
+    fn written_as_x(of: &str) -> String {
+        let query = format!("SecurityEvent | extend x = {of}");
+        let lowered = lower(&query, Dialect::Sentinel);
+        let module = lowered.map(|l| l.module.write()).unwrap_or_default();
+        let from = module.find(r#"[["x","#).unwrap_or_default();
+        let to = module.rfind(r#"]],"at":["#).unwrap_or(module.len());
+        module.get(from..to).unwrap_or_default().to_owned()
+    }
+
+    /// What `extract` with a `typeof` writes, as written down before the walk read it.
+    #[test]
+    fn extract_of_a_type_writes_what_it_wrote() {
+        for (of, written) in [
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(long))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?[0-9]{1,18}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"int"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"tolong","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,81]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(int))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?[0-9]{1,9}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"int"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"toint","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,80]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(int64))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?[0-9]{1,18}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"int"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"tolong","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,82]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(real))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?([0-9]{1,15}(\\.[0-9]{0,15})?|\\.[0-9]{1,15})([eE][+-]?[0-9]{1,2})?$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"real"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*[+-]?(([0-9][0-9,]*(\\.[0-9,]*)?|\\.[0-9][0-9,]*)([eE][+-]?[0-9]+)?|inf(inity)?|nan)[^\\x21-\\x7E]*$"}],"case":"ascii","dialect":"re2","span":"part","missing":false},{"box":"toreal","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,81]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(double))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?([0-9]{1,15}(\\.[0-9]{0,15})?|\\.[0-9]{1,15})([eE][+-]?[0-9]{1,2})?$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"real"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*[+-]?(([0-9][0-9,]*(\\.[0-9,]*)?|\\.[0-9][0-9,]*)([eE][+-]?[0-9]+)?|inf(inity)?|nan)[^\\x21-\\x7E]*$"}],"case":"ascii","dialect":"re2","span":"part","missing":false},{"box":"toreal","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,83]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(decimal))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?([0-9]{1,15}(\\.[0-9]{0,15})?|\\.[0-9]{1,15})([eE][+-]?[0-9]{1,2})?$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"real"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*[+-]?(([0-9][0-9,]*(\\.[0-9,]*)?|\\.[0-9][0-9,]*)([eE][+-]?[0-9]+)?|inf(inity)?|nan)[^\\x21-\\x7E]*$"}],"case":"ascii","dialect":"re2","span":"part","missing":false},{"box":"toreal","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,84]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(bool))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"eq","values":[{"const":"true"}],"case":"ascii","missing":false},{"const":true}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"eq","values":[{"const":"false"}],"case":"ascii","missing":false},{"const":false}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?0{1,18}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"const":false}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?[0-9]{1,18}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"const":true}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}],"case":"ascii","dialect":"re2","span":"part","missing":false},{"box":"tobool","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,81]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(boolean))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"eq","values":[{"const":"true"}],"case":"ascii","missing":false},{"const":true}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"eq","values":[{"const":"false"}],"case":"ascii","missing":false},{"const":false}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?0{1,18}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"const":false}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?[0-9]{1,18}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"const":true}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*([+-]?[0-9]+|0[xX][0-9a-fA-F]+)[^\\x21-\\x7E]*$"}],"case":"ascii","dialect":"re2","span":"part","missing":false},{"box":"tobool","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,84]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(string))"#,
+                r##"[["x",{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}],"at":[27,83]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(guid))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"lower","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"case":"ascii"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"[0-9a-fA-F]{8}"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"toguid","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,81]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(datetime))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?([Zz]|[+-][0-9]{2}:[0-9]{2})$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"time"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"concat","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},{"const":"T00:00:00Z"}]}],"to":"time"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"[0-9]"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"todatetime","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,85]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(date))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?([Zz]|[+-][0-9]{2}:[0-9]{2})$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"to":"time"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"concat","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},{"const":"T00:00:00Z"}]}],"to":"time"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"[0-9]"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"todatetime","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,81]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(timespan))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"[0-9]"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"totimespan","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,85]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(time))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]},"op":"regex","values":[{"const":"[0-9]"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"box":"totimespan","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,81]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(dynamic))"#,
+                r##"[["x",{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1,"at":[27,84]}"##,
+            ),
+            (
+                r#"extract("v=([0-9a-z]+)", 1, CommandLine, typeof(foo))"#,
+                r##"[["x",{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[55,66]}],"pattern":"v=([0-9a-z]+)","dialect":"kusto","case":"exact","group":1},{"const":""}],"at":[27,80]}"##,
+            ),
+            (
+                r#"extract("v=([0-9]+)", 2, CommandLine, typeof(long))"#,
+                r##"[["x",{"const":null,"at":[27,78]}"##,
+            ),
+            (
+                r#"extract("v=([0-9]+)", 0, CommandLine, typeof(real))"#,
+                r##"[["x",{"choose":[[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[52,63]}],"pattern":"v=([0-9]+)","dialect":"kusto","case":"exact","group":0},{"const":""}]},"op":"regex","values":[{"const":"^[+-]?([0-9]{1,15}(\\.[0-9]{0,15})?|\\.[0-9]{1,15})([eE][+-]?[0-9]{1,2})?$"}],"case":"exact","dialect":"re2","span":"part","missing":false},{"call":"cast","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[52,63]}],"pattern":"v=([0-9]+)","dialect":"kusto","case":"exact","group":0},{"const":""}]}],"to":"real"}],[{"test":{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[52,63]}],"pattern":"v=([0-9]+)","dialect":"kusto","case":"exact","group":0},{"const":""}]},"op":"regex","values":[{"const":"^[^\\x21-\\x7E]*[+-]?(([0-9][0-9,]*(\\.[0-9,]*)?|\\.[0-9][0-9,]*)([eE][+-]?[0-9]+)?|inf(inity)?|nan)[^\\x21-\\x7E]*$"}],"case":"ascii","dialect":"re2","span":"part","missing":false},{"box":"toreal","args":[{"call":"coalesce","args":[{"call":"capture","args":[{"field":"CommandLine","at":[52,63]}],"pattern":"v=([0-9]+)","dialect":"kusto","case":"exact","group":0},{"const":""}]}],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}]],"at":[27,78]}"##,
+            ),
+            (
+                r#"extract("v=([0-9]+)", 1, CommandLine, (typeof(long)))"#,
+                r##"[["x",{"box":"extract","args":[{"const":"v=([0-9]+)","at":[35,47]},{"const":1,"at":[49,50]},{"field":"CommandLine","at":[52,63]},{"box":"typeof","args":[{"field":"long","at":[73,77]}],"why":"unresolved","at":[66,78]}],"why":"unsupported","at":[27,80]}"##,
+            ),
+            (
+                r#"extract("v=([0-9]+)", 1, CommandLine, typeof((long)))"#,
+                r##""##,
+            ),
+        ] {
+            assert_eq!(written_as_x(of), written, "{of}");
+        }
+    }
+
     #[test]
     fn a_name_is_worded_by_how_many_values_it_has() {
         for (name, counts) in [
@@ -1215,6 +1650,8 @@ mod tests {
             ("trim_start", &[2]),
             ("trim_end", &[2]),
             ("extract", &[3]),
+            ("extract_all", &[2]),
+            ("extractall", &[2]),
             ("strlen", &[]),
         ] {
             for count in 0..5 {

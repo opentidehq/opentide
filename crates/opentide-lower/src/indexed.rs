@@ -7,6 +7,13 @@
 //! [`crate::texts`].
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::form;

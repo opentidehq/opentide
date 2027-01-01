@@ -135,6 +135,8 @@ pub mod kv_regex;
 #[cfg(verus_keep_ghost)]
 pub mod kv_repeat;
 #[cfg(verus_keep_ghost)]
+pub mod kv_stage;
+#[cfg(verus_keep_ghost)]
 pub mod kv_text;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
@@ -233,10 +235,12 @@ pub open spec fn all_alike(a: Events, b: Events) -> bool {
 }
 
 /// Whether a value is one that a field or an array of LogScale's may be: "a field
-/// holds one string", and "an array is several fields" (profile, "lists").
+/// holds one string", and "an array is several fields" (profile, "lists"). The column of
+/// an array holds its elements with no gap: none of them is missing.
 pub open spec fn flat(v: Value) -> bool {
     !(v is Map) && (v matches Value::List(items) ==> forall|i: int|
-        0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List))
+        0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List) && !(
+        items[i] is Missing))
 }
 
 /// What holds of each row of a flow: its columns hold what the layout says, and no
@@ -449,8 +453,9 @@ pub open spec fn vendors(g: Ground) -> bool {
 pub proof fn lemma_some_flow_is_met(m: Module)
     ensures
         exists|w: World|
-            w.module == m && admits(m, w.env) && vendors(ground(w)) && logged_fields(ground(w))
-                && text_files(ground(w)),
+            w.module == m && admits(m, w.env) && vendors(#[trigger] ground(w)) && logged_fields(
+                ground(w),
+            ) && text_files(ground(w)),
 {
     super::seen::lemma_answering(m);
     let e = super::seen::answering(m);

@@ -33,12 +33,6 @@ use crate::made::nodes::{lemma_agg_plain, lemma_aggregate_says, says_aggregate, 
 use crate::made::{put_in, says_term};
 use crate::profile::Profile;
 
-/// The names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The most values that a list has (`limits.conf`, `list_maxsize`).
 #[verus_verify]
 const MOST: u32 = 100;

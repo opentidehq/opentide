@@ -19,11 +19,12 @@ use super::kv_regex::{Class, Classes, taken};
 
 verus! {
 
-/// One character of a class, or `\s`.
+/// One character of a class.
 pub open spec fn item(c: char) -> Part {
     Part { of: Chars::Range(c, c), negated: false, case: Case::Exact }
 }
 
+/// `\s` as a part of a class: Perl's white space.
 pub open spec fn blank() -> Part {
     Part { of: Chars::Of(Named::SpacePerl), negated: false, case: Case::Exact }
 }
@@ -119,18 +120,22 @@ proof fn lemma_space()
     assert(' ' as u32 == 32);
 }
 
+/// What, beside `\s`, ends a word of `part`: `,`, `=`, the quotes and `\`.
 pub open spec fn word_ends() -> Seq<char> {
     seq![',', '=', '"', '\'', '\\']
 }
 
+/// What, beside `\s`, a value without quotes does not take: `word_ends`, brackets, `;` and `&`.
 pub open spec fn plain_ends() -> Seq<char> {
     seq![',', '=', '"', '\'', '\\', '(', ')', '[', ']', '{', '}', '<', '>', ';', '&']
 }
 
+/// What, beside `\s`, a key without quotes does not take: `plain_ends` and `|`.
 pub open spec fn key_ends() -> Seq<char> {
     seq![',', '=', '"', '\'', '\\', '(', ')', '[', ']', '{', '}', '<', '>', ';', '|', '&']
 }
 
+/// The classes of the expression's value, and of what may stand behind it.
 pub open spec fn value_classes() -> Classes {
     Classes {
         double: class(seq!['"'], false, false),
@@ -144,6 +149,7 @@ pub open spec fn value_classes() -> Classes {
     }
 }
 
+/// The classes of `part` and of the key, beside those of the value.
 pub open spec fn more_classes() -> More {
     More {
         word: class(word_ends(), true, true),

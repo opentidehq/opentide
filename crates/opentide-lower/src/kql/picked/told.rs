@@ -63,11 +63,6 @@ use crate::told::rows::{
 };
 use crate::told::windowed::ones;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The direction of the order.
@@ -1636,7 +1631,7 @@ pub(super) proof fn lemma_long_covered(q: Asked, t: Tabled, row: Record, e: Expr
         found(t.columns, name) == Some(Type::Long),
         t.stored == Map::<Text, Text>::empty(),
         column(Value::Map(row), name) is Int,
-        kept_as(t.stored, name) == name,
+        doubled(name) == name,
     ensures
         covers_key(on_row(q, t, row), on_row(q, t, Seq::empty()), e),
 {
@@ -1691,8 +1686,8 @@ proof fn check_a_picked_row_is_covered(
     assert(found(t.columns, "t"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 3);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
-    assert(kept_as(t.stored, "t"@) == "t"@);
+    assert(doubled("a"@) == "a"@);
+    assert(doubled("t"@) == "t"@);
     assert(by + named_in(shown_of(aggs)) =~= by);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown_of(aggs)));
@@ -1766,8 +1761,8 @@ proof fn check_a_picked_named_column_is_covered(
         && found(t.columns, "t"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 4);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
-    assert(kept_as(t.stored, "t"@) == "t"@);
+    assert(doubled("a"@) == "a"@);
+    assert(doubled("t"@) == "t"@);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown));
     lemma_ends_said(keys, aggs);
@@ -1847,7 +1842,7 @@ proof fn check_a_taken_row_is_covered(
         && found(t.columns, "c"@) == Some(Type::Long)) by {
         reveal_with_fuel(found, 4);
     }
-    assert(kept_as(t.stored, "a"@) == "a"@);
+    assert(doubled("a"@) == "a"@);
     assert(picks_rows(keys, aggs));
     assert(picks_from(t, by, shown));
     lemma_ends_said(keys, aggs);

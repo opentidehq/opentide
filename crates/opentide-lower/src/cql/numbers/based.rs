@@ -108,12 +108,6 @@ use super::parsed::{lemma_of_ten, of_ten};
 use opentide_cql::reading::Arg;
 use opentide_cql::reading::Call;
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The digits of the greatest base, in lower case, from nought up.

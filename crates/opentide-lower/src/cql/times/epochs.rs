@@ -61,12 +61,6 @@ use super::super::texts::chosen_if;
 use super::super::{Columns, Lowerer};
 use super::stamps::holds_stamps;
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A text with its letters from A to Z made small.

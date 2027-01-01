@@ -8,16 +8,20 @@ use vstd::prelude::*;
 use super::alone::note;
 use super::grouped::percent_title;
 use super::union::{apart, fresh};
-use super::{Item, TABLE, reads};
+use super::{Item, SEARCHED, TABLE, reads};
+use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
     Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Plan, Predicate, Term, Why,
 };
+use crate::kql::convert::shown;
 use crate::kql::convert::{custom, text_of};
 use crate::kql::copies::Gets;
 #[cfg(verus_keep_ghost)]
-use crate::kql::frame::goes_on;
+use crate::kql::frame::{goes_on, reads_alike};
+#[cfg(verus_keep_ghost)]
+use crate::kql::keyed_stage::{is_box_over, lemma_box_over};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{lemma_filtered, walks_where};
@@ -26,6 +30,8 @@ use crate::kql::topped::{has_no_order, names_order};
 use crate::kql::tree::{Argument, Call, Called, Column, Expr, Gives, Name, Says, Sort, Stands};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, nodes::is_node};
 use crate::words::{BoxRows, Dir, MissingKey, OnEmpty, Place};
 use opentide_core::ByteSpan;
 
@@ -51,6 +57,30 @@ pub(super) const PROFILE: &[(&str, Type)] = &[
     ("SoftwareName", Type::Str),
     ("ProfileAvailability", Type::Str),
 ];
+
+/// The same columns once more.
+#[verus_spec(r =>
+    ensures
+        r@ == columns@,
+)]
+fn copied(columns: &Columns) -> Columns {
+    let mut of: Columns = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            of@ == columns@.take(i as int),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        let (name, ty) = &columns[i];
+        of.push((name.clone(), *ty));
+        proof! { assert(of@ =~= columns@.take(i + 1)); }
+        i += 1;
+    }
+    proof! { assert(columns@.take(i as int) =~= columns@); }
+    of
+}
 
 pub(super) fn list_of(names: &[String]) -> crate::form::Json {
     crate::form::list(names.iter().map(|n| crate::form::text(n)).collect())
@@ -94,8 +124,13 @@ fn numbered(items: Vec<Item>) -> impl Iterator<Item = (Item, String)> {
     items.into_iter().zip(apart(&names))
 }
 
-/// Whether a name is of a pattern, whose `*` is any text.
+/// Whether a column's name is of a pattern, whose `*` is any text. As measured, no pattern takes
+/// one that begins with `$`, so `project-away *` leaves it (#6120).
+// unproved(pending #5243): a stage with a pattern is not covered yet.
 pub(super) fn like(pattern: &str, name: &str) -> bool {
+    if name.starts_with('$') {
+        return false;
+    }
     let mut parts = pattern.split('*');
     let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else {
         return false;
@@ -455,7 +490,10 @@ impl Kql<'_> {
                     return None;
                 };
                 let at = percent_title(at, 1);
-                return Some(format!("percentile_{}_{at}", first.unwrap_or_default()));
+                return Some(format!(
+                    "percentile_{}_{at}",
+                    shown(&first.unwrap_or_default())
+                ));
             }
             return crate::kql::aggregate::aggregate_title(name, first);
         }
@@ -466,11 +504,12 @@ impl Kql<'_> {
             ColumnName::Argument => argument(),
             ColumnName::OnlyArgument if alone => argument(),
             ColumnName::OnlyArgument => None,
-            ColumnName::NameAndArgument | ColumnName::PrefixAndArgument => {
-                Some(format!("{prefix}_{}", argument().unwrap_or_default()))
-            }
-            ColumnName::Prefix => Some(prefix.to_owned()),
-            ColumnName::ArgumentValue => first?.literal().map(|of| of.strings.clone()),
+            ColumnName::NameAndArgument | ColumnName::PrefixAndArgument => Some(format!(
+                "{prefix}_{}",
+                shown(&argument().unwrap_or_default())
+            )),
+            ColumnName::Prefix => Some(stored(prefix)),
+            ColumnName::ArgumentValue => first?.literal().map(|of| stored(&of.strings)),
         }
     }
 
@@ -513,6 +552,20 @@ impl Kql<'_> {
     }
 
     /// A stage of which only its name is known: a box over the rows before.
+    #[verus_spec(r =>
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
+            r.open,
+            r.order@.len() == 0,
+            r.split@.len() == 0,
+            r.copies.keeps_none(),
+            table.copies.keeps_none() && table.order@.len() == 0 && !(rows is Any) ==> {
+                &&& r.columns@ == table.columns@
+                &&& is_box_over(r.plan.formal(), name@, table.plan, rows)
+            },
+    )]
     pub(super) fn unlowered(
         &mut self,
         name: &str,
@@ -521,13 +574,27 @@ impl Kql<'_> {
         rows: BoxRows,
     ) -> Table {
         let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
+        proof_decl! { let ghost said = of; }
         let columns = match rows {
-            BoxRows::Each | BoxRows::Some => table.columns.clone(),
+            BoxRows::Each | BoxRows::Some => copied(&table.columns),
             BoxRows::Any => Vec::new(),
         };
         let table = Self::unordered(table);
         let at = self.s.place(at);
-        let plan = Plan::boxed(of, vec![table.plan], rows).at(at, self.s.via());
+        proof_decl! { let ghost input = table.plan; }
+        let inputs = vec![table.plan];
+        proof! { assert(inputs@ =~= seq![input]); }
+        let bare = Plan::boxed(of, inputs, rows);
+        proof_decl! { let ghost node = bare.formal(); }
+        proof! {
+            assert(is_node(
+                node,
+                "box"@,
+                said.says().insert(1, ("inputs"@, each(seq![input]))).push(("rows"@, rows.formal())),
+            ));
+        }
+        let plan = bare.at(at, self.s.via());
+        proof! { lemma_box_over(said, node, plan.formal(), input, rows); }
         Table::new(plan, columns, true)
     }
 
@@ -822,10 +889,9 @@ impl Kql<'_> {
     }
 
     /// The tables a `search` or a `find` reads, those it names, or all, each
-    /// row with its table's name; with `asks`, the rows that it is true of. It
-    /// is asked of the columns without `$table`: Kusto never looks in the one
-    /// that a `search` adds itself. Nor does a test of the whole row, which
-    /// leaves out every column whose name begins with `$`.
+    /// row with its table's name in [`SEARCHED`]; with `asks`, the rows that it is
+    /// true of. Kusto never looks in the column that a `search` adds itself, so it
+    /// is none of the table's here.
     // unproved(pending #5243): a search of the row is said of nothing yet.
     pub(super) fn searched_tables(
         &mut self,
@@ -837,7 +903,7 @@ impl Kql<'_> {
         if names.is_empty() {
             let events = self.events("*", "*");
             let test = asks.map(|(of, exact)| self.asked(&events.columns, events.open, of, exact));
-            let table = Self::table_named_first(events, Term::field("$source", None));
+            let table = Self::searched_as(events, Term::field("$source", None));
             return match test {
                 Some(test) => table.with(|plan| plan.filter(test)),
                 None => table,
@@ -860,7 +926,14 @@ impl Kql<'_> {
             } else {
                 self.events(name, &table.text)
             };
-            let table = Self::table_named_first(Self::unordered(table), of);
+            // As measured, a table that has a `$table` keeps it.
+            let is_named = operator == "search" && table.find(TABLE) == Some(Type::Str);
+            let of = if is_named {
+                Term::field(TABLE, None)
+            } else {
+                of
+            };
+            let table = Self::searched_as(Self::unordered(table), of);
             self.takes_looked_up(table.columns.len(), columns.len());
             if self.is_too_much() {
                 return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
@@ -873,11 +946,7 @@ impl Kql<'_> {
             open |= table.open;
             plans.push(table.plan);
         }
-        let test = asks.map(|(of, exact)| {
-            let mut asked = columns.clone();
-            asked.retain(|(name, _)| name != TABLE);
-            self.asked(&asked, open, of, exact)
-        });
+        let test = asks.map(|(of, exact)| self.asked(&columns, open, of, exact));
         let table = match plans.pop() {
             Some(one) if plans.is_empty() => Table::new(one, columns, open),
             last => {
@@ -891,9 +960,17 @@ impl Kql<'_> {
         }
     }
 
+    /// The rows with what their table is called, in no column of theirs.
+    // unproved(pending #5243): a search of the row is said of nothing yet.
+    fn searched_as(table: Table, called: Term) -> Table {
+        let mut table = table.with_column(SEARCHED, called, Type::Str);
+        table.columns.retain(|(name, _)| name != SEARCHED);
+        table
+    }
+
     /// The rows with `$table`, their first column.
     // unproved(pending #5243): a search of the row is said of nothing yet.
-    fn table_named_first(table: Table, called: Term) -> Table {
+    pub(super) fn table_named_first(table: Table, called: Term) -> Table {
         let mut table = table.with_column(TABLE, called, Type::Str);
         table.columns.retain(|(name, _)| name != TABLE);
         table.columns.insert(0, (TABLE.to_owned(), Type::Str));
@@ -919,7 +996,7 @@ impl Kql<'_> {
             return found;
         }
         let called = note(called).unwrap_or_else(|| {
-            let of = Boxed::new(TABLE, Why::Unsupported, Vec::new());
+            let of = Boxed::new(SEARCHED, Why::Unsupported, Vec::new());
             Term::boxed(of).at(self.s.place(at), self.s.via())
         });
         Self::table_named_first(found, called)

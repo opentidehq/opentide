@@ -8,6 +8,8 @@ use vstd::prelude::*;
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
+use crate::kql::captured::regex::{lemma_test_says_again, test_says};
+#[cfg(verus_keep_ghost)]
 use crate::kql::captured::{
     Steps, are_steps, hidden, is_made_in_steps, is_parsed, is_simple, lemma_are_apart,
     lemma_column_told, lemma_no_steps, lemma_parsed, lemma_set_more, lemma_sets_given, sets_given,
@@ -202,11 +204,15 @@ fn texts(of: &Written, text: &Term) -> Vec<(String, Term)> {
     ensures
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0 && all_plain(parts)
             ==> tests_fit(parts, *text, r),
+        test_says(of.text@, of.case, *text, r),
 )]
 pub(super) fn tested(of: &Written, text: &Term) -> Predicate {
     let once = text.again();
+    proof_decl! { let ghost copy = once; }
     proof! { lemma_again(once, *text); }
-    crate::kql::parse::matches(of, once)
+    let r = crate::kql::parse::matches(of, once);
+    proof! { lemma_test_says_again(of.text@, of.case, copy, *text, r); }
+    r
 }
 
 /// A column of a typed `parse`, and what stands behind it.
@@ -511,9 +517,7 @@ impl Kql<'_> {
         proof_decl! { let ghost (k, from) = (*self, table); }
         // Kusto refuses flags without `kind=regex`.
         if of.regex || !crate::exabeam::glyphs::characters(&of.flags).is_empty() {
-            let r = self.parsed_by_regex(table, of, at);
-            proof! { lemma_no_steps(k, from, *self, r, *of); }
-            return r;
+            return self.parsed_by_regex(table, of, at);
         }
         let written = crate::kql::parse::pattern(&of.parts);
         #[expect(
@@ -540,6 +544,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         requires
             of.of == Some(*column),
+            !of.regex,
             is_simple(*of) ==> names_texts(written.columns@, of.parts@),
             is_simple(*of) && all_plain(of.parts@) ==> written.is_of(of.parts@),
         ensures
@@ -747,7 +752,13 @@ mod tests {
         let mut session = Session::new(profile().unwrap(), SOURCE);
         let catalog = Catalog::for_workspace(Dialect::Sentinel, SOURCE);
         let tree = read::query(&mut session, SOURCE, Dialect::Sentinel, &catalog).unwrap();
-        let mut kql = Kql::new(session, SOURCE, catalog, tree.names.clone());
+        let mut kql = Kql::new(
+            session,
+            SOURCE,
+            catalog,
+            tree.names.clone(),
+            tree.names.clone(),
+        );
         let table = kql.tabular(&tree.body);
         let written = pattern(&stage.parts).unwrap();
         let text = Term::field("s", None);

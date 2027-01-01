@@ -47,6 +47,7 @@ pub type Aggregator = spec_fn(Asked, Events, Events) -> bool;
 
 /// What a call of an aggregate function is read as.
 pub ghost struct Reading {
+    /// Which rows the call may give for the events of a group.
     pub gives: Aggregator,
     /// The fields its rows may have, and whether each holds a number. An array is here
     /// by its name, for the fields of its elements. A field of the events that a
@@ -163,11 +164,17 @@ pub open spec fn array_given(args: Seq<(Text, Arg)>) -> Option<Text> {
 // ---- One function
 /// The functions of one field and one result.
 pub ghost enum OneField {
+    /// `sum()`, the total of the field's numbers.
     Sum,
+    /// `avg()`, the average of the field's numbers.
     Avg,
+    /// `min()`, the smallest number of the field.
     Min,
+    /// `max()`, the largest number of the field.
     Max,
+    /// `range()`, the difference between the largest and the smallest number of the field.
     Range,
+    /// `stdDev()`, the standard deviation of the field's numbers.
     StdDev,
 }
 
@@ -1085,7 +1092,9 @@ pub uninterp spec fn unread_means(query: Text, before: Layout, at: ByteSpan, sta
 /// `count()`, `sum()` and the other aggregate functions, `stats()`, `groupBy()`,
 /// `top()`, `bucket()`, `timeChart()`, `array:union()`, `array:intersection()` and
 /// `appendAggregation()` as a stage. What has no reading here is [`unread_means`]. What
-/// the columns behind it are is the module's to say.
+/// the columns behind it are is the module's to say. The rows of `top()` stand in the order
+/// of their numbers, or in any where no later stage finds them in it, as those of `sort()`
+/// (`orders::in_any_order`).
 pub open spec fn aggregate_means(
     query: Text,
     before: Layout,
@@ -1101,7 +1110,12 @@ pub open spec fn aggregate_means(
         }
     } else {
         match called_reading(before, call.name@, args_of(call), call.stray, depth) {
-            Some(reading) => stage == alone(reading),
+            Some(reading) => if call.name@ == "top"@ {
+                exists|lost: bool|
+                    stage == #[trigger] super::orders::in_any_order(lost, alone(reading))
+            } else {
+                stage == alone(reading)
+            },
             None => unread_means(query, before, call.at, stage),
         }
     }

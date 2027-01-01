@@ -25,9 +25,9 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
-use super::applied_plan::{covers_applied, reads_beyond_row};
+use super::applied_plan::{covers_applied, covers_applied_in_place, reads_beyond_row};
 use super::captured::{covers_parse, walks_parse};
-use super::computed::{are_computed, covers_computed};
+use super::computed::{are_computed, covers_computed, hides_as, lists_apart, some_computed};
 use super::counted::covers_count;
 use super::cut::covers_take;
 use super::distinct::{covers_distinct, lists_columns};
@@ -38,9 +38,15 @@ use super::frame::{
     lemma_given_here, moment, reads_alike, walks_test,
 };
 use super::grouped::{covers_groups, tells_groups};
+#[cfg(verus_keep_ghost)]
+use super::keyed_stage::{covers_keyed, walks_keyed};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::columns_of;
+use super::meaning::tables::expanded::{names_once, placed};
 use super::meaning::tables::finds::text_alone;
+use super::meaning::tables::rows::has_column;
 use super::meaning::tables::rows::number_text;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
 use super::meaning::tables::shapes::shape_step;
@@ -56,11 +62,11 @@ use super::renamed::{covers_rename, lemma_refused, renames};
 use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
-use super::spread::{are_lists, covers_expand};
+use super::spread::{are_lists, covers_expand, some_lists};
 use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
-use super::tree::{Does, Expr, Item, Stage};
+use super::tree::{Does, Expand, Expr, Item, Stage};
 use super::types::{Table, Type};
 use super::united::covers_union;
 use crate::form::{Plan, Predicate, Value as _};
@@ -766,11 +772,17 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Take(word, n) => covers_take(t, word@, n),
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Parse(p) => covers_parse(q, t, p),
+        Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
         Does::Serialize | Does::Reorder | Does::Render => true,
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
-        Does::Expand(x) => covers_expand(q, t, x) || covers_computed(q, t, x),
+        // Of lists each under a name of its own, and of the expand under the name that its
+        // number gets ([`placed`]).
+        Does::Expand(x) => names_once(t.columns, x) && {
+            let y = placed(t, x, true);
+            covers_expand(q, t, y) || covers_computed(q, t, y)
+        },
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,
             stages@,
@@ -1003,6 +1015,7 @@ pub(in crate::kql) proof fn lemma_items_stage(k: Kql, from: Table, after: Kql, t
             Does::Extend(items) => walks_extend(k, from, after, to, items@),
             Does::Project(items) => walks_project(k, from, after, to, items@),
             Does::Parse(p) => walks_parse(k, from, after, to, p),
+            Does::ParseKv(given) => walks_keyed(k, from, after, to, given@),
             _ => false,
         },
     ensures
@@ -1038,16 +1051,22 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             keys@,
             aggs@,
         )),
-        Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
+        // Nor is one of computed lists where a column is called as one that a list is set in.
+        Does::Expand(x) => !are_lists(known(from.columns@), x) && !(are_computed(
             known(from.columns@),
             x,
-        ),
+        ) && forall|k: int|
+            0 <= k < x.lists@.len() ==> !has_column(
+                known(from.columns@),
+                #[trigger] hides_as(x, k),
+            )),
         Does::Where(_)
         | Does::Serialize
         | Does::Reorder
         | Does::Render
         | Does::Count(_)
         | Does::Parse(_)
+        | Does::ParseKv(_)
         | Does::Union(_)
         | Does::Join(_)
         | Does::Take(..)
@@ -1062,6 +1081,40 @@ proof fn lemma_open_items(q: Asked, t: Tabled, items: Seq<Item>)
         covers_extend(q, t, items) ==> all_new(items),
         covers_project(q, t, items) ==> all_own(items),
 {
+}
+
+/// Lists that the lowering does not take for columns or for computed ones are not covered,
+/// under whatever name their number goes.
+proof fn lemma_open_expand(q: Asked, t: Tabled, x: Expand)
+    requires
+        names_once(t.columns, x),
+    ensures
+        ({
+            let y = placed(t, x, true);
+            &&& covers_expand(q, t, y) ==> are_lists(t.columns, x)
+            &&& covers_computed(q, t, y) ==> are_computed(t.columns, x) && forall|k: int|
+                0 <= k < x.lists@.len() ==> !has_column(t.columns, #[trigger] hides_as(x, k))
+        }),
+{
+    let y = placed(t, x, true);
+    assert(y.lists == x.lists && y.limit == x.limit);
+    if covers_expand(q, t, y) {
+        assert(some_lists(t.columns, x, x.lists@.len())) by {
+            assert(some_lists(t.columns, y, y.lists@.len()));
+        }
+    }
+    if covers_computed(q, t, y) {
+        assert(some_computed(t.columns, x, x.lists@.len())) by {
+            assert(some_computed(t.columns, y, y.lists@.len()));
+        }
+        assert(lists_apart(t, y));
+        assert forall|k: int| 0 <= k < x.lists@.len() implies !has_column(
+            t.columns,
+            #[trigger] hides_as(x, k),
+        ) by {
+            assert(hides_as(y, k) == hides_as(x, k));
+        }
+    }
 }
 
 /// Such a stage is not covered.
@@ -1079,6 +1132,9 @@ proof fn lemma_is_open(ordered: bool, q: Asked, t: Tabled, from: Table, of: Stag
         Does::Extend(items) => lemma_open_items(q, t, items@),
         Does::Project(items) => lemma_open_items(q, t, items@),
         Does::Rename(pairs) => lemma_refused(from.columns@, pairs@),
+        Does::Expand(x) => if names_once(t.columns, x) {
+            lemma_open_expand(q, t, x);
+        },
         Does::Summarize(..) => {
             if forall|i: int|
                 0 <= i < t.columns.len() ==> crate::esql::value::doubled(
@@ -1431,6 +1487,7 @@ proof fn lemma_one_not_covered(q: Asked, t: Tabled, s: Stage)
     ensures
         !covers_stage(q, t, s),
 {
+    reveal(covers_applied_in_place);
 }
 
 /// Of a pipeline with such a stage nothing is covered yet.

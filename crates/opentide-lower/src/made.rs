@@ -620,8 +620,11 @@ term_reads! {
     lemma_param(name: Seq<char>) ["param" (formal::Json::Str(name))] []
         |x| { x == means::Term::Param(name) };
     /// The whole row.
-    lemma_row() ["row" (formal::Json::Str("values"@))] ["values"]
+    lemma_row() ["row" (formal::Json::Str("values"@))] ["values" "columns"]
         |x| { x == means::Term::Row };
+    /// Each column of the row.
+    lemma_columns() ["row" (formal::Json::Str("columns"@))] ["values" "columns"]
+        |x| { x == means::Term::Columns };
     /// The run's time.
     lemma_now() ["run" (formal::Json::Str("now"@))] ["now" "start" "end"]
         |x| { x == means::Term::Now };
