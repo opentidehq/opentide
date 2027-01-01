@@ -38,7 +38,6 @@ use super::ruled::{is_asked, is_fed_so};
 use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, starts_plainly};
 use super::stood::{keeps_case, line_at, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
-use super::zero::zeros_listed;
 use crate::told::second;
 use opentide_semantics::env::Scope;
 use opentide_semantics::json as formal;
@@ -176,10 +175,6 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& has_function(made.first, "count"@)
     &&& timed_unsplit(made.first)
     &&& !says_values(of.l, ctx.query)
-    &&& zeros_listed(
-        made.last,
-        ctx.query,
-    )
     // The world: the letter case, no event twice, and the events and what the joins are given.
     &&& keeps_case(ctx)
     &&& !second(ctx.base.env, "yaral:same_event"@)

@@ -130,7 +130,6 @@ use super::whole::{
     Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, reads_time, says_values,
 };
 use super::windowed::any_row;
-use super::zero::zeros_listed;
 use crate::form::{Aggregate, Term};
 use crate::made::says_plan;
 use crate::told::rows::within;
@@ -909,8 +908,6 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
         of.l,
         ctx.query,
     )
-    // Left out: an entity's type in `match` (opentide#6023).
-    &&& zeros_listed(made.last, ctx.query)
     // The world.
     &&& spans_of(ctx, asked).len() > 0
     &&& w.env == ctx.base.env
