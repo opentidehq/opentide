@@ -415,11 +415,9 @@ impl Lower<'_> {
         proof! {
             lemma_signed_side(*left);
             assert forall|q: Asked, w: World, at: Scope| #![trigger self.fits(q, w, at)]
-                self.fits(q, w, at) implies (signed_field(*left) is Some ==> signed_field(bare(q, *left))
-                    == signed_field(*left) && type_in(q, *left) == type_in(q, *field)) by {
-                if signed_field(*left) is Some {
-                    lemma_signed_bare(q, *left);
-                }
+                self.fits(q, w, at) && signed_field(*left) is Some implies signed_field(bare(q, *left))
+                    == signed_field(*left) && type_in(q, *left) == type_in(q, *field) by {
+                lemma_signed_bare(q, *left);
             }
         }
         if matches!(field.says, Says::Field { .. }) {

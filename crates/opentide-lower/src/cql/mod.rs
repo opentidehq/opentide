@@ -491,7 +491,8 @@ proof fn lemma_no_list_is(names: Set<Text>, column: Text)
         !list_columns_of(names).contains(column),
 {
     if list_columns_of(names).contains(column) {
-        let name = choose|name: Text| names.contains(name) && meaning::list_column(name) == column;
+        let name = choose|name: Text|
+            names.contains(name) && #[trigger] meaning::list_column(name) == column;
         assert(meaning::list_column(name).last() == ']');
     }
 }
@@ -565,7 +566,7 @@ proof fn lemma_no_field_of_a_list(cols: Columns, name: Text)
     let names = cols.lists.of();
     let c = meaning::column_of(name);
     if list_columns_of(names).contains(c) {
-        let a = choose|a: Text| names.contains(a) && meaning::list_column(a) == c;
+        let a = choose|a: Text| names.contains(a) && #[trigger] meaning::list_column(a) == c;
         columns::lemma_list_columns(name, a);
         columns::lemma_no_number(a);
         lemma_list_columns_of(names, a);

@@ -28,6 +28,7 @@ pub open spec fn fl() -> Flags {
     Flags { case: Case::Exact, dot: true, lines: false, spaced: false, swapped: false }
 }
 
+/// The dialect in which the expression is read.
 pub open spec fn jv() -> Dialect {
     Dialect::Java
 }
@@ -39,6 +40,7 @@ pub open spec fn has_at(q: Quoted, i: nat, w: Text) -> bool {
     &&& forall|k: int| 0 <= k < w.len() ==> q[i + k] == (#[trigger] w[k], false)
 }
 
+/// Where `a` and then `b` stand at a place, `a` stands there and `b` behind it.
 pub proof fn lemma_cut(q: Quoted, i: nat, a: Text, b: Text)
     requires
         has_at(q, i, a + b),
@@ -58,6 +60,7 @@ pub proof fn lemma_cut(q: Quoted, i: nat, a: Text, b: Text)
     }
 }
 
+/// The character at `k` of a text that stands at `i` is the pattern's at `i + k`, not quoted.
 pub proof fn lemma_at(q: Quoted, i: nat, w: Text, k: nat)
     requires
         has_at(q, i, w),
@@ -76,6 +79,7 @@ pub open spec fn calm(c: char) -> bool {
     c != '*' && c != '+' && c != '?' && c != '{'
 }
 
+/// An item that no repetition sign follows is read as it is.
 pub proof fn lemma_unrepeated(q: Quoted, k: nat, t: Tree)
     requires
         at(q, k) matches Some(c) ==> calm(c),
@@ -84,6 +88,7 @@ pub proof fn lemma_unrepeated(q: Quoted, k: nat, t: Tree)
 {
 }
 
+/// The tree of `t` repeated `least` or more times, greedy.
 pub open spec fn repetition(t: Tree, least: nat) -> Tree {
     Tree::Repeat(Box::new(t), least, None, How::Greedy, false)
 }
@@ -105,6 +110,7 @@ pub proof fn lemma_repeat(q: Quoted, k: nat, t: Tree, least: nat)
 {
 }
 
+/// At the pattern's end, a `|` or a `)`, the rest of a row is empty.
 pub proof fn lemma_end(q: Quoted, i: nat, met: Met, first: bool)
     requires
         i >= q.len() || at(q, i) == Some('|') || at(q, i) == Some(')'),
@@ -154,10 +160,12 @@ pub open spec fn ordinary(c: char) -> bool {
         && calm(c)
 }
 
+/// The tree of the one character `c`, which stands for itself.
 pub open spec fn exactly(c: char) -> Tree {
     Tree::One(seq![only(c)], false)
 }
 
+/// An ordinary character is read as itself.
 pub proof fn lemma_char(q: Quoted, i: nat, c: char, met: Met)
     requires
         has_at(q, i, seq![c]),
@@ -172,6 +180,7 @@ pub proof fn lemma_char(q: Quoted, i: nat, c: char, met: Met)
     part_is(jv(), q, i, fl(), met);
 }
 
+/// `\_` and `\.` are read as `_` and `.`.
 pub proof fn lemma_escaped(q: Quoted, i: nat, c: char, met: Met)
     requires
         has_at(q, i, seq!['\\', c]),
@@ -197,6 +206,7 @@ pub open spec fn spell(m: (bool, char)) -> Text {
     }
 }
 
+/// The text of a class's members, one behind the other.
 pub open spec fn spelled(ms: Seq<(bool, char)>) -> Text
     decreases ms.len(),
 {
@@ -207,6 +217,7 @@ pub open spec fn spelled(ms: Seq<(bool, char)>) -> Text
     }
 }
 
+/// The part of a class that a member stands for: `\s`, or its character.
 pub open spec fn meant(m: (bool, char)) -> Part {
     if m.0 && m.1 == 's' {
         blank()
@@ -215,6 +226,7 @@ pub open spec fn meant(m: (bool, char)) -> Part {
     }
 }
 
+/// The parts of a class that its members stand for, in their order.
 pub open spec fn members(ms: Seq<(bool, char)>) -> Seq<Part>
     decreases ms.len(),
 {
@@ -225,6 +237,7 @@ pub open spec fn members(ms: Seq<(bool, char)>) -> Seq<Part>
     }
 }
 
+/// A member that the lemmas on classes can read: one of `\s \\ \[ \]`, or not special.
 pub open spec fn sound(m: (bool, char)) -> bool {
     if m.0 {
         m.1 == 's' || m.1 == '\\' || m.1 == '[' || m.1 == ']'
@@ -233,6 +246,7 @@ pub open spec fn sound(m: (bool, char)) -> bool {
     }
 }
 
+/// Every member is [`sound`], and no bare `&` stands before another.
 pub open spec fn all_sound(ms: Seq<(bool, char)>) -> bool
     decreases ms.len(),
 {
@@ -303,6 +317,7 @@ proof fn lemma_pieces(q: Quoted, i: nat, ms: Seq<(bool, char)>, first: bool)
     }
 }
 
+/// The text of a class: `[…]`, or with `negated` `[^…]`.
 pub open spec fn class_text(negated: bool, ms: Seq<(bool, char)>) -> Text {
     seq!['['] + if negated {
         seq!['^'] + (spelled(ms) + seq![']'])
@@ -311,6 +326,7 @@ pub open spec fn class_text(negated: bool, ms: Seq<(bool, char)>) -> Text {
     }
 }
 
+/// A class of sound members is read as one character of them, or with `^` of none.
 pub proof fn lemma_class(q: Quoted, i: nat, negated: bool, ms: Seq<(bool, char)>, met: Met)
     requires
         has_at(q, i, class_text(negated, ms)),
@@ -372,10 +388,12 @@ pub proof fn lemma_plain_group(q: Quoted, i: nat, met: Met, t: Tree, k: nat, met
     enclosed_is(jv(), q, i + 3, fl(), met);
 }
 
+/// What was met once one more group is opened.
 pub open spec fn opened_one(met: Met) -> Met {
     Met { groups: met.groups + 1, ..met }
 }
 
+/// What was met once the group `number` is closed.
 pub open spec fn closed_one(met: Met, number: nat) -> Met {
     Met { closed: met.closed.push(number), ..met }
 }
@@ -409,7 +427,7 @@ pub proof fn lemma_group(q: Quoted, i: nat, met: Met, t: Tree, k: nat, met1: Met
     enclosed_is(jv(), q, i + 1, fl(), opened_one(met));
 }
 
-/// `(?=…)` and `(?<!…)`, the second one of a fixed length.
+/// `(?=…)` is read as a look ahead at what it encloses.
 pub proof fn lemma_ahead(q: Quoted, i: nat, met: Met, t: Tree, k: nat, met1: Met)
     requires
         has_at(q, i, seq!['(', '?', '=']),
@@ -429,6 +447,7 @@ pub proof fn lemma_ahead(q: Quoted, i: nat, met: Met, t: Tree, k: nat, met1: Met
     enclosed_is(jv(), q, i + 3, fl(), met);
 }
 
+/// `(?<!…)` around what has one width is read as a negated look behind of that width.
 pub proof fn lemma_behind(q: Quoted, i: nat, met: Met, t: Tree, k: nat, met1: Met, width: nat)
     requires
         has_at(q, i, seq!['(', '?', '<', '!']),
@@ -491,6 +510,7 @@ pub proof fn lemma_last_alternative(q: Quoted, i: nat, met: Met, a: Tree, j: nat
     alternatives_is(jv(), q, i, fl(), met);
 }
 
+/// A row, `|` and the alternatives behind it are read as either of the two.
 pub proof fn lemma_alternative(
     q: Quoted,
     i: nat,

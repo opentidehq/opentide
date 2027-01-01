@@ -166,7 +166,7 @@ pub proof fn lemma_matched(
             &&& forall|i: int| 0 <= i < params.len() ==> (#[trigger] params[i]).0 == param(i)
             &&& keys_all(cond, columns)
             &&& picks(w, *plan, cond, file, Seq::<(Text, Value)>::empty())
-            &&& forall|here: Scope|
+            &&& forall|here: Scope| #[trigger]
                 within(here, at) && good(here.row) ==> forall|i: int|
                     0 <= i < params.len() ==> #[trigger] gives(
                         w,

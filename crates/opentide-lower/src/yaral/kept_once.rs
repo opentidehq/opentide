@@ -478,7 +478,10 @@ pub(super) proof fn lemma_events_once(
             assert(rows_fit(l, Ctx::Above, w, at.part(0), met, left));
             assert(rows_fit(l, Ctx::Above, w, at, met, left)) by {
                 reveal(rows_fit);
-                assert forall|here: Scope| within(here, at) implies within(here, at.part(0)) by {}
+                assert forall|here: Scope| #[trigger] within(here, at) implies within(
+                    here,
+                    at.part(0),
+                ) by {}
             }
             assert forall|i: int| 0 <= i < left.len() implies events_stand(
                 l,

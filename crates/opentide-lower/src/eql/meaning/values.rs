@@ -1532,7 +1532,6 @@ pub open spec fn type_of_written(of: Written) -> Ty {
         Written::Int(_) => Ty::Long,
         Written::Real(..) => Ty::Double,
         Written::Bool(_) => Ty::Bool,
-        _ => Ty::Unknown,
     }
 }
 

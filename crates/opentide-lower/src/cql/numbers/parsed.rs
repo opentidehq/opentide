@@ -66,12 +66,6 @@ use super::digit_texts::{
     among, is_digit, lemma_read_digits, lemma_without_noughts, of_digits, shortest,
 };
 
-/// The names of keys and functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A text without some characters at its start; nothing for what is no text.
