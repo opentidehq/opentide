@@ -1,5 +1,6 @@
 //! `STATS` as one node: a `group` with the query's keys and aggregates under the names that
-//! the query gives them.
+//! the query gives them, and a `map` after it where a `MIN` or `MAX` is of a type that
+//! only the mapping says (`wide`).
 //!
 //! Verus: proved in #5242
 //!
@@ -9,6 +10,9 @@
 //! aggregate names a key that is computed ([`quiet_keys`]), and for the rows that
 //! [`covers_stats`] asks for. Any other is [`Lower::stats_otherwise`]'s, of which nothing is
 //! claimed.
+#[cfg(verus_keep_ghost)]
+mod wide;
+
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::Call;
@@ -45,14 +49,17 @@ use super::staged::{How, gives, gives_so, is_read, singles, then};
 use super::stages::{Flow, Told, closed, given_columns, is_aggregate_call, key_columns, title};
 #[cfg(verus_keep_ghost)]
 use super::stats_made::{
-    aggs_grow, is_ready, lemma_call_reads, lemma_reads_value, lemma_written_reads,
-    lemma_written_renamed, of_rows, written_call,
+    adds_wide, aggs_grow, is_list, is_open, is_ready, lemma_call_reads, lemma_reads_value,
+    lemma_written_reads, lemma_written_renamed, names_apart, of_rows, open_id, takes_name,
+    written_call, written_list,
 };
 #[cfg(verus_keep_ghost)]
+use super::stats_proof::ends::{ends, gives_one, lemma_ends_apart};
+#[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, is_stats_node,
-    key_ready, lemma_stats_table, name_of, reads_one, rows_cols, stats_cols, stats_ready,
-    stats_row_ok, stats_step,
+    agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, has_keys,
+    is_stats_node, key_ready, lemma_stats_table, name_of, reads_one, rows_cols, stats_cols,
+    stats_ready, stats_row_ok, stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -150,7 +157,7 @@ pub(super) open spec fn keys_proved(cols: meaning::Columns, by: Seq<Field>) -> b
 /// Whether a field is one that is proved, over these rows.
 pub(super) open spec fn made_ready(l: Lower<'_>, f: Field) -> bool {
     &&& agg_proved(f.value)
-    &&& l.aggs matches Some(a) && is_ready(*a, call_in(f.value))
+    &&& l.aggs matches Some(a) && (is_ready(*a, call_in(f.value)) || is_open(*a, call_in(f.value)))
     &&& f.only matches Some(c) ==> proved(c)
 }
 
@@ -226,6 +233,158 @@ proof fn lemma_made_more(
     }
 }
 
+/// Whether an aggregate collects the values that a field reads, for the engine.
+pub(super) open spec fn list_made(l: Lower<'_>, of: Written, f: Field) -> bool {
+    exists|only: Option<Predicate>|
+        only_made(l, only, f) && #[trigger] written_list(l, of, only, call_in(f.value), plain())
+}
+
+/// Whether a term takes the column of the aggregate of a field.
+pub(super) open spec fn at_place(l: Lower<'_>, of: Written, term: Written, f: Field) -> bool {
+    exists|name: Text| #[trigger]
+        field_made(l, of, name, f) && takes_name(
+            term,
+            name,
+            open_id(*l.aggs->Some_0, call_in(f.value)),
+        )
+}
+
+/// Whether each of some aggregates is of the field at `owner`: its own, or the values for the
+/// engine; and each term takes the column of its field's, which is at `place`.
+pub(super) open spec fn wide_so(
+    l: Lower<'_>,
+    made: Seq<Aggregate>,
+    terms: Seq<Written>,
+    gives: Seq<Field>,
+    place: Seq<int>,
+    owner: Seq<int>,
+) -> bool {
+    &&& place.len() == terms.len() && terms.len() <= gives.len()
+    &&& owner.len() == made.len()
+    &&& names_apart(made)
+    &&& forall|i: int|
+        0 <= i < place.len() ==> 0 <= #[trigger] place[i] < made.len() && owner[place[i]] == i
+            && at_place(l, made[place[i]].formal(), terms[i], gives[i])
+    &&& forall|k: int|
+        0 <= k < made.len() ==> 0 <= #[trigger] owner[k] < terms.len() && (is_made(
+            l,
+            made[k],
+            gives[owner[k]],
+        ) || is_open(*l.aggs->Some_0, call_in(gives[owner[k]].value)) && list_made(
+            l,
+            made[k].formal(),
+            gives[owner[k]],
+        ))
+}
+
+/// Whether some aggregates are those of the first of some fields, with what the engine is
+/// asked of beside them.
+#[verifier::opaque]
+pub(super) open spec fn made_wide(
+    l: Lower<'_>,
+    made: Seq<Aggregate>,
+    terms: Seq<Written>,
+    gives: Seq<Field>,
+) -> bool {
+    exists|place: Seq<int>, owner: Seq<int>| #[trigger] wide_so(l, made, terms, gives, place, owner)
+}
+
+/// What the terms of some columns are written as.
+pub(super) open spec fn terms_of(outputs: Seq<(String, Val)>) -> Seq<Written> {
+    outputs.map_values(|o: (String, Val)| o.1.term.formal())
+}
+
+/// One more field of them.
+#[verifier::spinoff_prover]
+proof fn lemma_wide_more(
+    l: Lower<'_>,
+    held: Seq<Aggregate>,
+    made: Seq<Aggregate>,
+    terms: Seq<Written>,
+    term: Written,
+    gives: Seq<Field>,
+)
+    requires
+        made_wide(l, held, terms, gives),
+        terms.len() < gives.len(),
+        ({
+            let f = gives[terms.len() as int];
+            let n = held.len() as int;
+            let open = is_open(*l.aggs->Some_0, call_in(f.value));
+            &&& made.len() == n + if open {
+                2int
+            } else {
+                1int
+            }
+            &&& made.take(n) == held
+            &&& names_apart(held) ==> names_apart(made)
+            &&& at_place(l, made[n].formal(), term, f)
+            &&& open ==> list_made(l, made[n + 1].formal(), f)
+        }),
+    ensures
+        made_wide(l, made, terms.push(term), gives),
+{
+    hide(field_made);
+    hide(takes_name);
+    hide(list_made);
+    hide(is_open);
+    hide(names_apart);
+    reveal(made_wide);
+    let (place, owner) = choose|place: Seq<int>, owner: Seq<int>| #[trigger]
+        wide_so(l, held, terms, gives, place, owner);
+    let n = held.len() as int;
+    let i = terms.len() as int;
+    let f = gives[i];
+    let open = is_open(*l.aggs->Some_0, call_in(f.value));
+    let places = place.push(n);
+    let owners = if open {
+        owner.push(i).push(i)
+    } else {
+        owner.push(i)
+    };
+    let more = terms.push(term);
+    assert forall|k: int| 0 <= k < n implies made[k] == #[trigger] held[k] by {
+        assert(made.take(n)[k] == made[k]);
+    }
+    assert forall|j: int| 0 <= j < places.len() implies 0 <= #[trigger] places[j] < made.len()
+        && owners[places[j]] == j && at_place(l, made[places[j]].formal(), more[j], gives[j]) by {
+        if j < i {
+            assert(places[j] == place[j]);
+            assert(made[place[j]] == held[place[j]]);
+        }
+    }
+    assert forall|k: int| 0 <= k < made.len() implies 0 <= #[trigger] owners[k] < more.len() && (
+    is_made(l, made[k], gives[owners[k]]) || is_open(
+        *l.aggs->Some_0,
+        call_in(gives[owners[k]].value),
+    ) && list_made(l, made[k].formal(), gives[owners[k]])) by {
+        if k < n {
+            assert(owners[k] == owner[k]);
+            assert(made[k] == held[k]);
+        } else if k == n {
+            let name = choose|name: Text| #[trigger]
+                field_made(l, made[n].formal(), name, f) && takes_name(
+                    term,
+                    name,
+                    open_id(*l.aggs->Some_0, call_in(f.value)),
+                );
+            assert(is_made(l, made[n], f));
+        }
+    }
+    assert(wide_so(l, made, more, gives, places, owners));
+}
+
+/// Whether the column that an aggregate reads has the same type beside the keys, and that of
+/// a `FIRST` holds lists where it did.
+pub(super) open spec fn kept_beside(
+    cols: meaning::Columns,
+    beside: meaning::Columns,
+    c: Call,
+) -> bool {
+    &&& type_of(beside, c.args@[0]) == type_of(cols, c.args@[0])
+    &&& ends(c) ==> meaning::single(beside, c.args@[0]) == meaning::single(cols, c.args@[0])
+}
+
 /// Whether the columns that the aggregates read have the same types beside the keys.
 pub(super) open spec fn types_kept(
     cols: meaning::Columns,
@@ -233,10 +392,11 @@ pub(super) open spec fn types_kept(
     gives: Seq<Field>,
 ) -> bool {
     forall|i: int|
-        0 <= i < gives.len() && reads_one(call_in((#[trigger] gives[i]).value)) ==> type_of(
+        0 <= i < gives.len() && reads_one(call_in((#[trigger] gives[i]).value)) ==> kept_beside(
+            cols,
             beside,
-            call_in(gives[i].value).args@[0],
-        ) == type_of(cols, call_in(gives[i].value).args@[0])
+            call_in(gives[i].value),
+        )
 }
 
 /// The rows of a lowering are those of another with the same columns.
@@ -280,10 +440,14 @@ proof fn lemma_same_rows(a: Lower<'_>, b: Lower<'_>)
                 ) && #[trigger] gives_expr(rows, v, c.args@[0], stands);
             assert(of_rows(a, rows) == of_rows(b, rows));
         }
+        if ends(c) {
+            super::stats_made::lemma_end_rows(a, b, of, c, stands);
+        }
     }
 }
 
-/// What one more aggregate is, and that those before it stay.
+/// What the aggregates of one more field are, and that those before them stay.
+#[verifier::spinoff_prover]
 proof fn lemma_one_more(
     start: Lower<'_>,
     l0: Lower<'_>,
@@ -317,28 +481,48 @@ proof fn lemma_one_more(
         l2.aggs matches Some(a) && a.env == l1.aggs->Some_0.env && a.only == only && a.made@
             == l1.aggs->Some_0.made@,
         l2.text@ == l1.text@,
-        is_ready(*l2.aggs->Some_0, c) ==> super::stats_made::adds_call(l2, l3, r, c, plain()),
+        is_ready(*l2.aggs->Some_0, c) || is_open(*l2.aggs->Some_0, c) ==> adds_wide(
+            l2,
+            l3,
+            r,
+            c,
+            plain(),
+        ),
     ensures
         l3.aggs is Some,
         l3.aggs->Some_0.env == start.aggs->Some_0.env,
-        l3.aggs->Some_0.made@.len() == l0.aggs->Some_0.made@.len() + 1,
-        l3.aggs->Some_0.made@.drop_last() == l0.aggs->Some_0.made@,
-        exists|name: Text| #[trigger]
-            field_made(start, l3.aggs->Some_0.made@.last().formal(), name, f),
-        r.one == !super::stats_proof::gathers(c),
-        column_in(r.term) is Some,
+        ({
+            let (held, made) = (l0.aggs->Some_0.made@, l3.aggs->Some_0.made@);
+            let n = held.len() as int;
+            let open = is_open(*start.aggs->Some_0, c);
+            &&& made.len() == n + if open {
+                2int
+            } else {
+                1int
+            }
+            &&& made.take(n) == held
+            &&& names_apart(held) ==> names_apart(made)
+            &&& at_place(start, made[n].formal(), r.term.formal(), f)
+            &&& open ==> list_made(start, made[n + 1].formal(), f)
+        }),
+        r.one == gives_one(cols_of(start.aggs->Some_0.env), c),
         r.ty == given_type(cols_of(start.aggs->Some_0.env), c),
 {
     lemma_same_rows(l2, start);
     lemma_same_rows(l0, start);
-    assert(is_ready(*l2.aggs->Some_0, c));
+    let rows = *l2.aggs->Some_0;
+    assert(is_ready(rows, c) || is_open(rows, c));
     let made = l3.aggs->Some_0.made@;
-    let held = l2.aggs->Some_0.made@;
-    assert(made.drop_last() =~= made.take(held.len() as int));
-    let name = column_in(r.term)->Some_0;
+    let n = rows.made@.len() as int;
+    let id = open_id(rows, c);
+    let name = choose|name: Text| #[trigger]
+        written_call(l2, made[n].formal(), name, only, c, plain()) && takes_name(
+            r.term.formal(),
+            name,
+            id,
+        );
     assert(call_in(f.value) == c);
-    assert(written_call(l2, made.last().formal(), name, only, c, plain()));
-    assert(written_call(start, made.last().formal(), name, only, c, plain()));
+    assert(written_call(start, made[n].formal(), name, only, c, plain()));
     if only is Some {
         let under = choose|under: Lower<'_>| #[trigger]
             of_rows(l0, under) && (proved(f.only->Some_0) ==> truth_of(
@@ -350,25 +534,55 @@ proof fn lemma_one_more(
         assert(of_rows(start, under));
     }
     assert(only_made(start, only, f));
-    assert(field_made(start, made.last().formal(), name, f));
+    assert(field_made(start, made[n].formal(), name, f));
+    if is_open(rows, c) {
+        let of = made[n + 1].formal();
+        let (under, v) = choose|under: Lower<'_>, v: Val|
+            of_rows(l2, under) && #[trigger] is_list(of, v.term.formal()) && #[trigger] gives_expr(
+                under,
+                v,
+                c.args@[0],
+                plain(),
+            );
+        assert(of_rows(start, under));
+        assert(written_list(start, of, only, c, plain()));
+    }
+}
+
+/// A term with its place takes the same column.
+proof fn lemma_takes_dressed(l: Lower<'_>, of: Written, term: Written, placed: Written, f: Field)
+    requires
+        at_place(l, of, term, f),
+        dressed(placed, term),
+    ensures
+        at_place(l, of, placed, f),
+{
+    let id = open_id(*l.aggs->Some_0, call_in(f.value));
+    let name = choose|name: Text| #[trigger]
+        field_made(l, of, name, f) && takes_name(term, name, id);
+    assert forall|x: means::Term| #[trigger] says_term(placed, x) implies says_term(term, x) by {
+        crate::made::lemma_dressed_term(placed, term, x);
+    }
+    assert(takes_name(placed, name, id));
 }
 
 /// What the meaning knows of the column that an aggregate gives.
 proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: Field)
     requires
         agg_proved(f.value),
-        reads_one(call_in(f.value)) ==> type_of(beside, call_in(f.value).args@[0]) == type_of(
-            cols,
-            call_in(f.value).args@[0],
-        ),
+        reads_one(call_in(f.value)) ==> kept_beside(cols, beside, call_in(f.value)),
     ensures
-        super::stages::over_single(beside, f.value) == !super::stats_proof::gathers(
-            call_in(f.value),
-        ),
+        super::stages::over_single(beside, f.value) == gives_one(cols, call_in(f.value)),
         super::stages::over_type(beside, f.value) == given_type(cols, call_in(f.value)),
 {
+    hide(meaning::single);
+    lemma_ends_apart(call_in(f.value));
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
-        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values"];
+        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values" "first" "last"];
+    assert("first"@[0] == 'f' && "last"@[0] == 'l' && "median"@[0] == 'm' && "percentile"@[0] == 'p'
+        && "std_dev"@[0] == 's' && "variance"@[0] == 'v' && "weighted_avg"@[0] == 'w'
+        && "median_absolute_deviation"@[0] == 'm' && "count_distinct"@[0] == 'c' && "count"@[0]
+        == 'c' && "present"@[0] == 'p' && "absent"@[0] == 'a');
     assert("values"@[0] == 'v' && "values"@[2] == 'l' && "variance"@[2] == 'r');
     assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "sum"@[0] == 's'
         && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "median"@.len() == 6
@@ -576,6 +790,19 @@ proof fn lemma_node_reads(
     }
 }
 
+/// What the lowering has of the keys of a `STATS` before it makes the node.
+pub(super) open spec fn keys_made(
+    before: Lower<'_>,
+    of: Stats,
+    keys: Seq<(String, Term)>,
+    lists: bool,
+) -> bool {
+    &&& before.aggs is None
+    &&& keys.len() == of.by@.len()
+    &&& forall|k: int|
+        0 <= k < keys.len() ==> key_made(before, #[trigger] keys[k], lists, of.by@[k])
+}
+
 /// What the lowering has of a `STATS` before it makes the node: `l` is the lowering beside
 /// the aggregates.
 pub(super) open spec fn parts_made(
@@ -586,12 +813,9 @@ pub(super) open spec fn parts_made(
     lists: bool,
     aggs: Seq<Aggregate>,
 ) -> bool {
-    &&& before.aggs is None
+    &&& keys_made(before, of, keys, lists)
     &&& l.aggs matches Some(a) && a.env == before.env
     &&& l.text@ == before.text@
-    &&& keys.len() == of.by@.len()
-    &&& forall|k: int|
-        0 <= k < keys.len() ==> key_made(before, #[trigger] keys[k], lists, of.by@[k])
     &&& aggs.len() == of.gives@.len()
     &&& forall|i: int|
         0 <= i < aggs.len() ==> forall|t: Told|
@@ -697,6 +921,79 @@ proof fn lemma_rows_key(t: Told, cols: meaning::Columns, of: Stats, rows: Table,
     }
 }
 
+/// The node has the keys of the `STATS`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
+pub(super) proof fn lemma_is_keys(
+    before: Lower<'_>,
+    of: Stats,
+    keys: Seq<(String, Term)>,
+    lists: bool,
+    aggs: Seq<Aggregate>,
+    node: Written,
+    input: Written,
+    h: How,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Table,
+)
+    requires
+        keys_made(before, of, keys, lists),
+        stats_node(node, input, keys, lists, aggs),
+        says_plan(node, p),
+        is_read(h, w),
+        h.t.text == before.text@,
+        stats_ready(h.t, cols_of(before.env), of),
+        singles(h.t, cols_of(before.env), rows),
+        rows_ok(h.t, cols_of(before.env), of, rows),
+    ensures
+        has_keys(h.t, cols_of(before.env), of, rows, w, p, at),
+        p matches means::Plan::Group { input: q, .. } && says_plan(input, *q),
+{
+    hide(is_read);
+    hide(stats_row_ok);
+    hide(gives_expr);
+    hide(type_of);
+    let (t, cols) = (h.t, cols_of(before.env));
+    lemma_node_reads(node, input, keys, lists, aggs, p);
+    let (names, read) = (p->Group_names, p->Group_keys);
+    assert forall|k: int| 0 <= k < names.len() implies #[trigger] names[k] == doubled(
+        title(t, of.by@[k])->Some_0,
+    ) by {
+        assert(key_made(before, keys[k], lists, of.by@[k]));
+    }
+    assert forall|here: Scope, k: int|
+        crate::told::rows::within(here, at) && super::stats_proof::among(rows)(here.row) && 0 <= k
+            < read.terms.len() implies #[trigger] crate::told::gives(
+        w,
+        read.terms[k],
+        here,
+        super::stages::on(t, cols, here.row, of.by@[k].value),
+    ) by {
+        assert(key_made(before, keys[k], lists, of.by@[k]));
+        assert(key_ready(t, cols, of.by@[k]));
+        lemma_rows_key(t, cols, of, rows, k);
+        lemma_key_reads(before, keys[k], lists, of.by@[k], h, w, read.terms[k], at, rows);
+    }
+    if !lists {
+        assert forall|i: int, k: int|
+            #![trigger rows[i], of.by@[k]]
+            0 <= i < rows.len() && 0 <= k < of.by@.len() implies !(super::stages::on(
+            t,
+            cols,
+            rows[i].row,
+            of.by@[k].value,
+        ) is List) by {
+            assert(key_made(before, keys[k], lists, of.by@[k]));
+            assert(key_ready(t, cols, of.by@[k]));
+            lemma_rows_key(t, cols, of, rows, k);
+            assert(says_term(keys[k].1.formal(), read.terms[k]));
+            lemma_key_reads(before, keys[k], lists, of.by@[k], h, w, read.terms[k], at, rows);
+        }
+    }
+}
+
 /// The node is one of the `STATS`.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
@@ -734,41 +1031,8 @@ proof fn lemma_is_node(
     hide(type_of);
     let (t, cols) = (h.t, cols_of(before.env));
     lemma_node_reads(node, input, keys, lists, aggs, p);
-    let (names, read, made) = (p->Group_names, p->Group_keys, p->Group_aggs);
-    assert forall|k: int| 0 <= k < names.len() implies #[trigger] names[k] == doubled(
-        title(t, of.by@[k])->Some_0,
-    ) by {
-        assert(key_made(before, keys[k], lists, of.by@[k]));
-    }
-    assert forall|here: Scope, k: int|
-        crate::told::rows::within(here, at) && super::stats_proof::among(rows)(here.row) && 0 <= k
-            < read.terms.len() implies #[trigger] crate::told::gives(
-        w,
-        read.terms[k],
-        here,
-        super::stages::on(t, cols, here.row, of.by@[k].value),
-    ) by {
-        assert(key_made(before, keys[k], lists, of.by@[k]));
-        assert(key_ready(t, cols, of.by@[k]));
-        lemma_rows_key(t, cols, of, rows, k);
-        lemma_key_reads(before, keys[k], lists, of.by@[k], h, w, read.terms[k], at, rows);
-    }
-    if !lists {
-        assert forall|i: int, k: int|
-            #![trigger rows[i], of.by@[k]]
-            0 <= i < rows.len() && 0 <= k < of.by@.len() implies !(super::stages::on(
-            t,
-            cols,
-            rows[i].row,
-            of.by@[k].value,
-        ) is List) by {
-            assert(key_made(before, keys[k], lists, of.by@[k]));
-            assert(key_ready(t, cols, of.by@[k]));
-            lemma_rows_key(t, cols, of, rows, k);
-            assert(says_term(keys[k].1.formal(), read.terms[k]));
-            lemma_key_reads(before, keys[k], lists, of.by@[k], h, w, read.terms[k], at, rows);
-        }
-    }
+    lemma_is_keys(before, of, keys, lists, aggs, node, input, h, w, p, at, rows);
+    let made = p->Group_aggs;
     assert forall|i: int| 0 <= i < made.len() implies {
         &&& (#[trigger] made[i]).name == doubled(title(t, of.gives@[i])->Some_0)
         &&& super::stats_proof::agg_is(call_in(of.gives@[i].value), made[i])
@@ -802,10 +1066,11 @@ proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>
         0 <= i < of.gives@.len(),
     ensures
         made_ready(l, of.gives@[i]),
-        reads_one(call_in(of.gives@[i].value)) ==> type_of(
+        reads_one(call_in(of.gives@[i].value)) ==> kept_beside(
+            cols,
             rows_cols(t, cols, of),
-            call_in(of.gives@[i].value).args@[0],
-        ) == type_of(cols, call_in(of.gives@[i].value).args@[0]),
+            call_in(of.gives@[i].value),
+        ),
 {
     assert(field_ready(t, cols, of, of.gives@[i]));
     let c = call_in(of.gives@[i].value);
@@ -816,6 +1081,7 @@ proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>
 
 /// What the plan of a `STATS` gives.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_stats_gives(
     before: Lower<'_>,
     l: Lower<'_>,
@@ -848,6 +1114,10 @@ proof fn lemma_stats_gives(
     hide(stats_row_ok);
     hide(is_read);
     hide(is_stats_node);
+    hide(super::stats_proof::has_keys);
+    hide(estimates_ok);
+    hide(keys_made);
+    hide(stats_cols);
     hide(parts_made);
     hide(stats_node);
     hide(singles);
@@ -1056,10 +1326,11 @@ proof fn lemma_after(start: Lower<'_>, beside: Lower<'_>, of: Stats, keys: Env, 
     assert forall|i: int| 0 <= i < of.gives@.len() implies made_ready(
         beside,
         #[trigger] of.gives@[i],
-    ) && (reads_one(call_in(of.gives@[i].value)) ==> type_of(
+    ) && (reads_one(call_in(of.gives@[i].value)) ==> kept_beside(
+        cols,
         kc,
-        call_in(of.gives@[i].value).args@[0],
-    ) == type_of(cols, call_in(of.gives@[i].value).args@[0])) by {
+        call_in(of.gives@[i].value),
+    )) by {
         lemma_ready_of(t, cols, of, beside, i);
     }
     assert(types_kept(cols, kc, of.gives@));
@@ -1251,7 +1522,10 @@ fn is_one_aggregate(of: &Expr) -> bool {
         Says::Call(call) => {
             matches!(call.kind, Kind::Aggregate)
                 && (call.args.len() <= 1
-                    || call.args.len() == 2 && call.name.as_str() == "count_distinct")
+                    || call.args.len() == 2
+                        && (call.name.as_str() == "count_distinct"
+                            || call.name.as_str() == "first"
+                            || call.name.as_str() == "last"))
         }
         _ => false,
     }
@@ -1682,7 +1956,7 @@ impl Lower<'_> {
         reason = "much of it is the proof, and Verus takes no closure here"
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    #[verus_verify(spinoff_prover)]
+    #[verus_verify(spinoff_prover, rlimit(60))]
     #[verus_spec(r =>
         requires
             old(self).aggs matches Some(a) && a.made@.len() == 0,
@@ -1699,9 +1973,11 @@ impl Lower<'_> {
             forall|t: Told, i: int| t.text == old(self).text@ && 0 <= i < gives@.len()
                 ==> #[trigger] title(t, gives@[i]) == Some(r.outputs@[i].0@),
             r.direct ==> final(self).aggs->Some_0.made@.len() == gives@.len(),
-            all_ready(*old(self), gives@) ==> r.direct && made_so(
+            all_ready(*old(self), gives@) && r.direct ==> made_so(
                 *old(self), final(self).aggs->Some_0.made@, gives@, gives@.len() as int,
             ),
+            all_ready(*old(self), gives@) ==> final(self).aggs->Some_0.env == old(self).aggs->Some_0.env
+                && made_wide(*old(self), final(self).aggs->Some_0.made@, terms_of(r.outputs@), gives@),
             all_ready(*old(self), gives@) ==> forall|t: Told, kc: meaning::Columns|
                 t.text == old(self).text@ && types_kept(cols_of(old(self).aggs->Some_0.env), kc, gives@)
                     ==> cols_of(r.env) == #[trigger] given_columns(t, kc, gives@, true, cols_of(env)),
@@ -1715,6 +1991,11 @@ impl Lower<'_> {
         proof! { reveal(made_so); }
         let mut env = env;
         let mut outputs: Vec<(String, Val)> = Vec::new();
+        proof! {
+            reveal(made_wide);
+            let none: Seq<int> = Seq::empty();
+            assert(wide_so(start, start.aggs->Some_0.made@, terms_of(outputs@), gives@, none, none));
+        }
         let mut direct = true;
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1735,8 +2016,11 @@ impl Lower<'_> {
                 forall|t: Told, n: int| t.text == start.text@ && 0 <= n < i
                     ==> #[trigger] title(t, gives@[n]) == Some(outputs@[n].0@),
                 direct ==> self.aggs->Some_0.made@.len() == i,
-                all_ready(start, gives@) ==> direct && made_so(
+                all_ready(start, gives@) && direct ==> made_so(
                     start, self.aggs->Some_0.made@, gives@, i as int,
+                ),
+                all_ready(start, gives@) ==> made_wide(
+                    start, self.aggs->Some_0.made@, terms_of(outputs@), gives@,
                 ),
                 all_ready(start, gives@) ==> forall|t: Told, kc: meaning::Columns|
                     t.text == start.text@ && types_kept(cols, kc, gives@)
@@ -1749,6 +2033,8 @@ impl Lower<'_> {
             proof_decl! {
                 let ghost l0 = *self;
                 let ghost env_of = env;
+                let ghost held_terms = terms_of(outputs@);
+                let ghost was_direct = direct;
             }
             let field = &gives[i];
             let (Some(asked), Says::Call(call)) = (self.asked(field), &field.value.says) else {
@@ -1813,9 +2099,20 @@ impl Lower<'_> {
                 if all_ready(start, gives@) {
                     lemma_one_more(start, l0, l1, l2, l3, only_of, read, f, *call);
                     let a = self.aggs->Some_0.made@;
+                    let held = l0.aggs->Some_0.made@;
                     assert(self.aggs == l3.aggs);
-                    let name = choose|name: Text| #[trigger] field_made(start, a.last().formal(), name, f);
-                    lemma_made_more(start, l0.aggs->Some_0.made@, a, gives@, i as int, name);
+                    assert(a.len() > held.len());
+                    let placed = outputs@[i as int].1.term.formal();
+                    lemma_takes_dressed(start, a[held.len() as int].formal(), read.term.formal(), placed, f);
+                    lemma_wide_more(start, held, a, held_terms, placed, gives@);
+                    assert(terms_of(outputs@) =~= held_terms.push(placed));
+                    if direct {
+                        assert(was_direct && a.len() == held.len() + 1);
+                        assert(a.drop_last() =~= a.take(held.len() as int));
+                        let name = choose|name: Text| #[trigger] field_made(start, a.last().formal(), name, f)
+                            && takes_name(placed, name, open_id(*start.aggs->Some_0, call_in(f.value)));
+                        lemma_made_more(start, held, a, gives@, i as int, name);
+                    }
                     assert forall|t: Told, kc: meaning::Columns|
                         t.text == start.text@ && types_kept(cols, kc, gives@)
                             implies cols_of(env) == #[trigger] given_columns(
@@ -1873,7 +2170,11 @@ impl Lower<'_> {
     ///
     /// For every table that its input may give, it gives the groups of its rows and the
     /// aggregates of each: [`stages::stats_command`](super::stages::stats_command).
-    #[expect(clippy::question_mark, reason = "the form the proof reads")]
+    #[expect(
+        clippy::question_mark,
+        clippy::too_many_lines,
+        reason = "the form the proof reads, and much of it is the proof"
+    )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
@@ -1936,9 +2237,43 @@ impl Lower<'_> {
         proof_decl! { let ghost mid = self.s.named(); }
         if !given.direct {
             let names = stats_names(&keys.keys);
-            let of = keyed(keys.keys, keys.lists);
             let eased = self.s.eased(plan);
-            return Some(self.projected(eased, of, aggs, given.outputs, names, at));
+            proof_decl! { let ghost next = eased.formal(); }
+            let lists = keys.lists;
+            let r = self.projected(eased, (keys.keys, lists), aggs, given.outputs, names, at);
+            proof! {
+                assert forall|t: Told| t.text == start.text@
+                    && #[trigger] stats_ready(t, cols_of(start.env), *stats)
+                    implies cols_of(self.env) == stats_cols(t, cols_of(start.env), *stats) by {
+                    lemma_after(start, beside, *stats, read.env, self.env, t);
+                }
+                let cols = cols_of(start.env);
+                assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols, series, may)]
+                    h.t.text == start.text@ && h.named == start.s.named()
+                        && gives(input, h, cols, series, may)
+                        && stats_ready(h.t, cols, *stats)
+                        && covers_stats(input, h, cols, *stats) implies gives(
+                    r.formal(),
+                    How { t: h.t, named: self.s.named() },
+                    cols_of(self.env),
+                    false,
+                    then(may, stats_step(h.t, *stats)),
+                ) by {
+                    lemma_after(start, beside, *stats, read.env, self.env, h.t);
+                    assert forall|i: int| 0 <= i < stats.gives@.len() implies made_ready(
+                        beside, #[trigger] stats.gives@[i],
+                    ) by {
+                        lemma_ready_of(h.t, cols, *stats, beside, i);
+                    }
+                    assert(all_ready(beside, stats.gives@));
+                    wide::lemma_wide_whole(
+                        start, beside, *stats, held, lists, made, outputs, input, next, r.formal(),
+                        mid, self.s.named(), h, series, may,
+                    );
+                }
+            }
+            return Some(r);
         }
         let aggs = Self::renamed(&aggs, &given.outputs);
         proof_decl! { let ghost named = aggs@; }
@@ -1979,29 +2314,56 @@ impl Lower<'_> {
         Some(r)
     }
 
-    /// The same where what is given is computed of the aggregates.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec]
+    /// The same where a column that is given takes one of the aggregates or asks of another.
+    #[verus_spec(r =>
+        requires
+            names@.len() == keys.0@.len(),
+            forall|k: int| 0 <= k < names@.len() ==> (#[trigger] names@[k])@ == keys.0@[k].0@,
+        ensures
+            wide::wide_node(r.formal(), input.formal(), keys.0@, keys.1, aggs@, outputs@),
+    )]
     fn projected(
         &self,
         input: Plan,
-        keys: Keys<(String, Term)>,
+        keys: (Vec<(String, Term)>, bool),
         aggs: Vec<Aggregate>,
         outputs: Vec<(String, Val)>,
         names: Vec<String>,
         at: ByteSpan,
     ) -> Plan {
-        let (place, via) = (self.s.place(at), self.s.via());
-        let set = outputs
-            .into_iter()
-            .map(|(name, value)| (stored(&name), value.term))
-            .collect();
-        input
-            .group(keys, aggs, OnEmpty::Row)
-            .at(place, via)
-            .project(set, names)
-            .at(place, via)
+        proof_decl! {
+            let ghost (below, all) = (input.formal(), aggs@);
+            let ghost (held, lists) = (keys.0@, keys.1);
+        }
+        let place = self.s.place(at);
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= outputs@.len(),
+                set@.len() == i,
+                forall|n: int| 0 <= n < i ==> (#[trigger] set@[n]).0@ == doubled(outputs@[n].0@)
+                    && set@[n].1.formal() == outputs@[n].1.term.formal(),
+            decreases outputs@.len() - i,
+        ))]
+        while i < outputs.len() {
+            set.push((stored(&outputs[i].0), outputs[i].1.term.again()));
+            i += 1;
+        }
+        proof_decl! { let ghost (sets, stay) = (set@, names@); }
+        let grouped = input.group(keyed(keys.0, keys.1), aggs, OnEmpty::Row);
+        proof_decl! { let ghost one = grouped.formal(); }
+        let node = grouped.at(place, self.s.via());
+        proof_decl! { let ghost two = node.formal(); }
+        let mapped = node.project(set, names);
+        proof_decl! { let ghost three = mapped.formal(); }
+        let r = mapped.at(place, self.s.via());
+        proof! {
+            assert(stats_node(one, below, held, lists, all));
+            assert(wide::wide_map(three, two, sets, stay, held, outputs@));
+            assert(dressed(r.formal(), three) && dressed(two, one));
+        }
+        r
     }
 
     /// A `STATS` that is not one node over the rows as they are.

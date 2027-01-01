@@ -89,6 +89,13 @@ pub(super) open spec fn casing_side(left: Expr, right: Expr) -> Expr {
     }
 }
 
+/// Whether a comparison is `==` or `!=` of a casing and a text that the query writes, which the
+/// lowering reads as the engine's comparison that ignores the letter case (`recased`).
+pub(super) open spec fn takes_casing(op: Compare, left: Expr, right: Expr) -> bool {
+    (op is Eq || op is Ne) && ((meaning::is_casing(left) && meaning::text_literal(right) is Some)
+        || (meaning::is_casing(right) && meaning::text_literal(left) is Some))
+}
+
 /// Whether what stands under the calls of `TO_LOWER` and `TO_UPPER` of an
 /// expression is proved.
 pub(super) open spec fn reads_proved(of: Expr) -> bool {

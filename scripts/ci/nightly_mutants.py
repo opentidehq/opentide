@@ -909,8 +909,10 @@ def proved_exclusions(root: Path = ROOT, files: Container[str] | None = None) ->
     a function that gains a proof leaves the night and one that loses it comes back.
 
     cargo-mutants compiles all the patterns into one set of 10 MiB at most, and fails past it
-    (#5448, at 370 files). So a type is named once for all its methods, a digit is `[0-9]`
-    (`\\d` is every script's), and a night asks for the files of its diff alone.
+    (#5448, at 370 files; #5958, at a day of proofs). So a pattern names a function once, and a
+    type once for all its methods, a digit is `[0-9]` (`\\d` is every script's), a shard asks for
+    the files of its own packages alone, and the plan passes none: it reads the list itself
+    (`in_the_night`).
     """
     patterns: list[str] = []
     for name in verified_crates(root):
@@ -939,7 +941,7 @@ def proved_exclusions(root: Path = ROOT, files: Container[str] | None = None) ->
             group = "|".join(where)
             # `replace f -> T with V` for a function with a result, `replace f with ()` for one
             # with none, and `.. in f` for what is mutated inside it.
-            name = rf"(?:replace (?:{group})(?: -> | with \(\)$)|.* in (?:{group})$)"
+            name = rf"(?:replace|.* in) (?:{group})(?: -> | with \(\)$|$)"
             patterns.append(rf"^{re.escape(path)}:[0-9]+:[0-9]+: {name}")
     return patterns
 
@@ -1175,11 +1177,21 @@ def measured_costs(
     return costs
 
 
+def planned_shard(folder: Path, index: int) -> ShardPlan:
+    """One shard of the plan in `folder`."""
+    shard = json.loads((folder / SHARDS_FILE).read_text(encoding="utf-8"))[index]
+    return ShardPlan(tuple(shard["packages"]), shard["part"], shard["parts"],
+                     shard["mutants"], shard["seconds"])  # fmt: skip
+
+
+def files_of(files: Iterable[str], packages: Iterable[str]) -> list[str]:
+    """Those of `files` in the crates of `packages`. A verified crate's folder has its name."""
+    folders = tuple(f"crates/{package}/" for package in packages)
+    return [file for file in files if file.startswith(folders)]
+
+
 def shard_args(args: argparse.Namespace) -> int:
-    shards = json.loads((args.plan / SHARDS_FILE).read_text(encoding="utf-8"))
-    shard = shards[args.shard]
-    plan_ = ShardPlan(tuple(shard["packages"]), shard["part"], shard["parts"],
-                      shard["mutants"], shard["seconds"])  # fmt: skip
+    plan_ = planned_shard(args.plan, args.shard)
     sys.stdout.write("".join(f"{arg}\n" for arg in plan_.arguments()))
     return 0
 
@@ -1235,7 +1247,8 @@ def plan(
         diff = night_diff(base, head, carried, git)
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
         # The tests' night mutates all but the proved functions; the spec-gap night only those,
-        # and with none proved an empty `--re` would select everything: it lists nothing.
+        # and with none proved it lists nothing. The patterns are held against the list here and
+        # not given to cargo-mutants: those of a day of proofs passed what it compiles (#5958).
         selection = night_args(kind, root, cut(diff))
         if diff.strip() and (selection or kind is TESTS):
             listed = json.loads(
@@ -1244,7 +1257,6 @@ def plan(
                     "mutants",
                     "--list",
                     "--json",
-                    *selection,
                     "--in-diff",
                     str(out / "mutants.diff"),
                 )
@@ -1899,6 +1911,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--select", action="store_true", help="`--re` arguments that keep only the proved ones in"
     )
     excluding.add_argument("--diff", type=Path, help="only those of the files this diff changes")
+    excluding.add_argument("--plan", type=Path, default=Path("mutants-plan"))
+    excluding.add_argument("--shard", type=int, help="only those of this shard's packages")
     arguing = commands.add_parser("shard-args", help="one shard's arguments, one a line")
     arguing.add_argument("--plan", type=Path, default=Path("mutants-plan"))
     arguing.add_argument("--shard", type=int, required=True)
@@ -1927,7 +1941,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "shard-args":
         return shard_args(args)
     if args.command == "exclude-args":
-        files = cut(args.diff.read_text(encoding="utf-8")) if args.diff else None
+        files = [*cut(args.diff.read_text(encoding="utf-8"))] if args.diff else None
+        if args.shard is not None:
+            if files is None:
+                parser.error("--shard takes --diff")
+            files = files_of(files, planned_shard(args.plan, args.shard).packages)
         chosen = night_args(SPEC if args.select else TESTS, args.root, files)
         print("".join(f"{arg}\n" for arg in chosen), end="")
         return 0

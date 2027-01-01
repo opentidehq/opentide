@@ -42,6 +42,8 @@ use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
+use super::meaning::tables::suffix_type;
+#[cfg(verus_keep_ghost)]
 use super::meaning::values::negated;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
@@ -60,7 +62,7 @@ use super::own::is_kept;
 use super::own::{constant_in, constant_int, constant_text, is_own, lemma_comes_to_its_own};
 #[cfg(verus_keep_ghost)]
 use super::rows::{all_given, as_rowed, makes_row, no_constant, row_makes};
-use super::rows::{given, made, made_or, of_row, of_row_or, row_of};
+use super::rows::{given, made_or, of_row, of_row_or, row_of};
 use super::types::Type;
 use crate::exabeam::glyphs;
 #[cfg(verus_keep_ghost)]
@@ -405,6 +407,7 @@ fn one_given(term: Term) -> Vec<Given> {
     ensures
         plainly(r.formal()),
         no_constant(term.formal()) ==> no_constant(r.formal()),
+        from == to || (from == Type::Int && to == Type::Long) ==> r == term,
         forall|q: Asked, w: World, at: Scope, may: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, term, at, may)
                 ==> worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(term))),
@@ -1485,6 +1488,9 @@ pub(super) fn whole_of(term: &Term) -> Option<i64> {
     ensures
         constant_in(*term) matches Some(Value::Str(s)) ==> (r matches Some(all) && all@.len() == 1
             && all@[0]@ == s),
+        constant_in(*term) matches Some(Value::List(of)) ==> ((forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]) is Str)
+            ==> r is Some) && (r matches Some(all) ==> all@.len() == of.len()
+            && forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] == Value::Str(all@[i]@)),
 )]
 pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
     proof! { reveal(form::constant); }
@@ -1495,15 +1501,31 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
         Is::Str(text) => Some(vec![text.as_str()]),
         Is::List(all) => {
             proof! { crate::made::lemma_json(*value); }
-            let mut texts = Vec::with_capacity(all.len());
+            proof_decl! {
+                let ghost read = match constant_in(*term) {
+                    Some(Value::List(of)) => of,
+                    _ => Seq::empty(),
+                };
+            }
+            let mut texts: Vec<&str> = Vec::with_capacity(all.len());
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i <= all@.len(),
                     !(constant_in(*term) matches Some(Value::Str(_))),
+                    constant_in(*term) matches Some(Value::List(of)) ==> of == read && read.len() == all@.len(),
+                    forall|k: int| 0 <= k < read.len() ==> #[trigger] read[k] == formal::value_of(json(all@[k])),
+                    texts@.len() == i,
+                    forall|k: int| 0 <= k < i && k < read.len() ==> #[trigger] read[k] == Value::Str(texts@[k]@),
                 decreases all@.len() - i,
             ))]
             while i < all.len() {
+                proof! {
+                    crate::made::lemma_json(all@[i as int]);
+                    if i < read.len() {
+                        assert(read[i as int] == formal::value_of(json(all@[i as int])));
+                    }
+                }
                 texts.push(as_text(&all[i])?);
                 i += 1;
             }
@@ -1554,93 +1576,6 @@ pub(super) fn member(of: Term, name: Term) -> Term {
         }
     }
     r
-}
-
-// unproved(pending #5243): a row of the profile reads it, which the
-// meaning of `a[b]` does not allow
-/// The element of a list with a number. A column that has a list of one reads as
-/// its element, so a call that is of a list makes it one again; no module can tell
-/// the two, and an array is what a query means that asks for its first element.
-/// Where they can be told apart it is a list or nothing: `get` alone would give a
-/// value that is no list for the numbers 0 and -1. What `split` gives is always a list
-/// and is not asked, as each question takes room that a module has little of.
-pub(super) fn nth(profile: &Profile, of: Term, number: Term) -> Term {
-    if !is_exact(of.draft()) {
-        Term::call("get", vec![whole_list(of), number])
-    } else if is_past_one(&number) || calls(of.draft(), "split") {
-        Term::call("get", vec![of, number])
-    } else {
-        let given = vec![given(in_a_list(of)), given(number)];
-        made(profile, "conversion", "dynamic::element", given)
-    }
-}
-
-// unproved(pending #5243)
-/// The list of one value. What a row wrote once is already the first of a list of
-/// one ([`crate::fill::once`]), and that list is taken as it is.
-fn in_a_list(of: Term) -> Term {
-    match list_it_is_first_of(of.draft()) {
-        Some(all) => Term::from_json(crate::form::copy(all)),
-        None => Term::call("list", vec![of]),
-    }
-}
-
-/// The list of one that a value is the first element of: `get(all, 0)`, where
-/// `all` maps a list of one.
-fn list_it_is_first_of(of: &Json) -> Option<&Json> {
-    let [all, number] = arguments(of, "get")? else {
-        return None;
-    };
-    if !matches!(under(number, "const")?.kind, Is::Int(0)) {
-        return None;
-    }
-    let [mapped] = arguments(all, "list_map")? else {
-        return None;
-    };
-    let mut mapped = mapped;
-    while let Some([inner]) = arguments(mapped, "list_map") {
-        mapped = inner;
-    }
-    let [_] = arguments(mapped, "list")? else {
-        return None;
-    };
-    Some(all)
-}
-
-/// The arguments of a draft that is a call of this function.
-fn arguments<'j>(of: &'j Json, name: &str) -> Option<&'j [Json]> {
-    if !calls(of, name) {
-        return None;
-    }
-    match &under(of, "args")?.kind {
-        Is::List(args) => Some(args),
-        _ => None,
-    }
-}
-
-/// Whether a number is one that a value that is no list has nothing for.
-fn is_past_one(number: &Term) -> bool {
-    matches!(whole_of(number), Some(n) if n != 0 && n != -1)
-}
-
-/// `a[b]`: a member of a bag or an element of a list, by what the index is.
-// unproved(pending #5243)
-pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> Term {
-    let (index, ty) = index;
-    if ty.is_loose() {
-        let is_text = Term::call("type_of", vec![index.again()]);
-        let text = vec![Term::text("string")];
-        let is_text = Predicate::test(is_text, Op::Eq(None), text, Truth::False);
-        let named = member(object.again(), index.again());
-        let numbered = nth(profile, object, index);
-        Term::choose(vec![(is_text, named)], Some(numbered))
-    } else if ty.is_whole() || matches!(ty, Type::Bool) {
-        // A `bool` is the index 1 or 0, also into a bag, which has none.
-        let index = converted(profile, index, ty, Type::Long);
-        nth(profile, object, index)
-    } else {
-        member(object, converted(profile, index, ty, Type::Str))
-    }
 }
 
 // unproved(pending #5243)
@@ -1699,9 +1634,11 @@ pub(super) fn elements_of(of: Term) -> Term {
     Term::choose(vec![(is_list, of), (empty, none)], Some(entries))
 }
 
-// unproved(pending #5243)
+// unproved(no-promise): a choice between two ways to ask for an element, each of which is proved to
+// give what the meaning allows (of a column that holds no list they may differ)
 /// Whether a list of one is told from its element: what makes a list or takes a
 /// part of a value gives it as it is, and a column does not.
+#[verus_verify(external_body)]
 pub(super) fn is_exact(of: &Json) -> bool {
     if let Some(cases) = under(of, "choose") {
         return cases_are_exact(cases) && else_is_exact(of);
@@ -1777,7 +1714,9 @@ fn all_exact(all: &[Json]) -> bool {
 }
 
 /// Whether a draft is a call of this function.
-fn calls(of: &Json, name: &str) -> bool {
+// unproved(no-promise): see `is_exact`
+#[verus_verify]
+pub(super) fn calls(of: &Json, name: &str) -> bool {
     match under(of, "call") {
         Some(called) => match &called.kind {
             Is::Str(called) => called.as_str() == name,
@@ -1853,38 +1792,45 @@ pub(super) const fn beside(ty: Type) -> Type {
     }
 }
 
-/// What follows the last `_` of a name.
-fn suffix_of(name: &str) -> Option<&str> {
-    match name.rsplit_once('_') {
-        Some((_, suffix)) => Some(suffix),
-        None => None,
+/// The type that the end of a custom table's column says.
+#[verus_spec(r =>
+    ensures
+        r == suffix_type(name@),
+)]
+pub(super) fn suffixed(name: &str) -> Type {
+    let (mut before, mut last) = (None, None);
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == name@,
+            match last {
+                Some(c) => it.index@ > 0 && c == name@[it.index@ - 1],
+                None => it.index@ == 0,
+            },
+            match before {
+                Some(c) => it.index@ > 1 && c == name@[it.index@ - 2],
+                None => it.index@ <= 1,
+            },
+    ))]
+    for c in name.chars() {
+        before = last;
+        last = Some(c);
+    }
+    match (before, last) {
+        (Some('_'), Some('s')) => Type::Str,
+        (Some('_'), Some('d')) => Type::Real,
+        (Some('_'), Some('b')) => Type::Bool,
+        (Some('_'), Some('t')) => Type::Time,
+        (Some('_'), Some('g')) => Type::Guid,
+        _ => Type::Unknown,
     }
 }
 
-// unproved(pending #5243)
-/// A custom table's column says its type in its name.
+/// The same of a column that no table is known to have.
 pub(super) fn custom(name: &str) -> Type {
-    if let Some(suffix) = suffix_of(name) {
-        if suffix == "s" {
-            return Type::Str;
-        }
-        if suffix == "d" {
-            return Type::Real;
-        }
-        if suffix == "b" {
-            return Type::Bool;
-        }
-        if suffix == "t" {
-            return Type::Time;
-        }
-        if suffix == "g" {
-            return Type::Guid;
-        }
-    }
     if name == "TimeGenerated" {
         Type::Time
     } else {
-        Type::Unknown
+        suffixed(name)
     }
 }
 
@@ -1947,9 +1893,11 @@ pub(super) fn without_flag(pattern: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Constant, Is, Term, is_guid, is_no_guid, long_part, negated_bits, one_as, read_guid,
-        read_span, read_time, real_from, real_text, text_as, whole_part, written_whole,
+        Constant, Is, Term, custom, is_guid, is_no_guid, long_part, negated_bits, one_as,
+        read_guid, read_span, read_time, real_from, real_text, suffixed, text_as, whole_part,
+        written_whole,
     };
+    use crate::form::Predicate;
     use crate::kql::types::Type;
 
     #[test]
@@ -2073,6 +2021,29 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_one_is_told_from_its_element_but_for_a_column() {
+        let s = || Term::field("s", None);
+        let exact = |of: Term| super::is_exact(of.draft());
+        for name in ["split", "list", "get", "slice", "capture", "parse_json"] {
+            assert!(exact(Term::call(name, vec![s()])), "{name}");
+        }
+        assert!(exact(Term::text("a")));
+        assert!(!exact(s()), "a column");
+        assert!(!exact(Term::call("lower", vec![s()])));
+        let either = |a: Term, b: Term| Term::call("coalesce", vec![a, b]);
+        let list = || Term::call("list", vec![s()]);
+        assert!(exact(either(list(), list())));
+        assert!(!exact(either(list(), s())));
+        assert!(!exact(either(s(), list())));
+        assert!(exact(either(Term::call("parse_json", vec![s()]), s())));
+        let case = |of: Term, other: Option<Term>| {
+            Term::choose(vec![(Predicate::present(s()), of)], other)
+        };
+        assert!(exact(case(list(), None)) && exact(case(list(), Some(list()))));
+        assert!(!exact(case(s(), None)) && !exact(case(list(), Some(s()))));
+    }
+
+    #[test]
     fn a_guid_has_a_dash_at_each_of_its_four_places_and_a_hex_digit_at_none_of_them() {
         let guid = "74be27de-1e4e-49d9-b579-fe0b331d3642";
         assert!(is_guid(guid));
@@ -2090,6 +2061,28 @@ mod tests {
         }
         assert!(!is_guid(guid.trim_start_matches('7')));
         assert!(!is_guid(&format!("{guid}0")));
+    }
+
+    #[test]
+    fn a_custom_column_says_its_type_at_its_end() {
+        for (name, ty) in [
+            ("Host_s", Type::Str),
+            ("a_b_d", Type::Real),
+            ("_b", Type::Bool),
+            ("Seen_t", Type::Time),
+            ("Id_g", Type::Guid),
+            ("Host_S", Type::Unknown),
+            ("Host_ss", Type::Unknown),
+            ("Hosts", Type::Unknown),
+            ("s", Type::Unknown),
+            ("_", Type::Unknown),
+            ("", Type::Unknown),
+            ("TimeGenerated", Type::Unknown),
+        ] {
+            assert_eq!(suffixed(name), ty, "{name}");
+        }
+        assert_eq!(custom("TimeGenerated"), Type::Time);
+        assert_eq!(custom("Host_s"), Type::Str);
     }
 
     #[test]

@@ -690,6 +690,8 @@ pub(super) struct Expand {
     pub(super) lists: Vec<(Item, Option<Type>)>,
     /// The most elements of a list.
     pub(super) limit: Option<Expr>,
+    /// Whether a list may be a column that is a copy of another, whose own list is then read.
+    pub(super) copied: bool,
 }
 
 /// `parse` and `parse-where`.

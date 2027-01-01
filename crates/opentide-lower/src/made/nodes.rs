@@ -1421,11 +1421,15 @@ proof fn lemma_box_kind(r: form::Readers, j: formal::Json, p: means::Plan)
 /// The call of a box's node is that of the box by itself.
 proof fn lemma_box_call(of: Boxed, r: form::Readers, j: formal::Json)
     requires
-        forall|k: Seq<char>| #[trigger] box_key(k) ==> get(j, k) == member(of.says(), k),
+        forall|k: Seq<char>| #[trigger]
+            box_key(k) && k != "at"@ && k != "via"@ && k != "written"@ ==> get(j, k) == member(
+                of.says(),
+                k,
+            ),
     ensures
         form::opaque(r, j) == form::opaque(r, formal::Json::Object(of.says())),
 {
-    letters!["node" "inputs" "rows" "sets" "box" "args" "why" "reads" "same_answer" "on_failure" "holds"];
+    letters!["node" "inputs" "rows" "sets" "box" "args" "why" "reads" "same_answer" "on_failure" "holds" "at" "via" "written"];
     assert(box_key("box"@) && box_key("args"@) && box_key("why"@) && box_key("reads"@) && box_key(
         "same_answer"@,
     ) && box_key("on_failure"@) && box_key("holds"@));
@@ -1458,6 +1462,46 @@ pub proof fn lemma_box_says(
 {
     lemma_box_keys(of);
     lemma_box_node(of.says(), inputs, rows, sets, j);
+    let deep = lemma_read_plan(j, p);
+    let r = readers(deep);
+    lemma_box_kind(r, j, p);
+    reveal(form::box_form);
+    lemma_box_call(of, r, j);
+    let call = form::opaque(r, j)->0;
+    lemma_called(of, r, call);
+    lemma_parts(r, deep);
+}
+
+/// The same of one that says where it is written, and has `sets` put in after that.
+pub proof fn lemma_placed_box_says(
+    of: Boxed,
+    inputs: formal::Json,
+    rows: formal::Json,
+    sets: Option<formal::Json>,
+    node: formal::Json,
+    placed: formal::Json,
+    j: formal::Json,
+    p: means::Plan,
+)
+    requires
+        says_plan(j, p),
+        is_node(node, "box"@, of.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows))),
+        super::dressed(placed, node),
+        match sets {
+            Some(v) => super::put_in(placed, "sets"@, v, j),
+            None => j == placed,
+        },
+    ensures
+        box_node_says(of, j, p),
+        get(j, "inputs"@) == Some(inputs),
+        get(j, "rows"@) == Some(rows),
+        get(j, "sets"@) == sets,
+{
+    letters!["node" "inputs" "rows" "sets" "at" "via" "written"];
+    lemma_box_keys(of);
+    let own = of.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows));
+    assert(own + Seq::<(Seq<char>, formal::Json)>::empty() =~= own);
+    lemma_box_node(of.says(), inputs, rows, None, node);
     let deep = lemma_read_plan(j, p);
     let r = readers(deep);
     lemma_box_kind(r, j, p);

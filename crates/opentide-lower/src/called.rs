@@ -50,7 +50,7 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::lemma_call_worth_any;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, called as called_by, of_each, worth_any};
+use crate::told::outcomes::{Comes, called as called_by, comes, of_each, worth_any};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, lemma_constant_worth, lemma_each, lemma_text_worth, tells, true_when, worth,
@@ -1764,6 +1764,112 @@ pub proof fn lemma_mapped_worth(
             lemma_over_each(w.env, name, make_is, v, inner, f);
         }
         lemma_call_gives(w, g, xs, at, seq![v], over_each(v, f));
+    }
+}
+
+/// What a list with a value made of each of its elements comes to.
+pub open spec fn mapped_over(may: Comes, f: spec_fn(Value) -> Value) -> Comes {
+    |out: Fate<Value>|
+        exists|g: Fate<Value>| #[trigger]
+            may(g) && match g {
+                Ok(v) => out == Ok::<Value, Stop>(over_each(v, f)),
+                Err(stop) => out == Err::<Value, Stop>(stop),
+            }
+}
+
+/// What a term comes to where it is the first part of another, as the list of a `list_map` is.
+pub open spec fn worth_first(w: World, of: Term, at: Scope, may: Comes) -> bool {
+    forall|x: means::Term, here: Scope|
+        #![trigger says_term(of.formal(), x), here.part(0)]
+        says_term(of.formal(), x) && alike(here, at) ==> may(term(w, x, here.part(0)))
+}
+
+/// What a term comes to anywhere it comes to there.
+pub proof fn lemma_worth_first(w: World, of: Term, at: Scope, may: Comes)
+    requires
+        worth_any(w, of, at, may),
+    ensures
+        worth_first(w, of, at, may),
+{
+    reveal(comes);
+    assert forall|x: means::Term, here: Scope|
+        #![trigger says_term(of.formal(), x), here.part(0)]
+        says_term(of.formal(), x) && alike(here, at) implies may(term(w, x, here.part(0))) by {
+        assert(comes(w, x, at, may));
+        assert(alike(here.part(0), at));
+    }
+}
+
+/// The same where the list may come to several: each has the value of the term for each of its
+/// elements.
+pub proof fn lemma_mapped_worth_any(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    make: Term,
+    at: Scope,
+    may: Comes,
+    f: spec_fn(Value) -> Value,
+)
+    requires
+        is_mapped(r, of, name, make),
+        worth_first(w, of, at, may),
+        forall|v: Value, i: int|
+            may(Ok::<Value, Stop>(v)) && 0 <= i < listed(v).len() ==> worth(
+                w,
+                make,
+                at.element(0, name, #[trigger] listed(v)[i]),
+                f(listed(v)[i]),
+            ),
+    ensures
+        worth_any(w, r, at, mapped_over(may, f)),
+{
+    let more = mapped_over(may, f);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies comes(
+        w,
+        x,
+        at,
+        more,
+    ) by {
+        let (g, xs) = (x->Call_0, x->Call_1);
+        let make_is = g->make;
+        let written = each(seq![of])->List_0;
+        assert(written[0] == of.formal());
+        assert(says_term(written[0], xs[0]));
+        reveal(comes);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies more(term(w, x, here)) by {
+            lemma_call(w, g, xs, false, here);
+            let first = nth_term(w, xs, here);
+            assert(xs.len() == 1);
+            lemma_each(1, first);
+            assert(alike(here.part(0), at));
+            let fate = first(0);
+            assert(fate == term(w, xs[0], here.part(0)));
+            assert(may(fate));
+            reveal_with_fuel(each_fate, 2);
+            if let Err(stop) = fate {
+                assert(each_fate(1, first) == Err::<Seq<Value>, Stop>(stop));
+                assert(term(w, x, here) == Err::<Value, Stop>(stop));
+            }
+            if let Ok(v) = fate {
+                assert(each_fate(1, first)->Ok_0 =~= seq![v]);
+                let own = here.part(1);
+                let inner = inner_of(w, g, own);
+                assert forall|i: int| 0 <= i < listed(v).len() implies #[trigger] inner(
+                    i,
+                    listed(v)[i],
+                ) == Ok::<Value, Stop>(f(listed(v)[i])) by {
+                    let there = at.element(0, name, listed(v)[i]);
+                    assert(worth(w, make, there, f(listed(v)[i])));
+                    assert(gives(w, *make_is, there, f(listed(v)[i])));
+                    reveal(gives);
+                    assert(alike(own.element(i as nat, name, listed(v)[i]), there));
+                }
+                lemma_over_each(w.env, name, make_is, v, inner, f);
+                assert(term(w, x, here) == Ok::<Value, Stop>(over_each(v, f)));
+            }
+        }
     }
 }
 

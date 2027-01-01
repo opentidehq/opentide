@@ -52,12 +52,21 @@
 //! - a null may not be `in` a table's `dynamic(null)`, where Kusto gives null
 //!   (`texts::equals_member`);
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
-//!   (`calls::parsed`);
+//!   (`calls::parsed`); a text in JSON that names a key twice, or holds a number past the
+//!   greatest double, stays a text (`calls::parsed`), where KQL reads it;
+//! - a pattern's `\w`, `\d` and `\s` are RE2's, of ASCII, where KQL's are Unicode's, and the
+//!   operators of a class (`[a-z--b]`) are read as characters
+//!   (`texts::matches_regex`, `calls::extracted`, `calls::replaced_pattern`, `calls::trimmed`,
+//!   #5980);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
 //!   `arithmetic` rows of the profile say: null is allowed where the sum of
 //!   some run of consecutive terms of a sum of whole numbers leaves 64 bits,
 //!   whatever grouping a module adds in, and so is KQL's wrapped sum
 //!   (`long_sum`);
+//! - so it is with the `sum` of a group's whole numbers, and the `sum` of a
+//!   `real` is either the exact sum rounded once, null past the greatest double,
+//!   or KQL's, which adds one double after another and may come to an infinity
+//!   (`tables::grouped::one_value`);
 //! - KQL's `==` and `!=` with an `int` on the left read a `long` or a `dynamic`
 //!   at the right by its low 32 bits (`int(5) == 4294967301` is true), where a
 //!   module may compare the whole number (`values::compared`); `in` beside an
@@ -68,7 +77,7 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::tree::{
-    Argument, Body, Call, Expr, Function, Name, Of, Says, Set, Sign, Stands, Tabular,
+    Argument, Body, Call, Expr, Function, Name, Of, Primary, Says, Set, Sign, Stands, Tabular,
 };
 #[cfg(verus_keep_ghost)]
 use super::types::Type;
@@ -143,6 +152,10 @@ pub(super) ghost struct Asked {
     /// The columns of each table that the catalogue publishes, with their
     /// types; none of a table it does not know, or knows only in part.
     pub(super) catalog: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
+    /// Of a table that the catalogue does not know in full, the columns it does
+    /// have for it: none for a table nobody published. `None` of a name that is
+    /// no one table: a parser's, or one with `*`.
+    pub(super) listed: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
     /// The columns of an event that are the module's own, by their names in
     /// KQL ("fields": `TimeGenerated`, or `Timestamp` in advanced hunting, is
     /// `$time`, `Type` is `$source`).
@@ -150,6 +163,10 @@ pub(super) ghost struct Asked {
     /// The names that the query, or who reads its rows, writes. What a column
     /// of another name holds nobody can tell.
     pub(super) names: vstd::set::Set<Text>,
+    /// The same names, one after the other.
+    pub(super) spelled: Seq<Text>,
+    /// The table that each `let` of one stands for, by where the query writes it.
+    pub(super) lets: Map<int, Tabular>,
 }
 
 /// One row of a side of a `join`, with what is known of its columns.
@@ -1122,7 +1139,36 @@ pub(super) open spec fn members(q: Asked, e: Expr) -> texts::Members
             } else {
                 texts::listed_members(member_values(q, e), member_kinds(q, e))
             },
-            Set::Table(t) => texts::column_members(tables::tabled(outside(q), *t)),
+            // `in (l)` reads as a table; of a `let` of a value that the query settles it is a
+            // list of that one value.
+            Set::Table(t) => {
+                let rows = texts::column_members(tables::tabled(outside(q), *t));
+                if t.stages@.len() != 0 {
+                    rows
+                } else {
+                    match (*t.source).is {
+                        Primary::Named(n) => if found(q.columns, n.text@) is Some {
+                            rows
+                        } else {
+                            match n.stands {
+                                Stands::Let(l) => match l.of {
+                                    Of::Value(v) => if constant(outside(q), v) is Some {
+                                        texts::listed_members(
+                                            seq![value(outside(q), v)],
+                                            seq![(type_of(outside(q), v), true)],
+                                        )
+                                    } else {
+                                        rows
+                                    },
+                                    _ => rows,
+                                },
+                                _ => rows,
+                            }
+                        },
+                        _ => rows,
+                    }
+                }
+            },
         },
         _ => |m: Fate<Seq<texts::Member>>| true,
     }

@@ -22,10 +22,9 @@
 //!
 //! # Known differences
 //!
-//! - A `union` whose tables give one name two types: KQL names each column by
-//!   its type ("`a_long`, `a_string`", a name that is taken with a number), and
-//!   no page gives the whole rule. Here each such column may have any name of
-//!   its own, and the table is open ([`joined::unioned`]).
+//! - Two `union`s with no stage between them are one to Kusto, which then names a
+//!   column of several types by the names before both. Here the second has the
+//!   names that the first gave ([`joined::unioned`]).
 //! - `materialize` and `as`: "the rows … can be referenced multiple times
 //!   without recalculation". Here each reference asks the pipeline again, so two
 //!   may read other rows where the engine picks them (`sample`, `take` of no
@@ -40,7 +39,7 @@ use super::super::tree::{
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::values::{converted, real_of};
+use super::values::{as_written, converted, real_of};
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, Bound, Tabled, constant, found, kept, kept_as, outside, table_named, test, type_of,
@@ -281,14 +280,94 @@ pub(in crate::kql) open spec fn as_kql_has(kept: Seq<Kept>, row: Record) -> Reco
     over(row, Seq::new(kept.len(), |k: int| (kept[k].name, kept_value(kept[k], row))))
 }
 
-/// A table of the workspace: the events whose source has its name, in every
-/// order. The catalogue says its columns, and of a table it does not know none
-/// is known.
-pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
+/// The type that the name of a custom table's column says: "the service adds a
+/// suffix to the name": `_s` a string, `_d` a double, `_b` a Boolean, `_t` a
+/// date and time, `_g` a GUID.
+pub(in crate::kql) open spec fn suffix_type(name: Text) -> Type {
+    if name.len() < 2 || name[name.len() - 2] != '_' {
+        Type::Unknown
+    } else if name.last() == 's' {
+        Type::Str
+    } else if name.last() == 'd' {
+        Type::Real
+    } else if name.last() == 'b' {
+        Type::Bool
+    } else if name.last() == 't' {
+        Type::Time
+    } else if name.last() == 'g' {
+        Type::Guid
+    } else {
+        Type::Unknown
+    }
+}
+
+/// Columns with one that each table has, where the query names it.
+pub(in crate::kql) open spec fn with_own(
+    q: Asked,
+    columns: Seq<(Text, Type)>,
+    name: Text,
+    ty: Type,
+) -> Seq<(Text, Type)> {
+    if q.names.contains(name) && !has_column(columns, name) {
+        columns.push((name, ty))
+    } else {
+        columns
+    }
+}
+
+/// The same with each of the first `n` names of the query that says its type
+/// and is none of them.
+pub(in crate::kql) open spec fn with_suffixed(
+    spelled: Seq<Text>,
+    columns: Seq<(Text, Type)>,
+    n: nat,
+) -> Seq<(Text, Type)>
+    decreases n,
+{
+    if 0 < n <= spelled.len() {
+        let before = with_suffixed(spelled, columns, (n - 1) as nat);
+        let name = spelled[n - 1];
+        if suffix_type(name) != Type::Unknown && !has_column(columns, name) {
+            before.push((name, suffix_type(name)))
+        } else {
+            before
+        }
+    } else {
+        columns
+    }
+}
+
+/// What is known of the columns of a table that the catalogue does not know in
+/// full, `listed` being those it has.
+pub(in crate::kql) open spec fn part_columns(q: Asked, listed: Seq<(Text, Type)>) -> Seq<
+    (Text, Type),
+> {
+    let timed = with_own(q, listed, clock_name(q, listed), Type::Time);
+    let own = with_own(q, timed, "Type"@, Type::Str);
+    with_suffixed(q.spelled, own, q.spelled.len())
+}
+
+/// The columns that are known of a table of the workspace.
+pub(in crate::kql) open spec fn workspace_columns(q: Asked, name: Text) -> Option<
+    Seq<(Text, Type)>,
+> {
     match (q.catalog)(name) {
+        Some(columns) => Some(columns),
+        None => match (q.listed)(name) {
+            Some(listed) => Some(part_columns(q, listed)),
+            None => None,
+        },
+    }
+}
+
+/// A table of the workspace: the events whose source has its name, in every
+/// order. The catalogue says its columns; a table that it does not know in full
+/// may have others. Of a name that is no one table none is known.
+pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
+    match workspace_columns(q, name) {
         Some(columns) => Tabled {
             columns,
-            open: false,
+            open: (q.catalog)(name) is None,
             stored: Map::empty(),
             may: in_any_order(
                 exactly(
@@ -429,6 +508,24 @@ pub(in crate::kql) open spec fn called_table(q: Asked, e: Expr) -> Tabled
     }
 }
 
+/// Whether columns have a name each, and each another.
+pub(in crate::kql) open spec fn named_apart(columns: Seq<(String, Type)>) -> bool {
+    &&& forall|i: int| 0 <= i < columns.len() ==> (#[trigger] columns[i]).0@.len() > 0
+    &&& forall|i: int, j: int|
+        0 <= i < j < columns.len() ==> (#[trigger] columns[i]).0@ != (#[trigger] columns[j]).0@
+}
+
+/// Whether Kusto takes so many values for the columns of a `datatable`: whole rows of them, or
+/// nothing at all.
+pub(in crate::kql) open spec fn fills_rows(columns: Seq<(String, Type)>, n: nat) -> bool {
+    &&& named_apart(columns)
+    &&& if columns.len() == 0 {
+        n == 0
+    } else {
+        n % columns.len() == 0
+    }
+}
+
 /// The rows of `datatable`: its values in turn, so many to a row, each of its
 /// column's type.
 pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
@@ -438,8 +535,10 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
         Primary::Written(columns, values) => {
             let width = columns@.len();
             let n = values@.len();
-            if width == 0 || n % width != 0 {
-                // Kusto refuses values that fill no whole row.
+            if !fills_rows(columns@, n) {
+                // Kusto refuses values that fill no whole row, a column without a name and
+                // two of one name. It also refuses a value that is no literal, which here
+                // comes to what it means.
                 refused_table(
                     Tabled {
                         columns: columns_of(columns@),
@@ -454,13 +553,15 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                     columns: columns_of(columns@),
                     open: false,
                     stored: Map::empty(),
-                    may: |f: Fate<Seq<Record>>|
-                        exists|cells: Seq<Fate<Value>>| #[trigger]
-                            cells_are(q, s, cells) && f == rows_of_cells(
-                                columns@,
-                                cells,
-                                (n / width) as nat,
-                            ),
+                    may: rows_from(
+                        columns@,
+                        written_cells(q, s),
+                        if width == 0 {
+                            0
+                        } else {
+                            n / width
+                        },
+                    ),
                     given: q.given,
                 }
             }
@@ -469,25 +570,47 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
     }
 }
 
-/// Whether these are outcomes of a `datatable`'s values, each converted to its
-/// column's type.
-pub(in crate::kql) open spec fn cells_are(q: Asked, s: Source, cells: Seq<Fate<Value>>) -> bool
+/// What each value of a `datatable` comes to, converted to its column's type; one that the
+/// query settles may be read as that type at once.
+pub(in crate::kql) open spec fn written_cells(q: Asked, s: Source) -> Seq<Comes>
     decreases s, 0nat, 1nat,
 {
     match s.is {
-        Primary::Written(columns, values) => {
-            &&& cells.len() == values@.len()
-            &&& columns@.len() > 0
-            &&& forall|i: int|
-                0 <= i < values@.len() ==> converted(
-                    outside(q),
-                    value(outside(q), values@[i]),
-                    type_of(outside(q), values@[i]),
-                    columns@[i % columns@.len() as int].1,
-                )(#[trigger] cells[i])
-        },
-        _ => false,
+        Primary::Written(columns, values) => Seq::new(
+            values@.len(),
+            |i: int|
+                if 0 <= i < values@.len() && columns@.len() > 0 {
+                    let ty = columns@[i % columns@.len() as int].1;
+                    let from = type_of(outside(q), values@[i]);
+                    as_written(
+                        converted(outside(q), value(outside(q), values@[i]), from, ty),
+                        from,
+                        ty,
+                        constant(outside(q), values@[i]),
+                    )
+                } else {
+                    |f: Fate<Value>| true
+                },
+        ),
+        _ => Seq::empty(),
     }
+}
+
+/// Whether each cell is an outcome that its value may have.
+pub(in crate::kql) open spec fn are_outcomes(may: Seq<Comes>, cells: Seq<Fate<Value>>) -> bool {
+    &&& cells.len() == may.len()
+    &&& forall|i: int| 0 <= i < may.len() ==> may[i](#[trigger] cells[i])
+}
+
+/// The tables of `n` rows that such cells may make.
+pub(in crate::kql) open spec fn rows_from(
+    columns: Seq<(String, Type)>,
+    may: Seq<Comes>,
+    n: nat,
+) -> Rows {
+    |f: Fate<Seq<Record>>|
+        exists|cells: Seq<Fate<Value>>| #[trigger]
+            are_outcomes(may, cells) && f == rows_of_cells(columns, cells, n)
 }
 
 /// The rows of some cells, so many to a row; the first stop stops them.

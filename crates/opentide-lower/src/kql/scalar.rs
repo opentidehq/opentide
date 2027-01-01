@@ -6,19 +6,24 @@
 //! Verus: pending #5243
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 use vstd::prelude::*;
 
 use super::convert::{self, custom, member, on_row, unset};
+use super::element::at_index;
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, is_written_text, known,
-    lemma_a_call, lemma_a_choice, lemma_a_let, lemma_a_member, lemma_a_timed_call, lemma_as_term,
-    lemma_as_test, lemma_chain, lemma_every, lemma_first_term, lemma_kept, lemma_let_value,
-    lemma_level, lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named,
-    lemma_negated, lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of,
-    lemma_placed, lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
-    lemma_untold_call, parts_of, signs_of, tells_compared, tells_listed, tells_searched, values_of,
-    walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
+    goes_on, is_bool_of, is_column, is_converted, is_listing, is_literal_list, is_nothing, is_part,
+    is_text_list, is_written_text, known, lemma_a_call, lemma_a_choice, lemma_a_json_call,
+    lemma_a_let, lemma_a_member, lemma_a_timed_call, lemma_a_word, lemma_an_element, lemma_as_term,
+    lemma_as_test, lemma_chain, lemma_dynamic, lemma_every, lemma_first_term, lemma_in_a_list,
+    lemma_in_no_list, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
+    lemma_minus, lemma_minus_written, lemma_named, lemma_negated, lemma_no_relation,
+    lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched,
+    lemma_some, lemma_two_compared, lemma_unlisted, lemma_untold_call, names_list, parts_of,
+    reads_alike, signs_of, tells_compared, tells_listed, tells_searched, values_of, walks,
+    walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::all_values;
@@ -27,12 +32,16 @@ use super::meaning::{found, own_function};
 #[cfg(verus_keep_ghost)]
 use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
+use super::reparsed::{lemma_read, lemma_read_again, walks_json};
+#[cfg(verus_keep_ghost)]
 use super::searched::text_says;
 use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
-use super::types::{Table, Type};
-use super::{Held, Kql, arithmetic, calls, choosing, compared, told_calls, told_times};
+use super::types::{Table, Type, type_in};
+use super::{
+    Held, Kql, arithmetic, calls, choosing, compared, reparsed, told_calls, told_times, wording,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::under;
@@ -40,13 +49,15 @@ use crate::form::{
     Aggregate, Argument as BoxArgument, Boxed, Constant, Duration, Keys, Predicate, Term, Via, Why,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_json, plainly};
+use crate::made::{dressed, lemma_json, listed, plainly};
 use crate::profile::Profile;
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_read, value_in};
 use crate::words::{OnEmpty, Quantor, Truth};
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 
 /// What an expression is.
 #[verus_verify]
@@ -116,22 +127,7 @@ impl<'t> Row<'t> {
             r == found(known(self.columns@), name@),
     )]
     pub(super) fn find(&self, name: &str) -> Option<Type> {
-        let mut i = 0;
-        proof! { assert(known(self.columns@).skip(0) =~= known(self.columns@)); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.columns@.len(),
-                found(known(self.columns@), name@) == found(known(self.columns@).skip(i as int), name@),
-            decreases self.columns@.len() - i,
-        ))]
-        while i < self.columns.len() {
-            if self.columns[i].0.as_str() == name {
-                return Some(self.columns[i].1);
-            }
-            proof! { assert(known(self.columns@).skip(i as int).drop_first() =~= known(self.columns@).skip(i + 1)); }
-            i += 1;
-        }
-        None
+        type_in(self.columns, name)
     }
 }
 
@@ -142,7 +138,8 @@ impl Expressed {
         ensures
             r is Test == self is Test,
             self matches Expressed::Value(t, ty) ==> (r matches Expressed::Value(u, uy) && uy == ty
-                && dressed(u.formal(), t.formal()) && (plainly(t.formal()) ==> plainly(u.formal()))),
+                && dressed(u.formal(), t.formal()) && (plainly(t.formal()) ==> plainly(u.formal()))
+                && u.const_member() == t.const_member()),
             self matches Expressed::Test(p) ==> (r matches Expressed::Test(o) && dressed(o.formal(), p.formal())),
     )]
     pub(super) fn at(self, at: ByteSpan, via: &[Via]) -> Self {
@@ -403,14 +400,13 @@ fn listed_any(
     }
 }
 
-/// The test of a list of texts that the query writes, beside a text.
+/// The test of texts that the query writes, each by itself or in one list, beside a text.
 #[verus_spec(r =>
     requires
         plainly(left.0.formal()),
         forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).0.formal()),
         written@ == "in"@ || written@ == "!in"@ || written@ == "has_any"@ || written@ == "has_all"@,
         left.1 == Type::Str,
-        forall|i: int| 0 <= i < values@.len() ==> is_written_text(#[trigger] values@[i]),
     ensures
         tells_listed(profile.says().rows, written@, left, values@, r),
 )]
@@ -433,6 +429,123 @@ fn listed_texts(
         return searched::on_text(profile, TextOp::Listed, written, left, values, Quantor::All);
     }
     compared::among(profile, left, values, written)
+}
+
+/// Whether an operator is one that is said of a list.
+#[verus_spec(r =>
+    ensures
+        r == is_listing(written@),
+)]
+fn lists(written: &str) -> bool {
+    written == "in" || written == "!in" || written == "has_any" || written == "has_all"
+}
+
+/// Whether an expression is such an operator with a list that the query writes, a literal each.
+#[verus_spec(r =>
+    ensures
+        r == is_literal_list(*of),
+)]
+fn lists_literals(of: &Expr) -> bool {
+    match &of.says {
+        Says::Among(written, _, Set::Listed(all)) => lists(written) && are_literals(all),
+        _ => false,
+    }
+}
+
+/// The test of one `dynamic` value as a list. One of texts alone is compared with a text as it
+/// is: none of its elements is converted or left out ([`convert::elements_as`]).
+#[verus_spec(r =>
+    requires
+        plainly(left.0.formal()),
+        plainly(list.0.formal()),
+        written@ == "in"@ || written@ == "!in"@ || written@ == "has_any"@ || written@ == "has_all"@,
+    ensures
+        left.1 == Type::Str && is_text_list(list) ==> tells_listed(profile.says().rows, written@, left, seq![list], r),
+)]
+fn in_list(profile: &Profile, left: (Term, Type), list: (Term, Type), written: &str) -> Predicate {
+    let are_texts = matches!(left.1, Type::Str) && holds_texts(&list);
+    proof_decl! { let ghost made = list; }
+    let mut values = Vec::new();
+    values.push(list);
+    proof! { assert(values@ =~= seq![made]); }
+    if are_texts {
+        listed_texts(profile, left, values, written)
+    } else {
+        listed_any(profile, left, values, written)
+    }
+}
+
+/// Whether a value is a list that the query writes, of texts alone.
+#[verus_spec(r =>
+    ensures
+        r == is_text_list(*of),
+)]
+fn holds_texts(of: &(Term, Type)) -> bool {
+    let Some((value, None)) = of.0.as_constant() else {
+        return false;
+    };
+    proof! { lemma_json(*value); }
+    let Is::List(all) = &value.kind else {
+        return false;
+    };
+    if !matches!(of.1, Type::Dyn) || all.is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@.len() > 0,
+            of.1 == Type::Dyn,
+            get(of.0.formal(), "const"@) == Some(json(*value)),
+            !(get(of.0.formal(), "type"@) matches Some(kind) && kind is Str),
+            json(*value) == listed(all@),
+            forall|k: int| 0 <= k < i ==> (#[trigger] listed(all@)->List_0[k]) is Str,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof! {
+            lemma_json(all@[i as int]);
+            assert(listed(all@)->List_0[i as int] == json(all@[i as int]));
+        }
+        if !matches!(all[i].kind, Is::Str(_)) {
+            proof! {
+                lemma_no_text(all@[i as int]);
+                assert(!(listed(all@)->List_0[i as int] is Str));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+verus! {
+
+/// Only a text is a text in the formal definition.
+proof fn lemma_no_text(of: opentide_mir::Json)
+    requires
+        !(of.kind is Str),
+    ensures
+        !(json(of) is Str),
+{
+}
+
+} // verus!
+
+/// Whether a name is that of a `let` of a `dynamic(…)`.
+#[verus_spec(r =>
+    ensures
+        r == names_list(*name),
+)]
+fn names_a_list(name: &Name) -> bool {
+    match &name.stands {
+        Stands::Let(one) => match &one.of {
+            Of::Value(value) => matches!(value.says, Says::Dynamic(_)),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// The value that `not(…)` negates.
@@ -601,7 +714,8 @@ impl Kql<'_> {
             Says::Compare(..) => self.two_compared(of, row),
             Says::Between(..) => self.ranged(of, row),
             Says::Chain(..) => self.chain(of, row),
-            Says::Among(..) => self.one_of(of, row),
+            Says::Among(..) if lists_literals(of) => self.one_of(of, row),
+            Says::Among(..) => self.in_a_list(of, row),
             Says::Plus(operand) => {
                 let (term, ty) = self.term(operand, row);
                 proof! { lemma_kept(k, row0, *self, *row, *of, **operand, (term, ty)); }
@@ -609,6 +723,7 @@ impl Kql<'_> {
             }
             Says::Minus(..) => self.minus(of, row),
             Says::Member(..) => self.named_member(of, row),
+            Says::Index(..) => self.indexed(of, row),
             Says::Call(..) => self.told_call(of, row),
             Says::Name(name) => {
                 let r = self.name(name, row);
@@ -627,6 +742,11 @@ impl Kql<'_> {
                     lemma_literal(k, row0, *of, term, *ty);
                 }
                 Expressed::Value(term, *ty)
+            }
+            Says::Dynamic(value) => {
+                let term = Term::constant(value.again());
+                proof! { lemma_dynamic(k, row0, *of, term); }
+                Expressed::Value(term, Type::Dyn)
             }
             _ => as_part(self.elsewhere(of, row)),
         }
@@ -759,6 +879,27 @@ impl Kql<'_> {
             proof! { lemma_a_timed_call(k, row0, *self, *row, *of, *call, timed, made, r); }
             return Expressed::Value(r.0, r.1);
         }
+        let word = if plain {
+            wording::wording_of(name, call.args.len())
+        } else {
+            None
+        };
+        if let Some(word) = word {
+            let r = self.word(word, name, &call.args, row);
+            proof! { lemma_a_word(k, row0, *self, *row, *of, *call, word, r); }
+            return r;
+        }
+        #[expect(
+            clippy::collapsible_if,
+            reason = "Verus has no `let` in a longer condition"
+        )]
+        if plain && call.args.len() == 1 && calls::reads_json(name) {
+            if let Argument::Of(value) = &call.args[0] {
+                let r = self.json_of(value, row);
+                proof! { lemma_a_json_call(k, row0, *self, *row, *of, *call, *value, r); }
+                return Expressed::Value(r.0, r.1);
+            }
+        }
         let way = if plain {
             told_calls::way_of(profile, name, call.args.len())
         } else {
@@ -774,6 +915,42 @@ impl Kql<'_> {
         let r = told_calls::called(profile, way, name, all);
         proof! { lemma_a_call(k, row0, *self, *row, *of, *call, made, r); }
         Expressed::Value(r.0, r.1)
+    }
+
+    /// `parse_json(x)`. Only a text is read: a `dynamic` value stays what it is, a text in it
+    /// too. `parse_json(tostring(x))` is written for a value that may be a text, the way through
+    /// one changes nothing else.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.0.formal()),
+            walks_json(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 4nat,
+    )]
+    pub(super) fn json_of(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        if let Some(inner) = reparsed::written_as_text(of) {
+            let (term, ty) = self.term(inner, row);
+            proof_decl! { let ghost made = (term, ty); }
+            if ty.is_loose() {
+                let r = reparsed::again(self.s.followed(), term);
+                proof! { lemma_read_again(k, row0, *self, *row, *of, *inner, made, r); }
+                return (r, Type::Dyn);
+            }
+            proof! { assert(walks_term(k, row0, *self, *row, *inner, made)); }
+        }
+        proof_decl! { let ghost k1 = *self; let ghost row1 = *row; }
+        let (term, ty) = self.term(of, row);
+        proof_decl! { let ghost made = (term, ty); }
+        let r = match ty {
+            Type::Dyn => term,
+            Type::Str => reparsed::read(self.s.followed(), term),
+            _ => {
+                let text = self.converted(term, ty, Type::Str);
+                reparsed::read(self.s.followed(), text)
+            }
+        };
+        proof! { lemma_read(k, row0, k1, row1, *self, *row, *of, made, r); }
+        (r, Type::Dyn)
     }
 
     /// The values of a call as terms, in their order.
@@ -843,6 +1020,40 @@ impl Kql<'_> {
         Expressed::Value(r, Type::Dyn)
     }
 
+    /// `a[b]`.
+    #[verus_spec(r =>
+        requires
+            of.says is Index,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn indexed(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Index(object, index) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        proof_decl! { let ghost parts = seq![**object, **index]; }
+        let (term, ty) = self.term(object, row);
+        proof_decl! {
+            let ghost (k1, row1) = (*self, *row);
+            let ghost one = (term, ty);
+        }
+        proof! { lemma_first_term(k, row0, k1, row1, parts, seq![one]); }
+        let at = self.term(index, row);
+        proof_decl! { let ghost made = (one, at); }
+        proof! {
+            lemma_one_more_term(k, row0, k1, row1, *self, *row, parts, 1, seq![one], at);
+            assert(seq![one].push(at) =~= seq![one, at]);
+            assert(parts.take(2) =~= parts);
+        }
+        let object_as_any = self.converted(term, ty, Type::Dyn);
+        let r = at_index(self.s.followed(), object_as_any, at);
+        proof! { lemma_an_element(k, row0, *self, *row, *of, made.0, made.1, object_as_any, r); }
+        Expressed::Value(r, Type::Dyn)
+    }
+
     /// `a + b - c`, `a * b / c`, from the left.
     #[verus_spec(r =>
         requires
@@ -901,11 +1112,11 @@ impl Kql<'_> {
         Expressed::Value(r.0, r.1)
     }
 
-    /// `a in (b, c)`, `a has_any (b, c)`, where the query writes each as a literal; any other list by
-    /// [`Kql::elsewhere`].
+    /// `a in (b, c)`, `a has_any (b, c)`, where the query writes each as a literal; any other list
+    /// by [`Kql::in_a_list`].
     #[verus_spec(r =>
         requires
-            of.says is Among,
+            is_literal_list(*of),
         ensures
             is_part(r),
             walks(*old(self), *old(row), *final(self), *final(row), *of, r),
@@ -917,15 +1128,9 @@ impl Kql<'_> {
             return self.lost(of.at, "an expression");
         };
         let written = written.as_str();
-        let listed = match set {
-            Set::Listed(values) => values,
-            Set::Table(_) => return as_part(self.elsewhere(of, row)),
+        let Set::Listed(listed) = set else {
+            return self.lost(of.at, "an expression");
         };
-        let is_read =
-            written == "in" || written == "!in" || written == "has_any" || written == "has_all";
-        if !is_read || !are_literals(listed) {
-            return as_part(self.elsewhere(of, row));
-        }
         let left = self.term(lhs, row);
         proof_decl! { let ghost (k1, row1) = (*self, *row); }
         let values = self.values(listed, row);
@@ -940,6 +1145,83 @@ impl Kql<'_> {
         Expressed::Test(r)
     }
 
+    /// `a in (l)`, `a has_any (l)`, where a `let` names `l` as a `dynamic(…)`, or where that
+    /// stands in its place; any other list by [`Kql::elsewhere`].
+    #[verus_spec(r =>
+        requires
+            of.says is Among,
+            !is_literal_list(*of),
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn in_a_list(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Among(written, lhs, set) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        let written = written.as_str();
+        if lists(written) {
+            match set {
+                Set::Listed(all) if all.len() == 1 && matches!(all[0].says, Says::Dynamic(_)) => {
+                    let left = self.term(lhs, row);
+                    proof_decl! { let ghost (k1, row1) = (*self, *row); }
+                    let list = self.term(&all[0], row);
+                    proof_decl! { let ghost (was, made) = (left, list); }
+                    let r = in_list(self.s.followed(), left, list, written);
+                    proof! {
+                        lemma_in_a_list(k, row0, k1, row1, *self, *row, *of, all@[0], was, made, r);
+                    }
+                    return Expressed::Test(r);
+                }
+                Set::Table(table) => match &table.source.is {
+                    Primary::Named(name) if table.stages.is_empty() && names_a_list(name) => {
+                        let left = self.term(lhs, row);
+                        proof_decl! { let ghost (k1, row1) = (*self, *row); }
+                        let list = self.named(name, row);
+                        proof_decl! {
+                            let ghost (was, made) = (left, list);
+                            let ghost one = Expr { at: of.at, outer: of.outer, says: Says::Name(*name) };
+                        }
+                        let r = in_list(self.s.followed(), left, list, written);
+                        proof! {
+                            assert(walks_term(k1, row1, *self, *row, one, made));
+                            lemma_in_a_list(k, row0, k1, row1, *self, *row, *of, one, was, made, r);
+                        }
+                        return Expressed::Test(r);
+                    }
+                    _ => {}
+                },
+                Set::Listed(_) => {}
+            }
+        }
+        let r = as_part(self.elsewhere(of, row));
+        proof! { lemma_in_no_list(k, row0, *self, *row, *of, r); }
+        r
+    }
+
+    /// What a name stands for, as a term.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.0.formal()),
+            forall|e: Expr| e.says == Says::Name(*of) ==> #[trigger] walks_term(*old(self), *row, *final(self), *row, e, r),
+        decreases *of, 5nat,
+    )]
+    fn named(&mut self, of: &Name, row: &Row<'_>) -> (Term, Type) {
+        proof_decl! { let ghost k = *self; }
+        let made = self.name(of, row);
+        proof_decl! { let ghost was = made; }
+        let r = made.into_term();
+        proof! {
+            assert forall|e: Expr| e.says == Says::Name(*of) implies #[trigger] walks_term(k, *row, *self, *row, e, r) by {
+                assert(walks(k, *row, *self, *row, e, was));
+                lemma_as_term(k, *row, *self, *row, e, was, r);
+            }
+        }
+        r
+    }
+
     /// Several expressions as terms, in their order.
     #[verus_spec(r =>
         ensures
@@ -947,7 +1229,7 @@ impl Kql<'_> {
             walks_terms(*old(self), *old(row), *final(self), *final(row), of@, r@),
         decreases of@, 0nat,
     )]
-    fn values(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<(Term, Type)> {
+    pub(super) fn values(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<(Term, Type)> {
         proof_decl! { let ghost k = *self; let ghost row0 = *row; }
         let mut all: Vec<(Term, Type)> = Vec::with_capacity(of.len());
         let mut i = 0;
@@ -1159,6 +1441,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     pub(super) fn takes_value(&mut self, made: &Expressed) {
         self.takes_all_of(match made {
@@ -1174,6 +1457,7 @@ impl Kql<'_> {
             final(self).s.large() == old(self).s.large(),
             final(self).s.named() == old(self).s.named(),
             final(self).work == old(self).work,
+            reads_alike(*old(self), *final(self)),
     )]
     pub(super) fn enter(&mut self, name: &str, at: ByteSpan) {
         self.s.enter(name, at, "query");
@@ -1225,10 +1509,8 @@ impl Kql<'_> {
             // `$left.a` is of a join's `on`, which reads its pairs itself.
             // Anywhere else nothing has a left or a right.
             Says::Side(..) => self.lost(of.at, "."),
-            Says::Index(object, index) => self.element(object, index, row),
             Says::Call(call) => self.call(call, row),
             Says::Scalar(body) => self.toscalar(of.at, body, row),
-            Says::Dynamic(value) => Expressed::Value(Term::constant(value.again()), Type::Dyn),
             Says::Star => Expressed::Value(Term::row(), Type::Dyn),
             Says::Unread(name) => self.lost(of.at, name),
             Says::Literal(_) => self.lost(of.at, "a literal"),
@@ -1242,6 +1524,8 @@ impl Kql<'_> {
             | Says::Plus(_)
             | Says::Minus(_)
             | Says::Member(..)
+            | Says::Index(..)
+            | Says::Dynamic(_)
             | Says::Name(_) => self.lost(of.at, "an expression"),
         }
     }
@@ -1276,20 +1560,6 @@ impl Kql<'_> {
                 Expressed::Value(Term::field(name, row.side), ty)
             }
         }
-    }
-
-    /// An expression as the `dynamic` value that `a.b` and `a[b]` look into.
-    fn typed_loosely(&mut self, of: &Expr, row: &mut Row<'_>) -> Term {
-        let (object, ty) = self.term(of, row);
-        self.converted(object, ty, Type::Dyn)
-    }
-
-    /// `a[b]`.
-    fn element(&mut self, object: &Expr, index: &Expr, row: &mut Row<'_>) -> Expressed {
-        let object = self.typed_loosely(object, row);
-        let index = self.term(index, row);
-        let found = convert::element(self.s.profile, object, index);
-        Expressed::Value(found, Type::Dyn)
     }
 
     /// `a in (…)`, `a has_any (…)`.

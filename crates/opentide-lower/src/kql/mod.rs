@@ -19,10 +19,16 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+mod abreast;
 mod aggregate;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod beside;
 mod calling;
 mod calls;
+#[cfg(verus_keep_ghost)]
+mod cast;
 mod choosing;
 #[cfg(verus_keep_ghost)]
 mod chosen_values;
@@ -34,17 +40,25 @@ mod counted;
 #[cfg(verus_keep_ghost)]
 mod cut;
 #[cfg(verus_keep_ghost)]
+mod datatable;
+#[cfg(verus_keep_ghost)]
 mod distinct;
+mod element;
 #[cfg(verus_keep_ghost)]
 mod extended;
+mod first;
 #[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
 mod frame;
+#[cfg(verus_keep_ghost)]
+mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod listed;
 mod literal;
+#[cfg(verus_keep_ghost)]
+mod matched;
 #[cfg(verus_keep_ghost)]
 pub(super) mod meaning;
 #[cfg(verus_keep_ghost)]
@@ -52,15 +66,21 @@ mod member;
 #[cfg(verus_keep_ghost)]
 mod minus;
 #[cfg(verus_keep_ghost)]
+mod naming;
+#[cfg(verus_keep_ghost)]
 mod narrowed;
 mod outline;
 mod own;
+#[cfg(verus_keep_ghost)]
+mod paired;
 mod parse;
+mod parted;
 #[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod renamed;
+mod reparsed;
 mod rows;
 mod scalar;
 mod searched;
@@ -69,8 +89,12 @@ mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sourced;
 #[cfg(verus_keep_ghost)]
+mod spread;
+#[cfg(verus_keep_ghost)]
 mod staged;
 mod tabular;
+#[cfg(verus_keep_ghost)]
+mod tagged;
 mod texts;
 mod told_calls;
 mod told_times;
@@ -79,7 +103,12 @@ mod topped;
 mod tree;
 mod types;
 #[cfg(verus_keep_ghost)]
+mod united;
+#[cfg(verus_keep_ghost)]
 mod unordered;
+#[cfg(verus_keep_ghost)]
+mod worded;
+mod wording;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -98,6 +127,8 @@ use crate::session::is_named;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, Dir, Place};
 use copies::Copies;
+#[cfg(verus_keep_ghost)]
+use frame::reads_alike;
 use kinds::Kinds;
 #[cfg(verus_keep_ghost)]
 use sorted::order_is_read;
@@ -191,6 +222,13 @@ const LARGEST: usize = 20_000;
 /// largest of the corpora makes 8,080.
 #[verus_verify]
 const MOST_WORK: usize = 2_000_000;
+
+/// How much it is to look for the columns of a table among those found before it.
+// unproved(no-promise): a count that a limit reads
+#[verus_verify(external_body)]
+fn looked_up(columns: usize, found: usize) -> usize {
+    columns * found.max(columns).div_ceil(64)
+}
 
 /// How many plans have a name, and how many parts those after the first `counted` have.
 // unproved(no-promise): a count that a limit reads
@@ -544,12 +582,6 @@ fn ignored_apart(
 }
 
 impl Kql<'_> {
-    fn made_of(&self, of: &Let) -> Option<&Made> {
-        let at = of.at.start;
-        let found = self.made.iter().find(|(one, _)| *one == at);
-        found.map(|(_, made)| made)
-    }
-
     fn held(&self, number: usize) -> Option<&Held> {
         let found = self.given.iter().find(|(one, _)| *one == number);
         found.map(|(_, held)| held)
@@ -574,24 +606,7 @@ impl Kql<'_> {
     /// An answer does not depend on a value, whatever is in it: the expression,
     /// and the arguments and `let`s that its names stand for.
     fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
-        let mut others = Vec::new();
-        places_outside(value.draft(), of.outer, &mut others);
-        self.ignored.push(Ignored {
-            at: of.at,
-            outer: of.outer,
-            because,
-        });
-        self.ignored.extend(others.into_iter().map(|at| Ignored {
-            at,
-            outer: at,
-            because,
-        }));
-    }
-
-    /// Counts the columns of a table that are looked for, one after another,
-    /// among those found before it and its own.
-    fn takes_looked_up(&mut self, columns: usize, found: usize) {
-        self.takes(columns * found.max(columns).div_ceil(64));
+        leave_unread(&mut self.ignored, of, value, because);
     }
 
     /// The text of a part.
@@ -610,6 +625,17 @@ impl Kql<'_> {
     )]
     fn takes(&mut self, parts: usize) {
         self.work = self.work.saturating_add(parts);
+    }
+
+    /// Counts the columns of a table that are looked for, one after another,
+    /// among those found before it and its own.
+    #[verus_spec(
+        ensures
+            *final(self) == (Kql { work: final(self).work, ..*old(self) }),
+            final(self).work >= old(self).work,
+    )]
+    fn takes_looked_up(&mut self, columns: usize, found: usize) {
+        self.takes(looked_up(columns, found));
     }
 
     /// Says that a `let` is used.
@@ -696,6 +722,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn takes_all_of(&mut self, made: &Json) {
         self.takes_plans();
@@ -710,6 +737,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn takes_plans(&mut self) {
         let (plans, parts) = plans_after(&self.s, self.counted);
@@ -734,6 +762,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn whole_text(&mut self, at: ByteSpan) -> Vec<BoxArgument> {
         let text = text_in(self.source, at);
@@ -779,6 +808,7 @@ impl Kql<'_> {
         ensures
             final(self).work >= old(self).work,
             final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
     )]
     fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
         if self.is_too_much() {
@@ -891,6 +921,24 @@ fn places(of: &Json, into: &mut BTreeSet<(usize, usize)>) {
     }
 }
 
+/// A value that an answer does not depend on is among those that are not read.
+// unproved(no-promise): what is not read is for a person
+#[verus_verify(external_body)]
+fn leave_unread(ignored: &mut Vec<Ignored>, of: &Expr, value: &Term, because: &'static str) {
+    let mut others = Vec::new();
+    places_outside(value.draft(), of.outer, &mut others);
+    ignored.push(Ignored {
+        at: of.at,
+        outer: of.outer,
+        because,
+    });
+    ignored.extend(others.into_iter().map(|at| Ignored {
+        at,
+        outer: at,
+        because,
+    }));
+}
+
 /// The places in a value that are not inside this one, nor inside each other.
 fn places_outside(of: &Json, inside: ByteSpan, into: &mut Vec<ByteSpan>) {
     let within = match place_of(of) {
@@ -920,12 +968,30 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::convert::one_row;
+    use super::tree::{Expr, Says};
     use super::{
         ByteSpan, Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS,
-        MOST_LEVELS, MOST_WORK, Session, fits, has_room, lower, parts_in, profile, read,
-        reads_order,
+        MOST_LEVELS, MOST_WORK, Session, fits, has_room, leave_unread, lower, parts_in, profile,
+        read, reads_order,
     };
-    use crate::form::{int, list, object, text};
+    use crate::form::{Term, int, list, object, text};
+
+    #[test]
+    fn what_is_not_read_is_said_with_what_its_names_stand_for() {
+        let (at, outer) = (ByteSpan::new(21, 24), ByteSpan::new(20, 25));
+        let says = Says::Star;
+        let of = Expr { at, outer, says };
+        let mut ignored = Vec::new();
+        // Its own place, and that of a `let` its name stands for.
+        let part = Term::text("a").at(ByteSpan::new(22, 23), &[]);
+        let elsewhere = Term::text("b").at(ByteSpan::new(3, 6), &[]);
+        let value = Term::call("concat", vec![part, elsewhere]);
+        leave_unread(&mut ignored, &of, &value, "why");
+        let places: Vec<_> = ignored.iter().map(|one| (one.at, one.outer)).collect();
+        let named = ByteSpan::new(3, 6);
+        assert_eq!(places, vec![(at, outer), (named, named)]);
+        assert!(ignored.iter().all(|one| one.because == "why"));
+    }
 
     #[test]
     fn an_expansion_has_room_below_both_limits_only() {
