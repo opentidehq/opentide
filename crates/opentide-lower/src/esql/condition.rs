@@ -10,7 +10,7 @@ use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
 #[cfg(verus_keep_ghost)]
-use super::among_proof::lemma_proved_among;
+use super::among_proof::{in_handled, lemma_proved_among, one_casing, tests_casing};
 use super::cased::is_plain;
 use super::compared::boolean_written;
 #[cfg(verus_keep_ghost)]
@@ -97,6 +97,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> truth_of(*old(self), r, *expr, stands),
+            tests_casing(*expr) && !stands.several ==> truth_of(*old(self), r, *expr, stands),
     )]
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of condition")]
     pub(super) fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
@@ -133,7 +134,7 @@ impl Lower<'_> {
             Says::Not(part) => {
                 let of = self.negated(part, stands);
                 proof! {
-                    if proved(*expr) {
+                    if proved(*expr) || (tests_casing(*expr) && !stands.several) {
                         assert(truth_of(before, of, *expr, Stands { under_not: false, ..stands }));
                         lemma_truth_same(before, of, *expr, stands, whole);
                     }
@@ -148,6 +149,9 @@ impl Lower<'_> {
                 proof! {
                     if proved(*expr) {
                         lemma_proved_among(*expr, Stands { under_not, ..stands });
+                    }
+                    if one_casing(*expr) && !stands.several {
+                        assert(in_handled(*expr, stands));
                     }
                 }
                 of
@@ -199,7 +203,7 @@ impl Lower<'_> {
         proof_decl! { let ghost made = of; }
         let of = of.at(self.s.place(expr.at), self.s.via());
         proof! {
-            if proved(*expr) {
+            if proved(*expr) || (tests_casing(*expr) && !stands.several) {
                 lemma_truth_dressed(before, of, made, *expr, whole);
             }
         }
@@ -751,7 +755,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             forall|whole: Expr|
-                    (whole.says matches Says::Not(x) && *x == *of) && proved(whole) ==> #[trigger] truth_of(*old(self), r, whole, Stands { under_not: false, ..stands }),
+                    (whole.says matches Says::Not(x) && *x == *of) && (proved(whole) || (one_casing(*of) && !stands.several)) ==> #[trigger] truth_of(*old(self), r, whole, Stands { under_not: false, ..stands }),
     )]
     fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
         proof_decl! { let ghost before = *self; }
@@ -792,7 +796,7 @@ impl Lower<'_> {
         proof_decl! { let ghost given = asked; }
         let r = Predicate::not(asked);
         proof! {
-            if proved(*of) {
+            if proved(*of) || (one_casing(*of) && !stands.several) {
                 lemma_truth_negated(before, r, given, *of, stands);
             }
         }
@@ -1379,6 +1383,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> truth_of(*old(self), r, *expr, stands),
+            one_casing(*expr) && !stands.several ==> truth_of(*old(self), r, *expr, stands),
     )]
     #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
     fn part(&mut self, expr: &Expr, stands: Stands) -> Predicate {
@@ -1391,7 +1396,10 @@ impl Lower<'_> {
         };
         if has_in && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
-                proof! { lemma_in_waits(*expr); }
+                proof! {
+                    assert(in_of_casing(*expr));
+                    lemma_in_waits(*expr);
+                }
                 return of;
             }
         }
@@ -1407,20 +1415,26 @@ impl Lower<'_> {
     /// in any case"`, or `"NOT IN in any case"` for a `NOT IN`, of the value the
     /// casing is of and the text (`open_in` of `meaning`). `None` where it is not
     /// one.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    ///
+    /// The contract says which expressions are one, and not what the box answers: such an
+    /// `IN` waits (`fits::waits`).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r is Some ==> in_of_casing(*expr),
+            r is Some ==> meaning::lone_in(*expr),
     )]
+    #[expect(clippy::question_mark, reason = "the form the proof reads")]
     fn open_in(&mut self, expr: &Expr, stands: Stands) -> Option<Predicate> {
         let (inner, negated) = match &expr.says {
             Says::In(..) => (expr, false),
-            Says::Compare(operator @ (Compare::Eq | Compare::Ne), left, right) => {
-                let (inner, said) = match (&left.says, &right.says) {
-                    (Says::In(..), Says::Bool(said)) => (&**left, *said),
-                    (Says::Bool(said), Says::In(..)) => (&**right, *said),
+            Says::Compare(operator, left, right) => {
+                if !matches!(operator, Compare::Eq | Compare::Ne) {
+                    return None;
+                }
+                let (inner, said): (&Expr, bool) = match (&left.says, &right.says) {
+                    (Says::In(..), Says::Bool(said)) => (left, *said),
+                    (Says::Bool(said), Says::In(..)) => (right, *said),
                     _ => return None,
                 };
                 (inner, matches!(operator, Compare::Eq) != said)
@@ -1433,10 +1447,32 @@ impl Lower<'_> {
         if values.len() < 2 {
             return None;
         }
-        let (read, _) = self.cased(left)?;
-        let texts = self.strings(values)?;
-        if texts.iter().any(|text| *text != texts[0]) {
+        let Some((read, _)) = self.cased(left) else {
             return None;
+        };
+        let Some(texts) = self.strings(values) else {
+            return None;
+        };
+        let mut i = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= i <= texts@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@ == texts@[0]@,
+            decreases texts@.len() - i,
+        ))]
+        while i < texts.len() {
+            if texts[i].as_str() != texts[0].as_str() {
+                return None;
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < values@.len() implies meaning::text_literal(#[trigger] values@[k])
+                == meaning::text_literal(values@[0]) by {
+                assert(texts@[k]@ == texts@[0]@);
+            }
+            assert(meaning::twice_in(*inner));
+            assert(meaning::lone_in(*expr));
         }
         let read = self.value(read, stands);
         let args = vec![Argument::Of(read.term), Argument::Of(Term::text(&texts[0]))];

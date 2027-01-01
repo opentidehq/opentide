@@ -10,7 +10,7 @@ use super::cased_proof::{
     agrees_cased, argument, ascii_text, cased_said, casing_of, casing_side, in_case_of,
     lemma_ascii_push, lemma_cased_test, lemma_reads_under, lemma_reads_under_step,
     lemma_recased_asked, lemma_recased_asked_not, lemma_recased_dressed, lemma_recased_text,
-    lemma_two_box, reads_proved, reads_under,
+    lemma_two_box, reads_proved, reads_under, takes_casing,
 };
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
@@ -243,6 +243,7 @@ impl Lower<'_> {
             // Where nothing is made of it, the engine reads no casing in the comparison,
             // bar the one that an `OR` of equalities computes.
             r is None ==> reads_no_casing(operator, *left, *right, stands.several, under_not),
+            takes_casing(operator, *left, *right) && !(stands.several && !under_not) ==> r is Some,
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn recased(

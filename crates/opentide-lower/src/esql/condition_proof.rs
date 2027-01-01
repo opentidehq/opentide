@@ -427,7 +427,7 @@ proof fn lemma_said_not(q: Asked, whole: Expr, x: Expr, stands: Stands)
     requires
         whole.says matches Says::Not(y) && *y == x,
         !(x.says is Not),
-        proved(x),
+        proved(x) || super::among_proof::one_casing(x),
     ensures
         said_of(q, whole, Stands { under_not: false, ..stands }) == not(
             said_of(q, x, Stands { under_not: true, ..stands }),
@@ -436,8 +436,10 @@ proof fn lemma_said_not(q: Asked, whole: Expr, x: Expr, stands: Stands)
     hide(meaning::value);
     hide(meaning::negation_truth);
     hide(meaning::holds);
-    lemma_proved_kind(x);
-    lemma_no_test(q, x);
+    if proved(x) {
+        lemma_proved_kind(x);
+        lemma_no_test(q, x);
+    }
     assert(meaning::cased_test(whole) is None);
     lemma_not_holds(q, whole, x);
     if x.says is All || x.says is Any {
@@ -459,7 +461,7 @@ pub(super) proof fn lemma_truth_negated(
 )
     requires
         !(x.says is Not),
-        proved(x),
+        proved(x) || super::among_proof::one_casing(x),
         truth_of(l, of, x, Stands { under_not: true, ..stands }),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(of.formal(), *q)),
@@ -676,7 +678,7 @@ proof fn lemma_truth_negated_at(
 )
     requires
         !(x.says is Not),
-        proved(x),
+        proved(x) || super::among_proof::one_casing(x),
         truth_of(l, of, x, Stands { under_not: true, ..stands }),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(of.formal(), *q)),

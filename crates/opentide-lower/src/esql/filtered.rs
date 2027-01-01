@@ -7,6 +7,8 @@
 use opentide_esql::reading::Expr;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::among_proof::tests_casing;
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, keeps, proved};
@@ -60,7 +62,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            proved(*cond) ==> forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+            proved(*cond) || tests_casing(*cond) ==> forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, may)]
                 old(self).aggs is None && h.t.text == old(self).text@
                     && gives(plan.formal(), h, cols_of(old(self).env), series, may)
@@ -87,7 +89,7 @@ impl Lower<'_> {
         proof_decl! { let ghost predicate = meets; }
         let made = plan.filter(meets);
         proof! {
-            if proved(*cond) {
+            if proved(*cond) || tests_casing(*cond) {
                 assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                     before.aggs is None && h.t.text == before.text@
                         && gives(input, h, cols_of(before.env), series, may)
