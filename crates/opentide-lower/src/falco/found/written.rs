@@ -105,7 +105,7 @@ proof fn lemma_of_size_text(size: nat, path: bool)
     assert(bit_text(of_size_bit(size, path)) =~= globbed::of_size(size, path));
 }
 
-proof fn lemma_any_text(path: bool, some: bool)
+pub proof fn lemma_any_text(path: bool, some: bool)
     ensures
         bit_text(Bit::Many(Box::new(any_bit(path)), some)) == if !some {
             globbed::any(path)

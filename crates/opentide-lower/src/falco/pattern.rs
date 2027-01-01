@@ -2153,7 +2153,7 @@ proof fn lemma_unwritten_component(of: Seq<Text>, n: int)
 }
 
 /// The components of a text behind the start of one.
-spec fn cut(now: Text, p: Text) -> Seq<Text>
+pub(crate) open spec fn cut(now: Text, p: Text) -> Seq<Text>
     decreases p.len(),
 {
     if p.len() == 0 {
@@ -2172,7 +2172,7 @@ spec fn cut(now: Text, p: Text) -> Seq<Text>
 }
 
 /// They are what `fnmatch` says the components are.
-proof fn lemma_split(now: Text, p: Text)
+pub(crate) proof fn lemma_split(now: Text, p: Text)
     requires
         forall|i: int| 0 <= i < now.len() ==> #[trigger] now[i] != '/',
     ensures

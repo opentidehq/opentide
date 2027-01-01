@@ -2,6 +2,7 @@
 //! the C library finds with it.
 mod bits;
 mod gathered;
+mod paths;
 mod plain;
 mod rows;
 mod shapes;
@@ -16,9 +17,9 @@ use opentide_semantics::value::{Text, Value};
 use opentide_semantics::words::{Case, Wildcards};
 use vstd::prelude::*;
 
-use crate::falco::fnmatch::fnmatch;
-use crate::falco::globbed::glob_regex;
-use crate::falco::meaning::{case_of, needs_a_regex, regex};
+use crate::falco::fnmatch::{fnmatch, is_under};
+use crate::falco::globbed::{glob_regex, under_regex};
+use crate::falco::meaning::{case_of, is_root, needs_a_regex, regex};
 use crate::told;
 
 verus! {
@@ -76,6 +77,24 @@ pub proof fn lemma_glob_regex(e: Env, own: Map<Text, Text>, p: Text, folds: bool
     assert(s.subrange(0, s.len() as int) =~= s);
     assert(take(of, case_of(folds), s, 0, s.len() as int) == fnmatch(p, s, folds));
     lemma_regex_compare(e, own, of, case_of(folds), s);
+}
+
+/// What is written for a path of `pmatch` takes the paths under it.
+pub proof fn lemma_under_regex(e: Env, own: Map<Text, Text>, p: Text, s: Text)
+    requires
+        !is_root(p),
+        under_regex(p) is Some,
+    ensures
+        (compare(
+            e,
+            own,
+            told::plain(regex("s"@), Case::Exact),
+            Value::Str(s),
+            Value::Str(under_regex(p)->0),
+        ) is True) == is_under(p, s),
+{
+    paths::lemma_under(p, s);
+    lemma_regex_compare(e, own, paths::under_bits(p), Case::Exact, s);
 }
 
 } // verus!
