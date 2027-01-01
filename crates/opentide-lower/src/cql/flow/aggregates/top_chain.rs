@@ -710,6 +710,222 @@ pub open spec fn shown_events(
             ==> #[trigger] made[i](n) is Missing
 }
 
+/// The number that each row shows, in the order `turn`.
+pub open spec fn said_in_turn(turn: Seq<int>, made: Events, name: Text, n: nat) -> Seq<Value> {
+    Seq::new(n, |i: int| made[turn[i]](name))
+}
+
+/// The fields of each row, in the order `turn`.
+pub open spec fn labels_in_turn(turn: Seq<int>, made: Events, fields: Seq<Text>, n: nat) -> Seq<
+    Event,
+> {
+    Seq::new(
+        n,
+        |i: int|
+            |x: Text|
+                if fields.contains(x) {
+                    made[turn[i]](x)
+                } else {
+                    Value::Missing
+                },
+    )
+}
+
+/// In the order `turn`, the shown groups and their numbers are what `top()` shows of the
+/// groups that it keeps.
+proof fn lemma_shown_said(
+    present: Events,
+    fields: Seq<Text>,
+    members: Seq<Seq<int>>,
+    rows: Table,
+    kept: Seq<int>,
+    shown: Seq<int>,
+    name: Text,
+    made: Events,
+    turn: Seq<int>,
+)
+    requires
+        shown.no_duplicates(),
+        forall|i: int| 0 <= i < shown.len() ==> kept.contains(#[trigger] shown[i]),
+        members.len() <= top_exact() ==> shown.len() == kept.len(),
+        shown_events(fields, members, rows, shown, name, made),
+        is_order(turn, shown.len()),
+        forall|i: int, j: int|
+            0 <= i < j < shown.len() ==> !more(
+                (#[trigger] made[turn[j]])(name),
+                (#[trigger] made[turn[i]])(name),
+            ),
+    ensures
+        shown_of(
+            present,
+            members,
+            weigh_count(),
+            kept,
+            reordered(shown, turn),
+            said_in_turn(turn, made, name, shown.len()),
+            members.len() <= top_exact(),
+        ),
+{
+    let n = shown.len();
+    let ordered = reordered(shown, turn);
+    let said = said_in_turn(turn, made, name, n);
+    assert(ordered.no_duplicates()) by {
+        assert forall|i: int, j: int|
+            0 <= i < ordered.len() && 0 <= j < ordered.len() && i != j implies ordered[i]
+            != ordered[j] by {
+            assert(turn[i] != turn[j]);
+            assert(0 <= turn[i] < n && 0 <= turn[j] < n);
+        }
+    }
+    assert forall|i: int| 0 <= i < ordered.len() implies kept.contains(#[trigger] ordered[i]) by {
+        assert(0 <= turn[i] < n);
+    }
+    assert forall|i: int, j: int| 0 <= i < j < ordered.len() implies !more(
+        #[trigger] said[j],
+        #[trigger] said[i],
+    ) by {
+        assert(!more(made[turn[j]](name), made[turn[i]](name)));
+    }
+    if members.len() <= top_exact() {
+        assert forall|i: int| 0 <= i < ordered.len() implies #[trigger] said[i] == weight_of(
+            present,
+            members,
+            weigh_count(),
+            ordered[i],
+        ) by {
+            assert(0 <= turn[i] < n);
+            let k = turn[i];
+            assert(made[k](name) == Value::Int(members[shown[k]].len() as int));
+        }
+    }
+}
+
+/// In the order `turn`, the fields of each shown row are the key of its group.
+proof fn lemma_shown_labels(
+    present: Events,
+    fields: Seq<Text>,
+    members: Seq<Seq<int>>,
+    rows: Table,
+    count: Text,
+    estimate: Text,
+    total: Text,
+    shown: Seq<int>,
+    name: Text,
+    made: Events,
+    turn: Seq<int>,
+)
+    requires
+        grouped_rows(present, fields, members, rows, count, estimate, total),
+        can_group(fields),
+        !fields.contains(name),
+        forall|k: int, f: int|
+            0 <= k < present.len() && 0 <= f < fields.len() ==> one_string(
+                #[trigger] present[k](fields[f]),
+            ),
+        forall|i: int| 0 <= i < shown.len() ==> 0 <= #[trigger] shown[i] < members.len(),
+        shown_events(fields, members, rows, shown, name, made),
+        is_order(turn, shown.len()),
+    ensures
+        forall|i: int|
+            0 <= i < shown.len() ==> key_row(
+                #[trigger] labels_in_turn(turn, made, fields, shown.len())[i],
+                present[members[reordered(shown, turn)[i]][0]],
+                fields,
+            ),
+{
+    reveal(grouped_rows);
+    let n = shown.len();
+    let ordered = reordered(shown, turn);
+    let labels = labels_in_turn(turn, made, fields, n);
+    assert forall|i: int| 0 <= i < n implies key_row(
+        #[trigger] labels[i],
+        present[members[ordered[i]][0]],
+        fields,
+    ) by {
+        let k = turn[i];
+        assert(0 <= turn[i] < n);
+        let g = shown[k];
+        assert(0 <= g < members.len());
+        assert(members[g].len() > 0 && places(members[g], present.len()));
+        let first = members[g][0];
+        assert(0 <= first < present.len());
+        assert forall|x: Text| #[trigger] fields.contains(x) implies same(
+            labels[i](x),
+            present[first](x),
+        ) by {
+            let f = choose|f: int| 0 <= f < fields.len() && fields[f] == x;
+            assert(fields[f].len() > 0);
+            assert(x != name);
+            let a = present[first](fields[f]);
+            assert(one_string(a));
+            lemma_text_same(a);
+            assert(made[k](x) == value_at(rows[g].row, column_of(x)));
+            assert(value_at(rows[g].row, column_of(fields[f])) == with_ints(
+                cast(a, Kind::Str, None, Fraction::Cut),
+            ));
+        }
+    }
+}
+
+/// In the order `turn`, each shown row is its key fields with its number.
+proof fn lemma_shown_combined(
+    fields: Seq<Text>,
+    members: Seq<Seq<int>>,
+    rows: Table,
+    shown: Seq<int>,
+    name: Text,
+    made: Events,
+    turn: Seq<int>,
+)
+    requires
+        !fields.contains(name),
+        shown_events(fields, members, rows, shown, name, made),
+        is_order(turn, shown.len()),
+    ensures
+        forall|i: int|
+            0 <= i < shown.len() ==> combined(
+                seq![
+                    labels_in_turn(turn, made, fields, shown.len())[i],
+                    set(nothing(), name, said_in_turn(turn, made, name, shown.len())[i]),
+                ],
+                #[trigger] reordered(made, turn)[i],
+            ),
+{
+    let n = shown.len();
+    let labels = labels_in_turn(turn, made, fields, n);
+    let said = said_in_turn(turn, made, name, n);
+    let after = reordered(made, turn);
+    assert forall|i: int| 0 <= i < n implies combined(
+        seq![labels[i], set(nothing(), name, said[i])],
+        #[trigger] after[i],
+    ) by {
+        let k = turn[i];
+        assert(0 <= turn[i] < n);
+        let two = seq![labels[i], set(nothing(), name, said[i])];
+        let row = after[i];
+        assert forall|x: Text| #[trigger] there(row(x)) implies exists|j: int|
+            0 <= j < two.len() && row(x) == (#[trigger] two[j])(x) by {
+            if x == name {
+                assert(two[1](x) == row(x));
+            } else {
+                if !(x.len() > 0 && fields.contains(x)) {
+                    assert(made[k](x) is Missing);
+                }
+                assert(two[0](x) == row(x));
+            }
+        }
+        assert forall|j: int, x: Text|
+            0 <= j < two.len() && there(#[trigger] two[j](x)) implies same(row(x), two[j](x)) by {
+            if j == 0 {
+                assert(two[0](x) == row(x));
+            } else {
+                assert(x == name);
+                assert(two[1](x) == row(x));
+            }
+        }
+    }
+}
+
 /// The rows of the greatest groups, in an order that goes by the number that each one shows,
 /// are the rows of `top()` without `rest`, `sum` and `max`.
 pub proof fn lemma_shown_rows(
@@ -749,125 +965,28 @@ pub proof fn lemma_shown_rows(
     ensures
         rows_in_turn(present, fields, members, limit, name, turn, shown, made),
 {
-    reveal(grouped_rows);
     let n = shown.len();
-    let ordered = reordered(shown, turn);
-    let said = Seq::new(n, |i: int| made[turn[i]](name));
-    let after = reordered(made, turn);
-    let labels = Seq::new(
-        n,
-        |i: int|
-            |x: Text|
-                if fields.contains(x) {
-                    made[turn[i]](x)
-                } else {
-                    Value::Missing
-                },
-    );
-    assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] turn[i] < n && kept.contains(
-        shown[turn[i]],
-    ) && 0 <= shown[turn[i]] < members.len() by {
-        assert(0 <= turn[i] < n);
-        assert(kept.contains(shown[turn[i]]));
+    assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] shown[i] < members.len() by {
+        assert(kept.contains(shown[i]));
     }
-    assert(shown_of(
+    assert(grouping(present, by_fields(fields), members) && complete(present, members)) by {
+        reveal(grouped_rows);
+    }
+    lemma_shown_said(present, fields, members, rows, kept, shown, name, made, turn);
+    lemma_shown_labels(
         present,
-        members,
-        weigh_count(),
-        kept,
-        ordered,
-        said,
-        members.len() <= top_exact(),
-    )) by {
-        assert(ordered.no_duplicates()) by {
-            assert forall|i: int, j: int|
-                0 <= i < ordered.len() && 0 <= j < ordered.len() && i != j implies ordered[i]
-                != ordered[j] by {
-                assert(turn[i] != turn[j]);
-                assert(0 <= turn[i] < n && 0 <= turn[j] < n);
-            }
-        }
-        assert forall|i: int| 0 <= i < ordered.len() implies kept.contains(
-            #[trigger] ordered[i],
-        ) by {
-            assert(0 <= turn[i] < n);
-        }
-        assert forall|i: int, j: int| 0 <= i < j < ordered.len() implies !more(
-            #[trigger] said[j],
-            #[trigger] said[i],
-        ) by {
-            assert(!more(made[turn[j]](name), made[turn[i]](name)));
-        }
-        if members.len() <= top_exact() {
-            assert forall|i: int| 0 <= i < ordered.len() implies #[trigger] said[i] == weight_of(
-                present,
-                members,
-                weigh_count(),
-                ordered[i],
-            ) by {
-                assert(0 <= turn[i] < n);
-                let k = turn[i];
-                assert(made[k](name) == Value::Int(members[shown[k]].len() as int));
-            }
-        }
-    }
-    assert forall|i: int| 0 <= i < n implies key_row(
-        #[trigger] labels[i],
-        present[members[ordered[i]][0]],
         fields,
-    ) by {
-        let k = turn[i];
-        assert(0 <= turn[i] < n);
-        let g = shown[k];
-        assert(0 <= g < members.len());
-        assert(members[g].len() > 0 && places(members[g], present.len()));
-        let first = members[g][0];
-        assert(0 <= first < present.len());
-        assert forall|x: Text| #[trigger] fields.contains(x) implies same(
-            labels[i](x),
-            present[first](x),
-        ) by {
-            let f = choose|f: int| 0 <= f < fields.len() && fields[f] == x;
-            assert(fields[f].len() > 0);
-            assert(x != name);
-            let a = present[first](fields[f]);
-            assert(one_string(a));
-            lemma_text_same(a);
-            assert(made[k](x) == value_at(rows[g].row, column_of(x)));
-            assert(value_at(rows[g].row, column_of(fields[f])) == with_ints(
-                cast(a, Kind::Str, None, Fraction::Cut),
-            ));
-        }
-    }
-    assert forall|i: int| 0 <= i < n implies combined(
-        seq![labels[i], set(nothing(), name, said[i])],
-        #[trigger] after[i],
-    ) by {
-        let k = turn[i];
-        assert(0 <= turn[i] < n);
-        let two = seq![labels[i], set(nothing(), name, said[i])];
-        let row = after[i];
-        assert forall|x: Text| #[trigger] there(row(x)) implies exists|j: int|
-            0 <= j < two.len() && row(x) == (#[trigger] two[j])(x) by {
-            if x == name {
-                assert(two[1](x) == row(x));
-            } else {
-                if !(x.len() > 0 && fields.contains(x)) {
-                    assert(made[k](x) is Missing);
-                }
-                assert(two[0](x) == row(x));
-            }
-        }
-        assert forall|j: int, x: Text|
-            0 <= j < two.len() && there(#[trigger] two[j](x)) implies same(row(x), two[j](x)) by {
-            if j == 0 {
-                assert(two[0](x) == row(x));
-            } else {
-                assert(x == name);
-                assert(two[1](x) == row(x));
-            }
-        }
-    }
+        members,
+        rows,
+        count,
+        estimate,
+        total,
+        shown,
+        name,
+        made,
+        turn,
+    );
+    lemma_shown_combined(fields, members, rows, shown, name, made, turn);
     lemma_top_rows(
         present,
         fields,
@@ -876,10 +995,10 @@ pub proof fn lemma_shown_rows(
         name,
         members,
         kept,
-        ordered,
-        said,
-        labels,
-        after,
+        reordered(shown, turn),
+        said_in_turn(turn, made, name, n),
+        labels_in_turn(turn, made, fields, n),
+        reordered(made, turn),
     );
 }
 
