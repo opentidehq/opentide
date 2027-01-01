@@ -801,11 +801,7 @@ pub(super) proof fn lemma_read_more(h: How, more: How, w: World)
     ensures
         is_read(h, w),
 {
-    assert forall|i: int| 0 <= i < h.named.len() implies w.module.plans.contains_key(
-        (#[trigger] h.named[i]).0,
-    ) && says_plan(h.named[i].1, w.module.plans[h.named[i].0]) by {
-        assert(more.named[i] == h.named[i]);
-    }
+    super::staged::lemma_read_less(h, more, w);
 }
 
 /// What is said of the rows of a plan is said where the session has more plans.

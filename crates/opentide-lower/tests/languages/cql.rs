@@ -2387,6 +2387,26 @@ fn a_list_with_a_count_drops_the_count_of_rows_that_it_adds() {
     );
 }
 
+#[test]
+fn a_sum_in_a_list_is_taken_out_of_the_row_of_no_event() {
+    // functions-stats gives one row of no event, and what sum() is in it is open, as a count is:
+    // the list asks the count of rows that it adds, then drops it. max() beside it reads exactly.
+    for query in ["[sum(n), max(n)]", "stats([sum(n), max(n), count()])"] {
+        let lowered = module(query);
+        assert!(!lowered.contains(r#""box""#), "{query}: {lowered}");
+        assert!(lowered.contains(r#""drop":["rows::"#), "{query}: {lowered}");
+        assert!(
+            lowered.contains("cql:empty_aggregate"),
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("cql:sum_empty"), "{query}: {lowered}");
+        assert!(
+            lowered.contains(r#""fraction":"missing""#),
+            "{query}: {lowered}"
+        );
+    }
+}
+
 /// A name of `include` that is quoted with its backticks is the field that they quote, the column
 /// that `match()` then asks the table for.
 #[test]
