@@ -1,6 +1,9 @@
-//! The functions of texts that are not proved yet: `urldecode`, and what `sed` replaces.
+//! `urldecode`, of whose meaning nothing is proved (that it ends and leaves the lowering as it
+//! was is), and what `sed` replaces.
 #[cfg(verus_keep_ghost)]
 use super::base_test;
+#[cfg(verus_keep_ghost)]
+use super::called_said::lemma_argument_smaller;
 #[cfg(verus_keep_ghost)]
 use super::finds::bare_of;
 #[cfg(verus_keep_ghost)]
@@ -49,19 +52,16 @@ use opentide_semantics::text::Match;
 use opentide_semantics::value::{Text, Value, key, listed, one};
 use vstd::prelude::*;
 
-/// A `%` that two hexadecimal digits do not follow.
-const BROKEN: &str = "%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)";
-
 #[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244): a regular expression finds the broken escapes, which the
-    // prover would have to read as `from_url` of the meaning does.
-    #[verus_verify(external_body)]
+    /// `urldecode`, of which the proof says nothing (`is_covered` leaves it out): that it
+    /// ends, and that the lowering stays as it was.
     #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
+        decreases *of, 0int,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -74,22 +74,24 @@ impl Lowering<'_> {
         args: &[Expr],
         table: &Table,
     ) -> Option<Made> {
-        let made: Made = match (name, args) {
-            ("urldecode", [of]) => {
-                // What is broken stays and the rest is decoded, which no
-                // function of the module does.
-                let of = self.value(of, table).plain();
-                let broken = matches(of.again(), BROKEN);
-                let stays = self.boxed("eval", name, vec![Argument::Of(of.again())]);
-                let decoded = Term::call("url_decode", vec![of])
-                    .with("plus", "space")
-                    .with("on_fail", "missing");
-                let of = Term::choose(vec![(broken, Term::boxed(stays))], Some(decoded));
-                Val::made(of, Kind::Str).into()
-            }
-            _ => return None,
-        };
-        Some(made)
+        proof! { old(self).lemma_aside_self(); }
+        if name != "urldecode" || args.len() != 1 {
+            return None;
+        }
+        proof! { lemma_argument_smaller(*of, 0); }
+        // What is broken stays and the rest is decoded, which no function of the module does.
+        let of = self.value(&args[0], table).plain();
+        // A `%` that two hexadecimal digits do not follow.
+        let broken = matches(
+            of.again(),
+            "%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)",
+        );
+        let stays = self.boxed("eval", name, vec![Argument::Of(of.again())]);
+        let decoded = Term::call("url_decode", vec![of])
+            .with("plus", "space")
+            .with("on_fail", "missing");
+        let of = Term::choose(vec![(broken, Term::boxed(stays))], Some(decoded));
+        Some(Made::Value(Val::made(of, Kind::Str)))
     }
 }
 

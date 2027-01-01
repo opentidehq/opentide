@@ -706,15 +706,6 @@ impl Lowering<'_> {
         );
     }
 
-    /// The box a row of the profile asks for, or one that says nothing more.
-    // unproved(pending #5244)
-    fn boxed(&self, of: &str, name: &str, args: Vec<Argument>) -> Boxed {
-        match self.session.profile.row(of, name).map(|r| &r.lowers) {
-            Some(Lowers::Box(signature)) => signature.of(name, args),
-            _ => Boxed::new(name, Why::Unsupported, args),
-        }
-    }
-
     // unproved(pending #5244)
     fn fresh(&mut self, what: &str) -> String {
         self.plans += 1;
@@ -780,6 +771,22 @@ impl Lowering<'_> {
     )]
     fn guess(&mut self, at: opentide_core::ByteSpan) {
         self.guessed.push(at);
+    }
+
+    /// The box a row of the profile asks for, or one that says nothing more.
+    #[verus_spec(r =>
+        ensures
+            r.name@ == name@,
+            r.args == args,
+    )]
+    fn boxed(&self, of: &str, name: &str, args: Vec<Argument>) -> Boxed {
+        match self.session.profile().row(of, name) {
+            Some(row) => match &row.lowers {
+                Lowers::Box(signature) => signature.of(name, args),
+                _ => Boxed::new(name, Why::Unsupported, args),
+            },
+            None => Boxed::new(name, Why::Unsupported, args),
+        }
     }
 
     /// What is told once of a whole module.
