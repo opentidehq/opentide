@@ -492,18 +492,21 @@ opentide-mir = 7
 opentide-spl = 2
 
 # The warnings of a proof run (#6103). A crate has none, and one fails `cargo
-# xtask verify`: rustc's, and Verus's note on a trigger it chose itself. Write
-# the trigger, the doc line or the use that is missing; allow a warning only
-# where it is wrong, on the smallest item, with a reason.
+# xtask verify`: rustc's, Verus's note on a trigger it chose itself, and the
+# solver's on a trigger it drops. Write the trigger, the doc line or the use that
+# is missing. A dropped trigger holds a value that an `if` or a `match` gives:
+# put the quantifier in a spec function of its own. Allow a warning only where it
+# is wrong, on the smallest item, with a reason.
 [warnings]
-# Whether a crate below fails at another number. `false`: its number is
-# printed, so that no proof of 1.6.0 waits for a doc line.
+# Whether a crate below fails at another number, and a run at a trigger that
+# the solver drops. `false`: both are printed, so that no proof of 1.6.0 waits
+# for a doc line.
 enforce = false
 
 # How many places of these crates still have one, on 1 January 2027. A number
 # only goes down; a crate at none loses its line.
 [warnings.left]
-opentide-lower = 34
+opentide-lower = 19
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):
