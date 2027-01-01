@@ -9,6 +9,8 @@ use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StrSliceExecFns;
 
 #[cfg(verus_keep_ghost)]
 use super::context::is_among;
@@ -953,72 +955,616 @@ fn join_keys(of: &ast::JoinStage, queries: &[Query]) -> Option<Vec<Vec<String>>>
     Some(keys)
 }
 
-/// `a` as a column of the first query and `b` of the second, each with or without its
-/// query's name before it.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, String)> {
-    let column = |name: &str, query: &Query| {
-        let bare = query
-            .name
-            .as_ref()
-            .and_then(|own| name.strip_prefix(own.as_str())?.strip_prefix('.'))
-            .unwrap_or(name);
-        query.has(bare).then(|| bare.to_owned())
-    };
-    Some((column(a, first)?, column(b, second)?))
+verus! {
+
+/// A name without its query's own name and a `.` before it, where it has them.
+spec fn without(name: Seq<char>, own: Option<String>) -> Seq<char> {
+    match own {
+        Some(own) if own@.push('.').is_prefix_of(name) => name.skip(own@.len() + 1int),
+        _ => name,
+    }
 }
 
-/// A key that is a time in one query and not in another is the number it is.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn key_times(queries: &mut [Query], keys: &[Vec<String>]) {
-    let count = keys.first().map_or(0, Vec::len);
-    for place in 0..count {
-        let all_times = queries.iter().zip(keys).all(|(query, keys)| {
-            keys.get(place)
-                .is_none_or(|key| query.kind(key) == Some(Kind::Time))
-        });
-        if all_times {
-            continue;
-        }
-        for (query, keys) in queries.iter_mut().zip(keys) {
-            if let Some(key) = keys.get(place) {
-                query.untimed(key);
+} // verus!
+/// `name` without `own.` before it.
+#[verus_spec(r => ensures r@ == without(name@, *own))]
+fn unprefixed<'a>(name: &'a str, own: &Option<String>) -> &'a str {
+    if let Some(own) = own {
+        let (len, n) = (name.unicode_len(), own.as_str().unicode_len());
+        let starts =
+            n < len && name.substring_char(0, n) == own.as_str() && name.get_char(n) == '.';
+        proof! {
+            let with = own@.push('.');
+            if starts {
+                assert(name@.subrange(0, with.len() as int) =~= with);
+                assert(name@.subrange(n + 1, len as int) =~= name@.skip(n + 1));
             }
+            if with.is_prefix_of(name@) {
+                assert(name@.subrange(0, n as int) =~= with.subrange(0, n as int));
+                assert(with.subrange(0, n as int) =~= own@);
+                assert(name@.subrange(0, with.len() as int)[n as int] == with[n as int]);
+            }
+        }
+        if starts {
+            return name.substring_char(n + 1, len);
+        }
+    }
+    name
+}
+
+/// `a` as a column of the first query and `b` of the second, each with or without its
+/// query's name before it. A name that has its query's name before it is read without
+/// it, and only so: where the query has no column of what is left, it is not then read
+/// as it is written.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> gives_name(first.columns@, without(a@, first.name))
+            && gives_name(second.columns@, without(b@, second.name)),
+        r matches Some(found) ==> found.0@ == without(a@, first.name)
+            && found.1@ == without(b@, second.name),
+)]
+fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, String)> {
+    let a = unprefixed(a, &first.name);
+    if !first.has(a) {
+        return None;
+    }
+    let b = unprefixed(b, &second.name);
+    if !second.has(b) {
+        return None;
+    }
+    Some((a.to_owned(), b.to_owned()))
+}
+
+verus! {
+
+/// What a query has that the keys of a join change: its columns, and what they hold.
+type Told = (Seq<Given>, Seq<(String, Option<Kind>)>);
+
+spec fn told(query: Query) -> Told {
+    (query.columns@, query.kinds@)
+}
+
+/// Whether every query that has a key at this place has a time there.
+spec fn all_times(of: Seq<Told>, keys: Seq<Vec<String>>, place: int) -> bool {
+    forall|i: int|
+        0 <= i < of.len() && i < keys.len() && place < (#[trigger] keys[i])@.len() ==> first_kind(
+            (#[trigger] of[i]).1,
+            keys[i]@[place]@,
+        ) == Some(Kind::Time)
+}
+
+/// A query with its key at this place untimed.
+spec fn key_untimed(of: Told, keys: Seq<Vec<String>>, i: int, place: int) -> Told {
+    if i < keys.len() && place < keys[i]@.len() {
+        let key = keys[i]@[place]@;
+        (untimed_columns(of.0, key, timed(of.1, key)), untimed_kinds(of.1, key))
+    } else {
+        of
+    }
+}
+
+/// What the queries are after one place of the keys: as they were where every query has a
+/// time there, else each with its key untimed.
+spec fn place_told(of: Seq<Told>, keys: Seq<Vec<String>>, place: int) -> Seq<Told> {
+    if all_times(of, keys, place) {
+        of
+    } else {
+        Seq::new(of.len(), |i: int| key_untimed(of[i], keys, i, place))
+    }
+}
+
+/// What the queries are after the first `n` places, each read of what those before it left.
+spec fn places_told(of: Seq<Told>, keys: Seq<Vec<String>>, n: int) -> Seq<Told>
+    decreases n,
+{
+    if n <= 0 {
+        of
+    } else {
+        place_told(places_told(of, keys, n - 1), keys, n - 1)
+    }
+}
+
+/// How many places the keys have.
+spec fn places(keys: Seq<Vec<String>>) -> int {
+    if keys.len() == 0 {
+        0
+    } else {
+        keys[0]@.len() as int
+    }
+}
+
+} // verus!
+/// Whether every query that has a key at this place has a time there.
+#[verus_spec(r =>
+    ensures
+        r == all_times(queries@.map_values(|query: Query| told(query)), keys@, place as int),
+)]
+fn times_at(queries: &[Query], keys: &[Vec<String>], place: usize) -> bool {
+    proof_decl! { let ghost of = queries@.map_values(|query: Query| told(query)); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= queries@.len(),
+            i <= keys@.len(),
+            of == queries@.map_values(|query: Query| told(query)),
+            forall|k: int|
+                0 <= k < i && place < (#[trigger] keys@[k])@.len() ==> first_kind(
+                    (#[trigger] of[k]).1,
+                    keys@[k]@[place as int]@,
+                ) == Some(Kind::Time),
+        decreases queries@.len() - i,
+    ))]
+    while i < queries.len() && i < keys.len() {
+        proof! { assert(of[i as int] == told(queries@[i as int])); }
+        if place < keys[i].len()
+            && !matches!(queries[i].kind(keys[i][place].as_str()), Some(Kind::Time))
+        {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A key that is a time in one query and not in another is the number it is. The places
+/// are taken in turn.
+#[verus_spec(
+    ensures
+        final(queries)@.len() == old(queries)@.len(),
+        final(queries)@.map_values(|query: Query| told(query)) == places_told(
+            old(queries)@.map_values(|query: Query| told(query)),
+            keys@,
+            places(keys@),
+        ),
+        forall|i: int|
+            0 <= i < old(queries)@.len() ==> (#[trigger] final(queries)@[i]).name == old(
+                queries,
+            )@[i].name && final(queries)@[i].hunt == old(queries)@[i].hunt,
+)]
+fn key_times(queries: &mut [Query], keys: &[Vec<String>]) {
+    proof_decl! { let ghost of = queries@.map_values(|query: Query| told(query)); }
+    let count = if keys.is_empty() { 0 } else { keys[0].len() };
+    let mut place = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            place <= count,
+            count == places(keys@),
+            queries@.len() == old(queries)@.len(),
+            queries@.map_values(|query: Query| told(query))
+                == places_told(of, keys@, place as int),
+            forall|i: int|
+                0 <= i < queries@.len() ==> (#[trigger] queries@[i]).name == old(queries)@[i].name
+                    && queries@[i].hunt == old(queries)@[i].hunt,
+        decreases count - place,
+    ))]
+    while place < count {
+        proof_decl! { let ghost was = queries@.map_values(|query: Query| told(query)); }
+        if !times_at(queries, keys, place) {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= queries@.len(),
+                    i <= keys@.len(),
+                    queries@.len() == old(queries)@.len(),
+                    was.len() == queries@.len(),
+                    forall|k: int|
+                        0 <= k < i ==> told(#[trigger] queries@[k])
+                            == key_untimed(was[k], keys@, k, place as int),
+                    forall|k: int| i <= k < queries@.len() ==> told(#[trigger] queries@[k]) == was[k],
+                    forall|k: int|
+                        0 <= k < queries@.len() ==> (#[trigger] queries@[k]).name
+                            == old(queries)@[k].name && queries@[k].hunt == old(queries)@[k].hunt,
+                decreases queries@.len() - i,
+            ))]
+            while i < queries.len() && i < keys.len() {
+                if place < keys[i].len() {
+                    queries[i].untimed(keys[i][place].as_str());
+                }
+                i += 1;
+            }
+        }
+        proof! {
+            assert(queries@.map_values(|query: Query| told(query)) =~= place_told(
+                was,
+                keys@,
+                place as int,
+            ));
+        }
+        place += 1;
+    }
+}
+
+verus! {
+
+/// Whether a column is no key, and another of the queries has one of its name too.
+spec fn twice(all: Seq<Vec<String>>, keys: Seq<String>, index: int, column: Seq<char>) -> bool {
+    &&& !is_among(keys, column)
+    &&& exists|other: int|
+        0 <= other < all.len() && other != index && is_among((#[trigger] all[other])@, column)
+}
+
+/// The same, asked of the queries.
+spec fn shared(queries: Seq<Query>, keys: Seq<String>, index: int, column: Seq<char>) -> bool {
+    &&& !is_among(keys, column)
+    &&& exists|other: int|
+        0 <= other < queries.len() && other != index && gives_name(
+            (#[trigger] queries[other]).columns@,
+            column,
+        )
+}
+
+/// A name with its query's name and a `.` before it.
+spec fn dotted(own: Seq<char>, name: Seq<char>) -> Seq<char> {
+    own.push('.') + name
+}
+
+/// What some entries say, by the characters of their names.
+spec fn said(kinds: Seq<(String, Option<Kind>)>) -> Seq<(Seq<char>, Option<Kind>)> {
+    kinds.map_values(|entry: (String, Option<Kind>)| (entry.0@, entry.1))
+}
+
+/// The entries with each of one name under another.
+spec fn renamed(said: Seq<(Seq<char>, Option<Kind>)>, from: Seq<char>, to: Seq<char>) -> Seq<
+    (Seq<char>, Option<Kind>),
+> {
+    said.map_values(
+        |entry: (Seq<char>, Option<Kind>)|
+            if entry.0 == from {
+                (to, entry.1)
+            } else {
+                entry
+            },
+    )
+}
+
+/// What a query's entries say after its first `n` columns: where another query has the
+/// column's name too, the entries that have that name by then are renamed with it.
+spec fn kinds_after(
+    query: Query,
+    all: Seq<Vec<String>>,
+    keys: Seq<String>,
+    index: int,
+    n: int,
+) -> Seq<(Seq<char>, Option<Kind>)>
+    decreases n,
+{
+    if n <= 0 {
+        said(query.kinds@)
+    } else {
+        let before = kinds_after(query, all, keys, index, n - 1);
+        let column = query.columns@[n - 1].name@;
+        if twice(all, keys, index, column) {
+            renamed(before, column, dotted(query.name->0@, column))
+        } else {
+            before
         }
     }
 }
 
-/// Puts the query's name before a column that two queries have and that is no key.
-/// `false` where a query that has one has no name.
-// unproved(pending #5731): what a hunt's commands say of its names is not proved
-fn prefix(queries: &mut [Query], keys: &[Vec<String>]) -> bool {
-    let all: Vec<Vec<String>> = queries
-        .iter()
-        .map(|query| query.columns.iter().map(|of| of.name.clone()).collect())
-        .collect();
-    for (index, (query, keys)) in queries.iter_mut().zip(keys).enumerate() {
-        let twice = |column: &String| {
-            !keys.contains(column)
-                && all
-                    .iter()
-                    .enumerate()
-                    .any(|(other, names)| other != index && names.contains(column))
-        };
-        for given in &mut query.columns {
-            if !twice(&given.name) {
-                continue;
+/// Whether `after` is `query` with its name before each column that another has too.
+spec fn prefixed(
+    query: Query,
+    after: Query,
+    all: Seq<Vec<String>>,
+    keys: Seq<String>,
+    index: int,
+) -> bool {
+    &&& after.name == query.name
+    &&& after.hunt == query.hunt
+    &&& after.columns@.len() == query.columns@.len()
+    &&& forall|c: int|
+        0 <= c < query.columns@.len() ==> {
+            let (old, new) = (query.columns@[c], #[trigger] after.columns@[c]);
+            &&& new.from == old.from
+            &&& new.counted == old.counted
+            &&& new.name@ == if twice(all, keys, index, old.name@) {
+                dotted(query.name->0@, old.name@)
+            } else {
+                old.name@
             }
+        }
+    &&& said(after.kinds@) == kinds_after(query, all, keys, index, query.columns@.len() as int)
+}
+
+/// Whether a query with no name has a column that another has too.
+spec fn nameless(query: Query, all: Seq<Vec<String>>, keys: Seq<String>, index: int) -> bool {
+    &&& query.name is None
+    &&& exists|c: int|
+        0 <= c < query.columns@.len() && twice(
+            all,
+            keys,
+            index,
+            (#[trigger] query.columns@[c]).name@,
+        )
+}
+
+/// `all` holds the names of the queries' columns.
+spec fn names_held(all: Seq<Vec<String>>, queries: Seq<Query>) -> bool {
+    &&& all.len() == queries.len()
+    &&& forall|a: int|
+        0 <= a < all.len() ==> (#[trigger] all[a])@.len() == queries[a].columns@.len()
+    &&& forall|a: int, b: int|
+        0 <= a < all.len() && 0 <= b < queries[a].columns@.len() ==> (#[trigger] all[a]@[b])@
+            == queries[a].columns@[b].name@
+}
+
+/// So a column is twice in the names where it is shared between the queries.
+proof fn lemma_shared(
+    all: Seq<Vec<String>>,
+    queries: Seq<Query>,
+    keys: Seq<String>,
+    index: int,
+    column: Seq<char>,
+)
+    requires
+        names_held(all, queries),
+    ensures
+        twice(all, keys, index, column) == shared(queries, keys, index, column),
+{
+    assert forall|a: int| 0 <= a < all.len() implies is_among((#[trigger] all[a])@, column)
+        == gives_name(queries[a].columns@, column) by {
+        if is_among(all[a]@, column) {
+            let b = choose|b: int| 0 <= b < all[a]@.len() && (#[trigger] all[a]@[b])@ == column;
+            assert(queries[a].columns@[b].name@ == column);
+        }
+        if gives_name(queries[a].columns@, column) {
+            let b = choose|b: int|
+                0 <= b < queries[a].columns@.len() && (#[trigger] queries[a].columns@[b]).name@
+                    == column;
+            assert(all[a]@[b]@ == column);
+        }
+    }
+    if twice(all, keys, index, column) {
+        let a = choose|a: int|
+            0 <= a < all.len() && a != index && is_among((#[trigger] all[a])@, column);
+        assert(gives_name(queries[a].columns@, column));
+    }
+    if shared(queries, keys, index, column) {
+        let a = choose|a: int|
+            0 <= a < queries.len() && a != index && gives_name(
+                (#[trigger] queries[a]).columns@,
+                column,
+            );
+        assert(is_among(all[a]@, column));
+    }
+}
+
+} // verus!
+/// The names of each query's columns.
+#[verus_spec(r => ensures names_held(r@, queries@))]
+fn column_names(queries: &[Query]) -> Vec<Vec<String>> {
+    let mut all: Vec<Vec<String>> = Vec::new();
+    let mut q = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            q <= queries@.len(),
+            names_held(all@, queries@.take(q as int)),
+        decreases queries@.len() - q,
+    ))]
+    while q < queries.len() {
+        let mut names: Vec<String> = Vec::new();
+        let mut c = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                q < queries@.len(),
+                c <= queries@[q as int].columns@.len(),
+                names@.len() == c,
+                forall|b: int|
+                    0 <= b < c ==> (#[trigger] names@[b])@ == queries@[q as int].columns@[b].name@,
+            decreases queries@[q as int].columns@.len() - c,
+        ))]
+        while c < queries[q].columns.len() {
+            names.push(queries[q].columns[c].name.clone());
+            c += 1;
+        }
+        all.push(names);
+        q += 1;
+    }
+    proof! { assert(queries@.take(q as int) =~= queries@); }
+    all
+}
+
+/// Whether a column is no key, and another query has one of its name too.
+#[verus_spec(r => ensures r == twice(all@, keys@, index as int, column@))]
+fn is_twice(all: &[Vec<String>], keys: &[String], index: usize, column: &str) -> bool {
+    if has_text(keys, column) {
+        return false;
+    }
+    let mut other = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            other <= all@.len(),
+            !is_among(keys@, column@),
+            forall|k: int|
+                0 <= k < other && k != index ==> !is_among((#[trigger] all@[k])@, column@),
+        decreases all@.len() - other,
+    ))]
+    while other < all.len() {
+        if other != index && has_text(&all[other], column) {
+            return true;
+        }
+        other += 1;
+    }
+    false
+}
+
+/// Puts a query's name before each of its columns that another has too. `false` where it
+/// has such a column and no name.
+#[verus_spec(r =>
+    ensures
+        r == !nameless(*old(query), all@, keys@, index as int),
+        r ==> prefixed(*old(query), *final(query), all@, keys@, index as int),
+)]
+fn prefix_one(query: &mut Query, all: &[Vec<String>], keys: &[String], index: usize) -> bool {
+    proof! {
+        reveal_strlit(".");
+        assert("."@ =~= seq!['.']);
+    }
+    let mut c = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            c <= old(query).columns@.len(),
+            "."@ == seq!['.'],
+            query.name == old(query).name,
+            query.hunt == old(query).hunt,
+            query.columns@.len() == old(query).columns@.len(),
+            query.name is None ==> forall|k: int|
+                0 <= k < c ==> !twice(
+                    all@,
+                    keys@,
+                    index as int,
+                    (#[trigger] old(query).columns@[k]).name@,
+                ),
+            forall|k: int|
+                c <= k < old(query).columns@.len() ==> #[trigger] query.columns@[k]
+                    == old(query).columns@[k],
+            forall|k: int|
+                0 <= k < c ==> {
+                    let (was, new) = (old(query).columns@[k], #[trigger] query.columns@[k]);
+                    &&& new.from == was.from
+                    &&& new.counted == was.counted
+                    &&& new.name@ == if twice(all@, keys@, index as int, was.name@) {
+                        dotted(old(query).name->0@, was.name@)
+                    } else {
+                        was.name@
+                    }
+                },
+            said(query.kinds@) == kinds_after(*old(query), all@, keys@, index as int, c as int),
+        decreases old(query).columns@.len() - c,
+    ))]
+    while c < query.columns.len() {
+        if is_twice(all, keys, index, query.columns[c].name.as_str()) {
             let Some(name) = &query.name else {
+                proof! { assert(old(query).columns@[c as int] == query.columns@[c as int]); }
                 return false;
             };
-            let new = format!("{name}.{}", given.name);
-            for (column, _) in &mut query.kinds {
-                if *column == given.name {
-                    column.clone_from(&new);
-                }
+            let mut new = name.clone();
+            new.push_str(".");
+            new.push_str(query.columns[c].name.as_str());
+            proof_decl! {
+                let ghost was = query.kinds@;
+                let ghost from = query.columns@[c as int].name@;
+                let ghost to = new@;
             }
-            given.name = new;
+            proof! {
+                assert(to =~= dotted(old(query).name->0@, from));
+            }
+            proof_decl! { let ghost before_columns = query.columns@; }
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    k <= was.len(),
+                    c < query.columns@.len(),
+                    query.columns@[c as int].name@ == from,
+                    new@ == to,
+                    query.name == old(query).name,
+                    query.hunt == old(query).hunt,
+                    query.columns@ == before_columns,
+                    query.kinds@.len() == was.len(),
+                    forall|j: int|
+                        0 <= j < k ==> said(query.kinds@)[j]
+                            == #[trigger] renamed(said(was), from, to)[j],
+                    forall|j: int| k <= j < was.len() ==> #[trigger] query.kinds@[j] == was[j],
+                decreases was.len() - k,
+            ))]
+            while k < query.kinds.len() {
+                if query.kinds[k].0 == query.columns[c].name {
+                    query.kinds[k].0 = new.clone();
+                }
+                k += 1;
+            }
+            query.columns[c].name = new;
+            proof! { assert(said(query.kinds@) =~= renamed(said(was), from, to)); }
         }
+        c += 1;
+    }
+    true
+}
+
+/// Puts the query's name before a column that two queries have and that is no key.
+/// `false` where a query that has one has no name. The entries of `kinds` are renamed
+/// with their columns, one column after another (`kinds_after`): a name that a column
+/// has got is renamed again with a later column that was written so.
+#[verus_spec(r =>
+    ensures
+        final(queries)@.len() == old(queries)@.len(),
+        r <==> forall|i: int, c: int|
+            0 <= i < old(queries)@.len() && i < keys@.len() && old(queries)@[i].name is None && 0
+                <= c < old(queries)@[i].columns@.len() ==> !#[trigger] shared(
+                old(queries)@,
+                keys@[i]@,
+                i,
+                old(queries)@[i].columns@[c].name@,
+            ),
+        r ==> exists|all: Seq<Vec<String>>| #[trigger] names_held(all, old(queries)@) && (forall|i: int|
+            0 <= i < old(queries)@.len() && i < keys@.len() ==> prefixed(
+                old(queries)@[i],
+                #[trigger] final(queries)@[i],
+                all,
+                keys@[i]@,
+                i,
+            )),
+        r ==> forall|i: int|
+            keys@.len() <= i < old(queries)@.len() ==> #[trigger] final(queries)@[i] == old(
+                queries,
+            )@[i],
+)]
+fn prefix(queries: &mut [Query], keys: &[Vec<String>]) -> bool {
+    let all = column_names(queries);
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= queries@.len(),
+            index <= keys@.len(),
+            queries@.len() == old(queries)@.len(),
+            names_held(all@, old(queries)@),
+            forall|i: int|
+                0 <= i < index ==> !nameless(#[trigger] old(queries)@[i], all@, keys@[i]@, i),
+            forall|i: int|
+                0 <= i < index ==> prefixed(
+                    old(queries)@[i],
+                    #[trigger] queries@[i],
+                    all@,
+                    keys@[i]@,
+                    i,
+                ),
+            forall|i: int|
+                index <= i < queries@.len() ==> #[trigger] queries@[i] == old(queries)@[i],
+        decreases queries@.len() - index,
+    ))]
+    while index < queries.len() && index < keys.len() {
+        if !prefix_one(&mut queries[index], &all, &keys[index], index) {
+            proof! {
+                let i = index as int;
+                let query = old(queries)@[i];
+                let c = choose|c: int|
+                    0 <= c < query.columns@.len() && twice(
+                        all@,
+                        keys@[i]@,
+                        i,
+                        (#[trigger] query.columns@[c]).name@,
+                    );
+                lemma_shared(all@, old(queries)@, keys@[i]@, i, query.columns@[c].name@);
+                assert(shared(old(queries)@, keys@[i]@, i, old(queries)@[i].columns@[c].name@));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    proof! {
+        assert forall|i: int, c: int|
+            0 <= i < old(queries)@.len() && i < keys@.len() && old(queries)@[i].name is None && 0
+                <= c < old(queries)@[i].columns@.len() implies !#[trigger] shared(
+            old(queries)@,
+            keys@[i]@,
+            i,
+            old(queries)@[i].columns@[c].name@,
+        ) by {
+            let query = old(queries)@[i];
+            assert(!nameless(query, all@, keys@[i]@, i));
+            lemma_shared(all@, old(queries)@, keys@[i]@, i, query.columns@[c].name@);
+        }
+        assert(names_held(all@, old(queries)@));
     }
     true
 }
