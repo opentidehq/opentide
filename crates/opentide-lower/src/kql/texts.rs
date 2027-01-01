@@ -61,7 +61,7 @@ use super::convert::{converted, is_exact, member, text_of, whole_of, without_fla
 use super::element::nth;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    cut_text, dollars, extracted, extracted_all, next_step, odd_rewrite, path_steps,
+    cut_text, dollars, extracted, extracted_all, grouped, next_step, odd_rewrite, path_steps,
     replaced_pattern, split_text, steps_of, swapped_all, swapping, trimmed,
 };
 #[cfg(verus_keep_ghost)]
@@ -756,6 +756,37 @@ pub(super) fn captured(pattern: &str, group: i64, text: Term) -> Term {
 )]
 pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> Term {
     proof_decl! { let ghost a = text; }
+    let of = group_taken(pattern, case, group, text);
+    proof_decl! { let ghost taken = of; }
+    let empty = Term::text("");
+    proof_decl! { let ghost none = empty; }
+    let both = vec![of, empty];
+    proof_decl! { let ghost pair = both@; }
+    let r = Term::call("coalesce", both);
+    proof! {
+        assert(pair =~= seq![taken, none]);
+        lemma_made_coalesce(r, pair);
+        lemma_call_is_no_constant(r, "coalesce"@, each_written_out(pair));
+        if group >= 0 {
+            assert forall|w: World, at: Scope, s: Comes|
+                texts(s) && #[trigger] worth_any(w, a, at, s)
+                    implies worth_any(w, r, at, first_group(s, pattern@, case, group as nat)) by {
+                lemma_captured(w, r, taken, none, a, at, s, pattern@, case, group as nat);
+            }
+        }
+    }
+    r
+}
+
+/// The group of a pattern's first match, nothing where no match has it.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        group >= 0 ==> made_call(r, capture_of(pattern@, case, group as nat, false), seq![text]),
+)]
+fn group_taken(pattern: &str, case: Case, group: i64, text: Term) -> Term {
+    proof_decl! { let ghost a = text; }
     let given = vec![text];
     proof_decl! { let ghost args = given@; }
     let first = Term::call("capture", given);
@@ -767,24 +798,37 @@ pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> 
     let next = next.with("case", case);
     proof_decl! { let ghost m3 = next; }
     let number = int(group);
-    let of = next.with("group", number);
-    proof_decl! { let ghost taken = of; }
-    let empty = Term::text("");
-    proof_decl! { let ghost none = empty; }
-    let both = vec![of, empty];
-    proof_decl! { let ghost pair = both@; }
-    let r = Term::call("coalesce", both);
+    let r = next.with("group", number);
     proof! {
         assert(args =~= seq![a]);
-        assert(pair =~= seq![taken, none]);
-        lemma_made_coalesce(r, pair);
-        lemma_call_is_no_constant(r, "coalesce"@, each_written_out(pair));
+        lemma_call_is_no_constant(m0, "capture"@, each_written_out(args));
         if group >= 0 {
-            lemma_made_capture(m0, m1, m2, m3, taken, args, pattern, case, group as int);
+            lemma_made_capture(m0, m1, m2, m3, r, args, pattern, case, group as int);
+        }
+    }
+    r
+}
+
+/// The same with the pattern's flag read, as `extract(…, typeof(dynamic))` gives it over the rows
+/// of a table.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        group >= 0 ==> forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, grouped(s, pattern@, group as nat)),
+)]
+pub(super) fn captured_or_none(pattern: &str, group: i64, text: Term) -> Term {
+    proof_decl! { let ghost a = text; }
+    let (case, rest) = split_flag(pattern);
+    let r = group_taken(rest, case, group, text);
+    proof! {
+        if group >= 0 {
             assert forall|w: World, at: Scope, s: Comes|
                 texts(s) && #[trigger] worth_any(w, a, at, s)
-                    implies worth_any(w, r, at, first_group(s, pattern@, case, group as nat)) by {
-                lemma_captured(w, r, taken, none, a, at, s, pattern@, case, group as nat);
+                    implies worth_any(w, r, at, grouped(s, pattern@, group as nat)) by {
+                lemma_grouped(w, r, a, at, s, pattern@, rest@, case, group as nat);
             }
         }
     }
@@ -1606,6 +1650,58 @@ proof fn lemma_captured(
         parts[i],
     ) by {}
     lemma_comes_through(w, r, c, args, at, parts, more);
+}
+
+/// A capture alone is the group, or nothing.
+proof fn lemma_grouped(
+    w: World,
+    r: Term,
+    text: Term,
+    at: Scope,
+    s: Comes,
+    pattern: Text,
+    rest: Text,
+    case: Case,
+    group: nat,
+)
+    requires
+        made_call(r, capture_of(rest, case, group, false), seq![text]),
+        (case == Case::Simple && pattern == "(?i)"@ + rest) || (case == Case::Exact && rest
+            == pattern),
+        worth_any(w, text, at, s),
+        texts(s),
+    ensures
+        worth_any(w, r, at, grouped(s, pattern, group)),
+{
+    let f = capture_of(rest, case, group, false);
+    let parts = seq![s];
+    let more = grouped(s, pattern, group);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]));
+        lemma_single(fates);
+        assert(s(fates[0]));
+        if let Ok(v) = fates[0] {
+            lemma_one_capture(w.env, v, rest, case, group);
+            if case == Case::Simple {
+                lemma_regex_flag_in(Dialect::Kusto, rest, Seq::empty(), Asks::First, meant(v));
+            }
+        }
+    }
+    let args = seq![text];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, r, f, args, at, parts, more);
 }
 
 /// The function that a capture of one group, or of every match, is read as.

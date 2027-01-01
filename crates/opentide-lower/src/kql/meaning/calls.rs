@@ -52,14 +52,15 @@ pub(in crate::kql) open spec fn all_values(args: Seq<Argument>) -> bool {
     forall|i: int| 0 <= i < args.len() ==> #[trigger] args[i] is Of
 }
 
-/// The type that `typeof(…)` names.
+/// The type that `typeof(…)` names. As measured, in any letter case: `typeof(LONG)` is a `long`,
+/// where a declaration (`datatable(a:LONG)`) is refused (#6145).
 pub(in crate::kql) open spec fn typeof_of(a: Argument) -> Option<Type> {
     match a {
         Argument::Of(e) => match e.says {
             Says::Call(c) => if c.name@ == "typeof"@ && c.args@.len() == 1 {
                 match c.args@[0] {
                     Argument::Of(of) => match of.says {
-                        Says::Name(n) => Some(type_named(n.text@)),
+                        Says::Name(n) => Some(type_named(fold(Case::Ascii, n.text@))),
                         _ => None,
                     },
                     _ => None,
@@ -665,6 +666,50 @@ pub(in crate::kql) open spec fn extracted(s: Comes, pattern: Text, group: nat) -
                 ),
                 None => anything(),
             },
+    )
+}
+
+/// The same, null where no match has the group.
+pub(in crate::kql) open spec fn grouped(s: Comes, pattern: Text, group: nat) -> Comes {
+    bind(
+        s,
+        |s: Value|
+            match regex_matches(
+                Dialect::Kusto,
+                pattern,
+                Seq::empty(),
+                Case::Exact,
+                Asks::First,
+                text_of(s),
+            ) {
+                Some(matches) => just(
+                    if matches.len() == 0 {
+                        Value::Missing
+                    } else {
+                        match numbered_group(matches[0], group) {
+                            Some(of) => Value::Str(of),
+                            None => Value::Missing,
+                        }
+                    },
+                ),
+                None => anything(),
+            },
+    )
+}
+
+/// `extract(pattern, group, s, typeof(dynamic))`. As measured, Kusto has two answers, by where in
+/// its plan the call is made (#6145): over the rows of a table the group's text as it is, `"5"`,
+/// and null where no match has the group; over a value that is no row's, and over rows that an
+/// earlier stage gathered (`summarize`, `join`, `sort`), what `parse_json` reads in it, `5`.
+pub(in crate::kql) open spec fn extracted_dynamic(
+    q: Asked,
+    s: Comes,
+    pattern: Text,
+    group: nat,
+) -> Comes {
+    either(
+        either_revived(grouped(s, pattern, group)),
+        parsed(q, extracted(s, pattern, group), Type::Str, false),
     )
 }
 
@@ -1305,7 +1350,9 @@ pub(in crate::kql) open spec fn builtin(
         match (consts[0], consts[1]) {
             (Some(Value::Str(pattern)), Some(Value::Int(group))) if group >= 0 => {
                 let found = extracted(text(2), pattern, group as nat);
-                if n == 4 {
+                if n == 4 && to == Type::Dyn {
+                    extracted_dynamic(q, text(2), pattern, group as nat)
+                } else if n == 4 {
                     converted(q, found, Type::Str, to)
                 } else {
                     found
@@ -1326,7 +1373,10 @@ pub(in crate::kql) open spec fn builtin(
             ) is Some {
                 let steps = path_steps(path.drop_first())->0;
                 let found = bind(text(1), |s: Value| at_path(text_of(s), steps));
-                let typed_found = if n == 3 {
+                let typed_found = if n == 3 && to == Type::Dyn {
+                    // As measured, a text there is read too: `{"a":"{}"}` gives a bag.
+                    parsed(q, found, Type::Str, false)
+                } else if n == 3 {
                     converted(q, found, Type::Str, to)
                 } else {
                     found

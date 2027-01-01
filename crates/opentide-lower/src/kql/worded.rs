@@ -15,10 +15,11 @@ use vstd::prelude::*;
 
 use super::arithmetic::{all_worth, constants_in, types_in};
 use super::chosen_values::{choice_named, is_call, is_column, is_literal, types_said, values_said};
-use super::frame::{asked, covered, goes_on, ready, values_of};
+use super::frame::{asked, covered, goes_on, is_converted, ready, values_of};
 use super::meaning::calls::{
-    as_texts, builtin, builtin_type, delimiting, extracted, extracted_all, joined_all, joining,
-    odd_rewrite, replaced_pattern, split_text, substring, swapped_all, trimmed, typed_by,
+    as_texts, builtin, builtin_type, delimiting, extracted, extracted_all, extracted_dynamic,
+    joined_all, joining, odd_rewrite, replaced_pattern, split_text, substring, swapped_all,
+    trimmed, typed_by,
 };
 use super::meaning::texts::text_of;
 use super::meaning::values::{as_written, asks, converted, mapped, of_all};
@@ -92,15 +93,18 @@ pub(in crate::kql) open spec fn takes_so_many(word: Wording, n: nat) -> bool {
         Wording::Part => n == 3,
         Wording::Trim(start, end) => n == 2 && (start || end),
         Wording::Substring => n == 2 || n == 3,
-        Wording::ReplaceString | Wording::ReplaceRegex | Wording::Replace | Wording::Extract => n
-            == 3,
+        Wording::ReplaceString
+        | Wording::ReplaceRegex
+        | Wording::Replace
+        | Wording::Extract
+        | Wording::Held => n == 3,
         Wording::ExtractAll => n == 2,
     }
 }
 
 /// The type of what it makes.
 pub(in crate::kql) open spec fn word_type(word: Wording) -> Type {
-    if word is Split || word is Part || word is ExtractAll {
+    if word is Split || word is Part || word is ExtractAll || word is Held {
         Type::Dyn
     } else {
         Type::Str
@@ -202,7 +206,7 @@ pub(in crate::kql) open spec fn fits_word(
         Wording::Replace => texts(said[2]) && text(0) is Some && (text(1) matches Some(new)
             && !odd_rewrite(new)),
         Wording::Trim(..) => texts(said[1]) && (text(0) matches Some(what) && plain_pattern(what)),
-        Wording::Extract => {
+        Wording::Extract | Wording::Held => {
             &&& texts(said[2])
             &&& text(0) matches Some(pattern) && (the_number(types[1], consts[1]) matches Some(n)
                 && 0 <= n && reads_group(pattern, n))
@@ -250,6 +254,7 @@ pub(in crate::kql) open spec fn word_value(
         Wording::Replace => replaced_pattern(said[2], text(0), text(1)),
         Wording::Trim(start, end) => trimmed(trim_name(start, end), text(0), said[1]),
         Wording::Extract => extracted(said[2], text(0), number(1) as nat),
+        Wording::Held => extracted_dynamic(q, said[2], text(0), number(1) as nat),
         Wording::ExtractAll => extracted_all(said[1], text(0)),
     }
 }
@@ -337,6 +342,51 @@ pub(in crate::kql) open spec fn walks_word(
                 word_value(q, word, values_said(q, of), types_said(q, of), constants_said(q, of)),
             ))
         }
+}
+
+/// What `extract(…, typeof(T))` makes of its first three values.
+pub(in crate::kql) open spec fn typed_word(to: Type) -> Wording {
+    if to == Type::Dyn {
+        Wording::Held
+    } else {
+        Wording::Extract
+    }
+}
+
+/// What it comes to.
+pub(in crate::kql) open spec fn typed_value(
+    q: Asked,
+    to: Type,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+) -> Comes {
+    let found = word_value(q, typed_word(to), args, types, consts);
+    if to == Type::Dyn {
+        found
+    } else {
+        converted(q, found, Type::Str, to)
+    }
+}
+
+/// What the walk of it promises: of the group, and of the term that is the group made a `T`.
+pub(in crate::kql) open spec fn walks_typed(
+    before: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Seq<Expr>,
+    to: Type,
+    inner: Expressed,
+    term: Term,
+) -> bool {
+    &&& walks_word(before, row0, after, row1, typed_word(to), of, inner)
+    &&& inner matches Expressed::Value(t, _) ==> if to == Type::Dyn {
+        term == t
+    } else {
+        &&& no_constant(t.formal()) ==> no_constant(term.formal())
+        &&& is_converted(before.s.follows().says().rows, t, Type::Str, to, term)
+    }
 }
 
 // ------------------------------------------------------------------ what KQL means by them
@@ -749,6 +799,8 @@ pub(in crate::kql) proof fn lemma_word_means(
         ),
         Wording::Trim(..) => lemma_trim_means(q, name, word, args, types, consts, written, typed),
         Wording::Extract => lemma_extract_means(q, name, word, args, types, consts, written, typed),
+        // No name alone asks for it.
+        Wording::Held => {},
         Wording::ExtractAll => lemma_all_means(q, name, word, args, types, consts, written, typed),
     }
 }
@@ -833,7 +885,7 @@ pub(in crate::kql) proof fn lemma_gives_text(
 )
     requires
         !(word is Split) && !(word is Part) && !(word is Strcat) && !(word is Delimited) && !(
-        word is Extract) && !(word is ExtractAll),
+        word is Extract) && !(word is ExtractAll) && !(word is Held),
     ensures
         gives_text(word_value(q, word, args, types, consts)),
 {

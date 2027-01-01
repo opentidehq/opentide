@@ -21,13 +21,15 @@ use super::frame::{
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    all_values, delimiting, extracted, extracted_all, replaced_pattern, split_text, swapped_all,
+    all_values, delimiting, extracted, extracted_all, extracted_dynamic, grouped, replaced_pattern,
+    split_text, swapped_all,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{as_written, asks, converted as value_converted, of_all};
+use super::meaning::values::{as_written, asks, by_row, converted as value_converted, of_all};
 #[cfg(verus_keep_ghost)]
 use super::own::{constant_in, constant_int, constant_text, is_counted};
 use super::parted;
+use super::reparsed;
 #[cfg(verus_keep_ghost)]
 use super::rows::{lemma_call_is_no_constant, no_constant};
 use super::scalar::{Expressed, Row};
@@ -45,7 +47,7 @@ use super::types::Type;
 use super::worded::{
     are_read, are_settled, constants_said, fits_word, is_the_word, lemma_concat, lemma_gives_text,
     lemma_text_stays, said_text, takes_so_many, texts_said, the_count, the_number, the_text,
-    walks_word, word_named, word_type, word_value,
+    walks_typed, walks_word, word_named, word_type, word_value,
 };
 use super::{Kql, leave_unread};
 use crate::form::Term;
@@ -92,6 +94,8 @@ pub(super) enum Wording {
     Trim(bool, bool),
     /// `extract(pattern, group, s)`.
     Extract,
+    /// `extract(pattern, group, s, typeof(dynamic))`, of its first three.
+    Held,
     /// `extract_all(pattern, s)`.
     ExtractAll,
 }
@@ -638,6 +642,100 @@ fn taken_out(
     Worded::Is(r)
 }
 
+/// `extract(pattern, group, of, typeof(dynamic))`.
+#[verus_spec(r =>
+    requires
+        plainly(what.0.formal()),
+        plainly(group.0.formal()),
+        plainly(of.0.formal()),
+    ensures
+        is_the_word(profile.says().rows, Wording::Held, seq![what, group, of], r),
+)]
+fn held_out(
+    profile: &Profile,
+    what: (Term, Type),
+    group: (Term, Type),
+    of: (Term, Type),
+) -> Worded {
+    proof_decl! { let ghost (whole, word) = (seq![what, group, of], Wording::Held); }
+    let pattern = as_text(profile, what);
+    let text = as_text(profile, of);
+    proof! {
+        lemma_written_text(what, pattern);
+        if let Some(n) = the_number(group.1, constant_in(group.0)) {
+            lemma_written_number(group.0, n);
+        }
+        assert(whole[0] == what && whole[1] == group && whole[2] == of);
+    }
+    let Some(written) = text_of(&pattern) else {
+        return Worded::Not;
+    };
+    let Some(number) = whole_of(&group.0) else {
+        return Worded::Not;
+    };
+    if texts::past_groups(written, number) {
+        let because = "the pattern has no such group, whatever the text is";
+        return Worded::Without(texts::nothing_of(Type::Dyn), 2, text, because);
+    }
+    proof_decl! { let ghost was = text; }
+    let r = dynamic_group(profile, written, number, text);
+    proof! { lemma_a_held_group(profile.says().rows, whole, was, written@, number, r); }
+    Worded::Is(r)
+}
+
+/// A group as a `dynamic`: over rows its text, and of a text that the query writes what
+/// `parse_json` reads in it.
+#[verus_spec(r =>
+    requires
+        plainly(text.formal()),
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        group >= 0 ==> forall|q: Asked, w: World, at: Scope, s: Comes|
+            #![trigger asks(q, w, at), worth_any(w, text, at, s)]
+            q.rows == profile.says().rows && asks(q, w, at) && all_texts(s) && worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, extracted_dynamic(q, s, pattern@, group as nat)),
+)]
+pub(super) fn dynamic_group(profile: &Profile, pattern: &str, group: i64, text: Term) -> Term {
+    proof_decl! { let ghost was = text; }
+    if text.as_constant().is_none() {
+        let r = texts::captured_or_none(pattern, group, text);
+        proof! {
+            if group >= 0 {
+                assert forall|q: Asked, w: World, at: Scope, s: Comes|
+                    #![trigger asks(q, w, at), worth_any(w, was, at, s)]
+                    q.rows == profile.says().rows && asks(q, w, at) && all_texts(s) && worth_any(w, was, at, s)
+                        implies worth_any(w, r, at, extracted_dynamic(q, s, pattern@, group as nat)) by {
+                    lemma_wider_worth_any(
+                        w, r, at, grouped(s, pattern@, group as nat),
+                        extracted_dynamic(q, s, pattern@, group as nat),
+                    );
+                }
+            }
+        }
+        return r;
+    }
+    let found = texts::captured(pattern, group, text);
+    proof_decl! { let ghost made = found; }
+    let r = reparsed::read(profile, found);
+    proof! {
+        if group >= 0 {
+            assert forall|q: Asked, w: World, at: Scope, s: Comes|
+                #![trigger asks(q, w, at), worth_any(w, was, at, s)]
+                q.rows == profile.says().rows && asks(q, w, at) && all_texts(s) && worth_any(w, was, at, s)
+                    implies worth_any(w, r, at, extracted_dynamic(q, s, pattern@, group as nat)) by {
+                let may = extracted(s, pattern@, group as nat);
+                assert(worth_any(w, made, at, may));
+                lemma_wider_worth_any(
+                    w, r, at, by_row(q, "function"@, "parse_json"@, seq![may]),
+                    extracted_dynamic(q, s, pattern@, group as nat),
+                );
+            }
+        }
+    }
+    r
+}
+
 /// `extract_all(pattern, of)`.
 #[verus_spec(r =>
     requires
@@ -697,6 +795,7 @@ fn worded(profile: &Profile, word: Wording, name: &str, all: Vec<(Term, Type)>) 
         (Wording::ReplaceRegex, Some(third)) => rewritten(profile, first, second, third),
         (Wording::Replace, Some(third)) => rewritten(profile, third, first, second),
         (Wording::Extract, Some(third)) => taken_out(profile, first, second, third),
+        (Wording::Held, Some(third)) => held_out(profile, first, second, third),
         (Wording::ExtractAll, None) => all_taken(profile, first, second),
         _ => Worded::Not,
     }
@@ -1066,6 +1165,53 @@ proof fn lemma_a_group(
     }
 }
 
+/// What `extract` of a `dynamic` makes is that.
+proof fn lemma_a_held_group(
+    rows: RowsSay,
+    all: Seq<(Term, Type)>,
+    text: Term,
+    pattern: Text,
+    group: i64,
+    r: Term,
+)
+    requires
+        all.len() == 3,
+        is_text_of(rows, all[2], text),
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        the_text(all[0].1, constant_in(all[0].0)) matches Some(s) ==> s == pattern,
+        is_counted(all[1].0) ==> (the_number(all[1].1, constant_in(all[1].0)) matches Some(n) ==> n
+            == group),
+        group >= 0 ==> forall|q: Asked, w: World, at: Scope, s: Comes|
+            #![trigger asks(q, w, at), worth_any(w, text, at, s)]
+            q.rows == rows && asks(q, w, at) && all_texts(s) && worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, extracted_dynamic(q, s, pattern, group as nat)),
+    ensures
+        is_the_word(rows, Wording::Held, all, Worded::Is(r)),
+{
+    let word = Wording::Held;
+    let (types, consts) = (types_in(all), constants_in(all));
+    assert(types[0] == all[0].1 && consts[0] == constant_in(all[0].0));
+    assert(types[1] == all[1].1 && consts[1] == constant_in(all[1].0));
+    assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+        #![trigger asks(q, w, at), all_worth(w, at, all, vs)]
+        q.rows == rows && asks(q, w, at) && all_worth(w, at, all, vs) && fits_word(
+            q,
+            word,
+            vs,
+            types,
+            consts,
+        ) && are_settled(vs, consts) && are_read(all) implies worth_any(
+        w,
+        r,
+        at,
+        word_value(q, word, vs, types, consts),
+    ) by {
+        assert(worth_any(w, all[2].0, at, vs[2]));
+        assert(worth_any(w, text, at, texts_said(q, vs, types, consts)[2]));
+    }
+}
+
 /// Two terms are the texts of two values.
 proof fn lemma_two_said(rows: RowsSay, all: Seq<(Term, Type)>, r: Seq<Term>)
     requires
@@ -1176,12 +1322,8 @@ impl Kql<'_> {
             is_part(r),
             exists|inner: Expressed, term: Term| {
                 &&& r == Expressed::Value(term, to)
-                &&& walks_word(*old(self), *old(row), *final(self), *final(row), Wording::Extract,
-                    values_of(args@).take(3), inner)
-                &&& inner matches Expressed::Value(t, _) ==> {
-                    &&& no_constant(t.formal()) ==> no_constant(term.formal())
-                    &&& is_converted(old(self).s.follows().says().rows, t, Type::Str, to, term)
-                }
+                &&& walks_typed(*old(self), *old(row), *final(self), *final(row),
+                    values_of(args@).take(3), to, inner, term)
             },
         decreases args@, 1nat,
     )]
@@ -1203,11 +1345,17 @@ impl Kql<'_> {
         let all = self.arguments(three, row);
         proof_decl! { let ghost (k1, terms) = (*self, all@); }
         let profile = self.s.followed();
-        let made = worded(profile, Wording::Extract, name, all);
+        let is_held = to.is(Type::Dyn);
+        let word = if is_held {
+            Wording::Held
+        } else {
+            Wording::Extract
+        };
+        let made = worded(profile, word, name, all);
         proof_decl! {
             let ghost as_made = made;
             let ghost inner = match as_made {
-                Worded::Is(t) => Expressed::Value(t, Type::Str),
+                Worded::Is(t) => Expressed::Value(t, word_type(word)),
                 // Nothing fits: the walk promises nothing, as of no value.
                 _ => Expressed::Test(arbitrary()),
             };
@@ -1217,6 +1365,7 @@ impl Kql<'_> {
             };
         }
         let term = match made {
+            Worded::Is(term) if is_held => term,
             Worded::Is(term) => convert::converted(rows, term, Type::Str, to),
             Worded::Without(_, _, value, because) => {
                 if let Argument::Of(of) = &args[2] {
@@ -1234,13 +1383,13 @@ impl Kql<'_> {
                 k1,
                 *self,
                 *row,
-                Wording::Extract,
+                word,
                 values_of(three@),
                 terms,
                 told,
                 inner,
             );
-            assert(walks_word(k, row0, *self, *row, Wording::Extract, values_of(args@).take(3), inner));
+            assert(walks_typed(k, row0, *self, *row, values_of(args@).take(3), to, inner, term));
         }
         Expressed::Value(term, to)
     }
