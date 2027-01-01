@@ -33,8 +33,6 @@ use crate::made::nodes::{is_node, lemma_reach, lemma_source_plain, lemma_source_
 use crate::made::{plainly, says, says_plan, says_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
-use crate::told::applied::no_names;
-#[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, worth};
 use crate::words::{Dir, Place};
 #[cfg(verus_keep_ghost)]
