@@ -22,7 +22,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use opentide_yaral::reading::{Kind, Part, Path, Query};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Path;
+use opentide_yaral::reading::{Kind, Part, Query};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
@@ -898,21 +900,21 @@ fn held_with(
     zero: Option<Zero>,
     typed: Option<Typed>,
 ) -> (Option<Zero>, Option<Typed>, bool) {
-    let zero = least(same_zero(&found.zero), zero);
+    let zero = least(zero_of(found), zero);
     let typed = least(found.typed, typed);
     let changes = zero != found.zero || typed != found.typed;
     (zero, typed, changes)
 }
 
-/// A copy of a zero value.
+/// A copy of the zero value of a variable.
 // unproved(library): a derived `clone`, which Verus does not read
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r == *zero,
+        r == found.zero,
 )]
-fn same_zero(zero: &Option<Zero>) -> Option<Zero> {
-    zero.clone()
+fn zero_of(found: &Placeholder) -> Option<Zero> {
+    found.zero.clone()
 }
 
 /// Every side, to look at.
