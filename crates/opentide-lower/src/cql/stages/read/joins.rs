@@ -22,6 +22,8 @@ use opentide_semantics::env::{Table, Tuple, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Edges;
@@ -360,10 +362,17 @@ pub open spec fn windowed_rows(
     )
 }
 
-/// The events in that window, in any order.
+/// Whether the run ends, where it ends at all, at a time from 1970 on that 64 bits of
+/// nanoseconds hold. A module writes an edge as a time before that end, and a time that
+/// 64 bits do not hold is missing there.
+pub open spec fn ends_in_range(g: Ground) -> bool {
+    g.run.end matches Some(t) ==> 0 <= t && fits(t)
+}
+
+/// The events in that window, in any order. Of a run that ends out of range nothing is said.
 pub open spec fn windowed_events(query: Text, start: Option<int>, end: Option<int>) -> May {
     |g: Ground, after: Events|
-        exists|edges: Edges, order: Seq<int>|
+        ends_in_range(g) ==> exists|edges: Edges, order: Seq<int>|
             #![trigger is_order(order, windowed_rows(g, start, end, edges).len())]
             is_order(order, windowed_rows(g, start, end, edges).len()) && all_alike(
                 arranged(

@@ -5,15 +5,14 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, Duration, Frame, From, Keys, Limit, Op, Order, Plan,
-    Predicate, Reach, Term,
+    Agg, Aggregate, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan, Predicate, Term,
 };
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
 use super::filter::text_test;
 use super::names::Names;
 use super::stats::Folds;
-use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
+use super::{Columns, Event, Flow, Lowerer, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
 /// The keys `selfJoin()` keeps unless told.
@@ -77,37 +76,6 @@ impl Lowerer<'_> {
             }
         }
         Some(names)
-    }
-
-    /// The events a subquery reads: those of the time of the main query, or
-    /// from `start` to `end`, each so long before the end of the main query.
-    /// `None` for a time that is not a length.
-    fn subquery_source(&self, call: &Call) -> Option<Plan> {
-        let source = Plan::source(&[SOURCE.to_owned()]);
-        if call.get("start").is_none() && call.get("end").is_none() {
-            return Some(source);
-        }
-        let edge = |name: &str| {
-            let Some(arg) = call.get(name) else {
-                return Some(self.at(Term::edge(name == "start"), call.at));
-            };
-            let seconds = super::text::seconds(&arg.literal()?)?;
-            let end = self.at(Term::edge(false), arg.at);
-            let before = Term::constant(Constant::Duration(Duration::seconds(seconds)));
-            let before = self.at(before, arg.at);
-            Some(self.at(Term::call("subtract", vec![end, before]), arg.at))
-        };
-        Some(source.window_of(Reach::Between(edge("start")?, edge("end")?)))
-    }
-
-    /// A pipeline of its own over the events of a source.
-    fn inner(&mut self, pipeline: &Pipeline, source: Plan) -> Flow {
-        let source = self.at(source, pipeline.at);
-        let mut flow = Flow::new(source);
-        self.depth += 1;
-        self.pipeline(pipeline, &mut flow);
-        self.depth -= 1;
-        flow
     }
 
     /// The join of the rows with a subquery's, on its keys.
@@ -303,43 +271,6 @@ impl Lowerer<'_> {
             "selfJoin() and selfJoinFilter() may take a key without a matching event for one that has it",
         );
         true
-    }
-
-    /// `defineTable()` with a window of its own: a table a later `match()` reads.
-    pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let name = call.literal("name");
-        let include = self
-            .included(call)
-            .filter(|i| !i.is_empty() && !has_dollar(i.iter()));
-        let pipeline = call.get("query").and_then(subquery);
-        let whole = include.iter().flatten().any(|column| column == "*");
-        let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
-            name,
-            include,
-            pipeline,
-            self.subquery_source(call),
-            call.only(&["query", "name", "include", "start", "end"])
-                && !whole
-                && self.depth < DEPTH / 4,
-        ) else {
-            self.shadow_table(call, at);
-            return self.box_call(call, flow, at);
-        };
-        let mut sub = self.inner(pipeline, source);
-        let set: Vec<(String, Term)> = include
-            .iter()
-            .map(|column| (column.clone(), self.read(column, &sub.cols, at).0))
-            .collect();
-        self.closes(&sub.cols);
-        self.node(&mut sub, at, |plan| plan.project(set, Vec::new()));
-        let table = Table {
-            plan: Some(sub.plan),
-            columns: Some(include),
-            at: self.s.place(at),
-        };
-        if let Some(old) = self.tables.insert(name, table) {
-            self.unread(&old);
-        }
     }
 }
 

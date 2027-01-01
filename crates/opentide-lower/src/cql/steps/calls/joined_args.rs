@@ -1,14 +1,13 @@
 //! What `join()` and `!join()` read of their arguments, and what the pages say of a call
 //! read so (`stages::read::joins::join_says`). For [`joined_all`](super::joined_all).
-use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 use opentide_cql::reading::Call;
 use vstd::prelude::*;
 
+use super::super::super::Columns;
 use super::super::super::names::chars_of;
 use super::super::super::steps::written::{given, text_written};
-use super::super::super::{Columns, Flow, Lowerer};
 use crate::form::{From, Limit};
 
 #[cfg(verus_keep_ghost)]
@@ -345,69 +344,3 @@ pub(super) fn stays_read(cols: &Columns, name: &str) -> bool {
     cols.made.contains(name)
         || (name != "@timestamp" && (cols.changed || (name != "@ingesttimestamp" && name != "@id")))
 }
-
-#[verus_verify]
-impl Lowerer<'_> {
-    /// The flow over the events that the subquery of a call reads. A call that gives
-    /// `start` or `end` is left to the vendor.
-    #[verus_spec(r =>
-        requires
-            of_parameters(args_of(*call), taken_parameters()),
-        ensures
-            r matches Some(f) ==> f.told(self.query@, self.plans()) && staged(f)
-                && f.cols.layout() == first_layout() && f.may() == source_of(self.query@, args_of(*call)),
-    )]
-    pub(super) fn of_subquery(&self, call: &Call, at: ByteSpan) -> Option<Flow> {
-        if given(call, "start").is_some() || given(call, "end").is_some() {
-            return None;
-        }
-        let flow = self.subquery_flow(at);
-        proof! {
-            let args = args_of(*call);
-            reveal_strlit("repo");
-            reveal_strlit("view");
-            lemma_not_taken(args, "repo"@);
-            lemma_not_taken(args, "view"@);
-        }
-        Some(flow)
-    }
-}
-
-verus! {
-
-/// Where every argument is of a parameter taken here, `repo` and `view` have none.
-proof fn lemma_not_taken(args: Seq<(Text, Arg)>, name: Text)
-    requires
-        of_parameters(args, taken_parameters()),
-        name == "repo"@ || name == "view"@,
-    ensures
-        argument(args, name) is None,
-    decreases args.len(),
-{
-    reveal_strlit("repo");
-    reveal_strlit("view");
-    reveal_strlit("query");
-    reveal_strlit("field");
-    reveal_strlit("key");
-    reveal_strlit("include");
-    reveal_strlit("mode");
-    reveal_strlit("max");
-    reveal_strlit("limit");
-    reveal_strlit("start");
-    reveal_strlit("end");
-    if args.len() > 0 {
-        let taken = taken_parameters();
-        let rest = args.skip(1);
-        assert(taken.contains(args[0].0));
-        let j = choose|j: int| 0 <= j < taken.len() && taken[j] == args[0].0;
-        assert(taken[j].len() != name.len() || taken[j][0] != name[0]);
-        assert forall|i: int| 0 <= i < rest.len() implies taken.contains(
-            (#[trigger] rest[i]).0,
-        ) by {
-            assert(rest[i] == args[i + 1]);
-        }
-        lemma_not_taken(rest, name);
-    }
-}
-
-} // verus!

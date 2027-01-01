@@ -103,8 +103,8 @@ pub open spec fn carries(g: Ground, t: Shape, a: Joining, u: Record, r: Record) 
     &&& a.hit ==> value_at(r, mark()) == Value::Bool(true)
     &&& forall|c: Text|
         (forall|i: int| 0 <= i < a.by.len() ==> c != #[trigger] keyed(i)) && (forall|i: int|
-            0 <= i < a.inc.len() ==> c != column_of(#[trigger] a.inc[i])) && !(a.hit && c
-            == mark()) ==> #[trigger] value_at(r, c) is Missing
+            0 <= i < a.inc.len() ==> c != column_of(#[trigger] a.inc[i])) && !(a.hit && c == mark())
+            ==> #[trigger] value_at(r, c) is Missing
 }
 
 /// Whether a row of the subquery has each field of the key.
@@ -187,17 +187,13 @@ pub open spec fn right_plan(
             #![trigger says_map(*input, j_first, of, Some(Seq::<Text>::empty()), Seq::empty())]
             says_map(*input, j_first, of, Some(Seq::<Text>::empty()), Seq::empty()) && forall|
                 q: means::Plan,
-            | #[trigger] says_plan(j_first, q) ==> first_plan(q, j_sub, a.limit)
+            | #[trigger]
+                says_plan(j_first, q) ==> first_plan(q, j_sub, a.limit)
     }
 }
 
 /// What is set on each row: the texts of the keys, the included fields, and the mark.
-pub open spec fn sets_right(
-    names: Names,
-    t: Shape,
-    a: Joining,
-    of: Seq<(String, Term)>,
-) -> bool {
+pub open spec fn sets_right(names: Names, t: Shape, a: Joining, of: Seq<(String, Term)>) -> bool {
     &&& of.len() == a.by.len() + a.inc.len() + if a.hit {
         1int
     } else {
@@ -234,8 +230,17 @@ pub open spec fn pair_plan(
     mains: Seq<Term>,
     left: bool,
 ) -> bool {
-    p matches means::Plan::Join { kind, left: l, right: r, on, missing, list, condition, names, clash }
-        && {
+    p matches means::Plan::Join {
+        kind,
+        left: l,
+        right: r,
+        on,
+        missing,
+        list,
+        condition,
+        names,
+        clash,
+    } && {
         &&& kind == if left {
             Kinds::Left
         } else {
