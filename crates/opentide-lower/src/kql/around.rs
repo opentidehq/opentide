@@ -22,6 +22,7 @@ use super::meaning::{
 use super::tree::{Argument, Expr, Function, Says};
 use super::types::Type;
 
+pub(in crate::kql) mod given;
 pub(in crate::kql) mod percentiles;
 pub(in crate::kql) mod rounds;
 
