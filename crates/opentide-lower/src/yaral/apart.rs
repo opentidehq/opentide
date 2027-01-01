@@ -174,7 +174,10 @@ pub(super) open spec fn is_up_apart(
     &&& stand_apart(l, up.joins)
     &&& joined_apart_as(l, up.last, window, up.joins, up.j, up.apart)
     &&& if grouped {
-        keeps_matched(up.having, up.j, of.l, query) && (of.from == up.having || says_values(of.l, query))
+        keeps_matched(up.having, up.j, of.l, query) && (of.from == up.having || says_values(
+            of.l,
+            query,
+        ))
     } else {
         of.from == up.j
     }
