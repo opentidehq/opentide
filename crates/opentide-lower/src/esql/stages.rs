@@ -34,7 +34,10 @@
 //!   (`SubstituteSurrogateAggregations.java`): `AVG`, `SUM`, `MIN` and others
 //!   of it over no rows.
 //! - A sum of fractions is the exact sum rounded once, and the engine's is a
-//!   compensated one: in the last bit.
+//!   compensated one: in the last bit. So is a `VARIANCE`, which the engine
+//!   computes of doubles one value at a time (Welford): in the last bit, and of
+//!   whole numbers past 2^53 by more (of 9007199254740993 and 9007199254740991
+//!   it is 0.5, here 1.0). And a `STD_DEV`, its root.
 //! - A `SUM` of a column whose type only the mapping says, where the sum of some of the
 //!   rows passes a `long`: the engine gives null, and here it is the exact sum.
 //! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
@@ -93,7 +96,7 @@ use opentide_esql::reading::{
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{mean, percentile, total, variance};
+use opentide_semantics::aggregate::{deviation, mean, percentile, total, variance};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, Tuple, behind, is_order};
 #[cfg(verus_keep_ghost)]
@@ -1406,13 +1409,14 @@ pub open spec fn variance_of(values: Seq<Value>) -> Value {
     }
 }
 
-/// `STD_DEV`: the root of the variance.
+/// `STD_DEV`: the root of the exact variance of the population, rounded once.
+/// Elasticsearch's may differ in the last bit, as its `SUM` of doubles does: it
+/// takes the root of a variance that it computed one value at a time.
 pub open spec fn deviation_of(values: Seq<Value>) -> Value {
-    let v = variance_of(values);
-    if v is Missing {
-        v
+    if values.len() == 0 {
+        Value::Missing
     } else {
-        real_call(RealFunction::Sqrt, v, v)
+        deviation(values, Over::Population, OfOne::Zero)
     }
 }
 
@@ -1583,6 +1587,22 @@ pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
         sum_of(read_values(weights), false),
         Quotient::Real,
     )
+}
+
+/// Whether a weight is a constant that calls nothing, as `2`, `-2`, `1 + 1` and
+/// `2::long`: the engine folds it before it plans the `STATS`, also over a list.
+pub open spec fn written_constant(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Number(_) | Says::Text(_) => true,
+        Says::Minus(x) => written_constant(*x),
+        Says::Cast(x, _) => written_constant(*x),
+        // One operation over numbers as they are written, or several of one strength.
+        Says::Chain(first, rest) => first.says is Number && forall|i: int|
+            0 <= i < rest@.len() ==> (#[trigger] rest@[i]).1.says is Number,
+        _ => false,
+    }
 }
 
 /// The value of what reads no row.
@@ -1837,13 +1857,19 @@ pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: 
             let by = |r: Record| value_at(r, stored(cols, "@timestamp"@));
             is_first(ordered_pairs(t, cols, x, by, name == "latest"@, rows), name == "latest"@, v)
         } else if name == "weighted_avg"@ && n == 2 {
-            if row_free(c.args@[1]) {
+            let weighted = weighted_of(
+                rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
+            );
+            if written_constant(c.args@[1]) {
                 // A constant weight leaves the mean.
                 v == mean_of(values)
+            } else if row_free(c.args@[1]) {
+                // A weight that is a call: most the engine folds first and gives the mean
+                // (`ABS(2)`), some it computes row by row (`TO_LONG("2")`). Which is the
+                // engine's, so either is allowed.
+                v == mean_of(values) || v == weighted
             } else {
-                v == weighted_of(
-                    rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
-                )
+                v == weighted
             }
         } else {
             asked_of_rows(t, cols, c, rows, v)

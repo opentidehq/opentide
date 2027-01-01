@@ -7,7 +7,7 @@
 //! What is proved is the first ([`orders_ok`](super::super::stats_proof::orders_ok)).
 //!
 //! Only ghost code: a normal build has none of it.
-use opentide_esql::reading::Stats;
+use opentide_esql::reading::{Call, Stats};
 use opentide_semantics::env::{Env, Scope, Table, Tuple, as_map, behind, taken};
 use opentide_semantics::form;
 use opentide_semantics::json::Json as Written;
@@ -28,15 +28,15 @@ use super::super::stages::{
     Flow, Told, asked, field_is, group_values, keyed_row, on, put_all, stats_groups, title, titles,
 };
 use super::super::stats_made::{
-    is_open, lemma_call_reads, lemma_list_reads, lemma_written_reads, name_in, names_apart,
-    open_id, takes_name, written_call, written_list,
+    is_flag, is_open, lemma_call_reads, lemma_list_reads, lemma_written_reads, name_in,
+    names_apart, open_id, takes_name, written_call, written_list,
 };
 use super::super::stats_proof::ends::gives_one;
 use super::super::stats_proof::{
-    agg_is, among, bared, call_in, estimates_ok, has_keys, key_values, keys_written,
+    agg_is, among, bared, call_in, estimates_ok, flags, has_keys, key_values, keys_written,
     lemma_field_is, lemma_group_row, lemma_groups, lemma_key_no_list, lemma_ready_titled,
-    lemma_table_said, only_of, order_name, orders_ok, row_said, rows_cols, stats_cols, stats_ready,
-    stats_row_ok, stats_step, value_of,
+    lemma_table_said, only_of, order_name, orders_ok, row_said, rows_cols, shown, stats_cols,
+    stats_ready, stats_row_ok, stats_step, value_of,
 };
 use super::super::stats_values::is_plain;
 use super::super::value::{Val, doubled};
@@ -154,10 +154,10 @@ pub(in crate::esql) open spec fn wide_said(
             of.gives@[i],
             g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
             put_all(Seq::empty(), titles(t, of.by@), g.values),
-            one(said[place[i]]),
+            one(shown(call_in(of.gives@[i].value), said[place[i]])),
         ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
             said[place[i]],
-        )
+        ) && (flags(call_in(of.gives@[i].value)) ==> said[place[i]] is Int)
 }
 
 /// The groups of such a node, and what it gives for each.
@@ -375,10 +375,10 @@ proof fn lemma_wide_row(
         of.gives@[i],
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         key_row,
-        one(said[place[i]]),
+        one(shown(call_in(of.gives@[i].value), said[place[i]])),
     ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
         said[place[i]],
-    ) by {
+    ) && (flags(call_in(of.gives@[i].value)) ==> said[place[i]] is Int) by {
         let n = place[i];
         assert(is_of_field(t, cols, of, aggs, reads, onlys, i, n));
         assert(is_told(e, aggs[n], rows, counted(rows, g.rows, onlys[n]), reads[n], said[n]));
@@ -466,24 +466,34 @@ proof fn lemma_none_stays(of: Record, keep: spec_fn((Text, Value)) -> bool)
 
 /// Whether a term is the column of this name, or it is the first of two of which the engine
 /// takes that.
-pub(in crate::esql) open spec fn takes_column(e: Env, x: means::Term, name: Text) -> bool {
-    ||| x == means::Term::Field(name, None)
-    ||| x matches means::Term::Open(o) && {
-        &&& !second(e, o.id)
-        &&& o.candidates matches Some(of) && of.len() == 2 && of[0] == means::Term::Field(
-            name,
-            None,
-        )
+pub(in crate::esql) open spec fn takes_column(e: Env, x: means::Term, c: Call, name: Text) -> bool {
+    if flags(c) {
+        is_flag(x, c, name)
+    } else {
+        ||| x == means::Term::Field(name, None)
+        ||| x matches means::Term::Open(o) && {
+            &&& !second(e, o.id)
+            &&& o.candidates matches Some(of) && of.len() == 2 && of[0] == means::Term::Field(
+                name,
+                None,
+            )
+        }
     }
 }
 
 /// Such a term is worth the column.
-proof fn lemma_takes_gives(w: World, x: means::Term, name: Text, at: Scope)
+proof fn lemma_takes_gives(w: World, x: means::Term, c: Call, name: Text, at: Scope)
     requires
-        takes_column(w.env, x, name),
+        takes_column(w.env, x, c, name),
+        flags(c) ==> column(Value::Map(at.row), name) is Int,
     ensures
-        term_gives(w, x, at, one(column(Value::Map(at.row), name))),
+        term_gives(w, x, at, one(shown(c, column(Value::Map(at.row), name)))),
 {
+    if flags(c) {
+        let n = column(Value::Map(at.row), name)->Int_0;
+        assert(term_gives(w, x, at, one(shown(c, Value::Int(n)))));
+        return;
+    }
     let v = one(column(Value::Map(at.row), name));
     lemma_plain_gives(w, means::Term::Field(name, None), at, v);
     if let means::Term::Open(o) = x {
@@ -522,7 +532,7 @@ pub(in crate::esql) open spec fn is_wide_map(
         &&& set.len() == of.gives@.len()
         &&& forall|i: int|
             0 <= i < set.len() ==> (#[trigger] set[i]).0 == doubled(title(t, of.gives@[i])->Some_0)
-                && takes_column(e, set[i].1, aggs[place[i]].name)
+                && takes_column(e, set[i].1, call_in(of.gives@[i].value), aggs[place[i]].name)
     }
 }
 
@@ -556,7 +566,13 @@ proof fn lemma_wide_mapped(
         wide_said(t, cols, of, rows, names, aggs, place, g, said, row),
         values == Seq::new(
             of.gives@.len(),
-            |i: int| one(column(Value::Map(row.row), aggs[place[i]].name)),
+            |i: int|
+                one(
+                    shown(
+                        call_in(of.gives@[i].value),
+                        column(Value::Map(row.row), aggs[place[i]].name),
+                    ),
+                ),
         ),
         after.behind == row.behind,
         after.row == set_on(row.row, q->Map_set, q->Map_keep, q->Map_drop, values),
@@ -597,7 +613,7 @@ proof fn lemma_wide_mapped(
         assert(aggs[a].name != aggs[b].name);
     }
     assert forall|i: int| 0 <= i < of.gives@.len() implies #[trigger] values[i] == one(
-        said[place[i]],
+        shown(call_in(of.gives@[i].value), said[place[i]]),
     ) by {
         let n = place[i];
         lemma_named_once(more, n);
@@ -623,9 +639,54 @@ proof fn lemma_wide_mapped(
     ) by {
         lemma_one_flat(said[place[i]]);
         lemma_one_twice(said[place[i]]);
+        lemma_one_twice(shown(call_in(of.gives@[i].value), said[place[i]]));
         reveal_with_fuel(one, 1);
     }
     lemma_group_row(t, cols, of, rows, names, g, values, after)
+}
+
+/// A row of such a group holds what its aggregates gave.
+proof fn lemma_said_column(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    names: Seq<Text>,
+    aggs: Seq<means::Aggregate>,
+    place: Seq<int>,
+    g: Group,
+    said: Seq<Value>,
+    row: Tuple,
+    i: int,
+)
+    requires
+        wide_said(t, cols, of, rows, names, aggs, place, g, said, row),
+        0 <= i < of.gives@.len(),
+        0 <= place[i] < aggs.len(),
+        apart(aggs),
+    ensures
+        flags(call_in(of.gives@[i].value)) ==> column(
+            Value::Map(row.row),
+            aggs[place[i]].name,
+        ) is Int,
+{
+    hide(field_is);
+    let keys = Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])));
+    let more = Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k]));
+    let none: Record = Seq::empty();
+    assert(in_order(none));
+    lemma_over_in_order(none, keys);
+    lemma_over_in_order(over(none, keys), more);
+    lemma_over_map(over(none, keys), more);
+    assert forall|a: int, b: int| 0 <= a < b < more.len() implies (#[trigger] more[a]).0 != (
+    #[trigger] more[b]).0 by {
+        assert(aggs[a].name != aggs[b].name);
+    }
+    let n = place[i];
+    lemma_named_once(more, n);
+    assert(more[n].0 == aggs[n].name);
+    assert(as_map(row.row).contains_key(more[n].0) && as_map(row.row)[more[n].0] == said[n]);
+    lemma_column_there(row.row, more[n].0);
 }
 
 /// Whether a row keeps what the columns after a `STATS` say of it.
@@ -704,8 +765,28 @@ pub(in crate::esql) proof fn lemma_wide_table(
     );
     let mid = table(w, p, at.part(0))->Ok_0;
     let values = |r: Record|
-        Seq::new(of.gives@.len(), |i: int| one(column(Value::Map(r), aggs[place[i]].name)));
-    let good = |r: Record| true;
+        Seq::new(
+            of.gives@.len(),
+            |i: int|
+                one(shown(call_in(of.gives@[i].value), column(Value::Map(r), aggs[place[i]].name))),
+        );
+    let good = |r: Record|
+        forall|i: int|
+            0 <= i < of.gives@.len() && flags(call_in(of.gives@[i].value)) ==> column(
+                Value::Map(r),
+                aggs[#[trigger] place[i]].name,
+            ) is Int;
+    assert forall|k: int| 0 <= k < mid.len() implies good(#[trigger] mid[k].row) by {
+        assert(wide_said(t, cols, of, rows, names, aggs, place, groups[k], said[k], mid[k]));
+        assert forall|i: int|
+            0 <= i < of.gives@.len() && flags(call_in(of.gives@[i].value)) implies column(
+            Value::Map(mid[k].row),
+            aggs[#[trigger] place[i]].name,
+        ) is Int by {
+            assert(is_of_field(t, cols, of, aggs, reads, onlys, i, place[i]));
+            lemma_said_column(t, cols, of, rows, names, aggs, place, groups[k], said[k], mid[k], i);
+        }
+    }
     assert forall|here: Scope, k: int|
         within(here, at) && good(here.row) && 0 <= k < set.len() implies #[trigger] term_gives(
         w,
@@ -713,7 +794,8 @@ pub(in crate::esql) proof fn lemma_wide_table(
         here,
         values(here.row)[k],
     ) by {
-        lemma_takes_gives(w, set[k].1, aggs[place[k]].name, here);
+        assert(is_of_field(t, cols, of, aggs, reads, onlys, k, place[k]));
+        lemma_takes_gives(w, set[k].1, call_in(of.gives@[k].value), aggs[place[k]].name, here);
     }
     lemma_map_on(w, q, at, values, good);
     let out = table(w, q, at)->Ok_0;
@@ -993,6 +1075,7 @@ proof fn lemma_wide_reads(
         let name = choose|name: Text| #[trigger]
             field_made(l, made[n].formal(), name, f) && takes_name(
                 terms[i],
+                call_in(f.value),
                 name,
                 open_id(*l.aggs->Some_0, call_in(f.value)),
             );
@@ -1280,7 +1363,7 @@ proof fn lemma_is_map(
     let cols = cols_of(l.aggs->Some_0.env);
     assert forall|i: int| 0 <= i < sets.len() implies (#[trigger] sets[i]).0 == doubled(
         title(t, of.gives@[i])->Some_0,
-    ) && takes_column(e, sets[i].1, made[place[i]].name) by {
+    ) && takes_column(e, sets[i].1, call_in(of.gives@[i].value), made[place[i]].name) by {
         assert(set[i].0@ == doubled(outputs[i].0@));
         assert(title(t, of.gives@[i]) == Some(outputs[i].0@));
         let f = of.gives@[i];
@@ -1291,6 +1374,7 @@ proof fn lemma_is_map(
         let name = choose|name: Text| #[trigger]
             field_made(l, aggs[n].formal(), name, f) && takes_name(
                 terms_of(outputs)[i],
+                c,
                 name,
                 open_id(*l.aggs->Some_0, c),
             );
@@ -1298,7 +1382,7 @@ proof fn lemma_is_map(
             reveal(written_call);
         }
         assert(says_term(terms_of(outputs)[i], sets[i].1));
-        if sets[i].1 is Open {
+        if !flags(c) && sets[i].1 is Open {
             assert(is_open(*l.aggs->Some_0, c));
             assert(orders_ok(t, cols, of));
             assert(!second(e, order_name(cols, c.args@[0])));

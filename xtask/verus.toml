@@ -400,6 +400,7 @@ opentide-lower = [
     "esql::stats_proof",
     "esql::stats_values",
     "esql::stats_whole",
+    "esql::inline_proof",
     "esql::steps",
     "esql::tagged_proof",
     "esql::united",
