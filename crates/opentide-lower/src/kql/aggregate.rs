@@ -8,15 +8,15 @@ use vstd::prelude::*;
 use super::Kql;
 use super::convert::{converted, whole_of};
 use super::scalar::{Expressed, Row};
-use super::tabular::asks::{Which, most_of};
+use super::tabular::asks::{Which, gives_type, most_of, plainly_made, rest_term};
 use super::tree::{Argument, Call, Expr, Says};
 use super::types::{Type, order_of};
 use crate::form::{
-    Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, Duration, From, Json, Limit,
-    Op, Order, Predicate, Term, Why, boolean, int,
+    Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, From, Json, Limit, Op, Order,
+    Predicate, Term, Why, boolean, int,
 };
 use crate::profile::Profile;
-use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
+use crate::words::{Dir, Method, Place, Truth};
 
 /// The aggregates found in the expressions of a `summarize`.
 #[verus_verify]
@@ -158,48 +158,23 @@ impl Kql<'_> {
                 };
                 (agg, read(&column), Type::Long)
             }
-            ("sum" | "min" | "max", Some(first)) => {
+            (
+                "sum" | "min" | "max" | "avg" | "stdev" | "stdevp" | "variance" | "variancep"
+                | "take_any",
+                Some(first),
+            ) => {
                 let what = match which {
                     "sum" => Which::Sum,
                     "min" => Which::Min,
-                    _ => Which::Max,
+                    "max" => Which::Max,
+                    "avg" => Which::Avg,
+                    "stdev" => Which::Stdev,
+                    "stdevp" => Which::StdevAll,
+                    "variance" => Which::Variance,
+                    "variancep" => Which::VarianceAll,
+                    _ => Which::Any,
                 };
                 made_of(self.s.followed(), what, &column, first, None, &[])
-            }
-            ("avg", first @ Some(_)) => {
-                let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
-                let agg = Aggregate::new(&column, Agg::Avg(term));
-                // The mean of nothing is NaN, which no constant writes.
-                let nothing = Boxed::new("the mean of no value", Why::Unsupported, vec![]);
-                let value = if matches!(ty, Type::Span | Type::Time) {
-                    // That of no time is null.
-                    read(&column)
-                } else {
-                    Term::choose(
-                        vec![(Predicate::present(read(&column)), read(&column))],
-                        Some(Term::boxed(nothing)),
-                    )
-                };
-                let ty = if ty.is_number() { Type::Real } else { ty };
-                (agg, value, ty)
-            }
-            ("stdev" | "stdevp" | "variance" | "variancep", first @ Some(_)) => {
-                let (term, _) = number(self, first).unwrap_or((zero(), Type::Long));
-                let over = if which.ends_with('p') {
-                    Over::Population
-                } else {
-                    Over::Sample
-                };
-                let agg = if which.starts_with("stdev") {
-                    Agg::Stdev(term, over, OfOne::Zero)
-                } else {
-                    Agg::Variance(term, over, OfOne::Zero)
-                };
-                (
-                    Aggregate::new(&column, agg),
-                    Term::call("coalesce", vec![read(&column), zero()]),
-                    Type::Real,
-                )
             }
             ("make_list" | "make_set", Some(first)) => {
                 let most = match args.get(1) {
@@ -219,10 +194,6 @@ impl Kql<'_> {
                 };
                 let of = self.s.followed();
                 made_of(of, what, &column, first, most, &found.order)
-            }
-            ("take_any", Some((term, ty))) => {
-                let agg = Agg::Any(not_empty(term, ty));
-                (Aggregate::new(&column, agg), never_null(&column, ty), ty)
             }
             ("percentile", first @ Some(_)) => {
                 let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
@@ -465,20 +436,24 @@ pub(super) fn made_of(
 ) -> (Aggregate, Term, Type) {
     let read = Term::field(column, None);
     match which {
-        Which::Sum => {
+        Which::Sum
+        | Which::Avg
+        | Which::Stdev
+        | Which::StdevAll
+        | Which::Variance
+        | Which::VarianceAll => {
             let (term, ty) = if ty.is_loose() {
                 (converted(profile, term, ty, Type::Real), Type::Real)
             } else {
                 (term, ty)
             };
-            let agg = Aggregate::new(column, Agg::Sum(term));
-            if ty == Type::Span {
-                // A sum of no timespan is no time at all, not null.
-                let none = Term::constant(Constant::Duration(Duration(0)));
-                return (agg, Term::call("coalesce", vec![read, none]), ty);
-            }
-            let ty = if ty == Type::Int { Type::Long } else { ty };
-            (agg.with("empty", int(0)), read, ty)
+            let agg = plainly_made(which, column, ty, Some(term), 0, false);
+            let read = rest_term(which, ty, column).unwrap_or(read);
+            (agg, read, gives_type(which, ty))
+        }
+        Which::Any => {
+            let agg = Aggregate::new(column, Agg::Any(not_empty(term, ty)));
+            (agg, never_null(column, ty), ty)
         }
         Which::Min => {
             let agg = Aggregate::new(column, Agg::Min(not_empty(term, ty)));

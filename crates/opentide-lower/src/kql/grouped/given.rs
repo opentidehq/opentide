@@ -4,24 +4,25 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
-use opentide_semantics::aggregate::{aggregated, summed, total};
+use opentide_semantics::aggregate::{aggregated, deviation, mean, summed, total, variance};
 use opentide_semantics::env::{Env, Fate, Site, Stop, Table as Tuples, is_order};
 use opentide_semantics::function::{different, extreme, present};
 use opentide_semantics::module as means_as;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Value, one};
+use opentide_semantics::words::{OfOne, Over};
 use vstd::prelude::*;
 
 use super::super::extended::item_value;
 use super::super::meaning::tables::grouped::{
-    aggregate, aggregate_type, aggregated_of, boxed_aggregate, estimated, first_type,
-    gives_several, in_some_order, is_aggregate, keeps, kept_rows, limit_of, limit_place, member,
-    most_values, of_each_row, of_group, of_outcomes, one_value, places, present_at, rows_at,
-    stop_of, test_place, tests_at, values_at,
+    aggregate, aggregate_type, aggregated_of, any_of_values, boxed_aggregate, estimated,
+    first_type, gives_several, in_some_order, is_aggregate, keeps, kept_rows, limit_of,
+    limit_place, member, most_values, none_of, of_each_row, of_group, of_outcomes, one_value,
+    or_zero, places, present_at, rows_at, stop_of, test_place, tests_at, values_at,
 };
 use super::super::meaning::tables::on_row;
 use super::super::meaning::tables::rows::{any_order, in_order_of};
-use super::super::meaning::{self, Asked, Tabled, constant, test, type_of, value};
+use super::super::meaning::{self, Asked, Tabled, constant, number_type, test, type_of, value};
 use super::super::staged::bare_rows;
 use super::super::tabular::asks::Which;
 use super::super::tree::{Argument, Call, Expr, Item, Says};
@@ -62,6 +63,7 @@ pub(super) proof fn lemma_by_name(c: Call, which: Which, tests: bool)
         forall|ty: Type| #[trigger] aggregate_type(c.name@, ty) == result_type(which, ty),
 {
     reveal(is_aggregate);
+    reveal(aggregate_type);
     reveal(which_of);
     reveal(one_value);
     reveal(boxed_aggregate);
@@ -88,6 +90,8 @@ pub(super) proof fn lemma_gives_one_column(e: Expr)
     letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
         "max" "maxif"];
+    letters!["avg" "avgif" "stdev" "stdevif" "stdevp" "variance" "varianceif" "variancep" "variancepif"
+        "take_anyif" "anyif"];
     letters!["arg_max" "arg_min" "argmax" "argmin" "percentiles" "take_any" "any"];
 }
 
@@ -100,11 +104,22 @@ spec fn at_most(of: Seq<Value>, most: nat) -> Seq<Value> {
     }
 }
 
+/// A spread of some values, of each of them or of a sample.
+spec fn spread_of(which: Which, values: Seq<Value>) -> Value {
+    if values.len() == 0 {
+        Value::Missing
+    } else if which is Stdev || which is StdevAll {
+        deviation(values, over_of(which), OfOne::Zero)
+    } else {
+        variance(values, over_of(which), OfOne::Zero)
+    }
+}
+
 /// What such an aggregate gives of some values that are not null, of the rows it reads.
 spec fn gives_of(
     q: Asked,
     which: Which,
-    text: bool,
+    ty: Type,
     many: nat,
     values: Seq<Value>,
     most: nat,
@@ -116,13 +131,30 @@ spec fn gives_of(
         Which::Near => estimated(q, Value::Int(different(values).len() as int))(Ok(v)),
         Which::List => v == Value::List(at_most(values, most)),
         Which::Set => v == Value::List(at_most(different(values), most)),
-        Which::Sum => v == total(values),
-        Which::Min => v == if text {
+        Which::Sum => v == if ty == Type::Span && values.len() == 0 {
+            Value::Duration(0)
+        } else {
+            total(values)
+        },
+        Which::Avg => if values.len() == 0 {
+            !number_type(ty) && v is Missing
+        } else {
+            v == mean(values)
+        },
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => v == or_zero(
+            spread_of(which, values),
+        ),
+        Which::Any => any_of_values(
+            values.filter(|v: Value| v != Value::Str(Seq::empty())),
+            values,
+            ty,
+        )(Ok(v)),
+        Which::Min => v == if ty == Type::Str {
             least_text(values.filter(|v: Value| v != Value::Str(Seq::empty())))
         } else {
             extreme(values, false)
         },
-        Which::Max => v == if text && values.len() == 0 {
+        Which::Max => v == if ty == Type::Str && values.len() == 0 {
             Value::Str(Seq::empty())
         } else {
             extreme(values, true)
@@ -159,7 +191,7 @@ proof fn lemma_one_value(
         gives_of(
             q,
             which,
-            ty == Type::Str,
+            ty,
             kept_rows(n, ps).len(),
             present_at(xs, kept_rows(n, ps)),
             most,
@@ -175,14 +207,34 @@ proof fn lemma_one_value(
     reveal(boxed_aggregate);
     letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
-        "max" "maxif" "avg" "avgif"];
+        "max" "maxif" "percentile"];
+    letters!["avg" "avgif" "stdev" "stdevif" "stdevp" "variance" "varianceif" "variancep" "variancepif"
+        "take_anyif" "anyif"];
 }
 
 // ------------------------------------------------------------------ what the module gives
+/// Whether a sum takes a value.
+spec fn is_summed(v: Value) -> bool {
+    v is Int || v is Real || v is Duration || v is Time
+}
+
+/// What a sum, a mean or a spread of values gives is one value, and no text.
+proof fn lemma_no_word(values: Seq<Value>, over: Over)
+    ensures
+        ({
+            let plain = |v: Value| !(v is List) && !(v is Str) && one(v) == v;
+            &&& plain(total(values))
+            &&& plain(mean(values))
+            &&& plain(deviation(values, over, OfOne::Zero))
+            &&& plain(variance(values, over, OfOne::Zero))
+        }),
+{
+}
+
 /// Values that a sum takes are what it sums.
 proof fn lemma_summed(of: Seq<Value>)
     requires
-        forall|i: int| 0 <= i < of.len() ==> ((#[trigger] of[i]) is Int || of[i] is Real),
+        forall|i: int| 0 <= i < of.len() ==> is_summed(#[trigger] of[i]),
     ensures
         summed(of) == of,
 {
@@ -258,32 +310,51 @@ proof fn lemma_exact(
     requires
         said(e) is Some,
         is_read(a, e, made),
-        every == got.map_values(|v: Value| read_as(said(e)->0.which, is_text(made), v)),
+        every == got.map_values(|v: Value| read_as(said(e)->0.which, made_ty(made), v)),
         !(said(e)->0.which is Rows),
-        said(e)->0.which is Sum ==> forall|i: int|
-            0 <= i < every.len() ==> ((#[trigger] every[i]) is Missing || every[i] is Int
-                || every[i] is Real),
+        adds(said(e)->0.which) ==> forall|i: int|
+            0 <= i < every.len() ==> ((#[trigger] every[i]) is Missing || is_summed(every[i])),
+        said(e)->0.which is Any ==> forall|i: int|
+            0 <= i < every.len() ==> one(#[trigger] every[i]) == every[i] && every[i] != Value::Str(
+                Seq::empty(),
+            ),
+        is_mean(said(e)->0.which, made_ty(made)) ==> got.len() > 0 && !(got[0] is Missing),
         exact == aggregated(q.env, a, every, present(every)),
         v == exact || (a.estimate is Some && exists|site: Site| #[trigger]
             (q.env.estimates)(site, exact) == v),
     ensures
-        gives_of(q, said(e)->0.which, is_text(made), got.len(), present(got), said(e)->0.most, v),
+        gives_of(
+            q,
+            said(e)->0.which,
+            made_ty(made),
+            got.len(),
+            present(got),
+            said(e)->0.most,
+            finished(said(e)->0.which, made_ty(made), v),
+        ),
+        is_ready(said(e)->0.which, made_ty(made), v),
 {
-    if said(e)->0.which is Min && is_text(made) {
+    if skips(said(e)->0.which, made_ty(made)) {
         lemma_passed(got);
     } else {
         assert(every =~= got);
     }
-    let which = said(e)->0.which;
+    let (which, ty) = (said(e)->0.which, made_ty(made));
     let read = present(every);
-    if which is Sum {
+    if adds(which) {
         lemma_some_stay(every, |v: Value| !(v is Missing));
-        assert forall|i: int| 0 <= i < read.len() implies (#[trigger] read[i]) is Int
-            || read[i] is Real by {
+        assert forall|i: int| 0 <= i < read.len() implies is_summed(
+            #[trigger] read[i],
+        ) by {
             assert(every.contains(read[i]));
         }
         lemma_summed(read);
-        if read.len() == 0 {
+        lemma_no_word(read, over_of(which));
+        if is_mean(which, ty) {
+            reveal(Seq::filter);
+            lemma_first_there(got);
+        }
+        if which is Sum && read.len() == 0 {
             assert(total(read) == Value::Int(0)) by {
                 assert(opentide_semantics::aggregate::sum(read) == (0int, 1int));
             }
@@ -302,6 +373,9 @@ proof fn lemma_exact(
             }
         }
     }
+    if which is Any {
+        lemma_any_there(got, every, ty, v);
+    }
     if which is Near {
         let f = Ok::<Value, Stop>(v);
         if v != exact {
@@ -311,17 +385,95 @@ proof fn lemma_exact(
     }
 }
 
+/// Any of the values that a module reads is one that KQL's may give.
+proof fn lemma_any_there(got: Seq<Value>, every: Seq<Value>, ty: Type, v: Value)
+    requires
+        every == got.map_values(|v: Value| read_as(Which::Any, ty, v)),
+        forall|i: int|
+            0 <= i < every.len() ==> one(#[trigger] every[i]) == every[i] && every[i] != Value::Str(
+                Seq::empty(),
+            ),
+        if present(every).len() == 0 {
+            v is Missing
+        } else {
+            present(every).contains(v)
+        },
+    ensures
+        one(v) == v,
+        any_of_values(
+            present(got).filter(|v: Value| v != Value::Str(Seq::empty())),
+            present(got),
+            ty,
+        )(Ok(finished(Which::Any, ty, v))),
+{
+    let full = |v: Value| v != Value::Str(Seq::empty());
+    let (values, read) = (present(got), present(every));
+    lemma_some_stay(every, |v: Value| !(v is Missing));
+    lemma_some_stay(values, full);
+    if ty == Type::Str {
+        lemma_passed(got);
+        assert(got.map_values(|v: Value| read_as(Which::Min, Type::Str, v)) =~= every);
+    } else {
+        assert(every =~= got);
+        assert forall|i: int| 0 <= i < values.len() implies full(#[trigger] values[i]) by {
+            assert(every.contains(values[i]));
+        }
+        lemma_all_stay(values, full);
+    }
+    assert(read == values.filter(full));
+    if read.len() > 0 {
+        assert(every.contains(v));
+    } else if values.len() > 0 {
+        if full(values[0]) {
+            lemma_one_stays(values, full, 0);
+        }
+        assert(values.contains(values[0]));
+    }
+}
+
+/// What stays of some is there where one of them stays.
+proof fn lemma_one_stays<T>(of: Seq<T>, stays: spec_fn(T) -> bool, i: int)
+    requires
+        0 <= i < of.len(),
+        stays(of[i]),
+    ensures
+        of.filter(stays).len() > 0,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if i < of.len() - 1 {
+        lemma_one_stays(of.drop_last(), stays, i);
+    }
+}
+
+/// Values the first of which is there are some.
+proof fn lemma_first_there(of: Seq<Value>)
+    requires
+        of.len() > 0,
+        !(of[0] is Missing),
+    ensures
+        present(of).len() > 0,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 1 {
+        lemma_first_there(of.drop_last());
+    } else {
+        assert(of.last() == of[0]);
+    }
+}
+
 /// The values that are there once the empty texts are null are those that are there and are not
 /// the empty text.
 proof fn lemma_passed(of: Seq<Value>)
     ensures
-        present(of.map_values(|v: Value| read_as(Which::Min, true, v))) == present(of).filter(
+        present(of.map_values(|v: Value| read_as(Which::Min, Type::Str, v))) == present(of).filter(
             |v: Value| v != Value::Str(Seq::empty()),
         ),
     decreases of.len(),
 {
     reveal(Seq::filter);
-    let f = |v: Value| read_as(Which::Min, true, v);
+    let f = |v: Value| read_as(Which::Min, Type::Str, v);
     let full = |v: Value| v != Value::Str(Seq::empty());
     if of.len() > 0 {
         let less = of.drop_last();
@@ -360,8 +512,8 @@ proof fn lemma_extreme_of(of: Seq<Value>, greatest: bool)
 /// The least or the greatest of texts is there.
 proof fn lemma_text_there(q: Asked, which: Which, many: nat, got: Seq<Value>, most: nat, v: Value)
     requires
-        which is Min || which is Max,
-        gives_of(q, which, true, many, present(got), most, v),
+        which is Min || which is Max || which is Any,
+        gives_of(q, which, Type::Str, many, present(got), most, v),
         forall|i: int| 0 <= i < got.len() ==> one(#[trigger] got[i]) == got[i],
     ensures
         !(one(v) is Missing),
@@ -370,14 +522,16 @@ proof fn lemma_text_there(q: Asked, which: Which, many: nat, got: Seq<Value>, mo
     let full = values.filter(|v: Value| v != Value::Str(Seq::empty()));
     lemma_some_stay(got, |v: Value| !(v is Missing));
     lemma_some_stay(values, |v: Value| v != Value::Str(Seq::empty()));
-    let of = if which is Min {
+    let of = if which is Min || (which is Any && full.len() > 0) {
         full
     } else {
         values
     };
     if of.len() > 0 {
-        lemma_extreme_of(of, which is Max);
-        assert(v == extreme(of, which is Max));
+        if !(which is Any) {
+            lemma_extreme_of(of, which is Max);
+            assert(v == extreme(of, which is Max));
+        }
         let k = choose|k: int| 0 <= k < of.len() && of[k] == v;
         assert(values.contains(v));
         let j = choose|j: int| 0 <= j < values.len() && values[j] == v;
@@ -582,17 +736,17 @@ proof fn lemma_gives_at(
     q: Asked,
     at: Asked,
     which: Which,
-    text: bool,
+    ty: Type,
     many: nat,
     values: Seq<Value>,
     most: nat,
     v: Value,
 )
     requires
-        gives_of(q, which, text, many, values, most, v),
+        gives_of(q, which, ty, many, values, most, v),
         q.env == at.env,
     ensures
-        gives_of(at, which, text, many, values, most, v),
+        gives_of(at, which, ty, many, values, most, v),
 {
 }
 
@@ -808,7 +962,7 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
         gives_of(
             q,
             said(e)->0.which,
-            reads_texts(q, t, e),
+            reads_ty(q, t, e),
             kept_rows(rows.len(), told_ps(q, t, e, rows)).len(),
             present_at(xs_of(q, t, e, rows), kept_rows(rows.len(), told_ps(q, t, e, rows))),
             said(e)->0.most,
@@ -837,8 +991,14 @@ proof fn lemma_one_gives(q: Asked, t: Tabled, e: Expr, c: Call, rows: Seq<Record
     lemma_limit(at, e, c);
     lemma_first_type(q, t, e, rows);
     let (many, values) = (kept_rows(n, told).len(), present_at(xs, kept_rows(n, told)));
-    lemma_gives_at(q, at, which, reads_texts(q, t, e), many, values, s.most, v);
+    lemma_gives_at(q, at, which, reads_ty(q, t, e), many, values, s.most, v);
     lemma_one_value(at, c.name@, which, tests, n, first_type(at, e), xs, told, s.most, v);
+}
+
+/// Whether it adds up what it takes, and what one gives is one.
+spec fn takes_read(which: Which, v: Value) -> bool {
+    &&& adds(which) ==> v is Missing || is_summed(v)
+    &&& which is Any ==> one(v) == v && v != Value::Str(Seq::empty())
 }
 
 /// What KQL gives of a group whose rows stand so, where the aggregate comes to that.
@@ -850,7 +1010,7 @@ proof fn lemma_aggregate_gives(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>, 
         gives_of(
             q,
             said(e)->0.which,
-            reads_texts(q, t, e),
+            reads_ty(q, t, e),
             kept_rows(rows.len(), told_ps(q, t, e, rows)).len(),
             present_at(xs_of(q, t, e, rows), kept_rows(rows.len(), told_ps(q, t, e, rows))),
             said(e)->0.most,
@@ -896,7 +1056,7 @@ pub(super) proof fn lemma_said_of(
     requires
         aggregate_name(it) is Some,
         is_read(a, item_value(it), made),
-        is_text(made) == reads_texts(q, t, item_value(it)),
+        made_ty(made) == reads_ty(q, t, item_value(it)),
         is_whole(made, item_value(it)),
         fits_type(
             said(item_value(it))->0.which,
@@ -914,11 +1074,13 @@ pub(super) proof fn lemma_said_of(
             reads_what(q, t, item_value(it)),
             v,
         ),
+        is_mean(said(item_value(it))->0.which, reads_ty(q, t, item_value(it))) ==> members.len() > 0
+            && tested(item_value(it)) is None,
     ensures
-        may_say(q, t, it, rows_at(bare_rows(rows), members), v),
-        reads_texts(q, t, item_value(it)) && (said(item_value(it))->0.which is Min || said(
-            item_value(it),
-        )->0.which is Max) ==> !(one(v) is Missing),
+        may_say(q, t, it, rows_at(bare_rows(rows), members), finish_of(q, t, item_value(it), v)),
+        reads_ty(q, t, item_value(it)) == Type::Str && gives_read(said(item_value(it))->0.which)
+            ==> !(one(finish_of(q, t, item_value(it), v)) is Missing),
+        is_ready(said(item_value(it))->0.which, reads_ty(q, t, item_value(it)), v),
 {
     let e = item_value(it);
     let few = rows_at(bare_rows(rows), members);
@@ -939,7 +1101,7 @@ pub(super) proof fn lemma_said_of(
     } else {
         lemma_reads_none(q, t, e, a, made, rows, members, v);
     }
-    assert(in_some_order(q, t, few, e)(Ok(v)));
+    assert(in_some_order(q, t, few, e)(Ok(finish_of(q, t, e, v))));
 }
 
 /// Where it reads a value of each row it is none that counts them.
@@ -1033,7 +1195,7 @@ proof fn lemma_reads_some(
     requires
         said(e) matches Some(s) && s.value is Some && !(s.which is Rows),
         is_read(a, e, made),
-        is_text(made) == reads_texts(q, t, e),
+        made_ty(made) == reads_ty(q, t, e),
         fits_type(said(e)->0.which, read_type(on_row(q, t, Seq::empty()), e)),
         any_order(t),
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
@@ -1046,11 +1208,13 @@ proof fn lemma_reads_some(
         }),
         v == exact || (a.estimate is Some && exists|site: Site| #[trigger]
             (q.env.estimates)(site, exact) == v),
+        is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> members.len() > 0 && tested(e) is None,
     ensures
-        in_some_order(q, t, rows_at(bare_rows(rows), members), e)(Ok(v)),
-        reads_texts(q, t, e) && (said(e)->0.which is Min || said(e)->0.which is Max) ==> !(one(
-            v,
+        in_some_order(q, t, rows_at(bare_rows(rows), members), e)(Ok(finish_of(q, t, e, v))),
+        reads_ty(q, t, e) == Type::Str && gives_read(said(e)->0.which) ==> !(one(
+            finish_of(q, t, e, v),
         ) is Missing),
+        is_ready(said(e)->0.which, reads_ty(q, t, e), v),
 {
     let few = rows_at(bare_rows(rows), members);
     let n = members.len();
@@ -1079,15 +1243,21 @@ proof fn lemma_reads_some(
     assert(places_kept == places(order.len()));
     let got = places_kept.map_values(|i: int| xs[i]->Ok_0);
     lemma_every(q, t, e, rows, members, order);
-    let (which, text) = (said(e)->0.which, reads_texts(q, t, e));
-    assert(got.map_values(|v: Value| read_as(which, text, v)) =~= every);
+    let (which, ty) = (said(e)->0.which, reads_ty(q, t, e));
+    assert(got.map_values(|v: Value| read_as(which, ty, v)) =~= every);
+    if is_mean(which, ty) {
+        lemma_all_stay(members, |i: int| true);
+        assert(read.len() == members.len());
+        assert(got[0] == xs[0]->Ok_0);
+    }
     assert(present_at(xs, places_kept) == present(got));
     lemma_exact(q, a, e, made, got, every, exact, v);
-    if text && (which is Min || which is Max) {
-        lemma_text_there(q, which, got.len(), got, said(e)->0.most, v);
+    let u = finish_of(q, t, e, v);
+    if ty == Type::Str && gives_read(which) {
+        lemma_text_there(q, which, got.len(), got, said(e)->0.most, u);
     }
-    lemma_aggregate_gives(q, t, e, turned, v);
-    let f = Ok::<Value, Stop>(v);
+    lemma_aggregate_gives(q, t, e, turned, u);
+    let f = Ok::<Value, Stop>(u);
     assert(value(of_group(q, t, in_order_of(few, all)), e)(f));
 }
 
@@ -1109,10 +1279,10 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
             &&& forall|i: int|
                 0 <= i < order.len() ==> #[trigger] every[i] == read_as(
                     said(e)->0.which,
-                    reads_texts(q, t, e),
+                    reads_ty(q, t, e),
                     xs_of(q, t, e, turned)[i]->Ok_0,
                 )
-            &&& forall|i: int| 0 <= i < order.len() ==> takes(said(e)->0.which, #[trigger] every[i])
+            &&& forall|i: int| 0 <= i < order.len() ==> takes_read(said(e)->0.which, #[trigger] every[i])
             &&& forall|i: int|
                 0 <= i < order.len() ==> one((#[trigger] xs_of(q, t, e, turned)[i])->Ok_0) == xs_of(
                     q,
@@ -1120,6 +1290,8 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
                     e,
                     turned,
                 )[i]->Ok_0
+            &&& is_mean(said(e)->0.which, reads_ty(q, t, e)) ==> forall|i: int|
+                0 <= i < order.len() ==> !((#[trigger] xs_of(q, t, e, turned)[i])->Ok_0 is Missing)
         }),
 {
     let few = rows_at(bare_rows(rows), members);
@@ -1135,9 +1307,9 @@ proof fn lemma_every(q: Asked, t: Tabled, e: Expr, rows: Tuples, members: Seq<in
     lemma_whole_order(n, stays, order);
     assert forall|i: int| 0 <= i < order.len() implies #[trigger] every[i] == read_as(
         said(e)->0.which,
-        reads_texts(q, t, e),
+        reads_ty(q, t, e),
         xs_of(q, t, e, turned)[i]->Ok_0,
-    ) && takes(said(e)->0.which, every[i]) && one(xs_of(q, t, e, turned)[i]->Ok_0) == xs_of(
+    ) && takes_read(said(e)->0.which, every[i]) && one(xs_of(q, t, e, turned)[i]->Ok_0) == xs_of(
         q,
         t,
         e,

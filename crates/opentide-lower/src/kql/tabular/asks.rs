@@ -8,22 +8,25 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::Via;
-use crate::form::{Agg, Aggregate, Constant, From, Json, Limit, Plan, Term, under};
+use crate::form::{Agg, Aggregate, Constant, Duration, From, Json, Limit, Plan, Term, under};
 use crate::kql::aggregate::made_of;
 use crate::kql::calls::unless_empty;
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
     Made, argument_at, collects, fits_type, is_base, is_most, limit_at, most_held, reads_from,
-    result_type, said, which_of,
+    rest_of, result_type, said, which_of,
 };
+#[cfg(verus_keep_ghost)]
+use crate::kql::tabular::after::{finishes, lemma_finishes_at};
+use crate::kql::tabular::after::{unless_nothing, unless_null};
 use crate::kql::tree::{Argument, Call, Expr, Of, Says, Stands};
 use crate::kql::types::Type;
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{by_whom, lemma_count};
+use crate::made::nodes::{by_whom, is_node, lemma_count};
 #[cfg(verus_keep_ghost)]
-use crate::made::put_in;
+use crate::made::{each_pair, put_in};
 use crate::profile::Profile;
-use crate::words::{Dir, Place};
+use crate::words::{Dir, OfOne, Over, Place};
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form as means_form;
@@ -49,6 +52,18 @@ pub(in crate::kql) enum Which {
     Min,
     /// The greatest.
     Max,
+    /// Their mean.
+    Avg,
+    /// Their standard deviation, as a sample.
+    Stdev,
+    /// The same, of all there are.
+    StdevAll,
+    /// Their variance, as a sample.
+    Variance,
+    /// The same, of all there are.
+    VarianceAll,
+    /// One that the engine picks.
+    Any,
 }
 
 /// What a call of such an aggregate asks.
@@ -106,6 +121,26 @@ fn which_is(name: &str) -> Option<(Which, bool)> {
         Some((Which::Max, false))
     } else if name == "maxif" {
         Some((Which::Max, true))
+    } else if name == "avg" {
+        Some((Which::Avg, false))
+    } else if name == "avgif" {
+        Some((Which::Avg, true))
+    } else if name == "stdev" {
+        Some((Which::Stdev, false))
+    } else if name == "stdevif" {
+        Some((Which::Stdev, true))
+    } else if name == "stdevp" {
+        Some((Which::StdevAll, false))
+    } else if name == "variance" {
+        Some((Which::Variance, false))
+    } else if name == "varianceif" {
+        Some((Which::Variance, true))
+    } else if name == "variancep" {
+        Some((Which::VarianceAll, false))
+    } else if name == "variancepif" {
+        Some((Which::VarianceAll, true))
+    } else if name == "anyif" || name == "take_anyif" {
+        Some((Which::Any, true))
     } else {
         None
     }
@@ -223,8 +258,8 @@ pub(in crate::kql) fn asks_of(of: &Expr) -> Option<Asks<'_>> {
     })
 }
 
-/// Whether a module's aggregate is what KQL's gives of values of this type, and says it with
-/// no more: a text, a sum of timespans and a value of no known type ask for more.
+/// Whether a module's aggregate gives what KQL's does of values of this type, with what
+/// [`after_of`] makes of it: a value of no known type asks for more.
 #[verus_spec(r =>
     ensures
         r == fits_type(which, ty),
@@ -232,8 +267,10 @@ pub(in crate::kql) fn asks_of(of: &Expr) -> Option<Asks<'_>> {
 pub(in crate::kql) fn suits(which: Which, ty: Type) -> bool {
     match which {
         Which::Rows | Which::Distinct | Which::Near => true,
-        Which::List | Which::Set => !ty.is_loose(),
-        Which::Sum => ty.is_number(),
+        Which::List | Which::Set | Which::Any => !ty.is_loose(),
+        Which::Sum => ty.is_number() || matches!(ty, Type::Span),
+        Which::Avg => ty.is_number() || matches!(ty, Type::Time | Type::Span),
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => ty.is_number(),
         Which::Min | Which::Max => {
             ty.is_number() || matches!(ty, Type::Time | Type::Span | Type::Str)
         }
@@ -256,7 +293,15 @@ pub(in crate::kql) fn gives_type(which: Which, ty: Type) -> Type {
                 ty
             }
         }
-        Which::Min | Which::Max => ty,
+        Which::Avg => {
+            if matches!(ty, Type::Time | Type::Span) {
+                ty
+            } else {
+                Type::Real
+            }
+        }
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => Type::Real,
+        Which::Min | Which::Max | Which::Any => ty,
     }
 }
 
@@ -300,12 +345,12 @@ pub(in crate::kql) fn off_by(percent: f64) -> Json {
     requires
         which is Rows == value is None,
     ensures
-        is_base(r.formal(), column@, which, text, value, most as nat),
+        is_base(r.formal(), column@, which, ty, value, most as nat),
 )]
 pub(in crate::kql) fn plainly_made(
     which: Which,
     column: &str,
-    text: bool,
+    ty: Type,
     value: Option<Term>,
     most: u32,
     stated: bool,
@@ -321,9 +366,37 @@ pub(in crate::kql) fn plainly_made(
         }
         Which::List => Aggregate::new(column, Agg::List(of)).with("max", limited(most, stated)),
         Which::Set => Aggregate::new(column, Agg::Set(of)).with("max", limited(most, stated)),
-        Which::Sum => Aggregate::new(column, Agg::Sum(of)).with("empty", 0_u32),
-        Which::Min => or_no_text(Aggregate::new(column, Agg::Min(of)), text),
-        Which::Max => or_no_text(Aggregate::new(column, Agg::Max(of)), text),
+        Which::Sum => {
+            let agg = Aggregate::new(column, Agg::Sum(of));
+            if matches!(ty, Type::Span) {
+                agg.with("empty", "nothing")
+            } else {
+                agg.with("empty", 0_u32)
+            }
+        }
+        Which::Avg => {
+            let agg = Aggregate::new(column, Agg::Avg(of));
+            if ty.is_number() {
+                agg.with("empty", "nothing")
+            } else {
+                agg
+            }
+        }
+        Which::Stdev => Aggregate::new(column, Agg::Stdev(of, Over::Sample, OfOne::Zero)),
+        Which::StdevAll => Aggregate::new(column, Agg::Stdev(of, Over::Population, OfOne::Zero)),
+        Which::Variance => Aggregate::new(column, Agg::Variance(of, Over::Sample, OfOne::Zero)),
+        Which::VarianceAll => {
+            Aggregate::new(column, Agg::Variance(of, Over::Population, OfOne::Zero))
+        }
+        Which::Any => Aggregate::new(column, Agg::Any(of)),
+        Which::Min => or_no_text(
+            Aggregate::new(column, Agg::Min(of)),
+            matches!(ty, Type::Str),
+        ),
+        Which::Max => or_no_text(
+            Aggregate::new(column, Agg::Max(of)),
+            matches!(ty, Type::Str),
+        ),
     }
 }
 
@@ -348,18 +421,71 @@ fn or_no_text(agg: Aggregate, text: bool) -> Aggregate {
     }
 }
 
-/// What an aggregate reads of its value: the least of texts passes over the empty ones.
+/// What an aggregate reads of its value: the least of texts and any of them pass over the
+/// empty ones.
 #[verus_spec(r =>
     ensures
         reads_from(which, Made { meets: None, value }, r),
 )]
 pub(in crate::kql) fn read_by(which: Which, value: Option<(Term, Type)>) -> Option<Term> {
     let (of, ty) = value?;
-    Some(if matches!(which, Which::Min) && matches!(ty, Type::Str) {
-        unless_empty(of)
-    } else {
-        of
-    })
+    Some(
+        if matches!(which, Which::Min | Which::Any) && matches!(ty, Type::Str) {
+            unless_empty(of)
+        } else {
+            of
+        },
+    )
+}
+
+/// What is made after the group of such an aggregate's column, where it says no more than that
+/// there was no value: no length of time at all is 0, a spread is 0, a text is empty, and a mean is
+/// NaN, which no constant writes.
+#[verus_spec(r =>
+    ensures
+        r is Some == rest_of(which, ty) is Some,
+        r matches Some(r) ==> finishes(r, column@, rest_of(which, ty)->0),
+)]
+pub(in crate::kql) fn rest_term(which: Which, ty: Type, column: &str) -> Option<Term> {
+    proof! {
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+    }
+    match which {
+        Which::Sum if matches!(ty, Type::Span) => {
+            let none = Constant::Duration(Duration(0));
+            Some(unless_nothing(column, Some(none)))
+        }
+        Which::Avg if ty.is_number() => Some(unless_nothing(column, None)),
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => {
+            Some(unless_null(column, Constant::Int(0)))
+        }
+        Which::Any if matches!(ty, Type::Str) => {
+            Some(unless_null(column, Constant::Text(String::new())))
+        }
+        _ => None,
+    }
+}
+
+/// The same, with where the query writes the aggregate.
+#[verus_spec(r =>
+    ensures
+        r is Some == rest_of(which, ty) is Some,
+        r matches Some(r) ==> finishes(r, column@, rest_of(which, ty)->0),
+)]
+pub(in crate::kql) fn after_of(
+    which: Which,
+    ty: Type,
+    column: &str,
+    (at, via): (ByteSpan, &[Via]),
+) -> Option<Term> {
+    let made = rest_term(which, ty, column)?;
+    proof_decl! { let ghost first = made; }
+    let r = made.at(at, via);
+    proof! {
+        lemma_finishes_at(r, first, column@, rest_of(which, ty)->0);
+    }
+    Some(r)
 }
 
 /// What a `summarize` has beside its aggregates, where one of them asks for more: a column that
@@ -415,18 +541,16 @@ impl More {
 /// The group with the columns that are made of it after, in their place.
 #[verus_spec(r =>
     ensures
-        set@.len() == 0 ==> r.formal() == plan.formal(),
+        if set@.len() == 0 {
+            r.formal() == plan.formal()
+        } else {
+            is_node(r.formal(), "map"@, seq![("input"@, plan.formal()), ("set"@, each_pair(set@))])
+        },
 )]
 pub(in crate::kql) fn completed(plan: Plan, set: Vec<(String, Term)>) -> Plan {
     if set.is_empty() {
         return plan;
     }
-    filled(plan, set)
-}
-
-// unproved(pending #5243)
-#[verus_verify(external_body)]
-fn filled(plan: Plan, set: Vec<(String, Term)>) -> Plan {
     plan.map(set)
 }
 

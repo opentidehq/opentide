@@ -40,6 +40,7 @@ use super::meaning::values::asks;
 use super::meaning::{self, Asked, Tabled, found, kept_as, own_function, test, type_of, value};
 use super::projected::lemma_apart;
 use super::scalar::Row;
+use super::sourced::lemma_map_read;
 use super::staged::{
     after_stage, all_fit, at_work, bare, carries, covers_stage, fits_row, gives, gives_so,
     reads_table, runs, sees, stands, walks_stage,
@@ -62,11 +63,16 @@ macro_rules! letters {
 }
 
 mod asked;
+mod ended;
 mod given;
 mod rows;
 mod told;
 
 pub(in crate::kql) use asked::*;
+use ended::*;
+pub(in crate::kql) use ended::{
+    Tail, ends_one, ends_so, lemma_ends_with, lemma_ends_without, rest_made,
+};
 use given::*;
 use told::*;
 
@@ -144,12 +150,30 @@ pub(in crate::kql) open spec fn argument_title(c: Call) -> Option<Text> {
     }
 }
 
+/// Whether an argument has a name of its own.
+pub(in crate::kql) open spec fn is_titled(c: Call) -> bool {
+    c.args@.len() > 0 && (c.args@[0] matches Argument::Of(e) && own_name(e) is Some)
+}
+
+/// What a call is named by what its first argument is: `any` of a column has that one's name.
+pub(in crate::kql) open spec fn name_with(c: Call, of: Text) -> Text {
+    if c.name@ == "take_anyif"@ {
+        if is_titled(c) {
+            of
+        } else {
+            "anyif_arg0"@
+        }
+    } else {
+        result_prefix(c.name@) + of
+    }
+}
+
 /// The column of a call of an aggregate that no name is given: `count_`, `sum_n`, `set_n` of
 /// `make_set(n)`.
 pub(in crate::kql) open spec fn called_name(e: Expr) -> Option<Text> {
     match e.says {
         Says::Call(c) => match (said(e), argument_title(c)) {
-            (Some(_), Some(of)) => Some(result_prefix(c.name@) + of),
+            (Some(_), Some(of)) => Some(name_with(c, of)),
             _ => None,
         },
         _ => None,
@@ -219,6 +243,13 @@ pub(in crate::kql) open spec fn covers_row(
     covers_keys(here, shape, keys) && covers_calls(here, shape, values_in(aggs))
 }
 
+/// Whether each group has a value for an aggregate that is the mean of numbers, by how it is asked:
+/// it has a key, so there is no group of no rows, and no test. That of none is NaN, which no module
+/// writes.
+pub(in crate::kql) open spec fn has_values(shape: Asked, keys: Seq<Item>, e: Expr) -> bool {
+    is_mean(said(e)->0.which, read_type(shape, e)) ==> keys.len() > 0 && tested(e) is None
+}
+
 /// Whether the proof covers a `summarize` over the rows of a table: over each that may come,
 /// and over some row at all, for a table may be empty and the walk is the same.
 pub(in crate::kql) open spec fn covers_groups(
@@ -234,6 +265,7 @@ pub(in crate::kql) open spec fn covers_groups(
             == all_names(keys, aggs)[i]
     &&& forall|i: int|
         0 <= i < aggs.len() && read_of(item_value(#[trigger] aggs[i])) is Some ==> any_order(t)
+    &&& forall|i: int| 0 <= i < aggs.len() ==> has_values(shape, keys, item_value(#[trigger] aggs[i]))
     &&& exists|row: Record|
         fits_row(q, t, row) && #[trigger] covers_row(on_row(q, t, row), shape, keys, aggs)
     &&& forall|rows: Seq<Record>, i: int|
@@ -289,6 +321,16 @@ proof fn lemma_called(t: Tabled, e: Expr)
 {
     if let Says::Call(c) = e.says {
         lemma_plain_name(t, c);
+        assert((argument_name(t.columns, c, 0) is Some) == is_titled(c)) by {
+            reveal_with_fuel(name_by, 3);
+            if c.args@.len() > 0 {
+                if let Argument::Of(a) = c.args@[0] {
+                    if own_name(a) is Some {
+                        lemma_own_name(t.columns, a);
+                    }
+                }
+            }
+        }
         assert(first_name(t, c) == argument_title(c)->0) by {
             reveal_with_fuel(name_by, 3);
             if c.args@.len() > 0 {
@@ -307,12 +349,16 @@ proof fn lemma_plain_name(t: Tabled, c: Call)
     requires
         which_of(c.name@) is Some,
     ensures
-        one_name(t, c) == result_prefix(c.name@) + first_name(t, c),
+        (argument_name(t.columns, c, 0) is Some) == is_titled(c) ==> one_name(t, c) == name_with(
+            c,
+            first_name(t, c),
+        ),
 {
     reveal(which_of);
     letters!["count" "countif" "dcount" "dcountif" "count_distinct" "count_distinctif" "make_list"
         "makelist" "make_list_if" "make_set" "makeset" "make_set_if" "sum" "sumif" "min" "minif"
-        "max" "maxif" "take_any" "take_anyif" "binary_all_and" "binary_all_or" "binary_all_xor"
+        "max" "maxif" "take_any" "take_anyif" "anyif" "avg" "avgif" "stdev" "stdevif" "stdevp"
+        "variance" "varianceif" "variancep" "variancepif" "binary_all_and" "binary_all_or" "binary_all_xor"
         "percentile" "covariance" "covariancep" "covarianceif" "covariancepif"];
 }
 
@@ -503,7 +549,21 @@ proof fn lemma_types_go_on(q: Asked, t: Tabled, s: Stage, n: nat)
             item_value(aggregates_of(s)[n - 1]),
         ),
 {
-    reveal(aggregate_types);
+    let it = aggregates_of(s)[n - 1];
+    assert(aggregate_types(q, t, s, n) == aggregate_types(q, t, s, (n - 1) as nat) + types_given(
+        q,
+        t,
+        keys_of(s),
+        item_value(it),
+    )) by {
+        reveal(types_given);
+        reveal(aggregate_types);
+        match it.gives {
+            Gives::Named(_, Some(e)) => assert(item_value(it) == e),
+            Gives::Unnamed(e) => assert(item_value(it) == e),
+            _ => {},
+        }
+    }
 }
 
 proof fn lemma_types_given(q: Asked, t: Tabled, keys: Seq<Item>, it: Item)
@@ -687,6 +747,10 @@ proof fn lemma_columns(q: Asked, t: Tabled, s: Stage)
     ensures
         summary_columns(q, t, s) == group_columns(q, t, keys_of(s), aggregates_of(s)),
 {
+    hide(tells_groups);
+    hide(group_columns);
+    hide(with_types);
+    hide(all_names);
     lemma_names(t, s);
     lemma_columns_are(q, t, s);
     lemma_types_paired(q, t, s);
@@ -696,11 +760,7 @@ proof fn lemma_columns(q: Asked, t: Tabled, s: Stage)
 proof fn lemma_types_paired(q: Asked, t: Tabled, s: Stage)
     requires
         s.is is Summarize,
-        forall|i: int| 0 <= i < keys_of(s).len() ==> key_name(#[trigger] keys_of(s)[i]) is Some,
-        forall|i: int|
-            0 <= i < aggregates_of(s).len() ==> aggregate_name(
-                #[trigger] aggregates_of(s)[i],
-            ) is Some,
+        tells_groups(keys_of(s), aggregates_of(s)),
     ensures
         with_types(
             all_names(keys_of(s), aggregates_of(s)),
@@ -741,6 +801,25 @@ proof fn lemma_shape_is(q: Asked, t: Tabled, s: Stage)
 {
 }
 
+/// The same of the stage's table, by the names and the columns that the meaning gives it.
+proof fn lemma_after_is(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Summarize,
+        keyed_plainly(s),
+    ensures
+        ({
+            let u = after_stage(q, t, s);
+            &&& u.columns == summary_columns(q, t, s)
+            &&& !u.open
+            &&& u.stored == Map::<Text, Text>::empty()
+            &&& u.given == t.given
+            &&& u.may == in_any_order(then(t.may, summaries(q, t, s, summary_names(t, s))))
+        }),
+{
+    lemma_step_is(q, t, s);
+    lemma_shape_is(q, t, s);
+}
+
 /// The rows that such a stage leaves, and its columns.
 proof fn lemma_after(q: Asked, t: Tabled, s: Stage)
     requires
@@ -757,10 +836,13 @@ proof fn lemma_after(q: Asked, t: Tabled, s: Stage)
             &&& u.may == in_any_order(then(t.may, summaries(q, t, s, names)))
         }),
 {
+    hide(tells_groups);
+    hide(group_columns);
+    hide(all_names);
+    hide(after_stage);
     lemma_names(t, s);
     lemma_columns(q, t, s);
-    lemma_step_is(q, t, s);
-    lemma_shape_is(q, t, s);
+    lemma_after_is(q, t, s);
 }
 
 /// What the stage makes has the columns of its shape.
@@ -883,25 +965,37 @@ pub(in crate::kql) open spec fn makes_groups(
     made: Seq<(Term, Type)>,
     calls: Seq<Made>,
     aggs: Seq<formal::Json>,
+    tail: Tail,
 ) -> bool {
     let (keys, items) = (keys_of(s), aggregates_of(s));
+    &&& ends_so(tail.set, tail.from, all_names(keys, items).skip(keys.len() as int), calls, items)
     &&& are_aggs(aggs, all_names(keys, items).skip(made.len() as int), values_in(items), calls)
     &&& columns_so(to.columns@, keys, items, made, calls)
-    &&& is_groups(from, to, by, aggs)
+    &&& is_groups(from, to, by, aggs, tail)
 }
 
-/// Whether a table is one row of each group of another.
+/// Whether a table is one row of each group of another, with the columns made after it.
 pub(in crate::kql) open spec fn is_groups(
     from: Table,
     to: Table,
     by: Seq<(String, Term)>,
     aggs: Seq<formal::Json>,
+    tail: Tail,
 ) -> bool {
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
     &&& to.split@.len() == 0
-    &&& is_node(to.plan.formal(), "group"@, group_members(from.plan.formal(), by, aggs))
+    &&& is_node(tail.group, "group"@, group_members(from.plan.formal(), by, aggs))
+    &&& if tail.set.len() == 0 {
+        to.plan.formal() == tail.group
+    } else {
+        is_node(
+            to.plan.formal(),
+            "map"@,
+            seq![("input"@, tail.group), ("set"@, each_pair(tail.set))],
+        )
+    }
 }
 
 /// What such a node is read as.
@@ -973,6 +1067,7 @@ proof fn lemma_groups_plan(
     aggs: Seq<formal::Json>,
     from: Table,
     to: Table,
+    tail: Tail,
 )
     requires
         s.is is Summarize,
@@ -984,44 +1079,162 @@ proof fn lemma_groups_plan(
         had_room(k, after),
         keys_so(by, keys_of(s), made),
         from.order@.len() == 0 && all_suit(calls, aggregates_of(s)),
-        makes_groups(from, to, s, by, made, calls, aggs),
+        makes_groups(from, to, s, by, made, calls, aggs, tail),
         gives(from.plan.formal(), k.s.named(), q, t),
     ensures
         gives(to.plan.formal(), k.s.named(), q, after_stage(q, t, s)),
 {
     reveal(gives);
-    let (j, r) = (from.plan.formal(), to.plan.formal());
+    let r = to.plan.formal();
     let u = after_stage(q, t, s);
+    let named = k.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, k.s.named()) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
         q,
         u,
         w,
         p,
         at,
     ) by {
-        lemma_groups_node(r, j, by, keys_of(s), aggregates_of(s), made, aggs, p);
-        if let means_as::Plan::Group { input, .. } = p {
-            assert(gives_so(q, t, w, *input, at.part(0)));
-            lemma_groups_here(
-                k,
-                row0,
-                mid,
-                row1,
-                rowb,
-                after,
-                row2,
+        lemma_groups_at(
+            k,
+            row0,
+            mid,
+            row1,
+            rowb,
+            after,
+            row2,
+            q,
+            t,
+            s,
+            by,
+            made,
+            calls,
+            aggs,
+            from,
+            to,
+            tail,
+            w,
+            p,
+            at,
+        );
+    }
+}
+
+/// The same of one reading of it, at one place.
+proof fn lemma_groups_at(
+    k: Kql,
+    row0: Row,
+    mid: Kql,
+    row1: Row,
+    rowb: Row,
+    after: Kql,
+    row2: Row,
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    by: Seq<(String, Term)>,
+    made: Seq<(Term, Type)>,
+    calls: Seq<Made>,
+    aggs: Seq<formal::Json>,
+    from: Table,
+    to: Table,
+    tail: Tail,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+)
+    requires
+        s.is is Summarize,
+        covers_groups(q, t, keys_of(s), aggregates_of(s)),
+        walks_terms(k, row0, mid, row1, values_in(keys_of(s)), made),
+        walks_calls(mid, rowb, after, row2, values_in(aggregates_of(s)), calls),
+        reads_table(k, row0, q, t),
+        same_table(row0, rowb),
+        had_room(k, after),
+        keys_so(by, keys_of(s), made),
+        from.order@.len() == 0 && all_suit(calls, aggregates_of(s)),
+        makes_groups(from, to, s, by, made, calls, aggs, tail),
+        gives(from.plan.formal(), k.s.named(), q, t),
+        says_plan(to.plan.formal(), p),
+        runs(q, w, k.s.named()),
+        bare(at),
+    ensures
+        gives_so(q, after_stage(q, t, s), w, p, at),
+{
+    reveal(gives);
+    let (j, g, r) = (from.plan.formal(), tail.group, to.plan.formal());
+    lemma_texts_known(k, row0, mid, row1, rowb, after, row2, q, t, s, made, calls, w);
+    lemma_picks_ends(q, t, s, tail, calls);
+    let under = if tail.set.len() == 0 {
+        (p, at)
+    } else {
+        lemma_map_read(r, g, tail.set, p);
+        (*p->Map_input, at.part(0))
+    };
+    lemma_groups_node(g, j, by, keys_of(s), aggregates_of(s), made, aggs, under.0);
+    if let means_as::Plan::Group { input, .. } = under.0 {
+        assert(gives_so(q, t, w, *input, under.1.part(0)));
+        lemma_groups_here(
+            k,
+            row0,
+            mid,
+            row1,
+            rowb,
+            after,
+            row2,
+            q,
+            t,
+            s,
+            made,
+            calls,
+            aggs,
+            w,
+            under.0,
+            under.1,
+            tail.from,
+        );
+    }
+    if tail.set.len() == 0 {
+        assert(tail.from =~= Seq::empty());
+        lemma_no_ends(q, t, s, w, p, at);
+    } else {
+        lemma_ends_here(q, t, s, w, tail.set, tail.from, calls, p, at);
+    }
+}
+
+/// The columns made after the group are those of the aggregates that ask for it, by the columns
+/// of the table alone.
+proof fn lemma_picks_ends(q: Asked, t: Tabled, s: Stage, tail: Tail, calls: Seq<Made>)
+    requires
+        calls.len() == aggregates_of(s).len(),
+        ends_so(
+            tail.set,
+            tail.from,
+            all_names(keys_of(s), aggregates_of(s)).skip(keys_of(s).len() as int),
+            calls,
+            aggregates_of(s),
+        ),
+        forall|k: int|
+            0 <= k < calls.len() ==> made_ty(#[trigger] calls[k]) == reads_ty(
                 q,
                 t,
-                s,
-                made,
-                calls,
-                aggs,
-                w,
-                p,
-                at,
-            );
-        }
+                item_value(aggregates_of(s)[k]),
+            ),
+    ensures
+        picks_ends(q, t, s, tail.from),
+{
+    let from = tail.from;
+    assert forall|j: int| 0 <= j < from.len() implies 0 <= #[trigger] from[j] < aggregates_of(
+        s,
+    ).len() && ends_any(q, t, s, from[j]) by {
+        assert(rest_made(calls[from[j]], aggregates_of(s)[from[j]]) is Some);
+    }
+    assert forall|k: int|
+        0 <= k < aggregates_of(s).len() && #[trigger] ends_any(q, t, s, k) implies from.contains(
+        k,
+    ) by {
+        assert(rest_made(calls[k], aggregates_of(s)[k]) is Some);
     }
 }
 
@@ -1134,6 +1347,7 @@ proof fn lemma_groups_carry(
     made: Seq<(Term, Type)>,
     calls: Seq<Made>,
     aggs: Seq<formal::Json>,
+    tail: Tail,
     to: Table,
     q: Asked,
     w: World,
@@ -1159,6 +1373,7 @@ proof fn lemma_groups_carry(
             made,
             calls,
             aggs,
+            tail,
         ),
         at_work(k, from, q, t),
         sees(q, w),
@@ -1205,6 +1420,7 @@ proof fn lemma_groups_carry(
                 aggs,
                 from,
                 to,
+                tail,
             );
         }
     }
@@ -1225,6 +1441,7 @@ pub(in crate::kql) proof fn lemma_groups(
     made: Seq<(Term, Type)>,
     calls: Seq<Made>,
     aggs: Seq<formal::Json>,
+    tail: Tail,
     to: Table,
 )
     requires
@@ -1247,6 +1464,7 @@ pub(in crate::kql) proof fn lemma_groups(
             made,
             calls,
             aggs,
+            tail,
         ),
     ensures
         walks_stage(k, from, after, to, s),
@@ -1278,6 +1496,7 @@ pub(in crate::kql) proof fn lemma_groups(
             made,
             calls,
             aggs,
+            tail,
             to,
             q,
             w,
@@ -1410,8 +1629,8 @@ proof fn lemma_n_is_one(q: Asked, t: Tabled, row: Record, e: Expr)
     assert(only(value(here, e), v));
 }
 
-/// `summarize m = max(n)` is covered, of a column of whole numbers, and so are `min`, `sum`,
-/// `dcount`, `count_distinct`, `make_list` and `make_set` of it, with a limit or without.
+/// `summarize m = max(n)` is covered, of a column of whole numbers, and so is each other aggregate
+/// of it that has no test, with a limit or without. The mean takes a key.
 proof fn check_a_value_is_covered(
     q: Asked,
     t: Tabled,
@@ -1429,6 +1648,7 @@ proof fn check_a_value_is_covered(
         it.gives matches Gives::Named(name, Some(value)) && name@ == "m"@ && value == e,
         tested(e) is None,
         read_of(e) == Some(x),
+        !(said(e)->0.which is Avg),
         x.says matches Says::Name(name) && name.text@ == "n"@ && name.stands is Nothing,
         t.columns == seq![("n"@, Type::Long)],
         t.stored == Map::<Text, Text>::empty(),
@@ -1482,7 +1702,7 @@ proof fn lemma_n_is_read(q: Asked, t: Tabled, row: Record, which: Which, x: Expr
     assert(meaning::plain(here, x) == meaning::read(here, "n"@, Type::Long));
     assert(covered(here, x));
     lemma_whole_is_one(v);
-    assert(gives_one(which, value(here, x), v));
+    assert(gives_one(which, Type::Long, value(here, x), v));
 }
 
 /// `make_set_if(x, p, 5)` asks for a set of `x` where `p` is true, of five values at most.

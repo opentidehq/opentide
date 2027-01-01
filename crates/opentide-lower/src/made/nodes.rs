@@ -1601,7 +1601,7 @@ proof fn lemma_agg_plain(j: formal::Json, a: means::Agg, word: Seq<char>)
 }
 
 /// A spread, of its two options.
-proof fn lemma_agg_spread(j: formal::Json, a: means::Agg, word: Seq<char>, over: Over, one: OfOne)
+pub proof fn lemma_agg_spread(j: formal::Json, a: means::Agg, word: Seq<char>, over: Over, one: OfOne)
     requires
         form::agg(j) == Some(a),
         get(j, "agg"@) == Some(formal::Json::Str(word)),

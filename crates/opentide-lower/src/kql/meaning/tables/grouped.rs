@@ -281,6 +281,15 @@ pub(in crate::kql) open spec fn estimated(q: Asked, exact: Value) -> Comes {
             (q.env.estimates)(site, exact) == f->Ok_0 && f is Ok
 }
 
+/// A spread, which is 0 where there is none.
+pub(in crate::kql) open spec fn or_zero(v: Value) -> Value {
+    if v is Missing {
+        Value::Int(0)
+    } else {
+        v
+    }
+}
+
 /// The values in order, for a percentile: "nearest rank".
 pub(in crate::kql) open spec fn in_order(values: Seq<Value>) -> Seq<Value> {
     sorted(values, |a: Value, b: Value| keys(key(a), key(b)))
@@ -336,6 +345,8 @@ pub(in crate::kql) open spec fn one_value(
             }
         }
     } else if name == "avg"@ || name == "avgif"@ {
+        // Known difference (#5624): a module rounds the exact mean once, and that of times and
+        // lengths of time to a nanosecond, where Kusto adds doubles and cuts to 100 nanoseconds.
         just(
             if values.len() > 0 {
                 mean(values)
@@ -373,10 +384,16 @@ pub(in crate::kql) open spec fn one_value(
         } else {
             Over::Sample
         };
-        // What a sample of one gives no page says.
-        either(
-            just(deviation(values, over, OfOne::Zero)),
-            just(deviation(values, over, OfOne::Missing)),
+        // Of none and of one it is 0, as measured. Known difference (#5624): a module rounds the
+        // root of the exact variance once, and gives 0 past the greatest double.
+        just(
+            or_zero(
+                if values.len() == 0 {
+                    Value::Missing
+                } else {
+                    deviation(values, over, OfOne::Zero)
+                },
+            ),
         )
     } else if name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
         == "variancepif"@ {
@@ -385,9 +402,16 @@ pub(in crate::kql) open spec fn one_value(
         } else {
             Over::Sample
         };
-        either(
-            just(variance(values, over, OfOne::Zero)),
-            just(variance(values, over, OfOne::Missing)),
+        // The same. Known difference (#5624): Kusto adds doubles, and rounds a variance to ten
+        // digits after the point.
+        just(
+            or_zero(
+                if values.len() == 0 {
+                    Value::Missing
+                } else {
+                    variance(values, over, OfOne::Zero)
+                },
+            ),
         )
     } else if name == "percentile"@ {
         match p {
@@ -1362,12 +1386,21 @@ pub(in crate::kql) open spec fn key_types(q: Asked, t: Tabled, s: Stage, n: nat)
 /// The type of an aggregate that gives one value, where its page says one.
 /// `ty` is that of its first argument: "`sum` … of `int`" is a `long`, the least and the greatest
 /// of a type are of that type.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn aggregate_type(name: Text, ty: Type) -> Type {
     if name == "count"@ || name == "countif"@ || name == "dcount"@ || name == "dcountif"@ || name
         == "count_distinct"@ || name == "count_distinctif"@ {
         Type::Long
-    } else if name == "avg"@ || name == "avgif"@ || name == "stdev"@ || name == "stdevif"@ || name
-        == "stdevp"@ || name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
+    } else if name == "avg"@ || name == "avgif"@ {
+        // The mean of times is a time, as measured.
+        if ty == Type::Time || ty == Type::Span {
+            ty
+        } else {
+            Type::Real
+        }
+    } else if name == "anyif"@ || name == "take_anyif"@ {
+        ty
+    } else if name == "stdev"@ || name == "stdevif"@ || name == "stdevp"@ || name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
         == "variancepif"@ {
         Type::Real
     } else if name == "make_list"@ || name == "makelist"@ || name == "make_list_if"@ || name

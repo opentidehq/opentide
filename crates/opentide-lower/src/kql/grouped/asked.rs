@@ -13,6 +13,7 @@ use opentide_semantics::module as means_as;
 use opentide_semantics::number::is_finite;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Record, Text, Value, one};
+use opentide_semantics::words::{OfOne, Over};
 use vstd::prelude::*;
 
 use super::super::Kql;
@@ -34,7 +35,7 @@ use super::told::is_good;
 use super::*;
 use crate::form::{Agg, Constant, Predicate, Term, Value as _};
 use crate::kql::calls::{no_empty, passes_over, without_empty};
-use crate::made::nodes::{aggregate_json, lemma_aggregate_says, says_aggregate};
+use crate::made::nodes::{aggregate_json, lemma_agg_spread, lemma_aggregate_says, says_aggregate};
 use crate::made::{dressed, put_in, says, says_term};
 use crate::told::exact::{comes_to, may_be};
 use crate::told::outcomes::{Comes, comes, worth_any};
@@ -87,6 +88,26 @@ pub(in crate::kql) open spec fn which_of(name: Text) -> Option<(Which, bool)> {
         Some((Which::Max, false))
     } else if name == "maxif"@ {
         Some((Which::Max, true))
+    } else if name == "avg"@ {
+        Some((Which::Avg, false))
+    } else if name == "avgif"@ {
+        Some((Which::Avg, true))
+    } else if name == "stdev"@ {
+        Some((Which::Stdev, false))
+    } else if name == "stdevif"@ {
+        Some((Which::Stdev, true))
+    } else if name == "stdevp"@ {
+        Some((Which::StdevAll, false))
+    } else if name == "variance"@ {
+        Some((Which::Variance, false))
+    } else if name == "varianceif"@ {
+        Some((Which::Variance, true))
+    } else if name == "variancep"@ {
+        Some((Which::VarianceAll, false))
+    } else if name == "variancepif"@ {
+        Some((Which::VarianceAll, true))
+    } else if name == "anyif"@ || name == "take_anyif"@ {
+        Some((Which::Any, true))
     } else {
         None
     }
@@ -218,8 +239,10 @@ pub(in crate::kql) open spec fn tested(e: Expr) -> Option<Expr> {
 pub(in crate::kql) open spec fn fits_type(which: Which, ty: Type) -> bool {
     match which {
         Which::Rows | Which::Distinct | Which::Near => true,
-        Which::List | Which::Set => !loose(ty),
-        Which::Sum => number_type(ty),
+        Which::List | Which::Set | Which::Any => !loose(ty),
+        Which::Sum => number_type(ty) || ty == Type::Span,
+        Which::Avg => number_type(ty) || ty == Type::Time || ty == Type::Span,
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => number_type(ty),
         Which::Min | Which::Max => number_type(ty) || ty == Type::Time || ty == Type::Span || ty
             == Type::Str,
     }
@@ -235,8 +258,101 @@ pub(in crate::kql) open spec fn result_type(which: Which, ty: Type) -> Type {
         } else {
             ty
         },
-        Which::Min | Which::Max => ty,
+        Which::Avg => if ty == Type::Time || ty == Type::Span {
+            ty
+        } else {
+            Type::Real
+        },
+        Which::Stdev | Which::StdevAll | Which::Variance | Which::VarianceAll => Type::Real,
+        Which::Min | Which::Max | Which::Any => ty,
     }
+}
+
+/// Whether it adds up what it reads.
+pub(in crate::kql) open spec fn adds(which: Which) -> bool {
+    which is Sum || which is Avg || which is Stdev || which is StdevAll || which is Variance
+        || which is VarianceAll
+}
+
+/// Whether it is a standard deviation or a variance.
+pub(in crate::kql) open spec fn spreads(which: Which) -> bool {
+    which is Stdev || which is StdevAll || which is Variance || which is VarianceAll
+}
+
+/// Whether it passes over the empty texts of a column of them.
+pub(in crate::kql) open spec fn skips(which: Which, ty: Type) -> bool {
+    (which is Min || which is Any) && ty == Type::Str
+}
+
+/// Whether it is the mean of numbers, which is no number where there are none.
+pub(in crate::kql) open spec fn is_mean(which: Which, ty: Type) -> bool {
+    which is Avg && number_type(ty)
+}
+
+/// What stands for an aggregate of no value, and what it is made of it after the group.
+pub(in crate::kql) ghost enum Rest {
+    /// Null is this value.
+    Null(Value),
+    /// The word is this value, or a box where the definition has none for it.
+    Word(Option<Value>),
+}
+
+impl Rest {
+    /// The value that is made of one.
+    pub(in crate::kql) open spec fn made(self, v: Value) -> Value {
+        match self {
+            Rest::Null(rest) => if v is Missing {
+                rest
+            } else {
+                v
+            },
+            Rest::Word(rest) => if v == Value::Str("nothing"@) && rest is Some {
+                rest->0
+            } else {
+                v
+            },
+        }
+    }
+
+    /// Whether that is said of this value.
+    pub(in crate::kql) open spec fn takes(self, v: Value) -> bool {
+        self matches Rest::Word(rest) ==> !(v is List) && (rest is None ==> v != Value::Str(
+            "nothing"@,
+        ))
+    }
+}
+
+/// What a module's aggregate gives of no value, where KQL's is another.
+pub(in crate::kql) open spec fn rest_of(which: Which, ty: Type) -> Option<Rest> {
+    if which is Sum && ty == Type::Span {
+        Some(Rest::Word(Some(Value::Duration(0))))
+    } else if is_mean(which, ty) {
+        Some(Rest::Word(None))
+    } else if spreads(which) {
+        Some(Rest::Null(Value::Int(0)))
+    } else if which is Any && ty == Type::Str {
+        Some(Rest::Null(Value::Str(Seq::empty())))
+    } else {
+        None
+    }
+}
+
+/// What is made after the group of what a module's aggregate gives.
+pub(in crate::kql) open spec fn finished(which: Which, ty: Type, v: Value) -> Value {
+    match rest_of(which, ty) {
+        Some(rest) => rest.made(v),
+        None => v,
+    }
+}
+
+/// Whether what it gives is one of the values that it reads.
+pub(in crate::kql) open spec fn gives_read(which: Which) -> bool {
+    which is Min || which is Max || which is Any
+}
+
+/// Whether what a module's aggregate gives is what the column made after it reads.
+pub(in crate::kql) open spec fn is_ready(which: Which, ty: Type, v: Value) -> bool {
+    rest_of(which, ty) matches Some(rest) ==> rest.takes(v) && one(v) == v
 }
 
 /// The type of an aggregate's value, by the columns alone; of one that has none it is not asked.
@@ -274,17 +390,20 @@ pub(in crate::kql) open spec fn settles_on(may: May, b: Truth) -> bool {
     forall|f: Fate<Truth>| #[trigger] may(f) ==> f == Ok::<Truth, Stop>(b)
 }
 
-/// Whether an aggregate takes a value as Kusto does: a `real` that is a number, and for a sum a
-/// number or null.
-pub(in crate::kql) open spec fn takes(which: Which, v: Value) -> bool {
+/// Whether an aggregate takes a value as Kusto does: a `real` that is a number, and one that adds
+/// them up a number, a time, a length of time or null. The mean of no number is NaN, which no
+/// module writes, so none of its numbers is null.
+pub(in crate::kql) open spec fn takes(which: Which, ty: Type, v: Value) -> bool {
     &&& v matches Value::Real(bits) ==> is_finite(bits)
-    &&& which is Sum ==> v is Missing || v is Int || v is Real
+    &&& adds(which) ==> v is Missing || v is Int || v is Real || v is Duration || v is Time
+    &&& is_mean(which, ty) ==> !(v is Missing)
+    &&& which is Any && ty != Type::Str ==> v != Value::Str(Seq::empty())
 }
 
 /// Whether a value is all that an expression may come to, and is no list of one.
-pub(in crate::kql) open spec fn gives_one(which: Which, may: Comes, v: Value) -> bool {
+pub(in crate::kql) open spec fn gives_one(which: Which, ty: Type, may: Comes, v: Value) -> bool {
     &&& one(v) == v
-    &&& takes(which, v)
+    &&& takes(which, ty, v)
     &&& forall|f: Fate<Value>| #[trigger] may(f) ==> f == Ok::<Value, Stop>(v)
 }
 
@@ -301,7 +420,7 @@ pub(in crate::kql) open spec fn covers_read(
     &&& type_of(here, x) == type_of(shape, x)
     &&& fits_type(which, type_of(shape, x))
     &&& which is Distinct || which is Near ==> !loose(type_of(shape, x))
-    &&& exists|v: Value| #[trigger] gives_one(which, value(here, x), v)
+    &&& exists|v: Value| #[trigger] gives_one(which, type_of(shape, x), value(here, x), v)
 }
 
 /// Whether the proof covers what an aggregate asks of a row: its value, and its test, where it
@@ -518,7 +637,13 @@ pub(super) open spec fn truth_at(q: Asked, t: Tabled, p: Expr, row: Record) -> T
 
 /// What a value comes to at a row, where that is one.
 pub(super) open spec fn value_at(q: Asked, t: Tabled, which: Which, x: Expr, row: Record) -> Value {
-    choose|v: Value| #[trigger] gives_one(which, value(on_row(q, t, row), x), v)
+    choose|v: Value| #[trigger]
+        gives_one(
+            which,
+            type_of(on_row(q, t, Seq::empty()), x),
+            value(on_row(q, t, row), x),
+            v,
+        )
 }
 
 /// The rows that an aggregate reads, where it has a test: those that it is true of.
@@ -531,14 +656,19 @@ pub(super) open spec fn reads_where(q: Asked, t: Tabled, e: Expr) -> Option<
     }
 }
 
-/// Whether an aggregate reads texts, by the columns alone.
-pub(super) open spec fn reads_texts(q: Asked, t: Tabled, e: Expr) -> bool {
-    read_type(on_row(q, t, Seq::empty()), e) == Type::Str
+/// The type of what an aggregate reads, by the columns alone.
+pub(super) open spec fn reads_ty(q: Asked, t: Tabled, e: Expr) -> Type {
+    read_type(on_row(q, t, Seq::empty()), e)
+}
+
+/// What is made after the group of what a module's aggregate gives for such an expression.
+pub(super) open spec fn finish_of(q: Asked, t: Tabled, e: Expr, v: Value) -> Value {
+    finished(said(e)->0.which, reads_ty(q, t, e), v)
 }
 
 /// A value as it reads it: the least of texts passes over the empty ones.
-pub(super) open spec fn read_as(which: Which, text: bool, v: Value) -> Value {
-    if which is Min && text {
+pub(super) open spec fn read_as(which: Which, ty: Type, v: Value) -> Value {
+    if skips(which, ty) {
         no_empty(v)
     } else {
         v
@@ -554,7 +684,7 @@ pub(super) open spec fn reads_what(q: Asked, t: Tabled, e: Expr) -> Option<
             |row: Record|
                 read_as(
                     said(e)->0.which,
-                    reads_texts(q, t, e),
+                    reads_ty(q, t, e),
                     value_at(q, t, said(e)->0.which, x, row),
                 ),
         ),
@@ -569,7 +699,7 @@ pub(super) open spec fn has_its_own(q: Asked, t: Tabled, e: Expr, row: Record) -
     )
     &&& read_of(e) matches Some(x) ==> {
         let v = value_at(q, t, said(e)->0.which, x, row);
-        gives_one(said(e)->0.which, value(on_row(q, t, row), x), v) && value(on_row(q, t, row), x)(
+        gives_one(said(e)->0.which, type_of(on_row(q, t, Seq::empty()), x), value(on_row(q, t, row), x), v) && value(on_row(q, t, row), x)(
             Ok::<Value, Stop>(v),
         )
     }
@@ -679,7 +809,7 @@ pub(super) proof fn lemma_value_given(
         ({
             let (which, of) = (said(e)->0.which, read_of(e)->0);
             let v = value_at(q, t, which, of, here.row);
-            gives_one(which, value(on_row(q, t, here.row), of), v) && value(
+            gives_one(which, type_of(on_row(q, t, Seq::empty()), of), value(on_row(q, t, here.row), of), v) && value(
                 on_row(q, t, here.row),
                 of,
             )(Ok::<Value, Stop>(v))
@@ -690,23 +820,23 @@ pub(super) proof fn lemma_value_given(
     let may = value(here_q, of);
     let v = value_at(q, t, which, of, here.row);
     assert(covers_read(here_q, on_row(q, t, Seq::empty()), which, of));
-    assert(gives_one(which, may, v));
+    assert(gives_one(which, type_of(on_row(q, t, Seq::empty()), of), may, v));
     assert(means_term(made.value->0, here_q, w, here, of));
     assert(worth_any(w, (made.value->0).0, here, may));
-    let text = reads_texts(q, t, e);
+    let ty = reads_ty(q, t, e);
     assert((made.value->0).1 == read_type(on_row(q, t, Seq::empty()), e));
     let from = choose|from: Term| #[trigger]
         reads_from(which, made, Some(from)) && says_term(from.formal(), x);
-    let more = if which is Min && text {
+    let more = if skips(which, ty) {
         without_empty(may)
     } else {
         may
     };
     assert(worth_any(w, from, here, more));
     assert(comes(w, x, here, more));
-    let u0 = read_as(which, text, v);
+    let u0 = read_as(which, ty, v);
     assert forall|f: Fate<Value>| #[trigger] more(f) implies f == Ok::<Value, Stop>(u0) by {
-        if which is Min && text {
+        if skips(which, ty) {
             let g = choose|g: Fate<Value>| #[trigger]
                 may(g) && f == match g {
                     Ok(v) => Ok::<Value, Stop>(no_empty(v)),
@@ -724,7 +854,7 @@ pub(super) proof fn lemma_value_given(
     }
     assert(alike(here, here));
     assert(more(term(w, x, here)));
-    if which is Min && text {
+    if skips(which, ty) {
         let f = term(w, x, here);
         let g = choose|g: Fate<Value>| #[trigger]
             may(g) && f == match g {
@@ -748,7 +878,22 @@ pub(in crate::kql) open spec fn agg_of(which: Which, value: Option<Term>) -> Agg
             Which::Sum => Agg::Sum(of),
             Which::Min => Agg::Min(of),
             Which::Max => Agg::Max(of),
+            Which::Avg => Agg::Avg(of),
+            Which::Stdev => Agg::Stdev(of, Over::Sample, OfOne::Zero),
+            Which::StdevAll => Agg::Stdev(of, Over::Population, OfOne::Zero),
+            Which::Variance => Agg::Variance(of, Over::Sample, OfOne::Zero),
+            Which::VarianceAll => Agg::Variance(of, Over::Population, OfOne::Zero),
+            Which::Any => Agg::Any(of),
         },
+    }
+}
+
+/// Over how many such a spread is.
+pub(in crate::kql) open spec fn over_of(which: Which) -> Over {
+    if which is StdevAll || which is VarianceAll {
+        Over::Population
+    } else {
+        Over::Sample
     }
 }
 
@@ -763,7 +908,7 @@ pub(in crate::kql) open spec fn is_base(
     j: formal::Json,
     column: Text,
     which: Which,
-    text: bool,
+    ty: Type,
     value: Option<Term>,
     most: nat,
 ) -> bool {
@@ -772,8 +917,22 @@ pub(in crate::kql) open spec fn is_base(
         Which::Near => exists|v: formal::Json| #[trigger] put_in(base, "estimate"@, v, j),
         Which::List | Which::Set => exists|v: formal::Json|
             is_most(v, most) && #[trigger] put_in(base, "max"@, v, j),
-        Which::Sum => put_in(base, "empty"@, formal::Json::Int(0), j),
-        Which::Min | Which::Max => if text {
+        Which::Sum => put_in(
+            base,
+            "empty"@,
+            if ty == Type::Span {
+                formal::Json::Str("nothing"@)
+            } else {
+                formal::Json::Int(0)
+            },
+            j,
+        ),
+        Which::Avg => if number_type(ty) {
+            put_in(base, "empty"@, formal::Json::Str("nothing"@), j)
+        } else {
+            j == base
+        },
+        Which::Min | Which::Max => if ty == Type::Str {
             put_in(base, "empty"@, formal::Json::Str(Seq::empty()), j)
         } else {
             j == base
@@ -782,16 +941,19 @@ pub(in crate::kql) open spec fn is_base(
     }
 }
 
-/// Whether what the walk made of its value is a text.
-pub(in crate::kql) open spec fn is_text(made: Made) -> bool {
-    made.value matches Some(of) && of.1 == Type::Str
+/// The type that the walk gave its value.
+pub(in crate::kql) open spec fn made_ty(made: Made) -> Type {
+    match made.value {
+        Some(of) => of.1,
+        None => Type::Unknown,
+    }
 }
 
 /// Whether a term is what one made so reads: its value, where it has one, and of the least of
 /// texts that value but for the empty text.
 pub(in crate::kql) open spec fn reads_from(which: Which, made: Made, from: Option<Term>) -> bool {
     match (made.value, from) {
-        (Some(of), Some(from)) => if which is Min && of.1 == Type::Str {
+        (Some(of), Some(from)) => if skips(which, of.1) {
             passes_over(from, of.0)
         } else {
             from == of.0
@@ -815,7 +977,7 @@ pub(in crate::kql) open spec fn is_first(
 ) -> bool {
     let s = said(e)->0;
     exists|from: Option<Term>| #[trigger]
-        reads_from(s.which, made, from) && is_base(j, column, s.which, is_text(made), from, s.most)
+        reads_from(s.which, made, from) && is_base(j, column, s.which, made_ty(made), from, s.most)
 }
 
 /// The same with its condition, where it has one, and with its place.
@@ -841,7 +1003,7 @@ pub(in crate::kql) proof fn lemma_is_agg(
 )
     requires
         reads_from(said(e)->0.which, made, from),
-        is_base(base, column, said(e)->0.which, is_text(made), from, said(e)->0.most),
+        is_base(base, column, said(e)->0.which, made_ty(made), from, said(e)->0.most),
         match made.meets {
             Some(p) => put_in(base, "where"@, p.formal(), bare),
             None => bare == base,
@@ -883,11 +1045,34 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
         Which::Sum => a.agg is Sum,
         Which::Min => a.agg is Min,
         Which::Max => a.agg is Max,
+        Which::Avg => a.agg is Avg,
+        Which::Any => a.agg is Any,
+        Which::Stdev | Which::StdevAll => a.agg == means_as::Agg::Stdev(
+            means_as::Choice::Set(over_of(s.which)),
+            means_as::Choice::Set(OfOne::Zero),
+        ),
+        Which::Variance | Which::VarianceAll => a.agg == means_as::Agg::Variance(
+            means_as::Choice::Set(over_of(s.which)),
+            means_as::Choice::Set(OfOne::Zero),
+        ),
     }
     &&& collects(s.which) ==> a.max == Some(means_as::Choice::Set(s.most)) && a.empty is None
-    &&& s.which is Sum ==> a.empty == Some(Value::Int(0))
+    &&& s.which is Sum ==> a.empty == Some(
+        if made_ty(made) == Type::Span {
+            Value::Str("nothing"@)
+        } else {
+            Value::Int(0)
+        },
+    )
+    &&& s.which is Avg ==> a.empty == Some(
+        if number_type(made_ty(made)) {
+            Value::Str("nothing"@)
+        } else {
+            Value::Missing
+        },
+    )
     &&& s.which is Min || s.which is Max ==> a.empty == Some(
-        if is_text(made) {
+        if made_ty(made) == Type::Str {
             Value::Str(Seq::empty())
         } else {
             Value::Missing
@@ -908,7 +1093,7 @@ pub(super) open spec fn is_read(a: means_as::Aggregate, e: Expr, made: Made) -> 
 /// What stands under the names of the aggregate alone.
 proof fn lemma_base_has(column: Text, agg: Agg)
     requires
-        agg.says().1.len() == 0,
+        agg.says().1.len() == 0 || agg is Stdev || agg is Variance,
     ensures
         ({
             let j = aggregate_json(column, agg);
@@ -925,9 +1110,13 @@ proof fn lemma_base_has(column: Text, agg: Agg)
             &&& get(j, "max"@) is None
             &&& get(j, "empty"@) is None
             &&& get(j, "estimate"@) is None
+            &&& agg matches Agg::Stdev(_, over, one) ==> get(j, "over"@) == Some(over.formal())
+                && get(j, "one"@) == Some(one.formal())
+            &&& agg matches Agg::Variance(_, over, one) ==> get(j, "over"@) == Some(over.formal())
+                && get(j, "one"@) == Some(one.formal())
         }),
 {
-    letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate"];
+    letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "over" "one"];
     let j = aggregate_json(column, agg);
     let head = seq![
         ("name"@, formal::Json::Str(column)),
@@ -936,13 +1125,17 @@ proof fn lemma_base_has(column: Text, agg: Agg)
     let all = match agg.reads() {
         Some(of) => head.push(("of"@, of.formal())),
         None => head,
-    };
+    } + agg.says().1;
     assert(j->Object_0 =~= all);
     crate::made::lemma_absent(all);
     crate::made::lemma_there(all, 0);
     crate::made::lemma_there(all, 1);
     if agg.reads() is Some {
         crate::made::lemma_there(all, 2);
+    }
+    if agg is Stdev || agg is Variance {
+        crate::made::lemma_there(all, 3);
+        crate::made::lemma_there(all, 4);
     }
 }
 
@@ -964,9 +1157,9 @@ pub(super) proof fn lemma_agg_read(
         is_read(a, e, made),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "max" "empty" "estimate" "at" "via"
-        "written"];
+        "written" "over" "one"];
     letters!["count" "distinct" "list" "set" "sum" "min" "max" "avg" "stdev" "variance"
-        "percentile" "first" "last" "any" "missing"];
+        "percentile" "first" "last" "any" "missing" "nothing"];
     let s = said(e)->0;
     lemma_aggregate_says(j, a);
     assert(Seq::<char>::empty() != "missing"@) by {
@@ -989,7 +1182,7 @@ pub(super) proof fn lemma_agg_read(
             base,
             column,
             s.which,
-            is_text(made),
+            made_ty(made),
             from,
             s.most,
         );
@@ -1011,6 +1204,15 @@ pub(super) proof fn lemma_agg_read(
         "elements"@,
     ));
     assert(get(j, "order"@) == get(bare, "order"@) && get(bare, "order"@) == get(base, "order"@));
+    assert(get(j, "over"@) == get(bare, "over"@) && get(bare, "over"@) == get(base, "over"@)
+        && get(base, "over"@) == get(first, "over"@));
+    assert(get(j, "one"@) == get(bare, "one"@) && get(bare, "one"@) == get(base, "one"@) && get(
+        base,
+        "one"@,
+    ) == get(first, "one"@));
+    if spreads(s.which) {
+        lemma_agg_spread(j, a.agg, agg.says().0, over_of(s.which), OfOne::Zero);
+    }
     assert(get(j, "max"@) == get(bare, "max"@) && get(bare, "max"@) == get(base, "max"@));
     assert(get(j, "empty"@) == get(bare, "empty"@) && get(bare, "empty"@) == get(base, "empty"@));
     assert(get(j, "estimate"@) == get(bare, "estimate"@) && get(bare, "estimate"@) == get(

@@ -6,7 +6,7 @@
 use vstd::prelude::*;
 
 use super::asks::{
-    Asks, More, Which, asks_of, completed, gives_type, plainly_made, read_by, suits,
+    Asks, More, Which, after_of, asks_of, completed, gives_type, plainly_made, read_by, suits,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -18,10 +18,11 @@ use crate::kql::extended::{item_value, values_in};
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::grouped::{
-    Made, aggregate_name, all_differ, all_names, all_suit, argument_title, columns_so,
-    group_members, is_agg, is_base, is_text, key_name, lemma_groups, lemma_is_agg,
-    lemma_one_more_call, made_type, makes_groups, names_first, names_nothing, own_name, reads_from,
-    said, suits_made, tells_groups, walks_calls, which_of,
+    Made, Tail, aggregate_name, all_differ, all_names, all_suit, argument_title, columns_so,
+    ends_one, ends_so, group_members, is_agg, is_base, key_name, lemma_ends_with,
+    lemma_ends_without, lemma_groups, lemma_is_agg, lemma_one_more_call, made_ty, made_type,
+    makes_groups, name_with, names_first, names_nothing, own_name, reads_from, rest_made, said,
+    suits_made, tells_groups, walks_calls, which_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::grouped::result_prefix;
@@ -148,11 +149,12 @@ fn title_of(call: &Call) -> Option<&str> {
 /// The column of a call of an aggregate that no name is given.
 #[verus_spec(r =>
     requires
-        which_of(name@) is Some,
+        which_of(call.name@) is Some,
     ensures
-        r@ == result_prefix(name@) + of@,
+        r@ == name_with(*call, of@),
 )]
-fn called(name: &str, of: &str) -> String {
+fn called(call: &Call, of: &str) -> String {
+    let name = call.name.as_str();
     proof! {
         reveal(which_of);
         reveal_strlit("count");
@@ -173,6 +175,17 @@ fn called(name: &str, of: &str) -> String {
         reveal_strlit("minif");
         reveal_strlit("max");
         reveal_strlit("maxif");
+        reveal_strlit("avg");
+        reveal_strlit("avgif");
+        reveal_strlit("stdev");
+        reveal_strlit("stdevif");
+        reveal_strlit("stdevp");
+        reveal_strlit("variance");
+        reveal_strlit("varianceif");
+        reveal_strlit("variancep");
+        reveal_strlit("variancepif");
+        reveal_strlit("anyif");
+        reveal_strlit("take_anyif");
         reveal_strlit("make_list_with_nulls");
         reveal_strlit("make_bag");
         reveal_strlit("make_bag_if");
@@ -184,6 +197,17 @@ fn called(name: &str, of: &str) -> String {
         reveal_strlit("set_");
         reveal_strlit("list_");
         reveal_strlit("_");
+    }
+    if name == "take_anyif" {
+        let titled = match call.args.first() {
+            Some(Argument::Of(first)) => name_of(first).is_some(),
+            _ => false,
+        };
+        return if titled {
+            of.to_owned()
+        } else {
+            "anyif_arg0".to_owned()
+        };
     }
     let mut out = String::new();
     if name == "make_set" || name == "makeset" || name == "make_set_if" {
@@ -216,7 +240,7 @@ fn aggregate_of(of: &Item) -> Option<(String, Asks<'_>)> {
         Gives::Unnamed(value) => {
             let asks = asks_of(value)?;
             let title = title_of(asks.call)?;
-            Some((called(&asks.call.name, title), asks))
+            Some((called(asks.call, title), asks))
         }
         _ => None,
     }
@@ -416,6 +440,7 @@ impl Kql<'_> {
         }
         let mut each_of: Vec<Aggregate> = Vec::new();
         let mut more = More::none();
+        proof_decl! { let ghost mut picked: Seq<int> = Seq::empty(); }
         let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -429,7 +454,7 @@ impl Kql<'_> {
                 calls.len() == n,
                 walks_calls(mid, rowb, *self, row, values_in(aggs@).take(n as int), calls),
                 columns@.len() == keys@.len() + n,
-                plain && (forall|j: int| 0 <= j < n ==> suits_made(#[trigger] calls[j], aggs@[j])) ==> more.is_none(),
+                plain && (forall|j: int| 0 <= j < n ==> suits_made(#[trigger] calls[j], aggs@[j])) ==> ends_so(more.set@, picked, every.skip(keys@.len() as int), calls, aggs@.take(n as int)),
                 forall|j: int| 0 <= j < n && plain && suits_made(#[trigger] calls[j], aggs@[j]) ==> is_agg(each_of@[j].formal(), every[keys@.len() + j], item_value(aggs@[j]), calls[j]),
                 forall|j: int| 0 <= j < keys@.len() ==> (#[trigger] columns@[j]).0@ == every[j] && columns@[j].1 == made[j].1,
                 forall|j: int| 0 <= j < n ==> (#[trigger] columns@[keys@.len() + j]).0@ == every[keys@.len() + j],
@@ -465,16 +490,22 @@ impl Kql<'_> {
                     Some((_, ty)) => *ty,
                     None => Type::Unknown,
                 };
-                proof_decl! { let ghost mut from: Option<Term> = None; }
+                proof_decl! {
+                    let ghost mut from: Option<Term> = None;
+                    let ghost (set0, picked0) = (more.set@, picked);
+                }
                 let gathers = matches!(asks.which, Which::List | Which::Set);
                 let (agg, ty) = if suits(asks.which, ty) && (table.order.is_empty() || !gathers) {
-                    let text = matches!(ty, Type::Str);
                     let of = read_by(asks.which, value);
                     proof_decl! { let ghost read = of; }
-                    let agg = plainly_made(asks.which, &name, text, of, asks.most, asks.stated);
+                    let agg = plainly_made(asks.which, &name, ty, of, asks.most, asks.stated);
                     proof! { from = read; }
                     if gathers {
                         more.lists.push(name.clone());
+                    }
+                    let place = (self.s.place(asks.call.at), self.s.via());
+                    if let Some(term) = after_of(asks.which, ty, &name, place) {
+                        more.set.push((name.clone(), term));
                     }
                     (agg, gives_type(asks.which, ty))
                 } else {
@@ -500,7 +531,7 @@ impl Kql<'_> {
                     assert(calls[n as int] == one);
                     if plain && suits_made(one, aggs@[n as int]) {
                         assert(reads_from(asks.which, one, from));
-                        assert(is_base(base, name@, asks.which, is_text(one), from, asks.said().most));
+                        assert(is_base(base, name@, asks.which, made_ty(one), from, asks.said().most));
                         assert(dressed(agg.formal(), dressed_of));
                         if let Some(p) = one.meets {
                             assert(put_in(base, "where"@, p.formal(), dressed_of));
@@ -514,6 +545,20 @@ impl Kql<'_> {
                             assert(calls[j] == sofar[j]);
                         }
                         assert(suits_made(calls[n as int], aggs@[n as int]));
+                        if plain {
+                            let others = every.skip(keys@.len() as int);
+                            assert(others[n as int] == name@);
+                            if rest_made(one, aggs@[n as int]) is Some {
+                                let last = more.set@.last();
+                                assert(more.set@ == set0.push(last));
+                                assert(ends_one(last, name@, one, aggs@[n as int]));
+                                picked = picked0.push(n as int);
+                                lemma_ends_with(set0, picked0, others, sofar, aggs@, n as int, one, last);
+                            } else {
+                                assert(more.set@ == set0);
+                                lemma_ends_without(set0, picked0, others, sofar, aggs@, n as int, one);
+                            }
+                        }
                     }
                 }
                 each_of.push(agg);
@@ -529,6 +574,7 @@ impl Kql<'_> {
         let plan = table
             .plan
             .group(Keys::by(by, MissingKey::Same), each_of, OnEmpty::Row);
+        proof_decl! { let ghost tail = Tail { set: set@, from: picked, group: plan.formal() }; }
         let plan = completed(plan, set);
         let mut r = Table::new(plan, columns, false);
         proof_decl! { let ghost bare = r; }
@@ -584,9 +630,10 @@ impl Kql<'_> {
                         |i: int| (every[i], if i < keys@.len() { made[i].1 } else { made_type(calls[i - keys@.len()], aggs@[i - keys@.len()]) }),
                     ));
                 }
-                assert(makes_groups(was, r, *s, given, made, calls, told));
+                assert(aggs@.take(n as int) =~= aggs@);
+                assert(makes_groups(was, r, *s, given, made, calls, told, tail));
             }
-            lemma_groups(*old(self), was, row0, mid, row1, rowb, *self, row, *s, given, made, calls, told, r);
+            lemma_groups(*old(self), was, row0, mid, row1, rowb, *self, row, *s, given, made, calls, told, tail, r);
         }
         r
     }

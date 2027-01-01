@@ -1788,6 +1788,56 @@ proof fn lemma_passes_over(w: World, r: Term, a: Term, at: Scope, may: Comes)
     lemma_comes_through(w, r, f, seq![a], at, all, more);
 }
 
+/// `coalesce` of a value and another is the value, or the other where it is null.
+proof fn lemma_or_else(w: World, r: Term, a: Term, b: Term, at: Scope, v: Value, u: Value)
+    requires
+        made_call(r, coalescing(false), seq![a, b]),
+        worth_any(w, a, at, just(v)),
+        worth_any(w, b, at, just(u)),
+    ensures
+        worth_any(
+            w,
+            r,
+            at,
+            just(
+                if v is Missing {
+                    u
+                } else {
+                    v
+                },
+            ),
+        ),
+{
+    let f = coalescing(false);
+    let all = seq![just(v), just(u)];
+    let more = just(
+        if v is Missing {
+            u
+        } else {
+            v
+        },
+    );
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(all, called(w.env, f, false))(out) implies more(out) by {
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(all, fates) && out == match in_order(fates) {
+                Ok(values) => called(w.env, f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        assert(all[0](fates[0]) && all[1](fates[1]));
+        lemma_two(fates);
+        let both = seq![v, u];
+        lemma_coalesced_value(w.env, both, false);
+        lemma_kept_step(both, false);
+        assert(both.drop_first() =~= seq![u]);
+        lemma_kept_step(seq![u], false);
+        assert(seq![u].drop_first() =~= Seq::<Value>::empty());
+        lemma_kept_of_none(false);
+    }
+    assert forall|i: int| 0 <= i < 2 implies worth_any(w, #[trigger] seq![a, b][i], at, all[i]) by {}
+    lemma_comes_through(w, r, f, seq![a, b], at, all, more);
+}
+
 /// A call of `coalesce`.
 proof fn lemma_made_coalesce(r: Term, args: Seq<Term>)
     requires
@@ -2395,6 +2445,30 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
     } else {
         of
     }
+}
+
+/// A value, or another where it is null.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, u: Value|
+            #![trigger worth_any(w, of, at, just(v)), worth_any(w, rest, at, just(u))]
+            worth_any(w, of, at, just(v)) && worth_any(w, rest, at, just(u)) ==> worth_any(w, r, at, just(if v is Missing { u } else { v })),
+)]
+pub(super) fn or_else(of: Term, rest: Term) -> Term {
+    proof_decl! { let ghost (a, b) = (of, rest); }
+    let args = vec![of, rest];
+    proof_decl! { let ghost given = args@; }
+    let r = Term::call("coalesce", args);
+    proof! {
+        assert(given =~= seq![a, b]);
+        lemma_made_coalesce(r, given);
+        assert forall|w: World, at: Scope, v: Value, u: Value|
+            #![trigger worth_any(w, a, at, just(v)), worth_any(w, b, at, just(u))]
+            worth_any(w, a, at, just(v)) && worth_any(w, b, at, just(u)) implies worth_any(w, r, at, just(if v is Missing { u } else { v })) by {
+            lemma_or_else(w, r, a, b, at, v, u);
+        }
+    }
+    r
 }
 
 /// A value, or none where it is the empty text, which `min` passes over.
