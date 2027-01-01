@@ -18,6 +18,8 @@ use super::found_told::{
     found_one, lemma_dataset, lemma_finds, lemma_found_more, lemma_one_found, taken_read,
 };
 #[cfg(verus_keep_ghost)]
+use super::join_told::joined_by;
+#[cfg(verus_keep_ghost)]
 use super::lookup_arms_told::{
     lemma_key_anycase, lemma_key_cidr, lemma_key_either, lemma_key_glob, lemma_key_text,
 };
@@ -45,7 +47,9 @@ use super::lookup_told::{
     parts_of, strict_pattern, truth,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::combine::{prefix_length, printed, read_as_texts};
+use super::meaning::combine::{
+    given_names, join_is_box, prefix_length, printed, read_as_texts,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, cell, is_box, on, second};
 use super::order::{carried_keys, has, numbered};
@@ -53,8 +57,10 @@ use super::order::{carried_keys, has, numbered};
 use super::order_told::{lemma_count_set, lemma_field_read, reads_column};
 use super::rows::named_once;
 #[cfg(verus_keep_ghost)]
+use super::union_told::{all_plain, given_by, is_ranked, with_carried};
+#[cfg(verus_keep_ghost)]
 use super::whole::{
-    finds, from_box, from_events, from_start, grows, lemma_less, read_branches, read_hunt,
+    finds, from_box, from_events, from_query, from_start, grows, lemma_less, read_branches, read_hunt,
     read_stage, read_within,
 };
 use super::{Keys, Known, Making, Refused};
@@ -80,7 +86,7 @@ use crate::words::{
     As, Case, Dir, Elements, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
 };
 use opentide_core::ByteSpan;
-use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
+use opentide_s1ql::hunt::{Branch, Given, How, Join, Keeps, Key, Lookup, Stage, Within};
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Does, Start};
 #[cfg(verus_keep_ghost)]
@@ -101,6 +107,7 @@ use vstd::prelude::*;
 const MOST_VALUES: u32 = 5_000;
 
 /// A query that a `join` takes the first match of.
+#[verus_verify]
 struct Ranked {
     plan: Plan,
     /// The order of its rows.
@@ -316,7 +323,16 @@ impl Making<'_, '_> {
     /// One query of a `join` or a `union`, giving its columns under the names they
     /// have after.
     // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            read_hunt(of.hunt),
+        ensures
+            grows(*final(self), *old(self)),
+            flows(r.formal(), names_of(*final(self)), hunting(*final(self)), new_table(true),
+                given_by(*of, false)),
+        decreases of, 5nat,
+    )]
     fn branch(&mut self, of: &Branch, at: ByteSpan) -> Plan {
         let (plan, known) = self.pipeline(&of.hunt, false);
         self.renamed(plan, &known, of, false, at)
@@ -325,7 +341,17 @@ impl Making<'_, '_> {
     /// A query that a `join` takes the first match of: the columns of its order are
     /// beside its own.
     // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            read_hunt(of.hunt),
+            all_plain(given_names(*of)),
+        ensures
+            grows(*final(self), *old(self)),
+            is_ranked(r.plan, r.order, r.names, names_of(*final(self)), hunting(*final(self)),
+                *of, true),
+        decreases of, 5nat,
+    )]
     fn ranked(&mut self, of: &Branch, at: ByteSpan) -> Ranked {
         let (plan, mut known) = self.pipeline(&of.hunt, false);
         let has_order = match &known.keys {
@@ -334,88 +360,65 @@ impl Making<'_, '_> {
         };
         let plan = self.renamed(plan, &known, of, has_order, at);
         known.keys = Keys::Columns(carried_keys(&known.keys));
-        let names = of.columns.iter().map(|given| given.name.clone()).collect();
+        let mut names = Vec::with_capacity(of.columns.len());
+        let mut i = 0;
+        while i < of.columns.len() {
+            names.push(of.columns[i].name.clone());
+            i += 1;
+        }
         Ranked {
             plan,
             order: self.order(&known, at),
-            names: has_order.then_some(names),
+            names: if has_order { Some(names) } else { None },
         }
     }
 
     /// The columns of a query under the names they have after, and those of its
-    /// order where it is asked for.
+    /// order where it is asked for. A time that is a number in the result is made the
+    /// number it is. Each column is set, also one that keeps its name: a table may hold
+    /// more columns than the query gives, and a list of one null is read as none.
     // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            neat(knows(*known)),
+            flows(plan.formal(), names_of(*self), hunting(*self), knows(*known),
+                from_query(of.hunt, false)),
+            ordered ==> all_plain(given_names(*of)),
+        ensures
+            !ordered ==> flows(r.formal(), names_of(*self), hunting(*self), new_table(true),
+                given_by(*of, false)),
+            ordered ==> flows(r.formal(), names_of(*self), hunting(*self),
+                with_carried(knows(*known)), given_by(*of, true)),
+    )]
     fn renamed(
         &self,
-        mut plan: Plan,
+        plan: Plan,
         known: &Known,
         of: &Branch,
         ordered: bool,
         at: ByteSpan,
     ) -> Plan {
-        // A query of events gives only the columns that are asked of it.
-        if !known.fresh {
-            let mut set = Vec::new();
-            let mut keep = Vec::new();
-            for given in &of.columns {
-                if has(&known.defined, &given.from) && given.from == given.name {
-                    keep.push(given.name.clone());
-                } else {
-                    let read = known.column(&given.from);
-                    let read = self.term_at(Term::field(&read, None), at);
-                    set.push((given.name.clone(), read));
-                }
-            }
-            if ordered {
-                self.carried(known, &mut set, &mut keep, at);
-            }
-            plan = plan
-                .project(set, keep)
-                .at(self.session.place(at), self.session.via());
-            return self.times(plan, of, false, at);
-        }
-        let plan = self.times(plan, of, true, at);
-        let mut set = Vec::new();
-        let mut keep = Vec::new();
-        for given in &of.columns {
-            if given.from == given.name {
-                keep.push(given.name.clone());
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut keep: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < of.columns.len() {
+            let given = &of.columns[i];
+            let column = known.column(&given.from);
+            let read = self.term_at(Term::field(&column, None), at);
+            let read = if given.counted {
+                self.lower(&[]).computed(Some(Kind::Time), read, at)
             } else {
-                let read = self.term_at(Term::field(&given.from, None), at);
-                set.push((given.name.clone(), read));
-            }
+                read
+            };
+            set.push((given.name.clone(), read));
+            i += 1;
         }
         if ordered {
             self.carried(known, &mut set, &mut keep, at);
         }
-        if set.is_empty() && !ordered {
-            return plan;
-        }
         plan.project(set, keep)
             .at(self.session.place(at), self.session.via())
-    }
-
-    /// Makes those times of a query that are a number in the result the numbers
-    /// they are, under the names they have before or after it is renamed.
-    // unproved(pending #5731): a hunt's stages come next
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn times(&self, plan: Plan, of: &Branch, before: bool, at: ByteSpan) -> Plan {
-        let mut set = Vec::new();
-        for given in &of.columns {
-            if given.counted {
-                let name = if before { &given.from } else { &given.name };
-                let read = self.term_at(Term::field(name, None), at);
-                set.push((
-                    name.clone(),
-                    self.lower(&[]).computed(Some(Kind::Time), read, at),
-                ));
-            }
-        }
-        if set.is_empty() {
-            return plan;
-        }
-        plan.map(set).at(self.session.place(at), self.session.via())
     }
 
     /// `union (…), (…)`: the rows of every query.
@@ -472,19 +475,15 @@ impl Making<'_, '_> {
     )]
     pub(super) fn join(&mut self, source: Plan, known: &mut Known, of: &Join) -> Plan {
         let at = of.at;
-        if of.queries.len() < 2 || of.on.len() != of.queries.len() {
+        if of.queries.len() < 2 || of.on.len() != of.queries.len() || !keyed(of) {
             return self.boxed_stage(source, known, "join", Why::Unsupported, at);
         }
-        let kind = match of.keeps {
-            Keeps::None => JoinKind::Inner,
-            Keeps::Left => JoinKind::Left,
-            Keeps::Both => JoinKind::Full,
-        };
         let mut left = self.branch(&of.queries[0], at);
-        let mut rights = Vec::with_capacity(of.queries.len());
+        // The queries come before the names that putting them together gives.
+        let mut rights: Vec<Ranked> = Vec::with_capacity(of.queries.len());
         let mut i = 1;
         while i < of.queries.len() {
-            rights.push(if of.every {
+            let right = if of.every {
                 Ranked {
                     plan: self.branch(&of.queries[i], at),
                     order: Order::default(),
@@ -492,32 +491,47 @@ impl Making<'_, '_> {
                 }
             } else {
                 self.ranked(&of.queries[i], at)
-            });
+            };
+            rights.push(right);
             i += 1;
         }
-        for (i, right) in rights.into_iter().enumerate() {
-            left = self.pair(left, right, &of.on[0], &of.on[i + 1], kind, of.every, at);
+        let mut i = 1;
+        while i < of.queries.len() {
+            let right = rights.remove(0);
+            left = self.pair(left, right, of, i);
+            i += 1;
         }
         known.new_table();
         known.capped = true;
         left
     }
 
-    /// Two queries joined on their keys. Without `sql` a row takes the first
-    /// that matches it.
+    /// The rows so far joined with the query at `i` on their keys. Without `sql` a row
+    /// takes the first that matches it.
     // unproved(pending #5731): a hunt's stages come next
-    #[expect(clippy::too_many_arguments, reason = "the parts of one join")]
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn pair(
-        &mut self,
-        left: Plan,
-        right: Ranked,
-        left_keys: &[String],
-        right_keys: &[String],
-        kind: JoinKind,
-        every: bool,
-        at: ByteSpan,
-    ) -> Plan {
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            1 <= i < of.queries@.len(),
+            !join_is_box(*of),
+            flows(left.formal(), names_of(*old(self)), hunting(*old(self)), new_table(true),
+                joined_by(*of, i as int)),
+            is_ranked(right.plan, right.order, right.names, names_of(*old(self)),
+                hunting(*old(self)), of.queries@[i as int], !of.every),
+        ensures
+            grows(*final(self), *old(self)),
+            flows(r.formal(), names_of(*final(self)), hunting(*final(self)), new_table(true),
+                joined_by(*of, i + 1)),
+    )]
+    fn pair(&mut self, left: Plan, right: Ranked, of: &Join, i: usize) -> Plan {
+        let at = of.at;
+        let every = of.every;
+        let (left_keys, right_keys) = (&of.on[0], &of.on[i]);
+        let kind = match of.keeps {
+            Keeps::None => JoinKind::Inner,
+            Keeps::Left => JoinKind::Left,
+            Keeps::Both => JoinKind::Full,
+        };
         // An outer join that takes one match still keeps each row of the right
         // that matches none.
         let outer = matches!(kind, JoinKind::Full) && !every;
@@ -1565,6 +1579,61 @@ fn add(columns: &mut Vec<String>, name: &str) {
             assert(columns@.drop_last() =~= old(columns)@);
         }
     }
+}
+
+/// Whether each query of a `join` gives its keys, as many as the first has, and has a name for
+/// every column. The reader of a hunt makes no other.
+// unproved(pending #5731): a hunt's stages come next
+#[verus_verify(external_body)] // TEMP
+#[verus_spec(r =>
+    requires
+        of.queries@.len() >= 2,
+        of.on@.len() == of.queries@.len(),
+    ensures
+        r == !join_is_box(*of),
+)]
+fn keyed(of: &Join) -> bool {
+    let mut i = 0;
+    while i < of.on.len() {
+        let (keys, columns) = (&of.on[i], &of.queries[i].columns);
+        if keys.len() != of.on[0].len() {
+            return false;
+        }
+        let mut k = 0;
+        while k < keys.len() {
+            if !gives(columns, &keys[k]) {
+                return false;
+            }
+            k += 1;
+        }
+        let mut j = 0;
+        while j < columns.len() {
+            if columns[j].name.is_empty() || columns[j].name.as_str().get_char(0) == '$' {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether one of the columns has the name.
+// unproved(pending #5731): a hunt's stages come next
+#[verus_verify(external_body)] // TEMP
+#[verus_spec(r =>
+    ensures
+        r == exists|j: int| 0 <= j < columns@.len() && (#[trigger] columns@[j]).name@ == name@,
+)]
+fn gives(columns: &[Given], name: &str) -> bool {
+    let mut j = 0;
+    while j < columns.len() {
+        if columns[j].name.as_str() == name {
+            return true;
+        }
+        j += 1;
+    }
+    false
 }
 
 /// The name of the plan a `ref` reads.
