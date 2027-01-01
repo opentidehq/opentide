@@ -15,7 +15,6 @@ mod calls;
 mod combine;
 mod context;
 mod read;
-#[cfg(verus_keep_ghost)]
 #[doc(hidden)]
 pub mod seen_to;
 #[cfg(test)]
