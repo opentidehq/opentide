@@ -863,9 +863,11 @@ pub(super) proof fn lemma_unnested_rows(
     j: formal::Json,
     p: means::Plan,
     at: Scope,
+    s: Scope,
 ) -> (source: (means::Plan, Scope))
     requires
         q.env == w.env,
+        within(at, s),
         one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
         laid(l),
         l.of == start(root),
@@ -874,12 +876,13 @@ pub(super) proof fn lemma_unnested_rows(
         says_plan(j, p),
     ensures
         says_plan(from, source.0),
+        within(source.1, s),
         match table(w, source.0, source.1) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
             Ok(events) => {
                 let n = l.reads.len() as int;
                 &&& table(w, p, at) == Ok::<Table, Stop>(
-                    each_of(events, event_of(w, at, l, depths, n, many(l, n))),
+                    each_of(events, event_of(w, s, l, depths, n, many(l, n))),
                 )
                 &&& forall|i: int|
                     0 <= i < events.len() && event_shaped(l, events[i].row) && has_no_element(
@@ -890,7 +893,7 @@ pub(super) proof fn lemma_unnested_rows(
                         root,
                         came,
                         #[trigger] events[i],
-                        event_of(w, at, l, depths, n, many(l, n))(events[i]),
+                        event_of(w, s, l, depths, n, many(l, n))(events[i]),
                     )
             },
         },
@@ -899,9 +902,9 @@ pub(super) proof fn lemma_unnested_rows(
     if n > 0 {
         assert(level_as(depths[n - 1], l.of, l.reads[n - 1], l.lists[n - 1]));
     }
-    let source = lemma_chain(q, w, l, depths, from, j, p, at, at, n, many(l, n));
+    let source = lemma_chain(q, w, l, depths, from, j, p, at, s, n, many(l, n));
     if let Ok(events) = table(w, source.0, source.1) {
-        lemma_rows_each(w, at, l, depths, events, n, many(l, n));
+        lemma_rows_each(w, s, l, depths, events, n, many(l, n));
         assert forall|i: int|
             0 <= i < events.len() && event_shaped(l, events[i].row) && has_no_element(
                 events[i].row,
@@ -911,13 +914,13 @@ pub(super) proof fn lemma_unnested_rows(
             root,
             came,
             #[trigger] events[i],
-            event_of(w, at, l, depths, n, many(l, n))(events[i]),
+            event_of(w, s, l, depths, n, many(l, n))(events[i]),
         ) by {
             let e = events[i];
             lemma_event_rows(q, l, e, n, many(l, n));
-            lemma_rows_alike(q, w, at, l, depths, seq![e], n, many(l, n));
+            lemma_rows_alike(q, w, s, l, depths, seq![e], n, many(l, n));
             let bare_rows = rows_at(q, l, seq![e], n, many(l, n));
-            let rows = full_rows(w, at, l, depths, seq![e], n, many(l, n));
+            let rows = full_rows(w, s, l, depths, seq![e], n, many(l, n));
             assert forall|m: int| 0 <= m < rows.len() implies row_of_copy(
                 q,
                 l,

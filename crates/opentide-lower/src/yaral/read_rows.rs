@@ -6,8 +6,9 @@
 //! copies of the events that the meaning makes, of which the filters hold, each as often, with
 //! the value of each placeholder in its column; and with the events of a variable of the
 //! meaning they are the ways to give it a row ([`lemma_options`], `stages::events::options`).
-//! That a filter's test is what its line says of the copy is a premise: `yaral::expr` proves
-//! it of a test on a row that `fits`.
+//! That a filter's test is what its line says of the copy is a premise, of the rows that the
+//! input makes ([`made_for`]) and no other: `yaral::expr` proves it of a test on a row that
+//! `fits`.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::algebra::seqs::lemma_filter_permuted;
@@ -69,6 +70,8 @@ use crate::form::Value as _;
 use crate::form::{Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
 use crate::told::{kept, tells, true_when, worth};
 
@@ -136,6 +139,9 @@ pub(super) ghost struct Reads {
     pub q: Asked,
     pub input: Input,
     pub came: From,
+    /// What the module is evaluated in, and what each of its places can read besides a row.
+    pub world: World,
+    pub at: Scope,
     /// The rows of the source.
     pub events: Table,
     /// The columns of the placeholders.
@@ -144,9 +150,29 @@ pub(super) ghost struct Reads {
     pub values: spec_fn(Bound) -> Seq<Value>,
 }
 
-/// Whether a row is that of an event and copy, before a placeholder is set.
+/// The rows that the columns and lists of an input make of one event, one for each copy that its
+/// layout has.
+pub(super) open spec fn made_of(r: Reads, e: Tuple) -> Table {
+    let l = layout_of(r.input);
+    let n = l.reads.len() as int;
+    event_of(r.world, r.at, l, r.input.depths@, n, many(l, n))(e)
+}
+
+/// Whether a row is the one that an input makes of an event for a copy. That fixes each of its
+/// columns, also one of a path with a key or a place (`additional.fields["k"]`): it holds what
+/// its term is worth on the row of the levels below it.
+pub(super) open spec fn made_for(r: Reads, t: Tuple, e: Tuple, c: Copy) -> bool {
+    exists|i: int|
+        0 <= i < made_of(r, e).len() && #[trigger] made_of(r, e)[i] == t && copies_by(
+            layout_of(r.input),
+            e.row,
+        )[i] == c
+}
+
+/// Whether a row is that of an event and copy, before a placeholder is set: the one that the
+/// input makes for them, with the values of the copy.
 pub(super) open spec fn bare_row(r: Reads, t: Tuple, b: Bound) -> bool {
-    b.row < r.events.len() && row_of_copy(
+    b.row < r.events.len() && made_for(r, t, r.events[b.row as int], b.copy) && row_of_copy(
         r.q,
         layout_of(r.input),
         own_root(r.input.source),
@@ -191,25 +217,23 @@ pub(super) open spec fn bound_holds(n: int, hold: spec_fn(int, Bound) -> bool) -
 
 /// Whether the terms of the placeholders are worth what they hold, on each row of each event
 /// and copy.
-pub(super) open spec fn bound_told(r: Reads, w: World, s: Scope) -> bool {
+pub(super) open spec fn bound_told(r: Reads) -> bool {
     forall|t: Tuple, b: Bound| #[trigger]
-        bare_row(r, t, b) ==> turned_told(w, r.bound, s, t.row, (r.values)(b))
+        bare_row(r, t, b) ==> turned_told(r.world, r.bound, r.at, t.row, (r.values)(b))
 }
 
 /// Whether the tests are true where they hold, on each row of each event and copy.
 pub(super) open spec fn sifting_told(
     r: Reads,
-    w: World,
-    s: Scope,
     tests: Seq<Predicate>,
     hold: spec_fn(int, Bound) -> bool,
 ) -> bool {
     forall|t: Tuple, b: Bound, k: int|
         #![trigger row_is(r, t, b), tests[k]]
         row_is(r, t, b) && 0 <= k < tests.len() ==> true_when(
-            w,
+            r.world,
             tests[k],
-            Scope { row: t.row, ..s },
+            Scope { row: t.row, ..r.at },
             hold(k, b),
         )
 }
@@ -220,7 +244,6 @@ pub(super) open spec fn sifting_told(
 /// placeholders in theirs; and there is no other. It stops where its source does.
 pub(super) proof fn lemma_read_rows(
     r: Reads,
-    w: World,
     read: Seq<Path>,
     tests: Seq<Predicate>,
     hold: spec_fn(int, Bound) -> bool,
@@ -230,7 +253,8 @@ pub(super) proof fn lemma_read_rows(
     at: Scope,
 ) -> (source: (means::Plan, Scope))
     requires
-        r.q.env == w.env,
+        r.q.env == r.world.env,
+        within(at, r.at),
         one(zero(r.q, Typing::Unknown)) == zero(r.q, Typing::Unknown),
         !(r.input.source is Stage),
         laid_out(r.input.depths@, message_at(r.input.source)),
@@ -248,19 +272,21 @@ pub(super) proof fn lemma_read_rows(
                 layout_of(r.input),
                 (#[trigger] r.events[i]).row,
             ) && has_no_element(r.events[i].row),
-        bound_told(r, w, at),
-        sifting_told(r, w, at, tests, hold),
+        bound_told(r),
+        sifting_told(r, tests, hold),
     ensures
         says_plan(from, source.0),
-        match table(w, source.0, source.1) {
-            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
-            Ok(events) => events == r.events ==> (table(w, p, at) matches Ok(rows) && matched(
+        within(source.1, r.at),
+        match table(r.world, source.0, source.1) {
+            Err(stop) => table(r.world, p, at) == Err::<Table, Stop>(stop),
+            Ok(events) => events == r.events ==> (table(r.world, p, at) matches Ok(rows) && matched(
                 rows,
                 all_bounds(r.came, r.events, read).filter(bound_holds(tests.len() as int, hold)),
                 |t: Tuple, b: Bound| row_is(r, t, b),
             )),
         },
 {
+    let (w, s) = (r.world, r.at);
     let (m, k) = choose|m: formal::Json, k: formal::Json|
         #![trigger sifted(j, m, tests), sets_turned(m, k, r.bound)]
         sifted(j, m, tests) && sets_turned(m, k, r.bound) && chained(
@@ -277,25 +303,19 @@ pub(super) proof fn lemma_read_rows(
         exists|t: Tuple, b: Bound| #[trigger] row_is(r, t, b) && t.row == row && hold(k, b);
     let good = |row: Record| exists|t: Tuple, b: Bound| #[trigger] row_is(r, t, b) && t.row == row;
     lemma_tests_read(j, m, tests, p);
-    assert forall|row: Record| #[trigger] good(row) implies tests_told(
-        w,
-        tests,
-        at,
-        row,
-        holds,
-    ) by {
+    assert forall|row: Record| #[trigger] good(row) implies tests_told(w, tests, s, row, holds) by {
         let (t, b) = choose|t: Tuple, b: Bound| #[trigger] row_is(r, t, b) && t.row == row;
         assert forall|k: int| 0 <= k < tests.len() implies true_when(
             w,
             #[trigger] tests[k],
-            Scope { row, ..at },
+            Scope { row, ..s },
             holds(k, row),
         ) by {
-            lemma_hold_once(r, w, at, tests, hold, k, t, b);
+            lemma_hold_once(r, tests, hold, k, t, b);
             assert(holds(k, row) == hold(k, b));
         }
     }
-    let mid = lemma_sifted_rows(w, j, m, tests, p, at, at, holds, good);
+    let mid = lemma_sifted_rows(w, j, m, tests, p, at, s, holds, good);
     lemma_terms_read(m, k, r.bound, mid.0);
     let set = |row: Record| (r.values)(choose|b: Bound| #[trigger] bare_at(r, b, row));
     let bare = |row: Record|
@@ -303,7 +323,7 @@ pub(super) proof fn lemma_read_rows(
     assert forall|row: Record| #[trigger] bare(row) implies turned_told(
         w,
         r.bound,
-        at,
+        s,
         row,
         set(row),
     ) by {
@@ -311,14 +331,14 @@ pub(super) proof fn lemma_read_rows(
         assert(bare_at(r, c, row));
         let b = choose|b: Bound| #[trigger] bare_at(r, b, row);
         let t = choose|t: Tuple| #[trigger] bare_row(r, t, b) && t.row == row;
-        assert(turned_told(w, r.bound, at, t.row, (r.values)(b)));
+        assert(turned_told(w, r.bound, s, t.row, (r.values)(b)));
     }
-    let low = lemma_turned_rows(w, m, k, r.bound, mid.0, mid.1, at, set, bare);
-    let (l, source) = lemma_input_copies(r.q, w, r.input, r.came, read, from, k, low.0, low.1);
+    let low = lemma_turned_rows(w, m, k, r.bound, mid.0, mid.1, s, set, bare);
+    let (l, source) = lemma_input_copies(r.q, w, r.input, r.came, read, from, k, low.0, low.1, s);
     if let Ok(events) = table(w, source.0, source.1) {
         if events == r.events {
             let depth = l.reads.len() as int;
-            let gives = event_of(w, low.1, l, r.input.depths@, depth, many(l, depth));
+            let gives = event_of(w, s, l, r.input.depths@, depth, many(l, depth));
             let xs = events.map_values(gives);
             let ys = Seq::new(
                 events.len(),
@@ -349,6 +369,15 @@ pub(super) proof fn lemma_read_rows(
                     events[i],
                     gives(events[i]),
                 ));
+                assert(made_of(r, events[i]) == xs[i]);
+                assert forall|k: int| 0 <= k < xs[i].len() implies is_bare(
+                    #[trigger] xs[i][k],
+                    ys[i][k],
+                ) by {
+                    assert(made_of(r, events[i])[k] == xs[i][k]);
+                    assert(ys[i][k].copy == copies_by(l, events[i].row)[k]);
+                    assert(made_for(r, xs[i][k], events[i], ys[i][k].copy));
+                }
             }
             lemma_along_flatten(xs, ys, is_bare);
             assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]).to_multiset()
@@ -370,7 +399,7 @@ pub(super) proof fn lemma_read_rows(
             let is = |t: Tuple, b: Bound| row_is(r, t, b);
             assert forall|i: int| 0 <= i < wide.len() implies is(#[trigger] wide[i], bounds[i]) by {
                 assert(is_bare(rows[i], bounds[i]));
-                lemma_set_once(r, w, at, rows[i], bounds[i], set(rows[i].row), m, k, mid.0);
+                lemma_set_once(r, rows[i], bounds[i], set(rows[i].row), m, k, mid.0);
             }
             assert(along(wide, bounds, is));
             assert forall|i: int| 0 <= i < wide.len() implies good(#[trigger] wide[i].row) by {
@@ -386,7 +415,7 @@ pub(super) proof fn lemma_read_rows(
                     k,
                     bounds[i],
                 ) by {
-                    lemma_hold_once(r, w, at, tests, hold, k, wide[i], bounds[i]);
+                    lemma_hold_once(r, tests, hold, k, wide[i], bounds[i]);
                 }
                 if both(bounds[i]) {
                     assert forall|k: int| 0 <= k < n implies #[trigger] holds(k, wide[i].row) by {
@@ -419,8 +448,6 @@ pub(super) proof fn lemma_read_rows(
 /// A test says one thing of a row, whichever event and copy the row is of.
 proof fn lemma_hold_once(
     r: Reads,
-    w: World,
-    s: Scope,
     tests: Seq<Predicate>,
     hold: spec_fn(int, Bound) -> bool,
     k: int,
@@ -428,23 +455,23 @@ proof fn lemma_hold_once(
     b: Bound,
 )
     requires
-        sifting_told(r, w, s, tests, hold),
+        sifting_told(r, tests, hold),
         row_is(r, t, b),
         0 <= k < tests.len(),
         is_read(tests[k]),
     ensures
         (exists|u: Tuple, c: Bound| #[trigger] row_is(r, u, c) && u.row == t.row && hold(k, c))
             == hold(k, b),
-        true_when(w, tests[k], Scope { row: t.row, ..s }, hold(k, b)),
+        true_when(r.world, tests[k], Scope { row: t.row, ..r.at }, hold(k, b)),
 {
-    let there = Scope { row: t.row, ..s };
-    assert(true_when(w, tests[k], there, hold(k, b)));
+    let there = Scope { row: t.row, ..r.at };
+    assert(true_when(r.world, tests[k], there, hold(k, b)));
     let q = choose|q: means::Predicate| #[trigger] says(tests[k].formal(), q);
     if exists|u: Tuple, c: Bound| #[trigger] row_is(r, u, c) && u.row == t.row && hold(k, c) {
         let (u, c) = choose|u: Tuple, c: Bound| #[trigger]
             row_is(r, u, c) && u.row == t.row && hold(k, c);
-        assert(true_when(w, tests[k], there, hold(k, c)));
-        assert(tells(w, q, there, hold(k, c)) && tells(w, q, there, hold(k, b)));
+        assert(true_when(r.world, tests[k], there, hold(k, c)));
+        assert(tells(r.world, q, there, hold(k, c)) && tells(r.world, q, there, hold(k, b)));
         reveal(tells);
         assert(crate::told::alike(there, there));
     }
@@ -453,8 +480,6 @@ proof fn lemma_hold_once(
 /// So does a term.
 proof fn lemma_set_once(
     r: Reads,
-    w: World,
-    s: Scope,
     t: Tuple,
     b: Bound,
     values: Seq<Value>,
@@ -463,16 +488,16 @@ proof fn lemma_set_once(
     p: means::Plan,
 )
     requires
-        bound_told(r, w, s),
+        bound_told(r),
         bare_row(r, t, b),
-        turned_told(w, r.bound, s, t.row, values),
+        turned_told(r.world, r.bound, r.at, t.row, values),
         sets_turned(m, k, r.bound),
         says_plan(m, p),
     ensures
         values == (r.values)(b),
 {
     let own = (r.values)(b);
-    assert(turned_told(w, r.bound, s, t.row, own));
+    assert(turned_told(r.world, r.bound, r.at, t.row, own));
     lemma_terms_read(m, k, r.bound, p);
     let n = r.bound.len() as int;
     assert forall|i: int|
@@ -480,11 +505,11 @@ proof fn lemma_set_once(
             0 <= e < i ==> values[e] == own[e]) implies #[trigger] values[i] == own[i] by {
         let (a, c) = (pairs_with(r.bound, values).take(i), pairs_with(r.bound, own).take(i));
         assert(a =~= c);
-        let there = Scope { row: over(t.row, a), ..s };
-        assert(worth(w, r.bound[i].1, there, values[i]));
-        assert(worth(w, r.bound[i].1, there, own[i]));
+        let there = Scope { row: over(t.row, a), ..r.at };
+        assert(worth(r.world, r.bound[i].1, there, values[i]));
+        assert(worth(r.world, r.bound[i].1, there, own[i]));
         let x = choose|x: means::Term| #[trigger] says_term(r.bound[i].1.formal(), x);
-        lemma_one_answer(w, x, there, values[i], own[i]);
+        lemma_one_answer(r.world, x, there, values[i], own[i]);
     }
     lemma_all_equal(values, own, n);
     assert(values =~= own);

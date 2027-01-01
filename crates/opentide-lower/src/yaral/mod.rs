@@ -21,9 +21,14 @@ mod arrays;
 mod beside;
 mod boxed;
 mod boxes;
+#[cfg(verus_keep_ghost)]
+mod by_pivot;
+#[cfg(verus_keep_ghost)]
+mod by_window;
 mod captures;
 mod carried;
 mod catalogue;
+mod chained;
 #[cfg(verus_keep_ghost)]
 mod chosen;
 mod clauses;
@@ -39,16 +44,33 @@ mod dates;
 mod depths;
 mod each;
 #[cfg(verus_keep_ghost)]
+mod ended;
+#[cfg(verus_keep_ghost)]
+mod event_row;
+#[cfg(verus_keep_ghost)]
 mod event_rows;
 mod exists;
 mod expr;
+#[cfg(verus_keep_ghost)]
+mod fed;
 mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
+#[cfg(verus_keep_ghost)]
+mod found;
+#[cfg(verus_keep_ghost)]
+mod found_events;
+#[cfg(verus_keep_ghost)]
+mod found_groups;
 mod funcs;
 mod gathering;
 #[cfg(verus_keep_ghost)]
+mod group_row;
+#[cfg(verus_keep_ghost)]
 mod grouped;
+#[cfg(verus_keep_ghost)]
+mod grouping;
+mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
 #[cfg(verus_keep_ghost)]
@@ -59,6 +81,8 @@ mod laid;
 mod letters;
 #[cfg(verus_keep_ghost)]
 mod lines;
+#[cfg(verus_keep_ghost)]
+mod linked;
 mod listed;
 mod lists;
 #[cfg(verus_keep_ghost)]
@@ -66,6 +90,8 @@ mod matched;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod medians;
 #[cfg(verus_keep_ghost)]
 mod members;
 mod named;
@@ -90,14 +116,19 @@ mod quantify;
 mod query;
 mod read_rows;
 mod readings;
+#[cfg(verus_keep_ghost)]
+mod rule_met;
 mod setup;
 mod several;
 mod shape;
+#[cfg(verus_keep_ghost)]
+mod shown;
 #[cfg(verus_keep_ghost)]
 mod shows;
 #[cfg(verus_keep_ghost)]
 mod sifted;
 mod sliding;
+mod sorting;
 #[cfg(verus_keep_ghost)]
 mod spans;
 #[cfg(verus_keep_ghost)]
@@ -113,6 +144,8 @@ mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
+#[cfg(verus_keep_ghost)]
+mod windowed;
 mod windows;
 mod words;
 

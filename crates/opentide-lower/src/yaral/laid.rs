@@ -48,6 +48,7 @@ use super::unnested::{
 };
 use crate::form::Term;
 use crate::made::says_plan;
+use crate::told::rows::within;
 use crate::told::worth;
 
 verus! {
@@ -821,9 +822,11 @@ pub(super) proof fn lemma_input_copies(
     j: formal::Json,
     p: means::Plan,
     at: Scope,
+    s: Scope,
 ) -> (out: (Layout, (means::Plan, Scope)))
     requires
         q.env == w.env,
+        within(at, s),
         one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
         laid_out(input.depths@, message_at(input.source)),
         opens_for(input.depths@, message_at(input.source), unders(copying(came, read))),
@@ -845,12 +848,13 @@ pub(super) proof fn lemma_input_copies(
         out.0 == layout_of(input),
         made_as(input.depths@, out.0),
         says_plan(from, out.1.0),
+        within(out.1.1, s),
         match table(w, out.1.0, out.1.1) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
             Ok(events) => {
                 let l = out.0;
                 let n = l.reads.len() as int;
-                let gives = event_of(w, at, l, input.depths@, n, many(l, n));
+                let gives = event_of(w, s, l, input.depths@, n, many(l, n));
                 &&& table(w, p, at) == Ok::<Table, Stop>(each_of(events, gives))
                 &&& forall|i: int|
                     0 <= i < events.len() && event_shaped(l, events[i].row) && has_no_element(
@@ -871,7 +875,7 @@ pub(super) proof fn lemma_input_copies(
     let of = message_at(input.source);
     let root = own_root(input.source);
     let l = layout_of(input);
-    let source = lemma_unnested_rows(q, w, l, input.depths@, root, came, from, j, p, at);
+    let source = lemma_unnested_rows(q, w, l, input.depths@, root, came, from, j, p, at, s);
     let some = copying(came, read);
     assert forall|i: int| 0 <= i < some.len() implies copied_plainly(came, root, #[trigger] some[i])
         && names_only(rootless(steps_of(some[i]))) && reader_steps(rootless(steps_of(some[i]))) by {
