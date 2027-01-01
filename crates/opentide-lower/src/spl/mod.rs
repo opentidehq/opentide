@@ -40,6 +40,7 @@ mod counted_spreads;
 mod counted_sums;
 #[cfg(verus_keep_ghost)]
 mod counted_table;
+mod counted_tests;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
 #[cfg(verus_keep_ghost)]

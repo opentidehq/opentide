@@ -31,6 +31,7 @@ use super::counted_rows::{
 };
 use super::counted_spreads::{as_spread, is_spread, lemma_spread};
 use super::counted_sums::{is_ready, lemma_averaged, lemma_outermost, lemma_summed};
+use super::counted_tests::{holds_of, is_told_test, lemma_tested_told};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
 use super::meaning::stages::rows::{at as at_name, field_of, shown};
@@ -59,7 +60,7 @@ verus! {
 /// `avg`, `min` and `max` of a field.
 pub(in crate::spl) open spec fn is_simple(a: Asked) -> bool {
     match a.function {
-        Function::Count => a.of is Rows || a.of is Field,
+        Function::Count => true,
         Function::Distinct | Function::Values => a.of is Field,
         Function::Sum | Function::Mean | Function::Least | Function::Greatest => a.of is Field,
         Function::Deviation(_) | Function::Variance(_) => a.of is Field,
@@ -81,6 +82,7 @@ pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
     &&& a.function is Sum || a.function is Mean || is_spread(a.function) ==> !(kind is Time)
     &&& a.function is Least || a.function is Greatest ==> kind is Time || kind is Num
     &&& by_time(a.function) ==> has_time(cols)
+    &&& a.of matches Of::Says(e) ==> is_told_test(cols, e)
 }
 
 /// Whether the keys and the aggregates of a table are such that it is proved: no key is a time,
@@ -218,9 +220,19 @@ pub(in crate::spl) open spec fn asks_so(
     value: spec_fn(Record) -> Value,
 ) -> bool {
     &&& is_told(cols, ask)
-    &&& a.condition is None && a.estimate is None
+    &&& a.estimate is None && (a.condition is None || ask.of is Says)
     &&& if ask.of is Rows {
         a.of is None && a.agg is Count && a.order is None
+    } else if let Of::Says(e) = ask.of {
+        &&& a.of is None && a.agg is Count && a.order is None
+        &&& a.condition matches Some(c) && forall|there: Scope|
+            #![trigger within(there, at)]
+            within(there, at) && good(there.row) ==> crate::told::tells(
+                w,
+                c,
+                there,
+                holds_of(s, cols, e)(there.row),
+            )
     } else {
         &&& is_raw(ask.function) || by_time(ask.function) || a.each
         &&& a.of matches Some(x) && forall|there: Scope|
@@ -484,6 +496,10 @@ pub(in crate::spl) proof fn lemma_ask_told(
         Some(value)
     };
     assert forall|there: Scope| #[trigger] within(there, here) implies within(there, at) by {}
+    if let Of::Says(e) = ask.of {
+        lemma_tested_told(w, s, cols, ask, e, a, table, members, turn, here, good);
+        return;
+    }
     if by_time(ask.function) {
         lemma_ended_told(w, s, cols, ask, a, table, members, turn, here, good, value);
         reveal(gives_of);
