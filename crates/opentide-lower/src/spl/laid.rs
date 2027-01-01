@@ -35,6 +35,8 @@ use super::kept::kept_layout;
 #[cfg(verus_keep_ghost)]
 use super::looked_said::{looks_of, texts_after};
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::joined::file_cols;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     conversions, converted_layout, eval_layout, group_names, rename_items, rename_layout,
     texts_written,
@@ -352,6 +354,7 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
 pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
     match of.does {
         Does::Makeresults(_) => made_cols(),
+        Does::Inputlookup(_) => file_cols(),
         Does::Tstats(tstats) => stats_layout(
             of_events(),
             texts_of(tstats.by->0@),
@@ -366,7 +369,7 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
 pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
     if of.does is Tstats {
         1
-    } else if of.does is Makeresults {
+    } else if of.does is Makeresults || of.does is Inputlookup {
         0
     } else {
         2

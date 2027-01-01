@@ -1,9 +1,15 @@
 //! What is said of a first stage that reads no event is said of some: a condition of `started`
-//! that nothing meets fails this.
+//! or of `filed` that nothing meets fails this.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Stage};
+use super::filed::{file_in_reach, told_file};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::Searched;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::joined::is_file;
+#[cfg(verus_keep_ghost)]
+use super::plain::{Does, Inputlookup, Stage};
 #[cfg(verus_keep_ghost)]
 use super::started::{told_made, whole_second};
 #[cfg(verus_keep_ghost)]
@@ -23,6 +29,23 @@ proof fn check_makeresults_is_told(of: Stage, g: Ground)
         told_made(of),
         whole_second(g),
 {
+}
+
+/// `inputlookup f.csv`, in a run whose file has no row.
+proof fn check_inputlookup_is_told(of: Stage, asks: Inputlookup, s: Searched)
+    requires
+        of.options@.len() == 0,
+        asks.terms is None,
+        asks.name@ == "f.csv"@,
+        (s.env.references)(asks.name@).len() == 0,
+    ensures
+        told_file(of, asks),
+        file_in_reach(s, asks),
+{
+    reveal_strlit("f.csv");
+    reveal_strlit(".csv");
+    assert(asks.name@.subrange(1, 5) =~= ".csv"@);
+    assert(is_file(asks.name@));
 }
 
 } // verus!

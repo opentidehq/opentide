@@ -10,6 +10,8 @@ use super::columns::Columns;
 use super::expression::cut_free;
 use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
+use super::filed::filed_so;
+#[cfg(verus_keep_ghost)]
 use super::flows::{cols_of, lemma_aside_goes_on};
 #[cfg(verus_keep_ghost)]
 use super::flows::{flows, lemma_goes_on_itself};
@@ -72,6 +74,7 @@ impl Lowering<'_> {
                 ==> carries(*old(self), table, *final(self), r.table),
             first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
             first ==> made_so(*old(self), *final(self), r.table, *of),
+            first ==> (of.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *of, asks)),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {
