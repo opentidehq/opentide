@@ -751,7 +751,7 @@ proof fn lemma_sorted_as(
 }
 
 /// And each order of the rows before is one of an order of those after.
-proof fn lemma_back(from: Seq<int>, found: Seq<int>, n: nat) -> (r: Seq<int>)
+pub(in crate::spl) proof fn lemma_back(from: Seq<int>, found: Seq<int>, n: nat) -> (r: Seq<int>)
     requires
         is_order(from, n),
         is_order(found, n),

@@ -60,6 +60,7 @@ use super::meaning::Layout;
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
 use super::plain::{Columns, Does, Expr, Stage};
+use super::ranked::told_top;
 use super::regexed::told_regex;
 use super::renamed::told_rename;
 use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
@@ -100,6 +101,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Bin(words) => told_bin(cols, of, words@),
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
         Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
+        Does::Top(words) => told_top(cols, of, words@),
         _ => false,
     }
 }

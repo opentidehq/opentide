@@ -625,7 +625,7 @@ pub(super) fn read_all(items: &[Item]) -> Option<Vec<Ask<'_>>> {
 
 /// Whether a name is among some.
 #[verus_spec(r => ensures r == texts_of(names@).contains(name@))]
-fn among(names: &[String], name: &str) -> bool {
+pub(super) fn among(names: &[String], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -2384,13 +2384,89 @@ proof fn lemma_stats(
     }
 }
 
+/// What a table of groups says, whatever command makes it.
+pub(in crate::spl) open spec fn groups_said(
+    was: Lowering,
+    from: Table,
+    me: Lowering,
+    to: Table,
+    counts: Counts,
+) -> bool {
+    let (cols, by, asks) = (cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@));
+    &&& super::flows::goes_on(me, was)
+    &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+        flows(was, from, may) && all_few(was.whole(), cols, by, asks, may) ==> flows(
+            me,
+            to,
+            groups_of(was.whole(), cols, by, asks, may),
+        ) && grouped_cols(cols, by, asks, cols_of(to))
+}
+
+/// It is said of a table that is grouped so.
+#[verifier::spinoff_prover]
+proof fn lemma_groups_said(
+    was: Lowering,
+    me: Lowering,
+    from: Table,
+    to: Table,
+    of: Stage,
+    counts: Counts,
+    keys: Seq<Term>,
+    terms: Seq<Source>,
+)
+    requires
+        me.stays_but_aside(was),
+        told_stats(cols_of(from), of, counts),
+        me.elements() == Map::<Text, Text>::empty() && cut_free(me, was) ==> is_grouped(
+            me,
+            from,
+            to,
+            counts,
+            keys,
+            terms,
+        ),
+    ensures
+        groups_said(was, from, me, to, counts),
+{
+    hide(all_few);
+    hide(groups_of);
+    hide(told_groups);
+    hide(cols_of);
+    lemma_aside_goes_on(me, was);
+    lemma_goes_on_same(me, was);
+    let (cols, by, asks) = (cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@));
+    assert(told_groups(cols, by, asks)) by {
+        reveal(told_stats);
+    }
+    if cut_free(me, was) {
+        assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+            flows(was, from, may) && all_few(was.whole(), cols, by, asks, may) implies flows(
+            me,
+            to,
+            groups_of(was.whole(), cols, by, asks, may),
+        ) && grouped_cols(cols, by, asks, cols_of(to)) by {
+            lemma_flows_on(me, was, from, may);
+            assert(me.elements() == Map::<Text, Text>::empty()) by {
+                reveal(flows);
+            }
+            assert(grouped_cols(cols, by, asks, cols_of(to))) by {
+                reveal(is_grouped);
+            }
+            lemma_grouped_flow(me, from, to, counts, keys, terms, may);
+        }
+    }
+}
+
 } // verus!
 
 /// `stats` of what is proved; any other table as it was.
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first),
+            Ok(to) => {
+                &&& of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first)
+                &&& told_stats(cols_of(table), *of, *counts) ==> groups_said(*old(me), table, *final(me), to, *counts)
+            },
             Err(from) => from == table && !told_stats(cols_of(table), *of, *counts) && *final(me) == *old(me),
         },
 )]
@@ -2421,12 +2497,15 @@ pub(super) fn counted(
     let tests = tests(me, &asks, &table);
     let to = grouped(me, of, counts, names, &asks, &tests, table);
     proof! {
-        if of.does == Does::Counts(*counts) {
-            let (keys, terms) = choose|keys: Seq<Term>, terms: Seq<Source>| told_stats(cols_of(from), *of, *counts) && me.elements() == Map::<Text, Text>::empty()
+        let (keys, terms) = choose|keys: Seq<Term>, terms: Seq<Source>| told_stats(cols_of(from), *of, *counts) && me.elements() == Map::<Text, Text>::empty()
                 && cut_free(*me, was) ==> #[trigger] is_grouped(*me, from, to, *counts, keys, terms);
+        if of.does == Does::Counts(*counts) {
             assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
                 lemma_stats(was, *me, from, to, *of, first, *counts, keys, terms);
             }
+        }
+        if told_stats(cols_of(from), *of, *counts) {
+            lemma_groups_said(was, *me, from, to, *of, *counts, keys, terms);
         }
     }
     Ok(to)

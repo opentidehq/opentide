@@ -10238,5 +10238,67 @@
       {"u": "a", "count": 1},
       {"u": "b", "count": 1}
     ]
+  },
+  {
+    "name": "top: no share, and the greatest value first",
+    "query": "index=main | top limit=2 showperc=f u",
+    "covers": ["command::search", "command::top", "option::top:limit", "option::top:showperc"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"u": "b", "count": 4},
+      {"u": "c", "count": 1}
+    ]
+  },
+  {
+    "name": "rare: no share, and the least value first",
+    "query": "index=main | rare limit=2 showperc=f countfield=n u",
+    "covers": ["command::search", "command::rare", "option::rare:limit", "option::rare:showperc", "option::rare:countfield"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"u": "a", "n": 1},
+      {"u": "c", "n": 1}
+    ]
+  },
+  {
+    "name": "top: all of each, no share",
+    "query": "index=main | top limit=0 showperc=f u BY h",
+    "covers": ["command::search", "command::top", "option::top:limit", "option::top:showperc", "option::top:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `ranking` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "h": "x", "u": "a"}},
+      {"fields": {"index": "main", "h": "x", "u": "c"}},
+      {"fields": {"index": "main", "h": "x", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y", "u": "b"}},
+      {"fields": {"index": "main", "h": "y"}},
+      {"fields": {"index": "main", "u": "b"}}
+    ],
+    "rows": [
+      {"h": "x", "u": "a", "count": 1},
+      {"h": "x", "u": "b", "count": 1},
+      {"h": "x", "u": "c", "count": 1},
+      {"h": "y", "u": "b", "count": 2}
+    ]
   }
 ]

@@ -23,9 +23,9 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_ways_texts, rows_in_turn, textual,
 };
 use super::counted_said::{
-    adds, asks_so, asks_told, columns_of, grouped_cols, is_raw, is_timed, is_told, key_texts,
-    lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_amounts, reads_items,
-    rows_at, texts_found, told_groups, well,
+    adds, asks_so, asks_told, columns_of, counts_always, grouped_cols, is_raw, is_timed, is_told,
+    key_texts, lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_amounts,
+    reads_items, rows_at, texts_found, told_groups, well,
 };
 use super::counted_spreads::as_spread;
 use super::counted_table::{
@@ -1044,7 +1044,80 @@ pub(in crate::spl) open spec fn groups_of(
                 asks,
                 How { all: false, once: false, chart: false },
                 after,
-            )
+            ) && are_shaped(by, asks, after.rows)
+}
+
+/// Whether the keys of some rows are texts, and what counts a whole number.
+pub(in crate::spl) open spec fn are_shaped(
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    rows: Seq<Record>,
+) -> bool {
+    &&& forall|i: int, k: int|
+        0 <= i < rows.len() && 0 <= k < by.len() ==> at_name(
+            #[trigger] rows[i],
+            column_of(#[trigger] by[k]),
+        ) is Str
+    &&& forall|i: int, j: int|
+        0 <= i < rows.len() && 0 <= j < asks.len() && counts_always(asks[j].function) ==> at_name(
+            #[trigger] rows[i],
+            column_of((#[trigger] asks[j]).name),
+        ) is Int
+}
+
+/// The rows of the node are so.
+#[verifier::spinoff_prover]
+proof fn lemma_shaped(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    rows: Tuples,
+    groups: Seq<Group>,
+    out: Tuples,
+    found: Seq<int>,
+)
+    requires
+        are_out(s, cols, by, asks, rows, groups, rows_in_turn(out)),
+        is_order(found, out.len()),
+    ensures
+        are_shaped(by, asks, crate::told::arranged::arranged(out, found)),
+{
+    hide(is_plain_row);
+    let all = crate::told::arranged::arranged(out, found);
+    assert forall|i: int| 0 <= i < all.len() implies {
+        &&& forall|k: int|
+            0 <= k < by.len() ==> at_name(
+                #[trigger] all[i],
+                column_of(#[trigger] by[k]),
+            ) is Str
+        &&& forall|j: int|
+            0 <= j < asks.len() && counts_always(asks[j].function) ==> at_name(
+                all[i],
+                column_of((#[trigger] asks[j]).name),
+            ) is Int
+    } by {
+        let g = found[i];
+        let row = rows_in_turn(out)[g];
+        assert(row == all[i]);
+        assert(has_said(s, cols, by, asks, rows, groups[g], row));
+        let said = choose|said: Seq<Value>|
+            is_row_of_group(s, cols, by, asks, rows, groups[g], row, said);
+        assert forall|k: int| 0 <= k < by.len() implies at_name(
+            row,
+            column_of(#[trigger] by[k]),
+        ) is Str by {
+            lemma_reads_itself(row, column_of(by[k]));
+        }
+        assert forall|j: int|
+            0 <= j < asks.len() && counts_always(asks[j].function) implies at_name(
+            row,
+            column_of((#[trigger] asks[j]).name),
+        ) is Int by {
+            lemma_reads_itself(row, column_of(asks[j].name));
+            assert(asks_told(s, cols, asks)(j, rows, groups[g].rows, said[j]));
+        }
+    }
 }
 
 /// Whether no table that is allowed has more texts than can be counted, and each is ready to be
@@ -1350,6 +1423,7 @@ proof fn lemma_groups_flowing(
             found,
             new,
         );
+        lemma_shaped(s, cols, by, asks, rows, groups, out, found);
     }
 }
 
