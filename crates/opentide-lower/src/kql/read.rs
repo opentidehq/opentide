@@ -1216,6 +1216,7 @@ impl Reader<'_> {
         .collect()
     }
 
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn mv_expand(&mut self, of: &ast::MvExpandOperator) -> tree::Expand {
         let (mut as_arrays, mut index) = (false, None);
         for one in of.mv_options() {
@@ -1237,6 +1238,7 @@ impl Reader<'_> {
     }
 
     /// `mv-apply`: of its options it reads `with_itemindex` alone.
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     fn mv_apply(&mut self, of: &ast::MvApplyOperator) -> Does {
         let Some(inner) = of.subquery() else {
             return unlowered("mv-apply", Keeps::Any);

@@ -65,6 +65,7 @@ fn free_hidden(table: &Table, set: &[(String, Term)], name: &str) -> String {
 
 /// The one column of a stage that [`applied_column`] expands: of a closed table, under its
 /// own name and as itself, with no number, no limit and no copy that has its list.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 fn lone_column<'a>(
     of: &'a Expand,
     table: &Table,
@@ -161,6 +162,7 @@ impl Kql<'_> {
 
     /// A row for each element of some columns, for the stage of this name, and the
     /// names that the elements have; or a box for the stage, and no names.
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     pub(super) fn elements(
         &mut self,
         table: Table,
@@ -380,6 +382,7 @@ impl Kql<'_> {
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
     )]
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
     pub(super) fn applied(
         &mut self,
         table: Table,

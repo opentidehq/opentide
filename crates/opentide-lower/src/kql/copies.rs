@@ -615,6 +615,7 @@ fn want_back(stages: &[Stage], found: &mut BTreeSet<String>) {
 }
 
 /// The name before a `join` of a column that it numbered.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 fn of_right(name: &str) -> Option<&str> {
     let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
     (base.len() < name.len() && !base.is_empty()).then_some(base)
@@ -732,6 +733,7 @@ fn named(mut of: &Expr) -> Option<&str> {
 /// Says of each `mv-expand` and `mv-apply` of a pipeline whether a list of it may be a copy of
 /// another column.
 /// Where none may, it reads the column itself, and no stage before it keeps one for it.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
     for i in 0..stages.len() {
         let (before, rest) = stages.split_at_mut(i);
@@ -881,6 +883,7 @@ fn may_copy(source: &Source, stages: &[Stage], name: &str) -> bool {
 
 /// Whether a stage may give a column of this name the value of another as it is:
 /// of another column, of an element of a list, or of a column of another table.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 fn gives_copy(of: &Does, name: &str) -> bool {
     match of {
         Does::Where(_)
@@ -921,6 +924,7 @@ fn table_gives(of: &Source, name: &str) -> bool {
 }
 
 /// Whether an element of these lists may have this name.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 fn gives_element(of: &Expand, name: &str) -> bool {
     of.lists.iter().any(|(item, _)| match &item.gives {
         Gives::Named(one, _) => one == name,
