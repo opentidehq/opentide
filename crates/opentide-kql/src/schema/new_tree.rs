@@ -2120,17 +2120,13 @@ impl<'a> Pass<'a> {
     ) -> Schema {
         let op_span = made_by.span;
         let mut out = input.clone();
+        let mut index = None;
         for option in parts.options {
             let name = option.name().map(|t| t.text().to_owned());
             if name.as_deref() == Some("with_itemindex")
                 && let Some(value) = option.value()
             {
-                let column = Column {
-                    made_by: Some(made_by),
-                    ..Column::new(self.text(value.syntax()), Some("long".into()))
-                };
-                self.define(span(value.syntax()), &column);
-                out.set(column);
+                index = Some(value);
             }
         }
         for item in parts.items {
@@ -2166,6 +2162,19 @@ impl<'a> Pass<'a> {
                     None => out.make_open(),
                 }
             }
+        }
+        if let Some(value) = index {
+            // After the lists, and under another name than theirs and the
+            // input's: `k1` where `k` is taken, as Kusto names it.
+            let mut column = Column {
+                made_by: Some(made_by),
+                ..Column::new(self.text(value.syntax()), Some("long".into()))
+            };
+            out.push_all_unique([column.clone()]);
+            if let Some(added) = out.columns.last() {
+                column.name.clone_from(&added.name);
+            }
+            self.define(span(value.syntax()), &column);
         }
         if let Some(limit) = parts.limit {
             self.expression(limit.syntax(), Ctx::One(&input), scope, op_span, None);

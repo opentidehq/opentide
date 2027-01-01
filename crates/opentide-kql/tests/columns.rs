@@ -792,7 +792,7 @@ fn extend_mv_expand_parse_and_lets_track_columns() {
         output(
             "SigninLogs | project ConditionalAccessPolicies | mv-expand with_itemindex=Idx P = ConditionalAccessPolicies to typeof(string)"
         ),
-        ["ConditionalAccessPolicies", "Idx", "P"]
+        ["ConditionalAccessPolicies", "P", "Idx"]
     );
     assert_eq!(
         output(
@@ -814,6 +814,46 @@ fn extend_mv_expand_parse_and_lets_track_columns() {
     // A subquery has its own source.
     assert!(column_errors("SigninLogs | where UserPrincipalName in ((AuditLogs | project Identity)) | where toscalar(AuditLogs | count) > 0").is_empty());
     assert_eq!(column_errors("SigninLogs | where UserPrincipalName in ((AuditLogs | project Identity | where Bogus == 1))").len(), 1);
+}
+
+/// The number of `mv-expand` comes after the lists, and where a column or a list has its name,
+/// under the first of that name with a number after it that none has, as Kusto names it.
+#[test]
+fn the_number_of_an_mv_expand_takes_a_name_that_is_free() {
+    let table = "datatable(s:string, k:long)['a,b', 7]";
+    for (query, columns) in [
+        (
+            "mv-expand with_itemindex=k x = split(s, ',')",
+            &["s", "k", "x", "k1"][..],
+        ),
+        (
+            "mv-expand with_itemindex=k k1 = split(s, ',')",
+            &["s", "k", "k1", "k2"],
+        ),
+        (
+            "mv-expand with_itemindex=k k = split(s, ',')",
+            &["s", "k", "k1"],
+        ),
+        (
+            "mv-expand with_itemindex=K x = split(s, ',')",
+            &["s", "k", "x", "K"],
+        ),
+    ] {
+        assert_eq!(output(&format!("{table} | {query}")), columns, "{query}");
+    }
+    // A later stage reads the new name, and only that one.
+    let read = |name: &str| {
+        column_errors(&format!(
+            "{table} | mv-expand with_itemindex=k x = split(s, ',') | where {name} > 0"
+        ))
+    };
+    assert!(read("k1").is_empty());
+    assert_eq!(read("k2").len(), 1);
+    // So does an `mv-apply`'s pipeline.
+    let applied = format!(
+        "{table} | mv-apply with_itemindex=k x = split(s, ',') on (where k1 > 0 and k > 0)"
+    );
+    assert!(column_errors(&applied).is_empty());
 }
 
 #[test]
