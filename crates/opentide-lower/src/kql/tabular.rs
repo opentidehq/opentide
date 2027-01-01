@@ -308,6 +308,10 @@ impl Kql<'_> {
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
         decreases *of, 6nat,
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
+    )]
     fn rows_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
         let at = of.at;

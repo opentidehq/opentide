@@ -104,6 +104,10 @@ pub(super) fn lists_by_name(table: &Table, of: &Expand) -> Option<Vec<(String, S
     while i < of.lists.len() {
         let one = &of.lists[i];
         let is_known = !matches!(one.1, Some(Type::Unknown));
+        #[expect(
+            clippy::question_mark,
+            reason = "the proof has a word to say before it returns"
+        )]
         let Some((name, column)) = list_by_name(&one.0) else {
             proof! { assert(!is_list(known(table.columns@), of.lists@[i as int])); }
             return None;
@@ -188,8 +192,7 @@ pub(super) fn element_as(profile: &Profile, name: &str, to: Type) -> Term {
         proof! { lemma_cast_text(profile.says().rows, field, r, name@); }
         return r;
     }
-    let mut all = Vec::new();
-    all.push(given(element));
+    let all = vec![given(element)];
     proof_decl! { let ghost of = all@; }
     let r = made(profile, "conversion", element_row(to), all);
     proof! {

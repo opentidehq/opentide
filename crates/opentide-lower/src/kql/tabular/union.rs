@@ -428,7 +428,7 @@ fn names_nothing(of: &Union) -> bool {
 /// the name of its table in one column more. That column is the first.
 #[verus_spec(r =>
     requires
-        of.tag == Some(*tag),
+        of.tag matches Some(named) && named@ == tag@,
         tables@.len() == of.legs@.len() + if first { 1int } else { 0 },
     ensures
         known(r.1@) == seq![(tag@, Type::Str)] + known(columns@),
@@ -436,7 +436,7 @@ fn names_nothing(of: &Union) -> bool {
 )]
 fn named_by_table(
     of: &Union,
-    tag: &String,
+    tag: &str,
     tables: Vec<Table>,
     mut columns: Columns,
     first: bool,
@@ -460,7 +460,7 @@ fn named_by_table(
         proof_decl! { let ghost one = table; }
         let table = Kql::unordered(table);
         proof_decl! { let ghost input = table.plan.formal(); }
-        let set = vec![(tag.clone(), Term::text(&name))];
+        let set = vec![(tag.to_owned(), Term::text(&name))];
         proof_decl! { let ghost pairs = set@; }
         let plan = table.plan.map(set);
         proof! {
@@ -476,7 +476,7 @@ fn named_by_table(
         }
         named.push(table);
     }
-    columns.insert(0, (tag.clone(), Type::Str));
+    columns.insert(0, (tag.to_owned(), Type::Str));
     proof! {
         assert(known(columns@) =~= seq![(tag@, Type::Str)] + known(was));
     }

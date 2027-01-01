@@ -506,7 +506,7 @@ fn may_copy(source: &Source, stages: &[Stage], name: &str) -> bool {
                     Of::Table(of) => may_copy(&of.source, &of.stages, name),
                     _ => true,
                 },
-                _ => true,
+                Stands::Given(_) => true,
             },
             Primary::Of(of) => may_copy(&of.source, &of.stages, name),
             Primary::Union(_) => false,
