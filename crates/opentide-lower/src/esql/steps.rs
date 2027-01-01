@@ -10,16 +10,27 @@
 //! ([`has_been`]), so no other plan makes the claim empty.
 //!
 //! How the lowering came to its plan ([`Been`]) is only said to exist, as its states are no
-//! function of the query. So no premise may hang on a choice that a wrong one could make
-//! false. What is decided of a command ([`is_way`]: whether a `SORT` is left out, the fields of
-//! a `STATS` that nothing shadows, the columns of the last `SORT`) is pinned to what the
-//! query says, without asking the command's own premises first, and the plans named before a
-//! command are the first of those named after it ([`has_grown`]), up to the last state, which
-//! is the real one. Which columns an `EVAL` knows to hold no list (`flags`) is in no premise:
-//! those are asked whichever the flags are, and that the lowering's are right is proved
-//! (`flags_proof`). Of a `SORT` the flags are only in the second of two premises, of which one
-//! is enough. What stays open is which of the plans that give these rows the plan before a
-//! command is.
+//! function of the query. A premise that hangs on a state that may be any would let a wrong
+//! one empty the claim. So what stands of the first commands ([`stands`]) says the columns
+//! before the next one, from the source ([`begun_with`]) on, each from those before it
+//! ([`cols_go`]), with no word of a plan, and the text and whether the rows are a time
+//! series. Whether a command is one of those that are proved is then a function of the query
+//! (`whole::lemma_sayable_pinned`), and a `FROM` and a `WHERE` give their rows for every
+//! history (`whole::lemma_where_answers`). What is decided of a command ([`is_way`]: whether
+//! a `SORT` is left out, the fields of a `STATS` that nothing shadows) is pinned to what the
+//! query says, and the plans named before a command are the first of those named after it
+//! ([`has_grown`]).
+//!
+//! What stays only said to exist:
+//!
+//! - The plan before a command. Where the commands before are ready it gives rows that they
+//!   allow, and one that is no plan only eases a premise.
+//! - Which columns of an `EVAL` or a `ROW` hold no list (`flags`, one for each field), and the
+//!   same of the columns that a `STATS` computes ([`alike_cols`](super::stats_over_proof::alike_cols)
+//!   leaves it out). The lowering's are right (`flags_proof`), but the theorem does not say
+//!   that its flags are the lowering's. A later premise that reads these marks, as that of a
+//!   `STATS` with a first or a last value does, is asked with whichever they are.
+//! - The columns of the last `SORT` (`turns`).
 //!
 //! Every command gives tidy rows ([`tidy`](super::columns_proof::tidy)) where it is given
 //! them, so the same contract holds of a command behind a `FROM`, a `ROW` and a `STATS`. A

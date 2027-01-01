@@ -11,6 +11,13 @@
 //! The cut is left out where there can be no more rows, so the theorem needs how many a
 //! query has at most ([`most_by`]): [`lemma_most`] counts them through each command.
 //!
+//! The lowering's states before each command are only said to exist (`been`). The columns of
+//! each are those that the commands before leave ([`answers`], `steps::cols_go`), so no choice
+//! of them changes which commands are proved ([`lemma_sayable_pinned`]), and a `FROM` and a
+//! `WHERE` give their rows for every choice ([`lemma_where_answers`]). The head of `steps` says
+//! what is still only said to exist; of longer queries, that no choice makes a later premise
+//! false is not proved.
+//!
 //! What is not in it is what [`lower`](super::lower) does after: the columns that the result
 //! shows under the query's own names, the boxes of `SET`, the bound of `integer` numbers and
 //! [`Session::finish_boxing`](crate::session::Session::finish_boxing), which is proved of
