@@ -1285,9 +1285,10 @@ pub open spec fn read_name(name: Text) -> bool {
     forall|column: Text| #[trigger] read_from(name, column) ==> !is_ours(column)
 }
 
-/// What the reader of a hunt sees to of the names that a part reads: a query writes no name that
-/// begins with `$` (`ident` of the lexer starts with a letter, `_`, `.` or `:`), and the names
-/// that the reader makes itself are `$time`, `$table0` and `$agg0`.
+/// What is asked of the names that a part reads: none is read from a column of the lowering's
+/// own. The names that the reader makes itself are `$time`, `$table0` and `$agg0`. A query can write
+/// another with an escape (`\$sort0`), which the reader does not refuse yet (#5731): of such a query
+/// nothing is claimed.
 pub open spec fn reads_written(of: Part) -> bool
     decreases of, 1nat,
 {

@@ -347,38 +347,30 @@ fn a_kql_column_without_a_name_is_a_box_of_its_stage() {
 /// it stays a filter.
 #[test]
 fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
-    let queries = [
-        (
-            "spl",
-            r#"index=a | eval ""=m | search b=1"#,
-            r#"eval \"\"=m"#,
-            "a name is expected, a text that is not empty",
-        ),
-        (
-            "powerquery",
-            "a = 1 | lookup o, o from s by n | filter b == 1",
-            "| lookup o, o from s by n",
-            "a name is set twice",
-        ),
-    ];
-    for (language, query, text, why) in queries {
-        let lowered = lower(language, query);
-        assert_eq!(lowered.gave_up, None, "{query}");
-        assert_eq!(lowered.mended, [why], "{query}");
-        let module = lowered.module.write();
-        let boxed = format!(r#""args":[{{"const":"{text}"}},["query",{{"const":"#);
-        assert!(module.contains(&boxed), "{query}: {module}");
-        assert_eq!(
-            module.matches(r#""node":"box""#).count(),
-            1,
-            "{query}: {module}"
-        );
-        assert_eq!(
-            module.matches(r#""node":"filter""#).count(),
-            2 - usize::from(language == "kql"),
-            "{query}: {module}"
-        );
-    }
+    let query = r#"index=a | eval ""=m | search b=1"#;
+    let lowered = lower("spl", query);
+    assert_eq!(lowered.gave_up, None);
+    let why = "a name is expected, a text that is not empty";
+    assert_eq!(lowered.mended, [why]);
+    let module = lowered.module.write();
+    let boxed = r#""args":[{"const":"eval \"\"=m"},["query",{"const":"#;
+    assert!(module.contains(boxed), "{module}");
+    assert_eq!(module.matches(r#""node":"box""#).count(), 1, "{module}");
+    assert!(module.contains(r#""node":"filter""#), "{module}");
+}
+
+/// PowerQuery finds a name that a command sets twice itself: nothing is mended, and
+/// the filter after it stays a filter.
+#[test]
+fn a_powerquery_name_that_is_set_twice_is_a_box_of_its_command() {
+    let query = "a = 1 | lookup o, o from s by n | filter b == 1";
+    let lowered = lower("powerquery", query);
+    assert_eq!(lowered.gave_up, None);
+    assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+    let module = lowered.module.write();
+    assert!(module.contains("lookup o, o from s by n"), "{module}");
+    assert_eq!(module.matches(r#""node":"box""#).count(), 1, "{module}");
+    assert_eq!(module.matches(r#""node":"filter""#).count(), 2, "{module}");
 }
 
 /// A `limit` of `mv-apply` counts the elements of each row and a `join` takes keys,

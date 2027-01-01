@@ -589,6 +589,18 @@ fn a_top_with_two_columns_of_one_name_is_a_box() {
     assert!(boxes("| top 3 count() by k = a").is_empty());
 }
 
+/// So is a `lookup` that gives two columns one name, or one of no name.
+#[test]
+fn a_lookup_with_two_columns_of_one_name_is_a_box() {
+    for query in [
+        "| lookup a = x, a = y from t by k",
+        "| lookup \"$a\" = x from t by k",
+    ] {
+        assert_eq!(boxes(query), ["lookup"], "{query}");
+    }
+    assert!(boxes("| lookup a = x, b = y from t by k").is_empty());
+}
+
 /// Of a `top`, only the score is an estimate: whether there is a text among its values
 /// is counted exactly.
 #[test]

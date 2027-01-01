@@ -79,17 +79,58 @@ pub(super) fn has(names: &[String], name: &str) -> bool {
 
 /// Whether a name is read from one of some columns: it is one of them, or one followed by a
 /// `.` and more.
-// unproved(library): `str::strip_prefix` has no specification
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == exists|i: int| 0 <= i < names@.len() && read_from(name@, (#[trigger] names@[i])@),
 )]
 fn read_by(names: &[String], name: &str) -> bool {
-    names.iter().any(|column| {
-        name.strip_prefix(column.as_str())
-            .is_some_and(|rest| rest.is_empty() || !column.is_empty() && rest.starts_with('.'))
-    })
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> !read_from(name@, (#[trigger] names@[k])@),
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if is_read_from(name, names[i].as_str()) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a name is that of a column, or that followed by a `.` and more.
+#[verus_spec(r =>
+    ensures
+        r == read_from(name@, column@),
+)]
+fn is_read_from(name: &str, column: &str) -> bool {
+    let (long, short) = (name.unicode_len(), column.unicode_len());
+    if name == column {
+        return true;
+    }
+    if short == 0 || long <= short || name.get_char(short) != '.' {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= short,
+            short == column@.len(),
+            short < name@.len(),
+            forall|k: int| 0 <= k < i ==> name@[k] == column@[k],
+        decreases short - i,
+    ))]
+    while i < short {
+        if name.get_char(i) != column.get_char(i) {
+            proof! { assert(name@.take(short as int)[i as int] != column@[i as int]); }
+            return false;
+        }
+        i += 1;
+    }
+    proof! { assert(name@.take(short as int) =~= column@); }
+    true
 }
 
 /// A name of the lowering's is read from no column of a query's.
