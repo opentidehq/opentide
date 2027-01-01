@@ -1058,6 +1058,7 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
         "stats([selectLast(n), selectLast(h)])",
         "selectLast(n)",
         "selectLast([n])",
+        "selectLast([n, h])",
         "groupBy(u, function=selectLast([n, h]))",
         "groupBy(u, function=[count(), selectLast([n, h])])",
         "[count(), selectLast([n, h])]",
@@ -1079,6 +1080,56 @@ fn select_last_in_a_list_is_a_last_aggregate_of_each_field_by_the_events_time() 
             query.starts_with("groupBy"),
             "{query}: {written}"
         );
+    }
+}
+
+/// `collect()` of one field in `groupBy()` lists the field's texts under a scratch column,
+/// which a `map` puts together into the field's column and another drops.
+#[test]
+fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "groupBy(u, function=collect(n))",
+        "groupBy(u, function=[count(), collect([n])])",
+        "groupBy(u, function=[collect(n, separator=\";\"), max(h)])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [
+            r#""agg":"set""#,
+            r#""empty":"missing""#,
+            r#""call":"join""#,
+            r#""drop":["#,
+            r#""past":"partial""#,
+        ] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
+    }
+}
+
+/// The same in a list without keys, beside a count or not, and as a stage.
+#[test]
+fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
+    for query in [
+        "collect(n)",
+        "collect([n], separator=\";\")",
+        "[collect(n)]",
+        "stats([collect([n], separator=\";\"), max(h)])",
+        "[count(), collect(n)]",
+        "stats([collect(n), count(h, distinct=true, as=d), count()])",
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        for part in [r#""agg":"set""#, r#""call":"join""#, r#""drop":["#] {
+            assert!(written.contains(part), "{query}: {part}: {written}");
+        }
     }
 }
 
