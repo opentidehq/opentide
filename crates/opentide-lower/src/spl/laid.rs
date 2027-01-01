@@ -68,6 +68,8 @@ use super::started::made_cols;
 #[cfg(verus_keep_ghost)]
 use super::table::{Clock, Kind, Running, Table, any_text, one_of};
 #[cfg(verus_keep_ghost)]
+use super::tallied::spanning;
+#[cfg(verus_keep_ghost)]
 use super::turned::turns;
 
 verus! {
@@ -379,7 +381,9 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
 /// What is known of the order after the first stage: the events come newest first, and the groups
 /// of a `tstats` by their keys.
 pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
-    if of.does is Tstats {
+    if of.does is Tstats && spanning(of) is Some {
+        0
+    } else if of.does is Tstats {
         1
     } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro
         || of.does is Unread {

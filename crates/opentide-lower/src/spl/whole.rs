@@ -35,8 +35,6 @@
 //! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
 //!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
 //!   stand equal: `sort`, `stats`, a `dedup` with `sortby`, `mvexpand` or another `reverse`;
-//! - one that begins with a `tstats` with a `span`, whose groups are proved (`tallied_span`) and not
-//!   yet put in the whole;
 //! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose
 //!   order Splunk leaves open ([`lists_within`]), and a `streamstats` of rows of which two tie in the order of the table
 //!   ([`untied_within`]).
@@ -86,8 +84,8 @@ use super::flows::{
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
-    cols_at, laid_to, lemma_grouped_layout, lemma_order_more, lemma_runs_for, order_at, order_kind,
-    runs_at,
+    cols_at, laid_to, lemma_grouped_layout, lemma_order_more, lemma_runs_for, lemma_stats_layout,
+    order_at, order_kind, runs_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
@@ -116,7 +114,9 @@ use super::stopped::{
 };
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
-use super::tallied::{tallied_so, tallies, tally_ready, told_tstats};
+use super::tallied::{
+    spanned_so, spanning, spans_ready, tallied_so, tallies, tally_ready, told_spans, told_tstats,
+};
 #[cfg(verus_keep_ghost)]
 use super::words::{lemma_none_spelled, spelled, well_spelled};
 use super::{Lowering, Made, unioned, woven};
@@ -142,7 +142,7 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
     if i == 0 {
         match stage.does {
             Does::Search(Some(search)) => told_first(search),
-            Does::Tstats(tstats) => told_tstats(stage, tstats),
+            Does::Tstats(tstats) => told_tstats(stage, tstats) || told_spans(stage, tstats),
             Does::Makeresults(_) => told_made(stage),
             Does::Macro(_) => true,
             Does::Unread => boxed_name(stage.name@),
@@ -190,7 +190,11 @@ proof fn lemma_clean(me: Lowering, was: Lowering)
 pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage) -> bool {
     match of.does {
         Does::Search(Some(search)) => first_ready(g, whole, search),
-        Does::Tstats(tstats) => tally_ready(g, whole, of, tstats),
+        Does::Tstats(tstats) => if told_spans(of, tstats) {
+            spans_ready(g, whole, of, tstats)
+        } else {
+            tally_ready(g, whole, of, tstats)
+        },
         Does::Makeresults(_) => whole_second(g),
         Does::Inputlookup(Some(asks)) => file_in_reach(asks_of(g, whole), asks),
         _ => true,
@@ -650,6 +654,7 @@ proof fn lemma_runs_tallied(was: Lowering, of: Pipeline, tstats: Tstats)
         of.stages@.len() > 0,
         of.stages@[0].does == Does::Tstats(tstats),
         sees(was, of),
+        !told_spans(of.stages@[0], tstats),
     ensures
         forall|g: Ground| #[trigger]
             (was.whole().runs)(g) ==> tally_ready(g, was.whole(), of.stages@[0], tstats),
@@ -680,6 +685,7 @@ proof fn lemma_first_tallied(
         of.stages@.len() > 0,
         of.stages@[0].does == Does::Tstats(tstats),
         clean(me) ==> tallied_so(was, me, table, of.stages@[0], tstats),
+        !told_spans(of.stages@[0], tstats),
     ensures
         walked(was, of, 1, me, table),
 {
@@ -709,6 +715,59 @@ proof fn lemma_first_tallied(
             all_asked(tstats.items@),
             cols_of(table),
         );
+        assert(flows(me, table, tallies(whole, stage)));
+        lemma_tally_flows(was, of, me, table);
+    }
+}
+
+/// After a first stage that is a `tstats` with a span.
+#[verifier::spinoff_prover]
+proof fn lemma_first_spanned(
+    was: Lowering,
+    of: Pipeline,
+    me: Lowering,
+    table: Table,
+    tstats: Tstats,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == Does::Tstats(tstats),
+        told_spans(of.stages@[0], tstats),
+        clean(me) ==> spanned_so(was, me, table, of.stages@[0], tstats),
+    ensures
+        walked(was, of, 1, me, table),
+{
+    hide(after);
+    hide(tallies);
+    hide(cols_of);
+    hide(all_asked);
+    hide(super::laid::stats_layout);
+    hide(super::counted_said::clocked_cols);
+    reveal(walked);
+    let (whole, stage) = (was.whole(), of.stages@[0]);
+    if starts(was) && sees(was, of) && clean(was) && was.speaks_spl() && told_to(of, 1) && clean(
+        me,
+    ) {
+        super::begun::lemma_starts_out(was);
+        lemma_clean(me, was);
+        assert forall|g: Ground| #[trigger] (whole.runs)(g) implies spans_ready(
+            g,
+            whole,
+            stage,
+            tstats,
+        ) by {
+            assert(ready(g, whole, of));
+        }
+        lemma_goes_on_same(me, was);
+        lemma_stats_layout(
+            of_events(),
+            texts_of(tstats.by->0@),
+            all_asked(tstats.items@),
+            cols_of(table),
+        );
+        assert(spanning(stage) is Some) by {
+            super::tallied::lemma_which(stage, tstats);
+        }
         assert(flows(me, table, tallies(whole, stage)));
         lemma_tally_flows(was, of, me, table);
     }
@@ -891,6 +950,13 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             of.stages@[0],
             tstats,
         )),
+        clean(me) ==> (of.stages@[0].does matches Does::Tstats(tstats) ==> spanned_so(
+            was,
+            me,
+            table,
+            of.stages@[0],
+            tstats,
+        )),
         clean(me) ==> made_so(was, me, table, of.stages@[0]),
         clean(me) ==> (of.stages@[0].does matches Does::Inputlookup(Some(asks)) ==> filed_so(
             was,
@@ -921,7 +987,11 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
         return;
     }
     if let Does::Tstats(tstats) = of.stages@[0].does {
-        lemma_first_tallied(was, of, me, table, tstats);
+        if told_spans(of.stages@[0], tstats) {
+            lemma_first_spanned(was, of, me, table, tstats);
+        } else {
+            lemma_first_tallied(was, of, me, table, tstats);
+        }
         return;
     }
     reveal(walked);
@@ -1727,6 +1797,13 @@ impl Lowering<'_> {
                 search,
             )),
             i == 0 ==> (stage.does matches Does::Tstats(tstats) ==> tallied_so(
+                *old(self),
+                *final(self),
+                r.table,
+                *stage,
+                tstats,
+            )),
+            i == 0 ==> (stage.does matches Does::Tstats(tstats) ==> spanned_so(
                 *old(self),
                 *final(self),
                 r.table,

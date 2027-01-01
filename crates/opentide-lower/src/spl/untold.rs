@@ -196,14 +196,11 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
     match &of.stages[0].does {
         Does::Search(Some(_)) => {}
         Does::Tstats(tstats) => {
-            kind = 1;
+            // Of the order of a span's groups nothing is said.
+            kind = u8::from(!of.stages[0].options.iter().any(|one| one.name == "span"));
             let terms = tstats.terms.as_ref().and_then(|of| of.terms.as_ref());
             if terms.is_some_and(has_rows) {
                 all.push("`tstats` of a subsearch".to_owned());
-            }
-            // Its groups are proved (`tallied_span`), and not yet put in the whole.
-            if of.stages[0].options.iter().any(|one| one.name == "span") {
-                all.push("`tstats` with a span".to_owned());
             }
         }
         Does::Makeresults(false)
@@ -298,7 +295,7 @@ fn the_measured_cases() {
         })
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(400, &all);
+    at_least(401, &all);
 }
 
 #[test]
@@ -312,7 +309,7 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(49, &all);
+    at_least(50, &all);
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. One is of the theorem:

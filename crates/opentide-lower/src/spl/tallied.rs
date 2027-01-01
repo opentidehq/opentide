@@ -264,7 +264,7 @@ proof fn lemma_has(of: Stage, tstats: Tstats)
 }
 
 /// What is said without a span is not said of one with it, and both are said of such parts.
-proof fn lemma_which(of: Stage, tstats: Tstats)
+pub(in crate::spl) proof fn lemma_which(of: Stage, tstats: Tstats)
     ensures
         told_tstats(of, tstats) ==> told_parts(of, tstats) && spanning(of) is None
             && tstats.by is Some,
