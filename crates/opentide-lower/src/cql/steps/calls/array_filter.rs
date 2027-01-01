@@ -96,8 +96,16 @@ use opentide_semantics::module as means;
 
 verus! {
 
+/// What the column of a list holds, of each row.
+#[cfg(verus_keep_ghost)]
+pub(super) type Says = spec_fn(Asked) -> Value;
+
+/// What a stage asks of an event and the one behind it.
+#[cfg(verus_keep_ghost)]
+pub(super) type Does = spec_fn(Ground, Event, Event) -> bool;
+
 /// What the meaning reads of the row's list column, as the elements of the array.
-spec fn elements_of(q: Asked, array: Text) -> Seq<Value> {
+pub(super) open spec fn elements_of(q: Asked, array: Text) -> Seq<Value> {
     if read(q, list_column(array)) is Missing {
         Seq::empty()
     } else {
@@ -106,7 +114,7 @@ spec fn elements_of(q: Asked, array: Text) -> Seq<Value> {
 }
 
 /// The elements of the list that a column holds: none where it holds nothing.
-spec fn held(raw: Value) -> Seq<Value> {
+pub(super) open spec fn held(raw: Value) -> Seq<Value> {
     if raw is Missing {
         Seq::empty()
     } else {
@@ -115,7 +123,13 @@ spec fn held(raw: Value) -> Seq<Value> {
 }
 
 /// The elements of the column of a row, as it reads.
-proof fn lemma_column_reads(g: Ground, query: Text, cols: Layout, row: Record, array: Text)
+pub(super) proof fn lemma_column_reads(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+)
     requires
         sound(g, query, cols, row),
         cols.lists.contains(list_column(array)),
@@ -135,7 +149,13 @@ spec fn holds_for(q: Asked, var: Text, function: Arg, depth: nat) -> spec_fn(Val
 }
 
 /// A `map` of the one column of an array sets that column alone.
-proof fn lemma_one_column(row: Record, new: Record, of: Seq<(String, crate::form::Term)>, to: Text, v: Value)
+pub(super) proof fn lemma_one_column(
+    row: Record,
+    new: Record,
+    of: Seq<(String, crate::form::Term)>,
+    to: Text,
+    v: Value,
+)
     requires
         of.len() == 1,
         of[0].0@ == list_column(to),
@@ -158,7 +178,7 @@ proof fn lemma_one_column(row: Record, new: Record, of: Seq<(String, crate::form
 }
 
 /// The values of an array that is one column end where the list does.
-proof fn lemma_reads_column(
+pub(super) proof fn lemma_reads_column(
     g: Ground,
     query: Text,
     cols: Layout,
@@ -170,7 +190,11 @@ proof fn lemma_reads_column(
         cols.lists.contains(list_column(array)),
         !unnumbered(event_of(g, query, cols, row), array),
     ensures
-        rows::reads(event_of(g, query, cols, row), array, elements_of(asked(g, query, cols, row), array)),
+        rows::reads(
+            event_of(g, query, cols, row),
+            array,
+            elements_of(asked(g, query, cols, row), array),
+        ),
         elements_of(asked(g, query, cols, row), array).len() <= i64::MAX,
         flat_items(elements_of(asked(g, query, cols, row), array)),
 {
@@ -192,7 +216,7 @@ proof fn lemma_reads_column(
 }
 
 /// Each is a value that a field holds, and there.
-spec fn flat_items(items: Seq<Value>) -> bool {
+pub(super) open spec fn flat_items(items: Seq<Value>) -> bool {
     forall|i: int|
         0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List) && !(
         items[i] is Missing)
@@ -205,7 +229,9 @@ proof fn lemma_one_flat(raw: Value)
     ensures
         flat_items(held(raw)),
         opentide_semantics::value::one(raw) is Missing <==> raw is Missing,
-        !(raw is Missing) ==> items_of_value(opentide_semantics::value::one(raw)) == items_of_value(raw),
+        !(raw is Missing) ==> items_of_value(opentide_semantics::value::one(raw)) == items_of_value(
+            raw,
+        ),
 {
     reveal_with_fuel(opentide_semantics::value::one, 3);
     if let Value::List(items) = raw {
@@ -217,13 +243,22 @@ proof fn lemma_one_flat(raw: Value)
 }
 
 /// What the field of an element of such a row holds.
-proof fn lemma_element_read(g: Ground, query: Text, cols: Layout, row: Record, array: Text, i: nat)
+pub(super) proof fn lemma_element_read(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    row: Record,
+    array: Text,
+    i: nat,
+)
     requires
         sound(g, query, cols, row),
         cols.lists.contains(list_column(array)),
     ensures
-        event_of(g, query, cols, row)(nth(array, i)) == if i
-            < elements_of(asked(g, query, cols, row), array).len() && i <= i64::MAX {
+        event_of(g, query, cols, row)(nth(array, i)) == if i < elements_of(
+            asked(g, query, cols, row),
+            array,
+        ).len() && i <= i64::MAX {
             elements_of(asked(g, query, cols, row), array)[i as int]
         } else {
             Value::Missing
@@ -555,7 +590,25 @@ impl Lowerer<'_> {
                 assert(worth(w, called, s, Value::List(items.filter(hold))));
             }
         }
-        self.filter_map(call, flow, (&name, &var, &to), function, kept, at);
+        proof_decl! {
+            let ghost (query, layout, depth) = (self.query@, flow.cols.layout(), old(self).depth as nat);
+            let ghost says: spec_fn(Asked) -> Value = |q: Asked| Value::List(elements_of(q, name@).filter(holds_for(q, var@, *function, depth + 1)));
+            let ghost does = filter_does(query, layout, depth, name@, var@, to@, *function);
+        }
+        proof! {
+            assert forall|g: Ground, row: Record, new: Record|
+                #![trigger list_set(row, new, to@, says(asked(g, query, layout, row))), sound(g, query, layout, row)]
+                sound(g, query, layout, row) && list_set(row, new, to@, says(asked(g, query, layout, row)))
+                    implies sound(g, query, list_in(layout, to@), new) && exists|made: Event| #[trigger]
+                    does(g, event_of(g, query, layout, row), made) && alike(
+                        made,
+                        event_of(g, query, list_in(layout, to@), new),
+                    ) by {
+                lemma_filter_gives(g, query, layout, row, new, depth, name@, var@, to@, *function);
+            }
+        }
+        proof_with! { Ghost(says), Ghost(does) }
+        self.list_node(flow, &to, kept, at);
         proof! {
             let layout = cols.layout();
             let s = each_by(filter_does(self.query@, layout, self.depth as nat, name@, var@, to@, *function));
@@ -569,38 +622,32 @@ impl Lowerer<'_> {
         }
         true
     }
+}
 
-    /// The `map` of [`Lowerer::filter_listed`].
+#[verus_verify]
+impl Lowerer<'_> {
+    /// The `map` that sets the list column of an array: `kept` is worth what `says` does of
+    /// each row, and a row that has that is what `does` asks behind the one before.
     #[verus_spec(
+        with Ghost(says): Ghost<Says>, Ghost(does): Ghost<Does>
         requires
             old(flow).told(self.query@, self.plans()),
             staged(*old(flow)),
-            old(flow).cols.layout().lists.contains(list_column(name@)),
-            filter_args(*call) == Some((name@, var@, to@, *function)),
             forall|w: World, s: Scope| #[trigger] self.place(old(flow).cols).sees(asked(ground(w), self.query@, old(flow).cols.layout(), s.row), w, s)
                 && sound(ground(w), self.query@, old(flow).cols.layout(), s.row)
-                ==> worth(w, kept, s, Value::List(elements_of(asked(ground(w), self.query@, old(flow).cols.layout(), s.row), name@).filter(
-                    holds_for(asked(ground(w), self.query@, old(flow).cols.layout(), s.row), var@, *function, self.depth as nat + 1)))),
+                ==> worth(w, kept, s, says(asked(ground(w), self.query@, old(flow).cols.layout(), s.row))),
+            gives_as(self.query@, old(flow).cols.layout(), to@, says, does),
         ensures
             final(flow).told(self.query@, self.plans()),
             staged(*final(flow)),
             final(flow).cols.layout() == list_in(old(flow).cols.layout(), to@),
-            final(flow).may() == behind(
-                old(flow).may(),
-                each_by(filter_does(self.query@, old(flow).cols.layout(), self.depth as nat, name@, var@, to@, *function)),
-            ),
+            final(flow).may() == behind(old(flow).may(), each_by(does)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "only its proof reads the rest of the call")
-    )]
-    fn filter_map(
+    pub(super) fn list_node(
         &self,
-        call: &Call,
         flow: &mut Flow,
-        (name, var, to): (&str, &str, &str),
-        function: &Arg,
+        to: &str,
         kept: crate::form::Term,
         at: ByteSpan,
     ) {
@@ -620,11 +667,8 @@ impl Lowerer<'_> {
         let node = input.map(set);
         flow.plan = self.plan_placed(node, at);
         proof! {
-            let depth = self.depth as nat;
             let c = list_column(to@);
             let t = flow.shape(query);
-            let does = filter_does(query, cols, depth, name@, var@, to@, *function);
-            let says: spec_fn(Asked) -> Value = |q: Asked| Value::List(elements_of(q, name@).filter(holds_for(q, var@, *function, depth + 1)));
             let values: spec_fn(Asked) -> Seq<Value> = |q: Asked| seq![says(q)];
             let none = Seq::<Text>::empty();
             assert(all_own(start.cols.kept().1));
@@ -679,7 +723,7 @@ impl Lowerer<'_> {
                     assert((s.also)(g, row));
                     assert(sound(g, query, cols, row));
                     lemma_one_column(row, new, of, to@, says(q));
-                    lemma_filter_gives(g, query, cols, row, new, depth, name@, var@, to@, *function);
+                    assert(sound(g, query, list_in(cols, to@), new));
                     assert(all_there(start.cols.kept().0, row));
                     assert forall|n: Text| #[trigger] flow.cols.kept().0.contains(n) implies !(value_at(new, column_of(n)) is Missing) by {
                         assert(start.cols.kept().0.contains(n) && n != to@ + seq!['[', ']']);
@@ -709,3 +753,26 @@ impl Lowerer<'_> {
         }
     }
 }
+
+verus! {
+
+/// Whether a row that has what `says` does in the list column of `to` is one of the flow
+/// behind, and what `does` asks behind the one before.
+pub(super) open spec fn gives_as(
+    query: Text,
+    cols: Layout,
+    to: Text,
+    says: spec_fn(Asked) -> Value,
+    does: spec_fn(Ground, Event, Event) -> bool,
+) -> bool {
+    forall|g: Ground, row: Record, new: Record|
+        #![trigger list_set(row, new, to, says(asked(g, query, cols, row))), sound(g, query, cols, row)]
+        sound(g, query, cols, row) && list_set(row, new, to, says(asked(g, query, cols, row)))
+            ==> sound(g, query, list_in(cols, to), new) && exists|made: Event| #[trigger]
+            does(g, event_of(g, query, cols, row), made) && alike(
+                made,
+                event_of(g, query, list_in(cols, to), new),
+            )
+}
+
+} // verus!

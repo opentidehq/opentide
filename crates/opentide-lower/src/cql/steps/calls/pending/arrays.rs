@@ -179,8 +179,9 @@ impl Lowerer<'_> {
     }
 
     /// `array:filter()`, `array:eval()` and `array:append()`: `array:append()` of an array
-    /// held as fields is proved ([`Lowerer::append_fields`]), and `array:filter()` of an
-    /// array that is one column ([`Lowerer::filter_listed`]); the rest is
+    /// held as fields is proved ([`Lowerer::append_fields`]), and `array:append()` and
+    /// `array:filter()` of an array that is one column ([`Lowerer::append_listed`],
+    /// [`Lowerer::filter_listed`]); the rest is
     /// [`Lowerer::array_step_other`]'s.
     #[verus_spec(
         requires
@@ -199,7 +200,8 @@ impl Lowerer<'_> {
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     fn array_step_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !(call.name.as_str() == "array:append" && self.append_fields(call, flow, at)
+        if !(call.name.as_str() == "array:append"
+            && (self.append_fields(call, flow, at) || self.append_listed(call, flow, at))
             || call.name.as_str() == "array:filter" && self.filter_listed(call, flow, at))
         {
             self.array_step_other(call, flow, at);
@@ -207,7 +209,8 @@ impl Lowerer<'_> {
     }
 
     /// Stated and not proved yet: `array:eval()`, and `array:filter()` and `array:append()`
-    /// where [`Lowerer::filter_listed`] and [`Lowerer::append_fields`] do not take them.
+    /// where [`Lowerer::filter_listed`], [`Lowerer::append_fields`] and
+    /// [`Lowerer::append_listed`] do not take them.
     ///
     /// `array:filter()` of an array held as fields is not said by its meaning where the
     /// array has more elements than the module reads: the plan filters those it reads.
