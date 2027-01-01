@@ -52,7 +52,7 @@ use super::plain::{Asked, Asks, Compare, Does, Expr, Given, Pipeline, Says, Sear
 #[cfg(verus_keep_ghost)]
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
-use super::whole::{follows, fresh, ready, told_any, told_at, told_walk, told_whole};
+use super::whole::{first_within, follows, fresh, later_within, ready, told_any, told_at, told_walk, told_whole};
 #[cfg(verus_keep_ghost)]
 use super::windowed::reader_marks;
 #[cfg(verus_keep_ghost)]
@@ -592,23 +592,44 @@ proof fn lemma_its_rows(
     lemma_stage_reached(s, f.cols, of.stages@[1], f.rows);
 }
 
-/// What the run is ready for is what its stages are.
+/// The run is within what the first stage is proved for.
 #[verifier::spinoff_prover]
-proof fn lemma_ready_by(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
+proof fn lemma_its_first(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
     requires
-        of.stages@.len() == 2,
-        of.stages@[0].does matches Does::Search(Some(search)) && first_ready(g, whole, search),
-        of.stages@[1].does matches Does::Where(Some(condition)) && is_second(condition),
+        is_it(of),
+        g.run == its_run(),
     ensures
-        ready(g, whole, of),
+        first_within(g, whole, of.stages@[0]),
+        !fails(asks_of(g, whole), of),
+{
+    hide(fails);
+    hide(is_first);
+    hide(is_second);
+    hide(first_ready);
+    hide(asks_of);
+    hide(terms::window_fails);
+    hide(its_run);
+    if let Does::Search(Some(search)) = of.stages@[0].does {
+        lemma_first_ready(g, whole, search);
+        lemma_its_window(asks_of(g, whole), of);
+    }
+}
+
+/// The run is within what the second stage is proved for.
+#[verifier::spinoff_prover]
+proof fn lemma_its_later(g: crate::told::plans::Ground, whole: Whole, of: Pipeline)
+    requires
+        is_it(of),
+    ensures
+        later_within(g, whole, of),
 {
     hide(run);
-    hide(is_row);
-    hide(first_ready);
     hide(in_reach);
     hide(table_in_reach);
+    hide(is_first);
     hide(is_second);
     hide(asks_of);
+    hide(super::flows::rows_in);
     let s = asks_of(g, whole);
     assert forall|n: nat, f: super::meaning::stages::Flow| #[trigger]
         run(s, of, n, f) && 0 < n < of.stages@.len() && super::flows::rows_in(g, whole, f) implies {
@@ -635,19 +656,14 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
         ready(g, whole, of),
         !fails(asks_of(g, whole), of),
 {
-    hide(ready);
+    hide(first_within);
+    hide(later_within);
     hide(fails);
-    hide(is_first);
-    hide(is_second);
-    hide(first_ready);
     hide(asks_of);
-    hide(terms::window_fails);
+    hide(is_it);
     hide(its_run);
-    if let Does::Search(Some(search)) = of.stages@[0].does {
-        lemma_first_ready(g, whole, search);
-    }
-    lemma_ready_by(g, whole, of);
-    lemma_its_window(asks_of(g, whole), of);
+    lemma_its_first(g, whole, of);
+    lemma_its_later(g, whole, of);
 }
 
 /// Some environment answers as Splunk does, in the zone UTC and with no file.
@@ -689,6 +705,26 @@ proof fn lemma_its_splunk(w: World, e: Env)
     }
 }
 
+/// What is known of the run is so of its ground.
+#[verifier::spinoff_prover]
+proof fn lemma_its_ground(w: World, whole: Whole, of: Pipeline)
+    requires
+        is_it(of),
+        w.run == its_run(),
+    ensures
+        ready(ground(w), whole, of),
+        !fails(asks_of(ground(w), whole), of),
+{
+    hide(ready);
+    hide(fails);
+    hide(asks_of);
+    hide(is_it);
+    hide(its_run);
+    let g = ground(w);
+    assert(g.run == its_run());
+    lemma_its_ready(g, whole, of);
+}
+
 /// Some run meets what the theorem takes for granted, for any module that spells its
 /// tokenizers: it is one of Splunk's, within what each stage is proved for, with the event in
 /// its window.
@@ -715,14 +751,16 @@ proof fn check_some_run(m: Module, whole: Whole, of: Pipeline)
     hide(asks_of);
     hide(admits);
     hide(as_splunk);
+    hide(ground);
+    hide(its_run);
+    hide(its_env);
     hide(super::meaning::values::known::answers_as_splunk);
     hide(super::expression::answers_no_span);
     let e = lemma_some_env(m);
     let w = World { module: m, env: its_env(e), run: its_run(), left: m.plans.dom().len() };
-    let g = ground(w);
     assert(admits(m, w.env));
     lemma_its_splunk(w, e);
-    lemma_its_ready(g, whole, of);
+    lemma_its_ground(w, whole, of);
 }
 
 } // verus!

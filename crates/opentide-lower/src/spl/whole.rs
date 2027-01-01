@@ -11,12 +11,13 @@
 //! `stages::whole_search` allows, in some order. The premises are of that run alone: of its
 //! window, of its events, and of the rows that its stages may give.
 //!
+//! Splunk refuses some windows, and `whole_search` gives such a run no row. The first stage's plan
+//! stops it, and each later stage's with it ([`refusal_said`], from [`super::stopped`]), where
+//! `stopped::stops_on` names each stage.
+//!
 //! Left out, by name:
 //! - a search that does not begin with `search`, and one with a stage that `staged::told_stage`
 //!   does not name;
-//! - a run whose window Splunk refuses. `whole_search` gives it no row. The first stage's plan
-//!   stops the run there (`begun::refused`), and that each later stage stops with it is not
-//!   proved;
 //! - that the module's tokenizers have the patterns that the lowering gives them
 //!   (`words::spelled`), which is a premise.
 #[cfg(verus_keep_ghost)]
@@ -109,12 +110,15 @@ pub(in crate::spl) open spec fn told_walk(of: Pipeline, walk: Seq<(Lowering, Tab
         0 <= i < walk.len() ==> told_at((#[trigger] walk[i]).0, walk[i].1, of.stages@[i], i == 0)
 }
 
-/// Whether a run is within what the stages of a search are proved for: the window and the terms
-/// of the first of its events, and each later stage of the rows that it may be given.
-pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> bool {
+/// Whether a run is within what its first stage is proved for.
+pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage) -> bool {
+    of.does matches Does::Search(Some(search)) ==> first_ready(g, whole, search)
+}
+
+/// Whether the rows that each stage may give are within what the next is proved for.
+pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
     let s = asks_of(g, whole);
-    &&& of.stages@[0].does matches Does::Search(Some(search)) ==> first_ready(g, whole, search)
-    &&& forall|n: nat, f: Flow| #[trigger]
+    forall|n: nat, f: Flow| #[trigger]
         run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) ==> {
             &&& forall|i: int|
                 0 <= i < f.rows.len() ==> in_reach(
@@ -125,6 +129,13 @@ pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> 
                 )
             &&& table_in_reach(s, f.cols, of.stages@[n as int], f.rows)
         }
+}
+
+/// Whether a run is within what the stages of a search are proved for: the window and the terms
+/// of the first of its events, and each later stage of the rows that it may be given.
+pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> bool {
+    &&& first_within(g, whole, of.stages@[0])
+    &&& later_within(g, whole, of)
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
