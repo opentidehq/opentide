@@ -200,7 +200,6 @@ pub proof fn lemma_end_told(
     hide(key);
     hide(one);
     hide(outcomes::counted);
-    hide(opentide_semantics::meaning::by);
     let of = at.map_values(|i: int| members[i]);
     let all = pairs(ctx, of, argument(call, 0)->0, argument(call, 1)->0);
     let some = counted(rows, at, only);
