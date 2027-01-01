@@ -23,7 +23,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
-use opentide_yaral::reading::{Call, Kind, Part, Query};
+use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -57,12 +57,14 @@ use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{counted, value_in as meant};
 #[cfg(verus_keep_ghost)]
+use super::needs::{lemma_every_grows, needs_one, reads_every};
+#[cfg(verus_keep_ghost)]
 use super::parts::values_of;
 #[cfg(verus_keep_ghost)]
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order, Plan,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
     Predicate, Term, Why,
 };
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
@@ -505,7 +507,7 @@ impl Lowering<'_, '_> {
                     column,
                     values_of(call.args@)[0],
                     depth as nat + 1,
-                    leaves_none(*old(self)),
+                    reads_every(*old(self), values_of(call.args@)[0]),
                 )
             },
     )]
@@ -557,6 +559,8 @@ impl Lowering<'_, '_> {
                     && gives_value(was, mid, t, of, Ctx::Above, depth as nat + 1);
                 assert(grows(was, mid));
                 assert(later.optional == was.optional);
+                lemma_grows_on(was, mid, later);
+                lemma_every_grows(was, later, of);
                 lemma_total_but(was, mid, later, bare, aggregate, name@, column@, of, depth as nat + 1);
             }
         }
@@ -570,7 +574,7 @@ impl Lowering<'_, '_> {
                 let now = self.aggregating->0@;
                 assert(now.take(had.len() as int) =~= had);
                 assert(now[had.len() as int] == made);
-                lemma_total_later(was, later, *self, made, name@, column@, of, depth as nat + 1, leaves_none(was));
+                lemma_total_later(was, later, *self, made, name@, column@, of, depth as nat + 1, reads_every(was, of));
             }
         }
         if ignores
@@ -597,6 +601,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             leaves_none(*self) ==> r is None,
+            args@.len() == 1 && reads_every(*self, *args@[0].1) ==> r is None,
     )]
     fn without_absent(
         &self,
@@ -622,13 +627,30 @@ impl Lowering<'_, '_> {
     /// The rows that an aggregate reads, where some have no event that its value, `of`, reads.
     /// The module's aggregates leave a value out that is missing, as the value of a data table's
     /// column is where no row matches.
-    // unproved(pending #5246): it claims nothing: whether an absent event is counted is open, and
-    // the proof of an aggregate is of a query that none is absent in
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            needs_one(*self, *of) ==> r is None,
+    )]
     fn absent_left_out(&self, of: &Part, total: &Aggregate, place: ByteSpan) -> Option<Predicate> {
+        let needs = self.needs_of(of);
+        if self.has_to_read(needs.as_slice()) {
+            return None;
+        }
+        self.lacking_left_out(needs, total, place)
+    }
+
+    /// The same of a value whose events may all be absent, by their needs.
+    // unproved(pending #5246): it claims nothing: whether an absent event is counted is open
+    #[verus_verify(external_body)]
+    fn lacking_left_out(
+        &self,
+        needs: Vec<BTreeSet<usize>>,
+        total: &Aggregate,
+        place: ByteSpan,
+    ) -> Option<Predicate> {
         // A field of one that is absent is its zero value, so a row is left out only where all
         // of them are.
-        let read: BTreeSet<usize> = self.needs_of(of).into_iter().flatten().collect();
+        let read: BTreeSet<usize> = needs.into_iter().flatten().collect();
         let table = |i: &usize| {
             matches!(
                 self.inputs.get(*i).map(|x| &x.source),
@@ -771,7 +793,7 @@ impl Lowering<'_, '_> {
                     name@,
                     values_of(call.args@)[0],
                     1,
-                    leaves_none(*old(self)),
+                    reads_every(*old(self), values_of(call.args@)[0]),
                 )
             },
             !is_bare(*value) && covered(*value, 0) ==> (r.1 matches Some(term) && gives_value(
@@ -833,7 +855,8 @@ impl Lowering<'_, '_> {
             if let Kind::Call(call) = said.is {
                 if reads_one(call, 1) && has_function(was, call.name@) && proved_in(was) {
                     let of = values_of(call.args@)[0];
-                    let whole = leaves_none(was);
+                    lemma_every_grows(was, start, of);
+                    let whole = reads_every(was, of);
                     let column = choose|column: Text| #[trigger] is_total_but(start, mid, first, call.name@, column, of, 1, whole);
                     lemma_total_named(was, start, mid, *self, first, renamed, call.name@, column, name@, of, whole);
                 }
@@ -866,49 +889,7 @@ impl Lowering<'_, '_> {
     }
 }
 
-#[verus_verify]
 impl Lowering<'_, '_> {
-    /// The joined rows that have an event for each thing of `match`: "For a match variable value to
-    /// be returned, at least one event must exist that contains the value." One whose event is
-    /// there and has no such field groups by the missing value.
-    // unproved(pending #5246): it claims nothing: the proof of a group is of the rows that it has
-    #[verus_verify(external_body)]
-    pub(super) fn with_match_events(&self, parts: &Query, plan: Plan, place: ByteSpan) -> Plan {
-        let by = parts.matched.iter().flat_map(|clause| &clause.by);
-        let needs: Vec<BTreeSet<usize>> = by
-            .filter(|one| matches!(one.is, Kind::Variable(_) | Kind::Field(_)))
-            .flat_map(|one| self.needs_of(one))
-            .collect();
-        match self.all_there(&needs, place) {
-            Some(there) => plan.filter(there).at(place, &[]),
-            None => plan,
-        }
-    }
-}
-
-impl Lowering<'_, '_> {
-    /// That a joined row has an event of one of the inputs of each set, or nothing
-    /// where it always has.
-    // unproved(pending #5246)
-    fn all_there(&self, needs: &[BTreeSet<usize>], place: ByteSpan) -> Option<Predicate> {
-        let one = |mut of: Vec<Predicate>, joined: fn(Vec<Predicate>) -> Predicate| {
-            if of.len() > 1 {
-                return Some(joined(of).at(place, &[]));
-            }
-            of.pop()
-        };
-        let there = needs
-            .iter()
-            .filter(|need| need.is_subset(&self.optional))
-            .filter_map(|need| {
-                let of = need.iter().map(|input| {
-                    Predicate::present(self.there(*input, Ctx::Above).at(place, &[])).at(place, &[])
-                });
-                one(of.collect(), Predicate::some_of)
-            });
-        one(there.collect(), Predicate::all)
-    }
-
     /// The second aggregate of a function, of the rows that its first one reads.
     // unproved(pending #5246)
     fn second_only(

@@ -14,6 +14,7 @@ use crate::esql::value::stored;
 use crate::form::{Choice, Predicate, Term};
 use crate::words::{DropKeep, Maps, Truth};
 
+use super::elements::{ELEMENTS, field_at};
 use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer};
@@ -181,8 +182,14 @@ impl Lowerer<'_> {
             DropKeep::Keep,
         );
         let before = flow.cols.clone();
+        let fields = !before.lists.contains(&field);
+        if fields {
+            self.split_no_longer(flow, at, &field);
+        }
         self.expanded(flow, at, &field, list, empty);
-        if before.lists.contains(&field) {
+        if fields {
+            self.without_elements(flow, at, &field);
+        } else {
             // Its elements are the rows now.
             let gone = vec![listed(&field)];
             self.node(flow, at, |plan| plan.without(gone));
@@ -197,6 +204,41 @@ impl Lowerer<'_> {
             self.node(flow, at, |plan| plan.map(vec![("@id".to_owned(), id)]));
             flow.cols.set("@id", false);
         }
+    }
+
+    /// The module reads [`ELEMENTS`] fields of an array. An event that has one
+    /// more has rows that it does not say, so whether it keeps its place is the
+    /// vendor's.
+    fn split_no_longer(&mut self, flow: &mut Flow, at: ByteSpan, field: &str) {
+        let next = self.read(&field_at(field, ELEMENTS), &flow.cols, at).0;
+        let there = self.at(Predicate::present(next), at);
+        let absent = self.at(Predicate::not(there), at);
+        let why = self.profile.unknown("split_longer");
+        let every = self.at(Predicate::literal(Truth::True), at);
+        let read = self.at(Predicate::open(&why, every, absent), at);
+        self.node(flow, at, |plan| plan.filter(read));
+    }
+
+    /// "It copies ALL fields, except the array that is split" (functions-split):
+    /// the fields of its elements are not in the rows it makes. An event that is
+    /// kept as it is, for want of the array, is one without `a[0]`, and keeps them.
+    ///
+    /// A field inside an element (`a[0].b`) cannot be listed, so a query that
+    /// names one is a box ([`Self::of_objects`]).
+    fn without_elements(&mut self, flow: &mut Flow, at: ByteSpan, field: &str) {
+        let first = stored(&field_at(field, 0));
+        let mut set = Vec::new();
+        // The first element last: the others ask whether it is there.
+        for k in (0..=ELEMENTS).rev() {
+            let name = stored(&field_at(field, k));
+            let one = self.at(Term::field(&first, None), at);
+            let split = self.at(Predicate::present(one), at);
+            let kept = self.at(Predicate::not(split), at);
+            let held = self.at(Term::field(&name, None), at);
+            let value = self.at(Term::choose(vec![(kept, held)], None), at);
+            set.push((name, value));
+        }
+        self.node(flow, at, |plan| plan.map(set));
     }
 
     /// A row for each element of a list, which goes to a column.

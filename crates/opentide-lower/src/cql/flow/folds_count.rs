@@ -260,7 +260,7 @@ pub(super) proof fn lemma_term_gives(
 
 /// The same at one place.
 #[verifier::spinoff_prover]
-proof fn lemma_one_gives(
+pub(super) proof fn lemma_one_gives(
     names: Names,
     s: Shape,
     term: Term,

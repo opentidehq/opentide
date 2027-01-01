@@ -20,6 +20,7 @@ use vstd::prelude::*;
 pub mod aggregates;
 pub mod arrays;
 pub mod joins;
+pub mod named;
 pub mod parsed;
 pub mod read;
 pub mod rows;

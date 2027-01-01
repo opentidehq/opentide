@@ -697,10 +697,8 @@ proof fn lemma_spread_two(list: Seq<Member>, fates: Seq<Fate<Value>>, kinds: Seq
 }
 
 /// What `(a, b)` holds, where each is a constant that is no list: the two.
-/// Its unfolding of `value` reaches `shaped`, which grew with
-/// `compared_sides`; hence the limit.
+/// `shaped` is hidden: `value` reaches it, and it grows with each operator.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(20)]
 proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq<Member>)
     requires
         e.says matches Says::Among(op, of_x, Set::Listed(of)) && op@ == "in"@ && *of_x == x
@@ -720,6 +718,9 @@ proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: S
     ensures
         members(q, e) == (|m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list)),
 {
+    hide(constant);
+    hide(type_of);
+    hide(shaped);
     reveal_with_fuel(members, 2);
     reveal_with_fuel(super::member_values, 2);
     reveal(super::member_kinds);
@@ -727,6 +728,9 @@ proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: S
     let values = super::member_values(q, e);
     let fates = seq![Ok::<Value, Stop>(list[0].value), Ok::<Value, Stop>(list[1].value)];
     assert(kinds =~= seq![(list[0].ty, true), (list[1].ty, true)]);
+    assert(values.len() == 2);
+    assert(values[0] == value(q, a));
+    assert(values[1] == value(q, b));
     assert(values =~= seq![just(list[0].value), just(list[1].value)]);
     lemma_spread_two(list, fates, kinds);
     let said = members(q, e);

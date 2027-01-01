@@ -55,11 +55,11 @@ impl Lowerer<'_> {
 
     /// Stated and not proved yet: `split()`.
     ///
-    /// Where the array is held as fields `a[0]`, `a[1]` and not as a list column, the
-    /// lowering keeps those fields in every row it makes, and `meaning`'s `piece` says that
-    /// they are gone: "it copies ALL fields, except the array that is split"
-    /// (functions-split). `split(a)` of `a[0]="p"`, `a[1]="q"` gives `a[0]="p"` in both
-    /// rows. So the contract is not one that the code keeps.
+    /// Two things keep this contract from the code. `rows::split` has the events of one
+    /// event stand together, in the order of the events, and an `expand` node over rows
+    /// that stand in no order is a flow of that only in any order
+    /// (`flow::arrays::expands`). And a field inside an element (`a[0].b`) stays in the
+    /// rows where the query does not name one, as no term can list it.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
