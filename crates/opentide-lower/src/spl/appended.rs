@@ -563,7 +563,12 @@ pub(in crate::spl) open spec fn order_behind(n: int, first: Seq<int>, then: Seq<
 }
 
 /// It is an order, and gives the rows of the first and behind them those of the second.
-pub(in crate::spl) proof fn lemma_order_behind(a: Tuples, b: Tuples, first: Seq<int>, then: Seq<int>)
+pub(in crate::spl) proof fn lemma_order_behind(
+    a: Tuples,
+    b: Tuples,
+    first: Seq<int>,
+    then: Seq<int>,
+)
     requires
         is_order(first, a.len()),
         is_order(then, b.len()),
@@ -596,7 +601,12 @@ pub(in crate::spl) proof fn lemma_order_behind(a: Tuples, b: Tuples, first: Seq<
 }
 
 /// The plan of both gives the rows of the first and those of the second.
-pub(in crate::spl) proof fn lemma_union_node(j: formal::Json, a: formal::Json, b: formal::Json, p: means::Plan)
+pub(in crate::spl) proof fn lemma_union_node(
+    j: formal::Json,
+    a: formal::Json,
+    b: formal::Json,
+    p: means::Plan,
+)
     requires
         is_node(j, "union"@, seq![("inputs"@, formal::Json::List(seq![a, b]))]),
         says_plan(j, p),

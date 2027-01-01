@@ -1887,3 +1887,22 @@ fn spl_takes_every_event_of_a_streamed_append() {
         assert_eq!(module.contains("50000"), cut, "{query}: {module}");
     }
 }
+
+/// Splunk reads a column of a subsearch whose name is no field as its own words, so which rows such
+/// a subsearch keeps is left to it. Any other column is a field, also one whose name has a `$`.
+#[test]
+fn spl_leaves_columns_that_are_no_fields_to_splunk() {
+    for (column, boxed) in [
+        ("h", false),
+        ("$h", false),
+        ("_x", false),
+        ("savedsearch", true),
+        ("tag::h", true),
+        ("query", true),
+        ("earliest", true),
+    ] {
+        let query = format!("index=a [search index=b | eval \"{column}\"=1 | table \"{column}\"]");
+        let module = lower("spl", &query).module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
+    }
+}

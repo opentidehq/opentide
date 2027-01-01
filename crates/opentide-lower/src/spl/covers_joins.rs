@@ -7,11 +7,17 @@ use super::appended::{can_mix, mix_of};
 #[cfg(verus_keep_ghost)]
 use super::flattened::flat_cols;
 #[cfg(verus_keep_ghost)]
-use super::meaning::Layout;
+use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::Flow;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::joined::{Joining, is_file, joining, pair, woven as is_woven};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, On};
+#[cfg(verus_keep_ghost)]
+use super::nested::{meets, settles, single};
+#[cfg(verus_keep_ghost)]
+use super::nested_said::{asks_all, slash_in_text};
 #[cfg(verus_keep_ghost)]
 use super::paired::{is_joint, joined_column, times_apart};
 #[cfg(verus_keep_ghost)]
@@ -23,7 +29,9 @@ use super::staged::{stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::table::{Column, Kind, any_text, one_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text};
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, listed, one};
 use vstd::prelude::*;
 
 verus! {
@@ -178,6 +186,51 @@ proof fn check_woven(a: Record, b: Record, cols: Layout)
 {
     let whence = seq![(1int, 0int), (0int, 0int)];
     assert(whence[0] == (1int, 0int) && whence[1] == (0int, 0int));
+}
+
+/// The columns of `[search … | table h _x]`: `h` alone is asked.
+proof fn check_asked(cols: Layout)
+    requires
+        cols.closed && cols.elements == Map::<Text, Text>::empty(),
+        cols.known == Map::<Text, Column>::empty().insert("h"@, any_text()).insert(
+            "_x"@,
+            any_text(),
+        ),
+    ensures
+        asks_all(cols, seq!["h"@]),
+{
+    reveal_strlit("h");
+    reveal_strlit("_x");
+    assert("h"@[0] == 'h' && "_x"@[0] == '_');
+    let all = seq!["h"@];
+    assert(all[0] == "h"@);
+}
+
+/// A field that is not there meets no value, and any field meets a column without one.
+proof fn check_met()
+    ensures
+        meets(Value::Missing, Value::Missing),
+        !meets(Value::Missing, Value::Str("a"@)),
+        single(Value::Missing) && single(Value::Str("a/b"@)) && slash_in_text(Value::Str("a/b"@)),
+{
+    reveal_strlit("a");
+    let all = listed(one(Value::Missing));
+    assert(all =~= seq![Value::Missing]);
+}
+
+/// A subsearch that gives no row settles that no row passes.
+proof fn check_settled(g: Ground, whole: Whole, cols: Layout, of: On)
+    ensures
+        settles(
+            g,
+            whole,
+            cols,
+            seq!["h"@],
+            of,
+            |g: Ground, f: Flow| f == Flow { rows: Seq::empty(), cols },
+            false,
+        ),
+{
 }
 
 } // verus!

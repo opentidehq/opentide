@@ -73,6 +73,9 @@ mod mapped;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod nested;
+#[cfg(verus_keep_ghost)]
+mod nested_said;
 mod paired;
 #[cfg(verus_keep_ghost)]
 mod paired_said;
@@ -93,6 +96,7 @@ mod searched;
 mod sets;
 #[cfg(verus_keep_ghost)]
 mod shuffled;
+mod slashed;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod staged;
