@@ -22,10 +22,13 @@ impl Places<'_> {
     #[verus_spec]
     pub(super) fn span(&self, range: (usize, usize)) -> ByteSpan {
         let Some(expanded) = self.0 else {
-            return ByteSpan::new(range.0, range.1);
+            return ByteSpan {
+                start: range.0,
+                end: range.1,
+            };
         };
         let (start, end) = expanded.source_range(range.0, range.1);
-        ByteSpan::new(start, end)
+        ByteSpan { start, end }
     }
 
     /// The macros a range comes from, outermost first.
@@ -50,7 +53,10 @@ impl Places<'_> {
             definition.push_str(name);
             out.push(Via {
                 name: name.clone(),
-                at: Some(ByteSpan::new(piece.call.start, piece.call.end)),
+                at: Some(ByteSpan {
+                    start: piece.call.start,
+                    end: piece.call.end,
+                }),
                 definition,
             });
             i += 1;
