@@ -196,7 +196,16 @@ pub open spec fn once_table(w: World, left: nat, name: Text, run: RunId) -> Fate
 /// Whether a module has the plans that a session has names for, and is read for one run of which
 /// something is said.
 pub open spec fn carries(w: World, of: Names) -> bool {
-    has_plans(w, of) && one_run(w)
+    &&& has_plans(w, of)
+    &&& one_run(w)
+    &&& forall|i: int| 0 <= i < of.once.len() ==> w.module.once.contains(#[trigger] of.once[i])
+}
+
+/// Whether a session has the names of another, and more.
+pub open spec fn has_all(more: Names, of: Names) -> bool {
+    &&& has_most(more, of)
+    &&& of.once.len() <= more.once.len()
+    &&& forall|i: int| 0 <= i < of.once.len() ==> #[trigger] of.once[i] == more.once[i]
 }
 
 /// Whether the subqueries of a command found these, wherever the command reads them.
@@ -515,7 +524,7 @@ pub proof fn lemma_more_flows(
 )
     requires
         flows(j, less, of, known, may),
-        has_most(more, less),
+        has_all(more, less),
     ensures
         flows(j, more, of, known, may),
 {
@@ -537,11 +546,16 @@ pub proof fn lemma_more_flows(
 pub proof fn lemma_has_less(w: World, more: Names, less: Names)
     requires
         carries(w, more),
-        has_most(more, less),
+        has_all(more, less),
     ensures
         carries(w, less),
 {
     assert((more.given)(ground(w)));
+    assert forall|i: int| 0 <= i < less.once.len() implies w.module.once.contains(
+        #[trigger] less.once[i],
+    ) by {
+        assert(less.once[i] == more.once[i]);
+    }
     assert forall|i: int| 0 <= i < less.plans.len() implies {
         let one = #[trigger] less.plans[i];
         w.module.plans.contains_key(one.0) && says_plan(one.1, w.module.plans[one.0])
@@ -717,7 +731,7 @@ pub proof fn lemma_named_flows(
     requires
         flows(j, less, of, known, may),
         refers(r, name),
-        has_most(more, less),
+        has_all(more, less),
         more.plans.len() == less.plans.len() + 1,
         more.plans.last() == (name, j),
     ensures
@@ -746,6 +760,12 @@ pub proof fn lemma_named_flows(
         let deeper = w.deeper();
         assert(carries(deeper, less)) by {
             lemma_has_less(w, more, less);
+            assert(carries(w, less));
+            assert forall|i: int| 0 <= i < less.once.len() implies deeper.module.once.contains(
+                #[trigger] less.once[i],
+            ) by {
+                assert(w.module.once.contains(less.once[i]));
+            }
             assert forall|i: int| 0 <= i < less.plans.len() implies {
                 let one = #[trigger] less.plans[i];
                 deeper.module.plans.contains_key(one.0) && says_plan(
@@ -795,11 +815,12 @@ pub proof fn lemma_eased(
     requires
         flows(from, names(was), of, known, may),
         is.speaks() == was.speaks(),
+        is.alone() == was.alone(),
         to == from && is.named() == was.named() || exists|name: Text|
             is.named() == was.named().push((name, from)) && #[trigger] refers(to, name),
     ensures
         flows(to, names(is), of, known, may),
-        has_most(names(is), names(was)),
+        has_all(names(is), names(was)),
 {
     if to == from && is.named() == was.named() {
         lemma_more_flows(from, names(was), names(is), of, known, may);
@@ -866,11 +887,14 @@ pub open spec fn neat(of: Knows) -> bool {
 }
 
 /// Whether a name may be that of the key at `k` of an order. One of the lowering's has no dot
-/// and is no `$value`, which a command writes for itself, and a `$keep` has the number of its
-/// place: no key is copied over another.
+/// and is no `$value` or `$lookup`, which a command writes for itself, and a `$keep` has the
+/// number of its place: no key is copied over another.
 pub open spec fn neat_key(name: Text, k: int) -> bool {
     &&& is_ours(name) || is_plain(name)
-    &&& is_ours(name) ==> !name.contains('.') && !starts(name, "$value"@)
+    &&& is_ours(name) ==> !name.contains('.') && !starts(name, "$value"@) && !starts(
+        name,
+        "$lookup"@,
+    )
     &&& starts(name, "$keep"@) ==> name == nth_name("$keep"@, k as nat)
 }
 
@@ -926,6 +950,13 @@ pub proof fn lemma_made_name(what: Text, k: nat)
         assert("$value"@[1] == 'v');
         if starts(name, "$value"@) {
             assert(name.take(6)[1] == name[1]);
+        }
+    }
+    assert(!starts(name, "$lookup"@)) by {
+        reveal_strlit("$lookup");
+        assert("$lookup"@[1] == 'l');
+        if starts(name, "$lookup"@) {
+            assert(name.take(7)[1] == name[1]);
         }
     }
     if starts(name, "$keep"@) {
