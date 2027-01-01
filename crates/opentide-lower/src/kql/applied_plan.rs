@@ -696,12 +696,13 @@ pub(in crate::kql) proof fn lemma_apply_same(q: Asked, was: Tabled, before: Tabl
                 && is.given == made.given
         }),
 {
+    hide(covers_applied);
     hide(after_stage);
     hide(applied);
     hide(applied_columns);
     let made = after_stage(q, before, of);
     lemma_apply_stage(q, before, of);
-    reveal(covers_applied_in_place);
+    lemma_covered_adds(q, before, of);
     if let Does::Apply(x, stages, _) = of.is {
         lemma_same_lists(was, before, x);
         let (start, other) = (sub_table(before, x, Seq::empty()), sub_table(was, x, Seq::empty()));
@@ -721,8 +722,42 @@ pub(in crate::kql) proof fn lemma_apply_same(q: Asked, was: Tabled, before: Tabl
     }
 }
 
-/// What a covered `mv-apply` is as a stage.
+/// What an `mv-apply` that only adds is as a stage.
 #[verifier::spinoff_prover]
+proof fn lemma_adding_stage(q: Asked, t: Tabled, of: Stage)
+    requires
+        of.is matches Does::Apply(x, stages, _) && adds_only(stages@) && well_listed(t, x),
+    ensures
+        after_stage(q, t, of) == applied(q, t, of),
+        shape_step(q, t, of).columns == applied(q, t, of).columns,
+        shape_step(q, t, of).open == applied(q, t, of).open,
+        shape_step(q, t, of).stored == t.stored,
+        shape_step(q, t, of).given == t.given,
+        after_stage(q, t, of).stored == t.stored,
+        after_stage(q, t, of).given == t.given,
+{
+    if let Does::Apply(x, stages, _) = of.is {
+        let added = stages@;
+        let start = sub_table(t, x, Seq::empty());
+        assert forall|k: int| 0 <= k < added.len() implies !((#[trigger] added[k]).is is Sort) by {
+            assert(is_added(added[k]));
+        }
+        lemma_applied_stages(q, start, of, added.len());
+        lemma_shape_walked(q, start, of, added, added.len());
+    }
+}
+
+/// Only what such a stage is asked for that of a covered one.
+proof fn lemma_covered_adds(q: Asked, t: Tabled, of: Stage)
+    requires
+        covers_applied(q, t, of),
+    ensures
+        of.is matches Does::Apply(x, stages, _) && adds_only(stages@) && well_listed(t, x),
+{
+    reveal(covers_applied_in_place);
+}
+
+/// What a covered `mv-apply` is as a stage.
 pub(in crate::kql) proof fn lemma_apply_stage(q: Asked, t: Tabled, of: Stage)
     requires
         covers_applied(q, t, of),
@@ -735,16 +770,9 @@ pub(in crate::kql) proof fn lemma_apply_stage(q: Asked, t: Tabled, of: Stage)
         after_stage(q, t, of).stored == t.stored,
         after_stage(q, t, of).given == t.given,
 {
-    reveal(covers_applied_in_place);
-    if let Does::Apply(x, stages, _) = of.is {
-        let added = stages@;
-        let start = sub_table(t, x, Seq::empty());
-        assert forall|k: int| 0 <= k < added.len() implies !((#[trigger] added[k]).is is Sort) by {
-            assert(is_added(added[k]));
-        }
-        lemma_applied_stages(q, start, of, added.len());
-        lemma_shape_walked(q, start, of, added, added.len());
-    }
+    hide(covers_applied);
+    lemma_covered_adds(q, t, of);
+    lemma_adding_stage(q, t, of);
 }
 
 /// The choice's walk of a covered `mv-apply` is that of the stage.
