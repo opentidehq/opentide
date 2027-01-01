@@ -9,7 +9,10 @@
 //! Also the steps to it from what `zero_filters` put on the inputs (`plans::zeros_put`): each
 //! filter behind those that an input had is a placeholder's ([`lemma_filter_is_zeros`]), a
 //! placeholder with a zero value to compare with has one ([`lemma_zeros_filtered`]), and it is true
-//! just where the row's value is no zero value ([`lemma_put_zero_true`]).
+//! just where the row's value is no zero value ([`lemma_put_zero_true`]), if it reads the
+//! placeholder's column ([`reads_column`]). The lowering writes it so, but `plans::is_filter_of`
+//! says only that the term has the column's name, so that is still asked and no theorem of whole
+//! rules has these steps.
 //!
 //! It is not so of every placeholder, and there `ordinary::zeros_right` does not hold:
 //! - Of an enum whose first listed value is a real one the lowering leaves only a missing value
@@ -33,11 +36,13 @@ use opentide_semantics::spelled::{lemma_pred, nth_term};
 use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 use opentide_semantics::text::fold;
 use opentide_semantics::truth::any;
-use opentide_semantics::value::{Text, Value, lemma_one_is_settled, one, scaled, two_to};
+use opentide_semantics::value::{Text, Value, column, lemma_one_is_settled, one, scaled, two_to};
 use opentide_yaral::reading::{Kind, Query, Sign};
 use vstd::prelude::*;
 
 use super::Lowering;
+use super::carried::lemma_field_gives;
+use super::columns::reads;
 use super::compare::{lemma_one_compared, single};
 use super::fields::Zero;
 use super::meaning::asked::Typing;
@@ -436,8 +441,29 @@ pub(super) proof fn lemma_zeros_filtered(
         #[trigger] is.filters@[k as int]@[g]).formal() == filter.1.formal();
 }
 
-/// So a filter that `zero_filters` put for a placeholder is true on a row just where what the
-/// row has in the placeholder's column is no zero value of the type of its zero value.
+/// Whether a filter of a placeholder reads the placeholder's column of the row, as the one that
+/// `zero_filters` writes does (`Term::field` of the column's name). `plans::is_filter_of` says
+/// only that the term has the name in `field`, so `zeros_put` does not give this.
+pub(super) open spec fn reads_column(
+    l: Lowering,
+    name: Text,
+    filter: (Vec<usize>, Predicate),
+) -> bool {
+    exists|bare: Term, column: Term, unmarked: Predicate|
+        #![trigger is_filter_of(l, name, l.placeholders.at(name)->Some_0.zero->Some_0, bare, column, unmarked, filter.1)]
+        is_filter_of(
+            l,
+            name,
+            l.placeholders.at(name)->Some_0.zero->Some_0,
+            bare,
+            column,
+            unmarked,
+            filter.1,
+        ) && reads(column, means::Term::Field("$ph."@ + name, None))
+}
+
+/// So a filter that `zero_filters` put for a placeholder, which reads its column, is true on a
+/// row just where what the row has there is no zero value of the type of its zero value.
 pub(super) proof fn lemma_put_zero_true(
     l: Lowering,
     name: Text,
@@ -450,6 +476,7 @@ pub(super) proof fn lemma_put_zero_true(
 )
     requires
         is_zero_filter(l, name, filter),
+        reads_column(l, name, filter),
         said.formal() == filter.1.formal(),
         l.profile.says().language == "yaral"@,
         ({
@@ -457,17 +484,19 @@ pub(super) proof fn lemma_put_zero_true(
             zero_is(zero, of) && !(zero is EnumOpen) && !(zero is Message) && !(zero is Open)
         }),
         is_typed(v, of),
-        forall|bare: Term, column: Term|
-            get(bare.formal(), "field"@) == Some(formal::Json::Str("$ph."@ + name))
-                && #[trigger] dressed(column.formal(), bare.formal()) ==> worth(w, column, at, v),
+        v == one(column(Value::Map(at.row), "$ph."@ + name)),
     ensures
         true_when(w, said, at, !is_zero(v, of)),
 {
     let zero = l.placeholders.at(name)->Some_0.zero->Some_0;
-    let (bare, column, unmarked) = choose|bare: Term, column: Term, unmarked: Predicate| #[trigger]
-        is_filter_of(l, name, zero, bare, column, unmarked, filter.1);
-    assert(dressed(column.formal(), bare.formal()));
-    lemma_zero_filter(l, name, zero, of, bare, column, unmarked, filter.1, w, at, v);
+    let (bare, term, unmarked) = choose|bare: Term, term: Term, unmarked: Predicate|
+        #![trigger is_filter_of(l, name, zero, bare, term, unmarked, filter.1)]
+        is_filter_of(l, name, zero, bare, term, unmarked, filter.1) && reads(
+            term,
+            means::Term::Field("$ph."@ + name, None),
+        );
+    lemma_field_gives(w, term, "$ph."@ + name, at);
+    lemma_zero_filter(l, name, zero, of, bare, term, unmarked, filter.1, w, at, v);
 }
 
 } // verus!
