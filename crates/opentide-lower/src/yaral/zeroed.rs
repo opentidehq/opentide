@@ -18,14 +18,14 @@
 use opentide_semantics::env::{Scope, Tuple};
 use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Text, Value, column, one, over};
-use opentide_yaral::reading::{Kind, Part, Query};
+use opentide_yaral::reading::{Kind, Line, Part, Query, Says};
 use vstd::prelude::*;
 
 use super::Lowering;
 use super::event_rows::laid;
 use super::fed::{input_right, source_told};
 use super::fits::{fits, lemma_input_named, read_typing};
-use super::given::{Side, says_side, side_right};
+use super::given::{Side, gives_field, says_side, side_right};
 use super::handing::{lemma_given_own, lemma_side_defines, own_value};
 use super::laid::{layout_of, lemma_input_meant, message_at};
 use super::linked::Chained;
@@ -34,7 +34,8 @@ use super::meaning::fields::path_type;
 use super::meaning::stages::copies::{Copy, copies_of, unnested};
 use super::meaning::stages::data::{Source, is_zero};
 use super::meaning::stages::events::Bound;
-use super::meaning::stages::events::{Ctx, Picks, events_of};
+use super::marked::lemma_line_marked;
+use super::meaning::stages::events::{Ctx, Picks, events_of, source_of};
 use super::meaning::stages::groups::{filters_zero, from_function};
 use super::meaning::stages::reads::{match_by, parts_of, sides, variables};
 use super::members::member_of;
@@ -56,7 +57,8 @@ use super::spelled::{below_root, without_graph};
 use super::started::{in_match, keys_said, names_field};
 use super::stood::{
     all_given, asks_zero, assigns, bare_ask, defined, defines, holds_of, is_line, is_test,
-    keeps_case, lemma_defined, lemma_lines_hold, line_at, one_value, plain_lines, sorts_query,
+    keeps_case, lemma_defined, lemma_lines_hold, line_at, one_each, one_value, plain_lines,
+    sorts_query,
     type_by, zero_held,
 };
 use super::variables::{all_fields, from_side, read_below, zeros_known};
@@ -70,6 +72,241 @@ use crate::told::{alike, gives, true_when};
 
 verus! {
 
+/// Each expression of some lines is that of one of them.
+proof fn lemma_part_line(lines: Seq<Line>, k: int) -> (e: int)
+    requires
+        0 <= k < parts_of(lines).len(),
+    ensures
+        0 <= e < lines.len(),
+        lines[e].says == Says::Part(parts_of(lines)[k]),
+    decreases lines.len(),
+{
+    let before = lines.drop_last();
+    if k < parts_of(before).len() {
+        let e = lemma_part_line(before, k);
+        assert(parts_of(lines)[k] == parts_of(before)[k]);
+        e
+    } else {
+        lines.len() - 1
+    }
+}
+
+/// In a query whose lines are plain no placeholder is assigned what a function gives.
+proof fn lemma_no_function(query: Query, y: Text)
+    requires
+        plain_lines(query),
+    ensures
+        !from_function(query, y),
+{
+    let parts = parts_of(query.events@);
+    if from_function(query, y) {
+        let (k, j) = choose|k: int, j: int|
+            0 <= k < parts.len() && 0 <= j < sides(parts[k]).len() && (#[trigger] sides(
+                parts[k],
+            )[j]).0 == y && sides(parts[k])[j].1.is is Call;
+        let e = lemma_part_line(query.events@, k);
+        assert(is_line(query, e) && line_at(query, e) == parts[k]);
+        if is_test(query, e) {
+            assert(sides(parts[k]).len() == 0);
+        } else {
+            lemma_defined(parts[k]);
+        }
+    }
+}
+
+/// The events of the variables have that of each of them, from its source.
+proof fn lemma_event_there(ctx: Ctx, vars: Seq<Text>, p: Picks, v: Text)
+    requires
+        vars.contains(v),
+    ensures
+        events_of(ctx, vars, p).contains_key(v),
+        events_of(ctx, vars, p)[v].from == source_of(ctx, v),
+    decreases vars.len(),
+{
+    if vars.last() != v {
+        let k = choose|k: int| 0 <= k < vars.len() && vars[k] == v;
+        assert(vars.drop_last()[k] == v);
+        lemma_event_there(ctx, vars.drop_last(), p, v);
+    }
+}
+
+/// Whether each input is read from what the meaning reads its variable from, which is one of the
+/// query.
+pub(super) open spec fn sources_meant(m: Made, ctx: Ctx) -> bool {
+    forall|i: int|
+        0 <= i < m.was.inputs@.len() ==> super::fits::comes_from(
+            (#[trigger] m.was.inputs@[i]).source,
+            source_of(ctx, var_of(m, i)),
+        ) && variables(ctx.query).contains(var_of(m, i))
+}
+
+/// What a line that assigns gives has the type that the schema gives what the lowering reads.
+proof fn lemma_line_typed(m: Made, ctx: Ctx, e: int, y: Text, p: Picks)
+    requires
+        made_right(m, ctx.query),
+        sources_meant(m, ctx),
+        zeros_plain(ctx),
+        defines(ctx.query, e, y),
+        in_match(ctx.query, y),
+        p.contains_key(path_of(ctx.query, e).of@),
+        super::fits::input_of(m.mid, path_of(ctx.query, e).of@) is Some,
+    ensures
+        read_typing(m.mid, path_of(ctx.query, e)) == type_by(ctx, p, e),
+        !(type_by(ctx, p, e) is Message),
+        !(type_by(ctx, p, e) is Unknown),
+        names_only(
+            read_below(m.mid, path_of(ctx.query, e)).map_values(
+                |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step),
+            ),
+        ),
+{
+    let path = path_of(ctx.query, e);
+    let q = bare_ask(ctx, p);
+    assert(typed_line(ctx, p, e, y));
+    assert(plain_path(path));
+    lemma_input_named(m.mid, path.of@);
+    assert(m.mid.inputs == m.was.inputs);
+    let i = super::fits::input_of(m.mid, path.of@)->0;
+    assert(m.was.inputs@[i].var@ == path.of@);
+    assert(var_of(m, i) == path.of@);
+    lemma_event_there(ctx, variables(ctx.query), p, path.of@);
+    assert(super::meaning::fields::seen(q, path.of@).from == source_of(ctx, path.of@));
+    lemma_read_typed(m.mid, q, path);
+    assert(read_below(m.mid, path) == below_root(path.steps@));
+    let to = |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step);
+    let under = below_root(path.steps@).map_values(to);
+    let whole = super::meaning::fields::steps_of(path);
+    assert forall|h: int| 0 <= h < under.len() implies (#[trigger] under[h]) is Name by {
+        assert(under[h] == whole[h] || under[h] == whole[h + 1]);
+    }
+}
+
+/// Each placeholder that `match` asks a zero value of, and that a line assigns, has a filter.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_asked_filtered(
+    m: Made,
+    ctx: Ctx,
+    l: Lowering,
+    y: Text,
+) -> (r: (int, int))
+    requires
+        made_right(m, ctx.query),
+        plain_lines(ctx.query),
+        sources_meant(m, ctx),
+        zeros_plain(ctx),
+        !l.search,
+        zeros_put(l, ctx.query, m.now, m.last),
+        keys_said(l, ctx.query),
+        l.placeholders == m.mid.placeholders,
+        m.now.filters@.len() == m.was.inputs@.len(),
+        asks_zero(ctx, y),
+        assigns(ctx.query, y),
+    ensures
+        0 <= r.0 < m.was.inputs@.len(),
+        m.now.filters@[r.0]@.len() <= r.1 < m.last.filters@[r.0]@.len(),
+        zero_name(m.last.filters@[r.0]@[r.1]) == y,
+{
+    broadcast use vstd::std_specs::vec::axiom_spec_len;
+
+    let query = ctx.query;
+    assert(in_match(query, y));
+    assert(l.keys.has(y));
+    assert(query.matched@.len() > 0);
+    assert(!zeros_kept(query));
+    // A line that assigns it, and the input of its event.
+    let c0 = choose|c: int| #[trigger] defines(query, c, y);
+    assert(is_line(query, c0));
+    assert(m.at.contains(c0));
+    let c = choose|c: int| 0 <= c < m.at.len() && m.at[c] == c0;
+    assert(line_at(query, m.at[c]) == *m.lines[c]);
+    let path = path_of(query, c0);
+    assert(one_each(m.was, query));
+    let input = super::fits::input_of(m.was, path.of@)->Some_0 as usize;
+    lemma_defined(line_at(query, c0));
+    let other = match line_at(query, c0).is {
+        Kind::Compare(a, _, b, _) => if a.is == Kind::Field(path) {
+            *a
+        } else {
+            *b
+        },
+        _ => arbitrary(),
+    };
+    assert(says_side(*m.lines[c], y, other));
+    assert(gives_field(m.was, *m.lines[c], y, input));
+    lemma_input_named(m.was, path.of@);
+    let a = lemma_line_marked(
+        m.was,
+        m.mid,
+        m.is,
+        m.lines,
+        m.none,
+        m.had,
+        m.sides,
+        m.steps,
+        m.by,
+        c as usize,
+        y,
+        input,
+    );
+    // Its placeholder, which is made by no function.
+    let all = m.mid.placeholders.entries();
+    super::named::lemma_at_some(m.mid.placeholders, a);
+    super::named::lemma_at_there(m.mid.placeholders, y);
+    let found = m.mid.placeholders.at(y)->Some_0;
+    let n = choose|n: int| 0 <= n < all.len() && (#[trigger] all[n]).1 == found && all[n].0@ == y;
+    assert(super::marked::marks(all, m.sides, m.steps, m.steps.len() as int));
+    assert(n == a);
+    assert(super::marked::all_had(all, m.was.inputs@.len() as int));
+    assert(super::marked::had_by(all[a].1, m.was.inputs@.len() as int));
+    lemma_sides_fields(m.was, query, m.lines, m.at, m.used, m.sides);
+    assert(zeros_known(m.mid, m.sides));
+    assert(!found.made);
+    // The side of that line, whose field is found.
+    assert(super::given::has_sides(m.was, m.lines, m.sides, m.lines.len() as int));
+    let k = choose|k: int|
+        0 <= k < m.sides.len() && (#[trigger] m.sides[k]).condition == c && m.sides[k].name@ == y
+            && super::given::is_ready(m.sides[k], input);
+    assert(side_right(m.was, m.lines, m.sides[k]));
+    lemma_side_field(*m.lines[c], m.sides[k].name@, *m.sides[k].other);
+    assert(m.mid.inputs == m.was.inputs);
+    assert(super::variables::located_side(m.mid, m.sides[k]));
+    assert(found.zero is Some);
+    let zero = found.zero->Some_0;
+    // It is that of the type of a line, which is no message.
+    assert(from_side(m.mid, m.sides, y, zero));
+    let j = choose|j: int|
+        0 <= j < m.sides.len() && (#[trigger] m.sides[j]).name@ == y && (
+        m.sides[j].other.is matches Kind::Field(from) && super::variables::zero_typed(
+            m.mid,
+            from,
+            zero,
+        ));
+    let side = m.sides[j];
+    assert(side_right(m.was, m.lines, side));
+    let e = m.at[side.condition as int];
+    assert(is_line(query, e) && line_at(query, e) == *m.lines[side.condition as int]);
+    lemma_side_defines(query, e, side.name@, *side.other);
+    assert(defines(query, e, y));
+    let from = path_of(query, e);
+    lemma_defined(line_at(query, e));
+    lemma_side_field(line_at(query, e), side.name@, *side.other);
+    lemma_input_named(m.mid, from.of@);
+    let p = only(from.of@, arbitrary());
+    lemma_line_typed(m, ctx, e, y, p);
+    assert(zero_is(zero, type_by(ctx, p, e)));
+    assert(has_zero_filter(l, y));
+    assert forall|h: usize| #[trigger]
+        l.placeholders.at(y)->Some_0.inputs@.contains(h) implies h < m.now.filters@.len() by {
+        assert(found.inputs@.contains(h));
+    }
+    assert(l.placeholders.at(y)->Some_0.inputs@.len() > 0);
+    lemma_zero_is_named(l, query, m.now, m.last, y);
+    let (k, g) = choose|k: int, g: int|
+        #![trigger m.last.filters@[k]@[g]]
+        0 <= k < m.now.filters@.len() && m.now.filters@[k]@.len() <= g < m.last.filters@[k]@.len()
+            && zero_name(m.last.filters@[k]@[g]) == y;
+    (k, g)
+}
 /// Each side of a query whose lines are plain is a field: a line that is no definition has none.
 pub(super) proof fn lemma_sides_fields(
     l: Lowering,
@@ -477,7 +714,13 @@ pub(super) proof fn lemma_zero_row(
     }
     super::fits::lemma_same_input(m.mid.inputs@, m.l.inputs@, path.of@, 0);
     lemma_input_named(m.mid, path.of@);
-    lemma_read_typed(m.l, super::Ctx::Below(i as usize), q, r.world, s, path);
+    lemma_input_named(m.l, path.of@);
+    let at = super::fits::input_of(m.l, path.of@)->0;
+    assert(super::fits::comes_from(
+        m.l.inputs@[at].source,
+        super::meaning::fields::seen(q, m.l.inputs@[at].var@).from,
+    ));
+    lemma_read_typed(m.l, q, path);
     assert(read_typing(m.mid, path) == read_typing(m.l, path));
     assert(read_below(m.mid, path) == below_root(path.steps@));
     let to = |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step);
@@ -621,30 +864,23 @@ proof fn lemma_side_field(line: Part, name: Text, other: Part)
     lemma_defined(line);
 }
 
-/// The type that the schema gives what the lowering reads of a path is the meaning's.
+/// The type that the schema gives what the lowering reads of a path is the meaning's, where its
+/// input is read from what the meaning reads the variable from.
 proof fn lemma_read_typed(
     l: Lowering,
-    here: super::Ctx,
     q: super::meaning::asked::Asked,
-    w: World,
-    s: opentide_semantics::env::Scope,
     path: opentide_yaral::reading::Path,
 )
     requires
-        fits(l, here, q, w, s),
-        super::fits::input_of(l, path.of@) is Some,
+        super::fits::input_of(l, path.of@) matches Some(i) && super::fits::comes_from(
+            l.inputs@[i].source,
+            super::meaning::fields::seen(q, path.of@).from,
+        ),
         !(path_type(q, path) is Unknown),
         without_graph(true, below_root(path.steps@)) == below_root(path.steps@),
     ensures
         read_typing(l, path) == path_type(q, path),
 {
-    lemma_input_named(l, path.of@);
-    let i = super::fits::input_of(l, path.of@)->0;
-    let source = l.inputs@[i].source;
-    assert(super::fits::comes_from(
-        source,
-        super::meaning::fields::seen(q, l.inputs@[i].var@).from,
-    ));
     let to = |step: opentide_yaral::reading::Step| super::meaning::fields::step_of(step);
     assert(path.steps@.map_values(to) =~= super::meaning::fields::steps_of(path));
     assert(below_root(path.steps@).map_values(to) =~= super::meaning::fields::rootless(

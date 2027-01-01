@@ -1248,7 +1248,7 @@ proof fn lemma_handed_has(
 }
 
 /// The filters of an input are those of `definitions` and then the sorted lines.
-proof fn lemma_sorted_sizes(m: Made)
+pub(super) proof fn lemma_sorted_sizes(m: Made)
     requires
         defined_by(m.was, m.mid, m.is, m.lines, m.none, m.had, m.sides, m.steps, m.by),
         is_bare(m.was, m.none),
@@ -1540,7 +1540,7 @@ pub(super) proof fn lemma_handed(
 }
 
 /// The inputs are as many before and after `definitions`, each with its lists.
-proof fn lemma_same_sizes(m: Made)
+pub(super) proof fn lemma_same_sizes(m: Made)
     requires
         defined_by(m.was, m.mid, m.is, m.lines, m.none, m.had, m.sides, m.steps, m.by),
         steps_covered(m.mid, m.lines, m.sides, m.steps),
