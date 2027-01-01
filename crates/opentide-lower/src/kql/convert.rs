@@ -1640,14 +1640,17 @@ pub(super) fn elements_of(of: Term) -> Term {
 // unproved(no-promise): a choice between two ways to ask for an element, each of which is proved to
 // give what the meaning allows (of a column that holds no list they may differ)
 /// Whether a list of one is told from its element: what makes a list or takes a
-/// part of a value gives it as it is, and a column does not.
+/// part of a value gives it as it is, and so does a column read as it stands
+/// ([`Term::held`]); a column read as a field does not.
 #[verus_verify(external_body)]
 pub(super) fn is_exact(of: &Json) -> bool {
     if let Some(cases) = under(of, "choose") {
         return cases_are_exact(cases) && else_is_exact(of);
     }
     let Some(name) = under(of, "call") else {
-        return under(of, "const").is_some() || under(of, "box").is_some();
+        return under(of, "held").is_some()
+            || under(of, "const").is_some()
+            || under(of, "box").is_some();
     };
     let Is::Str(name) = &name.kind else {
         return false;

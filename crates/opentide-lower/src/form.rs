@@ -1265,6 +1265,42 @@ impl Term {
         Self(r)
     }
 
+    /// A column of the row as it stands: a list of one is told from its element.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            get(r.formal(), "const"@) is None,
+            get(r.formal(), "bool"@) is None,
+            get(r.formal(), "field"@) is None,
+            get(r.formal(), "held"@) == Some(formal::Json::Str(name@)),
+            get(r.formal(), "row"@) is None,
+            r.formal() == formal::Json::Object(seq![("held"@, formal::Json::Str(name@))]),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Held(
+                name@,
+                None,
+            ),
+    )]
+    pub fn held(name: &str) -> Self {
+        let r = object(vec![("held", text(name))]);
+        proof! {
+            lemma_plainly(json(r));
+            letters!["held" "field" "const" "bool" "row"];
+            let column = ("held"@, formal::Json::Str(name@));
+            assert(json(r)->Object_0 =~= seq![column]);
+            lemma_there(seq![column], 0);
+            lemma_under(seq![column], "const"@, -1);
+            lemma_under(seq![column], "bool"@, -1);
+            lemma_under(seq![column], "field"@, -1);
+            lemma_under(seq![column], "row"@, -1);
+            assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x
+                == means::Term::Held(name@, None) by {
+                lemma_held(name@, x);
+            }
+        }
+        Self(r)
+    }
+
     /// A constant the query writes.
     #[must_use]
     #[verus_spec(r =>
