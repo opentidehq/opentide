@@ -1548,7 +1548,6 @@ proof fn lemma_told_apart(
     );
 }
 
-/// Each joined row of a window has its ends in the columns that the group reads, and its events a
 /// The joined rows of such a rule read what `match` asks of their events.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(60)]
@@ -1626,6 +1625,7 @@ proof fn lemma_asked_grouped<'a, 's, 'p>(
     lemma_grouped_rows(asked, window, parts, g, f, ctx, w, at, of, made, steps, lines, join);
 }
 
+/// Each joined row of a window has its ends in the columns that the group reads, and its events a
 /// value of each thing of `match`.
 #[verifier::spinoff_prover]
 proof fn lemma_ends_read<'a, 's, 'p>(
