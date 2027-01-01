@@ -35,6 +35,8 @@ const TWO: &str = "00000000-0000-4000-8047-0000000000a2";
 type Sent = Arc<Mutex<Vec<(String, Operation)>>>;
 
 struct Scripted {
+    /// The platform it stands in for.
+    id: &'static str,
     sent: Sent,
     /// The rule the tenant does not hold.
     missing: Option<&'static str>,
@@ -102,7 +104,7 @@ impl Deployer for Scripted {
 
 impl Platform for Scripted {
     fn id(&self) -> &'static str {
-        "sentinel"
+        self.id
     }
     fn auditor(&self) -> Option<&dyn Auditor> {
         Some(self)
@@ -116,6 +118,7 @@ fn scripted() -> (Scripted, Sent) {
     let sent = Sent::default();
     (
         Scripted {
+            id: "sentinel",
             sent: Arc::clone(&sent),
             missing: None,
             refused: None,
@@ -375,6 +378,11 @@ fn a_refused_deploy_is_rearm_failed_with_the_platforms_words() {
     assert_eq!(failed.get("result").and_then(Json::as_str), Some("failed"));
     let error = failed.get("error").and_then(Json::as_str).unwrap();
     assert!(error.contains("BadRequest"), "{error}");
+    // One rule's refusal is not the other's.
+    assert_eq!(
+        targets(&report)[1],
+        row("Two", "rearmed", &["backup added"])
+    );
 }
 
 #[test]
@@ -389,6 +397,11 @@ fn more_than_max_changed_rules_needs_allow_bulk() {
     let report = hygiene(ws.path(), &rearm(), platform);
     assert_eq!(outcome(&report), status("rearm_failed", ExitCode::Failure));
     assert!(sent.lock().unwrap().is_empty());
+    // No rule has a row of its own: each says why the run sent none.
+    for target in data(&report, "targets").as_array().unwrap() {
+        let error = target.get("error").and_then(Json::as_str).unwrap();
+        assert!(error.contains("max_changed_rules"), "{error}");
+    }
     let (platform, sent) = scripted();
     let allowed = Args {
         allow_bulk: true,
@@ -1059,4 +1072,91 @@ fn unused_of_a_workspace_without_exclusions_finds_none_and_measures_nothing() {
         r#"{"window":"30d","owners":[],"not_judged":0}"#
     );
     assert!(sent.lock().unwrap().is_empty());
+}
+
+/// A rule with a block of `platform` and nothing in it but `lines`.
+fn bare_rule(uuid: &str, name: &str, platform: &str, lines: &str) -> String {
+    format!(
+        "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+         created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule.\n\
+         configurations:\n  {platform}:\n{lines}"
+    )
+}
+
+/// A re-arm reads and sends the stale targets' platform, under `RELEASE`, and
+/// nothing else: a rule that only another platform or a `PREVIEW` run would
+/// plan, and that the plan refuses, does not stop it.
+#[test]
+fn a_rearm_plans_the_stale_platforms_release_run_alone() {
+    let ws = workspace();
+    // Splunk is enabled and has no tenant; its rule does not compile.
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/splunk.toml"),
+        "[platform]\nenabled = true\nname = \"Splunk\"\n",
+    )
+    .unwrap();
+    let splunk = bare_rule(
+        "00000000-0000-4000-8047-0000000000a3",
+        "Three",
+        "splunk",
+        "    status: PRODUCTION\n",
+    );
+    write_rule(ws.path(), "three", &splunk);
+    // A `PREVIEW` run's rule, which still carries a vendor id.
+    let staging = bare_rule(
+        "00000000-0000-4000-8047-0000000000a4",
+        "Four",
+        "sentinel",
+        "    status: STAGING\n    rule_id: abc\n",
+    );
+    write_rule(ws.path(), "four", &staging);
+
+    let (platform, sent) = scripted();
+    let report = hygiene(ws.path(), &rearm(), platform);
+
+    assert_eq!(outcome(&report), status("passed", ExitCode::Success));
+    assert_eq!(
+        targets(&report),
+        vec![
+            row("One", "rearmed", &["scanner added"]),
+            row("Two", "rearmed", &["backup added"]),
+        ]
+    );
+    assert_eq!(sent.lock().unwrap().len(), 2);
+}
+
+/// A stale rule that also stands on a platform whose tenant has the same name
+/// is sent to the stale platform only.
+#[test]
+fn a_rearm_sends_a_rule_to_its_stale_platform_alone() {
+    let ws = workspace();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../tests/golden/fixtures/deploy-tenants/.opentide/configurations/platforms/splunk.toml",
+    );
+    std::fs::copy(
+        from,
+        ws.path()
+            .join(".opentide/configurations/platforms/splunk.toml"),
+    )
+    .unwrap();
+    let path = ws.path().join("objects/rules/one.yaml");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(
+        "  splunk:\n    status: PRODUCTION\n    query: index=a\n    scheduling:\n      \
+         cron: '*/5 * * * *'\n",
+    );
+    std::fs::write(&path, text).unwrap();
+
+    let (sentinel, sent) = scripted();
+    let (mut splunk, splunk_sent) = scripted();
+    splunk.id = "splunk";
+    let mut registry = Registry::new();
+    registry.register(Box::new(sentinel)).unwrap();
+    registry.register(Box::new(splunk)).unwrap();
+    let report = hygiene_over(ws.path(), &rearm(), &registry, &|| false);
+
+    assert_eq!(outcome(&report), status("passed", ExitCode::Success));
+    assert_eq!(sent.lock().unwrap().len(), 2);
+    assert_eq!(*splunk_sent.lock().unwrap(), []);
 }
