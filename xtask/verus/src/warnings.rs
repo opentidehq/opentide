@@ -6,6 +6,10 @@
 //! of them several times. What cargo says of no crate and no place (its network, a manifest key it
 //! does not know) is shown and not held.
 //!
+//! The solver warns too, of a trigger it can't use and drops (`WARNING: (12,4): 'if' cannot be used
+//! in patterns.`). It names no file, only a line of what Verus sent it. Its place is the module
+//! that Verus named last, in the crate that cargo named last.
+//!
 //! [`Reader`] takes the output line by line, says which lines to show, and keeps the places.
 //! [`judge`] holds each crate to none, but for the crates that `xtask/verus.toml`'s `[warnings]`
 //! still gives a number.
@@ -19,6 +23,9 @@ use std::path::Path;
 /// What Verus says of a quantifier whose trigger it chose with low confidence: a note, counted
 /// as a warning is. Its other notes say how far a run is, or belong to one of these.
 const CHOSE_TRIGGERS: &str = "automatically chose triggers";
+
+/// How Verus names the module it proves.
+const VERIFYING: &str = "note: verifying module ";
 
 /// One warning at one place.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,6 +57,8 @@ pub struct Reader {
     places: Places,
     /// The crates cargo says were compiled with warnings.
     warned: BTreeSet<String>,
+    /// The crate that cargo compiles, and the module that Verus proves, as they were last named.
+    now: (String, String),
 }
 
 impl Reader {
@@ -62,6 +71,7 @@ impl Reader {
             dropped: false,
             places: Places::new(),
             warned: BTreeSet::new(),
+            now: (String::new(), String::new()),
         }
     }
 
@@ -82,6 +92,20 @@ impl Reader {
             self.dropped = false;
             show.push(line.to_owned());
             return show;
+        }
+        if let Some(name) = compiled(&text) {
+            name.clone_into(&mut self.now.0);
+        } else if let Some(module) = text.strip_prefix(VERIFYING) {
+            let module = module.split([',', ' ']).next().unwrap_or(module);
+            module.clone_into(&mut self.now.1);
+        } else if let Some((line, column, said)) = solver(&text) {
+            let (name, module) = self.now.clone();
+            self.places.entry(name).or_default().insert(Place {
+                file: format!("module {module}, in what the solver reads"),
+                line,
+                column,
+                message: format!("the solver drops a trigger: {said}"),
+            });
         }
         // A `note:` below the lines of a message is a part of it. Cargo's own messages end with no
         // blank line: Verus's note on a trigger, and cargo's progress, never belong to one.
@@ -189,6 +213,22 @@ fn is_progress(text: &str) -> bool {
             && verb.starts_with(|c: char| c.is_ascii_uppercase())
             && (verb.ends_with("ing") || verb.ends_with("ed"))
     })
+}
+
+/// The crate that cargo says it compiles: `   Compiling x v1.0.0 (/path)`.
+fn compiled(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let rest = text
+        .strip_prefix("Compiling ")
+        .or_else(|| text.strip_prefix("Checking "))?;
+    rest.split_once(" v").map(|(name, _)| name)
+}
+
+/// The place and the text of a warning of the solver: `WARNING: (12,4): x`.
+fn solver(text: &str) -> Option<(usize, usize, &str)> {
+    let (at, said) = text.strip_prefix("WARNING: (")?.split_once("): ")?;
+    let (line, column) = at.split_once(',')?;
+    Some((line.parse().ok()?, column.parse().ok()?, said))
 }
 
 /// The crate of cargo's ``warning: `x` (lib) generated 3 warnings``.
@@ -446,6 +486,34 @@ warning: `opentide-analysis` (manifest) generated 1 warning
         let (shown, places) = read(&format!("{MACRO}{longer}{moved}{MACRO}    Finished\n"));
         assert_eq!(shown, format!("{MACRO}{moved}    Finished\n"));
         assert_eq!(places["opentide-semantics"].len(), 2);
+    }
+
+    #[test]
+    fn a_trigger_that_the_solver_drops_is_a_place_of_the_module() {
+        let text = "\
+    Checking opentide-lower v1.5.2 (/w/crates/opentide-lower)
+note: verifying module kql::applied
+
+WARNING: (77206,8): 'if' cannot be used in patterns.
+WARNING: (77206,8): 'if' cannot be used in patterns.
+note: verifying module kql::applied_plan, function opentide_lower::kql::applied_plan::lemma_a
+
+WARNING: (77206,8): 'if' cannot be used in patterns.
+    Finished `dev` profile
+";
+        let (shown, places) = read(text);
+        assert_eq!(shown, text);
+        let place = |module: &str| Place {
+            file: format!("module {module}, in what the solver reads"),
+            line: 77206,
+            column: 8,
+            message: "the solver drops a trigger: 'if' cannot be used in patterns.".to_owned(),
+        };
+        let expected = BTreeSet::from([place("kql::applied"), place("kql::applied_plan")]);
+        assert_eq!(
+            places,
+            Places::from([("opentide-lower".to_owned(), expected)])
+        );
     }
 
     #[test]
