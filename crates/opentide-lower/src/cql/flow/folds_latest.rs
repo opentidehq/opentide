@@ -4,7 +4,7 @@
 //! field", functions-selectlast). It holds for any rows of a table, so for all of them and
 //! for those of one group, whatever order the engine picks for rows of one time.
 //!
-//! No step uses it yet. Only ghost code: a normal build has none of it.
+//! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{AggregateOf, Item, exact, items_of};
 #[cfg(verus_keep_ghost)]
@@ -19,6 +19,8 @@ use opentide_semantics::value::{Key, Order, Record, Text, Value, key, keys, one}
 use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::super::flow::a_time;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates::{latest_has, newer};
 #[cfg(verus_keep_ghost)]
@@ -245,14 +247,27 @@ pub proof fn lemma_sorted_rising<T>(
 }
 
 // ---- The items of the aggregate
+/// A place after that of every time: where a row with no time stands.
+pub open spec fn after_every_time() -> int {
+    0x1_0000_0000_0000_0000int * 1_000_000int
+}
+
+/// Where a row of this time stands among the times.
+pub open spec fn rank(time: Value) -> int {
+    match time {
+        Value::Time(m) => m,
+        _ => after_every_time(),
+    }
+}
+
 /// One item of a row: its value, and its time for a place.
 pub open spec fn timed_item(
     table: Table,
     value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> int,
+    time: spec_fn(Record) -> Value,
     row: int,
 ) -> Item {
-    Item { value: one(value(table[row].row)), row, place: seq![Key::Time(time(table[row].row))] }
+    Item { value: one(value(table[row].row)), row, place: seq![key(time(table[row].row))] }
 }
 
 /// Whether an aggregate is `last` of `value` in the order of `time`, of every row.
@@ -261,8 +276,9 @@ pub open spec fn last_by_time(
     a: AggregateOf,
     table: Table,
     value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> int,
+    time: spec_fn(Record) -> Value,
 ) -> bool {
+    &&& forall|i: int| 0 <= i < table.len() ==> a_time(time((#[trigger] table[i]).row))
     &&& a.agg.agg is Last
     &&& !a.agg.each
     &&& taken(e, a.agg.skip_missing)
@@ -280,7 +296,7 @@ pub open spec fn last_by_time(
         0 <= i < table.len() && at.row == table[i].row ==> (order[0].term)(at) == Ok::<
             Value,
             opentide_semantics::env::Stop,
-        >(Value::Time(time(table[i].row)))
+        >(time(table[i].row))
 }
 
 /// The items of some rows are one for each.
@@ -290,7 +306,7 @@ proof fn lemma_timed_items(
     table: Table,
     rows: Seq<int>,
     value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> int,
+    time: spec_fn(Record) -> Value,
     at: Scope,
 )
     requires
@@ -356,12 +372,13 @@ proof fn lemma_timed_items(
         assert(of(here.part(0)) == Ok::<Value, opentide_semantics::env::Stop>(v));
         let there = here.element(0, "value"@, one(v));
         assert(there.row == table[rows[k]].row);
-        let t = Value::Time(time(table[rows[k]].row));
+        let t = time(table[rows[k]].row);
+        assert(a_time(time(table[rows[k]].row)));
         assert((order[0].term)(there.part(0)) == Ok::<Value, opentide_semantics::env::Stop>(t));
         assert(opentide_semantics::keys::place_of(order, there) == Ok::<
             Seq<Key>,
             opentide_semantics::env::Stop,
-        >(seq![Key::Time(time(table[rows[k]].row))])) by {
+        >(seq![key(time(table[rows[k]].row))])) by {
             let terms = order.map_values(|b: By| b.term);
             let read = opentide_semantics::keys::read_all(terms, there);
             assert(terms.len() == 1 && terms[0] == order[0].term);
@@ -370,7 +387,7 @@ proof fn lemma_timed_items(
             }
             reveal_with_fuel(key, 2);
             assert(opentide_semantics::keys::as_keys(read->Ok_0) =~= seq![
-                Key::Time(time(table[rows[k]].row)),
+                key(time(table[rows[k]].row)),
             ]);
         }
         let values = seq![one(v)];
@@ -412,7 +429,7 @@ pub open spec fn latest_of(
     table: Table,
     rows: Seq<int>,
     value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> int,
+    time: spec_fn(Record) -> Value,
     v: Value,
 ) -> bool {
     if forall|k: int| 0 <= k < rows.len() ==> one(value(table[#[trigger] rows[k]].row)) is Missing {
@@ -424,7 +441,7 @@ pub open spec fn latest_of(
                 j: int,
             |
                 0 <= j < rows.len() && !(one(value(table[#[trigger] rows[j]].row)) is Missing)
-                    ==> time(table[rows[j]].row) <= time(table[rows[k]].row)
+                    ==> rank(time(table[rows[j]].row)) <= rank(time(table[rows[k]].row))
     }
 }
 
@@ -480,7 +497,7 @@ pub proof fn lemma_latest(
     table: Table,
     rows: Seq<int>,
     value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> int,
+    time: spec_fn(Record) -> Value,
     turn: Site,
     at: Scope,
 )
@@ -521,13 +538,15 @@ pub proof fn lemma_latest(
     let items = ordered.map_values(item);
     let by_order = a.order->Some_0;
     let by = |x: Item, y: Item| places(by_order, x.place, y.place, by_order.len());
-    let number = |x: Item| time(table[x.row].row);
+    let number = |x: Item| rank(time(table[x.row].row));
     assert(by_number(by, number, items)) by {
         assert forall|x: Item, y: Item| items.contains(x) && items.contains(y) implies ((
         #[trigger] by(x, y)) is After <==> number(x) > number(y)) by {
             let i = choose|i: int| 0 <= i < items.len() && items[i] == x;
             let j = choose|j: int| 0 <= j < items.len() && items[j] == y;
             assert(x == item(ordered[i]) && y == item(ordered[j]));
+            assert(0 <= ordered[i] < n && 0 <= ordered[j] < n);
+            assert(a_time(time(table[ordered[i]].row)) && a_time(time(table[ordered[j]].row)));
             reveal_with_fuel(places, 2);
             reveal_with_fuel(keys, 2);
         }
@@ -580,7 +599,9 @@ pub proof fn lemma_latest(
         assert forall|j: int|
             0 <= j < rows.len() && !(one(
                 value(table[#[trigger] rows[j]].row),
-            ) is Missing) implies time(table[rows[j]].row) <= time(table[rows[k]].row) by {
+            ) is Missing) implies rank(time(table[rows[j]].row)) <= rank(
+            time(table[rows[k]].row),
+        ) by {
             let m = choose|m: int| 0 <= m < s.len() && #[trigger] s[m] == item(rows[j]);
             assert(every[m] == s[m].value);
             assert(m <= i);
@@ -598,7 +619,7 @@ pub proof fn lemma_latest_event(
     table: Table,
     rows: Seq<int>,
     value: spec_fn(Record) -> Value,
-    time: spec_fn(Record) -> int,
+    time: spec_fn(Record) -> Value,
     events: Events,
     field: Text,
     v: Value,
@@ -610,7 +631,7 @@ pub proof fn lemma_latest_event(
             0 <= k < rows.len() ==> (#[trigger] events[k])(field) == one(value(table[rows[k]].row)),
         forall|i: int, j: int|
             0 <= i < rows.len() && 0 <= j < rows.len() && #[trigger] newer(events[i], events[j])
-                ==> time(table[rows[i]].row) > time(table[rows[j]].row),
+                ==> rank(time(table[rows[i]].row)) > rank(time(table[rows[j]].row)),
     ensures
         if forall|k: int| 0 <= k < events.len() ==> !there((#[trigger] events[k])(field)) {
             v is Missing
@@ -633,7 +654,7 @@ pub proof fn lemma_latest_event(
                 j: int,
             |
                 0 <= j < rows.len() && !(one(value(table[#[trigger] rows[j]].row)) is Missing)
-                    ==> time(table[rows[j]].row) <= time(table[rows[k]].row);
+                    ==> rank(time(table[rows[j]].row)) <= rank(time(table[rows[k]].row));
         assert(events[k](field) == v);
         assert forall|j: int|
             0 <= j < events.len() && there((#[trigger] events[j])(field)) implies !newer(
