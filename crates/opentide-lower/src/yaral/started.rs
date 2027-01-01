@@ -816,14 +816,12 @@ proof fn lemma_line_found(first: Lowering, query: Query, i: int, path: Path)
     requires
         are_found(first.inputs@, query),
         is_line(query, i),
-        line_at(query, i).is matches Kind::Compare(a, _, b, _) && (a.is == Kind::Field(path) || b.is
-            == Kind::Field(path)),
+        reads_name(line_at(query, i), path.of@),
     ensures
         names_input(query, path.of@),
         input_of(first, path.of@) matches Some(n) && 0 <= n <= usize::MAX && n
             < first.inputs@.len(),
 {
-    lemma_side_read(line_at(query, i), path);
     assert(said_by(query.events@[i]) == Some(line_at(query, i)));
     assert(names_input(query, path.of@));
     lemma_input_from(first.inputs@, path.of@, 0);
@@ -879,6 +877,7 @@ pub(super) proof fn lemma_starts(
             defined(line_at(query, i))->Some_0.1.of@,
         ) matches Some(n) && 0 <= n <= usize::MAX) by {
             let path = defined(line_at(query, i))->Some_0.1;
+            lemma_side_read(line_at(query, i), path);
             lemma_line_found(first, query, i, path);
             lemma_input_from(first.inputs@, x, 0);
             if let Some(n) = input_of(first, x) {
@@ -892,6 +891,12 @@ pub(super) proof fn lemma_starts(
         ) matches Some(path) ==> (input_of(first, path.of@) matches Some(n) && 0 <= n
             <= usize::MAX)) by {
             if let Some(path) = compared(line_at(query, i)) {
+                let part = line_at(query, i);
+                assert(super::lone::own_line(part, path));
+                let k = choose|k: int|
+                    0 <= k < preorder(part).len() && (#[trigger] preorder(part)[k]).is
+                        == Kind::Field(path);
+                assert(is_of(preorder(part)[k], path.of@));
                 lemma_line_found(first, query, i, path);
             }
         }
