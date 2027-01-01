@@ -44,6 +44,8 @@ pub(crate) enum Kind {
     Among(usize),
     /// `n IS NULL`, and with `false` `n IS NOT NULL`: of which column, by its number.
     IsNull(usize, bool),
+    /// It reads no column: the translation works it out, and it can be what the engine drops.
+    Literal,
     /// Any other.
     Other,
 }
@@ -87,12 +89,7 @@ impl Sides {
             of = next;
         }
         if is_where {
-            let pruned = of.without_nulls(told);
-            let next = pruned.without_dropped();
-            // A null side by itself is the translation's to leave out.
-            if of != *self || !self.is_flat() || next != pruned {
-                return next;
-            }
+            return of.without_nulls(told).without_dropped();
         }
         of
     }
@@ -220,6 +217,30 @@ impl Sides {
         }
     }
 
+    /// How the constant of a comparison stands to that of another.
+    fn order(&self, other: &Self, told: &dyn Told) -> Option<Ordering> {
+        match (self, other) {
+            (
+                Self::One(one) | Self::Taken(_, one, ..),
+                Self::One(two) | Self::Taken(_, two, ..),
+            ) => told.order(*one, *two),
+            _ => None,
+        }
+    }
+
+    /// The numbers of the sides that are left.
+    pub(crate) fn numbers(&self, out: &mut Vec<usize>) {
+        match self {
+            Self::One(n) => out.push(*n),
+            Self::Constant(_) => {}
+            Self::Not(of) => of.numbers(out),
+            Self::Two(_, left, right) | Self::Taken(_, _, _, left, right) => {
+                left.numbers(out);
+                right.numbers(out);
+            }
+        }
+    }
+
     /// The sides without each that `n == 1` settles: `n > 0` in an `AND`, and in an `OR`
     /// `n == 1` itself beside `n > 0`. The comparisons with a constant come last then, `==`
     /// before `!=` before the bounds (`PropagateEquals.java`). None where there is no such.
@@ -231,27 +252,33 @@ impl Sides {
             else {
                 return false;
             };
-            let (
-                Self::One(one) | Self::Taken(_, one, ..),
-                Self::One(two) | Self::Taken(_, two, ..),
-            ) = (&sides[value], &sides[other])
-            else {
-                return false;
-            };
-            let order = if of == to {
-                told.order(*one, *two)
-            } else {
-                None
-            };
-            order.is_some_and(|order| match how {
-                Against::Same => false,
-                Against::Different => order.is_ne(),
+            let order = (of == to).then(|| sides[value].order(&sides[other], told));
+            order.flatten().is_some_and(|order| match how {
+                // Beside `n != 1` the engine keeps `n == 2`.
+                Against::Same | Against::Different => false,
                 // `n == 1 OR n > 1` is `n >= 1`.
                 Against::Above(with) => order.is_gt() || order.is_eq() && (with || !and),
                 Against::Below(with) => order.is_lt() || order.is_eq() && (with || !and),
             })
         };
         let count = sides.len();
+        let excludes = |value: usize, other: usize| {
+            let (Kind::Compared(of, Against::Same), Kind::Compared(to, how)) =
+                (kinds[value], kinds[other])
+            else {
+                return false;
+            };
+            let order = (of == to).then(|| sides[value].order(&sides[other], told));
+            order.flatten().is_some_and(|order| match how {
+                Against::Same => order.is_ne(),
+                Against::Different => false,
+                Against::Above(with) => order.is_lt() || order.is_eq() && !with,
+                Against::Below(with) => order.is_gt() || order.is_eq() && !with,
+            })
+        };
+        if and && (0..count).any(|value| (0..count).any(|other| excludes(value, other))) {
+            return Some(vec![Self::Constant(false)]);
+        }
         let pair = (0..count).find_map(|value| {
             let other = (0..count).find(|other| settled(value, *other))?;
             Some(if and { (value, other) } else { (other, value) })
@@ -350,22 +377,36 @@ impl Sides {
     }
 
     /// The sides of a condition of a `WHERE` without the null ones of an `OR`. An `AND` with a
-    /// null side keeps no row, and is that side.
+    /// null side keeps no row, and is that side; the `NOT` of a null is the null.
     fn without_nulls(&self, told: &dyn Told) -> Self {
+        let is_null = |side: &Self| matches!(side, Self::One(n) if told.kind(*n) == Kind::Null);
         let (and, left, right) = match self {
             Self::Two(and, left, right) => (and, left, right),
-            Self::Not(of) => return Self::Not(Box::new(of.without_nulls(told))),
+            Self::Not(of) => {
+                let of = of.without_nulls(told);
+                return if is_null(&of) {
+                    of
+                } else {
+                    Self::Not(Box::new(of))
+                };
+            }
             _ => return self.clone(),
         };
         let (left, right) = (left.without_nulls(told), right.without_nulls(told));
-        let is_null = |side: &Self| matches!(side, Self::One(n) if told.kind(*n) == Kind::Null);
         match (is_null(&left), is_null(&right)) {
-            (true, _) if *and => left,
-            (_, true) if *and => right,
-            (true, _) => right,
-            (_, true) => left,
+            (true, _) if *and && !right.has_literal(told) => left,
+            (_, true) if *and && !left.has_literal(told) => right,
+            (true, _) if !*and && !right.has_literal(told) => right,
+            (_, true) if !*and && !left.has_literal(told) => left,
             _ => Self::Two(*and, Box::new(left), Box::new(right)),
         }
+    }
+
+    /// Whether a side is only of literals, as `1 == 2`.
+    fn has_literal(&self, told: &dyn Told) -> bool {
+        let mut sides = Vec::new();
+        self.numbers(&mut sides);
+        sides.iter().any(|n| told.kind(*n) == Kind::Literal)
     }
 
     /// What is left once the engine dropped what it drops, from the innermost two on.
@@ -544,8 +585,8 @@ mod tests {
 
     use super::{Against, Kind, Sides, Told};
 
-    /// `1` to `3` are `n == 1` to `n == 3`, `4` is `n > 1`, `5` `n IS NULL`, `6` a null; any
-    /// other is a column of its own. `10 + side` is that side where `n` is null.
+    /// `1` to `3` are `n == 1` to `n == 3`, `4` is `n > 1`, `5` `n IS NULL`, `6` a null,
+    /// `9` `n != 1`, `16` is only of literals; any other is a column of its own. `10 + side` is that side where `n` is null.
     struct Of;
 
     impl Told for Of {
@@ -555,11 +596,13 @@ mod tests {
                 4 => Kind::Compared(0, Against::Above(false)),
                 5 => Kind::IsNull(0, true),
                 6 | 11..=14 => Kind::Null,
+                9 => Kind::Compared(0, Against::Different),
+                16 => Kind::Literal,
                 _ => Kind::Other,
             }
         }
         fn order(&self, side: usize, other: usize) -> Option<Ordering> {
-            let value = |side: usize| if side == 4 { 1 } else { side };
+            let value = |side: usize| if matches!(side, 4 | 9) { 1 } else { side };
             Some(value(side).cmp(&value(other)))
         }
         fn of_null(&mut self, side: usize, _: usize) -> Option<usize> {
@@ -642,13 +685,18 @@ mod tests {
             (chain(true, &[1, 7, 5]), false, "((11 & 7) & 5)"),
             (chain(false, &[7, 6, 8]), false, "((7 | 6) | 8)"),
             (chain(false, &[7, 6, 7]), true, "7"),
-            // Where nothing else changes, the null is the translation's to leave out.
+            // No row has two values, which the engine knows before it looks for a null.
+            (chain(true, &[1, 7, 2]), false, "false"),
+            (chain(true, &[1, 7, 4]), false, "false"),
+            (chain(true, &[2, 7, 9]), false, "((2 & 7) & 9)"),
+            (Sides::Not(Box::new(chain(true, &[7, 6, 8]))), true, "6"),
+            // What is only of literals is the translation's to work out.
             (
-                Sides::Not(Box::new(chain(true, &[7, 6, 8]))),
+                Sides::Not(Box::new(chain(false, &[6, 16]))),
                 true,
-                "!((7 & 6) & 8)",
+                "!(6 | 16)",
             ),
-            (Sides::Not(Box::new(chain(true, &[1, 5]))), true, "!11"),
+            (Sides::Not(Box::new(chain(true, &[1, 5]))), true, "11"),
             (
                 Sides::Not(Box::new(Sides::Not(Box::new(one(7))))),
                 false,

@@ -497,7 +497,7 @@ proof fn lemma_most(first: Lower<'_>, of: Pipeline, been: Seq<Been<'_>>, t: Told
 /// Whether the order of a query's rows is that of its `SORT`s, or none. The rows of a `TS` in a
 /// query without a `SORT` or `STATS` come newest first to the first cut
 /// ([`sorted_before`](super::stages::sorted_before), `ended`). The reader writes a `SORT` for
-/// that, so no query that it reads is left out.
+/// that, so what it reads is left out only where `@timestamp` may not be the events' own.
 pub(super) open spec fn is_ordered(of: Pipeline) -> bool {
     super::stages::reads_series(of) ==> super::stages::orders_in(of, of.steps@.len())
 }

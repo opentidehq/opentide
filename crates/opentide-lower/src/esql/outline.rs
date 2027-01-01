@@ -6,6 +6,7 @@
 //! comes out
 
 use opentide_core::ByteSpan;
+use opentide_esql::reading::Query;
 use opentide_esql::{SyntaxKind as K, SyntaxNode, syntax_tree};
 
 use crate::seal::Connective;
@@ -13,13 +14,13 @@ use crate::session::Session;
 
 /// Tells the session of every connective and every stage of a query.
 // unproved(library): it walks the parser's `rowan` tree, which Verus cannot read
-pub fn told(s: &mut Session<'_>, source: &str, simplified: &[ByteSpan]) {
+pub fn told(s: &mut Session<'_>, source: &str, query: &Query) {
     let root = syntax_tree(source);
-    let Some(query) = root.children().find(|n| n.kind() == K::QUERY) else {
+    let Some(tree) = root.children().find(|n| n.kind() == K::QUERY) else {
         return;
     };
-    connectives(s, &query, simplified);
-    for node in query.descendants() {
+    connectives(s, &tree, query);
+    for node in tree.descendants() {
         if is_command(&node) && !wraps(&node) {
             s.stage(at(&node));
         }
@@ -75,14 +76,15 @@ fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
     out
 }
 
-/// Tells the session of every connective in a tree, but for those in a part that the reader
-/// simplified as Elasticsearch does ([`opentide_esql::reading::Query::simplified`]).
+/// Tells the session of every connective in a tree, but for those that the reader wrote anew
+/// as Elasticsearch does, and those in a part that is gone then ([`Query::simplified`] and
+/// [`Query::dropped`]).
 // unproved(library): it walks a `rowan` tree
-fn connectives(s: &mut Session<'_>, root: &SyntaxNode, simplified: &[ByteSpan]) {
+fn connectives(s: &mut Session<'_>, root: &SyntaxNode, query: &Query) {
     for node in root.descendants() {
         let here = at(&node);
         let is_in = |part: &ByteSpan| part.start <= here.start && here.end <= part.end;
-        if simplified.iter().any(is_in) {
+        if query.simplified.contains(&here) || query.dropped.iter().any(is_in) {
             continue;
         }
         let what = match node.kind() {
@@ -143,7 +145,8 @@ mod tests {
     /// it is at.
     fn told_of(query: &str) -> (Vec<String>, Vec<String>) {
         let mut s = Session::new(super::super::profile(), query);
-        told(&mut s, query, &[]);
+        let read = opentide_esql::reading::read(query).unwrap().unwrap();
+        told(&mut s, query, &read);
         let text = |at: (usize, usize)| query.get(at.0..at.1).unwrap_or_default().to_owned();
         let outline = s.outline();
         let stages = outline.stages.iter().map(|&at| text(at)).collect();
@@ -152,6 +155,17 @@ mod tests {
             format!("{:?} {} of {}", one.what, text(one.at), of.join(" | "))
         });
         (stages, shapes.collect())
+    }
+
+    /// What the reader wrote anew is not told, and what is inside a side that stays is.
+    #[test]
+    fn only_what_the_reader_wrote_anew_is_left_out() {
+        let (_, shapes) = told_of("FROM a | WHERE b OR b OR CASE(x AND y, true, false)");
+        assert_eq!(shapes, ["All x AND y of x | y"]);
+        let (_, shapes) = told_of("FROM a | WHERE b OR (b AND CASE(x AND y, true, false))");
+        assert_eq!(shapes, [""; 0]);
+        let (_, shapes) = told_of("FROM a | WHERE b OR x == 1 OR y == 2");
+        assert_eq!(shapes.len(), 1);
     }
 
     /// Each `AND`, `OR` and `NOT` is told once, a chain as one, and each command is a stage.
