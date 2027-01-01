@@ -15,8 +15,8 @@ use vstd::prelude::*;
 use super::super::stages::parsed::{kv_bare, kv_end, kv_key, kv_plain, kv_value, other_space, run};
 #[cfg(verus_keep_ghost)]
 use super::kv_regex::{
-    Class, Classes, down, fits, forms, lemma_down_first, lemma_one, lemma_run, lemma_run_end,
-    lemma_run_to, lemma_some, many, one, row, run_end, taken, value,
+    Class, Classes, angle_free, down, fits, forms, lemma_down_first, lemma_one, lemma_run,
+    lemma_run_end, lemma_run_to, lemma_some, many, one, row, run_end, taken, value,
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_repeat::{first, place, reaches, stops};
@@ -395,7 +395,7 @@ proof fn lemma_raw(k: Classes, once: bool, s: Text, st: State, end: nat)
 }
 
 /// The sign at a `=`, and elsewhere.
-proof fn lemma_sign(k: Classes, m: More, s: Text, st: State)
+pub proof fn lemma_sign(k: Classes, m: More, s: Text, st: State)
     requires
         fits_more(k, m),
         st.at <= s.len(),
@@ -467,6 +467,30 @@ proof fn lemma_keys(k: Classes, m: More, once: bool, s: Text, st: State)
     lemma_either(sq, bare, s, st);
     lemma_either(dq, either(sq, bare), s, st);
     assert(outcomes(keys(k, m, once), s, st) =~= outcomes(bare, s, st));
+}
+
+/// No key begins at a separator or at the end.
+pub proof fn lemma_keys_at_sep(k: Classes, m: More, once: bool, s: Text, st: State)
+    requires
+        fits_more(k, m),
+        st.at <= s.len(),
+        st.at < s.len() ==> is_sep(s[st.at as int]),
+    ensures
+        outcomes(keys(k, m, once), s, st) == Seq::<State>::empty(),
+{
+    let dq = between(k.double, m.key_double, 1, once);
+    let sq = between(k.single, m.key_single, 1, once);
+    let bare = many(m.key, 1, once);
+    if st.at < s.len() {
+        let c = s[st.at as int];
+        assert(!taken(k.double, c) && !taken(k.single, c) && !taken(m.key, c));
+    }
+    lemma_no_quote(k.double, m.key_double, 1, once, s, st);
+    lemma_no_quote(k.single, m.key_single, 1, once, s, st);
+    lemma_some(m.key, s, once, st);
+    lemma_either(sq, bare, s, st);
+    lemma_either(dq, either(sq, bare), s, st);
+    assert(outcomes(keys(k, m, once), s, st) =~= Seq::<State>::empty());
 }
 
 // ---- A token
@@ -594,6 +618,7 @@ proof fn lemma_given(k: Classes, m: More, once: bool, s: Text, st: State)
     requires
         fits_more(k, m),
         kv_plain(s),
+        angle_free(s),
         st.at < s.len(),
         kv_value(s.skip(st.at as int), '=') is Some,
     ensures
@@ -674,6 +699,7 @@ proof fn lemma_given(k: Classes, m: More, once: bool, s: Text, st: State)
             assert(s[i] == after[i - p]);
             assert(bare(after[i - p]));
             assert(!other_space(s[i]));
+            assert(s[i] != '<' && s[i] != '>');
         }
         if end < s.len() {
             assert(s[end as int] == after[n as int]);
@@ -703,6 +729,7 @@ pub proof fn lemma_pair(k: Classes, m: More, once: bool, s: Text, st: State, w: 
     requires
         fits_more(k, m),
         kv_plain(s),
+        angle_free(s),
         pair_at(s, st.at, w, end),
     ensures
         stops(part(k, m, once), k.ends, s, st, end),

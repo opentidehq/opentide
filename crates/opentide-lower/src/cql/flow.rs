@@ -117,6 +117,10 @@ pub mod json_top;
 #[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
+pub mod kv_classes;
+#[cfg(verus_keep_ghost)]
+pub mod kv_found;
+#[cfg(verus_keep_ghost)]
 pub mod kv_named;
 #[cfg(verus_keep_ghost)]
 pub mod kv_part;
