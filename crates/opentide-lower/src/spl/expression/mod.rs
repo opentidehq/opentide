@@ -14,8 +14,9 @@ mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
 mod calls;
+pub(in crate::spl) mod captured;
 mod chain;
-mod choose;
+pub(in crate::spl) mod choose;
 #[cfg(verus_keep_ghost)]
 mod chosen_said;
 mod conditions;
@@ -37,41 +38,42 @@ mod formats;
 mod included;
 mod joins;
 mod likes;
+pub(in crate::spl) mod lines;
 mod listed;
 mod listed_calls;
 #[cfg(verus_keep_ghost)]
-mod listed_said;
+pub(super) mod listed_said;
 mod lists;
 mod looked_calls;
 #[cfg(verus_keep_ghost)]
-mod looked_said;
+pub(super) mod looked_said;
 mod moved_calls;
 #[cfg(verus_keep_ghost)]
-mod moved_said;
+pub(super) mod moved_said;
 mod number_calls;
 mod numbered;
 mod numbers;
 #[cfg(verus_keep_ghost)]
-mod numbers_said;
+pub(super) mod numbers_said;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod ordered;
 mod parted;
 mod points;
 #[cfg(verus_keep_ghost)]
-mod reach;
+pub(super) mod reach;
 mod replaced;
 #[cfg(verus_keep_ghost)]
 mod replaced_said;
 #[cfg(verus_keep_ghost)]
-mod said;
-mod sides;
+pub(super) mod said;
+pub(super) mod sides;
 mod sums;
 mod swaps;
 #[cfg(verus_keep_ghost)]
 mod taking;
 mod text_calls;
-mod texted;
+pub(super) mod texted;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_said;

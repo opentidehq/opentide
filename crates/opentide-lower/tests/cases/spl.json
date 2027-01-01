@@ -9097,5 +9097,242 @@
     "rows": [
       {"b": "pzq"}
     ]
+  },
+  {
+    "name": "stage: eval reads what it wrote, and an assignment of nothing takes a field away",
+    "query": "index=main | eval a=n+1, b=a*2, n=null(), c=if(isnull(n),\"gone\",\"here\"), a=a.\"!\" | where b>4 | eval n=if(isnull(n),\"none\",n), b=b.\"\" | table a b c n",
+    "covers": ["command::search", "command::eval", "command::where", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the page of eval: each assignment reads the ones before it, and one of null() takes the field away",
+    "events": [
+      {"fields": {"index": "main", "n": "2"}},
+      {"fields": {"index": "main", "n": "1"}},
+      {"fields": {"index": "main", "k": "x"}}
+    ],
+    "rows": [{"a": "3!", "b": "6", "c": "gone", "n": "none"}]
+  },
+  {
+    "name": "fields: a name keeps _indextime",
+    "query": "index=main | fields h | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::fields", "command::eval", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "fields: a name keeps what eval set with _",
+    "query": "index=main | eval _x=\"1\" | fields h | eval t=if(isnull(_x),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::fields", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "stage: fields and table of patterns, over events whose fields nobody lists",
+    "query": "index=main | eval _x=\"1\" | fields a* bob | fields - *d | table *b* a1 _x",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::fields", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the pages of fields and table: a * is any run of characters, and fields leaves what begins with _",
+    "events": [
+      {"fields": {"index": "main", "a1": "1", "aid": "2", "bob": "3", "c": "4"}},
+      {"fields": {"index": "main", "ab": "5", "bobs": "6"}}
+    ],
+    "rows": [
+      {"a1": "1", "bob": "3", "_x": "1"},
+      {"ab": "5", "_x": "1"}
+    ]
+  },
+  {
+    "name": "stage: sorted rows stay in order when the field they go by is dropped",
+    "query": "index=main | eval k=n+0 | sort 0 k | fields - k | fields h | head 1 | table h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::sort", "command::fields", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand: dropping a field moves no row",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "3"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}},
+      {"fields": {"index": "main", "h": "c", "n": "2"}}
+    ],
+    "rows": [
+      {"h": "b"}
+    ]
+  },
+  {
+    "name": "stage: table moves _indextime to a column, and what comes after reads it",
+    "query": "index=main | table h _indextime | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::table", "command::eval", "option::eval:assignment", "eval::if", "eval::isnull"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: _indextime is a field of the event that table lists",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"}
+    ]
+  },
+  {
+    "name": "rename: of two new names for a field, its own comes last",
+    "query": "index=main | eval k=n+1 | rename k as j, k as k, n as n | table j k n",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of one name twice: the later pair counts",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}}
+    ],
+    "rows": [
+      {"k": 2, "n": "1"}
+    ]
+  },
+  {
+    "name": "rename: the time an event has, and rows that stay in the order of a field that moves",
+    "query": "index=main | eval k=n+0 | sort 0 k | rename _time as t, k as j, h as m | head 1 | eval s=if(isnull(_time),\"gone\",\"there\"), d=if(isnull(t),\"gone\",\"there\") | table m j s d",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::sort", "command::rename", "command::head", "eval::if", "eval::isnull", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of _indextime: only the new name is left, and renaming moves no row",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "3"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}}
+    ],
+    "rows": [
+      {"m": "b", "j": 1, "s": "gone", "d": "there"}
+    ]
+  },
+  {
+    "name": "stage: search over what eval wrote, with NOT, OR and a word",
+    "query": "index=main | eval k=n+1, _raw=\"x \".h | search (k>2 OR h=a*) NOT h IN (c, d) x | table h k",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the page of search: the terms are asked of the fields as the stages before left them",
+    "events": [
+      {"fields": {"index": "main", "h": "ab", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "4"}},
+      {"fields": {"index": "main", "h": "c", "n": "4"}}
+    ],
+    "rows": [
+      {"h": "ab", "k": 2},
+      {"h": "b", "k": 5}
+    ]
+  },
+  {
+    "name": "fillnull: the field that the rows are sorted by, twice, and a list",
+    "query": "index=main | eval k=if(n=\"\",null(),n) | sort 0 h | makemv delim=\",\" l | fillnull value=none k h k l | head 2 | table h k l",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "eval::null", "command::sort", "command::makemv", "option::makemv:delim", "command::fillnull", "option::fillnull:value", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the page of fillnull: a field that a row lacks is given the value, and no row moves",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "", "l": "x,y"}},
+      {"fields": {"index": "main", "h": "a", "n": "3"}}
+    ],
+    "rows": [
+      {"h": "a", "k": "3", "l": "none"},
+      {"h": "b", "k": "none", "l": ["x", "y"]}
+    ]
+  },
+  {
+    "name": "regex: the end of a field of several values",
+    "query": "| makeresults count=3 | streamstats count as i | eval l=case(i=1,split(\"ab,cd\",\",\"),i=2,split(\"cd,ef\",\",\"),i=3,\"x\") | regex l=\"b$\" | table i",
+    "covers": ["command::makeresults", "command::streamstats", "aggregate::count", "command::eval", "option::eval:assignment", "eval::case", "eval::split", "command::regex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": []
+  },
+  {
+    "name": "rex: a group of the field's own name",
+    "query": "| makeresults | eval f=\"user=bob\" | rex field=f \"user=(?<f>\\w+)\" | table f",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"f": "bob"}
+    ]
+  },
+  {
+    "name": "rex: what looks like a group behind a backslash",
+    "query": "| makeresults | eval f=\"(<x>bob\" | rex field=f \"\\(?<x>(?<y>\\w+)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"y": "bob"}
+    ]
+  },
+  {
+    "name": "rex: a group that only a later match holds",
+    "query": "| makeresults | eval f=\"a1b2b3\" | rex field=f max_match=0 \"a(?<x>\\d)|b(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:max_match", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"x": "1", "y": ["2", "3"]}
+    ]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through a join",
+    "query": "index=main | fields h, _indextime | join h [search index=main | fields h n] | eval lag=_indextime-_time | table h lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::join"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"h": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through append",
+    "query": "index=main | fields h, _indextime | append [search index=main | fields h _indextime] | eval lag=_indextime-_time | table h lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::append"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"h": "a", "lag": 60.0}, {"h": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: an _indextime that is named stays through rename of a pattern",
+    "query": "index=main | fields h, _indextime | rename h* as k* | eval lag=_indextime-_time | table k lag",
+    "covers": ["command::search", "command::fields", "command::eval", "command::table", "option::eval:assignment", "command::rename"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: what is named stays, _indextime is the event's own",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": [{"k": "a", "lag": 60.0}]
+  },
+  {
+    "name": "fields: a removed _raw is not filled",
+    "query": "index=main | fields h n | fields - _raw | fillnull value=0 | stats count by _raw",
+    "covers": ["command::search", "command::fields", "command::fillnull", "command::stats"],
+    "says": "hand",
+    "source": "rows by hand: a field that no event has is not filled, and stats gives no row for it",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "1"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:51:00Z"}
+    ],
+    "rows": []
   }
 ]
