@@ -3321,9 +3321,14 @@ pub open spec fn query(t: Told, of: Query, limit: Option<nat>, after: Flow) -> b
     } else {
         let unordered = !orders_in(of.main, of.main.steps@.len());
         let told = Told { unordered, newest: unordered && reads_series(of.main), ..t };
-        exists|last: Flow| #[trigger]
-            pipeline(told, of.main, nothing(), last) && ended(told, of, put, last, after)
+        comes_through(told, of, put, after)
     }
+}
+
+/// Whether the steps of a query that the engine reads come to this at its end.
+pub open spec fn comes_through(t: Told, of: Query, put: Option<nat>, after: Flow) -> bool {
+    exists|last: Flow| #[trigger]
+        pipeline(t, of.main, nothing(), last) && ended(t, of, put, last, after)
 }
 
 // Cases, worked out by hand -------------------------------------------------------
