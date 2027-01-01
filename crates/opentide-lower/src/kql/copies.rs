@@ -1038,7 +1038,7 @@ fn gives_copy(of: &Does, name: &str) -> bool {
     match of {
         Does::Where(_)
         | Does::Serialize
-        | Does::Reorder
+        | Does::Reorder(..)
         | Does::Render
         | Does::Count(_)
         | Does::Take(..)

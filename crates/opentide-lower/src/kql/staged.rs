@@ -773,7 +773,8 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Top(n, by) => !order_is_read(q.names) && covers_top(q, t, n, by),
         Does::Parse(p) => covers_parse(q, t, p),
         Does::ParseKv(given) => covers_keyed(q, t, columns_of(given@)),
-        Does::Serialize | Does::Reorder | Does::Render => true,
+        Does::Serialize | Does::Render => true,
+        Does::Reorder(of, _) => super::narrowed::are_there(t.columns, of@),
         Does::As(_, number) => number is None,
         Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
         Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
@@ -1032,6 +1033,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         Does::Search(_, Some(asks), called) => !(text_alone(asks) matches Some(s) && lone_word(s))
             || called is Unsaid || !is_told_row(known(from.columns@), from.open),
         Does::Fewer(_, of) => by_pattern(of@),
+        Does::Reorder(of, _) => !super::narrowed::are_there(known(from.columns@), of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
         Does::Top(_, by) => ordered || from.order@.len() > 0 || !(by matches Some(by)
@@ -1062,7 +1064,6 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             )),
         Does::Where(_)
         | Does::Serialize
-        | Does::Reorder
         | Does::Render
         | Does::Count(_)
         | Does::Parse(_)
@@ -1174,10 +1175,8 @@ pub(in crate::kql) proof fn lemma_open(
 /// A stage that changes no row and is left out.
 pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
     requires
-        of.is is Serialize || of.is is Reorder || of.is is Render || (of.is matches Does::As(
-            _,
-            number,
-        ) && number is None) || of.is is Sort,
+        of.is is Serialize || of.is is Render || (of.is matches Does::As(_, number)
+            && number is None) || of.is is Sort,
         goes_on(k, after),
     ensures
         walks_stage(k, table, after, table, of),

@@ -134,7 +134,7 @@ pub(in crate::kql) open spec fn looks_by_name(s: Stage) -> bool {
         Does::Summarize(aggs, keys) => items_name_all(aggs@) && items_name_all(keys@),
         Does::Distinct(star, _) => !star,
         Does::Fewer(..)
-        | Does::Reorder
+        | Does::Reorder(..)
         | Does::Rename(_)
         | Does::Count(_)
         | Does::Take(..)

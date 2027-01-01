@@ -295,7 +295,7 @@ pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> boo
 
 // Walking an expression -------------------------------------------------------------
 /// Whether something holds of an expression and of every part of it.
-pub(super) open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
+pub open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
     decreases of,
 {
     &&& f(of)

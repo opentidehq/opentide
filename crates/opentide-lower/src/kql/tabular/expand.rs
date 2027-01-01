@@ -444,7 +444,8 @@ impl Kql<'_> {
             table.plan = table.plan.at(at, self.s.via());
             table.plan = self.s.eased(table.plan);
         }
-        Self::without_order(table)
+        // No stage here sorts: the elements are in the order of their rows.
+        table
     }
 
     /// `mv-apply … on (…)`: a pipeline over the elements of each row's lists.
@@ -464,7 +465,7 @@ impl Kql<'_> {
         if self.is_row_by_row(&table, of, stages) {
             return self.applied_row_by_row(table, of, stages, at);
         }
-        let mut table = Self::unordered(table);
+        let mut table = Self::let_go(table, true);
         let index = &of.index;
         // The lists, and what the inner pipeline can name of the row around it.
         let mut params = Vec::new();
@@ -595,6 +596,10 @@ impl Kql<'_> {
             }
         }
         let plan = outer.apply(params, made.plan, false).without(after);
-        Table::new(plan, columns, table.open || made.open)
+        // Each row has its elements where it stands, so the order of the rows is the outer one.
+        Table {
+            order: table.order,
+            ..Table::new(plan, columns, table.open || made.open)
+        }
     }
 }
