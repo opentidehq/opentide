@@ -3,7 +3,7 @@
 //! What is proved ([`begun`]): the table of a `search` at the start of a pipeline gives rows that
 //! the written meaning (`rows::search_command`) allows, newest first, for a run within what its
 //! window and its terms are proved for ([`first_ready`]). A run whose window Splunk refuses is
-//! none of those: that its plan stops the run is what `Lowering::window` says, of the window alone.
+//! none of those: for it the plan stops the run ([`refused`]).
 //!
 //! Left out of what is said, by name ([`told_first`]): a search with a subsearch among its terms.
 #[cfg(verus_keep_ghost)]
@@ -39,9 +39,10 @@ use super::cells::{cell, lemma_reads_itself};
 use super::expression::cut_free;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    as_told, asks_of, cols_of, flow_in, flowing, flows, goes_on, grown, is_row, keys_known,
-    lemma_asked, lemma_asked_before, lemma_declared, lemma_goes_on_after, lemma_goes_on_same,
-    lemma_grown_flags, lemma_grown_goes_on, lemma_noted_goes_on, may_run, names, order_known, ways,
+    as_splunk, as_told, asks_of, cols_of, flow_in, flowing, flows, goes_on, grown, is_row,
+    keys_known, lemma_asked, lemma_asked_before, lemma_declared, lemma_goes_on_after,
+    lemma_goes_on_same, lemma_grown_flags, lemma_grown_goes_on, lemma_noted_goes_on, may_run,
+    names, order_known, ways,
 };
 #[cfg(verus_keep_ghost)]
 use super::held::Whole;
@@ -62,8 +63,8 @@ use super::table::Running;
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
-    answers_bound, fails, has_index, index_bounds, inside_values, noted, reader_marks, source_in,
-    window_asked, window_is,
+    answers_bound, fails, has_index, index_bounds, inside_values, lemma_filter_fails, noted,
+    reader_marks, source_in, window_asked, window_is,
 };
 #[cfg(verus_keep_ghost)]
 use super::words::spelled;
@@ -138,6 +139,28 @@ pub(in crate::spl) open spec fn searches(whole: Whole, of: Search) -> spec_fn(
         }
 }
 
+/// Whether a run is one whose window Splunk refuses, and within what the window is proved for.
+pub(in crate::spl) open spec fn refuses(g: Ground, whole: Whole, of: Search) -> bool {
+    let on = on_row(asks_of(g, whole), of_events(), Seq::empty());
+    &&& as_splunk(g)
+    &&& g.run.edges is RightOpen
+    &&& terms::whole_run(on)
+    &&& forall|i: int|
+        0 <= i < of.times@.len() ==> super::times::reachable(on, (#[trigger] of.times@[i]).value@)
+    &&& answers_bound(on, of, false)
+    &&& terms::window_fails(on, of, false)
+}
+
+/// Whether the plan of a table stops each run whose window Splunk refuses, as Splunk fails the
+/// search there.
+pub(in crate::spl) open spec fn refused(whole: Whole, to: Table, of: Search) -> bool {
+    forall|w: World, p: means::Plan|
+        admits(w.module, w.env) && refuses(ground(w), whole, of) && #[trigger] says_plan(
+            to.plan.formal(),
+            p,
+        ) ==> #[trigger] fails(w, p)
+}
+
 /// What the first stage promises: from a lowering that has noted nothing, where the runs of which
 /// something is said are within what the search is proved for, its table gives what the meaning
 /// allows.
@@ -147,6 +170,7 @@ pub(in crate::spl) open spec fn begun(was: Lowering, me: Lowering, to: Table, of
         &&& cut_free(me, was)
         &&& cols_of(to) == of_events()
         &&& to.order is By
+        &&& was.speaks_spl() ==> refused(was.whole(), to, of)
         &&& (forall|g: Ground| #[trigger] (was.whole().runs)(g) ==> first_ready(g, was.whole(), of))
             ==> flows(me, to, searches(was.whole(), of))
     }
@@ -913,6 +937,21 @@ proof fn lemma_begun(
     lemma_goes_on_same(asked, was);
     reveal_strlit("events");
     let q = lemma_source_read(base.plan.formal(), "events"@);
+    if was.speaks_spl() {
+        assert forall|w: World, p: means::Plan|
+            admits(w.module, w.env) && refuses(ground(w), whole, of) && #[trigger] says_plan(
+                to.plan.formal(),
+                p,
+            ) implies #[trigger] fails(w, p) by {
+            let on = on_row(asks_of(ground(w), whole), of_events(), Seq::empty());
+            let input = *p->Filter_input;
+            assert(says_plan(read.plan.formal(), input));
+            assert(mid.speaks_spl());
+            assert(window_asked(mid, on, w, of));
+            assert(fails(w, input));
+            lemma_filter_fails(w, p);
+        }
+    }
     if forall|g: Ground| #[trigger] (whole.runs)(g) ==> first_ready(g, whole, of) {
         assert forall|w: World, p: means::Plan, at: Scope|
             has_plans(w, names(me)) && #[trigger] says_plan(
