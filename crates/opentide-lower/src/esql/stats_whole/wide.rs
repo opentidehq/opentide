@@ -18,6 +18,7 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over
 use opentide_semantics::words::OnEmpty;
 use vstd::prelude::*;
 
+use super::super::columns_proof::{flat as is_flat, lemma_one_flat, tidy_row};
 use super::super::evaluated_proof::{lemma_gives_more, lemma_gives_named, plain};
 use super::super::expr::Lower;
 use super::super::fits::cols_of;
@@ -37,6 +38,7 @@ use super::super::stats_proof::{
     lemma_table_said, only_of, order_name, orders_ok, row_said, rows_cols, stats_cols, stats_ready,
     stats_row_ok, stats_step, value_of,
 };
+use super::super::stats_values::is_plain;
 use super::super::value::{Val, doubled};
 use super::{
     at_place, covers_stats, field_made, is_made, keys_made, lemma_gives_ok, lemma_is_keys,
@@ -137,7 +139,7 @@ pub(in crate::esql) open spec fn wide_said(
 ) -> bool {
     &&& row.behind == behind(those(rows, g.rows))
     &&& g.values.len() == of.by@.len()
-    &&& forall|k: int| 0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List)
+    &&& forall|k: int| 0 <= k < g.values.len() ==> is_plain(#[trigger] g.values[k])
     &&& said.len() == aggs.len()
     &&& row.row == over(
         over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])))),
@@ -153,7 +155,9 @@ pub(in crate::esql) open spec fn wide_said(
             g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
             put_all(Seq::empty(), titles(t, of.by@), g.values),
             one(said[place[i]]),
-        ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value)))
+        ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+            said[place[i]],
+        )
 }
 
 /// The groups of such a node, and what it gives for each.
@@ -338,7 +342,7 @@ proof fn lemma_wide_row(
             ),
         forall|k: int| 0 <= k < g.rows.len() ==> 0 <= #[trigger] g.rows[k] < rows.len(),
         g.values.len() == of.by@.len(),
-        forall|k: int| 0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List),
+        forall|k: int| 0 <= k < g.values.len() ==> is_plain(#[trigger] g.values[k]),
         is_row_each(e, rows, names, aggs, reads, onlys, g, row),
     ensures
         wide_said(t, cols, of, rows, names, aggs, place, g, said, row),
@@ -372,7 +376,9 @@ proof fn lemma_wide_row(
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         key_row,
         one(said[place[i]]),
-    ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) by {
+    ) && (said[place[i]] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+        said[place[i]],
+    ) by {
         let n = place[i];
         assert(is_of_field(t, cols, of, aggs, reads, onlys, i, n));
         assert(is_told(e, aggs[n], rows, counted(rows, g.rows, onlys[n]), reads[n], said[n]));
@@ -558,6 +564,7 @@ proof fn lemma_wide_mapped(
         group_values(t, cols, rows, of.by@, of.gives@, g, vs),
         bared(after.row) == row_said(t, of, keys_written(g.values), vs),
         keeps_single(t, cols, of, after.row),
+        tidy_row(stats_cols(t, cols, of), after.row),
 {
     hide(stats_ready);
     hide(field_is);
@@ -610,7 +617,10 @@ proof fn lemma_wide_mapped(
         g.rows.map_values(|i: int| keyed_row(t, cols, rows, of.by@, rows[i].row)),
         put_all(Seq::empty(), titles(t, of.by@), g.values),
         one(#[trigger] values[i]),
-    ) && (values[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) by {
+    ) && (values[i] is List ==> !gives_one(cols, call_in(of.gives@[i].value))) && is_flat(
+        values[i],
+    ) by {
+        lemma_one_flat(said[place[i]]);
         lemma_one_twice(said[place[i]]);
         reveal_with_fuel(one, 1);
     }
@@ -675,6 +685,7 @@ pub(in crate::esql) proof fn lemma_wide_table(
     hide(wide_said);
     hide(stats_groups);
     hide(stats_step);
+    hide(tidy_row);
     let p = *q->Map_input;
     let (names, aggs, set) = (p->Group_names, p->Group_aggs, q->Map_set);
     lemma_ready_titled(t, cols, of);
@@ -721,6 +732,7 @@ pub(in crate::esql) proof fn lemma_wide_table(
         &&& groups[g].values.len() == of.by@.len()
         &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), gives_of[g])
         &&& keeps_single(t, cols, of, out[g].row)
+        &&& tidy_row(stats_cols(t, cols, of), out[g].row)
     } by {
         assert(wide_said(t, cols, of, rows, names, aggs, place, groups[g], said[g], mid[g]));
         assert(mid[g].behind == behind(those(rows, groups[g].rows)) && groups[g].values.len()

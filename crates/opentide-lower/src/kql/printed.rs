@@ -173,6 +173,7 @@ spec fn start(q: Asked) -> Tabled {
         stored: Map::empty(),
         may: super::meaning::tables::rows::exactly(Ok(seq![Seq::empty()])),
         given: q.given,
+        untold: false,
     }
 }
 

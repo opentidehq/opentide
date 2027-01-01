@@ -21,8 +21,13 @@ use vstd::prelude::*;
 use super::meaning::{Layout, On, can_hold, column_of, is_arrival, is_time, may_have, read};
 #[cfg(verus_keep_ghost)]
 use super::table::{Column, Kind};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
 
 verus! {
+
+/// Some runs of a search.
+pub type Runs = spec_fn(Ground) -> bool;
 
 /// What does not change in a whole search: the user's time zone, where it is known,
 /// and the text that was read.
@@ -31,6 +36,10 @@ pub ghost struct Whole {
     pub zone: Option<Text>,
     /// The search with its macros expanded.
     pub read: Text,
+    /// The runs of which something is said, beside what each run of Splunk's has
+    /// (`flows::as_splunk`): those within what the stages of the search are proved for
+    /// ([`whole`](super::whole)).
+    pub runs: Runs,
 }
 
 /// What is asked of a row that no list function looks into.

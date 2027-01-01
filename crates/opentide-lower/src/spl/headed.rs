@@ -36,6 +36,8 @@ use super::plain::{Cut, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said};
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::Table;
 use super::time::characters;
@@ -244,7 +246,7 @@ pub(super) fn limited(n: u32, stated: bool) -> Limit<u32> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
+            Ok(to) => (forall|me: Lowering| #[trigger] carries(me, table, me, to)) && forall|me: Lowering, first: bool| #![trigger stage_said(me, table, me, to, *of, first)]
                 of.does == Does::Head(*cut) ==> stage_said(me, table, me, to, *of, first),
             Err(from) => from == table && !(of.name@ == "head"@ && told_cut(*of, *cut)),
         },
@@ -273,6 +275,17 @@ pub(super) fn headed(
         assert(start + Seq::<(Text, formal::Json)>::empty() =~= start);
         assert(crate::made::each(Seq::<crate::form::Term>::empty()) == formal::Json::List(Seq::empty())) by {
             assert(crate::made::each(Seq::<crate::form::Term>::empty())->List_0 =~= Seq::empty());
+        }
+        let fields = start + seq![("order"@, by)];
+        reveal_strlit("node");
+        reveal_strlit("input");
+        reveal_strlit("n");
+        reveal_strlit("per");
+        reveal_strlit("order");
+        assert("node"@.len() == 4 && "input"@.len() == 5 && "n"@.len() == 1 && "per"@.len() == 3 && "order"@[0] == 'o' && "order"@.len() == 5 && "input"@[0] == 'i');
+        assert forall|me: Lowering| #[trigger] carries(me, from, me, to) by {
+            lemma_goes_on_itself(me);
+            super::stopped::lemma_carries_first(me, from, me, to, fields);
         }
         assert forall|me: Lowering, first: bool| #![trigger stage_said(me, from, me, to, *of, first)]
             of.does == Does::Head(*cut) implies stage_said(me, from, me, to, *of, first) by {

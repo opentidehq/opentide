@@ -4,6 +4,8 @@
 //!
 //! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
 //! `stages::from_command` and `stages::row_command`: see `sources_proof`.
+//! So is a `FROM` with subqueries whose parts know the columns alike: see `several_proof`.
+//! `FORK` and `LOOKUP JOIN` are not.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Does, Field, Join, Pipeline, Source, Step};
@@ -14,22 +16,36 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::tidy;
 #[cfg(verus_keep_ghost)]
-use super::evaluated_proof::{chained, covers_eval, eval_given, eval_ok, eval_static};
+use super::evaluated_proof::{chained, cols_at, covers_eval, eval_given, eval_ok, eval_static};
 use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, extends, known_of};
+#[cfg(verus_keep_ghost)]
+use super::flags_proof::{inv_fit, says_flags};
+#[cfg(verus_keep_ghost)]
+use super::metadata_proof::{
+    asks_row, lemma_metadata_push, lemma_others_push, others, writes_metadata,
+};
+#[cfg(verus_keep_ghost)]
+use super::several_proof::{
+    Run, are_parts, count_main, in_line, is_led, is_main, is_several, lemma_is_several,
+    named_before, ran, starts_several,
+};
 use super::sorted::Pipe;
 #[cfg(verus_keep_ghost)]
 use super::sorted_proof::turned;
 #[cfg(verus_keep_ghost)]
 use super::sources_proof::{
-    events_ok, from_columns, from_may, is_one_row, is_plain, lemma_gives_from, lemma_gives_row,
-    lemma_row_covers, metadata_of, one_row, plain_metadata, row_start, says_ecs, writes_rows,
+    columns_upto, from_columns, from_may, is_indexed, is_one_row, is_plain, lemma_columns_all,
+    lemma_columns_plain, lemma_gives_from, lemma_gives_row, lemma_made_of_row, lemma_row_covers,
+    made_of_row, metadata_of, one_row, reads_well, row_start, writes_rows,
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Flow, closed};
+#[cfg(verus_keep_ghost)]
+use super::steps::{Been, leads_by, starts};
 use super::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -64,36 +80,78 @@ fn names(of: &[String], name: &str) -> bool {
     false
 }
 
-/// Whether a source is of indices alone, with no metadata but `_id` and `_index`, which
-/// the module's events have.
+/// Whether a source is of indices alone.
 #[verus_spec(r =>
     ensures
         r == is_plain(*of),
 )]
 fn plain(of: &Source) -> bool {
-    if of.indices.is_empty() || !of.subqueries.is_empty() {
-        return false;
+    !of.indices.is_empty() && of.subqueries.is_empty()
+}
+
+/// The metadata that no event has, as columns, and what sets them: the engine is asked for each.
+#[verus_spec(r =>
+    requires
+        known_of(old(columns).0@) == columns_upto(metadata_of(of@), 0),
+    ensures
+        known_of(final(columns).0@) == from_columns(metadata_of(of@), true).known,
+        writes_metadata(r@, metadata_of(of@)),
+)]
+fn set_metadata(of: &[String], columns: &mut Columns) -> Vec<(String, Term)> {
+    proof_decl! { let ghost asked = metadata_of(of@); }
+    let mut set: Vec<(String, Term)> = Vec::new();
+    proof! {
+        assert(asked.take(0) =~= Seq::empty());
+        reveal(Seq::filter);
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of.metadata@.len(),
-            forall|j: int| 0 <= j < i ==> plain_metadata((#[trigger] of.metadata@[j])@),
-        decreases of.metadata@.len() - i,
-    ))]
-    while i < of.metadata.len() {
-        if of.metadata[i].as_str() != "_id" && of.metadata[i].as_str() != "_index" {
-            proof! { assert(!plain_metadata(of.metadata@[i as int]@)); }
-            return false;
+            invariant
+                i <= of@.len(),
+                asked == metadata_of(of@),
+                known_of(columns.0@) == columns_upto(asked, i as int),
+                writes_metadata(set@, asked.take(i as int)),
+            decreases of@.len() - i,
+        ))]
+    while i < of.len() {
+        let field = &of[i];
+        proof! {
+            assert(asked.take((i + 1) as int) =~= asked.take(i as int).push(asked[i as int]));
+            lemma_others_push(asked.take(i as int), asked[i as int]);
+            lemma_metadata_push(others(asked.take(i as int)), asked[i as int]);
+        }
+        proof_decl! { let ghost (had, before) = (set@, columns.0@); }
+        if field.as_str() != "_id" && field.as_str() != "_index" {
+            // A document has one of each, but for the names of its ignored fields.
+            let column = Column::made(field, Ty::Unknown, field.as_str() != "_ignored");
+            let question = Boxed::new(field, Why::Closed, vec![Argument::Row]);
+            let term = Term::boxed(question);
+            proof! { assert(asks_row(term, asked[i as int])); }
+            set.push((stored(field), term));
+            columns.insert(field.clone(), column);
+            proof! {
+                assert(seq![asked[i as int]][0] == asked[i as int]);
+                assert(seq![asked[i as int]].to_set().contains(asked[i as int]));
+                assert(known_of(columns.0@) =~= columns_upto(asked, i + 1));
+                assert forall|k: int| 0 <= k < had.len() implies set@[k] == had[k] by {}
+            }
         }
         i += 1;
     }
-    true
+    proof! {
+        assert(asked.take(asked.len() as int) =~= asked);
+        lemma_columns_all(asked);
+    }
+    set
 }
 
 #[verus_verify]
 impl Lower<'_> {
     /// `FROM` and `TS`.
+    ///
+    /// Of several parts it is proved where each subquery starts with a `FROM` of indices and
+    /// the parts know the columns alike: see `several_proof`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
@@ -104,8 +162,8 @@ impl Lower<'_> {
                 &&& final(self).env.series == of.is_series
                 &&& final(self).aggs == old(self).aggs
                 &&& cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs)
-                &&& forall|h: How| #![trigger events_ok(h.t)]
-                    events_ok(h.t) && says_ecs(*of, old(self).env.ecs) ==> gives(
+                &&& forall|h: How| #![trigger reads_well(h.t, *of, old(self).env.ecs)]
+                    reads_well(h.t, *of, old(self).env.ecs) ==> gives(
                         r.formal(),
                         h,
                         cols_of(final(self).env),
@@ -113,18 +171,42 @@ impl Lower<'_> {
                         turned(Seq::empty(), from_may(h.t, *of)),
                     ) && tidy(r.formal(), h, cols_of(final(self).env))
             },
+            !is_plain(*of) && starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
+                #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
     )]
     pub(super) fn from(&mut self, of: &Source, at: ByteSpan) -> Plan {
         if !plain(of) || !self.env.columns.0.is_empty() {
             return self.many_sources(of, at);
         }
+        self.of_indices(of, at)
+    }
+
+    /// The rows of the indices of a `FROM`. Each event has `_id` and `_index`; of other
+    /// metadata, which no event has, the engine is asked.
+    #[verus_spec(r =>
+        requires
+            is_indexed(*of),
+        ensures
+            *final(self) == (Lower { env: final(self).env, ..*old(self) }),
+            final(self).env.series == of.is_series,
+            cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs),
+            forall|h: How| #![trigger reads_well(h.t, *of, old(self).env.ecs)]
+                reads_well(h.t, *of, old(self).env.ecs) ==> gives(
+                    r.formal(),
+                    h,
+                    cols_of(final(self).env),
+                    of.is_series,
+                    turned(Seq::empty(), from_may(h.t, *of)),
+                ) && tidy(r.formal(), h, cols_of(final(self).env)),
+    )]
+    fn of_indices(&mut self, of: &Source, at: ByteSpan) -> Plan {
         let plan = Plan::source(&of.indices);
         proof_decl! {
             let ghost node = plan.formal();
             let ghost ecs = self.env.ecs;
             let ghost asked = metadata_of(of.metadata@);
         }
-        let r = plan.at(self.s.place(at), self.s.via());
+        let placed = plan.at(self.s.place(at), self.s.via());
         let mut columns = Columns(Vec::new());
         proof! {
             reveal_with_fuel(known_of, 1);
@@ -152,6 +234,11 @@ impl Lower<'_> {
             };
             columns.insert("_index".to_owned(), column);
         }
+        proof! {
+            lemma_columns_plain(asked);
+            assert(known_of(columns.0@) =~= columns_upto(asked, 0));
+        }
+        let set = set_metadata(&of.metadata, &mut columns);
         self.env = Env {
             columns,
             open: true,
@@ -159,66 +246,125 @@ impl Lower<'_> {
             clock: false,
             series: of.is_series,
         };
+        proof_decl! { let ghost (bare, written) = (placed.formal(), set@); }
+        let r = if set.is_empty() {
+            placed
+        } else {
+            placed.map(set)
+        };
         proof! {
-            assert(cols_of(self.env).known =~= from_columns(asked, ecs).known);
+            assert(cols_of(self.env).known == from_columns(asked, ecs).known);
             assert(cols_of(self.env) == from_columns(asked, ecs));
-            assert forall|h: How| #![trigger events_ok(h.t)]
-                events_ok(h.t) && says_ecs(*of, ecs) implies gives(
+            assert forall|h: How| #![trigger reads_well(h.t, *of, ecs)]
+                reads_well(h.t, *of, ecs) implies gives(
                     r.formal(), h, cols_of(self.env), of.is_series,
                     turned(Seq::empty(), from_may(h.t, *of)),
                 ) && tidy(r.formal(), h, cols_of(self.env)) by {
-                lemma_gives_from(node, r.formal(), h, *of, ecs);
+                lemma_gives_from(node, bare, written, r.formal(), h, *of, ecs);
             }
         }
         r
     }
 
-    /// A `FROM` of several inputs, or with metadata that no event has.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// A `FROM` of several inputs.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             final(self).text@ == old(self).text@,
+            starts_several(*old(self), *of) ==> exists|runs: Seq<Run<'_>>|
+                #[trigger] is_several(*old(self), *of, runs, *final(self), r.formal()),
     )]
     fn many_sources(&mut self, of: &Source, at: ByteSpan) -> Plan {
-        let mut inputs = Vec::new();
-        let mut env = std::mem::take(&mut self.env);
-        env.open = true;
-        env.clock = true;
-        env.series = of.is_series;
-        let mut set = Vec::new();
-        for field in &of.metadata {
-            let column = match field.as_str() {
-                "_id" => Column {
-                    stored: "$id".to_owned(),
-                    ty: Ty::Text,
-                    one: true,
-                },
-                "_index" => Column {
-                    stored: "$source".to_owned(),
-                    ty: Ty::Text,
-                    one: true,
-                },
-                // The engine makes these; no event has them.
-                _ => {
-                    let of = Boxed::new(field, Why::Closed, vec![Argument::Row]);
-                    set.push((stored(field), Term::boxed(of)));
-                    // A document has one of each, but for the names of its ignored fields.
-                    Column::made(field, Ty::Unknown, field != "_ignored")
-                }
-            };
-            env.columns.insert(field.clone(), column);
+        proof_decl! {
+            let ghost first = *self;
+            let ghost mut runs: Seq<Run<'_>> = Seq::empty();
+            let ghost is_mine = starts_several(*self, *of);
         }
+        let mut inputs: Vec<(Plan, Env)> = Vec::new();
         if !of.indices.is_empty() {
-            let plan = Plan::source(&of.indices).at(self.s.place(at), self.s.via());
-            let plan = if set.is_empty() { plan } else { plan.map(set) };
-            inputs.push((plan, env));
+            let plan = self.of_indices(of, at);
+            inputs.push((plan, self.env_taken()));
         }
-        for sub in &of.subqueries {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= of.subqueries@.len(),
+                self.text@ == first.text@,
+                is_mine == starts_several(first, *of),
+                is_mine ==> {
+                    &&& self.aggs is None
+                    &&& self.carried@.len() == 0
+                    &&& runs.len() == n
+                    &&& in_line(first, *of, runs)
+                    &&& self.s.named() == named_before(first, runs, n as int)
+                    &&& are_parts(first, *of, runs, inputs@)
+                },
+        ))]
+        while n < of.subqueries.len() {
+            proof_decl! { let ghost (before, had) = (*self, runs); }
+            let sub = &of.subqueries[n];
             let plan = self.subquery(sub);
-            inputs.push((plan, std::mem::take(&mut self.env)));
+            proof! {
+                if is_mine {
+                    assert(is_led(of.subqueries@[n as int]));
+                    let run = choose|run: Run<'_>| #[trigger] ran(run, *sub)
+                        && run.first.text@ == before.text@ && run.first.s == before.s
+                        && run.now.env == self.env && run.now.s == self.s && run.r == plan.formal();
+                    runs = runs.push(run);
+                    assert forall|i: int| 0 <= i < runs.len() implies ran(
+                        #[trigger] runs[i], of.subqueries@[i]) && runs[i].first.text@ == first.text@
+                        && runs[i].first.s.named() == named_before(first, runs, i) by {
+                        if i < n {
+                            assert(runs[i] == had[i]);
+                            assert(i > 0 ==> runs[i - 1] == had[i - 1]);
+                        } else {
+                            assert(i > 0 ==> runs[i - 1] == had[i - 1]);
+                        }
+                    }
+                }
+            }
+            proof_decl! { let ghost given = inputs@; }
+            inputs.push((plan, self.env_taken()));
+            proof! {
+                if is_mine {
+                    let main = count_main(*of);
+                    assert forall|i: int| main <= i < inputs@.len() implies (#[trigger] inputs@[i]).0.formal()
+                        == runs[i - main].r && inputs@[i].1 == runs[i - main].now.env by {
+                        if i < given.len() {
+                            assert(inputs@[i] == given[i]);
+                            assert(runs[i - main] == had[i - main]);
+                        }
+                    }
+                    assert(main == 1 ==> inputs@[0] == given[0]);
+                }
+            }
+            n += 1;
         }
-        self.united(inputs)
+        proof_decl! { let ghost all = inputs@; }
+        let r = self.united(inputs);
+        proof! {
+            if is_mine {
+                lemma_is_several(first, *of, runs, all, *self, r.formal());
+            }
+        }
+        r
+    }
+
+    /// The columns here, which are then none.
+    #[verus_spec(r =>
+        ensures
+            r == old(self).env,
+            *final(self) == (Lower { env: final(self).env, ..*old(self) }),
+    )]
+    fn env_taken(&mut self) -> Env {
+        let none = Env {
+            columns: Columns(Vec::new()),
+            open: false,
+            ecs: false,
+            clock: false,
+            series: false,
+        };
+        std::mem::replace(&mut self.env, none)
     }
 
     /// `ROW`: one row, whose columns the fields set.
@@ -231,18 +377,25 @@ impl Lower<'_> {
             final(pipe).order == old(pipe).order,
             cols_of(old(self).env) == closed(Map::empty()) ==> exists|flags: Seq<bool>|
                 #![trigger flags.len()]
-                flags.len() == fields@.len() && forall|h: How|
+                flags.len() == fields@.len() && says_flags(*old(self), fields@, flags) && inv_fit(*old(self), fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, *old(self), fields@)
+                    && #[trigger] eval_static(h.t, closed(Map::empty()), fields@, flags) ==> cols_of(final(self).env)
+                        == cols_at(h.t, closed(Map::empty()), fields@, flags, fields@.len())) && forall|h: How|
                     #![trigger eval_static(h.t, closed(Map::empty()), fields@, flags)]
                     eval_given(h, *old(self), fields@)
                         && eval_static(h.t, closed(Map::empty()), fields@, flags)
                         && eval_ok(h.t, closed(Map::empty()), fields@, flags, one_row())
-                        ==> gives(
+                        ==> cols_of(final(self).env)
+                            == cols_at(h.t, closed(Map::empty()), fields@, flags, fields@.len())
+                        && gives(
                             r.formal(),
                             How { t: h.t, named: final(self).s.named() },
                             cols_of(final(self).env),
                             false,
                             chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
                         ),
+            old(self).aggs is None ==> final(self).carried == old(self).carried
+                && final(self).last_cut == old(self).last_cut
+                && final(self).env.series == old(self).env.series,
     )]
     pub(super) fn row(&mut self, at: ByteSpan, fields: &[Field], pipe: &mut Pipe) -> Plan {
         pipe.most = Some(1);
@@ -272,18 +425,21 @@ impl Lower<'_> {
             let cols = closed(Map::empty());
             if cols_of(start.env) == cols {
                 let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
-                    flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                    flags.len() == fields@.len() && says_flags(start, fields@, flags) && inv_fit(start, fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, cols, fields@, flags)
+                        ==> cols_of(self.env) == cols_at(h.t, cols, fields@, flags, fields@.len())) && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                         #![trigger gives(node, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
                         eval_given(h, start, fields@) && gives(node, h, cols, series, may)
                             && eval_static(h.t, cols, fields@, flags)
-                            && covers_eval(node, h, cols, fields@, flags) ==> gives(
+                            && covers_eval(node, h, cols, fields@, flags) ==> cols_of(self.env)
+                                == cols_at(h.t, cols, fields@, flags, fields@.len()) && gives(
                                 r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), series,
                                 chained(may, h.t, fields@, flags, fields@.len() as nat),
                             );
                 assert(flags.len() == fields@.len());
                 assert forall|h: How| #![trigger eval_static(h.t, cols, fields@, flags)]
                     eval_given(h, start, fields@) && eval_static(h.t, cols, fields@, flags)
-                        && eval_ok(h.t, cols, fields@, flags, one_row()) implies gives(
+                        && eval_ok(h.t, cols, fields@, flags, one_row()) implies cols_of(self.env)
+                            == cols_at(h.t, cols, fields@, flags, fields@.len()) && gives(
                             r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), false,
                             chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
                         ) by {
@@ -293,6 +449,72 @@ impl Lower<'_> {
         }
         r
     }
+}
+
+#[verus_verify]
+impl Lower<'_> {
+    /// A query in parentheses, with columns of its own. What the query around it carries is
+    /// left as it was.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs == old(self).aggs,
+            final(self).carried == old(self).carried,
+            is_led(*sub) ==> exists|run: Run<'_>| #[trigger] ran(run, *sub)
+                && run.first.text@ == old(self).text@ && run.first.s == old(self).s
+                && run.now.env == final(self).env && run.now.s == final(self).s
+                && run.r == r.formal(),
+    )]
+    pub(super) fn subquery(&mut self, sub: &Pipeline) -> Plan {
+        let ecs = match sub.steps.first() {
+            Some(step) => match &step.does {
+                Does::From(from) => holds_ecs(&from.indices),
+                _ => false,
+            },
+            None => false,
+        };
+        let text = self.text;
+        let aggs = self.aggs.take();
+        let none = Vec::new();
+        let carried = std::mem::replace(&mut self.carried, none);
+        self.env = Env {
+            columns: Columns(Vec::new()),
+            open: false,
+            ecs,
+            clock: false,
+            series: false,
+        };
+        let mut pipe = Pipe {
+            order: Vec::new(),
+            most: None,
+        };
+        proof_decl! { let ghost (first, begun) = (*self, pipe); }
+        let r = self.pipeline(sub, None, &mut pipe);
+        proof! {
+            if is_led(*sub) {
+                assert(begun.turns() =~= Seq::empty());
+                assert(starts(first, begun, *sub));
+                let been = choose|been: Seq<Been<'_>>| #[trigger] leads_by(
+                    first, None, *sub, been, sub.steps@.len(), *self, pipe, r.formal(),
+                );
+                let run = Run { first, been, now: *self, pipe, r: r.formal() };
+                assert(ran(run, *sub));
+            }
+        }
+        // The text is that of the whole query, in every part of it.
+        self.text = text;
+        self.aggs = aggs;
+        self.carried = carried;
+        r
+    }
+}
+
+/// Whether the documents of these indices are of ECS.
+// unproved(library): the patterns of ECS's indices are data of another crate
+#[verus_verify(external_body)]
+fn holds_ecs(indices: &[String]) -> bool {
+    !indices.is_empty() && opentide_ecs::indices_are_ecs(indices)
 }
 
 #[verus_verify]
@@ -309,8 +531,9 @@ impl Lower<'_> {
                     &&& final(self).last_cut == old(self).last_cut
                     &&& final(self).env.series == of.is_series
                     &&& final(self).aggs == old(self).aggs
-                    &&& forall|h: How| #![trigger events_ok(h.t)]
-                        events_ok(h.t) && says_ecs(of, old(self).env.ecs) ==> gives(
+                    &&& cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs)
+                    &&& forall|h: How| #![trigger reads_well(h.t, of, old(self).env.ecs)]
+                        reads_well(h.t, of, old(self).env.ecs) ==> gives(
                             r.formal(),
                             h,
                             cols_of(final(self).env),
@@ -318,12 +541,51 @@ impl Lower<'_> {
                             turned(Seq::empty(), from_may(h.t, of)),
                         ) && tidy(r.formal(), h, cols_of(final(self).env))
                 }
+                &&& !is_plain(of) && starts_several(*old(self), of) ==> exists|runs: Seq<Run<'_>>|
+                    #[trigger] is_several(*old(self), of, runs, *final(self), r.formal())
+            },
+            step.does matches Does::Row(fields) ==> {
+                &&& final(pipe).most == Some(1u32)
+                &&& final(pipe).order == old(pipe).order
+                &&& final(self).text@ == old(self).text@
+                &&& extends(*old(self), *final(self))
+                &&& old(self).aggs is None ==> {
+                    &&& final(self).aggs is None
+                    &&& final(self).carried == old(self).carried
+                    &&& final(self).last_cut == old(self).last_cut
+                    &&& final(self).env.series == old(self).env.series
+                }
+                &&& cols_of(old(self).env) == closed(Map::empty()) ==> exists|flags: Seq<bool>|
+                    #[trigger] made_of_row(*old(self), *final(self), fields@, flags, r.formal())
             },
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::From(of) => self.from(of, step.at),
-            Does::Row(fields) => self.row(step.at, fields, pipe),
+            Does::Row(fields) => {
+                proof_decl! { let ghost start = *self; }
+                let r = self.row(step.at, fields, pipe);
+                proof! {
+                    let none = closed(Map::empty());
+                    if cols_of(start.env) == none {
+                        let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
+                            flags.len() == fields@.len() && says_flags(start, fields@, flags) && inv_fit(start, fields@, flags, fields@.len()) && (forall|h: How| eval_given(h, start, fields@) && #[trigger] eval_static(h.t, none, fields@, flags)
+                        ==> cols_of(self.env) == cols_at(h.t, none, fields@, flags, fields@.len())) && forall|h: How|
+                                #![trigger eval_static(h.t, none, fields@, flags)]
+                                eval_given(h, start, fields@) && eval_static(h.t, none, fields@, flags)
+                                    && eval_ok(h.t, none, fields@, flags, one_row()) ==> cols_of(self.env)
+                                    == cols_at(h.t, none, fields@, flags, fields@.len()) && gives(
+                                        r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env),
+                                        false, chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
+                                    );
+                        assert(flags.len() == fields@.len());
+                        assert(start.s.named().is_prefix_of(self.s.named()));
+                        lemma_made_of_row(start, *self, fields@, flags, r.formal());
+                    }
+                }
+                r
+            }
             Does::Other(of) => {
                 self.env.open = true;
                 let args = self.given(&of.parts);
@@ -339,89 +601,6 @@ impl Lower<'_> {
 }
 
 impl Lower<'_> {
-    /// The rows of several inputs, each column under one name.
-    // unproved(pending #5242)
-    pub(super) fn united(&mut self, inputs: Vec<(Plan, Env)>) -> Plan {
-        let mut names: Vec<String> = Vec::new();
-        for (_, env) in &inputs {
-            names.extend(env.columns.list().iter().map(|(name, _)| name.clone()));
-            if env.clock {
-                names.push("@timestamp".to_owned());
-            }
-        }
-        names.sort_unstable();
-        names.dedup();
-        let known =
-            |env: &Env, name: &str| env.columns.has(name) || (env.clock && name == "@timestamp");
-        let mut env = Env {
-            open: inputs.iter().any(|(_, env)| env.open),
-            clock: false,
-            ecs: inputs.iter().all(|(_, env)| env.ecs || !env.open),
-            series: inputs.iter().any(|(_, env)| env.series),
-            ..Env::default()
-        };
-        let mut sets: Vec<Vec<(String, Term)>> = inputs.iter().map(|_| Vec::new()).collect();
-        for name in names {
-            let of: Vec<Option<Column>> = inputs
-                .iter()
-                .map(|(_, env)| known(env, &name).then(|| env.column(&name)))
-                .collect();
-            let there: Vec<&Column> = of.iter().flatten().collect();
-            let Some(first) = there.first() else { continue };
-            let same = there.iter().all(|c| c.stored == first.stored)
-                && (there.len() == of.len() || first.stored == stored(&name));
-            let column = Column {
-                stored: if same {
-                    first.stored.clone()
-                } else {
-                    stored(&name)
-                },
-                ty: if there.iter().all(|c| c.ty == first.ty)
-                    && (there.len() == of.len() || !env.open)
-                {
-                    first.ty
-                } else {
-                    Ty::Unknown
-                },
-                one: there.iter().all(|c| c.one) && (there.len() == of.len() || !env.open),
-            };
-            for (set, one) in sets.iter_mut().zip(&of) {
-                if let Some(one) = one.as_ref().filter(|one| one.stored != column.stored) {
-                    set.push((column.stored.clone(), Term::field(&one.stored, None)));
-                }
-            }
-            env.columns.insert(name, column);
-        }
-        let mut plans: Vec<Plan> = inputs
-            .into_iter()
-            .zip(sets)
-            .map(|((plan, _), set)| if set.is_empty() { plan } else { plan.map(set) })
-            .collect();
-        self.env = env;
-        match plans.pop() {
-            Some(only) if plans.is_empty() => only,
-            Some(last) => {
-                plans.push(last);
-                Plan::union(plans)
-            }
-            None => Plan::values(Vec::new(), Vec::new()),
-        }
-    }
-
-    /// A query in parentheses, with columns of its own.
-    // unproved(pending #5242)
-    pub(super) fn subquery(&mut self, sub: &Pipeline) -> Plan {
-        let indices: &[String] = match sub.steps.first().map(|step| &step.does) {
-            Some(Does::From(from)) => &from.indices,
-            _ => &[],
-        };
-        self.env = Env {
-            ecs: !indices.is_empty() && opentide_ecs::indices_are_ecs(indices),
-            ..Env::default()
-        };
-        self.pipeline(sub, None, &mut Pipe::default())
-    }
-
     // unproved(pending #5242)
     pub(super) fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
         self.carried.clear();

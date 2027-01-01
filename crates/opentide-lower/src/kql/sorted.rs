@@ -582,6 +582,7 @@ proof fn lemma_sort_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     ensures
         blends(has.may, step(q, may, s).may),
         step(q, may, s).given == has.given,
+        step(q, may, s).untold == has.untold,
 {
     let made = step(q, may, s).may;
     assert forall|f: Fate<Seq<Record>>| #[trigger] (has.may)(f) implies in_any_order(made)(f) by {
@@ -686,6 +687,7 @@ proof fn lemma_where_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     ensures
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
 {
     lemma_blends_itself(refused());
     if let Does::Where(Some(e)) = s.is {
@@ -710,6 +712,7 @@ proof fn lemma_step_makes(q: Asked, t: Tabled, s: Stage)
         !gives_many(s),
     ensures
         step(q, t, s).given == t.given,
+        step(q, t, s).untold == t.untold,
         step(q, t, s).may == if refuses_items(t.columns, s) {
             refused()
         } else {
@@ -728,6 +731,7 @@ proof fn lemma_made_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     ensures
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
 {
     lemma_blends_itself(refused());
     let one = items_each(q, has, s);
@@ -825,9 +829,10 @@ proof fn lemma_parses_same(
 {
     assert(on_row(q, a, rows[i]) == on_row(q, b, rows[i]));
     let parts = p.parts@;
+    let here = on_row(q, a, rows[i]);
     assert forall|of: Option<Seq<Text>>, out: Record| #[trigger]
-        with_pieces(q, a, parts, p.relaxed, rows[i], of, parts.len(), out) implies with_pieces(
-        q,
+        with_pieces(here, a, parts, p.relaxed, rows[i], of, parts.len(), out) implies with_pieces(
+        here,
         b,
         parts,
         p.relaxed,
@@ -836,13 +841,13 @@ proof fn lemma_parses_same(
         parts.len(),
         out,
     ) by {
-        lemma_pieces_same(q, a, b, parts, p.relaxed, rows[i], of, parts.len(), out);
+        lemma_pieces_same(here, a, b, parts, p.relaxed, rows[i], of, parts.len(), out);
     }
     if parse_at(q, a, p, e, rows)(i, g) {
         let one = on_row(q, a, rows[i]);
         let v = choose|v: Fate<Value>|
             converted(one, value(one, e), type_of(one, e), Type::Str)(v) && #[trigger] parses(
-                q,
+                one,
                 a,
                 p,
                 rows[i],
@@ -851,7 +856,7 @@ proof fn lemma_parses_same(
             );
         if v is Ok {
             lemma_text_same(
-                q,
+                one,
                 a,
                 b,
                 p,
@@ -863,7 +868,7 @@ proof fn lemma_parses_same(
                 g,
             );
         }
-        assert(parses(q, b, p, rows[i], v, g));
+        assert(parses(one, b, p, rows[i], v, g));
     }
 }
 
@@ -905,6 +910,7 @@ proof fn lemma_parse_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     ensures
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
 {
     if let Does::Parse(p) = s.is {
         if let Some(e) = p.of {
@@ -931,6 +937,7 @@ proof fn lemma_each_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     ensures
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
 {
     if s.is is Where {
         lemma_where_along(q, has, may, s);
@@ -949,6 +956,7 @@ proof fn lemma_names_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
     ensures
         blends(step(q, has, s).may, step(q, may, s).may),
         step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
 {
     match s.is {
         Does::Fewer(true, of) => {
@@ -1031,6 +1039,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
     ensures
         blends(after_stage(q, has, s).may, step(q, may, s).may),
         after_stage(q, has, s).given == step(q, may, s).given,
+        after_stage(q, has, s).untold == step(q, may, s).untold,
 {
     match s.is {
         Does::Where(Some(_)) | Does::Extend(_) | Does::Project(_) => {
