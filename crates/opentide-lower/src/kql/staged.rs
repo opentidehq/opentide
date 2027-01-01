@@ -32,6 +32,7 @@ use super::extended::{all_new, all_own, covers_extend, walks_extend};
 use super::frame::{
     asked, goes_on, had_room, has_its_strings, holds, known, reads_alike, walks_test,
 };
+use super::grouped::{covers_groups, tells_groups};
 use super::matched::covers_join;
 use super::meaning::tables::by_pattern;
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
@@ -690,6 +691,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
     decreases of,
 {
     match of.is {
+        Does::Summarize(aggs, keys) => covers_groups(q, t, keys@, aggs@),
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
@@ -956,6 +958,7 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             star,
             items@,
         ),
+        Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@),
         Does::Where(_)
         | Does::Serialize
         | Does::Reorder
