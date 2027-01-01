@@ -14,7 +14,10 @@
 //! The lowering's states before each command are only said to exist (`been`). The columns of
 //! each are those that the commands before leave ([`answers`], `steps::cols_go`), so no choice
 //! of them changes which commands are proved, where those before are ready
-//! ([`lemma_sayable_pinned`]), and a `FROM` and a `WHERE` give their rows for every choice ([`lemma_where_answers`]). The head of `steps` says
+//! ([`lemma_sayable_pinned`]), and a `FROM` and a `WHERE` give their rows for every choice
+//! ([`lemma_where_answers`]). What is asked of the columns before an `EVAL` that reads a column
+//! of one before it, as `MV_SORT` does, is what is asked of the query's own columns, for every
+//! choice ([`lemma_row_sort_asked`], [`lemma_from_sort_asked`]). The head of `steps` says
 //! what is still only said to exist; of longer queries, that no choice makes a later premise
 //! false is not proved.
 //!

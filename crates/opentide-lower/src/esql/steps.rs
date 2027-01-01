@@ -25,12 +25,20 @@
 //! What stays only said to exist:
 //!
 //! - The plan before a command. Where the commands before are ready it gives rows that they
-//!   allow, and one that is no plan only eases a premise.
-//! - Which columns of an `EVAL` or a `ROW` hold no list (`flags`, one for each field), and the
-//!   same of the columns that a `STATS` computes ([`alike_cols`](super::stats_over_proof::alike_cols)
-//!   leaves it out). The lowering's are right (`flags_proof`), but the theorem does not say
-//!   that its flags are the lowering's. A later premise that reads these marks, as that of a
-//!   `STATS` with a first or a last value does, is asked with whichever they are.
+//!   allow. Every premise asks something of all the plans written as it, so one that is no
+//!   plan only eases a premise.
+//! - Which columns of an `EVAL` or a `ROW` hold no list (`Way.flags`, one for each field), and
+//!   the same of the columns that a `STATS` computes. The lowering's are right (`flags_proof`),
+//!   but the theorem does not say that its flags are the lowering's. They are bounded from
+//!   above: a column is said to hold no list only where the query itself says its value is none
+//!   ([`flags_fit`](super::flags_proof::flags_fit), and of a `STATS`
+//!   [`singles_bounded`](super::stats_over_proof::singles_bounded)). Nothing bounds them from
+//!   below. `MV_SORT`, which takes no column of one value, reads them, and the bound is what it
+//!   needs. A `STATS` with a first or a last value reads them too, and asks that a key leave
+//!   the mark of its column as it was: where a key has the name of that column and another
+//!   value, flags that fit and say too little can make that premise false.
+//! - The same flags of a `SORT`: its premise is asked with none of the columns known or with
+//!   whichever they are, so they only ease it.
 //! - The columns of the last `SORT` (`turns`).
 //!
 //! Every command gives tidy rows ([`tidy`](super::columns_proof::tidy)) where it is given
