@@ -20,6 +20,8 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::super::meaning::{Layout, list_column};
+#[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names, has_plans};
@@ -84,7 +86,11 @@ proof fn lemma_one_end(e: Event, array: Text, n: nat, m: nat)
 }
 
 /// Runs that agree one by one agree as one run.
-proof fn lemma_runs_agree(a: Seq<Events>, b: Seq<Events>, named: spec_fn(Text) -> bool)
+pub(in crate::cql) proof fn lemma_runs_agree(
+    a: Seq<Events>,
+    b: Seq<Events>,
+    named: spec_fn(Text) -> bool,
+)
     requires
         a.len() == b.len(),
         forall|i: int| 0 <= i < a.len() ==> agree_on(#[trigger] a[i], b[i], named),
@@ -189,12 +195,14 @@ pub(in crate::cql) proof fn lemma_split_said(array: Text, named: spec_fn(Text) -
 }
 
 /// The stage of [`lemma_split_behind`] is one that `split()` means.
-pub(in crate::cql) proof fn lemma_split_meant(query: Text, call: Call, array: Text)
+pub(in crate::cql) proof fn lemma_split_meant(query: Text, cols: Layout, call: Call, array: Text)
     requires
         split_args(call) == Some(array),
+        !cols.lists.contains(list_column(array)),
     ensures
         split_means(
             query,
+            cols,
             call,
             on_named(in_any_order(split_base(array)), |name: Text| query_name(query, name)),
         ),

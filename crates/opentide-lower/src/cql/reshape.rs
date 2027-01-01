@@ -6,8 +6,9 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Call, Kind, Stage};
 
+use crate::esql::value::stored;
 use crate::form::{
-    Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term, Value, list, text,
+    Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term, Value, Why, list, text,
 };
 use crate::words::{Dir, DropKeep, Maps, MissingKey, OnEmpty, Place};
 
@@ -24,6 +25,17 @@ const SORTED: &str = "$sorted";
 
 /// The column that holds elements while they are written to an array.
 const WRITTEN: &str = "$written";
+/// The first index that the array read has no element at.
+const FIRST: &str = "$first";
+
+/// Where [`Lowerer::write_fields`] puts its values.
+#[derive(Clone, Copy)]
+pub(super) enum Written {
+    /// From the first element on.
+    OverStart,
+    /// From the first missing index on, this many values at most.
+    AtGap(u32),
+}
 
 impl Lowerer<'_> {
     /// `array:eval()`: what the function writes for each element, those it
@@ -114,12 +126,93 @@ impl Lowerer<'_> {
         };
         let values = self.all_elements(&name, &flow.cols, at);
         let sorted = self.sorted(values, order, number, at);
+        if !flow.cols.lists.contains(&name) && !flow.cols.lists.contains(&out) {
+            let asked = self.boxed_term(call.at, "array:sort", Why::Unsupported, &flow.cols);
+            let write = (asked, Written::OverStart);
+            return self.write_fields(flow, (&name, &out), sorted, write, at);
+        }
         if out == name {
             flow.cols.set_list(&out);
             self.node(flow, at, |plan| plan.map(vec![(listed(&out), sorted)]));
             return;
         }
         self.write_over(flow, &out, sorted, None, at);
+    }
+
+    /// Writes values to the fields of an array, for an event's array that is fields
+    /// and stays so: each element that no value lands on is left as it is. Where the
+    /// array read has more elements than are read, the array as a whole is LogScale's:
+    /// `asked`.
+    pub(super) fn write_fields(
+        &mut self,
+        flow: &mut Flow,
+        (name, out): (&str, &str),
+        values: Term,
+        (asked, written_how): (Term, Written),
+        at: ByteSpan,
+    ) {
+        self.bounded();
+        let past = ELEMENTS + 1;
+        let starts: Vec<_> = (0..=ELEMENTS)
+            .map(|k| {
+                let value = self.read(&format!("{name}[{k}]"), &flow.cols, at).0;
+                let there = self.at(Predicate::present(value), at);
+                let missing = self.at(Predicate::not(there), at);
+                (missing, self.whole(k.into(), at))
+            })
+            .collect();
+        let first = Term::choose(starts, Some(self.whole(past.into(), at)));
+        let first = self.at(first, at);
+        self.node(flow, at, |plan| plan.map(vec![(FIRST.to_owned(), first)]));
+        let first = self.at(Term::field(FIRST, None), at);
+        let more = self.holds(first.again(), Op::Eq(None), self.whole(past.into(), at), at);
+        let either = Term::choose(vec![(more, asked)], Some(values));
+        let either = self.at(either, at);
+        self.node(flow, at, |plan| {
+            plan.map(vec![(WRITTEN.to_owned(), either)])
+        });
+        let written = self.at(Term::field(WRITTEN, None), at);
+        let count = self.at(Term::call("size", vec![written.again()]), at);
+        let reach = match written_how {
+            Written::OverStart => ELEMENTS,
+            Written::AtGap(values) => ELEMENTS.saturating_add(values),
+        };
+        let mut set = Vec::new();
+        for k in 0..reach {
+            let element = format!("{out}[{k}]");
+            let old = self.read(&element, &flow.cols, at).0;
+            let place = self.whole(k.into(), at);
+            let item =
+                |of: &Self, index: Term| of.at(Term::call("get", vec![written.again(), index]), at);
+            let (from, under) = match written_how {
+                Written::OverStart => {
+                    let under = self.holds(place.again(), Op::Lt, count.again(), at);
+                    (place.again(), under)
+                }
+                Written::AtGap(_) => {
+                    let from = self.two("subtract", place.again(), first.again(), at);
+                    let from = self.at(from, at);
+                    let after = self.holds(from.again(), Op::Ge, self.whole(0, at), at);
+                    let under = self.holds(from.again(), Op::Lt, count.again(), at);
+                    (from, self.at(Predicate::all(vec![after, under]), at))
+                }
+            };
+            let more = self.holds(first.again(), Op::Eq(None), self.whole(past.into(), at), at);
+            let value = Term::choose(
+                vec![(more, item(self, place)), (under, item(self, from))],
+                Some(old),
+            );
+            let value = self.at(value, at);
+            set.push((element, value));
+        }
+        for (element, _) in &set {
+            flow.cols.set(element, false);
+        }
+        let set = set.into_iter().map(|(name, value)| (stored(&name), value));
+        let set = set.collect();
+        self.node(flow, at, |plan| plan.map(set));
+        let scratch = vec![WRITTEN.to_owned(), FIRST.to_owned()];
+        self.node(flow, at, |plan| plan.without(scratch));
     }
 
     /// Writes values to an array that may have elements: those past the
