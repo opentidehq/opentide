@@ -9,8 +9,9 @@
 //!
 //! One premise is left that speaks of what the plan was made of, by name: [`source_feeds`]. It is
 //! asked of whatever `assemble` may say that the plan was made of, so no choice makes it false. It is
-//! not proved of any source. What is missing for it is that the table of each input holds the
-//! events of its variable, each under the columns that the lowering reads, with the types and the
+//! not proved of any source. That the plan of an input of events gives what the world has in the
+//! table of the events is proved and not a part of it (`fed::lemma_source_stored`). What is missing
+//! for it is that this table holds the events of the variable, each under the columns that the lowering reads, with the types and the
 //! zero values of the fields, and that the keys of the `group` are read of those.
 //!
 //! The rows are said of a plan that has a table: a join or a test may be too large or fail, and then

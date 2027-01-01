@@ -70,7 +70,10 @@ use super::entire::{
 };
 use super::event_row::lines_leave_room;
 use super::exists::denies_none;
-use super::fed::{Fed, feeds, own_of_feds};
+use super::fed::{
+    Fed, feeds, input_right, lemma_source_stored, names_right, own_of_feds, source_right,
+    source_stored,
+};
 use super::fits::proved_in;
 use super::group_row::{comes_before, in_turn};
 use super::grouped::Aim;
@@ -79,7 +82,7 @@ use super::handing::{is_put, lemma_given_apart, lemma_put_placed};
 use super::joint::named_apart;
 use super::kept_once::are_kept_ids;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
-use super::linked::{Said, all_told, given_apart, held_of, inputs_at, placed};
+use super::linked::{Chained, Said, all_told, given_apart, held_of, inputs_at, placed};
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
@@ -88,7 +91,8 @@ use super::meaning::stages::groups::{Group, Span, keeps, spans_of, window_of};
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{options_of, row_of_member};
 use super::ordinary::{
-    Made as Lines, inputs_right, made_right, ordinary_lines, paned_else, zeros_right,
+    Made as Lines, inputs_right, lines_ready, made_right, ordinary_lines, paned_else, rows_fit,
+    zeros_right,
 };
 use super::paired::{spine, vars_of};
 use super::plans::{are_behind, are_steps, has_copies};
@@ -149,6 +153,57 @@ pub(super) open spec fn is_fed(
     }
 }
 
+/// What is asked of each input beside its lines, as `ordinary::inputs_right`, with the source of an
+/// input of events asked of the world's own table (`fed::source_stored`).
+pub(super) open spec fn inputs_stored(
+    m: Lines,
+    l: Lowering,
+    ctx: Pages,
+    keep: spec_fn(Text, Source) -> bool,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+) -> bool {
+    forall|a: int|
+        0 <= a < feds.len() ==> {
+            let (i, f) = (chain[a].0 as int, #[trigger] feds[a]);
+            &&& source_stored(l, i, ctx, keep, vars[a], f)
+            &&& input_right(ctx, vars[a], f.reads)
+            &&& names_right(f)
+            &&& rows_fit(m, ctx, i, f.reads)
+            &&& lines_ready(m, ctx, i, f.reads)
+        }
+}
+
+/// So what is asked of the inputs holds.
+proof fn lemma_inputs_stored(
+    m: Lines,
+    l: Lowering,
+    ctx: Pages,
+    keep: spec_fn(Text, Source) -> bool,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+)
+    requires
+        inputs_stored(m, l, ctx, keep, chain, vars, feds),
+    ensures
+        inputs_right(m, ctx, keep, chain, vars, feds),
+{
+    hide(source_stored);
+    hide(source_right);
+    hide(input_right);
+    hide(names_right);
+    hide(rows_fit);
+    hide(lines_ready);
+    assert forall|a: int| 0 <= a < feds.len() implies {
+        let (i, f) = (chain[a].0 as int, #[trigger] feds[a]);
+        source_right(ctx, keep, vars[a], f.reads, f.base)
+    } by {
+        lemma_source_stored(l, chain[a].0 as int, ctx, keep, vars[a], feds[a]);
+    }
+}
+
 /// What the lines of one input are given of the world.
 pub(super) open spec fn lines_fed(
     f: Given,
@@ -162,7 +217,7 @@ pub(super) open spec fn lines_fed(
     &&& f.given.len() == join.chain.len()
     &&& forall|a: int| 0 <= a < feds.len() ==> is_put(join.l, join.chain, a, #[trigger] feds[a])
     &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
-    &&& inputs_right(lines, ctx, keep, join.chain, vars, feds)
+    &&& inputs_stored(lines, join.l, ctx, keep, join.chain, vars, feds)
     &&& vars.to_set() == variables(ctx.query).to_set()
 }
 
@@ -216,7 +271,7 @@ pub(super) open spec fn is_fed_joined(
             options_of(ctx, keeps(ctx, Some(sp))),
         ).contains(q) ==> all_given(ctx, q)
     &&& vars.to_set() == variables(ctx.query).to_set()
-    &&& inputs_right(lines, ctx, any_row(), join.chain, vars, feds)
+    &&& inputs_stored(lines, join.l, ctx, any_row(), join.chain, vars, feds)
     &&& paned_else(join.l, join.chain, window, w, f.s, ctx, asked, f.lie, join.links, feds, f.panes)
     &&& f.x.held == held_of(join.l, feds)
     &&& given_apart(join.l) && named_apart(inputs_at(join.l, join.chain)) ==> all_told(
@@ -463,6 +518,15 @@ proof fn lemma_lone_joined(
 {
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
     assert(feds_made(lines, ctx, join, f.given).len() == f.given.len());
+    lemma_inputs_stored(
+        lines,
+        join.l,
+        ctx,
+        keep,
+        join.chain,
+        vars_of(join.links),
+        feds_made(lines, ctx, join, f.given),
+    );
     lemma_all_placed(ctx, lines, join, f.given);
     lemma_feds_made(ctx, lines, join, f.given);
 }
@@ -510,6 +574,15 @@ proof fn lemma_joins_fed(
         0 <= f.k < join.links.len() && f.panes[f.k] is Some,
 {
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_inputs_stored(
+        lines,
+        join.l,
+        ctx,
+        any_row(),
+        join.chain,
+        vars_of(join.links),
+        feds_made(lines, ctx, join, f.given),
+    );
     lemma_all_joined(ctx, lines, join, f.given);
 }
 
@@ -1138,6 +1211,15 @@ proof fn lemma_joins_fed_all(
 {
     reveal(is_fed_all);
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_inputs_stored(
+        lines,
+        join.l,
+        ctx,
+        keeps(ctx, None),
+        join.chain,
+        vars_of(join.links),
+        feds_made(lines, ctx, join, f.given),
+    );
     lemma_all_joined(ctx, lines, join, f.given);
 }
 
