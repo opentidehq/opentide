@@ -1110,7 +1110,6 @@ impl Lowerer<'_> {
                         && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(super) fn unmatched_step(
         &mut self,
         call: &Call,
