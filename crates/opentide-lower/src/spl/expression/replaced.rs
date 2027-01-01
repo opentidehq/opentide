@@ -1127,7 +1127,7 @@ impl Lowering<'_> {
             final(self).stays_but_aside(*old(self)),
             fit(r),
             cut_free(*final(self), *old(self)) ==> layers_said(*old(self), *table, *of, r),
-        decreases *of, 5int,
+        decreases *of, 6int,
     )]
     fn layers(&mut self, of: &Expr, table: &Table) -> Layers {
         #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]

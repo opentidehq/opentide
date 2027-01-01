@@ -113,9 +113,6 @@ impl Lowering<'_> {
         if matches!(row.lowers, Lowers::Test(_)) {
             return Some(Made::Test(Predicate::from_json(filled)));
         }
-        if matches!(name, "sqrt" | "ln") {
-            self.digits();
-        }
         let of = Term::from_json(filled);
         Some(
             match row.gives.as_deref() {
@@ -170,18 +167,14 @@ impl Lowering<'_> {
     )]
     fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
-            ("cidrmatch" | "match" | "like" | "isint", _) => {
-                self.coded_conditions(name, args, table)
-            }
+            ("cidrmatch" | "match" | "like", _) => self.coded_conditions(name, args, table),
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "tostring", _) => {
                 self.coded_texts(of, name, args, table)
             }
             ("mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
                 self.coded_lists(of, name, args, table)
             }
-            ("tonumber" | "round" | "log" | "min" | "max", _) => {
-                self.coded_numbers(of, name, args, table)
-            }
+            ("round", _) => self.coded_numbers(of, name, args, table),
             ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
         }
