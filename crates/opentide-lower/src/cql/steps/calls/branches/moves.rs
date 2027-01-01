@@ -22,9 +22,8 @@
 //! `chosen.rs` is the verified step that uses these. What is left of the general form, for
 //! the lowering itself (`branch.rs`):
 //!
-//! 1. A branch with no filter of its own that assigns, as every branch of `match` that has
-//!    only a guard: its first value is read of exactly the event of the statement, which
-//!    needs that a column holding what the field held changes no field under either layout.
+//! 1. A branch with no filter whose first value is neither a literal nor a field
+//!    ([`fields_only`] does not hold of a box, which is given every column).
 //! 2. Named groups, which `one_reading` writes as one `map` before the assignments.
 //! 3. Branches where a filter follows an assignment: the second way of `branch.rs`.
 //!
@@ -49,10 +48,12 @@ verus! {
 /// What a branch assigns, in the order it does.
 pub(super) type Sets = Seq<(Text, flow::Says)>;
 
-/// A branch of filters and then assignments: the stages of its filters, what they ask of an
-/// event, and what it then assigns.
+/// A branch of filters and then assignments: the stages of its filters, its guard (that of
+/// `match`; every event meets that of `case`), what the filters ask of an event, and what it
+/// then assigns.
 pub(super) ghost struct Moves {
     pub tests: Seq<Stage>,
+    pub guard: Test,
     pub test: Test,
     pub to: Sets,
 }
@@ -267,6 +268,94 @@ pub(super) proof fn lemma_set_row(
     }
 }
 
+/// Whether a branch takes an event: its guard is met and its filters keep it.
+pub(super) open spec fn entered(one: Moves) -> Test {
+    |q: Asked| (one.guard)(q) && (one.test)(q)
+}
+
+/// Whether a value is the same of any two rows whose events are alike, as that of a literal is
+/// and that of a field.
+pub(super) open spec fn fields_only(says: flow::Says) -> bool {
+    forall|g: Ground, a: Asked, b: Asked, x: Event, y: Event|
+        #![trigger is_row(g, a, x), is_row(g, b, y)]
+        is_row(g, a, x) && is_row(g, b, y) && alike(x, y) ==> says(a) == says(b)
+}
+
+/// A branch with no stage of a filter reads its first value of exactly the event of the
+/// statement: such a value has to be one of the event's fields alone.
+pub(super) open spec fn opens(one: Moves) -> bool {
+    one.tests.len() == 0 && one.to.len() > 0 ==> fields_only(one.to[0].1)
+}
+
+/// The statement: each event goes through the first branch that takes it.
+pub(super) open spec fn statement_of(query: Text, cols: Layout, of: Seq<Moves>) -> Stage {
+    branched(
+        query,
+        cols,
+        of.map_values(|one: Moves| guarding(query, cols, one.guard)),
+        of.map_values(|one: Moves| read_as(one)),
+        true,
+    )
+}
+
+/// The first assignment of a branch, on the event itself.
+proof fn lemma_first_more(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    one: (Text, flow::Says),
+    lay: Layout,
+    e: Event,
+    next: Event,
+)
+    requires
+        genuine(g, query, cols, e),
+        linked(g, query, one, lay, e, next),
+        fields_only(one.1),
+    ensures
+        behind(starts(g, seq![e]), each_by(assigns(one.0, one.1)))(g, seq![next]),
+{
+    reveal(linked);
+    let (name, value) = one;
+    let stage = each_by(assigns(name, value));
+    let z = choose|z: Event|
+        {
+            &&& #[trigger] genuine(g, query, lay, z)
+            &&& alike(e, z)
+            &&& alike(rows::assigned(z, name, value(of_event(g, query, lay, z))), next)
+        };
+    let here = of_event(g, query, cols, e);
+    let there = of_event(g, query, lay, z);
+    assert(is_row(g, here, e));
+    assert(is_row(g, there, z));
+    assert(value(here) == value(there));
+    let made = rows::assigned(e, name, value(here));
+    let (given, out) = (seq![e], seq![made]);
+    assert(stage(g, given, out)) by {
+        assert forall|i: int| 0 <= i < given.len() implies assigns(name, value)(
+            g,
+            #[trigger] given[i],
+            out[i],
+        ) by {
+            assert(is_row(g, here, e));
+        }
+    }
+    assert(all_alike(out, seq![next])) by {
+        assert forall|i: int| 0 <= i < out.len() implies alike(
+            #[trigger] out[i],
+            seq![next][i],
+        ) by {
+            let other = rows::assigned(z, name, value(there));
+            assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == next(n) by {
+                assert(e(n) == z(n));
+                assert(made(n) == other(n));
+                assert(other(n) == next(n));
+            }
+        }
+    }
+    assert(starts(g, seq![e])(g, given) && stage(g, given, out) && all_alike(out, seq![next]));
+}
+
 /// The stages that assignments are.
 pub(super) open spec fn set_stages(to: Sets) -> Seq<Stage> {
     to.map_values(|one: (Text, flow::Says)| each_by(assigns(one.0, one.1)))
@@ -371,7 +460,7 @@ pub(super) proof fn lemma_kept(
 )
     requires
         gives_for(query, cols, one.tests, one.test, unchanged(), good),
-        one.to.len() > 0 ==> one.tests.len() > 0,
+        opens(one),
         chained(g, query, one.to, events, lays),
         genuine(g, query, cols, events[0]),
         good(g),
@@ -389,7 +478,7 @@ pub(super) proof fn lemma_kept(
         assert(events.last() == e);
     } else {
         let n = to.len() - 1;
-        let less = Moves { tests: one.tests, test: one.test, to: to.drop_last() };
+        let less = Moves { to: to.drop_last(), ..one };
         let (fewer, under) = (events.drop_last(), lays.drop_last());
         lemma_chained_fewer(g, query, to, events, lays);
         assert(fewer[0] == e);
@@ -398,13 +487,23 @@ pub(super) proof fn lemma_kept(
         assert(to[n] == to.last());
         let before = one.tests + set_stages(less.to);
         let was = one_after_another(starts(g, seq![e]), before);
-        lemma_behind_closed(
-            one_after_another(starts(g, seq![e]), before.drop_last()),
-            before.last(),
-        );
         assert(fewer.last() == events[n]);
         assert(events.last() == events[n + 1]);
-        lemma_one_more(g, query, to[n], lays[n], events[n], events.last(), was);
+        if before.len() == 0 {
+            assert(n == 0 && one.tests.len() == 0);
+            assert(events[0] == e);
+            assert(to[0] == to[n]);
+            lemma_first_more(g, query, cols, to[0], lays[0], e, events.last());
+            assert(stages.drop_last() =~= Seq::<Stage>::empty());
+            reveal_with_fuel(one_after_another, 2);
+            assert(was == starts(g, seq![e]));
+        } else {
+            lemma_behind_closed(
+                one_after_another(starts(g, seq![e]), before.drop_last()),
+                before.last(),
+            );
+            lemma_one_more(g, query, to[n], lays[n], events[n], events.last(), was);
+        }
     }
 }
 
@@ -430,7 +529,7 @@ pub(super) proof fn lemma_refused(
     if to.len() == 0 {
         assert(one.tests + set_stages(to) =~= one.tests);
     } else {
-        let less = Moves { tests: one.tests, test: one.test, to: to.drop_last() };
+        let less = Moves { to: to.drop_last(), ..one };
         lemma_refused(g, query, cols, less, good, e);
         lemma_last_stage(one);
         let (name, value) = to.last();
@@ -439,13 +538,13 @@ pub(super) proof fn lemma_refused(
     }
 }
 
-/// The first branch whose filters hold, from `k` on; the number of branches where none
+/// The first branch that takes the event, from `k` on; the number of branches where none
 /// does.
 pub(super) open spec fn first_move(of: Seq<Moves>, q: Asked, k: int) -> int
     decreases of.len() - k,
 {
     if 0 <= k < of.len() {
-        if (of[k].test)(q) {
+        if entered(of[k])(q) {
             k
         } else {
             first_move(of, q, k + 1)
@@ -461,11 +560,11 @@ pub(super) proof fn lemma_first_move(of: Seq<Moves>, q: Asked, k: int)
         0 <= k <= of.len(),
     ensures
         k <= first_move(of, q, k) <= of.len(),
-        first_move(of, q, k) < of.len() ==> (of[first_move(of, q, k)].test)(q),
-        forall|j: int| k <= j < first_move(of, q, k) ==> !((#[trigger] of[j]).test)(q),
+        first_move(of, q, k) < of.len() ==> entered(of[first_move(of, q, k)])(q),
+        forall|j: int| k <= j < first_move(of, q, k) ==> !entered(#[trigger] of[j])(q),
     decreases of.len() - k,
 {
-    if k < of.len() && !(of[k].test)(q) {
+    if k < of.len() && !entered(of[k])(q) {
         lemma_first_move(of, q, k + 1);
     }
 }
@@ -513,15 +612,14 @@ pub(super) proof fn lemma_through(
                 unchanged(),
                 good,
             ),
-        forall|k: int|
-            0 <= k < of.len() ==> (#[trigger] of[k]).to.len() > 0 ==> of[k].tests.len() > 0,
+        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         genuine(g, query, cols, e),
         good(g),
         gets(g, query, cols, of, e, out),
     ensures
         through(
             g,
-            Seq::new(of.len(), |k: int| always()),
+            of.map_values(|one: Moves| guarding(query, cols, one.guard)),
             of.map_values(|one: Moves| read_as(one)),
             true,
             e,
@@ -529,7 +627,7 @@ pub(super) proof fn lemma_through(
         ),
 {
     let q = of_event(g, query, cols, e);
-    let guards = Seq::new(of.len(), |k: int| always());
+    let guards = of.map_values(|one: Moves| guarding(query, cols, one.guard));
     let read = of.map_values(|one: Moves| read_as(one));
     let k = first_move(of, q, 0);
     lemma_first_move(of, q, 0);
@@ -540,8 +638,11 @@ pub(super) proof fn lemma_through(
         true,
         e,
     ) by {
-        assert(!(of[j].test)(q));
-        lemma_refused(g, query, cols, of[j], good, e);
+        assert(!entered(of[j])(q));
+        assert(guards[j](g, e) == (of[j].guard)(q));
+        if (of[j].guard)(q) {
+            lemma_refused(g, query, cols, of[j], good, e);
+        }
     }
     if k < of.len() {
         let (events, lays) = choose|events: Seq<Event>, lays: Seq<Layout>|
@@ -550,6 +651,7 @@ pub(super) proof fn lemma_through(
                 &&& events[0] == e
                 &&& out == seq![events.last()]
             };
+        assert(opens(of[k]));
         lemma_kept(g, query, cols, of[k], good, events, lays);
         assert(guards[k](g, e));
         assert(crate::cql::stages::read::branches::takes_branch(g, guards, read, true, e, k, out));
@@ -579,8 +681,7 @@ pub(super) proof fn lemma_statement(
                 unchanged(),
                 good,
             ),
-        forall|k: int|
-            0 <= k < of.len() ==> (#[trigger] of[k]).to.len() > 0 ==> of[k].tests.len() > 0,
+        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         was(g, before),
         good(g),
         outs.len() == before.len(),
@@ -595,20 +696,11 @@ pub(super) proof fn lemma_statement(
             ),
         all_alike(outs.flatten(), after),
     ensures
-        behind(
-            was,
-            branched(
-                query,
-                cols,
-                Seq::new(of.len(), |k: int| always()),
-                of.map_values(|one: Moves| read_as(one)),
-                true,
-            ),
-        )(g, after),
+        behind(was, statement_of(query, cols, of))(g, after),
 {
-    let guards = Seq::new(of.len(), |k: int| always());
+    let guards = of.map_values(|one: Moves| guarding(query, cols, one.guard));
     let read = of.map_values(|one: Moves| read_as(one));
-    let statement = branched(query, cols, guards, read, true);
+    let statement = statement_of(query, cols, of);
     let made = outs.flatten();
     assert forall|i: int| 0 <= i < before.len() implies through(
         g,
@@ -674,8 +766,7 @@ proof fn lemma_moved_taken(
                 unchanged(),
                 |g: Ground| true,
             ),
-        forall|k: int|
-            0 <= k < of.len() ==> (#[trigger] of[k]).to.len() > 0 ==> of[k].tests.len() > 0,
+        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         forall|q: Asked| #[trigger] some(q) == (first_move(of, q, 0) < of.len()),
         closed(was),
         behind(was, passing(query, cols, some))(g, b1),
@@ -683,16 +774,7 @@ proof fn lemma_moved_taken(
         forall|j: int| 0 <= j < b1.len() ==> moved_to(query, cols, of)(g, #[trigger] b1[j], m1[j]),
         all_alike(m1, after),
     ensures
-        behind(
-            was,
-            branched(
-                query,
-                cols,
-                Seq::new(of.len(), |k: int| always()),
-                of.map_values(|one: Moves| read_as(one)),
-                true,
-            ),
-        )(g, after),
+        behind(was, statement_of(query, cols, of))(g, after),
 {
     hide(gets);
     hide(genuine);
@@ -777,8 +859,7 @@ pub(super) proof fn lemma_moved_flows(
                 unchanged(),
                 |g: Ground| true,
             ),
-        forall|k: int|
-            0 <= k < of.len() ==> (#[trigger] of[k]).to.len() > 0 ==> of[k].tests.len() > 0,
+        forall|k: int| 0 <= k < of.len() ==> opens(#[trigger] of[k]),
         forall|q: Asked| #[trigger] some(q) == (first_move(of, q, 0) < of.len()),
         forall|g: Ground, a: Record, b: Record|
             #![trigger turns(g, a, b)]
@@ -793,37 +874,14 @@ pub(super) proof fn lemma_moved_flows(
             fit(g, s, a) && fit(g, s, b) && turns(g, a, x) && turns(g, b, y) ==> (t.by)(g, x, y)
                 == (s.by)(g, a, b),
     ensures
-        flows(
-            j,
-            names,
-            t,
-            behind(
-                was,
-                branched(
-                    s.query,
-                    s.cols,
-                    Seq::new(of.len(), |k: int| always()),
-                    of.map_values(|one: Moves| read_as(one)),
-                    true,
-                ),
-            ),
-        ),
+        flows(j, names, t, behind(was, statement_of(s.query, s.cols, of))),
 {
     let (query, cols) = (s.query, s.cols);
     let may = behind(was, passing(query, cols, some));
     let does = moved_to(query, cols, of);
     lemma_turns_flows(j, start, names, s, t, may, turns, does);
     let chain = behind(may, each_by(does));
-    let last = behind(
-        was,
-        branched(
-            query,
-            cols,
-            Seq::new(of.len(), |k: int| always()),
-            of.map_values(|one: Moves| read_as(one)),
-            true,
-        ),
-    );
+    let last = behind(was, statement_of(query, cols, of));
     assert forall|g: Ground, after: Events| #[trigger] chain(g, after) implies last(g, after) by {
         let stage = each_by(does);
         let (b1, m1) = choose|b1: Events, m1: Events| #[trigger]

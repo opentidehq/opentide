@@ -683,6 +683,19 @@ pub(super) fn called(
             None => (Term::constant(crate::form::Constant::Missing), to),
         };
     }
+    said_by_row(profile, name, all)
+}
+
+/// What the profile's row of a function makes of values, or a box of them.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < all@.len() ==> plainly((#[trigger] all@[i]).0.formal()),
+    ensures
+        plainly(r.0.formal()),
+        !converts(name@) ==> is_the_call(profile.says().rows, name@, all@, r),
+)]
+pub(super) fn said_by_row(profile: &Profile, name: &str, all: Vec<(Term, Type)>) -> (Term, Type) {
+    proof_decl! { let ghost whole = all@; let ghost rows = profile.says().rows; }
     let found = row_of(profile, "function", name, all.len());
     let none: Vec<String> = Vec::new();
     let takes: &[String] = match found {
@@ -717,7 +730,7 @@ pub(super) fn called(
     proof! {
         let ts = types_in(whole);
         let cs = consts_in(whole);
-        if is_told_so(rows, name@, ts, cs) && all_settled(whole) {
+        if !converts(name@) && is_told_so(rows, name@, ts, cs) && all_settled(whole) {
             assert forall|i: int| 0 <= i < whole.len() implies goes_as(named, i, (#[trigger] whole[i]).1, constant_in(whole[i].0)) by {
                 assert(cs[i] == constant_in(whole[i].0) && ts[i] == whole[i].1);
             }
@@ -884,6 +897,15 @@ mod tests {
             way_of(profile, "tolong", 1),
             Some(Way::To(Type::Long))
         ));
-        assert!(matches!(way_of(profile, "strlen", 1), Some(Way::Row)));
+        for (name, count) in [
+            ("strlen", 1),
+            ("array_length", 1),
+            ("arraylength", 1),
+            ("set_has_element", 2),
+            ("bag_keys", 1),
+        ] {
+            let way = way_of(profile, name, count);
+            assert!(matches!(way, Some(Way::Row)), "{name}");
+        }
     }
 }

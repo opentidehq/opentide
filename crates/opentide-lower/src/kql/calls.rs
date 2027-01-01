@@ -2016,16 +2016,6 @@ pub(super) fn to_type(profile: &Profile, to: Type, decimal: bool, term: Term, fr
     converted(profile, term, from, to)
 }
 
-/// `parse_json(tostring(x))` of a value that may be a text; `None` for another.
-pub(super) fn reparsed(profile: &Profile, term: Term, ty: Type) -> Option<Term> {
-    if ty.is_loose() {
-        let args = vec![given(term)];
-        Some(made(profile, "conversion", "dynamic::reparsed", args))
-    } else {
-        None
-    }
-}
-
 /// `isempty(x)`, negated for `isnotempty(x)`.
 #[verus_spec(r =>
     requires
@@ -2693,18 +2683,6 @@ fn texts_of(profile: &Profile, terms: Vec<Term>, types: &[Type]) -> Vec<Term> {
         }
     }
     out
-}
-
-/// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
-pub(super) fn delimited(between: &Term, parts: Vec<Term>) -> Term {
-    let mut all = Vec::new();
-    for part in parts {
-        if !all.is_empty() {
-            all.push(between.again());
-        }
-        all.push(part);
-    }
-    Term::call("concat", all)
 }
 
 /// The text of a value that nothing here writes as Kusto does, a box.
