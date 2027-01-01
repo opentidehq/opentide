@@ -1,49 +1,18 @@
 //! What puts two queries together: `join`, `union`, `lookup`, `dataset` and a
 //! subquery.
 
-use opentide_core::ByteSpan;
-use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
 #[cfg(verus_keep_ghost)]
-use opentide_s1ql::hunt::{Does, Start};
-use opentide_s1ql::reading::Part;
+use super::super::calls::{casting, lemma_cast_made};
+use super::super::kind::{Kind, kind_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::{function, json as formal, module as means};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, taken};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{self, Text, Value, one};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Kind as Type;
-use vstd::prelude::*;
-use crate::form::{
-    Agg, Aggregate, Choice, Constant, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term,
-    Why, under,
-};
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-use crate::made::{self, Reads as _, cases_say, says_term, terms_say};
-#[cfg(verus_keep_ghost)]
-use crate::made::{each, each_pair, lemma_dressed_term, says_plan};
-#[cfg(verus_keep_ghost)]
-use crate::made::nodes::is_node;
-#[cfg(verus_keep_ghost)]
-use crate::session::{is_named, refers};
-#[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, lemma_text_worth, true_when, worth};
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::ground;
-use crate::words::{
-    As, Case, Dir, Elements, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
-};
-use super::{Keys, Known, Making, Refused};
-use super::flows::{carries, hunted, lemma_asked, plain};
+use super::super::meaning::case_of;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, flows, gives_value, goes_on, has_all, hunting, is_plain, knows,
     lemma_placed_flows, makes, names_of, neat, new_table,
 };
+#[cfg(verus_keep_ghost)]
+use super::flows::{carries, hunted, lemma_asked, plain};
 #[cfg(verus_keep_ghost)]
 use super::found_told::{
     found_one, lemma_dataset, lemma_finds, lemma_found_more, lemma_one_found, taken_read,
@@ -54,9 +23,8 @@ use super::lookup_arms_told::{
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_body_told::{
-    hidden, key_told, lemma_key_told, lemma_lookup, meets_rows, lemma_meets_all,
-    lemma_meets_one, lemma_null,
-    lemma_usable_taken, longest, new_names, param, ranged_by, worth_missing,
+    hidden, key_told, lemma_key_told, lemma_lookup, lemma_meets_all, lemma_meets_one, lemma_null,
+    lemma_usable_taken, longest, meets_rows, new_names, param, ranged_by, worth_missing,
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_pattern_told::{
@@ -68,8 +36,8 @@ use super::lookup_read_told::{
     answers_texts, choose_first, lemma_called_worth, lemma_chosen_worth, lemma_cidr_predicate,
     lemma_dressed_worth, lemma_exact_reads, lemma_get_comes, lemma_glob_reads, lemma_int_comes,
     lemma_made_whole, lemma_open_text, lemma_passed_read, lemma_plain_functions, lemma_range_one,
-    lemma_split_comes, lemma_text_cast, lemma_truth_one, lemma_whole_predicate, loose_run, op_reads,
-    text_asked,
+    lemma_split_comes, lemma_text_cast, lemma_truth_one, lemma_whole_predicate, loose_run,
+    op_reads, text_asked,
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_told::{
@@ -77,23 +45,55 @@ use super::lookup_told::{
     parts_of, strict_pattern, truth,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Flow, cell, is_box, on, second};
-#[cfg(verus_keep_ghost)]
 use super::meaning::combine::{prefix_length, printed, read_as_texts};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Flow, cell, is_box, on, second};
 use super::order::{carried_keys, has, numbered};
 #[cfg(verus_keep_ghost)]
 use super::order_told::{lemma_count_set, lemma_field_read, reads_column};
 use super::rows::named_once;
 #[cfg(verus_keep_ghost)]
-use super::super::calls::{casting, lemma_cast_made};
-use super::super::kind::{Kind, kind_of};
-#[cfg(verus_keep_ghost)]
-use super::super::meaning::case_of;
-#[cfg(verus_keep_ghost)]
 use super::whole::{
     finds, from_box, from_events, from_start, grows, lemma_less, read_branches, read_hunt,
     read_stage, read_within,
 };
+use super::{Keys, Known, Making, Refused};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{
+    Agg, Aggregate, Choice, Constant, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term,
+    Why, under,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{self, Reads as _, cases_say, says_term, terms_say};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, each_pair, lemma_dressed_term, says_plan};
+#[cfg(verus_keep_ghost)]
+use crate::session::{is_named, refers};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::ground;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_text_worth, true_when, worth};
+use crate::words::{
+    As, Case, Dir, Elements, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
+};
+use opentide_core::ByteSpan;
+use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
+#[cfg(verus_keep_ghost)]
+use opentide_s1ql::hunt::{Does, Start};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{self, Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Kind as Type;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{function, json as formal, module as means};
+use vstd::prelude::*;
 
 /// The different values a subquery gives before SentinelOne tests them with a
 /// Bloom filter.
@@ -134,6 +134,7 @@ impl Making<'_, '_> {
             finds(r@, names_of(*final(self)), hunting(*final(self)), within@),
         decreases within@, 5nat,
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     pub(super) fn found(&mut self, within: &[Within]) -> Vec<Term> {
         let mut found: Vec<Term> = Vec::with_capacity(within.len());
         let mut i = 0;
@@ -833,7 +834,12 @@ impl Making<'_, '_> {
         }
         let columns = read_columns(&of.by, &of.taken);
         let (params, meets, order) = self.lookup_keys(&of.by, found, at);
-        let Taken { cleared, held, out, names } = self.taken_columns(&of.taken, at);
+        let Taken {
+            cleared,
+            held,
+            out,
+            names,
+        } = self.taken_columns(&of.taken, at);
         proof_decl! { let ghost (emptied, taken_held, given) = (cleared@, held@, out@); }
         proof! {
             assert forall|j: int| 0 <= j < names@.len() implies is_plain((#[trigger] names@[j])@)
@@ -904,6 +910,7 @@ impl Making<'_, '_> {
                         is_string, case_of(on(hunted(ground(w), hunting(*self)), here.row,
                         Seq::empty()), false), v, cell(here.row, column@))),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
     fn key_test(
         &self,
         column: &str,

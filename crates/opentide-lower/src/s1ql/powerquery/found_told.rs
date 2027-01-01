@@ -7,28 +7,28 @@ use opentide_semantics::env::{
     Crumb, Env, RunId, Scope, Site, Stop, Table as Tuples, is_order, shuffled, taken,
 };
 use opentide_semantics::equation::{ref_is, reference_is};
-use opentide_semantics::json as formal;
 use opentide_semantics::function::present;
+use opentide_semantics::json as formal;
 use opentide_semantics::keys::{Group, choices, different_keys, product, with_ints};
-use opentide_semantics::meaning::{World, table as gives_table, term, table};
+use opentide_semantics::meaning::{World, table as gives_table, table, term};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, lemma_one_is_settled, one, over};
 use opentide_semantics::words::{ListKey, MissingKey, OnEmpty, Word as _};
 use vstd::prelude::*;
 
+use super::super::kind::Kind;
+use super::super::meaning::{computed, counted};
 use super::flows::{
     Hunting, Knows, carries, flow_of, flows, found_at, has_all, hunted, lemma_flows_at,
     lemma_has_less, new_table, once_table, one_run, plain,
 };
 use super::groups_told::lemma_list;
-use super::meaning::groups::list_in_turn;
 use super::meaning::combine::{dataset, found_in, holds_rows, lists, those_found, values_found};
 use super::meaning::groups::in_this_turn;
+use super::meaning::groups::list_in_turn;
 use super::meaning::{Flow, Hunted, a_table, all_found, cell, one_found, pipeline, place_of};
 use super::order_told::lemma_cell_set;
 use super::whole::{finds, from_query, from_start};
-use super::super::kind::Kind;
-use super::super::meaning::{computed, counted};
 use crate::form::{Agg, Term, Value as _};
 use crate::made::nodes::{
     aggregate_json, is_node, lemma_agg_plain, lemma_aggregate_says, lemma_group_says,
@@ -39,14 +39,14 @@ use crate::made::{
 };
 use crate::session::refers;
 use crate::told::groups::{
-    counted as members_read, is_grouped, is_row_where, is_said, keys_by, keys_in,
-    lemma_group_on, read_on,
+    counted as members_read, is_grouped, is_row_where, is_said, keys_by, keys_in, lemma_group_on,
+    read_on,
 };
+use crate::told::lookup::lemma_group_of_all;
 use crate::told::lookup::lemma_nothing_set;
 use crate::told::pending::order::lemma_shuffled_multiset;
-use crate::told::rows::within;
-use crate::told::lookup::lemma_group_of_all;
 use crate::told::plans::{Names, ground, lemma_a_ref, lemma_node};
+use crate::told::rows::within;
 use crate::told::{alike, gives, lemma_is_order, worth};
 use opentide_s1ql::hunt::{Start, Within};
 

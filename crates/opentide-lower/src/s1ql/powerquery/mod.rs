@@ -48,7 +48,7 @@ use crate::session::{Lowered, Refused as NotLowered, Session};
 use crate::words::{BoxRows, Dir};
 
 use super::kind::{Kind, kind_of};
-use super::{SOURCE, aside, place};
+use super::{SOURCE, place};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -236,6 +236,7 @@ impl Known {
     ensures
         knows(r) == after_knows(knows(known), stage.does),
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 pub(super) fn after(known: Known, stage: &Stage) -> Known {
     let mut known = known;
     proof_decl! { let ghost was = knows(known); }
@@ -374,10 +375,10 @@ pub(super) fn module<'q>(
     hunt: &Hunt,
 ) -> Result<Lowered, NotLowered> {
     proof_decl! { let ghost of = Hunting { query: query@, nolimit: hunt.unlimited }; }
-    let (main, known) = plan(&mut session, query, hunt);
+    let (main, _known) = plan(&mut session, query, hunt);
     proof_decl! {
         let ghost names = names(session);
-        let ghost (j, k) = (main.formal(), knows(known));
+        let ghost (j, k) = (main.formal(), knows(_known));
         let ghost named = session.named();
     }
     let r = session.finish_boxing(main);
@@ -430,11 +431,9 @@ fn limited(stages: &[Stage]) -> bool {
                 proof! { assert(limits(stages@[i as int])); }
                 return true;
             }
-            Does::Unread(of) => {
-                if of.name == "limit" || of.name == "group" || of.name == "top" {
-                    proof! { assert(limits(stages@[i as int])); }
-                    return true;
-                }
+            Does::Unread(of) if of.name == "limit" || of.name == "group" || of.name == "top" => {
+                proof! { assert(limits(stages@[i as int])); }
+                return true;
             }
             _ => {}
         }
@@ -628,6 +627,7 @@ impl<'q> Making<'_, 'q> {
     )]
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
         // One that is inside of too many gives any rows, all of them.
+        #[expect(clippy::collapsible_if, reason = "Verus reads no chain of `let`")]
         if let Start::Unread(of, _) = &hunt.start {
             if of.name == "nesting" {
                 let mut known = Known::events();
@@ -708,13 +708,13 @@ impl<'q> Making<'_, 'q> {
                 );
                 lemma_first_thousand(plan.formal(), wide, from, names, of, k, l, *hunt);
             }
-        } else {
-            proof! {
-                assert(whole || self.nolimit || says_how_many(*hunt));
-                lemma_all_rows(
-                    plan.formal(), names_of(*self), hunting(*self), knows(known), *hunt, whole,
-                );
-            }
+            return (plan, known);
+        }
+        proof! {
+            assert(whole || self.nolimit || says_how_many(*hunt));
+            lemma_all_rows(
+                plan.formal(), names_of(*self), hunting(*self), knows(known), *hunt, whole,
+            );
         }
         (plan, known)
     }

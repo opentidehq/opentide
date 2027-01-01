@@ -9,20 +9,20 @@
 //! Only ghost code: a normal build has none of it.
 use opentide_s1ql::hunt::{Does, How, Key, Lookup, Stage};
 use opentide_semantics::canonical::get;
+use opentide_semantics::demand::read_from;
 use opentide_semantics::env::{Scope, Stop, Table as Tuples, Tuple, as_map, is_order};
 use opentide_semantics::equation::{filter_is, keep_is, map_is, reference_is};
 use opentide_semantics::json as formal;
 use opentide_semantics::keys::as_keys;
 use opentide_semantics::meaning::{World, table as gives_table};
+use opentide_semantics::merged_near::lemma_merged;
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::{merged, stored, unbacked};
 use opentide_semantics::reading::each_row_same;
 use opentide_semantics::test::in_network;
-use opentide_semantics::merged_near::lemma_merged;
 use opentide_semantics::value::{
     Record, Text, Value, holds, lemma_one_is_settled, one, over, value_at,
 };
-use opentide_semantics::demand::read_from;
 use opentide_semantics::words::{Dir, Place};
 use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
@@ -30,21 +30,22 @@ use vstd::prelude::*;
 use super::super::kind::Kind;
 use super::super::meaning::{case_of, kind_of, value};
 use super::flows::{
-    Hunting, Knows, Ordering, after_knows, beside, carries, commands, flow_of, found_at,
-    hunted, is_ours, is_plain, keeps_order, lemma_made_less, lemma_placed,
-    lemma_then, lemma_widened_beside, makes, mapped, mapped_by, neat, neat_key, nth_name, plain,
-    puts_beside, rank_of, starts, ways_of, widens, windows_read,
+    Hunting, Knows, Ordering, after_knows, beside, carries, commands, flow_of, found_at, hunted,
+    is_ours, is_plain, keeps_order, lemma_made_less, lemma_placed, lemma_then,
+    lemma_widened_beside, makes, mapped, mapped_by, neat, neat_key, nth_name, plain, puts_beside,
+    rank_of, starts, ways_of, widens, windows_read,
 };
 use super::lookup_read_told::lemma_dressed_worth;
 use super::lookup_told::{code_key, is_range, lemma_code_key};
 use super::meaning::combine::{
-    enriched, key_matches, last_range, looked_up, prefix_length, row_matches, taken_from, taken_row, takes_at,
+    enriched, key_matches, last_range, looked_up, prefix_length, row_matches, taken_from,
+    taken_row, takes_at,
 };
 use super::meaning::{Flow, Hunted, cell, is_box, on, seen};
 use super::order_told::{lemma_count_set, reads_column};
 use super::rows_told::{
-    lemma_made_set, lemma_made_unset, lemma_nth, lemma_rows_map, lemma_same_cell, made_of, map_members, names_set,
-    terms_worth, texts_of,
+    lemma_made_set, lemma_made_unset, lemma_nth, lemma_rows_map, lemma_same_cell, made_of,
+    map_members, names_set, terms_worth, texts_of,
 };
 use crate::form::{Constant, From, Order, Predicate, Term, Value as _};
 use crate::made::nodes::{
