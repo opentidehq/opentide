@@ -4,14 +4,44 @@
 //! makes one, and is it (`rule_asked::is_rule_of_two`). So what the theorems ask of a query alone,
 //! which `rule_asked::lemma_rule_asked` has of such a rule, holds of one all at once.
 //!
-//! Only a function that Verus alone reads: a normal build has none of it.
+//! Of everything that `ruled::lemma_rule_gives` asks at once of such a rule (`ruled::is_asked`),
+//! [`lemma_mostly_asked`] shows what is asked of the query, and `is_left_asked` is the rest: of the
+//! lowering what is no theorem yet, and of the world all. That some events meet the rest is not
+//! shown.
+//!
+//! Only code that Verus alone reads: a normal build has none of it.
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{
     Argument, Call, Kind, Line, Matched, Part, Path, Query, Says, Sign, Step, Window, WindowKind,
 };
 use vstd::prelude::*;
 
-use super::rule_asked::{is_rule_of_two, names_told};
+use super::Lowering;
+use super::aggs_read::has_function;
+use super::allowed::aggregates_alone;
+use super::clauses::timed_unsplit;
+use super::conditions::lines_covered;
+use super::exists::denies_none;
+use super::fits::input_of;
+use super::lines::are_lines;
+use super::meaning::stages::conditions::may_lack;
+use super::meaning::stages::copies::groups_read;
+use super::meaning::stages::events::{Ctx as Pages, source_of};
+use super::meaning::stages::groups::{spans_of, window_of};
+use super::meaning::stages::reads::{match_by, variables};
+use super::ordinary::ordinary_lines;
+use super::query::{Read, has_joins};
+use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told};
+use super::ruled::{is_asked, is_fed_so};
+use super::started::{asks_each, is_new, joins_two, names_plain, starts_plainly};
+use super::stood::{keeps_case, plain_lines};
+use super::whole::{Made, Whole, is_plan_of, says_values};
+use super::zero::zeros_listed;
+use crate::told::second;
+use opentide_semantics::env::Scope;
+use opentide_semantics::json as formal;
+use opentide_semantics::meaning::World;
+use opentide_semantics::value::Text;
 
 verus! {
 
@@ -117,6 +147,117 @@ fn example(at: ByteSpan) -> (r: Query)
         assert(is_rule_of_two(r, a, b, login, of, "ip"@));
     }
     r
+}
+
+/// What [`is_asked`] still asks of the rule where the code has lowered it: of the lowering what is
+/// no theorem yet, and of the world all.
+spec fn is_left_asked<'a, 's, 'p>(
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    ctx: Pages,
+    asked: Window,
+    w: World,
+    at: Scope,
+    a: Path,
+    b: Path,
+    ip: Text,
+) -> bool {
+    &&& window_of(ctx.query) == Some(
+        asked,
+    )
+    // The lowering: `Lowering::scan` finds the two events alone, each
+    // has a time, no test asks for a value, and no thing of `match` is an entity's type or the like.
+    &&& input_of(made.first, a.of@) matches Some(n) && 0 <= n <= usize::MAX
+    &&& input_of(made.first, b.of@) matches Some(n) && 0 <= n <= usize::MAX
+    &&& input_of(made.first, ip) is None
+    &&& !made.first.outcomes.has(ip)
+    &&& has_function(made.first, "count"@)
+    &&& timed_unsplit(made.first)
+    &&& !says_values(of.l, ctx.query)
+    &&& zeros_listed(
+        made.last,
+        ctx.query,
+    )
+    // The world: the letter case, no event twice, and the events and what the joins are given.
+    &&& keeps_case(ctx)
+    &&& !second(ctx.base.env, "yaral:same_event"@)
+    &&& forall|v: Text| #[trigger]
+        variables(ctx.query).contains(v) ==> !(source_of(ctx, v) is Graph)
+    &&& spans_of(ctx, asked).len() > 0
+    &&& w.env == ctx.base.env
+    &&& is_fed_so(of, made, ctx, asked, w, at)
+}
+
+/// What is asked of the query is so of the rule.
+#[verifier::spinoff_prover]
+proof fn lemma_lines_asked(
+    l: Lowering,
+    query: Query,
+    a: Path,
+    b: Path,
+    login: Path,
+    id: Path,
+    ip: Text,
+)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+        names_told(a, b, ip),
+        input_of(l, a.of@) matches Some(n) && 0 <= n <= usize::MAX,
+        input_of(l, b.of@) matches Some(n) && 0 <= n <= usize::MAX,
+        input_of(l, ip) is None,
+        !l.outcomes.has(ip),
+        has_function(l, "count"@),
+    ensures
+        may_lack(query) == Set::<Text>::empty(),
+        groups_read(query).len() == 0,
+        plain_lines(query),
+        ordinary_lines(query),
+        starts_plainly(query),
+        joins_two(query),
+        asks_each(query),
+        names_plain(query),
+        match_by(query).len() > 0,
+        match_by(query)[0].is is Variable,
+        are_lines(l, query.outcome@, true),
+        lines_covered(query.condition@),
+        denies_none(query),
+        aggregates_alone(query),
+        window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64),
+{
+    assert(window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64));
+    lemma_rule_asked(l, query, a, b, login, id, ip);
+}
+
+/// The rule meets what `ruled::lemma_rule_gives` asks of it but for what is left.
+#[verifier::spinoff_prover]
+proof fn lemma_mostly_asked<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Window,
+    w: World,
+    at: Scope,
+    a: Path,
+    b: Path,
+    login: Path,
+    id: Path,
+    ip: Text,
+)
+    requires
+        is_rule_of_two(ctx.query, a, b, login, id, ip),
+        names_told(a, b, ip),
+        is_new(before),
+        is_plan_of(of, made, j, ctx.query),
+        has_joins(before, of, made, ctx.query, read),
+        is_left_asked(of, made, ctx, asked, w, at, a, b, ip),
+    ensures
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+        aggregates_alone(ctx.query),
+{
+    lemma_lines_asked(made.first, ctx.query, a, b, login, id, ip);
 }
 
 } // verus!

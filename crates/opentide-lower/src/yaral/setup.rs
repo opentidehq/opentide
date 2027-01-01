@@ -13,7 +13,7 @@ use crate::form::{Argument, Boxed, Choice, Keys, Plan, Term, Why};
 use crate::words::{BoxRows, JoinKind, ListKey, MissingKey};
 
 /// The table of `graph_exclude`, and the fields and columns that are equal.
-// unproved(pending #5246)
+// unproved(pending #5246): no spec says what a `graph_exclude` joins on, and it uses `all`
 fn exclusion(join: &Part) -> Option<(String, Vec<(String, String)>)> {
     let mut keys = Vec::new();
     let mut tables = Vec::new();
@@ -57,7 +57,7 @@ impl<'a> Lowering<'a, '_> {
     }
 
     /// The same where there is a `setup`.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it filters an `Option` by closures and compares `Source`s with `==`
     #[verus_verify(external_body)]
     fn keep_setup(&mut self, parts: &'a Query) {
         for operation in &parts.setup {
@@ -92,7 +92,7 @@ impl<'a> Lowering<'a, '_> {
 impl Lowering<'_, '_> {
     /// The entity graph as an input reads it, after its operations, and the
     /// columns these need of it.
-    // unproved(pending #5246)
+    // unproved(pending #5246): it sorts and dedups the table's columns by iterator adapters
     pub(super) fn graph(&self, input: usize, mut columns: Vec<String>, at: ByteSpan) -> Plan {
         let mine: Vec<&Change> = self
             .setup

@@ -1337,7 +1337,7 @@ pub(super) open spec fn missing_for(negated: bool) -> Truth {
 
 /// How one single value compares with another.
 #[verifier::spinoff_prover]
-proof fn lemma_one_compared(
+pub(super) proof fn lemma_one_compared(
     e: Env,
     own: Map<Text, Text>,
     t: means::Test,
