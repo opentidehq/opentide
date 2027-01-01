@@ -23,7 +23,9 @@ use super::said_told::{
 };
 use super::{Making, meaning};
 use crate::form::{Agg, Aggregate, Op, Predicate, Term, Value as _};
-use crate::made::{Reads, compares, constant_says, dressed, lemma_dressed, lemma_dressed_term, lemma_usual};
+use crate::made::{
+    Reads, compares, constant_says, dressed, lemma_dressed, lemma_dressed_term, lemma_usual,
+};
 use crate::words::Truth;
 use crate::told::plans::ground;
 use crate::told::worth;
@@ -731,8 +733,8 @@ proof fn lemma_count_test(
     }
 }
 
-/// The count of the rows that meet an expression, or of those that do not, and the test after it are
-/// what [`drafted`] says.
+/// The count of the rows that meet an expression, or of those that do not, and the test after it
+/// are what [`drafted`] says.
 #[verifier::spinoff_prover]
 pub(in crate::s1ql) proof fn lemma_pushes_counted(
     me: Making<'_, '_>,

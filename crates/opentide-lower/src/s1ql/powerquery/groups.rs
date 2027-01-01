@@ -5,11 +5,15 @@ use opentide_s1ql::hunt::{self, Gives, Group, Set, Stage, Top};
 use opentide_s1ql::reading::Part;
 
 #[cfg(verus_keep_ghost)]
-use super::draft_told::{is_draft, lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet};
+use super::draft_told::{
+    is_draft, lemma_met, lemma_pushes_counted, lemma_pushes_listed, lemma_unmet,
+};
+#[cfg(verus_keep_ghost)]
+use super::ends_told::lemma_pushes_end;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes, may_be_put, meets,
-    names_of, neat, reads_written, starts, windows_read,
+    Knows, Ordering, after_knows, commands, gives_kept, goes_on, hunting, is_plain, knows, makes,
+    may_be_put, meets, names_of, neat, orders, reads_written, starts, windows_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::group_told::{
@@ -808,8 +812,6 @@ impl Making<'_, '_> {
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
     /// by the events' time.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
     #[verus_spec(r =>
         requires
             agg_read(*of),
@@ -840,24 +842,142 @@ impl Making<'_, '_> {
         found: &[Term],
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
-        let at = of.at;
-        let order = if matches!(name, "first" | "last") {
-            let none = matches!(&known.keys, Keys::Columns(keys) if keys.is_empty());
-            if none || !known.sorted {
-                return Some(self.box_term(name, Why::Closed, at));
+        proof! {
+            reveal_strlit("first");
+            reveal_strlit("last");
+            reveal_strlit("oldest");
+            reveal_strlit("newest");
+            assert("first"@.len() == 5 && "last"@.len() == 4);
+            assert("oldest"@.len() == 6 && "newest"@.len() == 6);
+            assert("oldest"@[0] == 'o' && "newest"@[0] == 'n');
+        }
+        let first = name == "first";
+        if !first && name != "last" {
+            return self.timed_end(of, x, name == "oldest", n, known, conditions, found, aggs);
+        }
+        let none = matches!(&known.keys, Keys::Columns(keys) if keys.is_empty());
+        if none || !known.sorted {
+            let made = self.unordered_end(of, name);
+            proof! {
+                if none {
+                    let keys = knows(*known).keys->By_0;
+                    assert(keys =~= Seq::empty());
+                }
+                assert(aggs@.take(aggs@.len() as int) =~= aggs@);
+                assert(pushes(*self, found@, knows(*known), *of, n as nat, Seq::empty(), aggs@,
+                    aggs@, Some(made)));
             }
-            self.order(known, at)
-        } else {
-            // They read the events' time, which a table no longer has, nor one that
-            // `columns` made.
-            if known.capped || known.fresh {
-                return Some(self.box_term(name, Why::Closed, at));
-            }
-            let time = self.term_at(Term::field("$time", None), at);
-            self.order_of(vec![(time, Dir::Asc)])
-        };
+            return Some(made);
+        }
+        let order = self.order(known, of.at);
+        self.ordered_end(of, x, first, order, n, known, conditions, found, aggs);
+        None
+    }
+
+    /// `first` or `last` where no `sort` before sets an order: a box.
+    // unproved(pending #5731): what a box term gives is not said; and of a `sort` with no key,
+    // which only a query with errors has, the meaning says what a box need not give
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            of.gives is First || of.gives is Last,
+        ensures
+            forall|terms: Seq<Term>, k: Knows, n: nat, before: Seq<Aggregate>|
+                (!k.sorted || k.keys == Ordering::By(Seq::empty())) ==> #[trigger] pushes(
+                    *self, terms, k, *of, n, Seq::empty(), before, before, Some(r)),
+    )]
+    fn unordered_end(&self, of: &hunt::Agg, name: &str) -> Term {
+        self.box_term(name, Why::Closed, of.at)
+    }
+
+    /// `first` or `last` in the order of the table.
+    #[verus_spec(
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if first { Gives::First(*x) } else { Gives::Last(*x) }),
+            knows(*known).sorted,
+            orders(order, names_of(*old(self)), hunting(*old(self)), knows(*known)),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, None),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    fn ordered_end(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        first: bool,
+        order: Order,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) {
+        proof_decl! {
+            let ghost read = conditions@;
+            let ghost before = aggs@;
+            let ghost by = order;
+        }
         let value = self.kept(x, found);
-        let made = self.end(value, order, matches!(name, "first" | "oldest"));
+        proof_decl! { let ghost taken = value; }
+        let made = self.end(value, order, first);
+        proof_decl! { let ghost gives = made; }
+        // No page says whether a null is a first or last value.
+        let why = self.session.unknown("null-as-end");
+        let agg = over(&of.column, made, conditions);
+        proof_decl! { let ghost drawn = agg.formal(); }
+        let agg = agg.with("skip_missing", Choice::open(&why, true, false));
+        proof_decl! { let ghost whole = agg.formal(); }
+        self.push(aggs, agg, of);
+        proof! {
+            lemma_pushes_end(*self, found@, knows(*known), *of, n as nat, *x, !first, taken, by,
+                gives, by.formal(), read, why, drawn, whole, before, aggs@);
+        }
+    }
+
+    /// `oldest` and `newest`, by the events' time.
+    // unproved(pending #5731): nothing here says that every row has a `$time`
+    #[verus_verify(external_body)] // TEMP
+    #[verus_spec(r =>
+        requires
+            agg_read(*of),
+            neat(knows(*known)),
+            is_plain(of.column@) || starts(of.column@, "$agg"@),
+            conditions_are(*old(self), found@, conditions@, of.when@),
+            of.gives == (if oldest { Gives::Oldest(*x) } else { Gives::Newest(*x) }),
+        ensures
+            goes_on(*final(self), *old(self)),
+            pushes(*final(self), found@, knows(*known), *of, n as nat, Seq::empty(), old(aggs)@,
+                final(aggs)@, r),
+    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
+    fn timed_end(
+        &mut self,
+        of: &hunt::Agg,
+        x: &Part,
+        oldest: bool,
+        n: usize,
+        known: &Known,
+        conditions: Vec<Predicate>,
+        found: &[Term],
+        aggs: &mut Vec<Aggregate>,
+    ) -> Option<Term> {
+        let at = of.at;
+        // They read the events' time, which a table no longer has, nor one that
+        // `columns` made.
+        if known.capped || known.fresh {
+            let name = if oldest { "oldest" } else { "newest" };
+            return Some(self.box_term(name, Why::Closed, at));
+        }
+        let time = self.term_at(Term::field("$time", None), at);
+        let order = self.order_of(vec![(time, Dir::Asc)]);
+        let value = self.kept(x, found);
+        let made = self.end(value, order, oldest);
         // No page says whether a null is a first or last value.
         let why = self.session.unknown("null-as-end");
         let agg = over(&of.column, made, conditions)
@@ -866,8 +986,15 @@ impl Making<'_, '_> {
         None
     }
 
-    // unproved(no-decision): it picks the aggregate of one end of an order
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// The aggregate of one end of an order.
+    #[verus_spec(r =>
+        ensures
+            if first {
+                r matches Agg::First(v, c) && v == value && c.formal() == order.formal()
+            } else {
+                r matches Agg::Last(v, c) && v == value && c.formal() == order.formal()
+            },
+    )]
     fn end(&self, value: Term, order: Order, first: bool) -> Agg {
         if first {
             Agg::First(value, Choice::of(order))
