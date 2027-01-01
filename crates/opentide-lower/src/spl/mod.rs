@@ -15,33 +15,57 @@ mod aggregates;
 mod alike;
 #[cfg(verus_keep_ghost)]
 mod alike_reach;
+mod appended;
 mod asked;
 mod assigned;
+mod binned;
 #[cfg(verus_keep_ghost)]
 mod cells;
 mod columns;
 mod compared;
 mod converted;
+mod counted;
+#[cfg(verus_keep_ghost)]
+mod counted_flow;
+#[cfg(verus_keep_ghost)]
+mod counted_gives;
+#[cfg(verus_keep_ghost)]
+mod counted_rows;
+#[cfg(verus_keep_ghost)]
+mod counted_said;
+#[cfg(verus_keep_ghost)]
+mod counted_sums;
+#[cfg(verus_keep_ghost)]
+mod counted_table;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
 #[cfg(verus_keep_ghost)]
+mod covers_joins;
+#[cfg(verus_keep_ghost)]
 mod covers_order;
+#[cfg(verus_keep_ghost)]
+mod covers_stats;
 mod cuts;
 mod deduped;
 mod expression;
 mod extracted;
 #[cfg(verus_keep_ghost)]
 mod extracted_said;
+mod filed;
 mod filled;
 #[cfg(verus_keep_ghost)]
 mod firsts;
 #[cfg(verus_keep_ghost)]
 mod flows;
+mod found;
 mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod kept;
 mod listed;
+mod looked;
+#[cfg(verus_keep_ghost)]
+mod looked_said;
 #[cfg(verus_keep_ghost)]
 mod mapped;
 #[cfg(verus_keep_ghost)]

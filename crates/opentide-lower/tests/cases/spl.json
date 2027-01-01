@@ -2658,6 +2658,7 @@
       {"fields": {"index": "main", "id": "7", "u": "bob"}},
       {"fields": {"index": "main", "id": "8", "u": "Bob"}}
     ],
+    "six_digits": ["percent"],
     "rows": [
       {"count": 1, "percent": 14.285714, "u": ""},
       {"count": 1, "percent": 14.285714, "u": "010"},
@@ -2683,6 +2684,7 @@
       {"fields": {"index": "main", "id": "7", "h": "web1", "st": "500"}},
       {"fields": {"index": "main", "id": "8", "h": "web2", "st": "200"}}
     ],
+    "six_digits": ["percent"],
     "rows": [
       {"count": 1, "h": "db1", "percent": 33.333333, "st": "ok"},
       {"count": 1, "h": "web1", "percent": 33.333333, "st": "500"},
@@ -4360,6 +4362,7 @@
       {"fields": {"index": "main", "id": "7", "u": "bob", "h": "web1", "p": "C:\\Tools\\a%b.exe"}},
       {"fields": {"index": "main", "id": "8", "u": "Bob", "h": "web2", "p": "cmd.exe /c dir"}}
     ],
+    "six_digits": ["p"],
     "rows": [
       {"c": 1, "h": "db1", "p": 50.0, "u": ""},
       {"c": 1, "h": "db1", "p": 50.0, "u": "010"},
@@ -9556,6 +9559,226 @@
     "events": [],
     "rows": [
       {"k": "kept"}
+    ]
+  },
+  {
+    "name": "stats: a number and its text are one key",
+    "query": "index=main | eval k=if(i=1,5,n) | stats count by k",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: a key and a distinct value are texts",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "n": "7"}},
+      {"fields": {"index": "main", "i": "2", "n": "5"}},
+      {"fields": {"index": "main", "i": "3", "n": "10"}},
+      {"fields": {"index": "main", "i": "4"}}
+    ],
+    "rows": [
+      {"k": "10", "count": 1},
+      {"k": "5", "count": 2}
+    ]
+  },
+  {
+    "name": "stats: a number and its text are one value",
+    "query": "index=main | eval k=if(i=1,5,n) | stats count dc(k) as d values(k) as v by h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::count", "option::stats:by", "aggregate::dc", "aggregate::values"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: a key and a distinct value are texts",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "n": "5"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "n": "10"}},
+      {"fields": {"index": "main", "i": "4", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "count": 3, "d": 2, "v": ["10", "5"]},
+      {"h": "b", "count": 1, "d": 0}
+    ]
+  },
+  {
+    "name": "stats: keys of several values, one of them twice",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" m | stats count dc(m) as d values(m) as v by l",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::stats", "aggregate::count", "aggregate::dc", "aggregate::values", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: an event is in the group of each value, as often as it has it",
+    "events": [
+      {"fields": {"index": "main", "l": "a,b,a", "m": "x,y"}},
+      {"fields": {"index": "main", "l": "b", "m": "y,z"}}
+    ],
+    "rows": [
+      {"l": "a", "count": 2, "d": 2, "v": ["x", "y"]},
+      {"l": "b", "count": 2, "d": 3, "v": ["x", "y", "z"]}
+    ]
+  },
+  {
+    "name": "stats: no event, and no by",
+    "query": "index=main x=1 | stats count dc(u) as d",
+    "covers": ["command::search", "command::stats", "aggregate::count", "aggregate::dc"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: without `by` there is one row, also of no event",
+    "events": [
+      {"fields": {"index": "main", "u": "a"}}
+    ],
+    "rows": [
+      {"count": 0, "d": 0}
+    ]
+  },
+  {
+    "name": "stats: a sum and a mean of texts, the least and the greatest number",
+    "query": "index=main | eval n=if(i<3,i*10,null()) | stats sum(b) as s avg(b) as a min(n) as l max(n) as g count by h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "eval::null", "command::stats", "aggregate::sum", "aggregate::avg", "aggregate::min", "aggregate::max", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `gives` of the meaning says of `sum`, `avg`, `min` and `max`",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a", "b": "010"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "b": "x"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "b": "2.5"}},
+      {"fields": {"index": "main", "i": "4", "h": "b", "b": "x"}}
+    ],
+    "rows": [
+      {"h": "a", "s": 12.5, "a": 6.25, "l": 10, "g": 20, "count": 3},
+      {"h": "b", "count": 1}
+    ]
+  },
+  {
+    "name": "bin: the start of an hour in another field",
+    "query": "index=main | bin _time span=h as a | table i _time a",
+    "covers": ["command::search", "command::bin", "option::bin:span", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `bin_command` and `span_of` of the meaning say: a unit alone is one of it, and the field stays beside the other",
+    "events": [
+      {"fields": {"index": "main", "i": "1"}, "time": "2001-01-02T16:35:01Z"},
+      {"fields": {"index": "main", "i": "2"}, "time": "2001-01-02T15:59:59Z"}
+    ],
+    "rows": [
+      {"i": "1", "_time": "2001-01-02T16:35:01Z", "a": "2001-01-02T16:00:00Z"},
+      {"i": "2", "_time": "2001-01-02T15:59:59Z", "a": "2001-01-02T15:00:00Z"}
+    ]
+  },
+  {
+    "name": "eventstats: a row without the key keeps what the field had",
+    "query": "index=main | eval c=\"x\" | eventstats count as c by u | table i c",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::eventstats", "aggregate::count", "option::eventstats:by", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `beside` of the meaning says: a row without a key stays as it was",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "u": "a"}},
+      {"fields": {"index": "main", "i": "2"}},
+      {"fields": {"index": "main", "i": "3", "u": "a"}}
+    ],
+    "rows": [
+      {"i": "1", "c": 2},
+      {"i": "2", "c": "x"},
+      {"i": "3", "c": 2}
+    ]
+  },
+  {
+    "name": "streamstats: perc50 of the last two rows",
+    "query": "index=main | sort 0 i | streamstats window=2 perc50(n) as p | table i p",
+    "covers": ["command::search", "command::sort", "command::streamstats", "option::streamstats:window", "aggregate::perc", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `windowed` of the meaning says: the value at a place, and no mean of two",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "n": "1"}},
+      {"fields": {"index": "main", "i": "2", "n": "4"}},
+      {"fields": {"index": "main", "i": "3", "n": "9"}},
+      {"fields": {"index": "main", "i": "4", "n": "16"}}
+    ],
+    "rows": [
+      {"i": "1", "p": 1.0},
+      {"i": "2", "p": 4.0},
+      {"i": "3", "p": 9.0},
+      {"i": "4", "p": 16.0}
+    ]
+  },
+  {
+    "name": "top: percent is compared as it is, not as it is shown",
+    "query": "index=main | top a | where percent>33.333333 AND percent!=33.333333 | table a",
+    "covers": ["command::search", "command::top", "command::where", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `share_of` of the meaning says: Splunk 10.6.1 keeps a share of 1 in 3 for `percent>33.333333` and not for `percent=33.333333` (#5756)",
+    "events": [
+      {"fields": {"index": "main", "a": "x"}},
+      {"fields": {"index": "main", "a": "y"}},
+      {"fields": {"index": "main", "a": "z"}}
+    ],
+    "rows": [
+      {"a": "x"},
+      {"a": "y"},
+      {"a": "z"}
+    ]
+  },
+  {
+    "name": "lookup: an empty key, an empty cell and no key",
+    "query": "index=main | lookup users.csv user AS account OUTPUT dept | table id dept",
+    "covers": ["command::search", "command::lookup", "option::lookup:output", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "ann", "dept": "old"}},
+      {"fields": {"index": "main", "id": "2", "account": "", "dept": "old"}},
+      {"fields": {"index": "main", "id": "3", "account": "bob", "dept": "old"}},
+      {"fields": {"index": "main", "id": "4", "account": "eve", "dept": "old"}},
+      {"fields": {"index": "main", "id": "5", "dept": "old"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "1", "dept": "it"},
+      {"id": "2"},
+      {"id": "3"},
+      {"id": "4"},
+      {"id": "5", "dept": "old"}
+    ]
+  },
+  {
+    "name": "lookup: two outputs, each only where there is none",
+    "query": "index=main | lookup users.csv user AS account OUTPUTNEW dept tier AS level | table id dept level",
+    "covers": ["command::search", "command::lookup", "option::lookup:outputnew", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "ann", "dept": "old"}},
+      {"fields": {"index": "main", "id": "2", "account": "", "dept": "old"}},
+      {"fields": {"index": "main", "id": "3", "account": "bob", "dept": "old"}},
+      {"fields": {"index": "main", "id": "4", "account": "eve", "dept": "old"}},
+      {"fields": {"index": "main", "id": "5", "dept": "old"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "1", "dept": "old", "level": "1"},
+      {"id": "2", "dept": "old"},
+      {"id": "3", "dept": "old", "level": "2"},
+      {"id": "4", "dept": "old"},
+      {"id": "5", "dept": "old"}
+    ]
+  },
+  {
+    "name": "lookup: the field that the rows are sorted by",
+    "query": "index=main | sort 0 account | lookup users.csv user AS account OUTPUT dept AS account | head 2 | table id account",
+    "covers": ["command::search", "command::sort", "command::lookup", "option::lookup:output", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "bob"}},
+      {"fields": {"index": "main", "id": "2", "account": "ann"}},
+      {"fields": {"index": "main", "id": "3", "account": "eve"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "2", "account": "it"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "inputlookup: a file with an empty cell",
+    "query": "| inputlookup users.csv where dept!=it | table user dept tier",
+    "covers": ["command::inputlookup", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `inputlookup_command` of the meaning says",
+    "events": [],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"dept": "none"}
     ]
   }
 ]
