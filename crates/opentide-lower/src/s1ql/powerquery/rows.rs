@@ -50,6 +50,8 @@ use super::order_told::{
     lemma_kept_in_order, lemma_limit, reads_column,
 };
 #[cfg(verus_keep_ghost)]
+use super::capture_told::{lemma_captured, lemma_short};
+#[cfg(verus_keep_ghost)]
 use super::rows_told::{
     at_most, capture_of, column_places, column_with, format_with, lemma_column_places,
     lemma_groups_bound, lemma_groups_grow, opening, piece_name,
@@ -213,6 +215,8 @@ pub(super) fn captured(pieces: &[Piece]) -> Vec<String> {
                 of@,
                 column_places(of@, of@.len())[j],
             ),
+        forall|j: int|
+            0 <= j < r.1@.len() ==> (#[trigger] r.1@[j]).1 <= i64::MAX,
 )]
 pub(super) fn pattern(of: &[Piece], second: bool) -> (String, Vec<(String, usize)>) {
     let mut out = String::new();
@@ -327,6 +331,16 @@ pub(super) fn pattern(of: &[Piece], second: bool) -> (String, Vec<(String, usize
         }
     }
     let _ = length;
+    #[cfg(verus_keep_ghost)]
+    lemma_short(&out);
+    proof! {
+        assert forall|j: int| 0 <= j < fields@.len() implies (#[trigger] fields@[j]).1
+            <= i64::MAX by {
+            let n = column_places(of@, of@.len())[j];
+            lemma_column_places(of@, of@.len());
+            lemma_groups_grow(of@, (n + 1) as nat, of@.len());
+        }
+    }
     (out, fields)
 }
 
@@ -1549,6 +1563,8 @@ impl Making<'_, '_> {
                 gives_value(*self, found@, text, *source),
                 open_as(*self, open, pieces@, first@, second@),
                 fields_of(fields@, pieces@),
+                forall|j: int|
+                    0 <= j < fields@.len() ==> (#[trigger] fields@[j]).1 <= i64::MAX,
                 first@ == format_with(pieces@, false, pieces@.len()),
                 second@ == format_with(pieces@, true, pieces@.len()),
                 forall|j: int|
@@ -1614,9 +1630,11 @@ impl Making<'_, '_> {
         Ok(r)
     }
 
-    // unproved(vendor): the dialect of the pattern is Java's
-    #[verus_verify(external_body)] // TEMP
+    /// The capture of a text by a pattern, in the dialect of Java and with the case that
+    /// `parse` ignores.
     #[verus_spec(r =>
+        requires
+            group <= i64::MAX,
         ensures
             forall|w: World, here: Scope, v: Value, same: Term|
                 carries(w, names_of(*self)) && same.formal() == text.formal()
@@ -1624,13 +1642,29 @@ impl Making<'_, '_> {
                     capture_of(w, hunting(*self), pattern@, group as nat, v)),
     )]
     fn capture(&self, text: Term, pattern: &str, group: usize, at: ByteSpan) -> Term {
-        let case = self.lower(&[]).folding(false);
+        let lower = self.lower(&[]);
+        let case = lower.folding(false);
+        proof_decl! { let ghost (cased, read) = (case.formal(), text); }
         let group = i64::try_from(group).unwrap_or(i64::MAX);
-        let made = Term::call("capture", vec![text])
-            .with("pattern", pattern)
-            .with("dialect", "java")
-            .with("case", case)
-            .with("group", int(group));
-        self.term_at(made, at)
+        let of = vec![text];
+        proof_decl! { let ghost given = of@; }
+        let made = Term::call("capture", of);
+        proof_decl! { let ghost m0 = made.formal(); }
+        let made = made.with("pattern", pattern);
+        proof_decl! { let ghost m1 = made.formal(); }
+        let made = made.with("dialect", "java");
+        proof_decl! { let ghost m2 = made.formal(); }
+        let made = made.with("case", case);
+        proof_decl! { let ghost m3 = made.formal(); }
+        let made = made.with("group", int(group));
+        proof_decl! { let ghost m4 = made.formal(); }
+        let r = self.term_at(made, at);
+        proof! {
+            reveal_strlit("java");
+            assert(given =~= seq![read]);
+            lemma_captured(*self, lower, r, read, given, seq![m0, m1, m2, m3, m4], pattern@,
+                cased, group as nat);
+        }
+        r
     }
 }

@@ -2,6 +2,8 @@
 //! a plan of the plan before it, and changes what is known of its table. The
 //! expressions are lowered as a rule body's are.
 
+#[cfg(verus_keep_ghost)]
+mod capture_told;
 mod combine;
 #[cfg(verus_keep_ghost)]
 mod flows;
