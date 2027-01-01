@@ -1110,7 +1110,7 @@ fn collect_in_a_grouping_puts_the_listed_texts_together_behind_the_group() {
     }
 }
 
-/// The same in a list without keys and as a stage. Beside a count it is not proved yet.
+/// The same in a list without keys, beside a count or not, and as a stage.
 #[test]
 fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
     for query in [
@@ -1118,6 +1118,8 @@ fn collect_in_a_list_puts_the_listed_texts_together_behind_the_group() {
         "collect([n], separator=\";\")",
         "[collect(n)]",
         "stats([collect([n], separator=\";\"), max(h)])",
+        "[count(), collect(n)]",
+        "stats([collect(n), count(h, distinct=true, as=d), count()])",
     ] {
         let written = module(query);
         assert_eq!(

@@ -3,10 +3,11 @@
 //! the scratch column.
 use opentide_semantics::env::{Env, Scope, Site, Table, is_order};
 use opentide_semantics::json as formal;
+use opentide_semantics::kept_columns::{lemma_listed, lemma_over};
 use opentide_semantics::keys::those;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, holds, value_at};
+use opentide_semantics::value::{Record, Text, Value, holds, over, value_at};
 use vstd::prelude::*;
 
 use super::super::super::flow;
@@ -20,7 +21,7 @@ use super::super::super::flow::folds::{
 use super::super::super::flow::folds_collect::{
     lemma_put_together, put_together, says_collected, says_texts, texts_listed,
 };
-use super::super::super::flow::folds_count::a_row_of_none;
+use super::super::super::flow::folds_count::{a_row_of_none, says_all};
 use super::super::super::flow::folds_list::{
     Worth, all_read_as, columns_named, headed, lemma_column_gives, lemma_in_list_row,
     lemma_list_flows, lemma_list_row, none_rows, only_field, own_names, part, reads_as_column,
@@ -28,6 +29,7 @@ use super::super::super::flow::folds_list::{
 };
 use super::super::super::flow::folds_noughts::{
     lemma_folded_dressed, lemma_folded_mapped, lemma_grouped_columns, lemma_shown_of_none,
+    of_grouped,
 };
 use super::super::super::flow::layouts::{lemma_last, sets_in};
 use super::super::super::flow::maps::{
@@ -39,10 +41,14 @@ use super::super::super::stages::aggregates;
 use super::super::super::stages::read::aggregates::{Reading, alone, gathered, stats_of};
 use super::super::super::stages::read::columns::rows_asked;
 use super::super::super::stages::{Event, Events};
+use super::lists::COLLECTED_MOST;
 use crate::form::{Term, Value as _};
 use crate::made::each_pair;
 use crate::made::nodes::is_node;
 use crate::made::says_plan;
+use crate::told::applied::{
+    lemma_keys, lemma_less_map, lemma_staying_dropped, lemma_staying_less, less,
+};
 use crate::told::folded::{every, group_at, group_own, lemma_read_order, read_order};
 use crate::told::plans::{Ground, Names};
 use crate::told::rows::set_on;
@@ -95,8 +101,37 @@ pub(super) open spec fn listed_said(names: Seq<Text>, worths: Seq<Worth>) -> Hol
                 0 <= i < names.len() ==> said_by(#[trigger] worths[i])(g.env, read, values[i])
 }
 
-/// A `group` of all rows that lists the texts of `collect()` under a scratch column, and the
-/// two `map`s over it, have a row of what the functions say.
+/// Whether each value is what its column's aggregate may say.
+pub(super) open spec fn said_hold(
+    said: Seq<Said>,
+    e: Env,
+    read: Events,
+    values: Seq<Value>,
+) -> bool {
+    values.len() == said.len() && forall|i: int|
+        0 <= i < said.len() ==> (#[trigger] said[i])(e, read, values[i])
+}
+
+/// The values with that of `collect()` put together.
+pub(super) open spec fn joined(values: Seq<Value>, c: int, separator: Text) -> Seq<Value> {
+    values.update(c, put_together(values[c], separator))
+}
+
+/// Whether a row has these values under the columns of these names, each of which it has,
+/// and nothing else.
+pub(super) open spec fn row_has(names: Seq<Text>, values: Seq<Value>, row: Record) -> bool {
+    &&& forall|i: int|
+        0 <= i < names.len() ==> holds(row, column_of(#[trigger] names[i])) && value_at(
+            row,
+            column_of(names[i]),
+        ) == values[i]
+    &&& forall|x: Text| #[trigger]
+        value_at(row, x) is Missing || exists|i: int|
+            0 <= i < names.len() && x == column_of(#[trigger] names[i])
+}
+
+/// A `group` that lists the texts of `collect()` under a scratch column, and the two `map`s
+/// over it: its one row has the field's column in the scratch one's place.
 pub(super) proof fn lemma_collected_folded(
     node: formal::Json,
     placed: formal::Json,
@@ -109,10 +144,9 @@ pub(super) proof fn lemma_collected_folded(
     s: flow::Shape,
     may: flow::May,
     of_none: spec_fn(Env) -> bool,
-    names: Seq<Text>,
+    after: Holds,
     under: Seq<Text>,
     said: Seq<Said>,
-    worths: Seq<Worth>,
     c: int,
     scratch: Text,
     field: Text,
@@ -133,18 +167,14 @@ pub(super) proof fn lemma_collected_folded(
                 ("drop"@, crate::made::each(drop)),
             ],
         ),
-        0 <= c < names.len(),
-        names[c] == field,
-        under == names.update(c, scratch),
-        own_names(names),
+        0 <= c < under.len(),
+        under[c] == scratch,
         own_names(under),
-        !names.contains(scratch),
-        worths.len() == names.len(),
-        worths[c] == Worth::Collected(field, limit, separator),
-        forall|i: int| 0 <= i < names.len() && i != c ==> !((#[trigger] worths[i]) is Count),
-        said.len() == names.len(),
+        own_names(under.update(c, field)),
+        !under.update(c, field).contains(scratch),
+        scratch.len() > 0,
+        said.len() == under.len(),
         said[c] == says_texts(field, limit),
-        forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
         set.len() == 1,
         set[0].0@ == column_of(field),
         drop.map_values(|one: String| one@) == seq![column_of(scratch)],
@@ -155,28 +185,35 @@ pub(super) proof fn lemma_collected_folded(
                 here,
                 put_together(value_at(here.row, column_of(scratch)), separator),
             ),
+        forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+            #![trigger said_hold(said, g.env, read, values), after(g, read, row)]
+            said_hold(said, g.env, read, values) && row_has(
+                under.update(c, field),
+                joined(values, c, separator),
+                row,
+            ) ==> after(g, read, row),
     ensures
-        folded(dropped, plans, s, may, of_none, listed_said(names, worths)),
+        folded(dropped, plans, s, may, of_none, after),
 {
     let cols = columns_named(under);
     let first = grouped_row(cols, said);
+    let finals = under.update(c, field);
     let scratched = column_of(scratch);
     let target = column_of(field);
-    let together = |vs: Seq<Value>| put_together(vs[c], separator);
     let mid = |g: Ground, read: Events, row: Record|
         exists|vs: Seq<Value>|
             #![trigger row_of(cols, vs)]
-            vs.len() == names.len() && (forall|i: int|
-                0 <= i < names.len() ==> (#[trigger] said[i])(g.env, read, vs[i])) && (forall|
-                x: Text,
-            | #[trigger]
+            said_hold(said, g.env, read, vs) && (forall|x: Text| #[trigger]
                 value_at(row, x) == if x == target {
                     put_together(vs[c], separator)
                 } else {
                     value_at(row_of(cols, vs), x)
-                });
-    let last = listed_said(names, worths);
-    assert(under[c] == scratch);
+                }) && (forall|x: Text| #[trigger]
+                holds(row, x) == (x == target || holds(row_of(cols, vs), x)));
+    assert(finals[c] == field);
+    assert(field != scratch) by {
+        assert(finals.contains(field));
+    }
     lemma_columns_apart(field, scratch);
     lemma_folded_dressed(placed, node, plans, s, may, of_none, first);
     assert forall|p: means::Plan| #[trigger] says_plan(mapped, p) implies says_map(
@@ -218,6 +255,7 @@ pub(super) proof fn lemma_collected_folded(
             #![trigger row_of(cols, vs)]
             vs.len() == cols.len() && row == row_of(cols, vs) && forall|k: int|
                 0 <= k < cols.len() ==> (#[trigger] said[k])(g.env, read, vs[k]);
+        assert(said_hold(said, g.env, read, vs));
         lemma_grouped_columns(under, vs);
         assert(value_at(row, column_of(under[c])) == vs[c] && holds(row, column_of(under[c])));
         assert forall|to: Seq<(Text, means::Term)>|
@@ -234,19 +272,17 @@ pub(super) proof fn lemma_collected_folded(
                 values(g.env, row),
             ),
         ) by {
-            let after = set_on(
-                row,
-                to,
-                None,
-                means::Naming { names: Seq::empty(), like: Seq::empty() },
-                values(g.env, row),
-            );
+            let none = means::Naming { names: Seq::empty(), like: Seq::empty() };
+            let next = set_on(row, to, None, none, values(g.env, row));
             let targets = seq![target];
             let put = values(g.env, row);
+            let given = Seq::new(to.len(), |k: int| (to[k].0, put[k]));
             assert(targets[0] == target);
             assert(to[0].0 == set[0].0@);
+            lemma_staying_less(row, none, none);
+            assert(next == over(row, given));
             assert forall|x: Text| #[trigger]
-                value_at(after, x) == if x == target {
+                value_at(next, x) == if x == target {
                     put_together(vs[c], separator)
                 } else {
                     value_at(row_of(cols, vs), x)
@@ -262,7 +298,15 @@ pub(super) proof fn lemma_collected_folded(
                     assert(last_of(targets, x) == 0);
                 }
             }
-            assert(mid(g, read, after));
+            assert forall|x: Text| #[trigger]
+                holds(next, x) == (x == target || holds(row_of(cols, vs), x)) by {
+                lemma_over(row, given, x);
+                lemma_listed(given, x);
+                if x == target {
+                    assert(given[0].0 == x);
+                }
+            }
+            assert(mid(g, read, next));
         }
     }
     lemma_folded_mapped(
@@ -290,13 +334,13 @@ pub(super) proof fn lemma_collected_folded(
     ) by {
         lemma_drops(dropped, again, drop, p);
     }
-    let none = |e: Env, row: Record| Seq::<Value>::empty();
+    let nothing = |e: Env, row: Record| Seq::<Value>::empty();
     let any = |e: Env, row: Record| true;
     assert forall|g: Ground, read: Events, row: Record|
         #![trigger mid(g, read, row)]
         mid(g, read, row) implies any(g.env, row) && forall|to: Seq<(Text, means::Term)>|
-        #![trigger set_on(row, to, None, means::Naming { names: gone, like: Seq::empty() }, none(g.env, row))]
-        to.len() == Seq::<(String, Term)>::empty().len() ==> last(
+        #![trigger set_on(row, to, None, means::Naming { names: gone, like: Seq::empty() }, nothing(g.env, row))]
+        to.len() == Seq::<(String, Term)>::empty().len() ==> after(
             g,
             read,
             set_on(
@@ -304,25 +348,158 @@ pub(super) proof fn lemma_collected_folded(
                 to,
                 None,
                 means::Naming { names: gone, like: Seq::empty() },
-                none(g.env, row),
+                nothing(g.env, row),
             ),
         ) by {
         let vs = choose|vs: Seq<Value>|
             #![trigger row_of(cols, vs)]
-            vs.len() == names.len() && (forall|i: int|
-                0 <= i < names.len() ==> (#[trigger] said[i])(g.env, read, vs[i])) && (forall|
-                x: Text,
-            | #[trigger]
+            said_hold(said, g.env, read, vs) && (forall|x: Text| #[trigger]
                 value_at(row, x) == if x == target {
                     put_together(vs[c], separator)
                 } else {
                     value_at(row_of(cols, vs), x)
-                });
-        let full = vs.update(c, put_together(vs[c], separator));
+                }) && (forall|x: Text| #[trigger]
+                holds(row, x) == (x == target || holds(row_of(cols, vs), x)));
+        let full = joined(vs, c, separator);
         lemma_in_list_row(under, vs);
-        assert(said[c](g.env, read, vs[c]));
+        lemma_grouped_columns(under, vs);
+        assert forall|to: Seq<(Text, means::Term)>|
+            #![trigger set_on(row, to, None, means::Naming { names: gone, like: Seq::empty() }, nothing(g.env, row))]
+            to.len() == Seq::<(String, Term)>::empty().len() implies after(
+            g,
+            read,
+            set_on(
+                row,
+                to,
+                None,
+                means::Naming { names: gone, like: Seq::empty() },
+                nothing(g.env, row),
+            ),
+        ) by {
+            let naming = means::Naming { names: gone, like: Seq::empty() };
+            let next = set_on(row, to, None, naming, nothing(g.env, row));
+            let given = Seq::new(to.len(), |k: int| (to[k].0, nothing(g.env, row)[k]));
+            let dropping = |name: Text| naming.names.contains(name);
+            assert(given =~= Seq::empty());
+            lemma_staying_dropped(row, naming);
+            assert(gone[0] == scratched);
+            assert forall|x: Text| #[trigger]
+                holds(next, x) == (holds(row, x) && x != scratched) && value_at(next, x) == if x
+                    == scratched {
+                    Value::Missing
+                } else {
+                    value_at(row, x)
+                } by {
+                lemma_over(less(row, dropping), given, x);
+                lemma_listed(given, x);
+                lemma_less_map(row, dropping);
+                lemma_keys(row, x);
+                lemma_keys(less(row, dropping), x);
+                assert(gone.contains(x) <==> x == scratched) by {
+                    if x == scratched {
+                        assert(gone[0] == x);
+                    }
+                }
+                lemma_then_holds(row, to, Seq::empty(), Seq::empty(), None, gone, x);
+            }
+            assert forall|i: int| 0 <= i < finals.len() implies holds(
+                next,
+                column_of(#[trigger] finals[i]),
+            ) && value_at(next, column_of(finals[i])) == full[i] by {
+                assert(finals.contains(finals[i]));
+                assert(finals[i].len() > 0);
+                lemma_columns_apart(finals[i], scratch);
+                if i == c {
+                    assert(holds(row, target));
+                    assert(value_at(row, target) == full[c]);
+                } else {
+                    assert(finals[i] == under[i]);
+                    assert(finals[i] != field);
+                    lemma_columns_apart(finals[i], field);
+                    assert(value_at(row_of(cols, vs), column_of(under[i])) == vs[i]);
+                    assert(holds(row_of(cols, vs), column_of(under[i])));
+                    assert(holds(row, column_of(under[i])));
+                }
+            }
+            assert forall|x: Text| #[trigger]
+                value_at(next, x) is Missing || exists|i: int|
+                    0 <= i < finals.len() && x == column_of(#[trigger] finals[i]) by {
+                if !(value_at(next, x) is Missing) {
+                    assert(x != scratched);
+                    if x == target {
+                        assert(x == column_of(finals[c]));
+                    } else {
+                        assert(!(value_at(row_of(cols, vs), x) is Missing));
+                        let i = choose|i: int|
+                            0 <= i < under.len() && x == column_of(#[trigger] under[i]);
+                        assert(i != c);
+                        assert(x == column_of(finals[i]));
+                    }
+                }
+            }
+            assert(row_has(finals, full, next));
+            assert(said_hold(said, g.env, read, vs));
+        }
+    }
+    lemma_folded_mapped(
+        dropped,
+        again,
+        Seq::empty(),
+        gone,
+        plans,
+        s,
+        may,
+        of_none,
+        mid,
+        after,
+        nothing,
+        any,
+    );
+}
+
+/// The maps of `collect()` leave a row that says what the functions of the list say.
+proof fn lemma_joined_said(
+    names: Seq<Text>,
+    under: Seq<Text>,
+    said: Seq<Said>,
+    worths: Seq<Worth>,
+    c: int,
+    scratch: Text,
+    field: Text,
+    separator: Text,
+    limit: nat,
+)
+    requires
+        0 <= c < names.len(),
+        names[c] == field,
+        under == names.update(c, scratch),
+        worths.len() == names.len(),
+        worths[c] == Worth::Collected(field, limit, separator),
+        forall|i: int| 0 <= i < names.len() && i != c ==> !((#[trigger] worths[i]) is Count),
+        said.len() == names.len(),
+        said[c] == says_texts(field, limit),
+        forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
+    ensures
+        forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+            #![trigger said_hold(said, g.env, read, values), listed_said(names, worths)(g, read, row)]
+            said_hold(said, g.env, read, values) && row_has(
+                under.update(c, field),
+                joined(values, c, separator),
+                row,
+            ) ==> listed_said(names, worths)(g, read, row),
+{
+    assert(under.update(c, field) =~= names);
+    assert forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+        #![trigger said_hold(said, g.env, read, values), listed_said(names, worths)(g, read, row)]
+        said_hold(said, g.env, read, values) && row_has(
+            under.update(c, field),
+            joined(values, c, separator),
+            row,
+        ) implies listed_said(names, worths)(g, read, row) by {
+        let full = joined(values, c, separator);
+        assert(said[c](g.env, read, values[c]));
         let kept = choose|kept: Seq<Text>| #[trigger]
-            aggregates::collected(read, field, limit, kept) && vs[c] == texts_listed(kept);
+            aggregates::collected(read, field, limit, kept) && values[c] == texts_listed(kept);
         lemma_put_together(kept, separator);
         assert forall|i: int| 0 <= i < names.len() implies said_by(#[trigger] worths[i])(
             g.env,
@@ -332,7 +509,7 @@ pub(super) proof fn lemma_collected_folded(
             if i == c {
                 assert(aggregates::collected(read, field, limit, kept));
             } else {
-                assert(said[i](g.env, read, vs[i]));
+                assert(said[i](g.env, read, values[i]));
                 assert(said[i] == said_by(worths[i]));
             }
         }
@@ -348,88 +525,132 @@ pub(super) proof fn lemma_collected_folded(
                 }
             }
         }
-        assert forall|to: Seq<(Text, means::Term)>|
-            #![trigger set_on(row, to, None, means::Naming { names: gone, like: Seq::empty() }, none(g.env, row))]
-            to.len() == Seq::<(String, Term)>::empty().len() implies last(
-            g,
-            read,
-            set_on(
-                row,
-                to,
-                None,
-                means::Naming { names: gone, like: Seq::empty() },
-                none(g.env, row),
-            ),
-        ) by {
-            let after = set_on(
-                row,
-                to,
-                None,
-                means::Naming { names: gone, like: Seq::empty() },
-                none(g.env, row),
-            );
-            assert(gone[0] == scratched);
-            assert forall|x: Text| #[trigger]
-                value_at(after, x) == if x == scratched {
-                    Value::Missing
-                } else {
-                    value_at(row, x)
-                } by {
-                lemma_then_holds(row, to, Seq::empty(), Seq::empty(), None, gone, x);
-                assert(gone.contains(x) <==> x == scratched) by {
-                    if x == scratched {
-                        assert(gone[0] == x);
-                    }
-                }
-            }
-            assert forall|i: int| 0 <= i < names.len() implies value_at(
-                after,
-                column_of(#[trigger] names[i]),
-            ) == full[i] by {
-                assert(names[i] != scratch);
-                lemma_columns_apart(names[i], scratch);
-                if i == c {
-                    assert(value_at(row, target) == full[c]);
-                } else {
-                    assert(names[i] != field);
-                    lemma_columns_apart(names[i], field);
-                    assert(under[i] == names[i]);
-                    assert(value_at(row_of(cols, vs), column_of(under[i])) == vs[i]);
-                }
-            }
-            assert forall|x: Text| #[trigger]
-                value_at(after, x) is Missing || exists|i: int|
-                    0 <= i < names.len() && x == column_of(#[trigger] names[i]) by {
-                if !(value_at(after, x) is Missing) {
-                    assert(x != scratched);
-                    if x == target {
-                        assert(x == column_of(names[c]));
-                    } else {
-                        assert(!(value_at(row_of(cols, vs), x) is Missing));
-                        let i = choose|i: int|
-                            0 <= i < under.len() && x == column_of(#[trigger] under[i]);
-                        assert(i != c);
-                        assert(x == column_of(names[i]));
-                    }
-                }
-            }
-            assert(stands(names, shown_all(g.env, read, full), after));
-        }
+        assert(stands(names, shown_all(g.env, read, full), row));
     }
-    lemma_folded_mapped(
-        dropped,
-        again,
-        Seq::empty(),
-        gone,
-        plans,
-        s,
-        may,
-        of_none,
-        mid,
-        last,
-        none,
-        any,
+}
+
+/// The same of `collect()` alone.
+pub(super) proof fn lemma_joined_for_alone(
+    said: Seq<Said>,
+    names: Seq<Text>,
+    under: Seq<Text>,
+    w: Worth,
+    scratch: Text,
+    field: Text,
+    separator: Text,
+)
+    requires
+        names == seq![field],
+        under == seq![scratch],
+        w == Worth::Collected(field, COLLECTED_MOST as nat, separator),
+        said == seq![says_texts(field, COLLECTED_MOST as nat)],
+    ensures
+        forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+            #![trigger said_hold(said, g.env, read, values), listed_said(names, seq![w])(g, read, row)]
+            said_hold(said, g.env, read, values) && row_has(
+                under.update(0, field),
+                joined(values, 0, separator),
+                row,
+            ) ==> listed_said(names, seq![w])(g, read, row),
+{
+    assert(under =~= names.update(0, scratch));
+    lemma_joined_said(
+        names,
+        under,
+        said,
+        seq![w],
+        0,
+        scratch,
+        field,
+        separator,
+        COLLECTED_MOST as nat,
     );
+}
+
+/// The row of a list with a count, before the counts of no events are taken out.
+pub(super) open spec fn counted_said(names: Seq<Text>, rows: Text, worths: Seq<Worth>) -> Holds {
+    |g: Ground, read: Events, row: Record|
+        exists|mine: Seq<Value>| #[trigger] of_grouped(names, rows, worths, g, read, row, mine)
+}
+
+/// The maps of `collect()` leave the row that the counts are taken out of.
+pub(super) proof fn lemma_joined_for_counted(
+    names: Seq<Text>,
+    under: Seq<Text>,
+    said: Seq<Said>,
+    rows: Text,
+    worths: Seq<Worth>,
+    c: int,
+    scratch: Text,
+    field: Text,
+    separator: Text,
+    limit: nat,
+)
+    requires
+        0 <= c < names.len(),
+        names[c] == field,
+        under == names.update(c, scratch).push(rows),
+        worths.len() == names.len(),
+        worths[c] == Worth::Collected(field, limit, separator),
+        said.len() == names.len() + 1,
+        said[c] == says_texts(field, limit),
+        said[names.len() as int] == says_all(),
+        forall|i: int| 0 <= i < names.len() && i != c ==> #[trigger] said[i] == said_by(worths[i]),
+    ensures
+        forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+            #![trigger said_hold(said, g.env, read, values), counted_said(names, rows, worths)(g, read, row)]
+            said_hold(said, g.env, read, values) && row_has(
+                under.update(c, field),
+                joined(values, c, separator),
+                row,
+            ) ==> counted_said(names, rows, worths)(g, read, row),
+{
+    let n = names.len() as int;
+    let finals = under.update(c, field);
+    assert(finals =~= names.push(rows));
+    assert forall|g: Ground, read: Events, values: Seq<Value>, row: Record|
+        #![trigger said_hold(said, g.env, read, values), counted_said(names, rows, worths)(g, read, row)]
+        said_hold(said, g.env, read, values) && row_has(
+            under.update(c, field),
+            joined(values, c, separator),
+            row,
+        ) implies counted_said(names, rows, worths)(g, read, row) by {
+        let full = joined(values, c, separator);
+        let mine = full.take(n);
+        assert(said[c](g.env, read, values[c]));
+        let kept = choose|kept: Seq<Text>| #[trigger]
+            aggregates::collected(read, field, limit, kept) && values[c] == texts_listed(kept);
+        lemma_put_together(kept, separator);
+        assert forall|i: int| 0 <= i < n implies value_at(row, column_of(#[trigger] names[i]))
+            == mine[i] && holds(row, column_of(names[i])) by {
+            assert(finals[i] == names[i]);
+        }
+        assert forall|i: int| 0 <= i < n implies said_by(#[trigger] worths[i])(
+            g.env,
+            read,
+            mine[i],
+        ) by {
+            if i == c {
+                assert(aggregates::collected(read, field, limit, kept));
+            } else {
+                assert(said[i](g.env, read, values[i]));
+                assert(said[i] == said_by(worths[i]));
+            }
+        }
+        assert(finals[n] == rows);
+        assert(said[n](g.env, read, values[n]));
+        assert(holds(row, column_of(rows)) && value_at(row, column_of(rows)) == full[n]);
+        assert forall|x: Text| #[trigger]
+            value_at(row, x) is Missing || x == column_of(rows) || exists|i: int|
+                0 <= i < names.len() && x == column_of(#[trigger] names[i]) by {
+            if !(value_at(row, x) is Missing) && x != column_of(rows) {
+                let i = choose|i: int|
+                    0 <= i < finals.len() && x == column_of(#[trigger] finals[i]);
+                assert(finals[i] == names[i]);
+            }
+        }
+        assert(of_grouped(names, rows, worths, g, read, row, mine));
+    }
 }
 
 /// The same in a list of functions, whose `group` has a row also of no events.
@@ -501,6 +722,10 @@ pub(super) proof fn lemma_collected_list_flows(
 {
     let of_none = |e: Env| true;
     let last = listed_said(names, worths);
+    lemma_joined_said(names, under, said, worths, c, scratch, field, separator, limit);
+    assert(under.update(c, field) =~= names);
+    assert(under[c] == scratch);
+    assert(scratch.len() > 0);
     lemma_collected_folded(
         node,
         placed,
@@ -513,10 +738,9 @@ pub(super) proof fn lemma_collected_list_flows(
         s,
         may,
         of_none,
-        names,
+        last,
         under,
         said,
-        worths,
         c,
         scratch,
         field,

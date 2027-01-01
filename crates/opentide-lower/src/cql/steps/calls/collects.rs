@@ -96,7 +96,10 @@ use super::super::folds::grouped_columns;
 use super::super::folds::lemma_group_node;
 use super::super::written::{each_once, given, names_written, text_written};
 #[cfg(verus_keep_ghost)]
-use super::collects_all::{lemma_collected_alone_flows, lemma_collected_folded, lemma_of_from_in};
+use super::collects_all::{
+    lemma_collected_alone_flows, lemma_collected_folded, lemma_joined_for_alone, lemma_of_from_in,
+    listed_said,
+};
 #[cfg(verus_keep_ghost)]
 use super::lists::written_as;
 use super::lists::{COLLECTED_MOST, Column, Function};
@@ -920,6 +923,8 @@ impl Lowerer<'_> {
                 lemma_columns_apart(scratch@, field@);
             }
             assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+            lemma_joined_for_alone(said, names, under_names, w, scratch@, field@, separator@);
+            assert(under_names.update(0, field@) =~= names);
             lemma_collected_folded(
                 node,
                 placed_g,
@@ -932,10 +937,9 @@ impl Lowerer<'_> {
                 s,
                 was.said@,
                 a_row_of_none(),
-                names,
+                listed_said(names, seq![w]),
                 under_names,
                 said,
-                seq![w],
                 0,
                 scratch@,
                 field@,
