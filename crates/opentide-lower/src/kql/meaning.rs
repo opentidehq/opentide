@@ -54,7 +54,8 @@
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
 //!   (`calls::parsed`); a text in JSON that names a key twice, or holds a number past the
 //!   greatest double, stays a text (`calls::parsed`), where KQL reads it;
-//! - a pattern's `\w`, `\d`, `\s` and `\b` are RE2's, of ASCII, where KQL's are Unicode's
+//! - a pattern's `\w`, `\d` and `\s` are RE2's, of ASCII, where KQL's are Unicode's, and the
+//!   operators of a class (`[a-z--b]`) are read as characters
 //!   (`texts::matches_regex`, `calls::extracted`, `calls::replaced_pattern`, `calls::trimmed`,
 //!   #5980);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the

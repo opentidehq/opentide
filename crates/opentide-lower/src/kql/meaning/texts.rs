@@ -373,7 +373,7 @@ pub(in crate::kql) open spec fn on_text(
 /// "`regex` in RE2's grammar, anywhere in the text". A pattern that is no
 /// constant, or is not read, is a box.
 ///
-/// Known difference (#5980): KQL's `\w`, `\d`, `\s` and `\b` are Unicode's, and RE2's ASCII's.
+/// Known difference (#5980): KQL's `\w`, `\d` and `\s` are Unicode's (its `\b` is not), and RE2's ASCII's.
 pub(in crate::kql) open spec fn matches_regex(
     q: Asked,
     left: Comes,
