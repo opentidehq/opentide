@@ -166,7 +166,9 @@ pub open spec fn from_all(name: Text, fields: Option<Set<Text>>) -> Stage {
 }
 
 /// What a box of this name leaves open, by what is known of its rows and the fields it
-/// may write.
+/// may write. It is unfolded only where a box is proved or shown not to hold something:
+/// the stages that may be a box are many, and none of their proofs reads it.
+#[verifier::opaque]
 pub open spec fn left_open(name: Text, rows: BoxRows, fields: Option<Set<Text>>) -> Stage {
     match rows {
         BoxRows::Each => each_by(row_says(name, fields)),
