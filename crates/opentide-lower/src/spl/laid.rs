@@ -15,6 +15,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::beside_rows::beside_cols;
+use super::beside_seen::is_beside_stage;
 #[cfg(verus_keep_ghost)]
 use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
@@ -72,7 +73,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
         Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) => true,
-        Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "eventstats"@,
+        Does::Counts(_) => of.name@ == "stats"@ || is_beside_stage(of),
         _ => false,
     }
 }
@@ -150,11 +151,11 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
             }
         },
         Does::Counts(counts) => {
-            let (by, all) = (texts_of(counts.by->0@), all_asked(counts.items@));
-            if of.name@ == "eventstats"@ {
-                beside_cols(cols, by, all, all.len())
+            let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
+            if of.name@ == "stats"@ {
+                stats_layout(cols, by, asks)
             } else {
-                stats_layout(cols, by, all)
+                beside_cols(cols, by, asks, asks.len())
             }
         },
         _ => cols,
@@ -201,10 +202,10 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             1
         },
-        Does::Counts(_) => if of.name@ == "eventstats"@ {
-            before
-        } else {
+        Does::Counts(_) => if of.name@ == "stats"@ {
             1
+        } else {
+            before
         },
         Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) | Does::Top(_) => 0,
@@ -219,7 +220,7 @@ pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
         Does::Unread => shown_only(of.name@) || kind >= 2,
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
-        Does::Counts(counts) => kind >= 1 || forall|j: int|
+        Does::Counts(counts) => kind >= 1 || of.name@ != "streamstats"@ && forall|j: int|
             0 <= j < counts.items@.len() ==> !by_order(
                 (#[trigger] all_asked(counts.items@)[j]).function,
             ),

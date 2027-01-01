@@ -39,7 +39,8 @@ use super::plain::{Does, Expr, Pipeline, Says, Sign, Source, Stage};
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    asks_no_list, later_within, lemma_no_list, lists_within, ready, told_at, told_whole,
+    asks_no_list, later_within, lemma_no_list, lemma_no_stream, lists_within, ready, streams,
+    told_at, told_whole, untied_within,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground};
@@ -137,6 +138,7 @@ proof fn lemma_counted_later(g: Ground, whole: Whole, of: Pipeline)
     ensures
         later_within(g, whole, of),
         lists_within(g, whole, of),
+        untied_within(g, whole, of),
 {
     hide(run);
     hide(in_reach);
@@ -166,6 +168,12 @@ proof fn lemma_counted_later(g: Ground, whole: Whole, of: Pipeline)
         assert(n == 1);
     }
     lemma_no_list(g, whole, of);
+    assert forall|n: nat| 0 < n < of.stages@.len() implies !streams(
+        #[trigger] of.stages@[n as int],
+    ) by {
+        assert(n == 1);
+    }
+    lemma_no_stream(g, whole, of);
 }
 
 /// The run is within what each stage is proved for.

@@ -76,7 +76,7 @@ fn order_next(before: u8, of: &Stage) -> u8 {
         Does::Head(_) if of.name != "head" => turned,
         Does::Unread if !shown_only(&of.name) => turned,
         Does::Dedup(dedup) if !dedup.keys.is_empty() => 1,
-        Does::Counts(_) if of.name != "eventstats" => 1,
+        Does::Counts(_) if of.name == "stats" => 1,
         Does::Sort(_) | Does::Mvexpand(_) => 1,
         Does::Convert(_) | Does::Top(_) => 0,
         _ => before,
@@ -92,14 +92,15 @@ fn runs_at(kind: u8, of: &Stage) -> bool {
         Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => {
             kind >= 1
-                || !counts.items.iter().any(|item| {
-                    item.asks.as_ref().is_some_and(|asks| {
-                        matches!(
-                            asks.function.to_ascii_lowercase().as_str(),
-                            "first" | "last" | "list"
-                        )
+                || of.name != "streamstats"
+                    && !counts.items.iter().any(|item| {
+                        item.asks.as_ref().is_some_and(|asks| {
+                            matches!(
+                                asks.function.to_ascii_lowercase().as_str(),
+                                "first" | "last" | "list"
+                            )
+                        })
                     })
-                })
         }
         _ => true,
     }

@@ -675,6 +675,10 @@ proof fn lemma_its_ready(g: crate::told::plans::Ground, whole: Whole, of: Pipeli
         reveal(is_it);
         super::whole::lemma_no_list(g, whole, of);
     }
+    assert(super::whole::untied_within(g, whole, of)) by {
+        reveal(is_it);
+        super::whole::lemma_no_stream(g, whole, of);
+    }
 }
 
 /// Some environment answers as Splunk does, in the zone UTC and with no file.

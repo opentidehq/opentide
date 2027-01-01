@@ -48,6 +48,8 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::has_char;
+#[cfg(verus_keep_ghost)]
+use super::beside_seen::is_beside_stage;
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
@@ -208,7 +210,7 @@ impl Word {
 
     /// Whether it goes by the time of the rows.
     #[verus_spec(r => ensures r == by_time(self.function()))]
-    const fn timed(self) -> bool {
+    pub(super) const fn timed(self) -> bool {
         matches!(self, Self::Earliest | Self::Latest)
     }
 
@@ -2376,7 +2378,7 @@ proof fn lemma_all_few(
     requires
         of.does == Does::Counts(counts),
         counts.by is Some,
-        of.name@ != "eventstats"@,
+        !is_beside_stage(of),
         reached(whole, cols, of, may),
     ensures
         all_few(whole, cols, texts_of(counts.by->0@), all_asked(counts.items@), may),
@@ -2478,9 +2480,9 @@ proof fn lemma_stats_flow(
     hide(turns_known);
     let (whole, cols) = (me.whole(), cols_of(from));
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
-    assert(told_groups(cols, by, asks) && counts.by is Some && of.name@ != "eventstats"@) by {
+    assert(told_groups(cols, by, asks) && counts.by is Some && !is_beside_stage(of)) by {
         reveal(told_stats);
-        letters!["stats" "eventstats"];
+        letters!["stats" "eventstats" "streamstats"];
     }
     lemma_all_few(whole, cols, of, counts, may);
     let less = groups_of(whole, cols, by, asks, may);
@@ -2491,6 +2493,50 @@ proof fn lemma_stats_flow(
         lemma_groups_given(whole, cols, of, first, counts, may, g, f);
     }
     lemma_wider_flow(me, to, less, more);
+}
+
+/// What is asked of a `stats` of which something is said.
+#[verifier::spinoff_prover]
+proof fn lemma_stats_told(cols: Layout, order: super::table::Running, of: Stage, counts: Counts)
+    requires
+        of.does == Does::Counts(counts),
+        of.name@ == "stats"@,
+        told_stage(cols, of),
+        super::staged::runs_for(order, of),
+    ensures
+        told_stats(cols, of, counts),
+        turns_known(order, all_asked(counts.items@)),
+{
+    hide(turns_known);
+    reveal(super::beside_rows::told_besides);
+    letters!["stats" "eventstats" "streamstats"];
+}
+
+/// The table has the columns that the search says.
+#[verifier::spinoff_prover]
+proof fn lemma_stats_laid(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    of: Stage,
+    counts: Counts,
+    keys: Seq<Term>,
+    terms: Seq<Source>,
+)
+    requires
+        of.does == Does::Counts(counts),
+        of.name@ == "stats"@,
+        is_grouped(me, from, to, counts, keys, terms),
+    ensures
+        super::laid::laid(from, to, of),
+{
+    reveal(is_grouped);
+    super::laid::lemma_stats_layout(
+        cols_of(from),
+        texts_of(counts.by->0@),
+        all_asked(counts.items@),
+        cols_of(to),
+    );
 }
 
 /// A table that is grouped so is what the stage promises.
@@ -2517,25 +2563,17 @@ proof fn lemma_stats(
 {
     hide(reached);
     hide(given);
+    hide(told_stage);
+    hide(super::staged::runs_for);
+    hide(super::laid::laid);
+    hide(turns_known);
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
-    if told_stats(cols, of, counts) && cut_free(me, was) && was.elements() == Map::<
-        Text,
-        Text,
-    >::empty() {
-        reveal(is_grouped);
-        super::laid::lemma_stats_layout(
-            cols,
-            texts_of(counts.by->0@),
-            all_asked(counts.items@),
-            cols_of(to),
-        );
-    }
     if told_stage(cols, of) && super::staged::runs_for(from.order, of) && cut_free(me, was) {
-        assert(told_stats(cols, of, counts)) by {
-            reveal(super::beside_rows::told_eventstats);
-            letters!["stats" "eventstats"];
+        lemma_stats_told(cols, from.order, of, counts);
+        if me.elements() == Map::<Text, Text>::empty() {
+            lemma_stats_laid(me, from, to, of, counts, keys, terms);
         }
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(whole, cols, of, may) implies flows(

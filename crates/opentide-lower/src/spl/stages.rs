@@ -70,9 +70,10 @@ impl Lowering<'_> {
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {
-            reveal(super::beside_rows::told_eventstats);
+            reveal(super::beside_rows::told_besides);
             reveal_strlit("stats");
             reveal_strlit("eventstats");
+            reveal_strlit("streamstats");
         }
         let done = match &of.does {
             Does::Search(Some(search)) if !first => {

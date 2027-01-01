@@ -24,7 +24,8 @@
 //!   known (`laid::runs_at`), and a `reverse` or `tail` after a stage that leaves rows that may
 //!   stand equal: `sort`, `stats`, a `dedup` with `sortby`, `mvexpand` or another `reverse`;
 //! - what expands a macro and what the reader makes of the text, and the rows of a `list` whose order Splunk leaves open
-//!   ([`lists_within`]).
+//!   ([`lists_within`]), and a `streamstats` of rows of which two tie in the order of the table
+//!   ([`untied_within`]).
 //!
 //! That the module's tokenizers have the patterns of a search (`words::spelled`) is part of what is
 //! proved. `untold` counts searches that the theorem is of.
@@ -44,6 +45,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
+#[cfg(verus_keep_ghost)]
+use super::beside_alike::rows_alike;
+#[cfg(verus_keep_ghost)]
+use super::beside_seen::{in_places, untied};
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -272,12 +277,68 @@ pub(in crate::spl) open spec fn items_of(of: Stage) -> Seq<Item> {
     }
 }
 
+/// Whether the rows that a `streamstats` may be given come in one order: so it is where no two of
+/// them tie in the order of the table.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn untied_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
+    let s = asks_of(g, whole);
+    forall|n: nat, a: Flow, b: Flow, o: Seq<int>|
+        #![trigger run(s, of, n, a), run(s, of, n, b), is_order(o, a.rows.len())]
+        run(s, of, n, a) && run(s, of, n, b) && 0 < n < of.stages@.len() && streams(
+            of.stages@[n as int],
+        ) && rows_in(g, whole, a) && rows_in(g, whole, b) && a.cols == b.cols && is_order(
+            o,
+            a.rows.len(),
+        ) && rows_alike(b.rows, in_places(a.rows, o)) ==> forall|i: int|
+            0 <= i < o.len() ==> #[trigger] o[i] == i
+}
+
+/// Whether a stage is a `streamstats`.
+pub(in crate::spl) open spec fn streams(of: Stage) -> bool {
+    of.does is Counts && of.name@ == "streamstats"@
+}
+
+/// It is so of a search without one.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_no_stream(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        forall|n: nat| 0 < n < of.stages@.len() ==> !streams(#[trigger] of.stages@[n as int]),
+    ensures
+        untied_within(g, whole, of),
+{
+    hide(run);
+    hide(rows_in);
+    hide(asks_of);
+    hide(rows_alike);
+    hide(streams);
+    reveal(untied_within);
+}
+
+/// It does not go by the runs that a proof is of.
+#[verifier::spinoff_prover]
+proof fn lemma_untied_elsewhere(g: Ground, one: Whole, other: Whole, of: Pipeline)
+    requires
+        asks_of(g, one) == asks_of(g, other),
+        forall|f: Flow| #[trigger] rows_in(g, one, f) == rows_in(g, other, f),
+        untied_within(g, one, of),
+    ensures
+        untied_within(g, other, of),
+{
+    hide(run);
+    hide(rows_in);
+    hide(rows_alike);
+    hide(streams);
+    hide(asks_of);
+    reveal(untied_within);
+}
+
 /// Whether a run is within what the stages of a search are proved for: the window and the terms
 /// of the first of its events, and each later stage of the rows that it may be given.
 pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> bool {
     &&& first_within(g, whole, of.stages@[0])
     &&& later_within(g, whole, of)
     &&& lists_within(g, whole, of)
+    &&& untied_within(g, whole, of)
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
@@ -433,6 +494,12 @@ proof fn lemma_sees(me: Lowering, zone: Option<Text>, read: Text, of: Pipeline)
         }
         if lists_within(g, whole, of) {
             lemma_lists_elsewhere(g, whole, bare, of);
+        }
+        if untied_within(g, bare, of) {
+            lemma_untied_elsewhere(g, bare, whole, of);
+        }
+        if untied_within(g, whole, of) {
+            lemma_untied_elsewhere(g, whole, bare, of);
         }
     }
 }
@@ -720,6 +787,35 @@ proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, c
     }
 }
 
+/// So no two rows tie that a `streamstats` in it goes by.
+#[verifier::spinoff_prover]
+proof fn lemma_untied_there(whole: Whole, cols: Layout, of: Pipeline, n: nat)
+    requires
+        forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
+        0 < n < of.stages@.len(),
+        streams(of.stages@[n as int]),
+    ensures
+        untied(cols, after(whole, of, n)),
+{
+    hide(run);
+    hide(rows_in);
+    hide(rows_alike);
+    hide(first_within);
+    hide(later_within);
+    hide(streams);
+    hide(asks_of);
+    let may = after(whole, of, n);
+    assert forall|g: Ground, a: Flow, b: Flow, o: Seq<int>|
+        #![trigger may(g, a), may(g, b), is_order(o, a.rows.len())]
+        may(g, a) && may(g, b) && a.cols == cols && b.cols == cols && is_order(o, a.rows.len())
+            && rows_alike(b.rows, in_places(a.rows, o)) implies forall|i: int|
+        0 <= i < o.len() ==> #[trigger] o[i] == i by {
+        reveal(untied_within);
+        assert(ready(g, whole, of));
+        assert(run(asks_of(g, whole), of, n, a) && run(asks_of(g, whole), of, n, b));
+    }
+}
+
 /// After one stage more.
 #[verifier::spinoff_prover]
 proof fn lemma_next(
@@ -784,6 +880,9 @@ proof fn lemma_next(
                 }
                 if let Does::Counts(counts) = stage.does {
                     lemma_lists_settled(whole, cols, of, n, counts);
+                }
+                if streams(stage) {
+                    lemma_untied_there(whole, cols, of, n);
                 }
             }
             let next = given(whole, stage, false, may);

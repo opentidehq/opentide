@@ -1934,7 +1934,7 @@ fn summaries(of: &Stage) -> Option<bool> {
 
 /// What an option's value says.
 #[verus_spec(r => ensures r == flag(value@))]
-fn flagged(value: &str) -> Option<bool> {
+pub(super) fn flagged(value: &str) -> Option<bool> {
     if value == "t" || value == "true" || value == "1" {
         Some(true)
     } else if value == "f" || value == "false" || value == "0" {

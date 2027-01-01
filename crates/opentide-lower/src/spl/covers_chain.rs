@@ -52,8 +52,8 @@ use super::plain::{Does, Expr, Pipeline, Says, Stage};
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    asks_no_list, first_within, later_within, lemma_no_list, lists_within, ready, stages_stop,
-    told_at, told_whole,
+    asks_no_list, first_within, later_within, lemma_no_list, lemma_no_stream, lists_within, ready,
+    stages_stop, streams, told_at, told_whole, untied_within,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground};
@@ -330,6 +330,29 @@ proof fn lemma_chain_no_list(g: Ground, whole: Whole, of: Pipeline)
     lemma_no_list(g, whole, of);
 }
 
+/// It has no `streamstats`.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_no_stream(g: Ground, whole: Whole, of: Pipeline)
+    requires
+        is_chain(of),
+    ensures
+        untied_within(g, whole, of),
+{
+    hide(is_first);
+    hide(is_second);
+    hide(is_count);
+    assert("stats"@ != "streamstats"@) by {
+        reveal_strlit("stats");
+        reveal_strlit("streamstats");
+    }
+    assert forall|n: nat| 0 < n < of.stages@.len() implies !streams(
+        #[trigger] of.stages@[n as int],
+    ) by {
+        assert(n == 1 || n == 2 || n == 3);
+    }
+    lemma_no_stream(g, whole, of);
+}
+
 /// The run is within what every stage is proved for.
 #[verifier::spinoff_prover]
 proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
@@ -351,6 +374,7 @@ proof fn lemma_chain_ready(g: Ground, whole: Whole, of: Pipeline)
     }
     lemma_chain_later(g, whole, of);
     lemma_chain_no_list(g, whole, of);
+    lemma_chain_no_stream(g, whole, of);
 }
 
 /// Some run meets what the theorem takes for granted of this search, for any module.
